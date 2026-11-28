@@ -1,0 +1,88 @@
+{
+  "role": "Tester / environment acceptance; no algorithm development",
+  "status": "BLOCKED_BEFORE_PILOT_PLAN",
+  "project_root": "<REDACTED_LOCAL_PATH> practical\\hyy",
+  "frozen_docx": {
+    "sha256": "eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6",
+    "size_bytes": 330696,
+    "read_only": true
+  },
+  "project_profile": {
+    "sha256": "c4f069ba50d1629d16da8322f976347fd46c154bc3fca541471994b509e6cd96",
+    "project_id": "corr_dft_v4_1",
+    "has_structure_artifact": false,
+    "has_backend": false
+  },
+  "manifest": {
+    "sha256": "89cc15f4e1dcebc5bb336073b509d0fb0cd1eecb91368b2089d956c472d896fa",
+    "paragraphs": 45,
+    "tables": 10,
+    "evidence_blocks": 160,
+    "compilation_status": "BLOCKED",
+    "source": "prior PR#6 real-DOCX acceptance run project-1020e2056fa24f06"
+  },
+  "approved_model_candidate": {
+    "found": false,
+    "evidence": [
+      "final_project_report.json: approval_record=None, approval_integrity_verified=False, MODEL_APPROVAL=PENDING",
+      "planning_bundle.json: status=BLOCKED, model_recipes[0].status=BLOCKED, artifact_ref=None",
+      "no approval_record.json or *approved*.json found anywhere in the work area"
+    ]
+  },
+  "structure_artifact": {"id": null, "sha256": null, "file": null, "status": "NOT_FOUND"},
+  "model_artifact": {"id": null, "sha256": null, "status": "NOT_FOUND"},
+  "calculation_plan": {
+    "found": false,
+    "evidence": "final_project_report.json: scientific_calculation_plan=None; no calculation_plan.json found"
+  },
+  "runtime_config": {
+    "found": false,
+    "evidence": "runtime.local.json not found anywhere on F: or C:<REDACTED_LOCAL_PATH> only runtime.local.example.json exists",
+    "adapter_preflight": {
+      "class": "UnavailableWorkflowAdapter",
+      "execution_mode": "real",
+      "ready": false,
+      "reason": "Real execution configuration not found: .pipeline/runtime.local.json"
+    }
+  },
+  "cp2k": {
+    "local_binaries": [
+      "<REDACTED_LOCAL_PATH>",
+      "<REDACTED_LOCAL_PATH>"
+    ],
+    "local_version": "7.1 (observed path; no --version run)",
+    "required_version_from_approved_plan": "NOT_FOUND",
+    "basis_pseudopotential_candidates": ["BASIS_MOLOPT", "GTH_POTENTIALS"],
+    "q11_q14_specific_files_found": false,
+    "status": "present but not bound to any approved plan"
+  },
+  "data_analysis": {
+    "source_checkout": "<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>",
+    "head": "489ac0da2999e002add50d8181d8cb92274c7d05",
+    "real_project_root": "NOT_FOUND",
+    "dft_operations": {
+      "dft.artifact.read": "implemented",
+      "dft.normalized_result.package": "implemented"
+    },
+    "reader": "cp2k-output-tools registered; real parse previously verified with candidate site on PYTHONPATH"
+  },
+  "dependencies": {
+    "ase": "3.29.0 installed",
+    "chem_scitoolkit_builder": "dev branch dc1290a6 available at <REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>",
+    "cp2klint": "<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH> exists",
+    "cp2k_output_tools": "0.5.0 source at 403cc709 available"
+  },
+  "hpc": {
+    "aliases_present": ["hpc", "bscc-a"],
+    "skills_present": ["UCAS_hpc", "Beilong_HPC"],
+    "runtime_config_present": false,
+    "backend_enabled": false,
+    "queue_or_resource_check": "NOT_RUN (no runtime config; no approved resource request)",
+    "connection_attempted": false
+  },
+  "literature_evidence_defect": {
+    "code": "KeyError: package_id",
+    "source": "PR#9 integration test; persist_literature_evidence_package returns no package_id",
+    "handling": "Not treated as automatic pass and not treated as proof that the compute chain is unusable; compute chain was checked independently."
+  }
+}

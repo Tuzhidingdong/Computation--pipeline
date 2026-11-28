@@ -1,0 +1,17 @@
+{
+  "test_type": "read-only adapter preflight with the current Pipeline workspace",
+  "pipeline_workspace": "<REDACTED_LOCAL_PATH> practical\\Computation--pipeline",
+  "pipeline_head": "5e6e26fdf94efbac54182f819f4879c1aafb1d4d",
+  "python": "3.12.4",
+  "plan_loaded": "examples/cp2k_geo_opt_energy_plan.json (example_only; used only to exercise the adapter factory, not as a pilot plan)",
+  "runtime_config_supplied": ".pipeline/runtime.local.json",
+  "result": {
+    "adapter_class": "UnavailableWorkflowAdapter",
+    "execution_mode": "real",
+    "reason": "Real execution configuration not found: <REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH> Create .pipeline/runtime.local.json from .pipeline/runtime.local.example.json.",
+    "preflight": {"ready": false, "status": "UNAVAILABLE"}
+  },
+  "interpretation": "The Real adapter factory itself is callable and correctly refuses to run without a real runtime config. No HPC connection was attempted, no sbatch/srun was issued, no CP2K was launched.",
+  "no_mock_fallback": true,
+  "no_job_submitted": true
+}
