@@ -33,30 +33,44 @@ No real executor endpoint, import path, API, permission scope or synchronous cal
 
 ## Hosted CI evidence at the current accepted code head
 
-- Branch head: `1159179770fddd3e992407bf2551f0ce47345c99`
-- Push workflow: [run 46164596227](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46164596227) — **success**
-- Draft PR workflow: [run 46164601276](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46164601276) — **success**
-- Full pytest suite: **274 passed, 3 skipped, 112 subtests passed**
+- Code head: `ac1484aa1a9c89db363f3a9c8cba97e90acc18d1`
+- Push workflow: [run 46164949211](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46164949211) — **success**
+- Draft PR workflow: [run 46164954362](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46164954362) — **success**
+- Full pytest suite: **275 passed, 3 skipped, 112 subtests passed**
 - Targeted results from the push job:
   - `tests/test_scientific_planning_e2e.py`: 6 passed
   - SourcePreprocessor regressions: 4 passed
-  - `tests/test_literature_acquisition.py`: 32 passed
+  - `tests/test_literature_acquisition.py`: 33 passed
   - `tests/test_scientific_reasoning_engine.py`: 24 passed
   - Real pinned Data_analysis Artifact API test: **1 skipped**, intentionally separated from Hosted CI; this is not a pass.
 
 Synthetic acceptance artifact:
-- [GitHub Actions artifact: scientific-reasoning-vertical-slice-synthetic](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46164596227/artifacts/15270997258)
-- Artifact ID: `15270997258`
+- [GitHub Actions artifact: scientific-reasoning-vertical-slice-synthetic](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46164949211/artifacts/15271351058)
+- Artifact ID: `15271351058`
 - Archive manifest: `SYNTHETIC_ACCEPTANCE_MANIFEST.json`
-- Parent Dossier: `parent_project_run/scientific_research/dossier-b0e460ecbdc7433056e8/decision_dossier.json` and `decision_dossier.md`
-- Synthetic Evidence Package: `data_analysis_mock/data/derived/pipeline_literature/evidence_packages/LIT-EV-b31a52560bd80884bcff.json`
-- Synthetic registered Dossier copy: `data_analysis_mock/data/derived/pipeline_literature/dossiers/dossier-b0e460ecbdc7433056e8/d156d10b72cc2f85d5d9122c5acd2d95b0af9ae3ce114cb40f62d2aa747922d0.json`
+- Parent Dossier: `parent_project_run/scientific_research/dossier-b45020ef672133c41c66/decision_dossier.json` and `decision_dossier.md`
+- Synthetic Evidence Package: `data_analysis_mock/data/derived/pipeline_literature/evidence_packages/LIT-EV-164ff252ad68afecb5aa.json`
+- Synthetic registered Dossier copy: `data_analysis_mock/data/derived/pipeline_literature/dossiers/dossier-b45020ef672133c41c66/269df9509ea00453a10424fbbf52b83f4a1af1841888d042c94e62fd73290c99.json`
 - Parent and approved child Project Run folders: `parent_project_run/`, `approved_child_project_run/`
 - Negative no-executor Run: `no_executor_project_run/`
 - WorkflowStore snapshots: `workflow_store.sqlite`, `no_executor_workflow_store.sqlite`
-- Child Bundle: `approved_child_project_run/scientific_planning/bundle-9afd19226a5e907cd8d0/planning_bundle.json`
+- Child Bundle: `approved_child_project_run/scientific_planning/bundle-0c69fc997110374ce7c2/planning_bundle.json`
 
 The archive's own manifest explicitly sets `real_literature_acquisition`, `real_data_analysis_api`, `real_host_skill_executor` and `real_scientific_assessment` to false. The mock registry is only lineage evidence for the synthetic test; it must not be cited as real Data_analysis registration.
+
+Key synthetic IDs and SHA values:
+- Parent Run: `project-d4cc3d17ccd74863`
+- Approved child Run: `project-cdfb20ca856748dc`
+- No-executor Run: `project-17991c0683f842a8`
+- DecisionRecord: `decision-record-a0ef22da7b684702`
+- Dossier canonical SHA-256: `269df9509ea00453a10424fbbf52b83f4a1af1841888d042c94e62fd73290c99`
+- Dossier JSON file SHA-256: `55c7258b40b633e40fdc3c2bd2936531a6560fd7241cbaf9e467939a5ad125dc`
+- Dossier Markdown file SHA-256: `a296646c00aaa34f1f97e8fc7a460cbe540edfd3521660627f60a4d7674f6607`
+- Parent Frozen source SHA-256: `dc0c88dbad9cc306fa24bcbea22890ec342861a0fa5bdfab86ba713399c418cd`
+- Parent Planning Bundle SHA-256: `0f54cbd393cc47f443d4a1b9273691d35c1f9c02d55762a508956cf31981c238`
+- Child Planning Bundle SHA-256: `56eec03f505bb80c649970e9b311807ad55b0d355b0e413e57c4cae1ec396aaa`
+
+The Dossier contains three synthetic Evidence IDs: two abstract-only records (one SUPPORTS, one CHALLENGES) and one synthetic full-text page. The target dispersion decision is PROPOSED/PENDING with a LOW-confidence fixture recommendation; a separate unresolved `MethodPlan.parameters.dispersion` issue remains `NO_RECOMMENDATION_INSUFFICIENT_EVIDENCE`. No decision is approved by the test itself; the explicit synthetic CLI approval is what creates the child Run.
 
 ## Required local verification
 
