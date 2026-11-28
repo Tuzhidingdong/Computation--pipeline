@@ -1209,7 +1209,6 @@ class ScientificReasoningVerticalSliceE2ETests(unittest.TestCase):
                 self.assertEqual(len(abstracts), 2)
                 self.assertTrue(all(len(item["record_content_sha256"]) == 64 for item in abstracts))
                 package_pages = [item for item in dossier["evidence_matrix"] if item.get("evidence_type") == "FULL_TEXT_PAGE"]
-                self.assertEqual(len(abstracts), 2)
                 self.assertEqual(len(package_pages), 1)
                 self.assertTrue(all(item["access_status"] == "ABSTRACT_ONLY" for item in abstracts))
                 self.assertTrue(all(item.get("full_text_sha256") is None for item in abstracts))
