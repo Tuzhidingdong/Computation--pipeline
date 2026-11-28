@@ -30,6 +30,13 @@ BLOCK_MARKERS = (
     "non human", "unusual traffic", "access denied", "too many requests",
     "cf-chl", "restricted access", "automated requests",
 )
+AUTH_BLOCK_MARKERS = (
+    "sign in to continue", "log in to continue", "sign in to access",
+    "log in to access", "your session has expired", "session has expired",
+    "session expired", "authentication required", "single sign-on",
+    "single sign on", "shibboleth", "cas login", "login required",
+    "please sign in", "please log in",
+)
 
 
 class BrowserSessionError(RuntimeError):
@@ -447,6 +454,15 @@ class VpnBrowserSession:
             raise PublisherAccessBlocked(
                 None, "publisher challenge/access restriction detected"
             )
+        auth_marker = next((item for item in AUTH_BLOCK_MARKERS if item in visible), None)
+        path_lower = urlparse(href).path.casefold()
+        login_path = any(token in path_lower for token in (
+            "/login", "/signin", "/sign-in", "/sso/", "/oauth2/", "/cas/login",
+        ))
+        if auth_marker or login_path:
+            raise PublisherAccessBlocked(
+                401, "WebVPN/SSO login or expired-session page detected"
+            )
         if "access denied" in visible or "forbidden" in visible:
             raise PublisherAccessBlocked(403, "publisher returned an access-denied page")
         return href, title, body.casefold()
@@ -541,6 +557,12 @@ class VpnBrowserSession:
         if status in {401, 403, 407, 429, 451, 503}:
             raise PublisherAccessBlocked(
                 status, "publisher binary endpoint refused or throttled the request"
+            )
+        if status == 200 and ctype.split(";", 1)[0].strip().casefold() in {
+            "text/html", "application/xhtml+xml",
+        }:
+            raise PublisherAccessBlocked(
+                None, "publisher binary endpoint redirected to an HTML login or error page"
             )
         if status == 413:
             raise BrowserSessionError(

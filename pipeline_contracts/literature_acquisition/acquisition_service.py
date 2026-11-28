@@ -63,6 +63,7 @@ class LiteratureAcquisitionService:
         self.random_uniform = random_uniform
         self._blocked_publishers: set[str] = set()
         self._blocked_lock = threading.RLock()
+        self._access_denied = threading.Event()
 
     def _output_root(self, run_root: str | Path) -> Path:
         configured = Path(self.config.output_dir).expanduser()
@@ -596,6 +597,11 @@ class LiteratureAcquisitionService:
             "MISSING_REQUIRED_SI_EVIDENCE",
         }:
             record["status"] = "PARTIAL"
+        if record.get("si_source_status") == "PARTIAL_SI_UNSUPPORTED":
+            # Keep incomplete multi-file provenance visible even when the first
+            # downloaded SI file parsed successfully.
+            record["si_dependency_status"] = "PARTIAL_SI_UNSUPPORTED"
+            record["status"] = "PARTIAL"
         return record
 
     def acquire(
@@ -606,6 +612,7 @@ class LiteratureAcquisitionService:
     ) -> dict[str, Any]:
         root = Path(run_root).expanduser().resolve()
         output_root = self._output_root(root)
+        self._access_denied.clear()
         enabled = bool(self.config.enabled or enabled_override)
         targets: list[tuple[LiteratureTarget, Any]] = []
         skipped: list[dict[str, Any]] = []
@@ -715,6 +722,12 @@ class LiteratureAcquisitionService:
                     workspace_dir=output_root / "browser_sessions",
                 ) as vpn:
                     for position, (target, publisher) in enumerate(assigned):
+                        if self._access_denied.is_set():
+                            harvested.append(self._safe_record(
+                                target, publisher.key, "UNAVAILABLE",
+                                "STOPPED_AFTER_UNRECOVERABLE_PUBLISHER_ACCESS_BLOCK",
+                            ) | {"account_id": account_id})
+                            continue
                         with self._blocked_lock:
                             is_blocked = publisher.key in self._blocked_publishers
                         if is_blocked:
@@ -744,20 +757,22 @@ class LiteratureAcquisitionService:
                                 failures = 0
                             for diagnostic in result.get("diagnostics", []):
                                 if diagnostic.get("status") == "BLOCKED":
+                                    self._access_denied.set()
                                     with self._blocked_lock:
                                         self._blocked_publishers.add(publisher.key)
                             result["account_id"] = account_id
                             harvested.append(result)
                         except PublisherAccessBlocked as exc:
+                            self._access_denied.set()
                             with self._blocked_lock:
                                 self._blocked_publishers.add(publisher.key)
-                            failures += 1
                             harvested.append({
-                                **self._safe_record(target, publisher.key, "PARTIAL",
+                                **self._safe_record(target, publisher.key, "BLOCKED",
                                                     f"ACCESS_BLOCKED: {exc}"),
                                 "account_id": account_id, "access_blocked": True,
-                                "cooldown_seconds": self.config.cooldown_seconds,
+                                "unrecoverable": True,
                             })
+                            break
                         except BrowserSessionError as exc:
                             # One bounded CDP/browser recovery; no repeated retries.
                             try:
@@ -775,9 +790,16 @@ class LiteratureAcquisitionService:
                                     failures = 0 if result.get("main_pdf") else failures + 1
                                     continue
                             except PublisherAccessBlocked as blocked:
+                                self._access_denied.set()
                                 with self._blocked_lock:
                                     self._blocked_publishers.add(publisher.key)
-                                exc = blocked
+                                harvested.append({
+                                    **self._safe_record(target, publisher.key, "BLOCKED",
+                                                        f"ACCESS_BLOCKED_DURING_RECOVERY: {blocked}"),
+                                    "account_id": account_id, "access_blocked": True,
+                                    "unrecoverable": True,
+                                })
+                                break
                             except Exception as recovery_error:
                                 exc = BrowserSessionError(
                                     f"browser/CDP operation failed; bounded recovery failed: {type(recovery_error).__name__}"
@@ -793,6 +815,19 @@ class LiteratureAcquisitionService:
                                 target, publisher.key, "FAILED",
                                 f"{type(exc).__name__}: {exc}",
                             ) | {"account_id": account_id})
+            except PublisherAccessBlocked as exc:
+                self._access_denied.set()
+                if assigned:
+                    first_target, first_publisher = assigned[0]
+                    harvested.append(self._safe_record(
+                        first_target, first_publisher.key, "BLOCKED",
+                        f"ACCESS_BLOCKED_DURING_SESSION_START: {exc}",
+                    ) | {"account_id": account_id, "access_blocked": True, "unrecoverable": True})
+                    for target, publisher in assigned[1:]:
+                        harvested.append(self._safe_record(
+                            target, publisher.key, "UNAVAILABLE",
+                            "STOPPED_AFTER_UNRECOVERABLE_PUBLISHER_ACCESS_BLOCK",
+                        ) | {"account_id": account_id})
             except BrowserUnavailable as exc:
                 harvested.extend(self._safe_record(
                     target, publisher.key, "UNAVAILABLE", str(exc),
@@ -832,7 +867,9 @@ class LiteratureAcquisitionService:
                 len((item.get("registration") or {}).get("artifacts") or []) for item in results
             ),
         }
+        report["security"]["publisher_access_blocked"] = self._access_denied.is_set()
         report["status"] = (
+            "BLOCKED" if self._access_denied.is_set() else
             "COMPLETE" if results and all(item.get("status") in {
                 "FULL_TEXT_PLUS_SI", "FULL_TEXT_ONLY"
             } for item in results) else

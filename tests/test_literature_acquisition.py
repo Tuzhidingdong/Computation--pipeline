@@ -28,7 +28,7 @@ from pipeline_contracts.literature_acquisition.publisher_registry import (
 from pipeline_contracts.literature_acquisition.schemas import validate_source_package
 from pipeline_contracts.literature_acquisition.source_preprocessor import SourcePreprocessor
 from pipeline_contracts.literature_acquisition.vpn_session import (
-    BrowserSessionError, VpnBrowserSession, discover_cookie_accounts,
+    BrowserSessionError, PublisherAccessBlocked, VpnBrowserSession, discover_cookie_accounts,
 )
 
 
@@ -81,9 +81,9 @@ class _FakeCDP:
     def eval(self, expression, await_promise=False, **kwargs):
         self.calls.append(("eval", expression))
         if "downloadSupplement" in expression:
-            return ["https://onlinelibrary.wiley.com/supplement.bin"]
+            return getattr(self, "supplement_links", ["https://onlinelibrary.wiley.com/supplement.bin"])
         if "document.querySelectorAll('a[href]')" in expression:
-            return []
+            return getattr(self, "article_links", [])
         return True
 
     def call(self, method, params=None, **kwargs):
@@ -220,7 +220,71 @@ def test_crossref_pii_elsevier_dom_print_pdf_and_mmc_strategy(tmp_path):
     assert Path(result["main_pdf"]).is_file()
     assert result["main_pdf_page_count"] >= 1
     assert any(call[0] == "Page.printToPDF" for call in vpn.cdp.calls)
+    assert result["method"] == "HTML_PRINT_RENDERING"
+    assert result["rendering_type"] == "HTML_PRINT_RENDERING"
     assert result["main_file"]["sha256"] == hashlib.sha256(Path(result["main_pdf"]).read_bytes()).hexdigest()
+
+
+def test_elsevier_login_redirect_is_rejected_before_dom_print(tmp_path):
+    harvester = PaperHarvester(tmp_path / "elsevier-login", min_pdf_bytes=100)
+
+    class _LoginVPN(_FakeVPN):
+        def navigate(self, url, wait_secs=0):
+            self.visited.append(url)
+            return "https://vpn.example/sso/login", "Sign in", "Your session has expired."
+
+    vpn = _LoginVPN(_pdf_bytes())
+    with pytest.raises(PublisherAccessBlocked):
+        harvester.harvest_elsevier(
+            vpn, "https://vpn.example/https/redacted/", "10.1016/j.synthetic.1", "S123456789",
+        )
+    assert not any(call[0] == "Page.printToPDF" for call in vpn.cdp.calls)
+
+
+def test_elsevier_multiple_si_links_are_marked_partial_and_not_merged(tmp_path):
+    harvester = PaperHarvester(tmp_path / "elsevier-multiple-si", min_pdf_bytes=100)
+    vpn = _FakeVPN(_pdf_bytes())
+    vpn.cdp.article_links = [
+        "https://ars.els-cdn.com/content/image/si-one",
+        "https://ars.els-cdn.com/content/image/si-two",
+    ]
+    main, si = harvester.harvest_elsevier(
+        vpn, "https://vpn.example/https/redacted/", "10.1016/j.synthetic.2", "S123456789",
+    )
+    assert main and Path(main).is_file()
+    assert si is None
+    diagnostic = next(item for item in harvester.diagnostics if item["stage"] == "SI_SOURCES")
+    assert diagnostic["status"] == "PARTIAL_SI_UNSUPPORTED"
+    assert "2 distinct Elsevier SI links" in diagnostic["diagnostic"]
+    assert len(vpn.fetched) == 0
+
+
+def test_wiley_multiple_si_links_keep_explicit_unsupported_status(tmp_path):
+    harvester = PaperHarvester(tmp_path / "wiley-multiple-si", min_pdf_bytes=100)
+    vpn = _FakeVPN(_pdf_bytes(), _docx(tmp_path / "multi-si.docx").read_bytes())
+    vpn.cdp.supplement_links = [
+        "https://onlinelibrary.wiley.com/downloadSupplement?id=one",
+        "https://onlinelibrary.wiley.com/downloadSupplement?id=two",
+    ]
+    main, si = harvester.harvest_wiley(
+        vpn, "https://onlinelibrary.wiley.com/", "10.1002/synthetic.multi",
+    )
+    assert main and si
+    assert len([url for url in vpn.fetched if "downloadSupplement" in url]) == 1
+    diagnostic = next(item for item in harvester.diagnostics if item["stage"] == "SI_SOURCES")
+    assert diagnostic["status"] == "PARTIAL_SI_UNSUPPORTED"
+
+
+def test_publisher_access_block_is_not_downgraded_or_replaced_by_cached_pdf(tmp_path):
+    harvester = PaperHarvester(tmp_path / "blocked", min_pdf_bytes=100)
+    class _BlockedVPN(_FakeVPN):
+        def navigate(self, url, wait_secs=0):
+            raise PublisherAccessBlocked(403, "synthetic access denied")
+    with pytest.raises(PublisherAccessBlocked):
+        harvester.acquire(
+            {"doi": "10.1016/j.synthetic.blocked", "title": "Synthetic"},
+            "elsevier", _BlockedVPN(_pdf_bytes()), "https://vpn.example/https/redacted/",
+        )
 
 
 def test_wiley_pdfdirect_and_download_supplement_strategy(tmp_path):
@@ -257,6 +321,31 @@ def test_pdf_zip_and_docx_magic_bytes_and_html_or_truncated_pdf_rejection(tmp_pa
         harvester._write_pdf("10.1000/bad", b"<html>200 login page</html>")
     with pytest.raises(Exception):
         harvester._write_pdf("10.1000/truncated", b"%PDF-1.7 broken")
+
+
+def test_vpn_navigate_stops_on_webvpn_sso_expired_session_page(tmp_path):
+    config = AcquisitionConfig.from_mapping({
+        "cookie_dir": str(tmp_path), "output_dir": str(tmp_path / "out"),
+    }, base_dir=tmp_path)
+    session = VpnBrowserSession(tmp_path / "unused.json", config=config)
+
+    class _CDP:
+        def call(self, method, params=None, **kwargs):
+            return {}
+        def eval(self, expression, **kwargs):
+            if expression == "document.readyState":
+                return "complete"
+            if expression == "location.href":
+                return "https://vpn.example/sso/login"
+            if expression == "document.title":
+                return "Sign in"
+            if "document.body" in expression:
+                return "Your session has expired. Please sign in to continue."
+            return ""
+
+    session.cdp = _CDP()
+    with pytest.raises(PublisherAccessBlocked, match="SSO login or expired-session"):
+        session.navigate("https://vpn.example/https/publisher.example/article", wait_secs=0)
 
 
 def test_cached_pdf_is_revalidated_by_magic_pymupdf_size_sha_and_page_count(tmp_path):

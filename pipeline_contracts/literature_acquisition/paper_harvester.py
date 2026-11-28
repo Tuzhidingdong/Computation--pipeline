@@ -18,7 +18,7 @@ import mimetypes
 import zipfile
 import tempfile
 import threading
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlparse
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Optional, Tuple
@@ -42,6 +42,7 @@ class PaperHarvester:
         self.diagnostics: list[dict[str, Any]] = []
         self._manifest_lock = threading.Lock()
         self._manifest_path = Path(self.output_dir) / "harvest_manifest.json"
+        self._multiple_si_sources = False
 
     @staticmethod
     def safe_filename(doi: str) -> str:
@@ -235,6 +236,7 @@ class PaperHarvester:
         if not doi:
             return {"status": "FAILED", "diagnostic": "DOI_MISSING"}
         self.diagnostics = []
+        self._multiple_si_sources = False
         main = self._cached_pdf(doi)
         si = None
         source_url = None
@@ -257,10 +259,10 @@ class PaperHarvester:
                 return {"status": "NOT_IMPLEMENTED", "doi": doi, "main_pdf": None, "si_file": None,
                         "diagnostics": [{"stage": "PUBLISHER", "status": "NOT_IMPLEMENTED"}]}
         except PublisherAccessBlocked as exc:
+            # An access denial is an unrecoverable acquisition boundary. Do not
+            # downgrade it to FAILED or silently fall back to a cached PDF.
             self._diagnose(doi, "PUBLISHER_ACCESS", str(exc), status="BLOCKED")
-            main = self._cached_pdf(doi)
-            si = None
-            blocked = True
+            raise
         except Exception as exc:
             self._diagnose(doi, "PUBLISHER_HARVEST", f"{type(exc).__name__}: {exc}", status="FAILED")
             main = self._cached_pdf(doi)
@@ -298,8 +300,13 @@ class PaperHarvester:
             "main_file": self._file_metadata(main) if main else None,
             "si_file_metadata": self._file_metadata(si) if si_valid and si else None,
             "diagnostics": list(self.diagnostics),
-            "method": {"elsevier": "crossref_pii_cdp_render_print_pdf",
+            "method": {"elsevier": "HTML_PRINT_RENDERING",
                        "wiley": "pdfdirect_downloadSupplement", "iop_ecs": "article_doi_pdf_endpoint"}[publisher_key],
+            "rendering_type": "HTML_PRINT_RENDERING" if publisher_key == "elsevier" else None,
+            "si_source_status": (
+                "PARTIAL_SI_UNSUPPORTED" if self._multiple_si_sources
+                else "AVAILABLE" if si_valid else "NOT_AVAILABLE"
+            ),
         }
 
     @staticmethod
@@ -325,12 +332,27 @@ class PaperHarvester:
         main_path = self._cached_pdf(doi)
         si_path = None
         url = f"{sd_base}science/article/pii/{pii}"
-        vpn.navigate(url, wait_secs=9)
+        final_href, final_title, final_body = vpn.navigate(url, wait_secs=9)
+        expected_path = f"/science/article/pii/{pii}".casefold()
+        final_path = unquote(urlparse(final_href).path).casefold().rstrip("/")
+        if (not final_title.strip() or not final_body.strip()
+                or not final_path.endswith(expected_path)):
+            raise PublisherAccessBlocked(
+                None, "Elsevier navigation did not resolve to the expected article PII page"
+            )
 
         # Retain the original ScienceDirect MMC/ars.els-cdn.com SI discovery strategy.
         try:
             links = vpn.cdp.eval("Array.from(document.querySelectorAll('a[href]')).map(a => a.href)") or []
             mmc_links = [link for link in links if "mmc" in link.lower() or "ars.els-cdn.com" in link.lower()]
+            if len(mmc_links) > 1:
+                self._multiple_si_sources = True
+                self._diagnose(
+                    doi, "SI_SOURCES",
+                    f"Detected {len(mmc_links)} distinct Elsevier SI links; only the first is retained. "
+                    "Exact per-file Artifact lineage for multiple SI sources is unsupported.",
+                    status="PARTIAL_SI_UNSUPPORTED",
+                )
             if mmc_links:
                 data, _ = vpn.fetch_binary(mmc_links[0], max_bytes=self.max_download_bytes)
                 if data:
@@ -413,7 +435,15 @@ class PaperHarvester:
             links = vpn.cdp.eval(
                 """Array.from(document.querySelectorAll('a[href*="downloadSupplement"]')).map(a => a.href)"""
             ) or []
-            for link in links:
+            if len(links) > 1:
+                self._multiple_si_sources = True
+                self._diagnose(
+                    doi, "SI_SOURCES",
+                    f"Detected {len(links)} distinct Wiley SI links; only the first is retained. "
+                    "Exact per-file Artifact lineage for multiple SI sources is unsupported.",
+                    status="PARTIAL_SI_UNSUPPORTED",
+                )
+            for link in links[:1]:
                 try:
                     data, _ = vpn.fetch_binary(link, max_bytes=self.max_download_bytes)
                     if data:
