@@ -412,6 +412,14 @@ def test_source_package_pages_tables_and_figures_become_evidence_with_artifactre
     )
     package_dir = Path(result["package_dir"])
     package = result["package"]
+    raw_sha = hashlib.sha256(main.read_bytes()).hexdigest()
+    raw_artifact_id = "mock-literature-original-main"
+    raw_artifact_ref = {
+        "artifact_id": raw_artifact_id, "sha256": raw_sha,
+        "format_id": "mock/pdf", "media_type": "application/pdf",
+        "uri": "mock://data-analysis/" + raw_artifact_id,
+        "storage_mode": "mock", "source_system": "Mock:Data_analysis", "mock": True,
+    }
     files = {}
     for path in package_dir.rglob("*"):
         if path.is_file():
@@ -440,7 +448,21 @@ def test_source_package_pages_tables_and_figures_become_evidence_with_artifactre
             "artifact_registration_status": "REGISTERED",
             "registration": {
                 "status": "REGISTERED", "mock_only": True,
-                "artifacts": list(files.values()), "by_relative_path": files,
+                "original_artifacts": [{
+                    "status": "REGISTERED", "role": "MAIN",
+                    "artifact_id": raw_artifact_id, "sha256": raw_sha,
+                    "raw_file_sha256": raw_sha, "verified": True, "mock": True,
+                    "artifact_ref": raw_artifact_ref,
+                }],
+                "artifacts": list(files.values()),
+                "by_relative_path": {
+                    **files,
+                    "MAIN_PDF": {
+                        "artifact_id": raw_artifact_id, "sha256": raw_sha,
+                        "verified": True, "mock": True,
+                        "artifact_ref": raw_artifact_ref,
+                    },
+                },
             },
         }],
     }
@@ -597,8 +619,11 @@ def test_one_account_worker_failure_does_not_cancel_other_account(tmp_path):
                 "diagnostics": [], "source_url": "https://www.sciencedirect.com/article/example",
             }
 
+    api = _MockDataAnalysis(tmp_path / "data-analysis-project" / "artifacts")
     service = LiteratureAcquisitionService(
-        config, session_factory=_GoodSession, harvester_factory=_Harvester,
+        config, data_analysis_api=api,
+        data_analysis_project_root=tmp_path / "data-analysis-project",
+        session_factory=_GoodSession, harvester_factory=_Harvester,
         account_discoverer=lambda _: [
             {"account_id": "account-01", "cookie_file": "broken"},
             {"account_id": "account-02", "cookie_file": "good"},
@@ -617,7 +642,9 @@ def test_one_account_worker_failure_does_not_cancel_other_account(tmp_path):
     )
     assert report["summary"]["processed"] == 2
     assert any(item.get("status") == "UNAVAILABLE" for item in report["records"])
-    assert any(item.get("main_pdf") == str(main) for item in report["records"])
+    successful = [item for item in report["records"] if item.get("main_pdf") == str(main)]
+    assert successful
+    assert successful[0]["artifact_registration_status"] == "REGISTERED"
 
 
 
@@ -811,7 +838,7 @@ def test_source_package_registration_e2e_marks_mock_artifacts_and_links_evidence
         profile={}, enabled_override=True,
         project_run_id="mock-project-run-01",
     )
-    assert report["status"] == "COMPLETE"
+    assert report["status"] == "COMPLETE", json.dumps(report, ensure_ascii=False, default=str)
     record = next(item for item in report["records"] if item.get("doi"))
     assert record["artifact_registration_status"] == "REGISTERED"
     assert record["registration"]["mock_only"] is True
@@ -1071,6 +1098,7 @@ def test_si_original_registration_failure_keeps_verified_main_and_blocks_require
         project_run_id="synthetic-si-registration-failure",
     )
     record = next(item for item in report["records"] if item.get("doi"))
+    assert "original_artifacts" in record, json.dumps(report, ensure_ascii=False, default=str)
     original_by_role = {item["role"]: item for item in record["original_artifacts"]}
     assert original_by_role["MAIN"]["status"] == "REGISTERED"
     assert original_by_role["MAIN"]["verified"] is True
