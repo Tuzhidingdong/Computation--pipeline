@@ -1287,7 +1287,22 @@ class TestScientificReasoningVerticalSliceE2E(unittest.TestCase):
                 dossier_rows = pipeline.lifecycle.research_dossiers(run_id)
                 row = next(item for item in dossier_rows if item["dossier_id"] == result["dossier_id"])
                 artifact_ref = row["metadata"]["dossier_artifact"]
-                self.assertEqual(artifact_ref["status"], "REGISTERED")
+                self.assertEqual(
+                    artifact_ref["status"], "REGISTERED",
+                    msg=json.dumps({
+                        "dossier_artifact": artifact_ref,
+                        "literature_evidence_packages": row["metadata"]["literature_evidence_packages"],
+                        "raw_source_artifact_ids": row["metadata"]["raw_source_artifact_ids"],
+                        "fake_registry": [
+                            {
+                                "artifact_id": item["artifact_id"],
+                                "source_artifact_ids": item["source_artifact_ids"],
+                                "metadata": item["metadata"],
+                            }
+                            for item in api.registered
+                        ],
+                    }, ensure_ascii=False, default=str),
+                )
                 self.assertTrue(artifact_ref["artifact_id"])
                 self.assertTrue(artifact_ref["mock"])
                 package_ref = row["metadata"]["literature_evidence_packages"][0]
