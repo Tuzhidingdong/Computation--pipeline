@@ -1455,8 +1455,83 @@ class TestScientificReasoningVerticalSliceE2E(unittest.TestCase):
                 self.assertEqual(set(records[0]["evidence_ids"]), evidence_ids)
                 self.assertTrue(parent_bundle_path.is_file())
                 self.assertTrue((output_root / run_id / "manifest.json").is_file())
+
+                # Export reviewable synthetic acceptance artifacts only when CI
+                # supplies a destination. These are not real project/science outputs.
+                export_value = os.environ.get("SCIENTIFIC_REASONING_VERTICAL_SLICE_ARTIFACT_DIR")
+                if export_value:
+                    export_root = Path(export_value)
+                    export_root.mkdir(parents=True, exist_ok=True)
+                    pipeline.close()
+                    pipeline = None
+                    shutil.copytree(
+                        output_root / run_id, export_root / "parent_project_run",
+                        dirs_exist_ok=True,
+                    )
+                    shutil.copytree(
+                        output_root / child_id, export_root / "approved_child_project_run",
+                        dirs_exist_ok=True,
+                    )
+                    shutil.copytree(
+                        negative_output_root / negative_run_id,
+                        export_root / "no_executor_project_run",
+                        dirs_exist_ok=True,
+                    )
+                    shutil.copytree(
+                        data_root / "data" / "derived" / "pipeline_literature",
+                        export_root / "data_analysis_mock" / "data" / "derived" / "pipeline_literature",
+                        dirs_exist_ok=True,
+                    )
+                    shutil.copytree(
+                        data_root / "mock_data_analysis_registry",
+                        export_root / "data_analysis_mock" / "mock_data_analysis_registry",
+                        dirs_exist_ok=True,
+                    )
+                    shutil.copy2(state_db, export_root / "workflow_store.sqlite")
+                    shutil.copy2(negative_state_db, export_root / "no_executor_workflow_store.sqlite")
+                    shutil.copy2(raw_source_path, export_root / "synthetic-main-source.pdf")
+                    shutil.copy2(profile_path, export_root / "approved_project_profile.json")
+                    shutil.copy2(negative_profile_path, export_root / "no_executor_project_profile.json")
+                    shutil.copy2(parent_source, export_root / "original_frozen_source.docx")
+                    export_manifest = {
+                        "classification": "SYNTHETIC_FIXTURE_ONLY",
+                        "real_literature_acquisition": False,
+                        "real_data_analysis_api": False,
+                        "real_host_skill_executor": False,
+                        "real_scientific_assessment": False,
+                        "parent_project_run_id": run_id,
+                        "approved_child_project_run_id": child_id,
+                        "no_executor_project_run_id": negative_run_id,
+                        "dossier_id": dossier["dossier_id"],
+                        "dossier_canonical_sha256": dossier["dossier_sha256"],
+                        "dossier_json_relative_path": str(dossier_path.relative_to(output_root / run_id)),
+                        "dossier_markdown_relative_path": str(markdown_path.relative_to(output_root / run_id)),
+                        "parent_planning_bundle_sha256": parent_bundle_sha,
+                        "child_planning_bundle_sha256": _sha(child_bundle_path),
+                        "decision_record_id": approved["decision_record"]["decision_record_id"],
+                        "evidence_ids": sorted(evidence_ids),
+                        "dossier_artifact": artifact_ref,
+                        "literature_evidence_packages": row["metadata"]["literature_evidence_packages"],
+                        "workflow_store_database": "workflow_store.sqlite",
+                        "no_executor_workflow_store_database": "no_executor_workflow_store.sqlite",
+                    }
+                    (export_root / "SYNTHETIC_ACCEPTANCE_MANIFEST.json").write_text(
+                        json.dumps(export_manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+                        encoding="utf-8",
+                    )
+                    (export_root / "README_SYNTHETIC_ONLY.md").write_text(
+                        "# Synthetic Scientific Reasoning Vertical Slice\n\n"
+                        "All Project Runs, literature records, excerpts, source bytes, Skill executor "
+                        "responses and Data_analysis registry rows in this archive are deterministic "
+                        "test fixtures. They are not real publications, real Data_analysis Artifacts, "
+                        "or scientific conclusions. The archive exists only to inspect the tested "
+                        "WorkflowStore lineage, Dossier JSON/Markdown, explicit DecisionRecord and "
+                        "recompiled child Planning Bundle.\n",
+                        encoding="utf-8",
+                    )
             finally:
-                pipeline.close()
+                if pipeline is not None:
+                    pipeline.close()
                 _CURRENT_API = None
 
 
