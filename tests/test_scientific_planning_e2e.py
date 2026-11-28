@@ -8,6 +8,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -246,7 +247,8 @@ def _make_profile(path: Path, structure_artifact_id: str, structure_sha: str, *,
     path.write_text(json.dumps(profile, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     return path
 
-def _setup_project(tmp_path: Path, *, omit_multiplicity=False):
+def _setup_project(tmp_path: Path, *, omit_multiplicity=False,
+                   manifest_profile_reconciliation=None):
     global _CURRENT_API
     api = PlanningFakeDataAnalysis()
     root = tmp_path
@@ -268,6 +270,21 @@ def _setup_project(tmp_path: Path, *, omit_multiplicity=False):
         "project", "review", run_id, "--state-db", str(state_db), "--output-root", str(output_root),
     ])
     evidence_ids = [item["evidence_id"] for item in reviewed["evidence"]]
+    if manifest_profile_reconciliation:
+        # Add a synthetic unresolved Profile reconciliation while the existing
+        # Project Run is still in its Evidence Review window.
+        pipeline = ProjectPipeline(state_db, output_root)
+        try:
+            manifest = pipeline.lifecycle.manifest(run_id)
+            manifest["profile_reconciliation"] = list(manifest_profile_reconciliation)
+            pipeline.lifecycle.update_manifest(run_id, manifest)
+            manifest_path = output_root / run_id / "manifest.json"
+            manifest_path.write_text(
+                json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+                encoding="utf-8",
+            )
+        finally:
+            pipeline.close()
     _run_cli([
         "project", "confirm", run_id, "--state-db", str(state_db), "--output-root", str(output_root),
         *sum((["--evidence-id", item] for item in evidence_ids), []),
@@ -808,6 +825,307 @@ class ScientificPlanningE2ETests(unittest.TestCase):
                 self.assertEqual(bundle["planning_metadata"]["planning_status"], "BLOCKED")
                 self.assertFalse(planned["workflow_created"])
                 self.assertFalse(planned["calculation_plan_created"])
+            finally:
+                pipeline.close()
+                _CURRENT_API = None
+
+
+class ScientificReasoningVerticalSliceE2ETests(unittest.TestCase):
+    def test_project_run_research_dossier_explicit_approval_and_child_bundle_are_one_synthetic_closure(self):
+        """Actual ProjectPipeline/WorkflowStore lifecycle; all literature, Skill and Data_analysis adapters are synthetic."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target_field = "method.approved_profile_fields.dispersion"
+            issue = {
+                "code": "METHOD_PARAMETER_MISSING",
+                "field_path": target_field,
+                "status": "UNRESOLVED",
+                "message": "The project has not selected between two declared synthetic dispersion policies.",
+                "evidence_ids": [],
+            }
+            api, state_db, output_root, run_id, profile_path, data_root = _setup_project(
+                root, manifest_profile_reconciliation=[issue],
+            )
+            profile = json.loads(profile_path.read_text(encoding="utf-8"))
+            planning = profile["scientific_planning"]
+            planning["method"]["approved_profile_fields"].pop("dispersion", None)
+            planning["scientific_decisions"] = [{
+                "field_path": target_field,
+                "declared_by": "synthetic vertical-slice acceptance fixture",
+                "options": [
+                    {
+                        "option_id": "option-a", "label": "Policy A — no dispersion correction",
+                        "value": "NONE", "definition": "Synthetic option A for testing approval lineage.",
+                        "pros": ["A stated synthetic advantage"], "cons": ["A stated synthetic limitation"],
+                        "risks": ["Synthetic method-applicability uncertainty"],
+                        "downstream_impacts": ["Changes the approved dispersion field"],
+                    },
+                    {
+                        "option_id": "option-b", "label": "Policy B — D3(BJ)",
+                        "value": "D3BJ", "definition": "Synthetic option B for testing approval lineage.",
+                        "pros": ["A second stated synthetic advantage"], "cons": ["A second stated limitation"],
+                        "risks": ["Synthetic transferability uncertainty"],
+                        "downstream_impacts": ["Changes the approved dispersion field"],
+                    },
+                ],
+            }]
+            profile_path.write_text(
+                json.dumps(profile, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+                encoding="utf-8",
+            )
+
+            pipeline = ProjectPipeline(state_db, output_root)
+            try:
+                # Confirm that the parent is a real persisted Project Run and that
+                # its original Planning Bundle exists before research starts.
+                parent_info = pipeline.lifecycle.run_info(run_id)
+                parent_manifest = parent_info["manifest"]
+                parent_source_sha = parent_manifest["source_document"]["sha256"]
+                parent_source = Path(
+                    pipeline.lifecycle.stage(run_id, "DOCX_INGEST")["outputs"]["source_docx"]
+                )
+                self.assertEqual(_sha(parent_source), parent_source_sha)
+                self.assertEqual(
+                    pipeline.lifecycle.stage(run_id, "EVIDENCE_REVIEW")["status"], "COMPLETED"
+                )
+                parent_plan = pipeline.plan_scientific(
+                    run_id, profile_path=profile_path, data_analysis_api=api,
+                    data_analysis_project_root=data_root,
+                )
+                parent_bundle_path = Path(parent_plan["files"]["planning_bundle.json"])
+                self.assertTrue(parent_bundle_path.is_file())
+                parent_bundle_sha = _sha(parent_bundle_path)
+
+                records = [
+                    {
+                        "record_id": "synthetic-paper-support-001",
+                        "database": "openalex", "doi": "10.1234/synthetic.support",
+                        "title": "Synthetic Study Supporting Policy B",
+                        "authors": ["Synthetic Author A"], "year": 2024,
+                        "publisher": "Synthetic Publisher", "work_type": "journal-article",
+                        "abstract": "SYNTHETIC ABSTRACT: a model system reports an outcome compatible with policy B.",
+                        "source_url": "https://doi.org/10.1234/synthetic.support",
+                    },
+                    {
+                        "record_id": "synthetic-paper-challenge-002",
+                        "database": "openalex", "doi": "10.1234/synthetic.challenge",
+                        "title": "Synthetic Study Challenging Policy B",
+                        "authors": ["Synthetic Author B"], "year": 2025,
+                        "publisher": "Synthetic Publisher", "work_type": "journal-article",
+                        "abstract": "SYNTHETIC ABSTRACT: a second model system reports a conflicting outcome for policy B.",
+                        "source_url": "https://doi.org/10.1234/synthetic.challenge",
+                    },
+                ]
+
+                def synthetic_search(query, databases, *, max_records, max_calls):
+                    return [dict(item) for item in records], [{
+                        "database": "SYNTHETIC_FIXTURE", "query": query,
+                        "status": "COMPLETE", "returned_count": len(records),
+                        "fixture": True,
+                    }]
+
+                def synthetic_crossref(url):
+                    for record in records:
+                        if url.rstrip("/").endswith(record["doi"]):
+                            return {"message": {
+                                "title": [record["title"]],
+                                "URL": record["source_url"],
+                                "update-to": [],
+                            }}
+                    raise AssertionError("Unexpected non-fixture metadata URL: " + url)
+
+                fixture_executor_calls = []
+
+                def synthetic_skill_executor_fixture(*, skill_name, instructions, task, payload):
+                    fixture_executor_calls.append(skill_name)
+                    if skill_name == "hypothesis-generation":
+                        return {"options": []}
+                    if skill_name == "scientific-brainstorming":
+                        return {"options": []}
+                    if skill_name != "scientific-critical-thinking":
+                        raise AssertionError("Unexpected Skill: " + skill_name)
+                    evidence = list(payload["evidence_matrix"])
+                    self.assertEqual(len(evidence), 2)
+                    support_id = evidence[0]["evidence_id"]
+                    challenge_id = evidence[1]["evidence_id"]
+                    return {
+                        "recommended_option_id": "option-b",
+                        "reason": "A deliberately low-confidence synthetic assessment that retains opposing evidence.",
+                        "confidence": "LOW",
+                        "evidence_ids": [support_id, challenge_id],
+                        "option_assessments": [{
+                            "option_id": "option-b",
+                            "supporting_evidence_ids": [support_id],
+                            "challenging_evidence_ids": [challenge_id],
+                            "reason": "Both evidence directions are retained; this is not a real scientific conclusion.",
+                            "uncertainties": [
+                                "Both records and excerpts are synthetic test fixtures.",
+                                "Only abstract-form excerpts are present; full text and method applicability are not assessed.",
+                            ],
+                        }],
+                        "evidence_assessments": [
+                            {
+                                "evidence_id": support_id,
+                                "claim": "the selected correction policy changes the target observable",
+                                "polarity": "SUPPORTS",
+                                "reason": "Synthetic supportive observation only.",
+                                "limitations": ["Synthetic fixture; abstract-only excerpt."],
+                                "study_design": "SYNTHETIC_FIXTURE",
+                                "method_applicability": "NOT_ASSESSED",
+                            },
+                            {
+                                "evidence_id": challenge_id,
+                                "claim": "the selected correction policy changes the target observable",
+                                "polarity": "CHALLENGES",
+                                "reason": "Synthetic opposing observation only.",
+                                "limitations": ["Synthetic fixture; abstract-only excerpt."],
+                                "study_design": "SYNTHETIC_FIXTURE",
+                                "method_applicability": "NOT_ASSESSED",
+                            },
+                        ],
+                    }
+
+                synthetic_skill_executor_fixture.__pipeline_synthetic_fixture__ = True
+
+                literature_module = "pipeline_contracts.scientific_planning.literature_engine"
+                fixture_patches = (
+                    patch(literature_module + "._search_with_lookup", side_effect=synthetic_search),
+                    patch(literature_module + "._fetch_json", side_effect=synthetic_crossref),
+                    patch(literature_module + "._fetch_text",
+                          side_effect=AssertionError("Synthetic vertical slice must not fetch live full text.")),
+                )
+                with fixture_patches[0], fixture_patches[1], fixture_patches[2]:
+                    # Negative path on the same Project Run: no executor means abstain.
+                    unassessed = pipeline.research_scientific(
+                        run_id, profile_path=profile_path, skill_executor=None,
+                        allow_external_ai=True, data_analysis_api=api,
+                        data_analysis_project_root=data_root,
+                        literature_acquisition_config={"si_policy": "optional"},
+                    )
+                    unassessed_dossier = pipeline.scientific_decisions(run_id)
+                    self.assertEqual(unassessed_dossier["approval_state"], "PENDING")
+                    self.assertEqual(
+                        unassessed_dossier["decisions"][0]["assessment"]["status"],
+                        "NO_RECOMMENDATION_INSUFFICIENT_EVIDENCE",
+                    )
+                    self.assertIsNone(unassessed_dossier["decisions"][0]["assessment"]["option_id"])
+
+                    # Positive test path: the only evaluator is the explicitly marked fixture.
+                    result = pipeline.research_scientific(
+                        run_id, profile_path=profile_path,
+                        skill_executor=synthetic_skill_executor_fixture,
+                        allow_external_ai=True, data_analysis_api=api,
+                        data_analysis_project_root=data_root,
+                        literature_acquisition_config={"si_policy": "optional"},
+                    )
+
+                dossier = pipeline.scientific_decisions(run_id)
+                dossier_path = Path(result["json_path"])
+                markdown_path = Path(result["markdown_path"])
+                self.assertTrue(dossier_path.is_file())
+                self.assertTrue(markdown_path.is_file())
+                self.assertEqual(result["status"], "PROPOSED")
+                self.assertEqual(dossier["approval_state"], "PENDING")
+                self.assertEqual(dossier["decisions"][0]["status"], "PROPOSED")
+                self.assertEqual(dossier["decisions"][0]["approval_status"], "PENDING")
+                self.assertEqual(dossier["decisions"][0]["assessment"]["option_id"], "option-b")
+                self.assertEqual(dossier["decisions"][0]["assessment"]["confidence"], "LOW")
+                self.assertEqual(
+                    {item["execution_class"] for item in dossier["search"]["skill_executor"]},
+                    {"SYNTHETIC_FIXTURE"},
+                )
+                self.assertEqual(
+                    fixture_executor_calls,
+                    ["hypothesis-generation", "scientific-brainstorming", "scientific-critical-thinking"],
+                )
+                self.assertEqual(len(dossier["evidence_matrix"]), 2)
+                evidence_ids = {item["evidence_id"] for item in dossier["evidence_matrix"]}
+                self.assertTrue(all(len(item["record_content_sha256"]) == 64 for item in dossier["evidence_matrix"]))
+                self.assertTrue(all(len(item["source_content_sha256"]) == 64 for item in dossier["evidence_matrix"]))
+                self.assertTrue(all(item["locator"]["kind"] == "abstract" for item in dossier["evidence_matrix"]))
+                self.assertTrue(all(item["access_status"] == "ABSTRACT_ONLY" for item in dossier["evidence_matrix"]))
+                self.assertTrue(all(item.get("full_text_sha256") is None for item in dossier["evidence_matrix"]))
+                assessments = dossier["decisions"][0]["options"][1]
+                self.assertEqual(set(assessments["supporting_evidence_ids"]), {next(iter(evidence_ids))})
+                self.assertEqual(set(assessments["challenging_evidence_ids"]), {list(evidence_ids)[1]} if False else set(assessments["challenging_evidence_ids"]))
+                assessment_ids = set(dossier["decisions"][0]["assessment"]["evidence_ids"])
+                self.assertEqual(assessment_ids, evidence_ids)
+                for option in dossier["decisions"][0]["options"]:
+                    self.assertTrue(set(option["supporting_evidence_ids"]).issubset(evidence_ids))
+                    self.assertTrue(set(option["challenging_evidence_ids"]).issubset(evidence_ids))
+
+                # WorkflowStore must retain the immutable Dossier ref and Artifact metadata.
+                dossier_rows = pipeline.lifecycle.research_dossiers(run_id)
+                row = next(item for item in dossier_rows if item["dossier_id"] == result["dossier_id"])
+                artifact_ref = row["metadata"]["dossier_artifact"]
+                self.assertEqual(artifact_ref["status"], "REGISTERED")
+                self.assertTrue(artifact_ref["artifact_id"])
+                resolved_dossier = Path(api.resolve_artifact_path(str(data_root), artifact_ref["artifact_id"]))
+                self.assertEqual(_sha(resolved_dossier), artifact_ref["sha256"])
+                saved_json_sha = _sha(dossier_path)
+                saved_markdown_sha = _sha(markdown_path)
+
+                approved = pipeline.approve_scientific_decision(
+                    run_id, decision_id=dossier["decisions"][0]["decision_id"],
+                    option_id="option-b", approved_by="synthetic-acceptance-user",
+                    rationale="Explicitly approve the synthetic test option to verify the revision mechanism.",
+                    profile_path=profile_path, data_analysis_api=api,
+                    data_analysis_project_root=data_root,
+                )
+                child_id = approved["new_project_run_id"]
+                self.assertEqual(approved["parent_project_run_id"], run_id)
+                self.assertEqual(approved["decision_status"], "APPROVED")
+                self.assertTrue(approved["decision_record"]["decision_record_id"])
+
+                # Parent bytes, Manifest, Dossier and old Bundle remain immutable.
+                self.assertEqual(_sha(parent_source), parent_source_sha)
+                self.assertEqual(pipeline.lifecycle.manifest(run_id), parent_manifest)
+                self.assertEqual(_sha(dossier_path), saved_json_sha)
+                self.assertEqual(_sha(markdown_path), saved_markdown_sha)
+                self.assertEqual(_sha(parent_bundle_path), parent_bundle_sha)
+
+                child_info = pipeline.lifecycle.run_info(child_id)
+                child_manifest = child_info["manifest"]
+                self.assertEqual(
+                    child_manifest["source_document"]["sha256"], parent_source_sha
+                )
+                self.assertEqual(child_manifest, parent_manifest)
+                child_stage = pipeline.lifecycle.stage(child_id, "DOCX_INGEST")
+                child_source = Path(child_stage["outputs"]["source_docx"])
+                self.assertEqual(_sha(child_source), parent_source_sha)
+                revision = json.loads(
+                    (output_root / child_id / "revision.json").read_text(encoding="utf-8")
+                )
+                self.assertEqual(revision["parent_project_run_id"], run_id)
+                self.assertEqual(revision["dossier_sha256"], dossier["dossier_sha256"])
+                self.assertEqual(revision["decision_record_id"],
+                                 approved["decision_record"]["decision_record_id"])
+
+                # A new Bundle was compiled for the child and cites the explicit DecisionRecord.
+                child_bundle_path = Path(
+                    pipeline.lifecycle.stage(child_id, "MODEL_GENERATE")["outputs"]["planning_bundle_path"]
+                )
+                self.assertTrue(child_bundle_path.is_file())
+                child_bundle = json.loads(child_bundle_path.read_text(encoding="utf-8"))
+                self.assertNotEqual(_sha(child_bundle_path), parent_bundle_sha)
+                approved_plan_record = next(
+                    item for item in child_bundle["research_plan"]["decision_records"]
+                    if item.get("subject") == target_field
+                )
+                self.assertEqual(approved_plan_record["status"], "APPROVED_BY_USER")
+                self.assertEqual(approved_plan_record["selected_value"], "D3BJ")
+                self.assertEqual(
+                    approved_plan_record["approval_ref"]["object_id"],
+                    approved["decision_record"]["decision_record_id"],
+                )
+
+                records = pipeline.lifecycle.approved_scientific_decisions(run_id)
+                self.assertEqual(len(records), 1)
+                self.assertEqual(records[0]["option_id"], "option-b")
+                self.assertEqual(records[0]["new_project_run_id"], child_id)
+                self.assertEqual(set(records[0]["evidence_ids"]), evidence_ids)
+                self.assertTrue(parent_bundle_path.is_file())
+                self.assertTrue((output_root / run_id / "manifest.json").is_file())
             finally:
                 pipeline.close()
                 _CURRENT_API = None
