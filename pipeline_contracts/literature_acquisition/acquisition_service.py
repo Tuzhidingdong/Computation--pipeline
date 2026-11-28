@@ -342,7 +342,6 @@ class LiteratureAcquisitionService:
             return "text"
         return "binary"
 
-    @staticmethod
     def _process_target(self, target: LiteratureTarget, publisher, vpn,
                         harvester: PaperHarvester, output_root: Path,
                         run_root: Path) -> dict[str, Any]:
