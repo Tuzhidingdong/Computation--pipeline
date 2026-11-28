@@ -126,7 +126,7 @@ class _MockDataAnalysis:
     def register_inputs(self, project_root, input_path, *, source_class, received_from):
         self.counter += 1
         artifact_id = f"mock-literature-original-{self.counter:04d}"
-        destination = self.root / artifact_id
+        destination = self.root / f"{artifact_id}{Path(input_path).suffix}"
         shutil.copy2(input_path, destination)
         digest = hashlib.sha256(destination.read_bytes()).hexdigest()
         self.paths[artifact_id] = destination
@@ -644,7 +644,8 @@ def test_one_account_worker_failure_does_not_cancel_other_account(tmp_path):
     assert any(item.get("status") == "UNAVAILABLE" for item in report["records"])
     successful = [item for item in report["records"] if item.get("main_pdf") == str(main)]
     assert successful
-    assert successful[0]["artifact_registration_status"] == "REGISTERED"
+    assert successful[0]["original_artifact_registration_status"] == "REGISTERED"
+    assert successful[0]["registration"]["reason"] == "PREPROCESSING_DISABLED"
 
 
 
