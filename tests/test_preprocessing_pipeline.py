@@ -6,7 +6,9 @@ from pathlib import Path
 import pandas as pd
 import pymupdf
 
-from pipeline_contracts.literature_acquisition.package_builder import preprocess_paired_corpus
+from pipeline_contracts.literature_acquisition.package_builder import (
+    _cache_package_valid, preprocess_paired_corpus,
+)
 
 
 def _make_pdf(path: Path, text: str):
@@ -69,6 +71,12 @@ def test_unchanged_package_is_reused():
             "local_si_info": str(si_pdf),
         }])
         first = preprocess_paired_corpus(records, working_dir=root, preprocessed_dir="processed")
+        package_dir = root / "processed" / "10.0000_reuse" / "01_preprocessing"
+        package = json.loads((package_dir / "evidence_index.json").read_text(encoding="utf-8"))
+        cache_diagnostics = []
+        assert _cache_package_valid(
+            package_dir, package, main_pdf, si_pdf, diagnostics=cache_diagnostics,
+        ), "; ".join(cache_diagnostics)
         second = preprocess_paired_corpus(records, working_dir=root, preprocessed_dir="processed")
         assert first.iloc[0]["preprocessing_status"] == "COMPLETE"
         assert first.iloc[0]["preprocessing_action"] == "PROCESSED"

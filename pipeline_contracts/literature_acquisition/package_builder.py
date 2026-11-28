@@ -221,15 +221,31 @@ def _update_package_and_qc(
 
 
 
-def _cache_package_valid(package_dir: Path, package: dict, main_path: Path,
-                         si_path: Path | None) -> bool:
-    """A matching input signature is insufficient: every cached asset is re-hashed."""
+def _cache_package_valid(
+    package_dir: Path, package: dict, main_path: Path, si_path: Path | None,
+    *, diagnostics: List[str] | None = None,
+) -> bool:
+    """A matching input signature is insufficient: every cached asset is re-hashed.
+
+    Optional diagnostics explain a cache miss without weakening any validation.
+    """
+    def reject(reason: str) -> bool:
+        if diagnostics is not None:
+            diagnostics.append(reason)
+        return False
+
     try:
-        from .schemas import validate_source_package
-        validate_source_package(package)
-        input_manifest = _read_json(package_dir / "PREPROCESSING_INPUTS.json") or {}
+        try:
+            from .schemas import validate_source_package
+            validate_source_package(package)
+        except Exception as exc:
+            return reject(f"schema validation failed: {type(exc).__name__}: {exc}")
+
+        input_manifest = _read_json(package_dir / "PREPROCESSING_INPUTS.json")
+        if not isinstance(input_manifest, Mapping):
+            return reject("preprocessing input manifest is missing or invalid")
         stored_inputs = input_manifest.get("inputs") or []
-        # The directly migrated corpus preprocessor stores {"main": ..., "si": ...};
+        # The directly migrated corpus preprocessor stores {main: ..., si: ...};
         # the single-package builder stores a list. Validate both persisted formats.
         if isinstance(stored_inputs, Mapping):
             input_records = [
@@ -239,38 +255,56 @@ def _cache_package_valid(package_dir: Path, package: dict, main_path: Path,
         elif isinstance(stored_inputs, list):
             input_records = [value for value in stored_inputs if isinstance(value, Mapping)]
         else:
-            return False
+            return reject("input manifest 'inputs' has an unsupported shape")
         if not input_records:
-            return False
-        for input_record in input_records:
+            return reject("input manifest contains no source file records")
+        for index, input_record in enumerate(input_records):
             input_path = Path(str(input_record.get("path") or ""))
-            if (not input_path.is_file() or input_path.stat().st_size != input_record.get("size_bytes")
-                    or _sha256(input_path) != input_record.get("sha256")):
-                return False
+            if not input_path.is_file():
+                return reject(f"input record {index} source file is missing")
+            if input_path.stat().st_size != input_record.get("size_bytes"):
+                return reject(f"input record {index} source file size changed")
+            if _sha256(input_path) != input_record.get("sha256"):
+                return reject(f"input record {index} source file SHA-256 changed")
+
         inventory = package.get("inventory") or {}
-        if inventory.get("main_pdf", {}).get("sha256") != _sha256(main_path):
-            return False
+        main_inventory = inventory.get("main_pdf") or {}
+        if main_inventory.get("sha256") != _sha256(main_path):
+            return reject("cached MAIN inventory SHA-256 differs from source bytes")
         if si_path is not None:
             si_hashes = {
                 item.get("sha256") for item in
                 (inventory.get("source_supplementary_files") or inventory.get("supplementary_files") or [])
+                if isinstance(item, Mapping)
             }
-            si_hashes.update(item.get("sha256") for item in (inventory.get("source_archives") or []))
+            si_hashes.update(
+                item.get("sha256") for item in (inventory.get("source_archives") or [])
+                if isinstance(item, Mapping)
+            )
             if _sha256(si_path) not in si_hashes:
-                return False
-        for asset in package.get("media_assets", []):
+                return reject("cached SI inventory does not contain the source file SHA-256")
+
+        for index, asset in enumerate(package.get("media_assets", [])):
             relative = Path(str(asset.get("relative_path") or ""))
             if relative.is_absolute() or ".." in relative.parts:
-                return False
+                return reject(f"cached media asset {index} has an unsafe relative path")
+            if not asset.get("relative_path"):
+                return reject(f"cached media asset {index} has no relative path")
             asset_path = package_dir / relative
-            if not asset_path.is_file() or _sha256(asset_path) != asset.get("sha256"):
-                return False
+            if not asset_path.is_file():
+                return reject(f"cached media asset {index} is missing")
+            if _sha256(asset_path) != asset.get("sha256"):
+                return reject(f"cached media asset {index} SHA-256 changed")
+
         for relative_dir in ("page_text", "extracted_tables", "extracted_figures", "supplementary"):
             if not (package_dir / relative_dir).is_dir():
-                return False
-        return (package_dir / "main_analysis.md").is_file() and (package_dir / "si_analysis.md").is_file()
-    except Exception:
-        return False
+                return reject(f"cached output directory is missing: {relative_dir}")
+        for filename in ("main_analysis.md", "si_analysis.md"):
+            if not (package_dir / filename).is_file():
+                return reject(f"cached analysis output is missing: {filename}")
+        return True
+    except Exception as exc:
+        return reject(f"cache revalidation raised {type(exc).__name__}: {exc}")
 
 
 
