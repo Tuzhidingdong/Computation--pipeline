@@ -64,6 +64,9 @@ class LiteratureAcquisitionService:
         self._blocked_publishers: set[str] = set()
         self._blocked_lock = threading.RLock()
         self._access_denied = threading.Event()
+        # Serialize candidate requests so a denial can stop all queued workers
+        # before any other candidate is sent to a publisher.
+        self._candidate_lock = threading.Lock()
 
     def _output_root(self, run_root: str | Path) -> Path:
         configured = Path(self.config.output_dir).expanduser()
@@ -747,9 +750,26 @@ class LiteratureAcquisitionService:
                                 self.config.min_delay_seconds, self.config.max_delay_seconds
                             ))
                         try:
-                            result = self._process_target(
-                                target, publisher, vpn, harvester, output_root, root,
-                            )
+                            with self._candidate_lock:
+                                if self._access_denied.is_set():
+                                    result = self._safe_record(
+                                        target, publisher.key, "UNAVAILABLE",
+                                        "STOPPED_AFTER_UNRECOVERABLE_PUBLISHER_ACCESS_BLOCK",
+                                    )
+                                else:
+                                    try:
+                                        result = self._process_target(
+                                            target, publisher, vpn, harvester, output_root, root,
+                                        )
+                                    except PublisherAccessBlocked:
+                                        # Set the event before releasing the candidate lock.
+                                        self._access_denied.set()
+                                        raise
+                                    if any(
+                                        item.get("status") == "BLOCKED"
+                                        for item in result.get("diagnostics", [])
+                                    ):
+                                        self._access_denied.set()
                             status = result.get("status")
                             if status in {"FAILED", "UNAVAILABLE", "NOT_IMPLEMENTED"}:
                                 failures += 1
@@ -778,9 +798,25 @@ class LiteratureAcquisitionService:
                             try:
                                 if hasattr(vpn, "recover"):
                                     vpn.recover()
-                                    result = self._process_target(
-                                        target, publisher, vpn, harvester, output_root, root,
-                                    )
+                                    with self._candidate_lock:
+                                        if self._access_denied.is_set():
+                                            result = self._safe_record(
+                                                target, publisher.key, "UNAVAILABLE",
+                                                "STOPPED_AFTER_UNRECOVERABLE_PUBLISHER_ACCESS_BLOCK",
+                                            )
+                                        else:
+                                            try:
+                                                result = self._process_target(
+                                                    target, publisher, vpn, harvester, output_root, root,
+                                                )
+                                            except PublisherAccessBlocked:
+                                                self._access_denied.set()
+                                                raise
+                                            if any(
+                                                item.get("status") == "BLOCKED"
+                                                for item in result.get("diagnostics", [])
+                                            ):
+                                                self._access_denied.set()
                                     result["account_id"] = account_id
                                     result.setdefault("diagnostics", []).append({
                                         "stage": "CDP_RECOVERY", "status": "RECOVERED",

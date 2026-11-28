@@ -324,6 +324,22 @@ def test_pdf_zip_and_docx_magic_bytes_and_html_or_truncated_pdf_rejection(tmp_pa
         harvester._write_pdf("10.1000/truncated", b"%PDF-1.7 broken")
 
 
+def test_vpn_fetch_binary_stops_on_success_status_html_login_redirect(tmp_path):
+    config = AcquisitionConfig.from_mapping({
+        "cookie_dir": str(tmp_path), "output_dir": str(tmp_path / "out"),
+    }, base_dir=tmp_path)
+    session = VpnBrowserSession(tmp_path / "unused.json", config=config)
+
+    class _CDP:
+        def eval(self, expression, **kwargs):
+            return {"status": 200, "ctype": "text/html; charset=utf-8",
+                    "data": base64.b64encode(b"<html>login</html>").decode("ascii")}
+
+    session.cdp = _CDP()
+    with pytest.raises(PublisherAccessBlocked, match="HTML login or error page"):
+        session.fetch_binary("https://publisher.example/article.pdf")
+
+
 def test_vpn_navigate_stops_on_webvpn_sso_expired_session_page(tmp_path):
     config = AcquisitionConfig.from_mapping({
         "cookie_dir": str(tmp_path), "output_dir": str(tmp_path / "out"),
