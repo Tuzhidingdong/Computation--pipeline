@@ -832,7 +832,7 @@ class ScientificPlanningE2ETests(unittest.TestCase):
                 _CURRENT_API = None
 
 
-class ScientificReasoningVerticalSliceE2ETests(unittest.TestCase):
+class TestScientificReasoningVerticalSliceE2E(unittest.TestCase):
     def test_project_run_research_dossier_explicit_approval_and_child_bundle_are_one_synthetic_closure(self):
         """Actual ProjectPipeline/WorkflowStore lifecycle; all literature, Skill and Data_analysis adapters are synthetic."""
         with tempfile.TemporaryDirectory() as tmp:
