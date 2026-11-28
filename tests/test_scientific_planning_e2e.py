@@ -1149,11 +1149,15 @@ class ScientificReasoningVerticalSliceE2ETests(unittest.TestCase):
                     )
                     unassessed_dossier = pipeline.scientific_decisions(run_id)
                     self.assertEqual(unassessed_dossier["approval_state"], "PENDING")
+                    unassessed_target = next(
+                        item for item in unassessed_dossier["decisions"]
+                        if item["subject"] == target_field
+                    )
                     self.assertEqual(
-                        unassessed_dossier["decisions"][0]["assessment"]["status"],
+                        unassessed_target["assessment"]["status"],
                         "NO_RECOMMENDATION_INSUFFICIENT_EVIDENCE",
                     )
-                    self.assertIsNone(unassessed_dossier["decisions"][0]["assessment"]["option_id"])
+                    self.assertIsNone(unassessed_target["assessment"]["option_id"])
 
                     # Positive test path: the only evaluator is the explicitly marked fixture.
                     result = pipeline.research_scientific(
@@ -1168,29 +1172,42 @@ class ScientificReasoningVerticalSliceE2ETests(unittest.TestCase):
                     )
 
                 dossier = pipeline.scientific_decisions(run_id)
+                target_decision = next(
+                    item for item in dossier["decisions"]
+                    if item["subject"] == target_field
+                )
                 dossier_path = Path(result["json_path"])
                 markdown_path = Path(result["markdown_path"])
                 self.assertTrue(dossier_path.is_file())
                 self.assertTrue(markdown_path.is_file())
                 self.assertEqual(result["status"], "PROPOSED")
                 self.assertEqual(dossier["approval_state"], "PENDING")
-                self.assertEqual(dossier["decisions"][0]["status"], "PROPOSED")
-                self.assertEqual(dossier["decisions"][0]["approval_status"], "PENDING")
-                self.assertEqual(dossier["decisions"][0]["assessment"]["option_id"], "option-b")
-                self.assertEqual(dossier["decisions"][0]["assessment"]["confidence"], "LOW")
+                self.assertEqual(target_decision["status"], "PROPOSED")
+                self.assertEqual(target_decision["approval_status"], "PENDING")
+                self.assertEqual(target_decision["assessment"]["option_id"], "option-b")
+                self.assertEqual(target_decision["assessment"]["confidence"], "LOW")
                 self.assertEqual(
                     {item["execution_class"] for item in dossier["search"]["skill_executor"]},
                     {"SYNTHETIC_FIXTURE"},
                 )
-                self.assertEqual(
-                    fixture_executor_calls,
-                    ["hypothesis-generation", "scientific-brainstorming", "scientific-critical-thinking"],
+                genuine_issue_count = sum(
+                    item.get("classification") == "GENUINE_SCIENTIFIC_DECISION"
+                    for item in dossier["issues"]
                 )
+                expected_skill_cycle = [
+                    "hypothesis-generation", "scientific-brainstorming",
+                    "scientific-critical-thinking",
+                ]
+                self.assertGreater(genuine_issue_count, 0)
+                self.assertEqual(len(fixture_executor_calls), genuine_issue_count * 3)
+                for index in range(0, len(fixture_executor_calls), 3):
+                    self.assertEqual(fixture_executor_calls[index:index + 3], expected_skill_cycle)
                 self.assertEqual(len(dossier["evidence_matrix"]), 3)
                 evidence_ids = {item["evidence_id"] for item in dossier["evidence_matrix"]}
-                self.assertTrue(all(len(item["record_content_sha256"]) == 64 for item in dossier["evidence_matrix"]))
                 self.assertTrue(all(len(item["source_content_sha256"]) == 64 for item in dossier["evidence_matrix"]))
                 abstracts = [item for item in dossier["evidence_matrix"] if item["locator"]["kind"] == "abstract"]
+                self.assertEqual(len(abstracts), 2)
+                self.assertTrue(all(len(item["record_content_sha256"]) == 64 for item in abstracts))
                 package_pages = [item for item in dossier["evidence_matrix"] if item.get("evidence_type") == "FULL_TEXT_PAGE"]
                 self.assertEqual(len(abstracts), 2)
                 self.assertEqual(len(package_pages), 1)
@@ -1200,20 +1217,31 @@ class ScientificReasoningVerticalSliceE2ETests(unittest.TestCase):
                 self.assertEqual(package_pages[0]["raw_source_artifact_id"], "synthetic-raw-main")
                 self.assertTrue(package_pages[0]["limitations"])
                 assessed_option = next(
-                    item for item in dossier["decisions"][0]["options"]
+                    item for item in target_decision["options"]
                     if item["option_id"] == "option-b"
+                )
+                support_abstract_id = next(
+                    item["evidence_id"] for item in abstracts
+                    if item["doi"] == "10.1234/synthetic.support"
+                )
+                challenge_abstract_id = next(
+                    item["evidence_id"] for item in abstracts
+                    if item["doi"] == "10.1234/synthetic.challenge"
                 )
                 supporting_ids = set(assessed_option["supporting_evidence_ids"])
                 challenging_ids = set(assessed_option["challenging_evidence_ids"])
+                self.assertEqual(supporting_ids, {support_abstract_id, package_pages[0]["evidence_id"]})
+                self.assertEqual(challenging_ids, {challenge_abstract_id})
                 self.assertEqual(supporting_ids | challenging_ids, evidence_ids)
                 self.assertTrue(supporting_ids.isdisjoint(challenging_ids))
                 polarity = {item["evidence_id"]: item["polarity"] for item in dossier["evidence_matrix"]}
                 self.assertEqual(polarity[next(item["evidence_id"] for item in abstracts if item["doi"] == "10.1234/synthetic.support")], "SUPPORTS")
                 self.assertEqual(polarity[next(item["evidence_id"] for item in abstracts if item["doi"] == "10.1234/synthetic.challenge")], "CHALLENGES")
                 self.assertEqual(polarity[package_pages[0]["evidence_id"]], "SUPPORTS")
-                assessment_ids = set(dossier["decisions"][0]["assessment"]["evidence_ids"])
+                assessment_ids = set(target_decision["assessment"]["evidence_ids"])
                 self.assertEqual(assessment_ids, evidence_ids)
-                for option in dossier["decisions"][0]["options"]:
+                self.assertEqual(len(assessment_ids), 3)
+                for option in target_decision["options"]:
                     self.assertTrue(set(option["supporting_evidence_ids"]).issubset(evidence_ids))
                     self.assertTrue(set(option["challenging_evidence_ids"]).issubset(evidence_ids))
 
@@ -1246,7 +1274,7 @@ class ScientificReasoningVerticalSliceE2ETests(unittest.TestCase):
                 saved_markdown_sha = _sha(markdown_path)
 
                 approved = pipeline.approve_scientific_decision(
-                    run_id, decision_id=dossier["decisions"][0]["decision_id"],
+                    run_id, decision_id=target_decision["decision_id"],
                     option_id="option-b", approved_by="synthetic-acceptance-user",
                     rationale="Explicitly approve the synthetic test option to verify the revision mechanism.",
                     profile_path=profile_path, data_analysis_api=api,
