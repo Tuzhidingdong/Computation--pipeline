@@ -110,8 +110,17 @@ Cookie, or perform a real literature download.
 
 ~~~powershell
 $env:PIPELINE_DATA_ANALYSIS_SOURCE_ROOT = (Resolve-Path ..\Data_analysis_PR11).Path
-python -m pytest -q tests/integration/test_data_analysis_pr11_artifact_chain.py
-Remove-Item Env:PIPELINE_DATA_ANALYSIS_SOURCE_ROOT
+# Keep both Windows temp variables and pytest's temp root short to avoid WinError 206.
+$oldTemp = $env:TEMP; $oldTmp = $env:TMP
+New-Item -ItemType Directory -Force C:\t | Out-Null
+$env:TEMP = 'C:\t'; $env:TMP = 'C:\t'
+try {
+    python -m pytest -q --basetemp C:\t\da-api tests/integration/test_data_analysis_pr11_artifact_chain.py
+    if ($LASTEXITCODE -ne 0) { throw "Real Data_analysis API integration failed: exit $LASTEXITCODE" }
+} finally {
+    $env:TEMP = $oldTemp; $env:TMP = $oldTmp
+    Remove-Item Env:PIPELINE_DATA_ANALYSIS_SOURCE_ROOT
+}
 ~~~
 
 Run the distinct offline Mock and preprocessing regressions:

@@ -250,6 +250,7 @@ def test_pr11_real_data_analysis_artifact_and_literature_evidence_chain(tmp_path
         assert persisted["metadata"]["dossier_artifact"]["artifact_id"] == dossier_ref["artifact_id"]
         assert persisted["metadata"]["dossier_artifact"]["sha256"] == dossier_ref["sha256"]
         assert persisted["metadata"]["literature_evidence_packages"][0]["artifact_id"] == package_ref["artifact_id"]
+        assert persisted["metadata"]["raw_source_artifact_ids"] == parent_ids
     finally:
         store.close()
 
