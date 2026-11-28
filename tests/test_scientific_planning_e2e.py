@@ -827,7 +827,8 @@ class ScientificPlanningE2ETests(unittest.TestCase):
                 self.assertFalse(planned["workflow_created"])
                 self.assertFalse(planned["calculation_plan_created"])
             finally:
-                pipeline.close()
+                if pipeline is not None:
+                    pipeline.close()
                 _CURRENT_API = None
 
 
@@ -1136,18 +1137,49 @@ class ScientificReasoningVerticalSliceE2ETests(unittest.TestCase):
                     patch("pipeline_contracts.literature_acquisition.evidence.source_package_evidence",
                           side_effect=synthetic_source_package_evidence),
                 )
-                with fixture_patches[0], fixture_patches[1], fixture_patches[2], fixture_patches[3], fixture_patches[4]:
-                    # Negative path on the same Project Run: no executor means abstain.
-                    unassessed = pipeline.research_scientific(
-                        run_id, profile_path=profile_path, skill_executor=None,
-                        allow_external_ai=True, data_analysis_api=api,
-                        data_analysis_project_root=data_root,
-                        literature_acquisition_config={
-                            "enabled": True, "si_policy": "optional",
-                            "artifact_format_ids": {"json": "json_records"},
-                        },
-                    )
-                    unassessed_dossier = pipeline.scientific_decisions(run_id)
+                literature_config_path = root / "literature-acquisition.synthetic.json"
+                literature_config_path.write_text(json.dumps({
+                    "enabled": True, "si_policy": "optional",
+                    "artifact_format_ids": {"json": "json_records"},
+                }, ensure_ascii=False, indent=2), encoding="utf-8")
+                integration_holder = {"skill_executor": None}
+
+                def synthetic_integration_factory(
+                    factory_ref, *, project_root, run_root, factory_options,
+                ):
+                    self.assertEqual(factory_ref, "synthetic-test:integration-factory")
+                    return {
+                        "data_analysis_api": api,
+                        "data_analysis_project_root": data_root,
+                        "skill_executor": integration_holder["skill_executor"],
+                    }
+
+                research_cli = [
+                    "project", "research", run_id,
+                    "--state-db", str(state_db),
+                    "--output-root", str(output_root),
+                    "--project-profile", str(profile_path),
+                    "--integration-factory", "synthetic-test:integration-factory",
+                    "--data-analysis-project-root", str(data_root),
+                    "--literature-config", str(literature_config_path),
+                    "--allow-external-ai",
+                ]
+
+                # Route both calls through the standard CLI -> integration-factory
+                # -> ProjectPipeline path. All integrations remain synthetic.
+                pipeline.close()
+                pipeline = None
+                with fixture_patches[0], fixture_patches[1], fixture_patches[2], fixture_patches[3], fixture_patches[4], patch(
+                    "pipeline_contracts.project_pipeline.load_integration_factory",
+                    side_effect=synthetic_integration_factory,
+                ):
+                    integration_holder["skill_executor"] = None
+                    unassessed_result, _ = _run_cli(research_cli)
+                    reader = ProjectPipeline(state_db, output_root)
+                    try:
+                        unassessed_dossier = reader.scientific_decisions(run_id)
+                    finally:
+                        reader.close()
                     self.assertEqual(unassessed_dossier["approval_state"], "PENDING")
                     unassessed_target = next(
                         item for item in unassessed_dossier["decisions"]
@@ -1159,18 +1191,11 @@ class ScientificReasoningVerticalSliceE2ETests(unittest.TestCase):
                     )
                     self.assertIsNone(unassessed_target["assessment"]["option_id"])
 
-                    # Positive test path: the only evaluator is the explicitly marked fixture.
-                    result = pipeline.research_scientific(
-                        run_id, profile_path=profile_path,
-                        skill_executor=synthetic_skill_executor_fixture,
-                        allow_external_ai=True, data_analysis_api=api,
-                        data_analysis_project_root=data_root,
-                        literature_acquisition_config={
-                            "enabled": True, "si_policy": "optional",
-                            "artifact_format_ids": {"json": "json_records"},
-                        },
-                    )
+                    # Positive path: only the explicitly marked synthetic executor is supplied.
+                    integration_holder["skill_executor"] = synthetic_skill_executor_fixture
+                    result, _ = _run_cli(research_cli)
 
+                pipeline = ProjectPipeline(state_db, output_root)
                 dossier = pipeline.scientific_decisions(run_id)
                 target_decision = next(
                     item for item in dossier["decisions"]
@@ -1272,13 +1297,27 @@ class ScientificReasoningVerticalSliceE2ETests(unittest.TestCase):
                 saved_json_sha = _sha(dossier_path)
                 saved_markdown_sha = _sha(markdown_path)
 
-                approved = pipeline.approve_scientific_decision(
-                    run_id, decision_id=target_decision["decision_id"],
-                    option_id="option-b", approved_by="synthetic-acceptance-user",
-                    rationale="Explicitly approve the synthetic test option to verify the revision mechanism.",
-                    profile_path=profile_path, data_analysis_api=api,
-                    data_analysis_project_root=data_root,
-                )
+                pipeline.close()
+                pipeline = None
+                approval_cli = [
+                    "project", "approve-decision", run_id,
+                    "--state-db", str(state_db),
+                    "--output-root", str(output_root),
+                    "--decision-id", target_decision["decision_id"],
+                    "--option-id", "option-b",
+                    "--approved-by", "synthetic-acceptance-user",
+                    "--rationale",
+                    "Explicitly approve the synthetic test option to verify the revision mechanism.",
+                    "--project-profile", str(profile_path),
+                    "--integration-factory", "synthetic-test:integration-factory",
+                    "--data-analysis-project-root", str(data_root),
+                ]
+                with patch(
+                    "pipeline_contracts.project_pipeline.load_integration_factory",
+                    side_effect=synthetic_integration_factory,
+                ):
+                    approved, _ = _run_cli(approval_cli)
+                pipeline = ProjectPipeline(state_db, output_root)
                 child_id = approved["new_project_run_id"]
                 self.assertEqual(approved["parent_project_run_id"], run_id)
                 self.assertEqual(approved["decision_status"], "APPROVED")
