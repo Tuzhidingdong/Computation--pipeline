@@ -1193,7 +1193,11 @@ class TestScientificReasoningVerticalSliceE2E(unittest.TestCase):
 
                     # Positive path: only the explicitly marked synthetic executor is supplied.
                     integration_holder["skill_executor"] = synthetic_skill_executor_fixture
-                    result, _ = _run_cli(research_cli)
+                    # Local full-text evidence is excluded by default. This fixture
+                    # explicitly opts in only for the positive synthetic evaluation.
+                    result, _ = _run_cli(
+                        research_cli + ["--allow-local-evidence-to-external-ai"]
+                    )
 
                 pipeline = ProjectPipeline(state_db, output_root)
                 dossier = pipeline.scientific_decisions(run_id)
