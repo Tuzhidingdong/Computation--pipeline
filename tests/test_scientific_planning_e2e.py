@@ -1209,7 +1209,17 @@ class TestScientificReasoningVerticalSliceE2E(unittest.TestCase):
                 self.assertEqual(dossier["approval_state"], "PENDING")
                 self.assertEqual(target_decision["status"], "PROPOSED")
                 self.assertEqual(target_decision["approval_status"], "PENDING")
-                self.assertEqual(target_decision["assessment"]["option_id"], "option-b")
+                self.assertEqual(
+                    target_decision["assessment"]["option_id"], "option-b",
+                    msg=json.dumps({
+                        "target_issue": [
+                            item for item in dossier["issues"]
+                            if target_field in item.get("affected_fields", [])
+                        ],
+                        "target_decision": target_decision,
+                        "skill_trace": dossier["search"].get("skill_executor", []),
+                    }, ensure_ascii=False, default=str),
+                )
                 self.assertEqual(target_decision["assessment"]["confidence"], "LOW")
                 self.assertEqual(
                     {item["execution_class"] for item in dossier["search"]["skill_executor"]},
