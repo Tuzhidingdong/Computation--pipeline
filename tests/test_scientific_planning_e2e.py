@@ -1022,10 +1022,10 @@ class ScientificReasoningVerticalSliceE2ETests(unittest.TestCase):
                         "raw_source_artifact_id": "synthetic-raw-main",
                         "full_text_sha256": raw_source_sha,
                         "source_content_sha256": hashlib.sha256(
-                            b"SYNTHETIC FIXTURE PAGE — NOT A REAL PAPER"
+                            "SYNTHETIC FIXTURE PAGE — NOT A REAL PAPER".encode("utf-8")
                         ).hexdigest(),
                         "excerpt_sha256": hashlib.sha256(
-                            b"SYNTHETIC FIXTURE PAGE — NOT A REAL PAPER"
+                            "SYNTHETIC FIXTURE PAGE — NOT A REAL PAPER".encode("utf-8")
                         ).hexdigest(),
                         "excerpt": "SYNTHETIC FIXTURE PAGE — NOT A REAL PAPER",
                         "locator": {"kind": "page", "value": "MAIN page 1 (synthetic fixture)"},
