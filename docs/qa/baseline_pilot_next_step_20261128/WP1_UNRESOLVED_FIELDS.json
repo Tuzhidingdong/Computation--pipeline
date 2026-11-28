@@ -1,0 +1,60 @@
+{
+  "source_sha256": {
+    "docx": "eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6",
+    "manifest": "89cc15f4e1dcebc5bb336073b509d0fb0cd1eecb91368b2089d956c472d896fa",
+    "profile": "c4f069ba50d1629d16da8322f976347fd46c154bc3fca541471994b509e6cd96"
+  },
+  "fields": [
+    {
+      "field": "tasks.WP1.orientation_scope",
+      "status": "UNRESOLVED",
+      "current_value": null,
+      "candidate_values_from_profile_and_cli": [
+        "per_catalyst",
+        "across_both_systems"
+      ],
+      "in_frozen_docx": false,
+      "evidence_ids": [
+        "docx-block-000121",
+        "docx-block-000122",
+        "docx-block-000037"
+      ],
+      "required_user_confirmation": "Choose per_catalyst or across_both_systems and provide a rationale.",
+      "command": "resolve-v41-planning --orientation-scope <value>"
+    },
+    {
+      "field": "tasks.WP1.isolated_fragment_spin_candidate_count",
+      "status": "UNRESOLVED_CONFLICT",
+      "detailed_count": 6,
+      "summary_count": 4,
+      "candidate_ids": [
+        "Cu13:M2",
+        "Cu13:M4",
+        "Cu13:M6",
+        "Cu20_support:M1",
+        "Cu20_support:M3",
+        "SnCu20_support:M2"
+      ],
+      "candidate_resolutions": [
+        "retain_all_six",
+        "select_four_explicitly"
+      ],
+      "select_four_requires_explicit_four_ids": true,
+      "in_frozen_docx": "six detailed candidates and summary '4 单点' both present",
+      "evidence_ids": [
+        "docx-block-000079",
+        "docx-block-000080",
+        "docx-block-000030",
+        "docx-block-000122"
+      ],
+      "required_user_confirmation": "Choose retain_all_six or select_four_explicitly; if selecting four, list the exact four candidate IDs.",
+      "command": "resolve-v41-planning --fragment-spin-resolution <value> [--fragment-spin-candidate ID ...]"
+    }
+  ],
+  "not_user_decisions": [
+    "Cu-20 83 atoms / 417 e- and SnCu-20 84 atoms / 426 e- are DOCX facts",
+    "Cu13 M=2/4/6, Cu-20 support M=1/3, SnCu-20 support M=2 are DOCX facts",
+    "complete-model M=2/4 (Cu-20) and M=1/3 (SnCu-20, M=5 conditional) are separate from the six isolated-fragment candidates",
+    "PBE-D3(BJ), DZVP-MOLOPT-SR-GTH, Cu-q11/Sn-q14, 500/60 Ry, MT, PERIODIC NONE are documented facts, not WP1 decisions"
+  ]
+}

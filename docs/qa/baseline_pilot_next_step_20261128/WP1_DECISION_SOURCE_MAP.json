@@ -1,0 +1,245 @@
+{
+  "frozen_docx_sha256": "eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6",
+  "manifest_sha256": "89cc15f4e1dcebc5bb336073b509d0fb0cd1eecb91368b2089d956c472d896fa",
+  "profile_sha256": "c4f069ba50d1629d16da8322f976347fd46c154bc3fca541471994b509e6cd96",
+  "bundle_sha256": "76352a0dec64d4052e9fbe36c77c90ad94d35acd26a9dc6134984f81314e8565",
+  "decisions": [
+    {
+      "decision_id": "WP1_ORIENTATION_SCOPE_UNRESOLVED",
+      "field": "tasks.WP1.orientation_scope",
+      "docx": [
+        {
+          "location": "table 7 row 2 col 2",
+          "text": "1. 搭建电中性 Cu-20（70+13=83 原子, 417 e⁻）与 SnCu-20（71+13=84 原子, 426 e⁻），锁定 Cu-q11 与 Sn-q14；\n2. 校验孤立 Cu13 与中性双核基底自旋初态；\n3. ASE+MACE 预筛多种停靠方位（不单凭 MACE 淘汰拓扑），按化学合理性保留 3–4 个差异化候选送 CP2K（对角化+FD+Broyden）全弛豫，对比 Cu-20（M=2 vs 4）与 SnCu-20（M=1 vs 3）锁定基态。"
+        },
+        {
+          "location": "table 7 row 2 col 3",
+          "text": "碎片自旋校验（4 单点）+\n2 × (3~4) = 6~8 个基态候选全弛豫 + 自旋对比。"
+        },
+        {
+          "location": "paragraph 11",
+          "text": "本方案锁定为“两阶段门控（Two-Stage Gate-Controlled）”执行路线：第一阶段集中资源完成 Cu-20（83 原子）与 SnCu-20（84 原子）两个基态模型的试算与门控验证（Stage 1），在确认结构稳定收敛、奇/偶电子自旋合理、30 Å 非周期盒子通过电子密度尾部检验且基态电子结构清晰后，再放行 6 个吸附态与 ASE 有限位移 Sub-Hessian 计算（Stage 2）。后续仅允许在门控试算中修正实际暴露出的结构或数值问题，不再扩张模型尺寸。"
+        }
+      ],
+      "manifest_evidence": [
+        {
+          "evidence_id": "docx-block-000121",
+          "source": {
+            "part": "word/document.xml",
+            "table": 7,
+            "row": 2,
+            "column": 2
+          },
+          "text": "1. 搭建电中性 Cu-20（70+13=83 原子, 417 e⁻）与 SnCu-20（71+13=84 原子, 426 e⁻），锁定 Cu-q11 与 Sn-q14；\n2. 校验孤立 Cu13 与中性双核基底自旋初态；\n3. ASE+MACE 预筛多种停靠方位（不单凭 MACE 淘汰拓扑），按化学合理性保留 3–4 个差异化候选送 CP2K（对角化+FD+Broyden）全弛豫，对比 Cu-20（M=2 vs 4）与 SnCu-20（M=1 vs 3）锁定基态。"
+        },
+        {
+          "evidence_id": "docx-block-000122",
+          "source": {
+            "part": "word/document.xml",
+            "table": 7,
+            "row": 2,
+            "column": 3
+          },
+          "text": "碎片自旋校验（4 单点）+\n2 × (3~4) = 6~8 个基态候选全弛豫 + 自旋对比。"
+        },
+        {
+          "evidence_id": "docx-block-000037",
+          "source": null,
+          "text": "NOT_FOUND"
+        }
+      ],
+      "task_plan": [
+        {
+          "location": "TASK_PLAN_v1.0.0.md:L192",
+          "text": "- WP1: pre-screen the v4.1-configured set of 15 support/cluster docking orientations; retain 3–4 structurally distinct candidates for DFT relaxation for each catalyst. The manifest must explicitly state whether “15 orientations” applies per catalyst or across both systems before calculating the task count; do not infer this from prose. MACE is a geometry pre-screen only, with the configured `fmax < 0.05 eV/Å`, and cannot be the sole basis for discarding a chemically distinct topology."
+        },
+        {
+          "location": "TASK_PLAN_v1.0.0.md:L435",
+          "text": "- Generate the configured finite set of docking-orientation candidates."
+        },
+        {
+          "location": "TASK_PLAN_v1.0.0.md:L436",
+          "text": "- Use ML pre-screening only within its documented validity range; retain chemically distinct candidates."
+        },
+        {
+          "location": "TASK_PLAN_v1.0.0.md:L437",
+          "text": "- DFT-relax the selected 3–4 structurally distinct candidates per catalyst according to the frozen profile."
+        }
+      ],
+      "profile": {
+        "support_cluster_docking_orientation_count": 15,
+        "orientation_scope": null,
+        "known_blocker": {
+          "code": "WP1_ORIENTATION_SCOPE_UNRESOLVED",
+          "field": "tasks.WP1.orientation_scope",
+          "values": [
+            "per catalyst",
+            "across both systems"
+          ],
+          "blocks_execution": true
+        }
+      },
+      "manifest_diagnostic": {
+        "code": "WP1_ORIENTATION_SCOPE_UNRESOLVED",
+        "severity": "error",
+        "field": "tasks.WP1.orientation_scope",
+        "message": "The 15 docking orientations are not scoped as per catalyst or across both systems.",
+        "candidate_values": [
+          "per_catalyst",
+          "across_both_systems"
+        ],
+        "evidence": [
+          {
+            "source": "projects/corr_dft_v4_1/project_profile.json",
+            "field": "tasks.WP1.support_cluster_docking_orientation_count"
+          }
+        ],
+        "blocks_execution": true
+      },
+      "bundle_status": "BLOCKED"
+    },
+    {
+      "decision_id": "WP1_FRAGMENT_SPIN_COUNT_MISMATCH",
+      "field": "tasks.WP1.isolated_fragment_spin_candidate_count",
+      "docx": [
+        {
+          "location": "table 5 row 6 col 2",
+          "text": "CHARGE = 0；先校验孤立中性 Cu13（M=2, 4, 6）与中性基底（2×Cu²⁺, M=1, 3）自旋初态，再对比完整奇数电子体系 M=2 与 M=4 锁定基态。"
+        },
+        {
+          "location": "table 5 row 6 col 3",
+          "text": "CHARGE = 0；孤立中性基底（1×Cu²⁺ d⁹ + 闭壳层 Sn⁴⁺ d¹⁰, M=2）与 Cu13 组合后，对比完整偶数电子体系 M=1 与 M=3（必要时 M=5）锁定基态。"
+        },
+        {
+          "location": "table 3 row 7 col 3",
+          "text": "先校验孤立碎片自旋初态，再对比完整体系自旋态：Cu-20 测试 M=2 与 M=4，SnCu-20 测试 M=1 与 M=3；全程锁定 Cu-q11 与 Sn-q14。"
+        },
+        {
+          "location": "table 7 row 2 col 3",
+          "text": "碎片自旋校验（4 单点）+\n2 × (3~4) = 6~8 个基态候选全弛豫 + 自旋对比。"
+        }
+      ],
+      "manifest_evidence": [
+        {
+          "evidence_id": "docx-block-000079",
+          "source": {
+            "part": "word/document.xml",
+            "table": 5,
+            "row": 6,
+            "column": 2
+          },
+          "text": "CHARGE = 0；先校验孤立中性 Cu13（M=2, 4, 6）与中性基底（2×Cu²⁺, M=1, 3）自旋初态，再对比完整奇数电子体系 M=2 与 M=4 锁定基态。"
+        },
+        {
+          "evidence_id": "docx-block-000080",
+          "source": {
+            "part": "word/document.xml",
+            "table": 5,
+            "row": 6,
+            "column": 3
+          },
+          "text": "CHARGE = 0；孤立中性基底（1×Cu²⁺ d⁹ + 闭壳层 Sn⁴⁺ d¹⁰, M=2）与 Cu13 组合后，对比完整偶数电子体系 M=1 与 M=3（必要时 M=5）锁定基态。"
+        },
+        {
+          "evidence_id": "docx-block-000030",
+          "source": {
+            "part": "word/document.xml",
+            "table": 3,
+            "row": 7,
+            "column": 3
+          },
+          "text": "先校验孤立碎片自旋初态，再对比完整体系自旋态：Cu-20 测试 M=2 与 M=4，SnCu-20 测试 M=1 与 M=3；全程锁定 Cu-q11 与 Sn-q14。"
+        },
+        {
+          "evidence_id": "docx-block-000122",
+          "source": {
+            "part": "word/document.xml",
+            "table": 7,
+            "row": 2,
+            "column": 3
+          },
+          "text": "碎片自旋校验（4 单点）+\n2 × (3~4) = 6~8 个基态候选全弛豫 + 自旋对比。"
+        }
+      ],
+      "task_plan": [
+        {
+          "location": "TASK_PLAN_v1.0.0.md:L193",
+          "text": "- WP1 spin candidates: isolated Cu13 M=2/4/6; Cu-20 support M=1/3; SnCu-20 support M=2; complete Cu-20 M=2/4; complete SnCu-20 M=1/3 (M=5 only when the configured diagnostic condition requires it)."
+        },
+        {
+          "location": "TASK_PLAN_v1.0.0.md:L204",
+          "text": "The v4.1 description contains workload counts that must be reconciled in a machine-readable task manifest before submission. In particular, the explicitly listed isolated-fragment spin candidates (Cu13 M=2/4/6, Cu-20 support M=1/3, and SnCu-20 support M=2) enumerate six candidate single-point checks, whereas one WP1 summary line reports four fragment single points. The implementation must preserve the stated spin candidates and report the reconciled count; it must not silently omit candidates to match an approximate total."
+        },
+        {
+          "location": "TASK_PLAN_v1.0.0.md:L206",
+          "text": "The task manifest must similarly derive all geometry optimizations, spin comparisons, finite-displacement force calls, gas-phase calculations, SCCS single points, and TZV2P single points directly from explicit task definitions. Do not trust a hand-written aggregate count if the underlying task list disagrees."
+        },
+        {
+          "location": "TASK_PLAN_v1.0.0.md:L440",
+          "text": "- Derive task counts from the manifest, including the isolated-fragment spin-count reconciliation noted in 2.4."
+        },
+        {
+          "location": "TASK_PLAN_v1.0.0.md:L928",
+          "text": "- AC-3.6: Every configured spin candidate is accounted for in the run manifest and final report."
+        }
+      ],
+      "profile": {
+        "isolated_fragment_spin_candidates": {
+          "Cu13": [
+            2,
+            4,
+            6
+          ],
+          "Cu20_support": [
+            1,
+            3
+          ],
+          "SnCu20_support": [
+            2
+          ]
+        },
+        "isolated_fragment_spin_candidate_count": 6,
+        "summary_fragment_single_point_count": 4,
+        "known_blocker": {
+          "code": "WP1_FRAGMENT_SPIN_COUNT_MISMATCH",
+          "field": "tasks.WP1.isolated_fragment_spin_candidate_count",
+          "detailed_list_count": 6,
+          "summary_count": 4,
+          "blocks_execution": true
+        }
+      },
+      "manifest_diagnostic": {
+        "code": "WP1_FRAGMENT_SPIN_COUNT_MISMATCH",
+        "severity": "error",
+        "field": "tasks.WP1.isolated_fragment_spin_candidate_count",
+        "message": "The explicit isolated-fragment spin list contains 6 candidates, but the WP1 summary states 4. An owner must either retain all detailed candidates or identify exactly four selected candidates; no candidate is inferred.",
+        "detailed_list_count": 6,
+        "summary_count": 4,
+        "candidate_ids": [
+          "Cu13:M2",
+          "Cu13:M4",
+          "Cu13:M6",
+          "Cu20_support:M1",
+          "Cu20_support:M3",
+          "SnCu20_support:M2"
+        ],
+        "allowed_resolutions": [
+          "retain_all_six",
+          "select_four_explicitly"
+        ],
+        "evidence": [
+          {
+            "source": "projects/corr_dft_v4_1/project_profile.json",
+            "field": "tasks.WP1.isolated_fragment_spin_candidates"
+          },
+          {
+            "source": "projects/corr_dft_v4_1/project_profile.json",
+            "field": "tasks.WP1.summary_fragment_single_point_count"
+          }
+        ],
+        "blocks_execution": true
+      },
+      "bundle_status": "BLOCKED"
+    }
+  ]
+}
