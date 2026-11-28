@@ -1,0 +1,55 @@
+{
+  "repository": "Tuzhidingdong/Computation--pipeline",
+  "pr": 9,
+  "target_branch": "agent-b/scientific-reasoning-literature-engine-20261128",
+  "pipeline_head": "885df9eee2d3233b99de807474bdf190afafd05c",
+  "data_analysis_head": "489ac0da2999e002add50d8181d8cb92274c7d05",
+  "existing_pipeline_workspace_head": "5e6e26fdf94efbac54182f819f4879c1aafb1d4d",
+  "workspaces_clean": true,
+  "python": "3.12.4",
+  "env_var_after_tests": "cleared",
+  "integration_test": {
+    "command": "python -m pytest -q tests/integration/test_data_analysis_pr11_artifact_chain.py",
+    "status": "FAIL",
+    "exit_code": 1,
+    "result_line": "1 failed, 5 warnings in 0.39s",
+    "failure_location": "tests/integration/test_data_analysis_pr11_artifact_chain.py:206",
+    "exception": "KeyError: 'package_id'",
+    "source_location": "pipeline_contracts/literature_acquisition/literature_evidence.py:239-246",
+    "source_note": "persist_literature_evidence_package() returns canonical_sha256 but no package_id key",
+    "steps_that_passed": [
+      "env var applied; test did not skip",
+      "api_commit == 489ac0da2999e002add50d8181d8cb92274c7d05",
+      "data_analysis.register module origin inside source_root/src",
+      "MAIN and SI ZIP registered as literature_document with matching SHA",
+      "derived main_analysis.md under data/derived with correct parent and resolver SHA",
+      "ZIP-extracted SI member registered as derived Artifact with correct parent",
+      "literature evidence package built and jsonschema-validated",
+      "literature evidence package persisted/registered with matching SHA and all parents"
+    ],
+    "artifacts": {
+      "MAIN": {"artifact_id": "ART-4523A79DAE14439C", "source_class": "literature_document", "format_id": "pdf_document", "sha256": "eb27fdd51cc748958d33a06d3130fca140c86e40cafdaf480f163b7709701725"},
+      "SI_ZIP": {"artifact_id": "ART-E178ACAA6D754F90", "source_class": "literature_document", "format_id": "zip_archive", "sha256": "8dd947760c9fa9451c13c91822b14b20ad80651f6964c8e644d10dd317d3f9c5"},
+      "derived_main_analysis": {"artifact_id": "ART-315AF8FBE612463F", "custody_class": "generated", "format_id": "markdown", "sha256": "c15dc28ee5abfb842cc888a53a3cd3d616239935c4206faade903b3271c249f3", "parent_artifact_ids": ["ART-4523A79DAE14439C"]},
+      "derived_si_member": {"artifact_id": "ART-E78D51C3BB654AFB", "custody_class": "generated", "format_id": "pdf_document", "sha256": "30a80df64143d701f21928064c1abb3d023b6f199c21aae86ea51c86f88d5346", "parent_artifact_ids": ["ART-E178ACAA6D754F90"]},
+      "literature_evidence_package": {"artifact_id": "ART-461A7EF7A7C64123", "custody_class": "generated", "format_id": "json_records", "sha256": "c181f1c0c2b84609d57b492a334b2d02005b00ece64730f31c4786c9bfddccab", "parent_artifact_ids": ["ART-315AF8FBE612463F", "ART-4523A79DAE14439C", "ART-E178ACAA6D754F90", "ART-E78D51C3BB654AFB"]}
+    },
+    "not_reached": ["dossier artifact registration", "WorkflowStore artifact metadata assertions", "negative input rejection tests", "duplicate intake test"]
+  },
+  "regression_test": {
+    "command": "python -m pytest -q tests/test_data_analysis_factory.py tests/test_literature_acquisition.py tests/test_preprocessing_pipeline.py",
+    "status": "FAIL",
+    "exit_code": 1,
+    "result_line": "8 failed, 22 passed, 5 warnings in 3.50s",
+    "failure_cause": "Windows path length limit (WinError 206/3) creating deeply nested pytest tmp preprocessing paths",
+    "not_a_data_analysis_api_failure": true
+  },
+  "safety": {
+    "webvpn_or_publisher_accessed": false,
+    "cookie_read": false,
+    "real_paper_downloaded": false,
+    "cp2k_or_hpc_run": false,
+    "pipeline_or_data_analysis_modified": false
+  },
+  "final_status": "PR9_ARTIFACT_CHAIN_NOT_ACCEPTED"
+}

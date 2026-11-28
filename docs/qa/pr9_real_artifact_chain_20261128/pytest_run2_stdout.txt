@@ -1,0 +1,1459 @@
+.............FFFFF...F..F.F...                                           [100%]
+================================== FAILURES ===================================
+_____________ test_source_package_main_only_is_valid_and_reusable _____________
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_sou....10.1000_main-only-545457b9fdac.a3031c25e24c4d51b5221413474dd3e0.staging/processed/10.1000_main-only/01_preprocessing')
+mode = 511, parents = True, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 206] 文件名或扩展名太长。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+
+During handling of the above exception, another exception occurred:
+
+paired_records =                  doi  ... local_si_info
+0  10.1000/main-only  ...              
+
+[1 rows x 5 columns]
+working_dir = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_source_package_main_only_0/packages/.10.1000_main-only-545457b9fdac.a3031c25e24c4d51b5221413474dd3e0.staging')
+preprocessed_dir = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_source_package_main_only_0/packages/.10.1000_main-only-545457b9fdac.a3031c25e24c4d51b5221413474dd3e0.staging/processed')
+grobid_enabled = False, grobid_url = None, grobid_timeout_seconds = 30
+max_zip_member_bytes = 104857600, max_zip_total_bytes = 536870912
+max_zip_members = 250, progress_callback = None
+
+    def preprocess_paired_corpus(
+        paired_records: pd.DataFrame,
+        *,
+        working_dir: str | Path = ".",
+        preprocessed_dir: str | Path = "runs/preprocessed",
+        grobid_enabled: bool = False,
+        grobid_url: Optional[str] = None,
+        grobid_timeout_seconds: int = 30,
+        max_zip_member_bytes: int = 100 * 1024 * 1024,
+        max_zip_total_bytes: int = 512 * 1024 * 1024,
+        max_zip_members: int = 250,
+        progress_callback: Optional[Callable[[dict], None]] = None,
+    ) -> pd.DataFrame:
+        """Preprocess paired records independently and return rows with QC/status columns.
+    
+        Required columns: doi, local_pdf_path, local_si_info. Paths may be absolute
+        or relative to working_dir. One paper failure does not stop the remaining corpus.
+        """
+        results = paired_records.copy()
+        columns = {
+            "preprocessing_path": "",
+            "preprocessing_status": "PENDING",
+            "preprocessing_action": "",
+            "preprocessing_error": "",
+            "preprocessing_qc_report": "",
+            "preprocessing_grobid_status": "",
+        }
+        for name, default in columns.items():
+            if name not in results.columns:
+                results[name] = default
+    
+        root = Path(working_dir).expanduser().resolve()
+        preprocess_root = _output_path(preprocessed_dir, root)
+    
+        for index, row in results.iterrows():
+            doi = str(row.get("doi", "") or "").strip()
+            paper_id = _safe_name(doi or str(row.get("title", "")) or f"paper_{index}")
+            main_value = str(row.get("local_pdf_path", "") or "").strip()
+            si_value = str(row.get("local_si_info", "") or "").strip()
+            package_dir = preprocess_root / paper_id / "01_preprocessing"
+    
+            try:
+                package_display = str(package_dir.relative_to(root)) if package_dir.is_relative_to(root) else str(package_dir)
+                qc_display = str((package_dir / "PREPROCESSING_QC_REPORT.md").relative_to(root)) \
+                    if (package_dir / "PREPROCESSING_QC_REPORT.md").is_relative_to(root) \
+                    else str(package_dir / "PREPROCESSING_QC_REPORT.md")
+                record = {
+                    "doi": doi,
+                    "preprocessing_path": package_display,
+                    "preprocessing_status": "FAILED",
+                    "preprocessing_action": "",
+                    "preprocessing_error": "",
+                    "preprocessing_qc_report": qc_display,
+                    "preprocessing_grobid_status": "",
+                }
+    
+                if not main_value:
+                    raise FileNotFoundError("A source package requires a local MAIN PDF; SI is optional.")
+                main_path = _resolve_input(main_value, root)
+                si_path = _resolve_input(si_value, root) if si_value else None
+                if not main_path.is_file():
+                    raise FileNotFoundError(f"MAIN PDF not found: {main_path}")
+                if si_path is not None and not si_path.is_file():
+                    raise FileNotFoundError(f"SI source file not found: {si_path}")
+    
+                original_si_record = _make_input_record(si_path) if si_path is not None else None
+                signature_payload = {
+                    "main": _make_input_record(main_path),
+                    "si": original_si_record,
+                    "grobid_enabled": bool(grobid_enabled),
+                    "grobid_url": grobid_url or "",
+                    "grobid_timeout_seconds": int(grobid_timeout_seconds),
+                    "max_zip_member_bytes": int(max_zip_member_bytes),
+                    "max_zip_total_bytes": int(max_zip_total_bytes),
+                }
+                signature = hashlib.sha256(
+                    json.dumps(signature_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+                ).hexdigest()
+                input_manifest = package_dir / "PREPROCESSING_INPUTS.json"
+                previous = _read_json(input_manifest)
+                existing_package = _read_json(package_dir / "evidence_index.json")
+                if (
+                    previous
+                    and previous.get("signature") == signature
+                    and existing_package
+                    and (package_dir / "PREPROCESSING_QC_REPORT.md").is_file()
+                    and _cache_package_valid(package_dir, existing_package, main_path, si_path)
+                ):
+                    package = existing_package
+                    record["preprocessing_action"] = "REUSED_UNCHANGED"
+                else:
+                    if package_dir.exists():
+                        shutil.rmtree(package_dir)
+>                   package_dir.mkdir(parents=True, exist_ok=True)
+
+pipeline_contracts\literature_acquisition\package_builder.py:747: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+<REDACTED_LOCAL_PATH> in mkdir
+    self.mkdir(mode, parents=False, exist_ok=exist_ok)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_sou....10.1000_main-only-545457b9fdac.a3031c25e24c4d51b5221413474dd3e0.staging/processed/10.1000_main-only/01_preprocessing')
+mode = 511, parents = False, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 206] 文件名或扩展名太长。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+
+During handling of the above exception, another exception occurred:
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_sou....10.1000_main-only-545457b9fdac.a3031c25e24c4d51b5221413474dd3e0.staging/processed/10.1000_main-only/01_preprocessing')
+mode = 511, parents = True, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 206] 文件名或扩展名太长。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+
+During handling of the above exception, another exception occurred:
+
+tmp_path = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_source_package_main_only_0')
+
+    def test_source_package_main_only_is_valid_and_reusable(tmp_path):
+        main = _pdf(tmp_path / "main.pdf", figure=True)
+>       result = build_source_package(
+            main_pdf=main, supplementary_files=[], output_dir=tmp_path / "packages",
+            doi="10.1000/main-only", title="Main only paper", config={"grobid_enabled": False},
+        )
+
+tests\test_literature_acquisition.py:328: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+pipeline_contracts\literature_acquisition\package_builder.py:465: in build_source_package
+    result = _run_preprocessing(frame)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+pipeline_contracts\literature_acquisition\package_builder.py:455: in _run_preprocessing
+    return preprocess_paired_corpus(
+pipeline_contracts\literature_acquisition\package_builder.py:813: in preprocess_paired_corpus
+    package_dir.mkdir(parents=True, exist_ok=True)
+<REDACTED_LOCAL_PATH> in mkdir
+    self.mkdir(mode, parents=False, exist_ok=exist_ok)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_sou....10.1000_main-only-545457b9fdac.a3031c25e24c4d51b5221413474dd3e0.staging/processed/10.1000_main-only/01_preprocessing')
+mode = 511, parents = False, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 206] 文件名或扩展名太长。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+____ test_source_package_si_docx_extracts_paragraphs_tables_media_contract ____
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_sou...ges/.10.1000_docx-si-497d26020694.5858010090b94023be8d36145d3c68ca.staging/processed/10.1000_docx-si/01_preprocessing')
+mode = 511, parents = True, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 206] 文件名或扩展名太长。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+
+During handling of the above exception, another exception occurred:
+
+paired_records =                doi  ...                                      local_si_info
+0  10.1000/docx-si  ...  <REDACTED_LOCAL_PATH> practical\outputs\pipeline_pr9_artifac...
+
+[1 rows x 5 columns]
+working_dir = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_source_package_si_docx_ex0/packages/.10.1000_docx-si-497d26020694.5858010090b94023be8d36145d3c68ca.staging')
+preprocessed_dir = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_source_package_si_docx_ex0/packages/.10.1000_docx-si-497d26020694.5858010090b94023be8d36145d3c68ca.staging/processed')
+grobid_enabled = False, grobid_url = None, grobid_timeout_seconds = 30
+max_zip_member_bytes = 104857600, max_zip_total_bytes = 536870912
+max_zip_members = 250, progress_callback = None
+
+    def preprocess_paired_corpus(
+        paired_records: pd.DataFrame,
+        *,
+        working_dir: str | Path = ".",
+        preprocessed_dir: str | Path = "runs/preprocessed",
+        grobid_enabled: bool = False,
+        grobid_url: Optional[str] = None,
+        grobid_timeout_seconds: int = 30,
+        max_zip_member_bytes: int = 100 * 1024 * 1024,
+        max_zip_total_bytes: int = 512 * 1024 * 1024,
+        max_zip_members: int = 250,
+        progress_callback: Optional[Callable[[dict], None]] = None,
+    ) -> pd.DataFrame:
+        """Preprocess paired records independently and return rows with QC/status columns.
+    
+        Required columns: doi, local_pdf_path, local_si_info. Paths may be absolute
+        or relative to working_dir. One paper failure does not stop the remaining corpus.
+        """
+        results = paired_records.copy()
+        columns = {
+            "preprocessing_path": "",
+            "preprocessing_status": "PENDING",
+            "preprocessing_action": "",
+            "preprocessing_error": "",
+            "preprocessing_qc_report": "",
+            "preprocessing_grobid_status": "",
+        }
+        for name, default in columns.items():
+            if name not in results.columns:
+                results[name] = default
+    
+        root = Path(working_dir).expanduser().resolve()
+        preprocess_root = _output_path(preprocessed_dir, root)
+    
+        for index, row in results.iterrows():
+            doi = str(row.get("doi", "") or "").strip()
+            paper_id = _safe_name(doi or str(row.get("title", "")) or f"paper_{index}")
+            main_value = str(row.get("local_pdf_path", "") or "").strip()
+            si_value = str(row.get("local_si_info", "") or "").strip()
+            package_dir = preprocess_root / paper_id / "01_preprocessing"
+    
+            try:
+                package_display = str(package_dir.relative_to(root)) if package_dir.is_relative_to(root) else str(package_dir)
+                qc_display = str((package_dir / "PREPROCESSING_QC_REPORT.md").relative_to(root)) \
+                    if (package_dir / "PREPROCESSING_QC_REPORT.md").is_relative_to(root) \
+                    else str(package_dir / "PREPROCESSING_QC_REPORT.md")
+                record = {
+                    "doi": doi,
+                    "preprocessing_path": package_display,
+                    "preprocessing_status": "FAILED",
+                    "preprocessing_action": "",
+                    "preprocessing_error": "",
+                    "preprocessing_qc_report": qc_display,
+                    "preprocessing_grobid_status": "",
+                }
+    
+                if not main_value:
+                    raise FileNotFoundError("A source package requires a local MAIN PDF; SI is optional.")
+                main_path = _resolve_input(main_value, root)
+                si_path = _resolve_input(si_value, root) if si_value else None
+                if not main_path.is_file():
+                    raise FileNotFoundError(f"MAIN PDF not found: {main_path}")
+                if si_path is not None and not si_path.is_file():
+                    raise FileNotFoundError(f"SI source file not found: {si_path}")
+    
+                original_si_record = _make_input_record(si_path) if si_path is not None else None
+                signature_payload = {
+                    "main": _make_input_record(main_path),
+                    "si": original_si_record,
+                    "grobid_enabled": bool(grobid_enabled),
+                    "grobid_url": grobid_url or "",
+                    "grobid_timeout_seconds": int(grobid_timeout_seconds),
+                    "max_zip_member_bytes": int(max_zip_member_bytes),
+                    "max_zip_total_bytes": int(max_zip_total_bytes),
+                }
+                signature = hashlib.sha256(
+                    json.dumps(signature_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+                ).hexdigest()
+                input_manifest = package_dir / "PREPROCESSING_INPUTS.json"
+                previous = _read_json(input_manifest)
+                existing_package = _read_json(package_dir / "evidence_index.json")
+                if (
+                    previous
+                    and previous.get("signature") == signature
+                    and existing_package
+                    and (package_dir / "PREPROCESSING_QC_REPORT.md").is_file()
+                    and _cache_package_valid(package_dir, existing_package, main_path, si_path)
+                ):
+                    package = existing_package
+                    record["preprocessing_action"] = "REUSED_UNCHANGED"
+                else:
+                    if package_dir.exists():
+                        shutil.rmtree(package_dir)
+>                   package_dir.mkdir(parents=True, exist_ok=True)
+
+pipeline_contracts\literature_acquisition\package_builder.py:747: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+<REDACTED_LOCAL_PATH> in mkdir
+    self.mkdir(mode, parents=False, exist_ok=exist_ok)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_sou...ges/.10.1000_docx-si-497d26020694.5858010090b94023be8d36145d3c68ca.staging/processed/10.1000_docx-si/01_preprocessing')
+mode = 511, parents = False, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 206] 文件名或扩展名太长。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+
+During handling of the above exception, another exception occurred:
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_sou...ges/.10.1000_docx-si-497d26020694.5858010090b94023be8d36145d3c68ca.staging/processed/10.1000_docx-si/01_preprocessing')
+mode = 511, parents = True, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 206] 文件名或扩展名太长。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+
+During handling of the above exception, another exception occurred:
+
+tmp_path = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_source_package_si_docx_ex0')
+
+    def test_source_package_si_docx_extracts_paragraphs_tables_media_contract(tmp_path):
+        main = _pdf(tmp_path / "main.pdf")
+        support = _docx(tmp_path / "support.docx")
+>       result = build_source_package(
+            main_pdf=main, supplementary_files=[support], output_dir=tmp_path / "packages",
+            doi="10.1000/docx-si", title="DOCX SI paper",
+        )
+
+tests\test_literature_acquisition.py:353: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+pipeline_contracts\literature_acquisition\package_builder.py:465: in build_source_package
+    result = _run_preprocessing(frame)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+pipeline_contracts\literature_acquisition\package_builder.py:455: in _run_preprocessing
+    return preprocess_paired_corpus(
+pipeline_contracts\literature_acquisition\package_builder.py:813: in preprocess_paired_corpus
+    package_dir.mkdir(parents=True, exist_ok=True)
+<REDACTED_LOCAL_PATH> in mkdir
+    self.mkdir(mode, parents=False, exist_ok=exist_ok)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_sou...ges/.10.1000_docx-si-497d26020694.5858010090b94023be8d36145d3c68ca.staging/processed/10.1000_docx-si/01_preprocessing')
+mode = 511, parents = False, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 206] 文件名或扩展名太长。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+______ test_si_scanned_pages_are_explicitly_warned_and_grobid_falls_back ______
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_si_...ges/.10.1000_scanned-3b712fa9aa91.126a745ac2044b2085c16bf47cef8e7d.staging/processed/10.1000_scanned/01_preprocessing')
+mode = 511, parents = True, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 206] 文件名或扩展名太长。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+
+During handling of the above exception, another exception occurred:
+
+paired_records =                doi  ... local_si_info
+0  10.1000/scanned  ...              
+
+[1 rows x 5 columns]
+working_dir = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_si_scanned_pages_are_expl0/packages/.10.1000_scanned-3b712fa9aa91.126a745ac2044b2085c16bf47cef8e7d.staging')
+preprocessed_dir = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_si_scanned_pages_are_expl0/packages/.10.1000_scanned-3b712fa9aa91.126a745ac2044b2085c16bf47cef8e7d.staging/processed')
+grobid_enabled = True, grobid_url = None, grobid_timeout_seconds = 30
+max_zip_member_bytes = 104857600, max_zip_total_bytes = 536870912
+max_zip_members = 250, progress_callback = None
+
+    def preprocess_paired_corpus(
+        paired_records: pd.DataFrame,
+        *,
+        working_dir: str | Path = ".",
+        preprocessed_dir: str | Path = "runs/preprocessed",
+        grobid_enabled: bool = False,
+        grobid_url: Optional[str] = None,
+        grobid_timeout_seconds: int = 30,
+        max_zip_member_bytes: int = 100 * 1024 * 1024,
+        max_zip_total_bytes: int = 512 * 1024 * 1024,
+        max_zip_members: int = 250,
+        progress_callback: Optional[Callable[[dict], None]] = None,
+    ) -> pd.DataFrame:
+        """Preprocess paired records independently and return rows with QC/status columns.
+    
+        Required columns: doi, local_pdf_path, local_si_info. Paths may be absolute
+        or relative to working_dir. One paper failure does not stop the remaining corpus.
+        """
+        results = paired_records.copy()
+        columns = {
+            "preprocessing_path": "",
+            "preprocessing_status": "PENDING",
+            "preprocessing_action": "",
+            "preprocessing_error": "",
+            "preprocessing_qc_report": "",
+            "preprocessing_grobid_status": "",
+        }
+        for name, default in columns.items():
+            if name not in results.columns:
+                results[name] = default
+    
+        root = Path(working_dir).expanduser().resolve()
+        preprocess_root = _output_path(preprocessed_dir, root)
+    
+        for index, row in results.iterrows():
+            doi = str(row.get("doi", "") or "").strip()
+            paper_id = _safe_name(doi or str(row.get("title", "")) or f"paper_{index}")
+            main_value = str(row.get("local_pdf_path", "") or "").strip()
+            si_value = str(row.get("local_si_info", "") or "").strip()
+            package_dir = preprocess_root / paper_id / "01_preprocessing"
+    
+            try:
+                package_display = str(package_dir.relative_to(root)) if package_dir.is_relative_to(root) else str(package_dir)
+                qc_display = str((package_dir / "PREPROCESSING_QC_REPORT.md").relative_to(root)) \
+                    if (package_dir / "PREPROCESSING_QC_REPORT.md").is_relative_to(root) \
+                    else str(package_dir / "PREPROCESSING_QC_REPORT.md")
+                record = {
+                    "doi": doi,
+                    "preprocessing_path": package_display,
+                    "preprocessing_status": "FAILED",
+                    "preprocessing_action": "",
+                    "preprocessing_error": "",
+                    "preprocessing_qc_report": qc_display,
+                    "preprocessing_grobid_status": "",
+                }
+    
+                if not main_value:
+                    raise FileNotFoundError("A source package requires a local MAIN PDF; SI is optional.")
+                main_path = _resolve_input(main_value, root)
+                si_path = _resolve_input(si_value, root) if si_value else None
+                if not main_path.is_file():
+                    raise FileNotFoundError(f"MAIN PDF not found: {main_path}")
+                if si_path is not None and not si_path.is_file():
+                    raise FileNotFoundError(f"SI source file not found: {si_path}")
+    
+                original_si_record = _make_input_record(si_path) if si_path is not None else None
+                signature_payload = {
+                    "main": _make_input_record(main_path),
+                    "si": original_si_record,
+                    "grobid_enabled": bool(grobid_enabled),
+                    "grobid_url": grobid_url or "",
+                    "grobid_timeout_seconds": int(grobid_timeout_seconds),
+                    "max_zip_member_bytes": int(max_zip_member_bytes),
+                    "max_zip_total_bytes": int(max_zip_total_bytes),
+                }
+                signature = hashlib.sha256(
+                    json.dumps(signature_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+                ).hexdigest()
+                input_manifest = package_dir / "PREPROCESSING_INPUTS.json"
+                previous = _read_json(input_manifest)
+                existing_package = _read_json(package_dir / "evidence_index.json")
+                if (
+                    previous
+                    and previous.get("signature") == signature
+                    and existing_package
+                    and (package_dir / "PREPROCESSING_QC_REPORT.md").is_file()
+                    and _cache_package_valid(package_dir, existing_package, main_path, si_path)
+                ):
+                    package = existing_package
+                    record["preprocessing_action"] = "REUSED_UNCHANGED"
+                else:
+                    if package_dir.exists():
+                        shutil.rmtree(package_dir)
+>                   package_dir.mkdir(parents=True, exist_ok=True)
+
+pipeline_contracts\literature_acquisition\package_builder.py:747: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+<REDACTED_LOCAL_PATH> in mkdir
+    self.mkdir(mode, parents=False, exist_ok=exist_ok)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_si_...ges/.10.1000_scanned-3b712fa9aa91.126a745ac2044b2085c16bf47cef8e7d.staging/processed/10.1000_scanned/01_preprocessing')
+mode = 511, parents = False, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 206] 文件名或扩展名太长。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+
+During handling of the above exception, another exception occurred:
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_si_...ges/.10.1000_scanned-3b712fa9aa91.126a745ac2044b2085c16bf47cef8e7d.staging/processed/10.1000_scanned/01_preprocessing')
+mode = 511, parents = True, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 206] 文件名或扩展名太长。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+
+During handling of the above exception, another exception occurred:
+
+tmp_path = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_si_scanned_pages_are_expl0')
+
+    def test_si_scanned_pages_are_explicitly_warned_and_grobid_falls_back(tmp_path):
+        # An empty image-like page has no extractable text layer and is flagged as scanned.
+        doc = pymupdf.open()
+        doc.new_page()
+        main = tmp_path / "scan.pdf"
+        doc.save(main)
+        doc.close()
+    
+        with patch.object(SourcePreprocessor, "_call_grobid", side_effect=RuntimeError("GROBID unavailable")):
+>           result = build_source_package(
+                main_pdf=main, supplementary_files=[], output_dir=tmp_path / "packages",
+                doi="10.1000/scanned", title="Scanned paper",
+                config={"grobid_enabled": True},
+            )
+
+tests\test_literature_acquisition.py:379: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+pipeline_contracts\literature_acquisition\package_builder.py:465: in build_source_package
+    result = _run_preprocessing(frame)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+pipeline_contracts\literature_acquisition\package_builder.py:455: in _run_preprocessing
+    return preprocess_paired_corpus(
+pipeline_contracts\literature_acquisition\package_builder.py:813: in preprocess_paired_corpus
+    package_dir.mkdir(parents=True, exist_ok=True)
+<REDACTED_LOCAL_PATH> in mkdir
+    self.mkdir(mode, parents=False, exist_ok=exist_ok)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_si_...ges/.10.1000_scanned-3b712fa9aa91.126a745ac2044b2085c16bf47cef8e7d.staging/processed/10.1000_scanned/01_preprocessing')
+mode = 511, parents = False, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 206] 文件名或扩展名太长。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+________ test_package_cache_rebuilds_if_an_extracted_asset_sha_changes ________
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_pac...00_cache-assets-8caee71c7a64.f0debc7be3174a67a92bfa8a40469628.staging/processed/10.1000_cache-assets/01_preprocessing')
+mode = 511, parents = True, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 3] 系统找不到指定的路径。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+
+During handling of the above exception, another exception occurred:
+
+paired_records =                     doi  ... local_si_info
+0  10.1000/cache-assets  ...              
+
+[1 rows x 5 columns]
+working_dir = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_package_cache_rebuilds_if0/packages/.10.1000_cache-assets-8caee71c7a64.f0debc7be3174a67a92bfa8a40469628.staging')
+preprocessed_dir = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_package_cache_rebuilds_if0/packages/.10.1000_cache-assets-8caee71c7a64.f0debc7be3174a67a92bfa8a40469628.staging/processed')
+grobid_enabled = False, grobid_url = None, grobid_timeout_seconds = 30
+max_zip_member_bytes = 104857600, max_zip_total_bytes = 536870912
+max_zip_members = 250, progress_callback = None
+
+    def preprocess_paired_corpus(
+        paired_records: pd.DataFrame,
+        *,
+        working_dir: str | Path = ".",
+        preprocessed_dir: str | Path = "runs/preprocessed",
+        grobid_enabled: bool = False,
+        grobid_url: Optional[str] = None,
+        grobid_timeout_seconds: int = 30,
+        max_zip_member_bytes: int = 100 * 1024 * 1024,
+        max_zip_total_bytes: int = 512 * 1024 * 1024,
+        max_zip_members: int = 250,
+        progress_callback: Optional[Callable[[dict], None]] = None,
+    ) -> pd.DataFrame:
+        """Preprocess paired records independently and return rows with QC/status columns.
+    
+        Required columns: doi, local_pdf_path, local_si_info. Paths may be absolute
+        or relative to working_dir. One paper failure does not stop the remaining corpus.
+        """
+        results = paired_records.copy()
+        columns = {
+            "preprocessing_path": "",
+            "preprocessing_status": "PENDING",
+            "preprocessing_action": "",
+            "preprocessing_error": "",
+            "preprocessing_qc_report": "",
+            "preprocessing_grobid_status": "",
+        }
+        for name, default in columns.items():
+            if name not in results.columns:
+                results[name] = default
+    
+        root = Path(working_dir).expanduser().resolve()
+        preprocess_root = _output_path(preprocessed_dir, root)
+    
+        for index, row in results.iterrows():
+            doi = str(row.get("doi", "") or "").strip()
+            paper_id = _safe_name(doi or str(row.get("title", "")) or f"paper_{index}")
+            main_value = str(row.get("local_pdf_path", "") or "").strip()
+            si_value = str(row.get("local_si_info", "") or "").strip()
+            package_dir = preprocess_root / paper_id / "01_preprocessing"
+    
+            try:
+                package_display = str(package_dir.relative_to(root)) if package_dir.is_relative_to(root) else str(package_dir)
+                qc_display = str((package_dir / "PREPROCESSING_QC_REPORT.md").relative_to(root)) \
+                    if (package_dir / "PREPROCESSING_QC_REPORT.md").is_relative_to(root) \
+                    else str(package_dir / "PREPROCESSING_QC_REPORT.md")
+                record = {
+                    "doi": doi,
+                    "preprocessing_path": package_display,
+                    "preprocessing_status": "FAILED",
+                    "preprocessing_action": "",
+                    "preprocessing_error": "",
+                    "preprocessing_qc_report": qc_display,
+                    "preprocessing_grobid_status": "",
+                }
+    
+                if not main_value:
+                    raise FileNotFoundError("A source package requires a local MAIN PDF; SI is optional.")
+                main_path = _resolve_input(main_value, root)
+                si_path = _resolve_input(si_value, root) if si_value else None
+                if not main_path.is_file():
+                    raise FileNotFoundError(f"MAIN PDF not found: {main_path}")
+                if si_path is not None and not si_path.is_file():
+                    raise FileNotFoundError(f"SI source file not found: {si_path}")
+    
+                original_si_record = _make_input_record(si_path) if si_path is not None else None
+                signature_payload = {
+                    "main": _make_input_record(main_path),
+                    "si": original_si_record,
+                    "grobid_enabled": bool(grobid_enabled),
+                    "grobid_url": grobid_url or "",
+                    "grobid_timeout_seconds": int(grobid_timeout_seconds),
+                    "max_zip_member_bytes": int(max_zip_member_bytes),
+                    "max_zip_total_bytes": int(max_zip_total_bytes),
+                }
+                signature = hashlib.sha256(
+                    json.dumps(signature_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+                ).hexdigest()
+                input_manifest = package_dir / "PREPROCESSING_INPUTS.json"
+                previous = _read_json(input_manifest)
+                existing_package = _read_json(package_dir / "evidence_index.json")
+                if (
+                    previous
+                    and previous.get("signature") == signature
+                    and existing_package
+                    and (package_dir / "PREPROCESSING_QC_REPORT.md").is_file()
+                    and _cache_package_valid(package_dir, existing_package, main_path, si_path)
+                ):
+                    package = existing_package
+                    record["preprocessing_action"] = "REUSED_UNCHANGED"
+                else:
+                    if package_dir.exists():
+                        shutil.rmtree(package_dir)
+>                   package_dir.mkdir(parents=True, exist_ok=True)
+
+pipeline_contracts\literature_acquisition\package_builder.py:747: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+<REDACTED_LOCAL_PATH> in mkdir
+    self.mkdir(mode, parents=False, exist_ok=exist_ok)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_pac...00_cache-assets-8caee71c7a64.f0debc7be3174a67a92bfa8a40469628.staging/processed/10.1000_cache-assets/01_preprocessing')
+mode = 511, parents = False, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 3] 系统找不到指定的路径。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+
+During handling of the above exception, another exception occurred:
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_pac...00_cache-assets-8caee71c7a64.f0debc7be3174a67a92bfa8a40469628.staging/processed/10.1000_cache-assets/01_preprocessing')
+mode = 511, parents = True, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 3] 系统找不到指定的路径。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+
+During handling of the above exception, another exception occurred:
+
+tmp_path = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_package_cache_rebuilds_if0')
+
+    def test_package_cache_rebuilds_if_an_extracted_asset_sha_changes(tmp_path):
+        main = _pdf(tmp_path / "main.pdf", figure=True)
+>       result = build_source_package(
+            main_pdf=main, supplementary_files=[], output_dir=tmp_path / "packages",
+            doi="10.1000/cache-assets",
+        )
+
+tests\test_literature_acquisition.py:391: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+pipeline_contracts\literature_acquisition\package_builder.py:465: in build_source_package
+    result = _run_preprocessing(frame)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+pipeline_contracts\literature_acquisition\package_builder.py:455: in _run_preprocessing
+    return preprocess_paired_corpus(
+pipeline_contracts\literature_acquisition\package_builder.py:813: in preprocess_paired_corpus
+    package_dir.mkdir(parents=True, exist_ok=True)
+<REDACTED_LOCAL_PATH> in mkdir
+    self.mkdir(mode, parents=False, exist_ok=exist_ok)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_pac...00_cache-assets-8caee71c7a64.f0debc7be3174a67a92bfa8a40469628.staging/processed/10.1000_cache-assets/01_preprocessing')
+mode = 511, parents = False, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 3] 系统找不到指定的路径。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+_ test_source_package_pages_tables_and_figures_become_evidence_with_artifactrefs _
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_sou...s/.10.1000_evidence-efcb83197fc0.b5d8d69cacc14965a340bb11309f1eb3.staging/processed/10.1000_evidence/01_preprocessing')
+mode = 511, parents = True, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 206] 文件名或扩展名太长。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+
+During handling of the above exception, another exception occurred:
+
+paired_records =                 doi  ... local_si_info
+0  10.1000/evidence  ...              
+
+[1 rows x 5 columns]
+working_dir = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_source_package_pages_tabl0/packages/.10.1000_evidence-efcb83197fc0.b5d8d69cacc14965a340bb11309f1eb3.staging')
+preprocessed_dir = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_source_package_pages_tabl0/packages/.10.1000_evidence-efcb83197fc0.b5d8d69cacc14965a340bb11309f1eb3.staging/processed')
+grobid_enabled = False, grobid_url = None, grobid_timeout_seconds = 30
+max_zip_member_bytes = 104857600, max_zip_total_bytes = 536870912
+max_zip_members = 250, progress_callback = None
+
+    def preprocess_paired_corpus(
+        paired_records: pd.DataFrame,
+        *,
+        working_dir: str | Path = ".",
+        preprocessed_dir: str | Path = "runs/preprocessed",
+        grobid_enabled: bool = False,
+        grobid_url: Optional[str] = None,
+        grobid_timeout_seconds: int = 30,
+        max_zip_member_bytes: int = 100 * 1024 * 1024,
+        max_zip_total_bytes: int = 512 * 1024 * 1024,
+        max_zip_members: int = 250,
+        progress_callback: Optional[Callable[[dict], None]] = None,
+    ) -> pd.DataFrame:
+        """Preprocess paired records independently and return rows with QC/status columns.
+    
+        Required columns: doi, local_pdf_path, local_si_info. Paths may be absolute
+        or relative to working_dir. One paper failure does not stop the remaining corpus.
+        """
+        results = paired_records.copy()
+        columns = {
+            "preprocessing_path": "",
+            "preprocessing_status": "PENDING",
+            "preprocessing_action": "",
+            "preprocessing_error": "",
+            "preprocessing_qc_report": "",
+            "preprocessing_grobid_status": "",
+        }
+        for name, default in columns.items():
+            if name not in results.columns:
+                results[name] = default
+    
+        root = Path(working_dir).expanduser().resolve()
+        preprocess_root = _output_path(preprocessed_dir, root)
+    
+        for index, row in results.iterrows():
+            doi = str(row.get("doi", "") or "").strip()
+            paper_id = _safe_name(doi or str(row.get("title", "")) or f"paper_{index}")
+            main_value = str(row.get("local_pdf_path", "") or "").strip()
+            si_value = str(row.get("local_si_info", "") or "").strip()
+            package_dir = preprocess_root / paper_id / "01_preprocessing"
+    
+            try:
+                package_display = str(package_dir.relative_to(root)) if package_dir.is_relative_to(root) else str(package_dir)
+                qc_display = str((package_dir / "PREPROCESSING_QC_REPORT.md").relative_to(root)) \
+                    if (package_dir / "PREPROCESSING_QC_REPORT.md").is_relative_to(root) \
+                    else str(package_dir / "PREPROCESSING_QC_REPORT.md")
+                record = {
+                    "doi": doi,
+                    "preprocessing_path": package_display,
+                    "preprocessing_status": "FAILED",
+                    "preprocessing_action": "",
+                    "preprocessing_error": "",
+                    "preprocessing_qc_report": qc_display,
+                    "preprocessing_grobid_status": "",
+                }
+    
+                if not main_value:
+                    raise FileNotFoundError("A source package requires a local MAIN PDF; SI is optional.")
+                main_path = _resolve_input(main_value, root)
+                si_path = _resolve_input(si_value, root) if si_value else None
+                if not main_path.is_file():
+                    raise FileNotFoundError(f"MAIN PDF not found: {main_path}")
+                if si_path is not None and not si_path.is_file():
+                    raise FileNotFoundError(f"SI source file not found: {si_path}")
+    
+                original_si_record = _make_input_record(si_path) if si_path is not None else None
+                signature_payload = {
+                    "main": _make_input_record(main_path),
+                    "si": original_si_record,
+                    "grobid_enabled": bool(grobid_enabled),
+                    "grobid_url": grobid_url or "",
+                    "grobid_timeout_seconds": int(grobid_timeout_seconds),
+                    "max_zip_member_bytes": int(max_zip_member_bytes),
+                    "max_zip_total_bytes": int(max_zip_total_bytes),
+                }
+                signature = hashlib.sha256(
+                    json.dumps(signature_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+                ).hexdigest()
+                input_manifest = package_dir / "PREPROCESSING_INPUTS.json"
+                previous = _read_json(input_manifest)
+                existing_package = _read_json(package_dir / "evidence_index.json")
+                if (
+                    previous
+                    and previous.get("signature") == signature
+                    and existing_package
+                    and (package_dir / "PREPROCESSING_QC_REPORT.md").is_file()
+                    and _cache_package_valid(package_dir, existing_package, main_path, si_path)
+                ):
+                    package = existing_package
+                    record["preprocessing_action"] = "REUSED_UNCHANGED"
+                else:
+                    if package_dir.exists():
+                        shutil.rmtree(package_dir)
+>                   package_dir.mkdir(parents=True, exist_ok=True)
+
+pipeline_contracts\literature_acquisition\package_builder.py:747: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+<REDACTED_LOCAL_PATH> in mkdir
+    self.mkdir(mode, parents=False, exist_ok=exist_ok)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_sou...s/.10.1000_evidence-efcb83197fc0.b5d8d69cacc14965a340bb11309f1eb3.staging/processed/10.1000_evidence/01_preprocessing')
+mode = 511, parents = False, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 206] 文件名或扩展名太长。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+
+During handling of the above exception, another exception occurred:
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_sou...s/.10.1000_evidence-efcb83197fc0.b5d8d69cacc14965a340bb11309f1eb3.staging/processed/10.1000_evidence/01_preprocessing')
+mode = 511, parents = True, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 206] 文件名或扩展名太长。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+
+During handling of the above exception, another exception occurred:
+
+tmp_path = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_source_package_pages_tabl0')
+
+    def test_source_package_pages_tables_and_figures_become_evidence_with_artifactrefs(tmp_path):
+        main = _pdf(tmp_path / "main.pdf", figure=True)
+>       result = build_source_package(
+            main_pdf=main, supplementary_files=[], output_dir=tmp_path / "packages",
+            doi="10.1000/evidence", title="Evidence source",
+        )
+
+tests\test_literature_acquisition.py:409: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+pipeline_contracts\literature_acquisition\package_builder.py:465: in build_source_package
+    result = _run_preprocessing(frame)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+pipeline_contracts\literature_acquisition\package_builder.py:455: in _run_preprocessing
+    return preprocess_paired_corpus(
+pipeline_contracts\literature_acquisition\package_builder.py:813: in preprocess_paired_corpus
+    package_dir.mkdir(parents=True, exist_ok=True)
+<REDACTED_LOCAL_PATH> in mkdir
+    self.mkdir(mode, parents=False, exist_ok=exist_ok)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_sou...s/.10.1000_evidence-efcb83197fc0.b5d8d69cacc14965a340bb11309f1eb3.staging/processed/10.1000_evidence/01_preprocessing')
+mode = 511, parents = False, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 206] 文件名或扩展名太长。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+_______ test_corrupt_si_pdf_is_preserved_but_main_only_package_survives _______
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_cor...0.1000_corrupt-si-e7fe6f58e5fb.5f7c7ad9303948938f0563531477453d.staging/processed/10.1000_corrupt-si/01_preprocessing')
+mode = 511, parents = True, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 206] 文件名或扩展名太长。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+
+During handling of the above exception, another exception occurred:
+
+paired_records =                   doi  ...                                      local_si_info
+0  10.1000/corrupt-si  ...  <REDACTED_LOCAL_PATH> practical\outputs\pipeline_pr9_artifac...
+
+[1 rows x 5 columns]
+working_dir = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_corrupt_si_pdf_is_preserv0/packages/.10.1000_corrupt-si-e7fe6f58e5fb.5f7c7ad9303948938f0563531477453d.staging')
+preprocessed_dir = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_corrupt_si_pdf_is_preserv0/packages/.10.1000_corrupt-si-e7fe6f58e5fb.5f7c7ad9303948938f0563531477453d.staging/processed')
+grobid_enabled = False, grobid_url = None, grobid_timeout_seconds = 30
+max_zip_member_bytes = 104857600, max_zip_total_bytes = 536870912
+max_zip_members = 250, progress_callback = None
+
+    def preprocess_paired_corpus(
+        paired_records: pd.DataFrame,
+        *,
+        working_dir: str | Path = ".",
+        preprocessed_dir: str | Path = "runs/preprocessed",
+        grobid_enabled: bool = False,
+        grobid_url: Optional[str] = None,
+        grobid_timeout_seconds: int = 30,
+        max_zip_member_bytes: int = 100 * 1024 * 1024,
+        max_zip_total_bytes: int = 512 * 1024 * 1024,
+        max_zip_members: int = 250,
+        progress_callback: Optional[Callable[[dict], None]] = None,
+    ) -> pd.DataFrame:
+        """Preprocess paired records independently and return rows with QC/status columns.
+    
+        Required columns: doi, local_pdf_path, local_si_info. Paths may be absolute
+        or relative to working_dir. One paper failure does not stop the remaining corpus.
+        """
+        results = paired_records.copy()
+        columns = {
+            "preprocessing_path": "",
+            "preprocessing_status": "PENDING",
+            "preprocessing_action": "",
+            "preprocessing_error": "",
+            "preprocessing_qc_report": "",
+            "preprocessing_grobid_status": "",
+        }
+        for name, default in columns.items():
+            if name not in results.columns:
+                results[name] = default
+    
+        root = Path(working_dir).expanduser().resolve()
+        preprocess_root = _output_path(preprocessed_dir, root)
+    
+        for index, row in results.iterrows():
+            doi = str(row.get("doi", "") or "").strip()
+            paper_id = _safe_name(doi or str(row.get("title", "")) or f"paper_{index}")
+            main_value = str(row.get("local_pdf_path", "") or "").strip()
+            si_value = str(row.get("local_si_info", "") or "").strip()
+            package_dir = preprocess_root / paper_id / "01_preprocessing"
+    
+            try:
+                package_display = str(package_dir.relative_to(root)) if package_dir.is_relative_to(root) else str(package_dir)
+                qc_display = str((package_dir / "PREPROCESSING_QC_REPORT.md").relative_to(root)) \
+                    if (package_dir / "PREPROCESSING_QC_REPORT.md").is_relative_to(root) \
+                    else str(package_dir / "PREPROCESSING_QC_REPORT.md")
+                record = {
+                    "doi": doi,
+                    "preprocessing_path": package_display,
+                    "preprocessing_status": "FAILED",
+                    "preprocessing_action": "",
+                    "preprocessing_error": "",
+                    "preprocessing_qc_report": qc_display,
+                    "preprocessing_grobid_status": "",
+                }
+    
+                if not main_value:
+                    raise FileNotFoundError("A source package requires a local MAIN PDF; SI is optional.")
+                main_path = _resolve_input(main_value, root)
+                si_path = _resolve_input(si_value, root) if si_value else None
+                if not main_path.is_file():
+                    raise FileNotFoundError(f"MAIN PDF not found: {main_path}")
+                if si_path is not None and not si_path.is_file():
+                    raise FileNotFoundError(f"SI source file not found: {si_path}")
+    
+                original_si_record = _make_input_record(si_path) if si_path is not None else None
+                signature_payload = {
+                    "main": _make_input_record(main_path),
+                    "si": original_si_record,
+                    "grobid_enabled": bool(grobid_enabled),
+                    "grobid_url": grobid_url or "",
+                    "grobid_timeout_seconds": int(grobid_timeout_seconds),
+                    "max_zip_member_bytes": int(max_zip_member_bytes),
+                    "max_zip_total_bytes": int(max_zip_total_bytes),
+                }
+                signature = hashlib.sha256(
+                    json.dumps(signature_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+                ).hexdigest()
+                input_manifest = package_dir / "PREPROCESSING_INPUTS.json"
+                previous = _read_json(input_manifest)
+                existing_package = _read_json(package_dir / "evidence_index.json")
+                if (
+                    previous
+                    and previous.get("signature") == signature
+                    and existing_package
+                    and (package_dir / "PREPROCESSING_QC_REPORT.md").is_file()
+                    and _cache_package_valid(package_dir, existing_package, main_path, si_path)
+                ):
+                    package = existing_package
+                    record["preprocessing_action"] = "REUSED_UNCHANGED"
+                else:
+                    if package_dir.exists():
+                        shutil.rmtree(package_dir)
+>                   package_dir.mkdir(parents=True, exist_ok=True)
+
+pipeline_contracts\literature_acquisition\package_builder.py:747: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+<REDACTED_LOCAL_PATH> in mkdir
+    self.mkdir(mode, parents=False, exist_ok=exist_ok)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_cor...0.1000_corrupt-si-e7fe6f58e5fb.5f7c7ad9303948938f0563531477453d.staging/processed/10.1000_corrupt-si/01_preprocessing')
+mode = 511, parents = False, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 206] 文件名或扩展名太长。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+
+During handling of the above exception, another exception occurred:
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_cor...0.1000_corrupt-si-e7fe6f58e5fb.5f7c7ad9303948938f0563531477453d.staging/processed/10.1000_corrupt-si/01_preprocessing')
+mode = 511, parents = True, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 206] 文件名或扩展名太长。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+
+During handling of the above exception, another exception occurred:
+
+tmp_path = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_corrupt_si_pdf_is_preserv0')
+
+    def test_corrupt_si_pdf_is_preserved_but_main_only_package_survives(tmp_path):
+        main = _pdf(tmp_path / "main.pdf", "MAIN paper remains readable.")
+        bad_si = tmp_path / "support.pdf"
+        bad_si.write_bytes(b"%PDF-1.7 truncated SI payload")
+>       result = build_source_package(
+            main_pdf=main, supplementary_files=[bad_si],
+            output_dir=tmp_path / "packages",
+            doi="10.1000/corrupt-si", title="SI extraction failure test",
+        )
+
+tests\test_literature_acquisition.py:656: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+pipeline_contracts\literature_acquisition\package_builder.py:465: in build_source_package
+    result = _run_preprocessing(frame)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+pipeline_contracts\literature_acquisition\package_builder.py:455: in _run_preprocessing
+    return preprocess_paired_corpus(
+pipeline_contracts\literature_acquisition\package_builder.py:813: in preprocess_paired_corpus
+    package_dir.mkdir(parents=True, exist_ok=True)
+<REDACTED_LOCAL_PATH> in mkdir
+    self.mkdir(mode, parents=False, exist_ok=exist_ok)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_cor...0.1000_corrupt-si-e7fe6f58e5fb.5f7c7ad9303948938f0563531477453d.staging/processed/10.1000_corrupt-si/01_preprocessing')
+mode = 511, parents = False, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 206] 文件名或扩展名太长。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+_ test_no_data_analysis_api_leaves_evidence_local_unregistered_without_fake_ids _
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_no_...00_unregistered-b7f227b1474e.ebe060ffd43c452188abc4dc10425559.staging/processed/10.1000_unregistered/01_preprocessing')
+mode = 511, parents = True, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 3] 系统找不到指定的路径。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+
+During handling of the above exception, another exception occurred:
+
+paired_records =                     doi  ... local_si_info
+0  10.1000/unregistered  ...              
+
+[1 rows x 5 columns]
+working_dir = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_no_data_analysis_api_leav0/packages/.10.1000_unregistered-b7f227b1474e.ebe060ffd43c452188abc4dc10425559.staging')
+preprocessed_dir = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_no_data_analysis_api_leav0/packages/.10.1000_unregistered-b7f227b1474e.ebe060ffd43c452188abc4dc10425559.staging/processed')
+grobid_enabled = False, grobid_url = None, grobid_timeout_seconds = 30
+max_zip_member_bytes = 104857600, max_zip_total_bytes = 536870912
+max_zip_members = 250, progress_callback = None
+
+    def preprocess_paired_corpus(
+        paired_records: pd.DataFrame,
+        *,
+        working_dir: str | Path = ".",
+        preprocessed_dir: str | Path = "runs/preprocessed",
+        grobid_enabled: bool = False,
+        grobid_url: Optional[str] = None,
+        grobid_timeout_seconds: int = 30,
+        max_zip_member_bytes: int = 100 * 1024 * 1024,
+        max_zip_total_bytes: int = 512 * 1024 * 1024,
+        max_zip_members: int = 250,
+        progress_callback: Optional[Callable[[dict], None]] = None,
+    ) -> pd.DataFrame:
+        """Preprocess paired records independently and return rows with QC/status columns.
+    
+        Required columns: doi, local_pdf_path, local_si_info. Paths may be absolute
+        or relative to working_dir. One paper failure does not stop the remaining corpus.
+        """
+        results = paired_records.copy()
+        columns = {
+            "preprocessing_path": "",
+            "preprocessing_status": "PENDING",
+            "preprocessing_action": "",
+            "preprocessing_error": "",
+            "preprocessing_qc_report": "",
+            "preprocessing_grobid_status": "",
+        }
+        for name, default in columns.items():
+            if name not in results.columns:
+                results[name] = default
+    
+        root = Path(working_dir).expanduser().resolve()
+        preprocess_root = _output_path(preprocessed_dir, root)
+    
+        for index, row in results.iterrows():
+            doi = str(row.get("doi", "") or "").strip()
+            paper_id = _safe_name(doi or str(row.get("title", "")) or f"paper_{index}")
+            main_value = str(row.get("local_pdf_path", "") or "").strip()
+            si_value = str(row.get("local_si_info", "") or "").strip()
+            package_dir = preprocess_root / paper_id / "01_preprocessing"
+    
+            try:
+                package_display = str(package_dir.relative_to(root)) if package_dir.is_relative_to(root) else str(package_dir)
+                qc_display = str((package_dir / "PREPROCESSING_QC_REPORT.md").relative_to(root)) \
+                    if (package_dir / "PREPROCESSING_QC_REPORT.md").is_relative_to(root) \
+                    else str(package_dir / "PREPROCESSING_QC_REPORT.md")
+                record = {
+                    "doi": doi,
+                    "preprocessing_path": package_display,
+                    "preprocessing_status": "FAILED",
+                    "preprocessing_action": "",
+                    "preprocessing_error": "",
+                    "preprocessing_qc_report": qc_display,
+                    "preprocessing_grobid_status": "",
+                }
+    
+                if not main_value:
+                    raise FileNotFoundError("A source package requires a local MAIN PDF; SI is optional.")
+                main_path = _resolve_input(main_value, root)
+                si_path = _resolve_input(si_value, root) if si_value else None
+                if not main_path.is_file():
+                    raise FileNotFoundError(f"MAIN PDF not found: {main_path}")
+                if si_path is not None and not si_path.is_file():
+                    raise FileNotFoundError(f"SI source file not found: {si_path}")
+    
+                original_si_record = _make_input_record(si_path) if si_path is not None else None
+                signature_payload = {
+                    "main": _make_input_record(main_path),
+                    "si": original_si_record,
+                    "grobid_enabled": bool(grobid_enabled),
+                    "grobid_url": grobid_url or "",
+                    "grobid_timeout_seconds": int(grobid_timeout_seconds),
+                    "max_zip_member_bytes": int(max_zip_member_bytes),
+                    "max_zip_total_bytes": int(max_zip_total_bytes),
+                }
+                signature = hashlib.sha256(
+                    json.dumps(signature_payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+                ).hexdigest()
+                input_manifest = package_dir / "PREPROCESSING_INPUTS.json"
+                previous = _read_json(input_manifest)
+                existing_package = _read_json(package_dir / "evidence_index.json")
+                if (
+                    previous
+                    and previous.get("signature") == signature
+                    and existing_package
+                    and (package_dir / "PREPROCESSING_QC_REPORT.md").is_file()
+                    and _cache_package_valid(package_dir, existing_package, main_path, si_path)
+                ):
+                    package = existing_package
+                    record["preprocessing_action"] = "REUSED_UNCHANGED"
+                else:
+                    if package_dir.exists():
+                        shutil.rmtree(package_dir)
+>                   package_dir.mkdir(parents=True, exist_ok=True)
+
+pipeline_contracts\literature_acquisition\package_builder.py:747: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+<REDACTED_LOCAL_PATH> in mkdir
+    self.mkdir(mode, parents=False, exist_ok=exist_ok)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_no_...00_unregistered-b7f227b1474e.ebe060ffd43c452188abc4dc10425559.staging/processed/10.1000_unregistered/01_preprocessing')
+mode = 511, parents = False, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 3] 系统找不到指定的路径。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+
+During handling of the above exception, another exception occurred:
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_no_...00_unregistered-b7f227b1474e.ebe060ffd43c452188abc4dc10425559.staging/processed/10.1000_unregistered/01_preprocessing')
+mode = 511, parents = True, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 3] 系统找不到指定的路径。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+
+During handling of the above exception, another exception occurred:
+
+tmp_path = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_no_data_analysis_api_leav0')
+
+    def test_no_data_analysis_api_leaves_evidence_local_unregistered_without_fake_ids(tmp_path):
+        main = _pdf(tmp_path / "main.pdf")
+>       result = build_source_package(
+            main_pdf=main, supplementary_files=[], output_dir=tmp_path / "packages",
+            doi="10.1000/unregistered",
+        )
+
+tests\test_literature_acquisition.py:736: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+pipeline_contracts\literature_acquisition\package_builder.py:465: in build_source_package
+    result = _run_preprocessing(frame)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+pipeline_contracts\literature_acquisition\package_builder.py:455: in _run_preprocessing
+    return preprocess_paired_corpus(
+pipeline_contracts\literature_acquisition\package_builder.py:813: in preprocess_paired_corpus
+    package_dir.mkdir(parents=True, exist_ok=True)
+<REDACTED_LOCAL_PATH> in mkdir
+    self.mkdir(mode, parents=False, exist_ok=exist_ok)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_no_...00_unregistered-b7f227b1474e.ebe060ffd43c452188abc4dc10425559.staging/processed/10.1000_unregistered/01_preprocessing')
+mode = 511, parents = False, exist_ok = True
+
+    def mkdir(self, mode=0o777, parents=False, exist_ok=False):
+        """
+        Create a new directory at this given path.
+        """
+        try:
+>           os.mkdir(self, mode)
+E           FileNotFoundError: [WinError 3] 系统找不到指定的路径。: '<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>'
+
+<REDACTED_LOCAL_PATH> FileNotFoundError
+_ test_source_package_registration_e2e_marks_mock_artifacts_and_links_evidence _
+
+tmp_path = WindowsPath('F:/cp2k practical/outputs/pipeline_pr9_artifact_chain_20261128/tmp/pytest-of-Wangchunli/pytest-1/test_source_package_registrati0')
+
+    def test_source_package_registration_e2e_marks_mock_artifacts_and_links_evidence(tmp_path):
+        from pipeline_contracts.literature_acquisition.acquisition_service import LiteratureAcquisitionService
+    
+        main = _pdf(tmp_path / "main.pdf", figure=True)
+        si = _pdf(tmp_path / "support.pdf", "Supporting Information Figure S1. Supplementary method.")
+        api = _MockDataAnalysis(tmp_path / "data-analysis-project" / "artifacts")
+    
+        class _Session:
+            def __init__(self, *args, **kwargs):
+                self.args = args
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def get_proxy_base(self, publisher_key, *, resource_id=None, portal_url=None):
+                assert resource_id == 123
+                assert portal_url == "https://vpn.example"
+                return "https://vpn.example/https/redacted/"
+    
+        class _Harvester:
+            def __init__(self, output_dir):
+                self.output_dir = output_dir
+            def acquire(self, target, publisher_key, vpn, publisher_base):
+                return {
+                    "status": "FULL_TEXT_PLUS_SI", "doi": target["doi"],
+                    "publisher": publisher_key, "main_pdf": str(main),
+                    "main_pdf_page_count": 1, "si_file": str(si),
+                    "si_available": True, "si_content_type": "PDF",
+                    "source_url": "https://www.elsevier.com/article/public",
+                    "acquired_at": "2026-11-28T00:00:00+00:00",
+                    "main_file": {"sha256": hashlib.sha256(main.read_bytes()).hexdigest()},
+                    "si_file_metadata": {"sha256": hashlib.sha256(si.read_bytes()).hexdigest()},
+                    "diagnostics": [], "method": "mock-publisher-contract",
+                }
+    
+        formats = {
+            "pdf": "mock/pdf", "json": "mock/json", "markdown": "mock/markdown",
+            "zip": "mock/zip", "docx": "mock/docx", "image": "mock/image",
+            "csv": "mock/csv", "text": "mock/text", "binary": "mock/binary",
+        }
+        config = AcquisitionConfig.from_mapping({
+            "enabled": True, "output_dir": str(tmp_path / "acquisition"),
+            "cookie_dir": str(tmp_path / "cookies"),
+            "portal_url": "https://vpn.example",
+            "publisher_resource_ids": {"elsevier": 123},
+            "max_workers": 1, "min_delay_seconds": 0, "max_delay_seconds": 0,
+            "preprocessing_enabled": True, "grobid_enabled": False,
+            "artifact_format_ids": formats,
+        }, base_dir=tmp_path)
+        service = LiteratureAcquisitionService(
+            config, data_analysis_api=api,
+            data_analysis_project_root=tmp_path / "data-analysis-project",
+            session_factory=_Session, harvester_factory=_Harvester,
+            account_discoverer=lambda _: [{"account_id": "account-01", "cookie_file": "not-read-by-mock"}],
+            sleeper=lambda _: None, random_uniform=lambda low, high: 0,
+        )
+        report = service.acquire(
+            [{
+                "doi": "10.1016/j.mock.2026.1", "title": "Synthetic publisher paper",
+                "publisher": "Elsevier BV", "source_urls": ["https://www.sciencedirect.com/science/article/example"],
+            }],
+            run_root=tmp_path / "project-run",
+            context={"research_question": "Does SI support the supplementary mechanistic detail?"},
+            profile={}, enabled_override=True,
+            project_run_id="mock-project-run-01",
+        )
+>       assert report["status"] == "COMPLETE", json.dumps(report, ensure_ascii=False, default=str)
+E       AssertionError: {"schema_version": "1.0", "project_run_id": "mock-project-run-01", "created_at": "2026-11-28T14:26:51.946836+00:00", "source_repository": "Tuzhidingdong/chem-literature", "source_commit": "e099406adb689281c0337bcacc7868c3ccdbc438", "enabled": true, "configuration": {"enabled": true, "output_dir": "<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>", "portal_configured": true, "publisher_resource_ids": {"elsevier": 123}, "browser_executable_configured": false, "browser_headless": true, "max_workers": 1, "delay_seconds": {"min": 0, "max": 0}, "max_consecutive_failures": 3, "cooldown_seconds": 120.0, "max_full_text_candidates": 20, "si_policy": "auto", "preprocessing_enabled": true, "grobid_enabled": false, "grobid_url_configured": true, "max_zip_member_bytes": 104857600, "max_zip_total_bytes": 536870912, "max_zip_members": 250, "max_download_bytes": 262144000, "artifact_format_ids_configured": ["binary", "csv", "docx", "image", "json", "markdown", "pdf", "text", "zip"]}, "publisher_support_matrix": [{"key": "elsevier", "label": "Elsevier / ScienceDirect", "resource_key": "elsevier", "supported": true, "method": "crossref_pii_cdp_render_print_pdf", "domains": ["sciencedirect.com", "elsevier.com", "ars.els-cdn.com"], "note": "Crossref DOI→PII, ScienceDirect DOM lazy-load/print CSS cleanup, CDP Page.printToPDF, MMC/SI discovery."}, {"key": "wiley", "label": "Wiley Online Library", "resource_key": "wiley", "supported": true, "method": "pdfdirect_and_downloadSupplement", "domains": ["onlinelibrary.wiley.com", "wiley.com"], "note": "Authenticated /doi/pdfdirect/{doi}?download=true and downloadSupplement link discovery."}, {"key": "iop_ecs", "label": "IOP Publishing / ECS", "resource_key": "iop_ecs", "supported": true, "method": "article_doi_pdf_endpoint", "domains": ["iopscience.iop.org", "publishings.iop.org", "ecsdl.org"], "note": "Authenticated /article/{doi}/pdf binary endpoint."}, {"key": "springer", "label": "SPRINGER", "resource_key": "springer", "supported": false, "method": "NOT_IMPLEMENTED", "domains": ["springer.com", "link.springer.com"], "note": "springer downloader is not implemented; no support is inferred from a WebVPN resource ID."}, {"key": "acs", "label": "ACS", "resource_key": "acs", "supported": false, "method": "NOT_IMPLEMENTED", "domains": ["acs.org", "pubs.acs.org"], "note": "acs downloader is not implemented; no support is inferred from a WebVPN resource ID."}, {"key": "rsc", "label": "RSC", "resource_key": "rsc", "supported": false, "method": "NOT_IMPLEMENTED", "domains": ["rsc.org", "pubs.rsc.org"], "note": "rsc downloader is not implemented; no support is inferred from a WebVPN resource ID."}, {"key": "nature", "label": "NATURE", "resource_key": "nature", "supported": false, "method": "NOT_IMPLEMENTED", "domains": ["nature.com"], "note": "nature downloader is not implemented; no support is inferred from a WebVPN resource ID."}, {"key": "science", "label": "SCIENCE", "resource_key": "science", "supported": false, "method": "NOT_IMPLEMENTED", "domains": ["science.org", "sciencemag.org"], "note": "science downloader is not implemented; no support is inferred from a WebVPN resource ID."}], "candidate_count": 1, "records": [{"doi": "10.1016/j.mock.2026.1", "record_id": null, "title": "Synthetic publisher paper", "publisher": "elsevier", "status": "FAILED", "requires_si": true, "si_requirement_basis": "SI_DEPENDENCY_INFERRED_FROM_EXPLICIT_RESEARCH_QUESTION", "diagnostics": [{"stage": "ACQUISITION", "status": "FAILED", "diagnostic": "FileNotFoundError: [WinError 206] 文件名或扩展名太长。: '<REDACTED_LOCAL_PATH> practical\\<REDACTED_LOCAL_PATH>'"}], "account_id": "account-01"}], "summary": {"processed": 1, "by_status": {"FAILED": 1}, "local_unregistered": 0, "registered_artifact_count": 0}, "security": {"cookie_contents_logged": false, "cookie_contents_artifacted": false, "daily_browser_profile_used": false, "open_access_fallback_claimed": false}, "authorized_cookie_account_count": 1, "status": "UNAVAILABLE", "report_path": "<REDACTED_LOCAL_PATH> practical<REDACTED_LOCAL_PATH>", "report_sha256": "286d3b0d674692e7bc066ea9ef7ed64e7940dd0b786e7c71567a74daed7fedce"}
+E       assert 'UNAVAILABLE' == 'COMPLETE'
+E         
+E         - COMPLETE
+E         + UNAVAILABLE
+
+tests\test_literature_acquisition.py:842: AssertionError
+============================== warnings summary ===============================
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type swigvarlink has no __module__ attribute
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/test_literature_acquisition.py::test_source_package_main_only_is_valid_and_reusable
+FAILED tests/test_literature_acquisition.py::test_source_package_si_docx_extracts_paragraphs_tables_media_contract
+FAILED tests/test_literature_acquisition.py::test_si_scanned_pages_are_explicitly_warned_and_grobid_falls_back
+FAILED tests/test_literature_acquisition.py::test_package_cache_rebuilds_if_an_extracted_asset_sha_changes
+FAILED tests/test_literature_acquisition.py::test_source_package_pages_tables_and_figures_become_evidence_with_artifactrefs
+FAILED tests/test_literature_acquisition.py::test_corrupt_si_pdf_is_preserved_but_main_only_package_survives
+FAILED tests/test_literature_acquisition.py::test_no_data_analysis_api_leaves_evidence_local_unregistered_without_fake_ids
+FAILED tests/test_literature_acquisition.py::test_source_package_registration_e2e_marks_mock_artifacts_and_links_evidence
+8 failed, 22 passed, 5 warnings in 3.50s
