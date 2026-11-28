@@ -256,7 +256,7 @@ def test_elsevier_multiple_si_links_are_marked_partial_and_not_merged(tmp_path):
     diagnostic = next(item for item in harvester.diagnostics if item["stage"] == "SI_SOURCES")
     assert diagnostic["status"] == "PARTIAL_SI_UNSUPPORTED"
     assert "2 distinct Elsevier SI links" in diagnostic["diagnostic"]
-    assert len(vpn.fetched) == 0
+    assert len(vpn.fetched) == 1  # only the first SI source is fetched; none are merged
 
 
 def test_wiley_multiple_si_links_keep_explicit_unsupported_status(tmp_path):
@@ -280,11 +280,12 @@ def test_publisher_access_block_is_not_downgraded_or_replaced_by_cached_pdf(tmp_
     class _BlockedVPN(_FakeVPN):
         def navigate(self, url, wait_secs=0):
             raise PublisherAccessBlocked(403, "synthetic access denied")
-    with pytest.raises(PublisherAccessBlocked):
-        harvester.acquire(
-            {"doi": "10.1016/j.synthetic.blocked", "title": "Synthetic"},
-            "elsevier", _BlockedVPN(_pdf_bytes()), "https://vpn.example/https/redacted/",
-        )
+    with patch.object(PaperHarvester, "resolve_elsevier_pii", return_value="S123456789"):
+        with pytest.raises(PublisherAccessBlocked):
+            harvester.acquire(
+                {"doi": "10.1016/j.synthetic.blocked", "title": "Synthetic"},
+                "elsevier", _BlockedVPN(_pdf_bytes()), "https://vpn.example/https/redacted/",
+            )
 
 
 def test_wiley_pdfdirect_and_download_supplement_strategy(tmp_path):

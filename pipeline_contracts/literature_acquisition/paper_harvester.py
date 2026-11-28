@@ -284,7 +284,7 @@ class PaperHarvester:
             if not si_valid:
                 self._diagnose(doi, "SI_FILE", si_kind)
         self._record_download(doi, publisher=publisher_key,
-                              method={"elsevier": "science_direct_dom_print", "wiley": "pdfdirect", "iop_ecs": "article_pdf"}[publisher_key],
+                              method={"elsevier": "HTML_PRINT_RENDERING", "wiley": "pdfdirect", "iop_ecs": "article_pdf"}[publisher_key],
                               source_url=source_url, main_path=main, si_path=si if si_valid else None)
         return {
             "doi": doi, "publisher": publisher_key,
