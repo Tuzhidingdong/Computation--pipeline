@@ -59,7 +59,7 @@ The command must report PASS, not SKIP. Retain the complete command output and r
 
 ```powershell
 python -m pytest -q tests/test_scientific_reasoning_engine.py
-python -m pytest -q tests/test_scientific_planning_e2e.py::ScientificReasoningVerticalSliceE2ETests
+python -m pytest -q tests/test_scientific_planning_e2e.py::TestScientificReasoningVerticalSliceE2E
 ```
 
 The second test creates an isolated fixture Project Run and fake Data_analysis registry. Its resulting Dossier and child Run are not user project artifacts and must remain labelled SYNTHETIC.
