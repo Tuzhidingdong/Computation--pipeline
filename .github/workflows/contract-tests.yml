@@ -42,7 +42,15 @@ jobs:
       - name: Run Scientific Planning E2E and export the generated Planning Bundle
         env:
           PLANNING_BUNDLE_EXAMPLE_PATH: ${{ runner.temp }}/scientific-planning-example/planning_bundle.json
+          SCIENTIFIC_REASONING_VERTICAL_SLICE_ARTIFACT_DIR: ${{ runner.temp }}/scientific-reasoning-vertical-slice-synthetic
         run: python -m pytest -q tests/test_scientific_planning_e2e.py
+      - name: Upload synthetic Scientific Reasoning vertical-slice artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scientific-reasoning-vertical-slice-synthetic
+          path: ${{ runner.temp }}/scientific-reasoning-vertical-slice-synthetic/
+          if-no-files-found: warn
       - name: Upload generated Planning Bundle example
         if: always()
         uses: actions/upload-artifact@v4
