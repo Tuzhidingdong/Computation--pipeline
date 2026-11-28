@@ -496,7 +496,7 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
             def fetch_text(url):
                 raise AssertionError(f"No full-text retrieval is expected for this metadata-only fixture: {url}")
 
-            def host_skill_executor(*, skill_name, instructions, task, payload):
+            def synthetic_skill_executor_fixture(*, skill_name, instructions, task, payload):
                 if skill_name == "hypothesis-generation":
                     return {"options": [
                         {"option_id": "generated-c", "label": "Host-proposed C", "value": "C",
@@ -533,13 +533,15 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                     }
                 raise AssertionError(f"Unexpected Skill: {skill_name}")
 
+            synthetic_skill_executor_fixture.__pipeline_synthetic_fixture__ = True
+
             engine = ScientificResearchEngine(
                 pipeline, max_records=10, max_calls=3,
                 fetch_json=fetch_json, fetch_text=fetch_text,
             )
             result = engine.run(
                 "project-synthetic-1", profile_path=profile_path,
-                skill_executor=host_skill_executor, allow_external_ai=True,
+                skill_executor=synthetic_skill_executor_fixture, allow_external_ai=True,
             )
             dossier = json.loads(Path(result["json_path"]).read_text(encoding="utf-8"))
             schema_path = Path(__file__).resolve().parents[1] / (
@@ -569,6 +571,11 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
             self.assertEqual(result["research_status"], "COMPLETE")
             self.assertEqual(dossier["search"]["unique_record_count"], 2)
             self.assertEqual(dossier["approval_state"], "PENDING")
+            self.assertTrue(dossier["search"]["skill_executor"])
+            self.assertEqual(
+                {item["execution_class"] for item in dossier["search"]["skill_executor"]},
+                {"SYNTHETIC_FIXTURE"},
+            )
             self.assertEqual(dossier["execution_authority"], {
                 "models_approved": False, "scientific_decisions_approved": False,
                 "blockers_cleared": False, "calculations_started": False,

@@ -1491,7 +1491,11 @@ class ScientificResearchEngine:
                                 if key in result:
                                     combined[key] = result[key]
                             combined["critical_thinking"] = result
-                        skill_trace.append({"skill": skill_name, "issue_id": issue["issue_id"], "status": "COMPLETED"})
+                        execution_class = str(result.pop("_pipeline_execution_class", "INJECTED_EXECUTOR"))
+                        skill_trace.append({
+                            "skill": skill_name, "issue_id": issue["issue_id"],
+                            "status": "COMPLETED", "execution_class": execution_class,
+                        })
                     except Exception as exc:
                         skill_trace.append({"skill": skill_name, "issue_id": issue["issue_id"],
                                             "status": "DEGRADED", "diagnostic": f"{type(exc).__name__}: {exc}"})

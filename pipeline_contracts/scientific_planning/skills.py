@@ -102,7 +102,15 @@ def run_existing_skill_executor(
         raise TypeError("Skill executor must return a JSON-compatible mapping")
     # Round-trip rejects opaque objects and ensures no executable Python object
     # crosses the adapter boundary.
-    return json.loads(json.dumps(dict(result), ensure_ascii=False, allow_nan=False))
+    normalized = json.loads(json.dumps(dict(result), ensure_ascii=False, allow_nan=False))
+    # Tests may attach this private marker to a deterministic executor fixture.
+    # The marker is assigned by the local callable, never trusted from model output.
+    normalized["_pipeline_execution_class"] = (
+        "SYNTHETIC_FIXTURE"
+        if getattr(executor, "__pipeline_synthetic_fixture__", False)
+        else "INJECTED_EXECUTOR"
+    )
+    return normalized
 
 
 __all__ = [
