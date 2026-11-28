@@ -112,10 +112,9 @@ class LiteratureAcquisitionService:
             "publication_year": target.year, "publication_version": publication_version,
             "original_name": source_path.name, "file_extension": source_path.suffix.casefold(),
             "mime_type": __import__("mimetypes").guess_type(source_path.name)[0],
-            "format_id": (
-                str(dict(self.config.artifact_format_ids or {}).get(self._format_key(source_path)) or "")
-                or ("pdf_document" if source_path.suffix.casefold() == ".pdf" else None)
-            ),
+            # Data_analysis's own registry performs content-based format detection
+            # during register_inputs. Do not assert an unverified local format ID.
+            "format_id": str(dict(self.config.artifact_format_ids or {}).get(self._format_key(source_path)) or "") or None,
             "source_url": source_url, "sha256": before, "raw_file_sha256": before,
             "received_from": source_label,
             "publisher": publisher_info.key if publisher_info else None,
@@ -221,6 +220,13 @@ class LiteratureAcquisitionService:
             relative = path.relative_to(package_dir)
             if relative.parts and relative.parts[0] in excluded_roots:
                 continue
+            # The package keeps a byte-for-byte local mirror of each original SI
+            # source. The original SI Artifact was already registered with
+            # register_inputs; do not mislabel this duplicate copy as derived.
+            if relative.parts and relative.parts[0].casefold() == "supplementary" and any(
+                part.casefold() == "original" for part in relative.parts[1:]
+            ):
+                continue
             if relative.as_posix() == "PREPROCESSING_INPUTS.json":
                 continue
             files.append((relative.as_posix(), path))
@@ -230,11 +236,12 @@ class LiteratureAcquisitionService:
             normalized = relative.replace("\\", "/").casefold()
             main_id = original_by_role.get("MAIN", {}).get("artifact_id")
             si_id = (original_by_role.get("SI") or original_by_role.get("SI_ARCHIVE") or {}).get("artifact_id")
-            if normalized.startswith("main_analysis") or "/main/" in normalized or normalized.startswith("main/"):
+            if (normalized.startswith("main_analysis") or "/main/" in normalized
+                    or normalized.startswith("main/") or normalized.startswith("page_text/main_")):
                 return [str(main_id)] if main_id else parent_ids
             if (normalized.startswith("si_analysis") or "source_si_unpacked/" in normalized
                     or "supplementary/" in normalized or "/si/" in normalized
-                    or normalized.startswith("si/")):
+                    or normalized.startswith("si/") or normalized.startswith("page_text/si_")):
                 return [str(si_id)] if si_id else parent_ids
             # Index/QC/manifests summarize both inputs, so both are genuine parents.
             return parent_ids

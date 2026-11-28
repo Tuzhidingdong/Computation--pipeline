@@ -859,6 +859,18 @@ def test_source_package_registration_e2e_marks_mock_artifacts_and_links_evidence
     assert by_role["main_analysis.md"]["parent_artifact_ids"] == [main_id]
     assert by_role["si_analysis.md"]["parent_artifact_ids"] == [si_id]
     assert set(by_role["evidence_index.json"]["parent_artifact_ids"]) == original_ids
+    # Raw SI mirrors retained inside the local Source Package are not
+    # registered a second time as derived Artifacts.
+    assert not any("/original/" in item["role"].replace("\\", "/") for item in derived_items)
+    page_text_items = {
+        item["role"].replace("\\", "/").casefold(): item
+        for item in derived_items if item["role"].replace("\\", "/").casefold().startswith("page_text/")
+    }
+    for role, item in page_text_items.items():
+        if "/main_" in role or role.startswith("page_text/main_"):
+            assert item["parent_artifact_ids"] == [main_id]
+        elif "/si_" in role or role.startswith("page_text/si_"):
+            assert item["parent_artifact_ids"] == [si_id]
     assert all(hashlib.sha256(api.resolve_artifact_path("", item["artifact_id"]) and
                               Path(api.resolve_artifact_path("", item["artifact_id"])).read_bytes()).hexdigest()
                == item["sha256"] for item in originals + derived_items)
