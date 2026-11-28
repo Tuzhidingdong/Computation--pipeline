@@ -83,125 +83,231 @@ class LiteratureAcquisitionService:
                               "diagnostic": diagnostic}] if diagnostic else []),
         }
 
-    def _register_artifacts(
-        self, *, package_dir: Path, package: Mapping[str, Any], main_pdf: Path,
-        si_file: Path | None, target: LiteratureTarget, run_root: Path,
+    def _register_original_artifact(
+        self, *, source_path: Path, role: str, target: LiteratureTarget,
+        source_url: str | None, publication_version: str | None = None,
     ) -> dict[str, Any]:
+        """Register one raw source file and require resolver-confirmed byte identity."""
+        if not source_path.is_file() or source_path.is_symlink():
+            return {
+                "status": "FAILED", "role": role, "doi": target.doi,
+                "paper_title": target.title, "publication_year": target.year,
+                "publication_version": publication_version,
+                "original_name": source_path.name, "source_url": source_url,
+                "reason": "RAW_SOURCE_FILE_MISSING_OR_SYMLINK",
+            }
+        before = sha256_file(source_path)
         api = self.data_analysis_api
         project_root = self.data_analysis_project_root
-        formats = dict(self.config.artifact_format_ids or {})
-        if api is None or project_root is None or not project_root.is_dir():
+        publisher_info = detect_publisher({"doi": target.doi})
+        source_label = (
+            f"DOI={target.doi}; role={role}; title={target.title}; year={target.year}; "
+            f"version={publication_version or 'not-reported'}; "
+            f"source_url={source_url or 'not-recorded'}; "
+            f"publisher={publisher_info.key if publisher_info else 'unknown'}"
+        )
+        identity = {
+            "role": role, "doi": target.doi, "paper_title": target.title,
+            "publication_year": target.year, "publication_version": publication_version,
+            "original_name": source_path.name, "file_extension": source_path.suffix.casefold(),
+            "mime_type": __import__("mimetypes").guess_type(source_path.name)[0],
+            "format_id": (
+                str(dict(self.config.artifact_format_ids or {}).get(self._format_key(source_path)) or "")
+                or ("pdf_document" if source_path.suffix.casefold() == ".pdf" else None)
+            ),
+            "source_url": source_url, "sha256": before, "raw_file_sha256": before,
+            "received_from": source_label,
+            "publisher": publisher_info.key if publisher_info else None,
+        }
+        if (api is None or project_root is None or not project_root.is_dir()
+                or not callable(getattr(api, "register_inputs", None))
+                or not callable(getattr(api, "resolve_artifact_path", None))):
             return {
-                "status": ArtifactRegistrationStatus.LOCAL_UNREGISTERED.value,
-                "reason": "EXISTING_DATA_ANALYSIS_API_OR_PROJECT_ROOT_NOT_AVAILABLE",
-                "artifacts": [], "by_relative_path": {},
+                **identity, "status": "UNAVAILABLE", "verified": False,
+                "reason": "DATA_ANALYSIS_API_UNAVAILABLE_OR_REGISTER_INPUTS_MISSING",
             }
-        if not hasattr(api, "register_derived_artifact") or not hasattr(api, "resolve_artifact_path"):
+        try:
+            manifest = api.register_inputs(
+                str(project_root), str(source_path.resolve(strict=True)),
+                source_class="literature_document", received_from=source_label,
+            )
+            if not isinstance(manifest, Mapping):
+                raise RuntimeError("register_inputs returned a non-object response")
+            ids = list(manifest.get("artifact_ids") or [])
+            if manifest.get("registered_count") != 1 or len(ids) != 1 or manifest.get("failures"):
+                raise RuntimeError("register_inputs did not produce exactly one original Artifact")
+            artifact_id = str(ids[0])
+            resolved = Path(api.resolve_artifact_path(str(project_root), artifact_id)).resolve(strict=True)
+            after = sha256_file(resolved)
+            if before.lower() != after.lower():
+                raise RuntimeError("resolved original Artifact bytes differ from the downloaded source SHA-256")
+            is_mock = bool(
+                getattr(api, "execution_mode", None) == "mock"
+                or str(artifact_id).startswith("mock-")
+            )
             return {
-                "status": ArtifactRegistrationStatus.LOCAL_UNREGISTERED.value,
-                "reason": "EXISTING_DATA_ANALYSIS_API_DOES_NOT_EXPOSE_VERIFIED_ARTIFACT_REGISTRATION",
-                "artifacts": [], "by_relative_path": {},
+                **identity, "status": "REGISTERED", "artifact_id": artifact_id,
+                "resolved_path": str(resolved), "verified": True, "mock": is_mock,
+                "artifact_ref": asdict(ArtifactRef(
+                    artifact_id=artifact_id, sha256=before,
+                    format_id=identity["format_id"],
+                    media_type=identity["mime_type"],
+                    uri=(f"mock://data-analysis/{artifact_id}" if is_mock else resolved.as_uri()),
+                    storage_mode="mock" if is_mock else "managed",
+                    source_system="Mock:Data_analysis" if is_mock else "Data_analysis",
+                    mock=is_mock,
+                )),
             }
-        if not formats:
+        except Exception as exc:
             return {
-                "status": ArtifactRegistrationStatus.LOCAL_UNREGISTERED.value,
-                "reason": "DATA_ANALYSIS_ARTIFACT_FORMAT_IDS_NOT_CONFIGURED",
-                "artifacts": [], "by_relative_path": {},
+                **identity, "status": "FAILED", "verified": False,
+                "reason": f"{type(exc).__name__}: original Artifact registration or resolver verification failed",
             }
 
-        files: list[tuple[str, Path, str]] = [
-            ("MAIN_PDF", main_pdf, self._format_key(main_pdf)),
-            ("SOURCE_PACKAGE_INDEX", package_dir / "evidence_index.json", "json"),
-            ("MAIN_ANALYSIS", package_dir / "main_analysis.md", "markdown"),
-            ("SI_ANALYSIS", package_dir / "si_analysis.md", "markdown"),
-            ("PREPROCESSING_QC", package_dir / "PREPROCESSING_QC_REPORT.md", "markdown"),
-        ]
-        if si_file is not None:
-            files.append(("SI_SOURCE", si_file, self._format_key(si_file)))
+    def _register_artifacts(
+        self, *, package_dir: Path, package: Mapping[str, Any],
+        target: LiteratureTarget, run_root: Path,
+        original_artifacts: Sequence[Mapping[str, Any]],
+    ) -> dict[str, Any]:
+        """Register every usable preprocessed file under Data_analysis data/derived."""
+        api = self.data_analysis_api
+        project_root = self.data_analysis_project_root
+        originals = [dict(item) for item in original_artifacts if item.get("status") == "REGISTERED"]
+        parent_ids = sorted({str(item["artifact_id"]) for item in originals if item.get("artifact_id")})
+        original_by_role = {str(item.get("role")): item for item in originals}
+        by_relative: dict[str, dict[str, Any]] = {}
+        for role, item in original_by_role.items():
+            ref = dict(item.get("artifact_ref") or {})
+            if ref.get("artifact_id"):
+                registered_original = {
+                    **item, "verified": True, "role": role, "artifact_ref": ref,
+                    "relative_path": None, "local_path": item.get("resolved_path"),
+                }
+                by_relative[role] = registered_original
+                if role in {"SI", "SI_ARCHIVE"}:
+                    by_relative["SI_SOURCE"] = registered_original
+                elif role == "MAIN":
+                    by_relative["MAIN_PDF"] = registered_original
+        if (api is None or project_root is None or not project_root.is_dir()
+                or not callable(getattr(api, "register_derived_artifact", None))
+                or not callable(getattr(api, "resolve_artifact_path", None))):
+            return {
+                "status": ArtifactRegistrationStatus.LOCAL_UNREGISTERED.value,
+                "reason": "DATA_ANALYSIS_API_UNAVAILABLE",
+                "original_artifacts": list(original_artifacts),
+                "artifacts": [], "by_relative_path": by_relative,
+                "mock_only": False,
+            }
+        if not parent_ids:
+            return {
+                "status": ArtifactRegistrationStatus.LOCAL_UNREGISTERED.value,
+                "reason": "NO_VERIFIED_ORIGINAL_PARENT_ARTIFACTS",
+                "original_artifacts": list(original_artifacts),
+                "artifacts": [], "by_relative_path": by_relative,
+                "mock_only": False,
+            }
+        formats = dict(self.config.artifact_format_ids or {})
+        derived_root = (project_root / "data" / "derived" / "pipeline_literature" /
+                        "source_packages" / doi_storage_id(target.doi) / uuid.uuid4().hex)
+        artifacts: list[dict[str, Any]] = []
+        errors: list[str] = []
+        mock_mode = any(bool(item.get("mock")) for item in originals)
+        excluded_roots = {"source_files", "source_archives", "failed_attempts"}
+        files = []
         for path in sorted(package_dir.rglob("*")):
             if path.is_symlink() or not path.is_file():
                 continue
-            relative = path.relative_to(package_dir).as_posix()
-            if relative in {
-                "evidence_index.json", "main_analysis.md", "si_analysis.md",
-                "PREPROCESSING_QC_REPORT.md", "PREPROCESSING_INPUTS.json",
-            }:
+            relative = path.relative_to(package_dir)
+            if relative.parts and relative.parts[0] in excluded_roots:
                 continue
-            files.append((relative, path, self._format_key(path)))
+            if relative.as_posix() == "PREPROCESSING_INPUTS.json":
+                continue
+            files.append((relative.as_posix(), path))
+        if not files:
+            errors.append("Source Package contains no registerable derived files")
+        def parents_for_derived(relative: str) -> list[str]:
+            normalized = relative.replace("\\", "/").casefold()
+            main_id = original_by_role.get("MAIN", {}).get("artifact_id")
+            si_id = (original_by_role.get("SI") or original_by_role.get("SI_ARCHIVE") or {}).get("artifact_id")
+            if normalized.startswith("main_analysis") or "/main/" in normalized or normalized.startswith("main/"):
+                return [str(main_id)] if main_id else parent_ids
+            if (normalized.startswith("si_analysis") or "source_si_unpacked/" in normalized
+                    or "supplementary/" in normalized or "/si/" in normalized
+                    or normalized.startswith("si/")):
+                return [str(si_id)] if si_id else parent_ids
+            # Index/QC/manifests summarize both inputs, so both are genuine parents.
+            return parent_ids
 
-        artifacts: list[dict[str, Any]] = []
-        by_relative: dict[str, dict[str, Any]] = {}
-        errors: list[str] = []
-        mock_mode = False
-        for role, path, format_key in files:
-            if not path.is_file() or path.is_symlink():
-                errors.append(f"{role}: expected file is missing or is a symlink")
-                continue
-            format_id = str(formats.get(format_key) or "")
-            if not format_id:
-                errors.append(f"{role}: Data_analysis format_id for {format_key!r} is not configured")
-                continue
-            before = sha256_file(path)
+        for relative, source_path in files:
+            format_key = self._format_key(source_path)
+            # Data_analysis owns content detection. A caller may provide a
+            # known registry format ID; otherwise let the API persist its own
+            # detected/unknown format rather than inventing a Literature type.
+            format_id = str(formats.get(format_key) or "") or None
+            derived_parent_ids = parents_for_derived(relative)
+            destination = derived_root.joinpath(*Path(relative).parts)
+            destination.parent.mkdir(parents=True, exist_ok=True)
             try:
+                shutil.copy2(source_path, destination)
+                destination = destination.resolve(strict=True)
+                destination.relative_to((project_root / "data" / "derived").resolve())
+                before = sha256_file(source_path)
+                if sha256_file(destination).lower() != before.lower():
+                    raise RuntimeError("staged data/derived copy has a different SHA-256")
                 result = api.register_derived_artifact(
-                    str(project_root), str(path.resolve(strict=True)),
-                    source_artifact_ids=[],
-                    format_id=format_id,
+                    str(project_root), str(destination),
+                    source_artifact_ids=derived_parent_ids,
+                    format_id=format_id, source_class="other",
+                    parser_id="pipeline-literature-source-preprocessor",
+                    parser_version="1.0.0",
                     provenance={
                         "component": "PipelineLiteratureAcquisition",
-                        "source_repository": "Tuzhidingdong/chem-literature",
-                        "source_commit": "e099406adb689281c0337bcacc7868c3ccdbc438",
-                        "doi": target.doi, "paper_title": target.title,
-                        "artifact_role": role, "source_sha256": before,
-                        "project_run_root": str(run_root),
+                        "artifact_role": relative,
+                        "doi": target.doi,
+                        "source_artifact_ids": derived_parent_ids,
+                        "source_file_sha256s": {
+                            str(item.get("role")): item.get("sha256") for item in originals
+                        },
+                        "parser_id": "pipeline-literature-source-preprocessor",
+                        "parser_version": "1.0.0",
+                        "project_run_id": run_root.name,
                     },
+                    parse_status="parsed",
+                    parse_assurance="structurally_validated",
+                    limitations=["Deterministic preprocessing output; not a scientific interpretation."],
                 )
-                if not isinstance(result, Mapping) or not result.get("artifact_id") or not result.get("sha256"):
-                    raise RuntimeError("Data_analysis did not return artifact_id and sha256")
-                if str(result["sha256"]).lower() != before.lower():
-                    raise RuntimeError("Data_analysis registration SHA-256 differs from local bytes")
+                if (not isinstance(result, Mapping) or not result.get("artifact_id")
+                        or str(result.get("sha256", "")).lower() != before.lower()):
+                    raise RuntimeError("register_derived_artifact response ID/SHA mismatch")
                 artifact_id = str(result["artifact_id"])
                 resolved = Path(api.resolve_artifact_path(str(project_root), artifact_id)).resolve(strict=True)
-                after = sha256_file(resolved)
-                if after.lower() != before.lower():
-                    raise RuntimeError("Data_analysis Artifact resolver returned different bytes")
+                if sha256_file(resolved).lower() != before.lower():
+                    raise RuntimeError("resolved derived Artifact bytes differ from registered SHA-256")
                 is_mock = bool(result.get("mock") or result.get("execution_mode") == "mock"
                                or artifact_id.startswith("mock-"))
                 mock_mode = mock_mode or is_mock
                 artifact_ref = ArtifactRef(
-                    artifact_id=artifact_id,
-                    sha256=before,
-                    format_id=format_id,
-                    media_type=__import__("mimetypes").guess_type(path.name)[0],
+                    artifact_id=artifact_id, sha256=before, format_id=str(result.get("format_id") or format_id or "unknown"),
+                    media_type=__import__("mimetypes").guess_type(destination.name)[0],
                     uri=(f"mock://data-analysis/{artifact_id}" if is_mock
                          else str(result.get("uri") or resolved.as_uri())),
-                    storage_mode=str(result.get("storage_mode") or "managed"),
-                    source_system=("Mock:Data_analysis" if is_mock else "Data_analysis"),
+                    storage_mode=str(result.get("storage_mode") or ("mock" if is_mock else "managed")),
+                    source_system="Mock:Data_analysis" if is_mock else "Data_analysis",
                     mock=is_mock,
                 )
-                artifact = {
-                    "artifact_id": artifact_id,
-                    "sha256": before,
-                    "size_bytes": path.stat().st_size,
-                    "format_id": format_id,
-                    "uri": artifact_ref.uri,
-                    "source_system": artifact_ref.source_system,
-                    "artifact_ref": asdict(artifact_ref),
-                    "verified": True,
-                    "mock": is_mock,
-                    "role": role,
-                    "relative_path": path.relative_to(package_dir).as_posix()
-                        if path.is_relative_to(package_dir) else None,
-                    "local_path": str(path.resolve()),
+                item = {
+                    "artifact_id": artifact_id, "sha256": before,
+                    "size_bytes": destination.stat().st_size, "format_id": str(result.get("format_id") or format_id or "unknown"),
+                    "uri": artifact_ref.uri, "source_system": artifact_ref.source_system,
+                    "artifact_ref": asdict(artifact_ref), "verified": True, "mock": is_mock,
+                    "role": relative, "relative_path": relative,
+                    "local_path": str(destination), "resolved_path": str(resolved),
+                    "parent_artifact_ids": derived_parent_ids,
                 }
-                artifacts.append(artifact)
-                if artifact["relative_path"]:
-                    by_relative[artifact["relative_path"]] = artifact
-                if role in {"MAIN_PDF", "SI_SOURCE"}:
-                    by_relative[role] = artifact
+                artifacts.append(item)
+                by_relative[relative] = item
             except Exception as exc:
-                errors.append(f"{role}: {type(exc).__name__}: {exc}")
-
+                errors.append(f"{relative}: {type(exc).__name__}: derived registration/resolver verification failed")
         if errors and artifacts:
             status = ArtifactRegistrationStatus.PARTIAL.value
         elif errors:
@@ -210,6 +316,7 @@ class LiteratureAcquisitionService:
             status = ArtifactRegistrationStatus.REGISTERED.value
         return {
             "status": status, "reason": "; ".join(errors) if errors else None,
+            "original_artifacts": list(original_artifacts),
             "artifacts": artifacts, "by_relative_path": by_relative,
             "mock_only": mock_mode,
         }
@@ -235,6 +342,7 @@ class LiteratureAcquisitionService:
             return "text"
         return "binary"
 
+    @staticmethod
     def _process_target(self, target: LiteratureTarget, publisher, vpn,
                         harvester: PaperHarvester, output_root: Path,
                         run_root: Path) -> dict[str, Any]:
@@ -254,9 +362,7 @@ class LiteratureAcquisitionService:
             publisher.resource_key, resource_id=int(resource_id),
             portal_url=self.config.portal_url,
         )
-        acquisition = harvester.acquire(
-            asdict(target), publisher.key, vpn, base,
-        )
+        acquisition = harvester.acquire(asdict(target), publisher.key, vpn, base)
         main_value = acquisition.get("main_pdf")
         if not main_value:
             return {**self._safe_record(
@@ -266,105 +372,157 @@ class LiteratureAcquisitionService:
 
         main_path = Path(main_value).resolve(strict=True)
         si_value = acquisition.get("si_file")
-        si_path = (
+        si_download_path = (
             Path(si_value).resolve(strict=True)
             if acquisition.get("si_available") is True and si_value and Path(si_value).is_file()
             else None
         )
+        source_urls = list(target.source_urls or [])
+        # Prefer the public bibliographic URL supplied by the metadata provider.
+        # Do not persist a browser/WebVPN route, tokenized proxy URL or session URL.
+        main_url = str(source_urls[0] if source_urls else f"https://doi.org/{target.doi}")
+        main_original = self._register_original_artifact(
+            source_path=main_path, role="MAIN", target=target, source_url=main_url,
+            publication_version=str(acquisition.get("publication_version") or acquisition.get("version") or "") or None,
+        )
+        if main_original.get("status") != "REGISTERED":
+            return {
+                **self._safe_record(target, publisher.key, "PARTIAL",
+                                    "MAIN_ORIGINAL_ARTIFACT_UNVERIFIED"),
+                "main_pdf": str(main_path),
+                "acquisition": acquisition,
+                "downloaded_main_path": str(main_path),
+                "downloaded_main_sha256": sha256_file(main_path),
+                "original_artifacts": [main_original],
+                "source_package_status": "BLOCKED_MAIN_ARTIFACT_UNVERIFIED",
+                "artifact_registration_status": ArtifactRegistrationStatus.LOCAL_UNREGISTERED.value,
+                "diagnostics": [{"stage": "ORIGINAL_ARTIFACT", "status": main_original.get("status"),
+                                 "diagnostic": main_original.get("reason")}],
+            }
+
+        original_artifacts = [main_original]
+        verified_si_path = None
+        si_original = None
+        if si_download_path is not None:
+            si_role = "SI_ARCHIVE" if si_download_path.suffix.casefold() == ".zip" else "SI"
+            si_url = str(source_urls[0] if source_urls else f"https://doi.org/{target.doi}")
+            si_original = self._register_original_artifact(
+                source_path=si_download_path, role=si_role, target=target, source_url=si_url,
+                publication_version=str(acquisition.get("publication_version") or acquisition.get("version") or "") or None,
+            )
+            original_artifacts.append(si_original)
+            if si_original.get("status") == "REGISTERED":
+                verified_si_path = Path(si_original["resolved_path"]).resolve(strict=True)
+
         record = {
             **acquisition,
             "doi": target.doi, "record_id": target.record_id,
             "title": target.title, "publisher": publisher.key,
             "requires_si": target.requires_si,
             "si_requirement_basis": target.si_requirement_basis,
+            "original_artifacts": original_artifacts,
+            "original_artifact_registration_status": (
+                "REGISTERED" if all(x.get("status") == "REGISTERED" for x in original_artifacts)
+                else "PARTIAL"
+            ),
             "si_dependency_status": (
-                "SATISFIED" if not target.requires_si or si_path is not None else "MISSING_REQUIRED_SI"
+                "SATISFIED" if not target.requires_si else
+                "MISSING_REQUIRED_SI" if verified_si_path is None else "PENDING_PREPROCESSING"
             ),
             "registration": {
                 "status": ArtifactRegistrationStatus.NOT_REQUESTED.value,
-                "reason": "PREPROCESSING_DISABLED",
-                "artifacts": [], "by_relative_path": {},
+                "reason": "PREPROCESSING_NOT_COMPLETED",
+                "original_artifacts": original_artifacts,
+                "artifacts": [],
+                "by_relative_path": {},
+                "mock_only": any(bool(x.get("mock")) for x in original_artifacts),
             },
+            "artifact_registration_status": ArtifactRegistrationStatus.LOCAL_UNREGISTERED.value,
         }
-        if target.requires_si and si_path is None:
+        if si_download_path is not None and verified_si_path is None:
             record["status"] = "PARTIAL"
             record.setdefault("diagnostics", []).append({
+                "stage": "ORIGINAL_ARTIFACT", "status": "SI_REGISTRATION_FAILED",
+                "diagnostic": "SI bytes were downloaded but not accepted as a verified Data_analysis original Artifact; they were excluded from preprocessing.",
+            })
+        if target.requires_si and verified_si_path is None:
+            record["status"] = "PARTIAL"
+            record["si_dependency_status"] = "MISSING_REQUIRED_SI"
+            record.setdefault("diagnostics", []).append({
                 "stage": "SI_DEPENDENCY", "status": "MISSING_REQUIRED_SI",
-                "diagnostic": "The ResearchPlan requires SI evidence; MAIN is retained but conclusions depending on SI must not be considered complete.",
+                "diagnostic": "ResearchPlan requires SI evidence. MAIN is retained and preprocessing continues without unverified SI.",
             })
 
+        verified_main_path = Path(main_original["resolved_path"]).resolve(strict=True)
         if not self.config.preprocessing_enabled:
             record["source_package_status"] = "NOT_REQUESTED"
-            record["artifact_registration_status"] = ArtifactRegistrationStatus.LOCAL_UNREGISTERED.value
-            if si_path is not None:
-                record["si_dependency_status"] = "AVAILABLE_NOT_PREPROCESSED"
-            if target.requires_si:
-                record["si_dependency_status"] = "MISSING_REQUIRED_SI_EVIDENCE"
-                record["status"] = "PARTIAL"
-                record.setdefault("diagnostics", []).append({
-                    "stage": "SI_DEPENDENCY", "status": "MISSING_REQUIRED_SI_EVIDENCE",
-                    "diagnostic": "SI is required by the ResearchPlan but preprocessing was disabled; no SI evidence was produced.",
-                })
+            record["si_dependency_status"] = (
+                "MISSING_REQUIRED_SI_EVIDENCE" if target.requires_si and verified_si_path is None
+                else "AVAILABLE_NOT_PREPROCESSED" if verified_si_path is not None
+                else "MISSING_OPTIONAL_SI"
+            )
+            record["registration"]["status"] = ArtifactRegistrationStatus.LOCAL_UNREGISTERED.value
+            record["registration"]["reason"] = "PREPROCESSING_DISABLED"
             return record
 
         try:
             package_result = self.package_builder(
-                main_pdf=main_path,
-            supplementary_files=[si_path] if si_path is not None else [],
-            output_dir=output_root / "source_packages",
-            doi=target.doi, title=target.title, publication_year=target.year,
-            config={
-                "grobid_enabled": self.config.grobid_enabled,
-                "grobid_url": self.config.grobid_url,
-                "grobid_timeout_seconds": self.config.grobid_timeout_seconds,
-                "max_zip_member_bytes": self.config.max_zip_member_bytes,
-                "max_zip_total_bytes": self.config.max_zip_total_bytes,
-                "max_zip_members": self.config.max_zip_members,
-            },
+                main_pdf=verified_main_path,
+                supplementary_files=[verified_si_path] if verified_si_path is not None else [],
+                output_dir=output_root / "source_packages",
+                doi=target.doi, title=target.title, publication_year=target.year,
+                config={
+                    "grobid_enabled": self.config.grobid_enabled,
+                    "grobid_url": self.config.grobid_url,
+                    "grobid_timeout_seconds": self.config.grobid_timeout_seconds,
+                    "max_zip_member_bytes": self.config.max_zip_member_bytes,
+                    "max_zip_total_bytes": self.config.max_zip_total_bytes,
+                    "max_zip_members": self.config.max_zip_members,
+                },
             )
         except Exception as exc:
             failed_id = doi_storage_id(target.doi)
-            # A failed refresh never overwrites a previously completed Source Package.
             failed_dir = (
                 output_root / "source_packages" / failed_id / "failed_attempts" /
                 f"attempt-{uuid.uuid4().hex}" / "01_preprocessing"
             )
             write_failed_source_package(
                 doi=target.doi, title=target.title, output_dir=failed_dir,
-                main_pdf=main_path, supplementary_files=[si_path] if si_path else [],
+                main_pdf=verified_main_path,
+                supplementary_files=[verified_si_path] if verified_si_path else [],
                 error=f"{type(exc).__name__}: {exc}", paper_id=failed_id,
             )
             record.update({
                 "status": "PARTIAL",
                 "si_dependency_status": (
                     "MISSING_OR_UNPARSED_REQUIRED_SI" if target.requires_si
-                    else "AVAILABLE_UNPARSED" if si_path is not None
+                    else "AVAILABLE_UNPARSED" if verified_si_path is not None
                     else "MISSING_OPTIONAL_SI"
                 ),
                 "source_package_status": "FAILED",
                 "source_package_id": failed_id,
                 "source_package_path": str(failed_dir),
                 "source_package_sha256": sha256_file(failed_dir / "evidence_index.json"),
-                "artifact_registration_status": ArtifactRegistrationStatus.LOCAL_UNREGISTERED.value,
                 "registration": {
                     "status": ArtifactRegistrationStatus.LOCAL_UNREGISTERED.value,
-                    "reason": "PREPROCESSING_FAILED; package is local and no Artifact is claimed",
-                    "artifacts": [], "by_relative_path": {},
+                    "reason": "PREPROCESSING_FAILED; original files remain registered",
+                    "original_artifacts": original_artifacts, "artifacts": [],
+                    "by_relative_path": {}, "mock_only": any(bool(x.get("mock")) for x in original_artifacts),
                 },
+                "artifact_registration_status": ArtifactRegistrationStatus.LOCAL_UNREGISTERED.value,
                 "diagnostics": list(record.get("diagnostics", [])) + [{
                     "stage": "PREPROCESSING", "status": "FAILED",
                     "diagnostic": f"{type(exc).__name__}: {exc}",
                 }],
             })
             return record
+
         package = package_result["package"]
         package_dir = Path(package_result["package_dir"]).resolve(strict=True)
         registration = self._register_artifacts(
-            package_dir=package_dir, package=package, main_pdf=main_path,
-            si_file=si_path, target=target, run_root=run_root,
+            package_dir=package_dir, package=package, target=target,
+            run_root=run_root, original_artifacts=original_artifacts,
         )
-        # Physical SI presence alone is not evidence completeness. Only a readable
-        # PDF page/table/figure or a parsed DOCX can satisfy the ResearchPlan dependency.
         si_items = list((package.get("inventory") or {}).get("supplementary_files") or [])
         parsed_docx = any(
             str(item.get("format") or "").upper() == "DOCX"
@@ -381,13 +539,24 @@ class LiteratureAcquisitionService:
             for item in (package.get("tables", []) + package.get("figures", []))
         )
         si_parsed = bool(parsed_docx or readable_si_pages or structured_si)
-        if si_path is not None and si_parsed:
-            record["si_dependency_status"] = (
-                "SATISFIED" if target.requires_si else "AVAILABLE_PARSED"
-            )
-        elif si_path is not None:
+        if verified_si_path is not None and si_parsed:
+            record["si_dependency_status"] = "SATISFIED" if target.requires_si else "AVAILABLE_PARSED"
+        elif verified_si_path is not None:
             record["si_dependency_status"] = (
                 "MISSING_OR_UNPARSED_REQUIRED_SI" if target.requires_si else "AVAILABLE_UNPARSED"
+            )
+        elif target.requires_si:
+            record["si_dependency_status"] = "MISSING_REQUIRED_SI_EVIDENCE"
+        else:
+            record["si_dependency_status"] = "MISSING_OPTIONAL_SI"
+        if any(item.get("status") != "REGISTERED" for item in original_artifacts):
+            registration["status"] = (
+                ArtifactRegistrationStatus.PARTIAL.value
+                if registration.get("artifacts") else ArtifactRegistrationStatus.LOCAL_UNREGISTERED.value
+            )
+            registration["reason"] = "; ".join(
+                str(item.get("reason") or f"{item.get('role')}: original Artifact not registered")
+                for item in original_artifacts if item.get("status") != "REGISTERED"
             )
         record.update({
             "source_package_status": package_result["status"],
@@ -405,8 +574,16 @@ class LiteratureAcquisitionService:
             "registration": registration,
             "artifact_registration_status": registration["status"],
         })
+        if registration["status"] != ArtifactRegistrationStatus.REGISTERED.value:
+            record["status"] = "PARTIAL"
+            record.setdefault("diagnostics", []).append({
+                "stage": "DERIVED_ARTIFACT_REGISTRATION", "status": registration["status"],
+                "diagnostic": registration.get("reason") or "one or more derived outputs were not registered and resolver-verified",
+            })
+        if si_download_path is not None and verified_si_path is None:
+            record["status"] = "PARTIAL"
         if package_result["status"] in {"FAILED", "PARTIAL_SI_UNSUPPORTED", "WARNING_SCANNED_PAGES"}:
-            record["status"] = "PARTIAL" if main_path.is_file() else "FAILED"
+            record["status"] = "PARTIAL"
         if record.get("si_dependency_status") in {
             "MISSING_REQUIRED_SI", "MISSING_OR_UNPARSED_REQUIRED_SI",
             "MISSING_REQUIRED_SI_EVIDENCE",
@@ -475,6 +652,12 @@ class LiteratureAcquisitionService:
                 "open_access_fallback_claimed": False,
             },
         }
+        integration_info = getattr(self.data_analysis_api, "integration_info", None)
+        if callable(integration_info):
+            try:
+                report["data_analysis_integration"] = dict(integration_info())
+            except Exception:
+                report["data_analysis_integration"] = {"status": "UNAVAILABLE"}
         if not enabled:
             report["status"] = "SKIPPED_DISABLED"
             report["summary"] = {"processed": 0, "unavailable": 0, "not_implemented": len(skipped)}

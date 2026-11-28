@@ -13,10 +13,39 @@ artifacts. Never upload the Cookie JSON file. Use the Pipeline's isolated
 temporary Edge/Chromium profile; do not export or open the user's daily browser
 profile.
 
-The offline CI tests use synthetic documents and mock registries. This runbook
-is the separate manual verification of a real authorized environment.
+The current PR #9 acceptance is synthetic and offline: it does not connect to
+a publisher, WebVPN or Cookie account. Mock API E2E and the pinned real
+Data_analysis API integration test are reported separately. The WebVPN section
+below is a later, separately authorized acceptance and is not part of this
+synthetic API verification.
 
-## 2. Install local dependencies
+
+## 2. Prepare the exact Data_analysis PR #11 checkout
+
+PR #11 is still a Draft and is not merged into Data_analysis `main`. The
+Pipeline integration factory intentionally refuses another version. From a
+PowerShell window:
+
+~~~powershell
+Set-Location <WORKSPACE>
+git clone https://github.com/Tuzhidingdong/Data_analysis.git Data_analysis_PR11
+Set-Location Data_analysis_PR11
+git fetch origin 489ac0da2999e002add50d8181d8cb92274c7d05
+git checkout --detach 489ac0da2999e002add50d8181d8cb92274c7d05
+git rev-parse HEAD
+git status --porcelain
+Set-Location ..\Computation--pipeline
+~~~
+
+The output of `git rev-parse HEAD` must be exactly
+`489ac0da2999e002add50d8181d8cb92274c7d05`, and `git status --porcelain`
+must be empty. Do not use the default
+Data_analysis checkout or assume the main branch includes the three PR #11
+functions. Keep this checkout separate from the existing Data_analysis
+project workspace. The workspace passed as `--data-analysis-project-root` must be the
+existing project whose original/derived data and Artifact registry are to be reused.
+
+## 3. Install Pipeline dependencies
 
 From the Pipeline repository root in PowerShell:
 
@@ -32,7 +61,7 @@ set browser_executable in the local config. No daily user profile path is
 accepted as a browser profile setting; the implementation always creates a
 new temporary --user-data-dir.
 
-## 3. Prepare a local-only configuration
+## 4. Prepare a local-only configuration
 
 Copy the example:
 
@@ -47,8 +76,11 @@ Edit only the local file. Supply:
 - the WebVPN resource IDs for Elsevier, Wiley and IOP/ECS from your own portal;
 - an optional explicit Edge executable path;
 - your desired local output location and safe request delays;
-- actual Data_analysis Artifact format IDs only if an existing Data_analysis
-  integration factory is going to be used.
+- the desired local output location and safe request delays.
+
+No Cookie or WebVPN setting is required for sections 2–5 or for the synthetic
+Data_analysis integration test. These values are used only by a later
+separately authorized publisher acceptance.
 
 The example deliberately contains no UCAS URL or institution resource IDs.
 A resource ID must not be copied from another organization.
@@ -69,24 +101,35 @@ git check-ignore .pipeline\literature-acquisition.local.json
 If either command does not report the path as ignored, stop and correct the
 local ignore rule before proceeding.
 
-## 4. Verify configuration without opening a browser
+## 5. Run the synthetic real-API integration test without a browser
 
-Run the offline acquisition tests:
+The first command below uses synthetic PDF/SI ZIP files and a temporary
+Data_analysis project workspace. It exercises the actual functions in the
+pinned PR #11 checkout. It does not start Edge, access a publisher, read a
+Cookie, or perform a real literature download.
 
 ~~~powershell
+$env:PIPELINE_DATA_ANALYSIS_SOURCE_ROOT = (Resolve-Path ..\Data_analysis_PR11).Path
+python -m pytest -q tests/integration/test_data_analysis_pr11_artifact_chain.py
+Remove-Item Env:PIPELINE_DATA_ANALYSIS_SOURCE_ROOT
+~~~
+
+Run the distinct offline Mock and preprocessing regressions:
+
+~~~powershell
+python -m pytest -q tests/test_data_analysis_factory.py
 python -m pytest -q tests/test_literature_acquisition.py
 python -m pytest -q tests/test_source_preprocessor.py tests/test_preprocessing_pipeline.py
 ~~~
 
-Review local config values. Confirm that portal URL, resource IDs, Cookie
-directory and executable path are the values you intended. No Cookie content
-should appear in reports or logs.
+The real API integration test must report PASS rather than skip to count as
+real API evidence. If the pinned checkout is not configured, it is expected to
+skip; that is not a successful real API verification. Mock results remain
+labelled MOCK and do not count as real Data_analysis custody.
 
-If there is no authorized Cookie account or Edge/Chromium is unavailable,
-project research --full-text must report UNAVAILABLE, not a successful
-full-text fetch and not an Open Access fallback.
+Review local config values only. No Cookie content is needed for this test.
 
-## 5. Run the real Project Run
+## 6. Run the optional publisher/WebVPN acceptance
 
 Use an existing Project Run ID, current Project Profile and existing Pipeline
 state database. Example:
@@ -99,21 +142,46 @@ This runs metadata search first, then selects up to
 max_full_text_candidates supported publisher records. It does not create a
 new workflow or state database.
 
-For actual Data_analysis Artifact registration, also supply the existing
---integration-factory module:function and
---data-analysis-project-root <existing-project-root>. The factory must
-return the real Data_analysis API object. The local file paths are not accepted
-as proof of registration. The Pipeline verifies Artifact ID, registration
-SHA-256 and resolved-file SHA-256 before reporting REGISTERED.
+For real Data_analysis Artifact registration, also supply the named pinned
+factory, the exact source checkout, and the existing Data_analysis project
+workspace. For this purpose, source checkout and project workspace are not
+interchangeable:
+
+~~~powershell
+python -m pipeline_contracts.cli project research <PROJECT_RUN_ID> --state-db .pipeline\workflow.sqlite --output-root runs --project-profile .pipeline\project_profile.json --literature-config .pipeline\literature-acquisition.local.json --full-text --integration-factory pipeline_contracts.integrations.data_analysis:build_data_analysis_integration --data-analysis-source-root ..\Data_analysis_PR11 --data-analysis-project-root <EXISTING_DATA_ANALYSIS_PROJECT>
+~~~
+
+The factory confirms the exact Git commit, imported module origins and public
+API signatures. For every original MAIN/SI file, Pipeline calls
+`register_inputs(source_class="literature_document")`, requires exactly one
+Artifact ID, calls `resolve_artifact_path`, and verifies the resolved SHA
+before preprocessing. Preprocessed files are staged below Data_analysis
+`data/derived`, registered with the original IDs as parents, and verified
+again through the resolver. Literature Evidence Package and Dossier JSON are
+separately registered as derived Artifacts and their IDs/SHA plus parent IDs
+are saved in the existing WorkflowStore Dossier metadata. The Dossier
+canonical SHA, Dossier file SHA and Literature Evidence Package SHA are
+different fields and must not be substituted for one another.
+
+The JSON Artifact format defaults to Data_analysis `json_records`.
+Unknown text/media formats are left as Data_analysis's own detected
+`unknown` rather than labelled with an invented type. If the factory cannot
+validate the pinned API, the result must be `DATA_ANALYSIS_API_UNAVAILABLE`
+or the affected records remain `LOCAL_UNREGISTERED`; a Fake fallback is
+forbidden.
 
 Without that existing API, expect LOCAL_UNREGISTERED. This is a valid
 degraded mode, not a failed download and not a fake Artifact ID.
 
-## 6. Inspect physical output
+## 7. Inspect physical output
 
 Inspect:
 
 - runs/<project-run>/literature_acquisition/acquisition_report.json
+- Data_analysis project `registry/artifacts/<artifact_id>.json` records
+- Data_analysis project `data/original_received/` original MAIN/SI files
+- Data_analysis project `data/derived/pipeline_literature/` parsed outputs,
+  Literature Evidence Packages and Dossier JSON
 - runs/<project-run>/literature_acquisition/raw/
 - runs/<project-run>/literature_acquisition/source_packages/<doi-key>/01_preprocessing/
 - the latest scientific_research/<dossier-id>/decision_dossier.json
@@ -134,17 +202,27 @@ For each acquired paper, verify:
    preprocessing did not overwrite the downloads.
 8. Each page/table/figure evidence item retains source SHA-256 and its page,
    table or figure locator.
-9. Any ArtifactRef names a real Data_analysis Artifact ID whose resolved bytes
-   have the same SHA-256. If registration failed or was not configured, the
-   report says LOCAL_UNREGISTERED and evidence contains no fake Artifact ID.
-10. Figure/image entries say NOT_PERFORMED for visual interpretation. The
+9. Each MAIN/SI original Artifact ID resolves to bytes with the exact
+   downloaded SHA-256; an SI ZIP stays registered as the original archive.
+10. Every registered derived Artifact lives below data/derived, lists the
+    correct original parent IDs, and resolver-returns the registered SHA.
+11. Literature Evidence Package Artifact and Dossier Artifact records list
+    their parent IDs; their resolver SHA matches the staged files.
+12. WorkflowStore Dossier metadata records the Dossier Artifact ID/SHA,
+    Literature Evidence Package Artifact IDs/SHA and raw source Artifact IDs.
+13. Dossier canonical SHA, actual JSON file SHA and Evidence Package SHA are
+    distinct and independently verified.
+14. Any ArtifactRef names a real Data_analysis Artifact ID whose resolved bytes
+    have the same SHA-256. If registration failed or was not configured, the
+    report says LOCAL_UNREGISTERED and evidence contains no fake Artifact ID.
+15. Figure/image entries say NOT_PERFORMED for visual interpretation. The
     existence of a crop is not a scientific interpretation.
 
 Scanned pages must be listed in QC as warnings. There is no OCR in this stage.
 An unavailable GROBID service must result in UNAVAILABLE_FALLBACK and
 PyMuPDF fallback, not a failure to identify the source PDF as readable.
 
-## 7. Verify isolation and cleanup
+## 8. Verify isolation and cleanup
 
 After the run:
 
@@ -162,7 +240,7 @@ If a browser process/profile remains, stop further runs and preserve only
 non-secret diagnostics (PID, timestamp, process image name, temporary-profile
 directory name with no Cookie data) for review.
 
-## 8. Acceptance record
+## 9. Acceptance record
 
 Record the Project Run ID, Pipeline commit SHA, publisher, DOI, retrieval
 status, MAIN/SI physical paths, MAIN/SI SHA-256, page count, Source Package ID

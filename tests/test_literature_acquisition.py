@@ -119,18 +119,43 @@ class _MockDataAnalysis:
         self.root = root
         self.root.mkdir(parents=True, exist_ok=True)
         self.paths = {}
+        self.parents = {}
+        self.source_classes = {}
         self.counter = 0
 
-    def register_derived_artifact(self, project_root, file_path, *, source_artifact_ids, format_id, provenance):
+    def register_inputs(self, project_root, input_path, *, source_class, received_from):
+        self.counter += 1
+        artifact_id = f"mock-literature-original-{self.counter:04d}"
+        destination = self.root / artifact_id
+        shutil.copy2(input_path, destination)
+        digest = hashlib.sha256(destination.read_bytes()).hexdigest()
+        self.paths[artifact_id] = destination
+        self.parents[artifact_id] = []
+        self.source_classes[artifact_id] = source_class
+        return {
+            "registered_count": 1, "artifact_ids": [artifact_id],
+            "failures": [], "source_class": source_class,
+            "received_from": received_from, "mock": True,
+        }
+
+    def register_derived_artifact(
+        self, project_root, file_path, *, source_artifact_ids, format_id,
+        provenance, **kwargs,
+    ):
+        if not source_artifact_ids or any(item not in self.paths for item in source_artifact_ids):
+            raise ValueError("mock derived Artifact requires registered source parents")
         self.counter += 1
         artifact_id = f"mock-literature-artifact-{self.counter:04d}"
         destination = self.root / artifact_id
         shutil.copy2(file_path, destination)
         digest = hashlib.sha256(destination.read_bytes()).hexdigest()
         self.paths[artifact_id] = destination
+        self.parents[artifact_id] = list(source_artifact_ids)
+        self.source_classes[artifact_id] = kwargs.get("source_class", "other")
         return {
             "artifact_id": artifact_id, "sha256": digest,
             "format_id": format_id, "mock": True, "execution_mode": "mock",
+            "parent_artifact_ids": list(source_artifact_ids),
         }
 
     def resolve_artifact_path(self, project_root, artifact_id):
@@ -702,6 +727,9 @@ def test_no_data_analysis_api_leaves_evidence_local_unregistered_without_fake_id
     assert all(item["artifact_registration_status"] == "LOCAL_UNREGISTERED" for item in rows)
     assert all(item["source_artifact_ids"] == [] for item in rows)
     assert all(item["evidence_ref"] is None for item in rows)
+    assert all(item["raw_source_artifact_id"] is None for item in rows)
+    assert all(item["raw_file_sha256"] is None for item in rows)
+    assert all(item["excerpt_sha256"] for item in rows)
 
 def test_researchplan_determines_whether_si_is_a_blocking_dependency():
     config = AcquisitionConfig.from_mapping({"si_policy": "auto"}, base_dir=".")
@@ -788,6 +816,24 @@ def test_source_package_registration_e2e_marks_mock_artifacts_and_links_evidence
     assert record["artifact_registration_status"] == "REGISTERED"
     assert record["registration"]["mock_only"] is True
     assert record["si_dependency_status"] == "SATISFIED"
+    originals = record["registration"]["original_artifacts"]
+    assert {item["role"] for item in originals} == {"MAIN", "SI"}
+    assert all(item["verified"] and item["artifact_id"] for item in originals)
+    original_ids = {item["artifact_id"] for item in originals}
+    assert all(api.source_classes[item["artifact_id"]] == "literature_document" for item in originals)
+    assert all(api.parents[item["artifact_id"]] == [] for item in originals)
+    derived_items = record["registration"]["artifacts"]
+    assert derived_items
+    assert all(set(item["parent_artifact_ids"]).issubset(original_ids) for item in derived_items)
+    main_id = next(item["artifact_id"] for item in originals if item["role"] == "MAIN")
+    si_id = next(item["artifact_id"] for item in originals if item["role"] == "SI")
+    by_role = {item["role"]: item for item in derived_items}
+    assert by_role["main_analysis.md"]["parent_artifact_ids"] == [main_id]
+    assert by_role["si_analysis.md"]["parent_artifact_ids"] == [si_id]
+    assert set(by_role["evidence_index.json"]["parent_artifact_ids"]) == original_ids
+    assert all(hashlib.sha256(api.resolve_artifact_path("", item["artifact_id"]) and
+                              Path(api.resolve_artifact_path("", item["artifact_id"])).read_bytes()).hexdigest()
+               == item["sha256"] for item in originals + derived_items)
     package_dir = Path(record["source_package_path"])
     assert (package_dir / "source_files").is_dir()
     assert (package_dir / "evidence_index.json").is_file()
@@ -900,6 +946,7 @@ def test_source_package_registration_e2e_marks_mock_artifacts_and_links_evidence
             full_text_enabled=True,
             literature_acquisition_config={
                 "enabled": True, "output_dir": str(tmp_path / "acquisition"),
+            "artifact_format_ids": formats,
             },
             data_analysis_api=api,
             data_analysis_project_root=tmp_path / "data-analysis-project",
@@ -919,6 +966,15 @@ def test_source_package_registration_e2e_marks_mock_artifacts_and_links_evidence
         if item.get("source_artifact_ids")
     )
     assert pipeline_stub.lifecycle.saved[0]["dossier_sha256"] == dossier["dossier_sha256"]
+    package_refs = dossier["literature_evidence_packages"]
+    assert package_refs and package_refs[0]["status"] == "REGISTERED"
+    assert package_refs[0]["mock"] is True
+    dossier_ref = dossier_result["dossier_artifact"]
+    assert dossier_ref["status"] == "REGISTERED" and dossier_ref["mock"] is True
+    assert pipeline_stub.lifecycle.saved[0]["metadata"]["dossier_artifact"]["artifact_id"] == dossier_ref["artifact_id"]
+    assert pipeline_stub.lifecycle.saved[0]["metadata"]["dossier_file_sha256"] == dossier_ref["sha256"]
+    assert dossier_ref["dossier_canonical_sha256"] == dossier["dossier_sha256"]
+    assert package_refs[0]["artifact_id"] in api.parents[dossier_ref["artifact_id"]]
 
     # Persist reviewable Mock-only Source Package + Decision Dossier for CI artifact upload.
     demo_value = os.environ.get("LITERATURE_ACQUISITION_ARTIFACT_DIR")
@@ -946,3 +1002,82 @@ def test_source_package_registration_e2e_marks_mock_artifacts_and_links_evidence
             "scientific_decisions_approved": dossier["execution_authority"]["scientific_decisions_approved"],
             "cp2k_or_hpc_executed": False,
         }, ensure_ascii=False, indent=2) + "\\n", encoding="utf-8")
+
+
+def test_si_original_registration_failure_keeps_verified_main_and_blocks_required_si(tmp_path):
+    from pipeline_contracts.literature_acquisition.acquisition_service import LiteratureAcquisitionService
+
+    main = _pdf(tmp_path / "main-only-retained.pdf", "MAIN must survive SI intake failure")
+    si = _pdf(tmp_path / "support-failed.pdf", "SI synthetic file")
+    base_api = _MockDataAnalysis(tmp_path / "data-analysis-project" / "artifacts")
+
+    class _FailOneSIInput(_MockDataAnalysis):
+        def register_inputs(self, project_root, input_path, *, source_class, received_from):
+            if Path(input_path).name == "support-failed.pdf":
+                raise OSError("synthetic SI registration failure")
+            return super().register_inputs(
+                project_root, input_path, source_class=source_class, received_from=received_from,
+            )
+
+    api = _FailOneSIInput(base_api.root)
+
+    class _Session:
+        def __init__(self, *args, **kwargs):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def get_proxy_base(self, publisher_key, *, resource_id=None, portal_url=None):
+            return "https://vpn.example/public-resource/"
+
+    class _Harvester:
+        def __init__(self, output_dir):
+            self.output_dir = output_dir
+        def acquire(self, target, publisher_key, vpn, publisher_base):
+            return {
+                "status": "FULL_TEXT_PLUS_SI", "doi": target["doi"],
+                "main_pdf": str(main), "si_file": str(si), "si_available": True,
+                "source_url": "https://www.sciencedirect.com/science/article/synthetic",
+                "diagnostics": [], "method": "synthetic-no-network",
+            }
+
+    config = AcquisitionConfig.from_mapping({
+        "enabled": True, "output_dir": str(tmp_path / "acquisition"),
+        "cookie_dir": str(tmp_path / "cookies"),
+        "portal_url": "https://vpn.example",
+        "publisher_resource_ids": {"elsevier": 321},
+        "max_workers": 1, "min_delay_seconds": 0, "max_delay_seconds": 0,
+        "si_policy": "required", "preprocessing_enabled": False,
+    }, base_dir=tmp_path)
+    service = LiteratureAcquisitionService(
+        config, data_analysis_api=api,
+        data_analysis_project_root=tmp_path / "data-analysis-project",
+        session_factory=_Session, harvester_factory=_Harvester,
+        account_discoverer=lambda _: [{"account_id": "synthetic-account", "cookie_file": "not-opened"}],
+        sleeper=lambda _: None, random_uniform=lambda low, high: 0,
+    )
+    report = service.acquire(
+        [{
+            "doi": "10.1016/j.synthetic.si-failure",
+            "title": "Synthetic SI registration failure test",
+            "publisher": "Elsevier BV",
+            "source_urls": ["https://doi.org/10.1016/j.synthetic.si-failure"],
+        }],
+        run_root=tmp_path / "pipeline-run",
+        context={"research_question": "Test required SI handling"},
+        profile={"requires_supplementary_information": True},
+        enabled_override=True,
+        project_run_id="synthetic-si-registration-failure",
+    )
+    record = next(item for item in report["records"] if item.get("doi"))
+    original_by_role = {item["role"]: item for item in record["original_artifacts"]}
+    assert original_by_role["MAIN"]["status"] == "REGISTERED"
+    assert original_by_role["MAIN"]["verified"] is True
+    resolved_main = Path(api.resolve_artifact_path("", original_by_role["MAIN"]["artifact_id"]))
+    assert resolved_main.read_bytes() == main.read_bytes()
+    assert original_by_role["SI"]["status"] == "FAILED"
+    assert record["status"] == "PARTIAL"
+    assert record["si_dependency_status"] == "MISSING_REQUIRED_SI_EVIDENCE"
+    assert record["main_pdf"] == str(main)
+    assert record["artifact_registration_status"] == "LOCAL_UNREGISTERED"

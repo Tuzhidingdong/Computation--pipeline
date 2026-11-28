@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Mapping
 import hashlib
 import importlib
+import inspect
 import json
 import shutil
 import time
@@ -1194,14 +1195,29 @@ def verify_frozen_structure(approval: Mapping[str, Any], structure_path: str | P
     return verify_approval_record(approval, structure_path)
 
 
-def load_integration_factory(spec: str, *, project_root: str | Path, run_root: str | Path) -> dict:
-    """Load an explicit external Data_analysis integration factory; never create a local store."""
+def load_integration_factory(
+    spec: str, *, project_root: str | Path, run_root: str | Path,
+    factory_options: Mapping[str, Any] | None = None,
+) -> dict:
+    """Load an explicit external integration factory without inventing a local store."""
     if ":" not in spec:
         raise ValueError("integration factory must use module:function syntax")
     module_name, function_name = spec.split(":", 1)
     factory = getattr(importlib.import_module(module_name), function_name)
-    supplied = factory(project_root=str(Path(project_root).resolve()),
-                       run_root=str(Path(run_root).resolve()))
+    kwargs = {
+        "project_root": str(Path(project_root).resolve()),
+        "run_root": str(Path(run_root).resolve()),
+    }
+    try:
+        signature = inspect.signature(factory)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("integration factory must expose an inspectable signature") from exc
+    accepts_kwargs = any(item.kind == inspect.Parameter.VAR_KEYWORD
+                         for item in signature.parameters.values())
+    for key, value in dict(factory_options or {}).items():
+        if value is not None and (key in signature.parameters or accepts_kwargs):
+            kwargs[key] = value
+    supplied = factory(**kwargs)
     if not isinstance(supplied, Mapping) or supplied.get("data_analysis_api") is None:
         raise ValueError("factory must return a mapping with the existing data_analysis_api object")
     return dict(supplied)

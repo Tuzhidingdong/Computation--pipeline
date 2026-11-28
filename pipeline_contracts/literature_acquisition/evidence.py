@@ -426,22 +426,43 @@ def source_package_evidence(
             ],
         })
 
-    # Persist the Pipeline's existing EvidenceRef contract whenever at least one
-    # Data_analysis ArtifactRef is registered. LOCAL_UNREGISTERED rows have no ref.
+    # EvidenceRef source identity is the original MAIN/SI Artifact, never an
+    # extracted-page, normalized-text or excerpt hash. Derived IDs remain separate.
     for item in output:
-        artifact_refs = item.get("artifact_refs") or []
-        if not artifact_refs:
+        excerpt = str(item.get("excerpt") or "")
+        previous_source_sha = str(item.get("source_sha256") or "")
+        doc_type = str(item.get("doc_type") or "MAIN").upper()
+        source_role = "MAIN_PDF" if doc_type == "MAIN" else "SI_SOURCE"
+        raw_source = _artifact(registration, source_role)
+        raw_source_id = str(raw_source.get("artifact_id")) if raw_source else None
+        raw_source_sha = str(raw_source.get("sha256")) if raw_source else None
+        item["processed_source_sha256"] = previous_source_sha or None
+        item["raw_source_artifact_id"] = raw_source_id
+        item["raw_file_sha256"] = raw_source_sha
+        item["source_sha256"] = raw_source_sha
+        item["full_text_sha256"] = raw_source_sha
+        item["excerpt_sha256"] = hashlib.sha256(excerpt.encode("utf-8")).hexdigest()
+        if not item.get("source_content_sha256") and previous_source_sha:
+            item["source_content_sha256"] = previous_source_sha
+        derived_refs = [
+            dict(ref) for ref in (item.get("artifact_refs") or [])
+            if ref.get("artifact_id") and str(ref.get("artifact_id")) != raw_source_id
+        ]
+        item["preprocessing_artifact_refs"] = derived_refs
+        item["preprocessing_artifact_ids"] = sorted({
+            str(ref["artifact_id"]) for ref in derived_refs if ref.get("artifact_id")
+        })
+        item["source_artifact_ids"] = [raw_source_id] if raw_source_id else []
+        item["artifact_verification_status"] = (
+            "VERIFIED" if raw_source_id and raw_source_sha else "UNVERIFIED_NO_RAW_ARTIFACT"
+        )
+        if not raw_source_id or not raw_source_sha:
             item["evidence_ref"] = None
             continue
-        source_hashes = {
-            str(ref["artifact_id"]): str(ref["sha256"])
-            for ref in artifact_refs
-            if ref.get("artifact_id") and ref.get("sha256")
-        }
         evidence_ref = EvidenceRef(
             evidence_id=str(item["evidence_id"]),
-            source_artifact_ids=tuple(source_hashes),
-            source_hashes=source_hashes,
+            source_artifact_ids=(raw_source_id,),
+            source_hashes={raw_source_id: raw_source_sha},
             source_locator=json.dumps(item.get("locator") or {}, ensure_ascii=False, sort_keys=True),
             contract_id="pipeline-literature-evidence-ref",
             contract_version="1.0",

@@ -11,10 +11,12 @@ Source Package → Evidence → Decision Dossier.
 It is called by the existing project research CLI after the existing
 OpenAlex/Crossref/Europe PMC/arXiv metadata search. It does not introduce a
 second run_workflow.py, workflow database, WorkflowController, ResearchPlan
-store, project state machine, or Artifact Store. Data_analysis registration is
-delegated only to the existing register_derived_artifact /
-resolve_artifact_path API supplied through the Pipeline's existing
-integration factory.
+store, project state machine, or Artifact Store. Raw input custody is delegated
+to Data_analysis `register_inputs`; derived custody is delegated to
+`register_derived_artifact`; all persisted objects are re-opened through
+`resolve_artifact_path`. Pipeline owns Literature evidence semantics and the
+versioned Literature Evidence Package schema, while Data_analysis owns the
+underlying Artifact registry and byte custody.
 
 The PaperQA2 optional plugin remains an evidence-retrieval/assessment plugin.
 It is not used as a publisher downloader.
@@ -134,14 +136,18 @@ The evidence builder converts Source Package page/table/figure/SI DOCX records
 to Dossier evidence with stable Evidence IDs, source-file SHA-256, text SHA-256,
 page/table/figure locators, and visual interpretation status. Where Data_analysis
 registration succeeds, these rows carry the existing Pipeline
-ArtifactRef and EvidenceRef shapes.
+ArtifactRef and EvidenceRef shapes. EvidenceRef.source_hashes contain only the
+original source Artifact SHA; processed text and excerpt hashes remain separate
+fields and are never used as raw-file SHA fallbacks.
 
 Registration is considered successful only when the existing Data_analysis API
 returns a non-empty Artifact ID and matching SHA-256, and its resolver returns
 the same bytes with the same SHA-256. Local file paths are not treated as
-Artifact IDs. Without the existing API/project root/format IDs, the package is
+Artifact IDs. Without the existing API or project root, the package is
 kept locally and explicitly marked LOCAL_UNREGISTERED; Evidence rows have
-no fabricated ArtifactRef.
+no fabricated ArtifactRef. When a derived file type is not represented in
+Data_analysis's registry, the API's own detected `unknown` format is retained
+rather than inventing a Literature format identifier.
 
 All artifacts returned by a mock Data_analysis adapter are visibly marked
 mock=true / MOCK_ONLY. Mock IDs are not written into real artifact records.
@@ -152,6 +158,90 @@ executor payloads by default. The existing
 needed to send them to that executor. Public bibliographic metadata and
 abstracts can still be assessed according to the existing
 --allow-external-ai boundary.
+
+
+## Pinned Data_analysis PR #11 integration
+
+The named Pipeline factory is
+`pipeline_contracts.integrations.data_analysis:build_data_analysis_integration`.
+It imports the public API only from an explicitly supplied Data_analysis Git
+checkout and fails closed with `DATA_ANALYSIS_API_UNAVAILABLE` unless the
+checkout HEAD is exactly
+`489ac0da2999e002add50d8181d8cb92274c7d05`. That SHA is the head of
+Data_analysis PR #11; PR #11 is a Draft and is not assumed to be present in
+Data_analysis `main`. The factory also records the actual imported module
+paths and validates public function signatures. It never creates a local
+Artifact registry, silently imports another checkout, or falls back to Fake.
+
+The source checkout and the Data_analysis project workspace are separate:
+
+- `--data-analysis-source-root`: Git checkout containing `src/data_analysis`,
+  checked at the exact PR #11 SHA.
+- `--data-analysis-project-root`: an existing Data_analysis project root whose
+  `registry/`, `data/original_received/` and `data/derived/` are managed by the
+  existing Data_analysis code.
+
+The actual API calls are:
+
+1. Each original MAIN PDF, SI PDF/DOCX or SI ZIP is independently submitted to
+   `register_inputs(..., source_class="literature_document")`. One returned
+   Artifact ID is required for that one file. Pipeline calls the resolver and
+   re-hashes the returned bytes before preprocessing.
+2. The preprocessor receives only the resolver-returned original paths. If a
+   source cannot be registered and re-opened with an identical SHA, it is not
+   passed to the preprocessor. A registered MAIN remains usable if an optional
+   SI registration fails; required SI remains an explicit evidence gap.
+3. Source Package outputs are copied under the existing Data_analysis
+   `data/derived/pipeline_literature/` tree and then registered with the
+   original MAIN/SI Artifact IDs as parents. Pipeline verifies the returned
+   SHA and resolver bytes. Data_analysis rejects paths outside `data/derived`.
+4. Pipeline constructs `PIPELINE_LITERATURE_EVIDENCE_PACKAGE` JSON using its
+   own schema at
+   `pipeline_contracts/literature_acquisition/schemas/literature_evidence_package.schema.json`.
+   The package preserves raw file SHA, normalized/source-content SHA and
+   extracted archive-member SHA, normalized/source-content SHA and excerpt SHA
+as distinct values, plus locators and assessment state. It is
+   written immutably under `data/derived`, registered as a derived Artifact,
+   and resolver-verified.
+5. The existing Pipeline Decision Dossier JSON is copied immutably to
+   `data/derived/pipeline_literature/dossiers/`, registered with the Evidence
+   Package and source Artifact IDs as parents, and resolver-verified. The
+   Dossier's canonical SHA, actual JSON file SHA, Evidence Package Artifact
+   ID/SHA and Dossier Artifact ID/SHA are stored in the existing
+   WorkflowStore `scientific_research_dossiers.metadata_json` record.
+
+Data_analysis `build_evidence_package()` is intentionally not called for
+Literature. In the pinned PR #11 version it accepts dataset/report/DFT
+provenance inputs, not Literature evidence; Pipeline therefore creates the
+semantic Literature package and uses only Data_analysis's public Artifact
+custody APIs. Mock Artifacts remain explicitly labelled MOCK and are not
+reported as real custody.
+
+### Data_analysis API checkout setup
+
+The PR #11 dependency is not merged. The local integration must use the
+specific commit, not the Data_analysis default branch:
+
+~~~powershell
+git clone https://github.com/Tuzhidingdong/Data_analysis.git ..\Data_analysis_PR11
+Set-Location ..\Data_analysis_PR11
+git fetch origin 489ac0da2999e002add50d8181d8cb92274c7d05
+git checkout --detach 489ac0da2999e002add50d8181d8cb92274c7d05
+git rev-parse HEAD
+~~~
+
+The output of `git rev-parse HEAD` must be exactly the pinned SHA, and
+`git status --porcelain` must be empty so uncommitted source edits cannot be
+mistaken for the pinned API. No assumption is made that
+PR #11 APIs exist in the default installed package or the Data_analysis
+`main` checkout. The Pipeline factory adds this checkout's `src` directory to
+its own import path after validating its exact commit and module origins.
+
+The CI workflow checks out this same commit read-only and runs the separate
+synthetic integration test in
+`tests/integration/test_data_analysis_pr11_artifact_chain.py`. That test is
+not a publisher download test and uses no WebVPN credentials. The mock E2E
+suite is a separate test category.
 
 ## CLI
 
@@ -170,9 +260,19 @@ local config or Project Profile. Without credentials/browser configuration,
 metadata literature research still runs and the full-text stage reports
 UNAVAILABLE with its cause.
 
-To register real source files, additionally use the existing Pipeline
---integration-factory that supplies the existing Data_analysis API and
---data-analysis-project-root, and configure the API's actual format IDs.
-If this is not supplied, local packages are explicitly LOCAL_UNREGISTERED.
+For the pinned real integration, invoke the named factory and pass both
+Data_analysis paths. The source checkout must be the exact PR #11 revision:
+
+~~~powershell
+python -m pipeline_contracts.cli project research <PROJECT_RUN_ID> --state-db .pipeline/workflow.sqlite --output-root runs --project-profile .pipeline/project_profile.json --literature-config .pipeline/literature-acquisition.local.json --full-text --integration-factory pipeline_contracts.integrations.data_analysis:build_data_analysis_integration --data-analysis-source-root ..\Data_analysis_PR11 --data-analysis-project-root <EXISTING_DATA_ANALYSIS_PROJECT>
+~~~
+
+The JSON format ID defaults to Data_analysis's `json_records`; any additional
+formats can be explicitly mapped in `artifact_format_ids`. Where Data_analysis
+cannot confidently identify a derived text/media format, its own detected
+`unknown` format is retained rather than asserting a false type. If the
+factory is not supplied or cannot validate the pinned API, files may remain
+local and are explicitly marked LOCAL_UNREGISTERED; no fake Artifact ID is
+created.
 
 No model decision or model approval is triggered by acquisition.

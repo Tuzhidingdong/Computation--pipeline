@@ -56,12 +56,16 @@ def _project_cli(args) -> int:
                     args.integration_factory,
                     project_root=pipeline._run_root(args.project_run_id),
                     run_root=pipeline._run_root(args.project_run_id),
+                    factory_options={
+                        "source_root": getattr(args, "data_analysis_source_root", None),
+                        "data_analysis_project_root": getattr(args, "data_analysis_project_root", None),
+                    },
                 )
             result = pipeline.plan_scientific(
                 args.project_run_id,
                 profile_path=args.project_profile,
                 data_analysis_api=integrations.get("data_analysis_api"),
-                data_analysis_project_root=args.data_analysis_project_root,
+                data_analysis_project_root=integrations.get("data_analysis_project_root", args.data_analysis_project_root),
                 runtime_verified_version=args.runtime_verified_version,
             )
         elif args.project_action == "research":
@@ -71,6 +75,10 @@ def _project_cli(args) -> int:
                     args.integration_factory,
                     project_root=pipeline._run_root(args.project_run_id),
                     run_root=pipeline._run_root(args.project_run_id),
+                    factory_options={
+                        "source_root": getattr(args, "data_analysis_source_root", None),
+                        "data_analysis_project_root": getattr(args, "data_analysis_project_root", None),
+                    },
                 )
             result = pipeline.research_scientific(
                 args.project_run_id, profile_path=args.project_profile,
@@ -80,7 +88,7 @@ def _project_cli(args) -> int:
                 paperqa2_consent=args.allow_paperqa2_processing,
                 allow_local_evidence_to_external_ai=args.allow_local_evidence_to_external_ai,
                 data_analysis_api=integrations.get("data_analysis_api"),
-                data_analysis_project_root=args.data_analysis_project_root,
+                data_analysis_project_root=integrations.get("data_analysis_project_root", args.data_analysis_project_root),
                 full_text_enabled=args.full_text,
                 literature_acquisition_config_path=args.literature_config,
                 max_full_text_candidates=args.max_full_text_candidates,
@@ -95,13 +103,17 @@ def _project_cli(args) -> int:
                     args.integration_factory,
                     project_root=pipeline._run_root(args.project_run_id),
                     run_root=pipeline._run_root(args.project_run_id),
+                    factory_options={
+                        "source_root": getattr(args, "data_analysis_source_root", None),
+                        "data_analysis_project_root": getattr(args, "data_analysis_project_root", None),
+                    },
                 )
             result = pipeline.approve_scientific_decision(
                 args.project_run_id, decision_id=args.decision_id,
                 option_id=args.option_id, approved_by=args.approved_by,
                 rationale=args.rationale, profile_path=args.project_profile,
                 data_analysis_api=integrations.get("data_analysis_api"),
-                data_analysis_project_root=args.data_analysis_project_root,
+                data_analysis_project_root=integrations.get("data_analysis_project_root", args.data_analysis_project_root),
             )
         elif args.project_action == "approve":
             result = pipeline.approve_model(
@@ -169,6 +181,7 @@ def main(argv=None):
     p.add_argument("--output-root",required=True); p.add_argument("--project-profile")
     p.add_argument("--integration-factory",help="optional existing Data_analysis API factory module:function")
     p.add_argument("--data-analysis-project-root")
+    p.add_argument("--data-analysis-source-root", help="exact Data_analysis Git checkout; required by the pinned PR #11 factory")
     p.add_argument(
         "--runtime-verified-version",
         help="independent version observed from the installed runtime; never inferred from Project Profile or source documents",
@@ -177,6 +190,7 @@ def main(argv=None):
     p.add_argument("project_run_id"); p.add_argument("--state-db",required=True); p.add_argument("--output-root",required=True)
     p.add_argument("--project-profile"); p.add_argument("--integration-factory",help="optional existing host factory returning skill_executor and/or Data_analysis API")
     p.add_argument("--data-analysis-project-root",help="existing Data_analysis project root to reuse while compiling Source Package Artifacts")
+    p.add_argument("--data-analysis-source-root",help="exact Data_analysis PR #11 checkout at commit 489ac0da2999e002add50d8181d8cb92274c7d05")
     p.add_argument("--full-text",action="store_true",help="after literature metadata search, download supported publisher MAIN/SI full text and preprocess Source Packages")
     p.add_argument("--literature-config",help="local-only literature acquisition JSON config; Cookie files are referenced by path and never embedded")
     p.add_argument("--max-full-text-candidates",type=int,help="override the configured maximum full-text targets for this Project Run")
@@ -193,6 +207,7 @@ def main(argv=None):
     p.add_argument("--approved-by",required=True); p.add_argument("--rationale",required=True)
     p.add_argument("--project-profile"); p.add_argument("--integration-factory",help="optional existing Data_analysis API factory")
     p.add_argument("--data-analysis-project-root")
+    p.add_argument("--data-analysis-source-root", help="exact Data_analysis Git checkout; required by the pinned PR #11 factory")
     p=project_sub.add_parser("approve", help="explicitly approve and freeze a reviewed model candidate")
     p.add_argument("project_run_id"); p.add_argument("--state-db",required=True); p.add_argument("--output-root",required=True)
     p.add_argument("--candidate-id",required=True); p.add_argument("--approver",required=True)

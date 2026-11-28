@@ -1100,17 +1100,24 @@ class ScientificResearchEngine:
                 if not item:
                     continue
                 excerpt = str(item.get("excerpt") or "")
-                source_sha = item.get("full_text_sha256") or (
-                    hashlib.sha256(excerpt.encode("utf-8")).hexdigest() if excerpt else None
-                )
-                if not source_sha:
+                source_sha = item.get("raw_file_sha256")
+                source_artifact_id = item.get("raw_source_artifact_id")
+                if (not source_artifact_id or not isinstance(source_sha, str)
+                        or not re.fullmatch(r"[0-9a-fA-F]{64}", source_sha)):
+                    # Preserve historical records, but never promote an abstract
+                    # or excerpt digest to a verified raw-source identity.
                     continue
                 locator = item.get("locator") or {"kind": "record", "value": str(item.get("title") or evidence_id)}
                 locator_kinds = {"page", "section", "paragraph", "table", "figure", "record", "file", "uri", "fixture", "other"}
                 refs.append({
                     "evidence_id": str(evidence_id), "source_type": "literature",
                     "source_uri": (item.get("source_urls") or [None])[0],
+                    "source_artifact_id": source_artifact_id,
                     "source_sha256": source_sha,
+                    "source_content_sha256": item.get("source_content_sha256"),
+                    "excerpt_sha256": item.get("excerpt_sha256") or hashlib.sha256(excerpt.encode("utf-8")).hexdigest(),
+                    "preprocessing_artifact_ids": list(item.get("preprocessing_artifact_ids") or []),
+                    "verification_status": item.get("artifact_verification_status") or "VERIFIED",
                     "locator": {"kind": locator.get("kind") if locator.get("kind") in locator_kinds else "record",
                                 "value": str(locator.get("value") or item.get("title") or evidence_id)},
                     "scope": str(decision.get("field_path") or "approved scientific decision"),
@@ -1557,6 +1564,123 @@ class ScientificResearchEngine:
                 item["claim"] = "; ".join(sorted({x["claim"] for x in item["claim_assessments"] if x["claim"]})) or None
                 item["limitations"] = sorted({lim for x in item["claim_assessments"] for lim in x["limitations"]})
             item["conflict_group_id"] = conflict_ids.get(item["evidence_id"])
+        # Persist one immutable Pipeline Literature Evidence Package per acquired
+        # paper. Data_analysis owns custody only; Pipeline owns evidence semantics.
+        evidence_package_refs = []
+        raw_source_artifact_ids = []
+        acquisition_records = [
+            item for item in acquisition_report.get("records", [])
+            if isinstance(item, Mapping)
+        ]
+        for acquisition in acquisition_records:
+            paper_metadata = next((
+                item for item in merged
+                if str(item.get("doi") or "").casefold() == str(acquisition.get("doi") or "").casefold()
+            ), {})
+            enriched_acquisition = {
+                **dict(acquisition),
+                "paper_record_id": paper_metadata.get("record_id") or acquisition.get("record_id"),
+                "title": paper_metadata.get("title") or acquisition.get("title"),
+                "authors": list(paper_metadata.get("authors") or []),
+                "year": paper_metadata.get("year") or paper_metadata.get("publication_year") or acquisition.get("year"),
+                "pmid": paper_metadata.get("pmid"),
+                "pmcid": paper_metadata.get("pmcid"),
+                "arxiv_id": paper_metadata.get("arxiv_id"),
+                "publication_version": (
+                    paper_metadata.get("publication_version") or paper_metadata.get("version")
+                    or paper_metadata.get("published_date")
+                ),
+                "publication_status": paper_metadata.get("publication_status") or "NOT_ASSESSED",
+                "correction_status": paper_metadata.get("correction_status") or "NOT_ASSESSED",
+                "retraction_status": paper_metadata.get("retraction_status") or "NOT_ASSESSED",
+            }
+            registration = acquisition.get("registration") or {}
+            originals = [
+                item for item in registration.get("original_artifacts") or []
+                if item.get("status") == "REGISTERED" and item.get("artifact_id")
+            ]
+            raw_source_artifact_ids.extend(str(item["artifact_id"]) for item in originals)
+            paper_doi = str(acquisition.get("doi") or "").casefold()
+            paper_evidence = [
+                item for item in evidence_matrix
+                if str(item.get("doi") or "").casefold() == paper_doi
+                and item.get("evidence_type")
+            ]
+            if not originals and not paper_evidence:
+                continue
+            try:
+                from ..literature_acquisition.literature_evidence import (
+                    build_literature_evidence_package,
+                    persist_literature_evidence_package,
+                )
+                config_fingerprint = None
+                if "acquisition_config" in locals() and acquisition_config is not None:
+                    config_fingerprint = canonical_sha256(acquisition_config.report_settings())
+                package = build_literature_evidence_package(
+                    enriched_acquisition, paper_evidence,
+                    parser_config_fingerprint=config_fingerprint,
+                )
+                package_dir = self.pipeline._run_root(run_id) / "scientific_research" / "literature_evidence"
+                package_path = package_dir / f"{package['package_id']}.json"
+                write_immutable_json(package_path, package)
+                package_file_sha = hashlib.sha256(package_path.read_bytes()).hexdigest()
+                package_ref = {
+                    "package_id": package["package_id"],
+                    "status": "LOCAL_UNREGISTERED",
+                    "package_file_sha256": package_file_sha,
+                    "canonical_sha256": canonical_sha256(package),
+                    "path": str(package_path),
+                    "artifact_id": None,
+                    "artifact_sha256": None,
+                    "mock": False,
+                }
+                format_id = (
+                    dict(getattr(acquisition_config, "artifact_format_ids", {}) or {}).get("json", "json_records")
+                    if "acquisition_config" in locals() and acquisition_config is not None else "json_records"
+                )
+                if data_analysis_api is not None and data_analysis_project_root and format_id:
+                    try:
+                        registered = persist_literature_evidence_package(
+                            package, data_analysis_api=data_analysis_api,
+                            data_analysis_project_root=data_analysis_project_root,
+                            format_id=str(format_id), run_id=run_id,
+                        )
+                        package_ref.update(registered)
+                        package_ref["package_file_sha256"] = registered.get("sha256", package_file_sha)
+                        package_ref["artifact_sha256"] = registered.get("sha256")
+                        package_ref["status"] = registered.get("status", "LOCAL_UNREGISTERED")
+                    except Exception as exc:
+                        package_ref["status"] = "LOCAL_UNREGISTERED"
+                        package_ref["registration_diagnostic"] = (
+                            f"{type(exc).__name__}: Literature Evidence Package registration failed"
+                        )
+                elif data_analysis_api is None or not data_analysis_project_root:
+                    package_ref["registration_diagnostic"] = "DATA_ANALYSIS_API_UNAVAILABLE"
+                else:
+                    package_ref["registration_diagnostic"] = "DATA_ANALYSIS_JSON_FORMAT_ID_NOT_CONFIGURED"
+                evidence_package_refs.append(package_ref)
+                for evidence_item in paper_evidence:
+                    evidence_item["literature_evidence_package_id"] = package["package_id"]
+                    evidence_item["literature_evidence_package_artifact_id"] = package_ref.get("artifact_id")
+            except Exception as exc:
+                evidence_package_refs.append({
+                    "package_id": None, "status": "FAILED",
+                    "registration_diagnostic": f"{type(exc).__name__}: Literature Evidence Package build failed",
+                    "doi": acquisition.get("doi"),
+                })
+        raw_source_artifact_ids = sorted(set(raw_source_artifact_ids))
+        for paper in merged:
+            paper_package_refs = [
+                item for item in evidence_package_refs
+                if item.get("package_id") and any(
+                    str(evidence_item.get("doi") or "").casefold() == str(paper.get("doi") or "").casefold()
+                    and evidence_item.get("literature_evidence_package_id") == item.get("package_id")
+                    for evidence_item in evidence_matrix
+                )
+            ]
+            if paper_package_refs:
+                paper["literature_evidence_packages"] = paper_package_refs
+
         dossier_body = {
             "schema_version": "1.0",
             "project_run_id": run_id,
@@ -1583,6 +1707,7 @@ class ScientificResearchEngine:
             },
             "paper_records": merged,
             "evidence_matrix": evidence_matrix,
+            "literature_evidence_packages": evidence_package_refs,
             "decisions": proposals,
             "approval_state": "PENDING" if proposals else "NOT_REQUIRED",
             "execution_authority": {
@@ -1612,14 +1737,57 @@ class ScientificResearchEngine:
         if md_path.exists() and md_path.read_text(encoding="utf-8") != markdown:
             raise FileExistsError("refusing to overwrite an existing decision dossier report")
         md_path.write_text(markdown, encoding="utf-8")
+        dossier_file_sha256 = hashlib.sha256(json_path.read_bytes()).hexdigest()
+        dossier_artifact_ref = {
+            "status": "LOCAL_UNREGISTERED", "artifact_id": None,
+            "sha256": None, "dossier_canonical_sha256": dossier_sha,
+        }
+        dossier_format_id = (
+            dict(getattr(acquisition_config, "artifact_format_ids", {}) or {}).get("json", "json_records")
+            if "acquisition_config" in locals() and acquisition_config is not None else "json_records"
+        )
+        if data_analysis_api is not None and data_analysis_project_root and dossier_format_id:
+            try:
+                from ..literature_acquisition.literature_evidence import persist_dossier_artifact
+                dossier_artifact_ref = persist_dossier_artifact(
+                    json_path, dossier_id=dossier_body["dossier_id"],
+                    dossier_sha256=dossier_sha,
+                    package_artifact_refs=evidence_package_refs,
+                    raw_source_artifact_ids=raw_source_artifact_ids,
+                    data_analysis_api=data_analysis_api,
+                    data_analysis_project_root=data_analysis_project_root,
+                    format_id=str(dossier_format_id), run_id=run_id,
+                )
+            except Exception as exc:
+                dossier_artifact_ref = {
+                    "status": "LOCAL_UNREGISTERED", "artifact_id": None,
+                    "sha256": None, "dossier_canonical_sha256": dossier_sha,
+                    "registration_diagnostic": f"{type(exc).__name__}: Dossier Artifact registration failed",
+                }
+        elif data_analysis_api is None or not data_analysis_project_root:
+            dossier_artifact_ref["registration_diagnostic"] = "DATA_ANALYSIS_API_UNAVAILABLE"
+        else:
+            dossier_artifact_ref["registration_diagnostic"] = "DATA_ANALYSIS_JSON_FORMAT_ID_NOT_CONFIGURED"
+        lifecycle_metadata = {
+            "decision_count": len(proposals),
+            "evidence_count": len(evidence_matrix),
+            "search_status": "PARTIAL" if any(x.get("status") not in {"COMPLETE", "NO_RESULTS"} for x in retrieval_log) else "COMPLETE",
+            "dossier_canonical_sha256": dossier_sha,
+            "dossier_file_sha256": dossier_file_sha256,
+            "dossier_artifact": dossier_artifact_ref,
+            "literature_evidence_packages": evidence_package_refs,
+            "raw_source_artifact_ids": raw_source_artifact_ids,
+        }
         self.pipeline.lifecycle.persist_research_dossier(
             run_id, dossier_body["dossier_id"], dossier_sha, str(json_path), str(md_path),
-            {"decision_count": len(proposals), "evidence_count": len(evidence_matrix),
-             "search_status": "PARTIAL" if any(x.get("status") not in {"COMPLETE", "NO_RESULTS"} for x in retrieval_log) else "COMPLETE"},
+            lifecycle_metadata,
         )
         return {
             "project_run_id": run_id, "dossier_id": dossier_body["dossier_id"],
             "dossier_sha256": dossier_sha, "status": dossier_body["status"],
+            "dossier_file_sha256": dossier_file_sha256,
+            "dossier_artifact": dossier_artifact_ref,
+            "literature_evidence_packages": evidence_package_refs,
             "decision_count": len(proposals), "evidence_count": len(evidence_matrix),
             "json_path": str(json_path), "markdown_path": str(md_path),
             "research_status": "COMPLETE" if not retrieval_log or all(x.get("status") in {"COMPLETE", "NO_RESULTS"} for x in retrieval_log) else "PARTIAL",
