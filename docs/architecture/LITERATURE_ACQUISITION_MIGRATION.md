@@ -237,11 +237,16 @@ PR #11 APIs exist in the default installed package or the Data_analysis
 `main` checkout. The Pipeline factory adds this checkout's `src` directory to
 its own import path after validating its exact commit and module origins.
 
-The CI workflow checks out this same commit read-only and runs the separate
-synthetic integration test in
-`tests/integration/test_data_analysis_pr11_artifact_chain.py`. That test is
-not a publisher download test and uses no WebVPN credentials. The mock E2E
-suite is a separate test category.
+The separate synthetic integration test is
+`tests/integration/test_data_analysis_pr11_artifact_chain.py`. It exercises
+the real public functions and is not a publisher download test; it uses no
+WebVPN credentials. In the current hosted Actions context the Data_analysis
+repository checkout is not accessible to the workflow identity (the checkout
+request returns Repository not found). Therefore CI explicitly records this
+test as an independent local acceptance and skips it when
+`PIPELINE_DATA_ANALYSIS_SOURCE_ROOT` is unset; it is not substituted with a
+Mock pass. Run it locally against a clean exact-SHA checkout as shown in the
+Windows Runbook. The mock E2E suite remains a separate test category.
 
 ## CLI
 
