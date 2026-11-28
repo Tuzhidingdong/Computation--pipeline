@@ -1142,19 +1142,72 @@ class TestScientificReasoningVerticalSliceE2E(unittest.TestCase):
                     "enabled": True, "si_policy": "optional",
                     "artifact_format_ids": {"json": "json_records"},
                 }, ensure_ascii=False, indent=2), encoding="utf-8")
-                integration_holder = {"skill_executor": None}
+                # Negative-path coverage uses a separate immutable Project Run.
+                # Re-running research on the same parent after changing its evidence
+                # assessment would reuse the same evidence-package identity with new
+                # assessment bytes, correctly triggering immutable-write protection.
+                negative_root = root / "negative-no-executor"
+                negative_api, negative_state_db, negative_output_root, negative_run_id, negative_profile_path, negative_data_root = _setup_project(
+                    negative_root, manifest_profile_reconciliation=[issue],
+                )
+                negative_profile = json.loads(
+                    negative_profile_path.read_text(encoding="utf-8")
+                )
+                negative_planning = negative_profile["scientific_planning"]
+                negative_planning["method"]["approved_profile_fields"].pop("dispersion", None)
+                negative_planning["scientific_decisions"] = [{
+                    "field_path": target_field,
+                    "declared_by": "synthetic vertical-slice no-executor fixture",
+                    "options": [
+                        {
+                            "option_id": "option-a", "label": "Policy A",
+                            "value": "NONE", "definition": "Synthetic option A.",
+                        },
+                        {
+                            "option_id": "option-b", "label": "Policy B",
+                            "value": "D3BJ", "definition": "Synthetic option B.",
+                        },
+                    ],
+                }]
+                negative_profile_path.write_text(
+                    json.dumps(negative_profile, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+                negative_pipeline = ProjectPipeline(negative_state_db, negative_output_root)
+                try:
+                    negative_pipeline.plan_scientific(
+                        negative_run_id, profile_path=negative_profile_path,
+                        data_analysis_api=negative_api,
+                        data_analysis_project_root=negative_data_root,
+                    )
+                finally:
+                    negative_pipeline.close()
+
+                integration_holder = {
+                    "skill_executor": None, "api": negative_api,
+                    "data_root": negative_data_root,
+                }
 
                 def synthetic_integration_factory(
                     factory_ref, *, project_root, run_root, factory_options,
                 ):
                     self.assertEqual(factory_ref, "synthetic-test:integration-factory")
                     return {
-                        "data_analysis_api": api,
-                        "data_analysis_project_root": data_root,
+                        "data_analysis_api": integration_holder["api"],
+                        "data_analysis_project_root": integration_holder["data_root"],
                         "skill_executor": integration_holder["skill_executor"],
                     }
 
-                research_cli = [
+                negative_research_cli = [
+                    "project", "research", negative_run_id,
+                    "--state-db", str(negative_state_db),
+                    "--output-root", str(negative_output_root),
+                    "--project-profile", str(negative_profile_path),
+                    "--integration-factory", "synthetic-test:integration-factory",
+                    "--data-analysis-project-root", str(negative_data_root),
+                    "--allow-external-ai",
+                ]
+                positive_research_cli = [
                     "project", "research", run_id,
                     "--state-db", str(state_db),
                     "--output-root", str(output_root),
@@ -1165,19 +1218,19 @@ class TestScientificReasoningVerticalSliceE2E(unittest.TestCase):
                     "--allow-external-ai",
                 ]
 
-                # Route both calls through the standard CLI -> integration-factory
-                # -> ProjectPipeline path. All integrations remain synthetic.
+                # Route both standard CLI paths through a test-only integration factory.
+                # The negative run has no executor/no full-text acquisition; the positive
+                # run has explicit local-evidence consent and synthetic acquisition.
                 pipeline.close()
                 pipeline = None
                 with fixture_patches[0], fixture_patches[1], fixture_patches[2], fixture_patches[3], fixture_patches[4], patch(
                     "pipeline_contracts.project_pipeline.load_integration_factory",
                     side_effect=synthetic_integration_factory,
                 ):
-                    integration_holder["skill_executor"] = None
-                    unassessed_result, _ = _run_cli(research_cli)
-                    reader = ProjectPipeline(state_db, output_root)
+                    unassessed_result, _ = _run_cli(negative_research_cli)
+                    reader = ProjectPipeline(negative_state_db, negative_output_root)
                     try:
-                        unassessed_dossier = reader.scientific_decisions(run_id)
+                        unassessed_dossier = reader.scientific_decisions(negative_run_id)
                     finally:
                         reader.close()
                     self.assertEqual(unassessed_dossier["approval_state"], "PENDING")
@@ -1191,12 +1244,13 @@ class TestScientificReasoningVerticalSliceE2E(unittest.TestCase):
                     )
                     self.assertIsNone(unassessed_target["assessment"]["option_id"])
 
-                    # Positive path: only the explicitly marked synthetic executor is supplied.
+                    integration_holder["api"] = api
+                    integration_holder["data_root"] = data_root
                     integration_holder["skill_executor"] = synthetic_skill_executor_fixture
-                    # Local full-text evidence is excluded by default. This fixture
+                    # Local full-text evidence is excluded by default. This test
                     # explicitly opts in only for the positive synthetic evaluation.
                     result, _ = _run_cli(
-                        research_cli + ["--allow-local-evidence-to-external-ai"]
+                        positive_research_cli + ["--allow-local-evidence-to-external-ai"]
                     )
 
                 pipeline = ProjectPipeline(state_db, output_root)
