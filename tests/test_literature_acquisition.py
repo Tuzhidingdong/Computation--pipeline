@@ -998,7 +998,7 @@ def test_source_package_registration_e2e_marks_mock_artifacts_and_links_evidence
     assert package_refs and package_refs[0]["status"] == "REGISTERED"
     assert package_refs[0]["mock"] is True
     dossier_ref = dossier_result["dossier_artifact"]
-    assert dossier_ref["status"] == "REGISTERED" and dossier_ref["mock"] is True
+    assert dossier_ref["status"] == "REGISTERED" and dossier_ref["mock"] is True, dossier_ref
     assert pipeline_stub.lifecycle.saved[0]["metadata"]["dossier_artifact"]["artifact_id"] == dossier_ref["artifact_id"]
     assert pipeline_stub.lifecycle.saved[0]["metadata"]["dossier_file_sha256"] == dossier_ref["sha256"]
     assert dossier_ref["dossier_canonical_sha256"] == dossier["dossier_sha256"]
