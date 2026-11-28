@@ -252,7 +252,9 @@ def test_elsevier_multiple_si_links_are_marked_partial_and_not_merged(tmp_path):
         vpn, "https://vpn.example/https/redacted/", "10.1016/j.synthetic.2", "S123456789",
     )
     assert main and Path(main).is_file()
-    assert si is None
+    # Exactly one SI source is retained; the second is not merged into it.
+    assert si and Path(si).is_file()
+    assert len(vpn.fetched) == 1
     diagnostic = next(item for item in harvester.diagnostics if item["stage"] == "SI_SOURCES")
     assert diagnostic["status"] == "PARTIAL_SI_UNSUPPORTED"
     assert "2 distinct Elsevier SI links" in diagnostic["diagnostic"]
