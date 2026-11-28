@@ -49,6 +49,7 @@ class PlanningFakeDataAnalysis:
             "source_locator": {"stored_path": path.as_uri()},
             "artifact": {"artifact_id": artifact_id, "sha256": digest, "format_id": format_id},
             "provenance": dict(provenance), "metadata": dict(metadata),
+            "mock": True, "source_system": "SyntheticFixture",
         }
         record_path.write_text(json.dumps(record, sort_keys=True), encoding="utf-8")
         self.files[artifact_id] = path
@@ -934,6 +935,122 @@ class ScientificReasoningVerticalSliceE2ETests(unittest.TestCase):
                             }}
                     raise AssertionError("Unexpected non-fixture metadata URL: " + url)
 
+                # The fake registry contains a synthetic original MAIN source.
+                # It is not a downloaded or scientifically interpreted publication.
+                raw_source_path = root / "data" / "synthetic-main-source.pdf"
+                raw_source_path.parent.mkdir(parents=True, exist_ok=True)
+                raw_source_path.write_bytes(
+                    b"%PDF-1.4\n% SYNTHETIC FIXTURE ONLY\n"
+                    b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+                    b"2 0 obj << /Type /Pages /Kids [] /Count 0 >> endobj\n%%EOF\n"
+                )
+                raw_source_sha = _sha(raw_source_path)
+                api.files["synthetic-raw-main"] = raw_source_path.resolve()
+                support_record = records[0]
+                synthetic_acquisition_record = {
+                    "doi": support_record["doi"],
+                    "record_id": support_record["record_id"],
+                    "title": support_record["title"],
+                    "authors": support_record["authors"],
+                    "year": support_record["year"],
+                    "publication_version": "SYNTHETIC-FIXTURE-v1",
+                    "status": "FULL_TEXT_ONLY",
+                    "source_package_status": "REGISTERED",
+                    "source_package_id": "SYNTHETIC-SOURCE-PACKAGE-001",
+                    "source_package_sha256": raw_source_sha,
+                    "source_url": support_record["source_url"],
+                    "requires_si": False,
+                    "si_dependency_status": "NOT_REQUIRED",
+                    "registration": {
+                        "status": "REGISTERED", "mock_only": True,
+                        "original_artifacts": [{
+                            "status": "REGISTERED", "role": "MAIN_PDF",
+                            "doi": support_record["doi"],
+                            "paper_title": support_record["title"],
+                            "publication_year": support_record["year"],
+                            "publication_version": "SYNTHETIC-FIXTURE-v1",
+                            "source_url": support_record["source_url"],
+                            "artifact_id": "synthetic-raw-main",
+                            "sha256": raw_source_sha,
+                            "original_name": raw_source_path.name,
+                            "format_id": "pdf", "file_extension": ".pdf",
+                            "mime_type": "application/pdf",
+                            "verified": True, "mock": True,
+                            "artifact_ref": {"source_system": "SyntheticFixture"},
+                        }],
+                        "artifacts": [],
+                    },
+                    "artifact_registration_status": "REGISTERED",
+                    "diagnostics": [],
+                }
+
+                class SyntheticAcquisitionService:
+                    def __init__(self, config, *, data_analysis_api, data_analysis_project_root):
+                        self.config = config
+                        self.data_analysis_api = data_analysis_api
+                        self.data_analysis_project_root = data_analysis_project_root
+
+                    def acquire(self, records, *, run_root, context, profile,
+                                enabled_override, max_candidates, project_run_id):
+                        # No cookies, browser, publisher URL, or network request is used.
+                        return {
+                            "status": "COMPLETE",
+                            "records": [dict(synthetic_acquisition_record)],
+                            "summary": {"processed": 1, "unavailable": 0, "not_implemented": 0},
+                            "security": {
+                                "cookie_contents_logged": False,
+                                "cookie_contents_artifacted": False,
+                                "daily_browser_profile_used": False,
+                                "open_access_fallback_claimed": False,
+                            },
+                            "publisher_support_matrix": [],
+                            "synthetic_fixture": True,
+                        }
+
+                def synthetic_source_package_evidence(acquisition_report, *, literature_records=()):
+                    return [{
+                        "evidence_id": "SYNTHETIC-FULLTEXT-PAGE-001",
+                        "evidence_type": "FULL_TEXT_PAGE",
+                        "paper_record_id": support_record["record_id"],
+                        "doi": support_record["doi"],
+                        "title": support_record["title"],
+                        "authors": support_record["authors"],
+                        "year": support_record["year"],
+                        "source_urls": [support_record["source_url"]],
+                        "source_sha256": raw_source_sha,
+                        "raw_file_sha256": raw_source_sha,
+                        "raw_source_artifact_id": "synthetic-raw-main",
+                        "full_text_sha256": raw_source_sha,
+                        "source_content_sha256": hashlib.sha256(
+                            b"SYNTHETIC FIXTURE PAGE — NOT A REAL PAPER"
+                        ).hexdigest(),
+                        "excerpt_sha256": hashlib.sha256(
+                            b"SYNTHETIC FIXTURE PAGE — NOT A REAL PAPER"
+                        ).hexdigest(),
+                        "excerpt": "SYNTHETIC FIXTURE PAGE — NOT A REAL PAPER",
+                        "locator": {"kind": "page", "value": "MAIN page 1 (synthetic fixture)"},
+                        "access_status": "SYNTHETIC_FIXTURE_FULL_TEXT",
+                        "publication_status": "SYNTHETIC_FIXTURE",
+                        "publication_reliability": "NOT_ASSESSED",
+                        "study_design": "SYNTHETIC_FIXTURE",
+                        "method_applicability": "NOT_ASSESSED",
+                        "direct_applicability": "NOT_ASSESSED",
+                        "independence": "NOT_ASSESSED",
+                        "polarity": "UNASSESSED",
+                        "claim": None, "claim_assessments": [],
+                        "conflict_group_id": None,
+                        "source_package_id": "SYNTHETIC-SOURCE-PACKAGE-001",
+                        "source_package_sha256": raw_source_sha,
+                        "artifact_registration_status": "REGISTERED",
+                        "artifact_registration_mock_only": True,
+                        "requires_si": False, "si_dependency_status": "NOT_REQUIRED",
+                        "limitations": [
+                            "Synthetic test-only source bytes and excerpt; no real publication was acquired or interpreted."
+                        ],
+                        "boundary_conditions": [],
+                        "preprocessing_artifact_ids": [],
+                    }]
+
                 fixture_executor_calls = []
 
                 def synthetic_skill_executor_fixture(*, skill_name, instructions, task, payload):
@@ -945,17 +1062,29 @@ class ScientificReasoningVerticalSliceE2ETests(unittest.TestCase):
                     if skill_name != "scientific-critical-thinking":
                         raise AssertionError("Unexpected Skill: " + skill_name)
                     evidence = list(payload["evidence_matrix"])
-                    self.assertEqual(len(evidence), 2)
-                    support_id = evidence[0]["evidence_id"]
-                    challenge_id = evidence[1]["evidence_id"]
+                    self.assertEqual(len(evidence), 3)
+                    support_id = next(
+                        item["evidence_id"] for item in evidence
+                        if item.get("doi") == "10.1234/synthetic.support"
+                        and item.get("locator", {}).get("kind") == "abstract"
+                    )
+                    challenge_id = next(
+                        item["evidence_id"] for item in evidence
+                        if item.get("doi") == "10.1234/synthetic.challenge"
+                        and item.get("locator", {}).get("kind") == "abstract"
+                    )
+                    page_id = next(
+                        item["evidence_id"] for item in evidence
+                        if item.get("evidence_type") == "FULL_TEXT_PAGE"
+                    )
                     return {
                         "recommended_option_id": "option-b",
                         "reason": "A deliberately low-confidence synthetic assessment that retains opposing evidence.",
                         "confidence": "LOW",
-                        "evidence_ids": [support_id, challenge_id],
+                        "evidence_ids": [support_id, challenge_id, page_id],
                         "option_assessments": [{
                             "option_id": "option-b",
-                            "supporting_evidence_ids": [support_id],
+                            "supporting_evidence_ids": [support_id, page_id],
                             "challenging_evidence_ids": [challenge_id],
                             "reason": "Both evidence directions are retained; this is not a real scientific conclusion.",
                             "uncertainties": [
@@ -982,6 +1111,15 @@ class ScientificReasoningVerticalSliceE2ETests(unittest.TestCase):
                                 "study_design": "SYNTHETIC_FIXTURE",
                                 "method_applicability": "NOT_ASSESSED",
                             },
+                            {
+                                "evidence_id": page_id,
+                                "claim": "the selected correction policy changes the target observable",
+                                "polarity": "SUPPORTS",
+                                "reason": "Synthetic package-page observation only.",
+                                "limitations": ["Synthetic source bytes; not a real publication."],
+                                "study_design": "SYNTHETIC_FIXTURE",
+                                "method_applicability": "NOT_ASSESSED",
+                            },
                         ],
                     }
 
@@ -993,14 +1131,21 @@ class ScientificReasoningVerticalSliceE2ETests(unittest.TestCase):
                     patch(literature_module + "._fetch_json", side_effect=synthetic_crossref),
                     patch(literature_module + "._fetch_text",
                           side_effect=AssertionError("Synthetic vertical slice must not fetch live full text.")),
+                    patch("pipeline_contracts.literature_acquisition.acquisition_service.LiteratureAcquisitionService",
+                          SyntheticAcquisitionService),
+                    patch("pipeline_contracts.literature_acquisition.evidence.source_package_evidence",
+                          side_effect=synthetic_source_package_evidence),
                 )
-                with fixture_patches[0], fixture_patches[1], fixture_patches[2]:
+                with fixture_patches[0], fixture_patches[1], fixture_patches[2], fixture_patches[3], fixture_patches[4]:
                     # Negative path on the same Project Run: no executor means abstain.
                     unassessed = pipeline.research_scientific(
                         run_id, profile_path=profile_path, skill_executor=None,
                         allow_external_ai=True, data_analysis_api=api,
                         data_analysis_project_root=data_root,
-                        literature_acquisition_config={"si_policy": "optional"},
+                        literature_acquisition_config={
+                            "enabled": True, "si_policy": "optional",
+                            "artifact_format_ids": {"json": "json_records"},
+                        },
                     )
                     unassessed_dossier = pipeline.scientific_decisions(run_id)
                     self.assertEqual(unassessed_dossier["approval_state"], "PENDING")
@@ -1016,7 +1161,10 @@ class ScientificReasoningVerticalSliceE2ETests(unittest.TestCase):
                         skill_executor=synthetic_skill_executor_fixture,
                         allow_external_ai=True, data_analysis_api=api,
                         data_analysis_project_root=data_root,
-                        literature_acquisition_config={"si_policy": "optional"},
+                        literature_acquisition_config={
+                            "enabled": True, "si_policy": "optional",
+                            "artifact_format_ids": {"json": "json_records"},
+                        },
                     )
 
                 dossier = pipeline.scientific_decisions(run_id)
@@ -1038,16 +1186,31 @@ class ScientificReasoningVerticalSliceE2ETests(unittest.TestCase):
                     fixture_executor_calls,
                     ["hypothesis-generation", "scientific-brainstorming", "scientific-critical-thinking"],
                 )
-                self.assertEqual(len(dossier["evidence_matrix"]), 2)
+                self.assertEqual(len(dossier["evidence_matrix"]), 3)
                 evidence_ids = {item["evidence_id"] for item in dossier["evidence_matrix"]}
                 self.assertTrue(all(len(item["record_content_sha256"]) == 64 for item in dossier["evidence_matrix"]))
                 self.assertTrue(all(len(item["source_content_sha256"]) == 64 for item in dossier["evidence_matrix"]))
-                self.assertTrue(all(item["locator"]["kind"] == "abstract" for item in dossier["evidence_matrix"]))
-                self.assertTrue(all(item["access_status"] == "ABSTRACT_ONLY" for item in dossier["evidence_matrix"]))
-                self.assertTrue(all(item.get("full_text_sha256") is None for item in dossier["evidence_matrix"]))
-                assessments = dossier["decisions"][0]["options"][1]
-                self.assertEqual(set(assessments["supporting_evidence_ids"]), {next(iter(evidence_ids))})
-                self.assertEqual(set(assessments["challenging_evidence_ids"]), {list(evidence_ids)[1]} if False else set(assessments["challenging_evidence_ids"]))
+                abstracts = [item for item in dossier["evidence_matrix"] if item["locator"]["kind"] == "abstract"]
+                package_pages = [item for item in dossier["evidence_matrix"] if item.get("evidence_type") == "FULL_TEXT_PAGE"]
+                self.assertEqual(len(abstracts), 2)
+                self.assertEqual(len(package_pages), 1)
+                self.assertTrue(all(item["access_status"] == "ABSTRACT_ONLY" for item in abstracts))
+                self.assertTrue(all(item.get("full_text_sha256") is None for item in abstracts))
+                self.assertEqual(package_pages[0]["access_status"], "SYNTHETIC_FIXTURE_FULL_TEXT")
+                self.assertEqual(package_pages[0]["raw_source_artifact_id"], "synthetic-raw-main")
+                self.assertTrue(package_pages[0]["limitations"])
+                assessed_option = next(
+                    item for item in dossier["decisions"][0]["options"]
+                    if item["option_id"] == "option-b"
+                )
+                supporting_ids = set(assessed_option["supporting_evidence_ids"])
+                challenging_ids = set(assessed_option["challenging_evidence_ids"])
+                self.assertEqual(supporting_ids | challenging_ids, evidence_ids)
+                self.assertTrue(supporting_ids.isdisjoint(challenging_ids))
+                polarity = {item["evidence_id"]: item["polarity"] for item in dossier["evidence_matrix"]}
+                self.assertEqual(polarity[next(item["evidence_id"] for item in abstracts if item["doi"] == "10.1234/synthetic.support")], "SUPPORTS")
+                self.assertEqual(polarity[next(item["evidence_id"] for item in abstracts if item["doi"] == "10.1234/synthetic.challenge")], "CHALLENGES")
+                self.assertEqual(polarity[package_pages[0]["evidence_id"]], "SUPPORTS")
                 assessment_ids = set(dossier["decisions"][0]["assessment"]["evidence_ids"])
                 self.assertEqual(assessment_ids, evidence_ids)
                 for option in dossier["decisions"][0]["options"]:
@@ -1060,8 +1223,25 @@ class ScientificReasoningVerticalSliceE2ETests(unittest.TestCase):
                 artifact_ref = row["metadata"]["dossier_artifact"]
                 self.assertEqual(artifact_ref["status"], "REGISTERED")
                 self.assertTrue(artifact_ref["artifact_id"])
+                self.assertTrue(artifact_ref["mock"])
+                package_ref = row["metadata"]["literature_evidence_packages"][0]
+                self.assertEqual(package_ref["status"], "REGISTERED")
+                self.assertEqual(package_ref["package_id"], dossier["literature_evidence_packages"][0]["package_id"])
+                self.assertTrue(package_ref["mock"])
+                self.assertEqual(package_ref["parent_artifact_ids"], ["synthetic-raw-main"])
+                self.assertEqual(
+                    row["metadata"]["raw_source_artifact_ids"], ["synthetic-raw-main"]
+                )
+                resolved_package = Path(
+                    api.resolve_artifact_path(str(data_root), package_ref["artifact_id"])
+                )
+                self.assertEqual(_sha(resolved_package), package_ref["sha256"])
                 resolved_dossier = Path(api.resolve_artifact_path(str(data_root), artifact_ref["artifact_id"]))
                 self.assertEqual(_sha(resolved_dossier), artifact_ref["sha256"])
+                self.assertEqual(
+                    set(api.registered[-1]["source_artifact_ids"]),
+                    {package_ref["artifact_id"], "synthetic-raw-main"},
+                )
                 saved_json_sha = _sha(dossier_path)
                 saved_markdown_sha = _sha(markdown_path)
 
