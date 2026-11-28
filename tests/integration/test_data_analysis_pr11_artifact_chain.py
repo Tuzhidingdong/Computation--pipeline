@@ -194,6 +194,7 @@ def test_pr11_real_data_analysis_artifact_and_literature_evidence_chain(tmp_path
         format_id="json_records", run_id="synthetic-project-run",
     )
     assert package_ref["status"] == "REGISTERED"
+    assert package_ref["package_id"] == package["package_id"]
     assert package_ref["sha256"] == _sha(Path(package_ref["resolved_path"]))
     package_record = json.loads(
         (project_root / "registry" / "artifacts" / f"{package_ref['artifact_id']}.json").read_text(encoding="utf-8")

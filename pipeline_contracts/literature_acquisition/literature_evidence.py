@@ -237,7 +237,8 @@ def persist_literature_evidence_package(
     if sha256_file(resolved).lower() != local_sha.lower():
         raise RuntimeError("resolved Literature Evidence Package bytes do not match registered SHA-256")
     return {
-        "status": "REGISTERED", "artifact_id": str(result["artifact_id"]),
+        "status": "REGISTERED", "package_id": package_id,
+        "artifact_id": str(result["artifact_id"]),
         "sha256": local_sha, "canonical_sha256": _canonical_sha(package),
         "path": str(path), "resolved_path": str(resolved),
         "parent_artifact_ids": parents,
