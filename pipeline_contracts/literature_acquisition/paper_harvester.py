@@ -340,6 +340,18 @@ class PaperHarvester:
             raise PublisherAccessBlocked(
                 None, "Elsevier navigation did not resolve to the expected article PII page"
             )
+        error_page_markers = (
+            "404 not found", "page not found", "article not found",
+            "the article you requested could not be found",
+            "content is not available", "temporarily unavailable",
+            "internal server error", "something went wrong",
+            "error loading article", "unable to display this page",
+        )
+        page_head = f"{final_title}\n{final_body[:1200]}".casefold()
+        if any(marker in page_head for marker in error_page_markers):
+            raise PublisherAccessBlocked(
+                None, "Elsevier target PII resolved to a publisher error page"
+            )
 
         # Retain the original ScienceDirect MMC/ars.els-cdn.com SI discovery strategy.
         try:

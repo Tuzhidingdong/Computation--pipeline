@@ -241,6 +241,26 @@ def test_elsevier_login_redirect_is_rejected_before_dom_print(tmp_path):
     assert not any(call[0] == "Page.printToPDF" for call in vpn.cdp.calls)
 
 
+def test_elsevier_error_page_on_expected_pii_is_rejected_before_dom_print(tmp_path):
+    harvester = PaperHarvester(tmp_path / "elsevier-error", min_pdf_bytes=100)
+
+    class _ErrorVPN(_FakeVPN):
+        def navigate(self, url, wait_secs=0):
+            self.visited.append(url)
+            return (
+                "https://vpn.example/science/article/pii/S123456789",
+                "404 Not Found",
+                "The article you requested could not be found.",
+            )
+
+    vpn = _ErrorVPN(_pdf_bytes())
+    with pytest.raises(PublisherAccessBlocked, match="publisher error page"):
+        harvester.harvest_elsevier(
+            vpn, "https://vpn.example/", "10.1016/j.synthetic.error", "S123456789",
+        )
+    assert not any(call[0] == "Page.printToPDF" for call in vpn.cdp.calls)
+
+
 def test_elsevier_multiple_si_links_are_marked_partial_and_not_merged(tmp_path):
     harvester = PaperHarvester(tmp_path / "elsevier-multiple-si", min_pdf_bytes=100)
     vpn = _FakeVPN(_pdf_bytes())
