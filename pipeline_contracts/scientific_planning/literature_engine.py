@@ -246,10 +246,28 @@ def _prior_decision_resolution(field_path: str, prior_decisions: Sequence[Mappin
 
 
 def _task2_planning_result(pipeline, run_id, manifest, bundle):
-    """Load Task 2's persisted result and verify any claimed canonical object hashes."""
+    """Load Task 2's immutable result through its owning Task 4 status record."""
+    run_root = pipeline._run_root(run_id)
     stage = pipeline.lifecycle.stage(run_id, "MODEL_GENERATE")
     outputs = stage.get("outputs") or {}
-    context_path = outputs.get("planner_context_path")
+    flow_path = run_root / "manifest_model_flow_status.json"
+    flow = {}
+    planning = {}
+    files = {}
+    if flow_path.is_file():
+        flow = json.loads(flow_path.read_text(encoding="utf-8"))
+        if str(flow.get("project_run_id") or "") != str(run_id):
+            raise ValueError("Task 4 planning status belongs to a different Project Run")
+        planning = flow.get("planning") if isinstance(flow.get("planning"), Mapping) else {}
+        files = planning.get("files") if isinstance(planning.get("files"), Mapping) else {}
+
+    def within_run(path_value, label):
+        path = Path(str(path_value)).expanduser().resolve()
+        try:
+            path.relative_to(run_root.resolve())
+        except ValueError as exc:
+            raise ValueError(f"Recorded {label} path escapes this Project Run") from exc
+        return path
 
     def verified_object_sha(value, label):
         if not isinstance(value, Mapping):
@@ -267,45 +285,69 @@ def _task2_planning_result(pipeline, run_id, manifest, bundle):
             raise ValueError(f"{label} canonical SHA-256 does not match its payload")
         return declared, "VERIFIED"
 
+    bundle_path = outputs.get("planning_bundle_path") or files.get("planning_bundle.json")
+    if bundle is None and bundle_path:
+        resolved_bundle_path = within_run(bundle_path, "PlanningBundle")
+        if resolved_bundle_path.is_file():
+            bundle = json.loads(resolved_bundle_path.read_text(encoding="utf-8"))
     bundle_sha, bundle_sha_status = verified_object_sha(bundle, "PlanningBundle")
-    stage_bundle_sha = str(outputs.get("planning_bundle_sha256") or "").lower()
+    stage_bundle_sha = str(
+        outputs.get("planning_bundle_sha256") or planning.get("bundle_sha256") or ""
+    ).lower()
     if stage_bundle_sha and bundle_sha and stage_bundle_sha != bundle_sha:
-        raise ValueError("MODEL_GENERATE PlanningBundle SHA-256 differs from the persisted PlanningBundle")
+        raise ValueError("Task 4 PlanningBundle SHA-256 differs from the persisted PlanningBundle")
+
+    context_path = outputs.get("planner_context_path") or files.get("planner_context.json")
     if not context_path:
         return None, {
             "status": "NOT_AVAILABLE",
+            "reason": "Task 4 has no persisted planner context for this Project Run",
             "planning_bundle_sha256": bundle_sha,
             "planning_bundle_sha256_status": bundle_sha_status,
             "model_recipe_sha256": None,
             "model_recipe_sha256_status": "NOT_VERIFIED",
             "selection_records_status": "NOT_AVAILABLE",
         }
-
-    context_file = Path(context_path)
+    context_file = within_run(context_path, "planner context")
     if not context_file.is_file():
         raise ValueError("Recorded Task 4 planner context is missing")
     context = json.loads(context_file.read_text(encoding="utf-8"))
+    context_run_id = context.get("project_run_id")
+    if context_run_id is not None and str(context_run_id) != str(run_id):
+        raise ValueError("Task 2 planner context belongs to a different Project Run")
     result_path = context.get("model_recipe_planner_result_path")
     if not result_path:
         return None, {
             "status": "NOT_AVAILABLE",
+            "reason": "planner context contains no Task 2 result path",
             "planning_bundle_sha256": bundle_sha,
             "planning_bundle_sha256_status": bundle_sha_status,
             "model_recipe_sha256": None,
             "model_recipe_sha256_status": "NOT_VERIFIED",
             "selection_records_status": "NOT_AVAILABLE",
         }
-    result_file = Path(str(result_path))
+    result_file = within_run(result_path, "Task 2 result")
     if not result_file.is_file():
         raise ValueError("Recorded Task 2 result file is missing")
     result = json.loads(result_file.read_text(encoding="utf-8"))
     if not isinstance(result, Mapping):
         raise ValueError("Task 2 planner result is not a JSON object")
+
+    # The Task 4 flow record intentionally embeds the returned Task 2 result as
+    # well as pointing to its immutable file. Require them to describe the same
+    # canonical payload; neither copy silently takes precedence.
+    flow_result = flow.get("model_recipe_planner_result")
+    if isinstance(flow_result, Mapping) and canonical_sha256(flow_result) != canonical_sha256(result):
+        raise ValueError("Task 2 result file differs from Task 4's recorded planner result")
+    context_proposals = context.get("model_recipe_decision_proposals")
+    proposals = result.get("decision_proposals") or []
+    if context_proposals is not None and canonical_sha256(context_proposals) != canonical_sha256(proposals):
+        raise ValueError("Task 2 decision proposals differ from the recorded planner context")
+
     task2_provenance = result.get("provenance") if isinstance(result.get("provenance"), Mapping) else {}
     if str(task2_provenance.get("project_run_id") or "") != str(run_id):
         raise ValueError("Task 2 result Project Run ID mismatch")
-
-    manifest_path = pipeline._run_root(run_id) / "manifest.json"
+    manifest_path = run_root / "manifest.json"
     actual_manifest_sha = hashlib.sha256(manifest_path.read_bytes()).hexdigest() if manifest_path.is_file() else ""
     declared_manifest_sha = str(task2_provenance.get("manifest_sha256") or "").lower()
     if actual_manifest_sha and declared_manifest_sha and actual_manifest_sha.lower() != declared_manifest_sha:
@@ -327,20 +369,12 @@ def _task2_planning_result(pipeline, run_id, manifest, bundle):
         if upstream_docx and source_sha and upstream_docx != source_sha:
             raise ValueError("Task 2 ModelRecipe upstream Frozen DOCX SHA-256 mismatch")
 
-    proposals = result.get("decision_proposals") or []
-    context_proposals = context.get("model_recipe_decision_proposals")
-    if context_proposals is not None and canonical_sha256(context_proposals) != canonical_sha256(proposals):
-        raise ValueError("Task 2 decision proposals differ from the recorded planner context")
+    selection_records = []
     if isinstance(recipe, Mapping):
         selection_records = recipe.get("selection_records") or recipe.get("decision_records") or []
-        selection_status = "PRESENT" if selection_records else (
-            "PROPOSAL_DECISION_RECORDS_PENDING_MODEL_RECIPE" if proposals else "NOT_AVAILABLE"
-        )
-    else:
-        selection_status = (
-            "PROPOSAL_DECISION_RECORDS_PENDING_MODEL_RECIPE" if proposals else "NOT_AVAILABLE"
-        )
-
+    selection_status = "PRESENT" if selection_records else (
+        "PROPOSAL_DECISION_RECORDS_PENDING_MODEL_RECIPE" if proposals else "NOT_AVAILABLE"
+    )
     return result, {
         "status": str(result.get("status") or "UNKNOWN"),
         "task2_planner": "pipeline.model_recipe_planner/1.0.0",
@@ -1245,6 +1279,19 @@ class ScientificResearchEngine:
         stage = self.pipeline.lifecycle.stage(run_id, "MODEL_GENERATE")
         outputs = stage.get("outputs") or {}
         bundle_path = outputs.get("planning_bundle_path")
+        if not bundle_path:
+            # Task 4 deliberately leaves MODEL_GENERATE PENDING when Task 2 has
+            # source-backed alternatives requiring user approval. In that state,
+            # the immutable PlanningBundle is referenced by the Task 4 flow record,
+            # not by lifecycle stage outputs owned by the later Builder boundary.
+            flow_path = run_root / "manifest_model_flow_status.json"
+            if flow_path.is_file():
+                flow = json.loads(flow_path.read_text(encoding="utf-8"))
+                if str(flow.get("project_run_id") or "") != str(run_id):
+                    raise ValueError("Task 4 planning status belongs to a different Project Run")
+                planning = flow.get("planning") if isinstance(flow.get("planning"), Mapping) else {}
+                files = planning.get("files") if isinstance(planning.get("files"), Mapping) else {}
+                bundle_path = files.get("planning_bundle.json")
         bundle = json.loads(Path(bundle_path).read_text(encoding="utf-8")) if bundle_path and Path(bundle_path).is_file() else None
         return profile, bundle
 

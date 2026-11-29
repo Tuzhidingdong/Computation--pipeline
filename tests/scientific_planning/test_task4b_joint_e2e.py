@@ -588,11 +588,17 @@ class TestTask4BActualJointE2E(unittest.TestCase):
 
                     model_stage = pipeline.lifecycle.stage(parent_run_id, "MODEL_GENERATE")
                     outputs = model_stage.get("outputs") or {}
-                    context = json.loads(Path(outputs["planner_context_path"]).read_text(encoding="utf-8"))
+                    self.assertEqual(model_stage["status"], "PENDING")
+                    self.assertNotIn("planner_context_path", outputs)
+                    flow_status = json.loads(
+                        (pipeline._run_root(parent_run_id) / "manifest_model_flow_status.json").read_text(encoding="utf-8")
+                    )
+                    planning_files = flow_status["planning"]["files"]
+                    context = json.loads(Path(planning_files["planner_context.json"]).read_text(encoding="utf-8"))
                     result_path = Path(context["model_recipe_planner_result_path"])
                     persisted_task2 = json.loads(result_path.read_text(encoding="utf-8"))
                     self.assertEqual(persisted_task2["decision_proposals"], task2_proposals)
-                    bundle = json.loads(Path(outputs["planning_bundle_path"]).read_text(encoding="utf-8"))
+                    bundle = json.loads(Path(planning_files["planning_bundle.json"]).read_text(encoding="utf-8"))
                     bundle_sha = bundle["planning_metadata"]["object_sha256"]
                     self.assertEqual(
                         canonical_sha256({key: value for key, value in bundle.items()
@@ -787,8 +793,11 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                         data_analysis_project_root=da_root,
                     )
                     self.assertEqual(proposal["status"], "DECISION_REQUIRED")
-                    stage = pipeline.lifecycle.stage(run_id, "MODEL_GENERATE")
-                    context = json.loads(Path(stage["outputs"]["planner_context_path"]).read_text(encoding="utf-8"))
+                    flow_status = json.loads(
+                        (pipeline._run_root(run_id) / "manifest_model_flow_status.json").read_text(encoding="utf-8")
+                    )
+                    context_path = flow_status["planning"]["files"]["planner_context.json"]
+                    context = json.loads(Path(context_path).read_text(encoding="utf-8"))
                     result_path = Path(context["model_recipe_planner_result_path"])
                     task2_result = json.loads(result_path.read_text(encoding="utf-8"))
                     self.assertTrue(task2_result["decision_proposals"])
