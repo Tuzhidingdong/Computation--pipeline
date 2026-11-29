@@ -653,3 +653,137 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                 )
             finally:
                 pipeline.close()
+
+    def test_approved_value_absent_from_current_task1_alternatives_blocks_before_task3_or_artifacts(self):
+        from pipeline_contracts.scientific_planning import (
+            manifest_adapter,
+            model_recipe_planner,
+            structure_generation_adapter,
+        )
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = ProjectPipeline(root / "workflow.sqlite", root / "runs")
+            da_root = root / "data-analysis"
+            api = RecordingFakeDataAnalysisAPI(da_root)
+            manifest, frozen_bytes, evidence_text = _make_manifest_and_endpoints(root)
+            # Keep the evidence in the immutable Manifest but remove its confirmed
+            # TRANSITION_STATE_PATH claim from this revision's current alternatives.
+            manifest["claims"] = [
+                claim for claim in manifest["claims"]
+                if not (
+                    claim.get("field") == "model_type"
+                    and claim.get("value") == "TRANSITION_STATE_PATH"
+                )
+            ]
+            parent_run_id, _ = _new_parent_run(pipeline, root, manifest, frozen_bytes)
+            dossier = {
+                "schema_version": "1.0.0",
+                "project_run_id": parent_run_id,
+                "created_at": "2026-11-29T10:00:00+00:00",
+                "status": "PROPOSED",
+                "dossier_id": "SYNTHETIC_TEST-stale-alternatives-dossier",
+                "evidence_matrix": [{
+                    "evidence_id": "ev-model-neb",
+                    "title": "SYNTHETIC_TEST transition-state model evidence",
+                    "excerpt": evidence_text["ev-model-neb"],
+                    "source_urls": [],
+                    "locator": {"kind": "paragraph", "value": "2"},
+                    "polarity": "SUPPORTS",
+                }],
+                "decisions": [{
+                    "decision_id": "SYNTHETIC_TEST-stale-alternatives-decision",
+                    "issue_id": "SYNTHETIC_TEST-model-family-issue",
+                    "subject": "model_recipe.model_type",
+                    "question": "Which model family is supported?",
+                    "status": "PROPOSED",
+                    "approval_status": "PENDING",
+                    "options": [{
+                        "option_id": "SYNTHETIC_TEST-removed-option",
+                        "label": "TRANSITION_STATE_PATH",
+                        "value": "TRANSITION_STATE_PATH",
+                        "supporting_evidence_ids": ["ev-model-neb"],
+                        "challenging_evidence_ids": [],
+                    }],
+                    "assessment": {"evidence_ids": ["ev-model-neb"], "status": "NOT_ASSESSED"},
+                }],
+            }
+            dossier["dossier_sha256"] = canonical_sha256(dossier)
+            dossier_dir = pipeline._run_root(parent_run_id) / "scientific_research" / dossier["dossier_id"]
+            dossier_path = _write_json(dossier_dir / "decision_dossier.json", dossier)
+            markdown_path = dossier_path.with_suffix(".md")
+            markdown_path.write_text("# SYNTHETIC_TEST stale alternatives dossier\n", encoding="utf-8")
+            pipeline.lifecycle.persist_research_dossier(
+                parent_run_id, dossier["dossier_id"], dossier["dossier_sha256"],
+                str(dossier_path), str(markdown_path), {"data_classification": SYNTHETIC_TEST},
+            )
+
+            calls = []
+            real_t1 = manifest_adapter.adapt_manifest_for_scientific_planning
+            real_t2 = model_recipe_planner.plan_model_recipe_from_context
+            real_t3 = structure_generation_adapter.execute_model_recipe
+
+            def task1_recording(*args, **kwargs):
+                calls.append("T1")
+                return real_t1(*args, **kwargs)
+
+            def task2_recording(*args, **kwargs):
+                calls.append("T2")
+                result = real_t2(*args, **kwargs)
+                self.assertEqual(
+                    len(kwargs.get("approved_decisions") or []), 1,
+                    "the exact attached approval must be delivered to Task 2",
+                )
+                return result
+
+            def task3_recording(*args, **kwargs):
+                calls.append("T3")
+                return real_t3(*args, **kwargs)
+
+            try:
+                with (
+                    patch.object(manifest_adapter, "adapt_manifest_for_scientific_planning",
+                                 side_effect=task1_recording),
+                    patch.object(model_recipe_planner, "plan_model_recipe_from_context",
+                                 side_effect=task2_recording),
+                    patch.object(structure_generation_adapter, "execute_model_recipe",
+                                 side_effect=task3_recording),
+                ):
+                    approval = pipeline.approve_scientific_decision(
+                        parent_run_id,
+                        decision_id="SYNTHETIC_TEST-stale-alternatives-decision",
+                        option_id="SYNTHETIC_TEST-removed-option",
+                        approved_by="SYNTHETIC_TEST reviewer",
+                        rationale="SYNTHETIC_TEST negative approval regression.",
+                        data_analysis_api=api,
+                        data_analysis_project_root=da_root,
+                    )
+                    child_run_id = approval["new_project_run_id"]
+                    self.assertEqual(approval["planning_status"], "BLOCKED")
+                    self.assertEqual(
+                        approval["planning_revision"]["stage"],
+                        "APPROVED_DECISION_APPLICATION",
+                    )
+                    self.assertEqual(calls, ["T1", "T2"])
+
+                    calls.clear()
+                    result = pipeline.generate_models(
+                        child_run_id, None,
+                        data_analysis_api=api,
+                        preview_renderer=render_geometry_preview,
+                        data_analysis_project_root=da_root,
+                    )
+
+                self.assertEqual(result["status"], "BLOCKED")
+                self.assertEqual(result["stage"], "APPROVED_DECISION_APPLICATION")
+                self.assertEqual(calls, ["T1", "T2"])
+                self.assertEqual(api.events, [])
+                self.assertEqual(api.registrations, [])
+                self.assertEqual(pipeline.lifecycle.stage(child_run_id, "MODEL_APPROVAL")["status"], "PENDING")
+                workflow_count = pipeline.store._db.execute(
+                    "SELECT COUNT(*) AS n FROM workflow_runs"
+                ).fetchone()["n"]
+                self.assertEqual(workflow_count, 0)
+            finally:
+                pipeline.close()
+

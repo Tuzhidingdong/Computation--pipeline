@@ -64,24 +64,36 @@ The bridge verifies the exact parent/child Project identity, child Frozen DOCX S
 option/value, and non-empty source EvidenceRefs reconstructed from the Dossier's
 Evidence Matrix. The existing T2 schema is unchanged.
 
-Approval is persisted and attached before the child invokes the normal
-`prepare_manifest_model_planning()` T1→T2 path. It no longer freezes a different
-legacy Planning Core fingerprint first. T2 must retain exactly one matching
+Approval is persisted and attached before the child invokes its planning
+path. For `model_recipe.*` subjects, the child enters the normal
+`prepare_manifest_model_planning()` T1→T2 path immediately. Other scientific
+subjects are first provenance-validated as the same canonical DecisionRecord but
+remain on the existing Planning Core `decision_overrides` boundary; this prevents
+non-ModelRecipe decisions (for example `method.spin_resolution`) from being
+misrouted into Task 2 or freezing a competing legacy PlanningBundle. The exact
+child revision alone can read the attached row.
+
+For ModelRecipe decisions, Task 2 must retain exactly one matching
 `APPROVED_BY_USER` record, apply its value to the declared ModelRecipe field, and
-must not re-propose that approved subject. Invalid approvals return
-`BLOCKED / INVALID_APPROVAL` before the Task 3 Builder or Artifact custody API.
+must not re-propose that approved subject. A selected value no longer present in
+the child T1 source-backed alternatives, a subject/issue mismatch, stale Dossier
+or Evidence SHA, missing EvidenceRefs, or missing approval identity returns
+`BLOCKED / INVALID_APPROVAL` before Task 3 or Artifact custody side effects.
 
 Regression entry points:
 
 - `tests/scientific_planning/test_project_model_flow.py`: Lifecycle parent/child
-  attachment isolation, schema-valid bridge, and stale-Dossier digest rejection.
-- `tests/test_scientific_reasoning_engine.py`: approval is attached before the
-  child-planning entry point is invoked.
+  attachment isolation, schema-valid bridge, subject/value/evidence/approval
+  lineage mismatch rejection, and stale-Dossier/evidence-reference rejection.
+- `tests/test_scientific_reasoning_engine.py` and
+  `tests/test_scientific_planning_e2e.py`: non-ModelRecipe approval attaches to
+  the exact child without writing an incompatible early PlanningBundle.
 - `tests/scientific_planning/test_task4b_joint_e2e.py`: actual synthetic
   proposal→approval→child→T1→T2→T3→ProjectPipeline path using ASE NEB/IDPP and a
-  `RecordingFakeDataAnalysisAPI`. The same file has an invalid-Dossier negative path.
-  The joint file skips on the isolated Task 4 PR branch while sibling adapters remain
-  separately owned; it is intended to run unskipped in the combined acceptance tree.
+  `RecordingFakeDataAnalysisAPI`; negative paths cover stale Dossier and a selected
+  value no longer present in current T1 alternatives. The joint tests skip on the
+  isolated Task 4 PR branch while sibling adapters remain separately owned, but run
+  unskipped on the combined acceptance branch with the exact sibling adapter files.
   
 All test structures and documents are `SYNTHETIC_TEST`. Data_analysis in the joint
 test is a recording fake of the external register/resolve boundary, not a live
