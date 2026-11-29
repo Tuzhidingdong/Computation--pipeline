@@ -6,6 +6,7 @@ Artifact/Evidence owner; WorkflowStore remains the sole persistent control ledge
 from __future__ import annotations
 
 from dataclasses import asdict, replace
+import copy
 from pathlib import Path
 from typing import Any, Mapping
 import hashlib
@@ -13,6 +14,7 @@ import importlib
 import inspect
 import json
 import shutil
+import subprocess
 import time
 
 from .calculation_plan import CalculationPlan
@@ -44,6 +46,49 @@ def _load_json(path: str | Path) -> Any:
 
 def _stage_status(lifecycle: ProjectLifecycle, run_id: str, stage: str) -> str:
     return str(lifecycle.stage(run_id, stage)["status"])
+
+
+def _current_pipeline_git_commit() -> str:
+    """Return the exact checked-out Pipeline commit used to create the Project Run."""
+    repository_root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        ["git", "-C", str(repository_root), "rev-parse", "HEAD"],
+        check=True, capture_output=True, text=True,
+    )
+    value = result.stdout.strip().lower()
+    if len(value) not in {40, 64} or any(ch not in "0123456789abcdef" for ch in value):
+        raise RuntimeError("could not establish a valid Pipeline Git commit for Run provenance")
+    return value
+
+
+def _validate_manifest_schema(manifest: Mapping[str, Any], *, label: str) -> None:
+    schema_path = Path(__file__).resolve().parents[1] / "schemas" / "project_manifest.schema.json"
+    try:
+        import jsonschema
+    except ImportError as exc:
+        raise RuntimeError("jsonschema is required to validate a resolved Project Manifest") from exc
+    schema = _load_json(schema_path)
+    errors = sorted(
+        jsonschema.Draft202012Validator(schema).iter_errors(dict(manifest)),
+        key=lambda item: list(map(str, item.absolute_path)),
+    )
+    if errors:
+        first = errors[0]
+        location = ".".join(str(item) for item in first.absolute_path) or "<root>"
+        raise ValueError(
+            f"{label} does not satisfy project_manifest.schema.json at {location}: {first.message}"
+        )
+
+
+def _load_json_mapping(path: str | Path, *, label: str) -> dict:
+    source = Path(path).expanduser().resolve(strict=True)
+    try:
+        value = json.loads(source.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"{label} is not valid UTF-8 JSON: {source}") from exc
+    if not isinstance(value, dict):
+        raise ValueError(f"{label} must be a JSON object: {source}")
+    return value
 
 
 class _RegisteredMockAdapter:
@@ -321,6 +366,363 @@ class ProjectPipeline:
             self.lifecycle.transition(run_id, "EVIDENCE_REVIEW", "RUNNING",
                 outputs={"review_required": True})
         return self.status(run_id)
+
+    def start_from_resolved_manifest(
+        self,
+        resolved_manifest_path: str | Path,
+        *,
+        parent_manifest_path: str | Path,
+        frozen_docx_path: str | Path,
+        project_id: str,
+        project_profile_path: str | Path,
+        expected_resolved_manifest_sha256: str | None = None,
+        expected_parent_manifest_sha256: str | None = None,
+        expected_frozen_docx_sha256: str | None = None,
+        pipeline_git_commit: str | None = None,
+    ) -> dict:
+        """Create a new immutable Project Run from a verified WP1-resolved Manifest.
+
+        This path does not compile a DOCX, approve a model, create a CalculationPlan,
+        or start a workflow. The resolved Manifest is retained byte-for-byte as the
+        Run's active manifest, while the original Manifest, Frozen DOCX and Project
+        Profile are copied independently under the new Run root.
+        """
+        resolved_path = Path(resolved_manifest_path).expanduser().resolve(strict=True)
+        parent_path = Path(parent_manifest_path).expanduser().resolve(strict=True)
+        docx_path = Path(frozen_docx_path).expanduser().resolve(strict=True)
+        profile_path = Path(project_profile_path).expanduser().resolve(strict=True)
+
+        # Hash and load every input before any WorkflowStore or Run-directory write.
+        resolved_sha = _sha256(resolved_path)
+        parent_sha = _sha256(parent_path)
+        docx_sha = _sha256(docx_path)
+        profile_sha = _sha256(profile_path)
+        for label, expected, actual in (
+            ("resolved Manifest", expected_resolved_manifest_sha256, resolved_sha),
+            ("parent Manifest", expected_parent_manifest_sha256, parent_sha),
+            ("Frozen DOCX", expected_frozen_docx_sha256, docx_sha),
+        ):
+            if expected is not None and str(expected).lower() != actual:
+                raise ValueError(
+                    f"{label} SHA-256 mismatch: expected {expected}; actual {actual}"
+                )
+
+        resolved = _load_json_mapping(resolved_path, label="resolved Manifest")
+        parent = _load_json_mapping(parent_path, label="parent Manifest")
+        profile = _load_json_mapping(profile_path, label="Project Profile")
+        _validate_manifest_schema(parent, label="parent Manifest")
+        _validate_manifest_schema(resolved, label="resolved Manifest")
+
+        if not project_id.strip():
+            raise ValueError("project_id is required")
+        if str(parent.get("project", {}).get("project_id") or "") != project_id:
+            raise ValueError("parent Manifest project_id does not match --project-id")
+        if str(resolved.get("project", {}).get("project_id") or "") != project_id:
+            raise ValueError("resolved Manifest project_id does not match --project-id")
+        if str(profile.get("project_id") or "") != project_id:
+            raise ValueError("Project Profile project_id does not match --project-id")
+
+        # Both Manifests must name the exact same Frozen DOCX bytes and size.
+        for label, manifest in (("parent Manifest", parent), ("resolved Manifest", resolved)):
+            source = manifest.get("source_document") or {}
+            if str(source.get("sha256") or "").lower() != docx_sha:
+                raise ValueError(
+                    f"{label} source_document.sha256 does not match the supplied Frozen DOCX"
+                )
+            if int(source.get("size_bytes") or 0) != docx_path.stat().st_size:
+                raise ValueError(f"{label} source_document.size_bytes does not match Frozen DOCX")
+        if parent.get("source_document") != resolved.get("source_document"):
+            raise ValueError("parent and resolved Manifest source_document records differ")
+
+        # The supplied Profile must be the same versioned v4.1 overlay used by
+        # the existing compiler. Never silently substitute a different profile.
+        from projects.corr_dft_v4_1.plan_rules import (
+            confirm_v41_resolutions, load_v41_profile,
+        )
+        canonical_profile = load_v41_profile()
+        if profile != canonical_profile:
+            raise ValueError("Project Profile content/version differs from the repository v4.1 Profile")
+        overlay = resolved.get("profile_overlay") or {}
+        if overlay.get("source_kind") != "profile":
+            raise ValueError("resolved Manifest is missing its profile overlay provenance")
+        if overlay.get("profile_source") != "projects/corr_dft_v4_1/project_profile.json":
+            raise ValueError("resolved Manifest profile_source is not the v4.1 project Profile")
+        if overlay.get("profile_version") != profile.get("schema_version"):
+            raise ValueError("resolved Manifest profile_version differs from supplied Project Profile")
+        if overlay.get("values") != profile:
+            raise ValueError("resolved Manifest profile_overlay.values differ from supplied Project Profile")
+        if resolved.get("project", {}).get("profile_version") != profile.get("schema_version"):
+            raise ValueError("resolved Manifest project.profile_version differs from supplied Project Profile")
+
+        # Prove the resolved file is exactly the deterministic result of applying
+        # the two approved WP1 resolutions to the supplied parent Manifest.
+        required_parent_blockers = {
+            "WP1_ORIENTATION_SCOPE_UNRESOLVED",
+            "WP1_FRAGMENT_SPIN_COUNT_MISMATCH",
+        }
+        parent_blockers = {
+            str(item.get("code")) for item in parent.get("diagnostics", [])
+            if isinstance(item, Mapping)
+        }
+        if not required_parent_blockers.issubset(parent_blockers):
+            raise ValueError("parent Manifest is not the unresolved WP1 parent required for this resolution")
+        resolutions = resolved.get("confirmed_resolutions") or {}
+        if resolutions.get("wp1_orientation_scope") != "per_catalyst":
+            raise ValueError("resolved Manifest does not retain the approved orientation_scope=per_catalyst")
+        if resolutions.get("wp1_fragment_spin_count_resolution") != "retain_all_six":
+            raise ValueError("resolved Manifest does not retain the approved fragment_spin_resolution=retain_all_six")
+
+        spins = profile.get("tasks", {}).get("WP1", {}).get("isolated_fragment_spin_candidates", {})
+        expected_candidates = [
+            f"{fragment}:M{int(multiplicity)}"
+            for fragment, values in spins.items()
+            for multiplicity in values
+        ]
+        selected_candidates = resolutions.get("wp1_selected_fragment_spin_candidates")
+        if (
+            len(expected_candidates) != 6
+            or len(set(expected_candidates)) != 6
+            or selected_candidates != expected_candidates
+            or len(selected_candidates or []) != 6
+            or len(set(selected_candidates or [])) != 6
+        ):
+            raise ValueError(
+                "resolved Manifest must preserve all six unique Profile fragment-spin candidates in Profile order"
+            )
+
+        parent_decisions = list(parent.get("project_decision_records") or [])
+        resolved_decisions = list(resolved.get("project_decision_records") or [])
+        matching_records = [
+            item for item in resolved_decisions
+            if isinstance(item, Mapping) and item.get("resolutions") == resolutions
+        ]
+        if len(matching_records) != 1:
+            raise ValueError("resolved Manifest must contain exactly one auditable WP1 confirmation record")
+        confirmation = matching_records[0]
+        if confirmation in parent_decisions:
+            raise ValueError("WP1 confirmation record is not new relative to the original Manifest")
+        confirmer = str(confirmation.get("confirmed_by") or "").strip()
+        rationale = str(confirmation.get("rationale") or "").strip()
+        if not confirmer or not rationale:
+            raise ValueError("WP1 confirmation record must retain confirmed_by and rationale")
+        reconstructed = confirm_v41_resolutions(
+            copy.deepcopy(parent),
+            orientation_scope=str(resolutions["wp1_orientation_scope"]),
+            fragment_spin_resolution=str(resolutions["wp1_fragment_spin_count_resolution"]),
+            selected_fragment_spin_candidates=list(selected_candidates),
+            confirmed_by=confirmer,
+            rationale=rationale,
+        )
+        if reconstructed != resolved:
+            raise ValueError(
+                "resolved Manifest is not the exact result of the recorded WP1 decisions applied to the parent Manifest"
+            )
+
+        parent_evidence_ids = [
+            str(item.get("evidence_id")) for item in parent.get("evidence", [])
+        ]
+        resolved_evidence_ids = [
+            str(item.get("evidence_id")) for item in resolved.get("evidence", [])
+        ]
+        if (
+            len(parent_evidence_ids) != len(set(parent_evidence_ids))
+            or parent_evidence_ids != resolved_evidence_ids
+        ):
+            raise ValueError("resolved Manifest lost, reordered or duplicated original Evidence IDs")
+
+        # The active Manifest status and all remaining diagnostics are immutable.
+        compilation_status = str(resolved.get("compilation_status") or "")
+        if compilation_status not in {"BLOCKED", "NEEDS_REVIEW", "READY_FOR_APPROVAL"}:
+            raise ValueError(f"unsupported resolved Manifest compilation_status: {compilation_status}")
+        blocking = [
+            dict(item) for item in resolved.get("diagnostics", [])
+            if isinstance(item, Mapping) and item.get("blocks_execution")
+        ]
+        current_commit = (pipeline_git_commit or _current_pipeline_git_commit()).lower()
+        if len(current_commit) not in {40, 64} or any(
+            char not in "0123456789abcdef" for char in current_commit
+        ):
+            raise ValueError("pipeline_git_commit must be an exact hexadecimal Git commit SHA")
+
+        # Provenance metadata is stored separately: manifest.json remains an exact
+        # byte-for-byte copy of the resolved Manifest, so its declared SHA is stable.
+        run_id = None
+        root = None
+        root_created = False
+        try:
+            run_id = self.lifecycle.create(project_id, resolved)
+            root = self._run_root(run_id)
+            root.mkdir(parents=True, exist_ok=False)
+            root_created = True
+            source_dir = root / "source"
+            source_dir.mkdir(parents=True, exist_ok=False)
+
+            docx_copy = source_dir / docx_path.name
+            parent_copy = source_dir / "parent_manifest.json"
+            resolved_source_copy = source_dir / "resolved_manifest.json"
+            profile_copy = source_dir / "project_profile.json"
+            active_manifest_copy = root / "manifest.json"
+
+            shutil.copyfile(docx_path, docx_copy)
+            shutil.copyfile(parent_path, parent_copy)
+            shutil.copyfile(resolved_path, resolved_source_copy)
+            shutil.copyfile(resolved_path, active_manifest_copy)
+            shutil.copyfile(profile_path, profile_copy)
+
+            copied_hashes = {
+                "frozen_docx_sha256": _sha256(docx_copy),
+                "parent_manifest_sha256": _sha256(parent_copy),
+                "resolved_manifest_sha256": _sha256(active_manifest_copy),
+                "resolved_manifest_source_copy_sha256": _sha256(resolved_source_copy),
+                "project_profile_sha256": _sha256(profile_copy),
+            }
+            expected_copied_hashes = {
+                "frozen_docx_sha256": docx_sha,
+                "parent_manifest_sha256": parent_sha,
+                "resolved_manifest_sha256": resolved_sha,
+                "resolved_manifest_source_copy_sha256": resolved_sha,
+                "project_profile_sha256": profile_sha,
+            }
+            if copied_hashes != expected_copied_hashes:
+                raise RuntimeError("one or more independent Project Run source copies failed SHA-256 verification")
+
+            wp1_confirmations = [
+                {
+                    "field": "orientation_scope",
+                    "value": resolutions["wp1_orientation_scope"],
+                    "confirmed_by": confirmer,
+                    "rationale": rationale,
+                },
+                {
+                    "field": "fragment_spin_resolution",
+                    "value": resolutions["wp1_fragment_spin_count_resolution"],
+                    "candidate_ids": list(selected_candidates),
+                    "confirmed_by": confirmer,
+                    "rationale": rationale,
+                },
+            ]
+            lineage = {
+                "schema_version": "1.0.0",
+                "classification": "RESOLVED_MANIFEST_PROJECT_RUN_SOURCE_LINEAGE",
+                "project_id": project_id,
+                "project_run_id": run_id,
+                "pipeline_git_commit": current_commit,
+                "created_from": {
+                    "parent_manifest": {
+                        "original_path": str(parent_path),
+                        "run_copy_path": str(parent_copy),
+                        "sha256": parent_sha,
+                    },
+                    "resolved_manifest": {
+                        "original_path": str(resolved_path),
+                        "run_copy_path": str(resolved_source_copy),
+                        "active_manifest_path": str(active_manifest_copy),
+                        "sha256": resolved_sha,
+                    },
+                    "frozen_docx": {
+                        "original_path": str(docx_path),
+                        "run_copy_path": str(docx_copy),
+                        "sha256": docx_sha,
+                    },
+                    "project_profile": {
+                        "original_path": str(profile_path),
+                        "run_copy_path": str(profile_copy),
+                        "sha256": profile_sha,
+                        "version": profile.get("schema_version"),
+                        "profile_source": overlay.get("profile_source"),
+                    },
+                },
+                "manifest_parent_relation": {
+                    "verification": "RECONSTRUCTED_CONFIRM_V41_RESOLUTIONS_EXACT_MATCH",
+                    "parent_manifest_sha256": parent_sha,
+                    "resolved_manifest_sha256": resolved_sha,
+                    "source_document_sha256": docx_sha,
+                },
+                "wp1_confirmations": wp1_confirmations,
+                "wp1_original_project_decision_record": dict(confirmation),
+                "evidence_ids": list(parent_evidence_ids),
+                "compilation_status": compilation_status,
+                "remaining_diagnostics": [dict(item) for item in resolved.get("diagnostics", [])],
+            }
+            lineage_path = _write_json(root / "source_lineage.json", lineage)
+            diagnostics_path = _write_json(
+                root / "compile_diagnostics.json",
+                list(resolved.get("diagnostics", [])),
+            )
+            lineage_sha = _sha256(lineage_path)
+            manifest_outputs = {
+                "manifest_path": str(active_manifest_copy),
+                "manifest_sha256": resolved_sha,
+                "parent_manifest_path": str(parent_copy),
+                "parent_manifest_sha256": parent_sha,
+                "resolved_manifest_source_copy_path": str(resolved_source_copy),
+                "resolved_manifest_sha256": resolved_sha,
+                "source_docx": str(docx_copy),
+                "source_sha256": docx_sha,
+                "project_profile_path": str(profile_copy),
+                "project_profile_sha256": profile_sha,
+                "source_lineage_path": str(lineage_path),
+                "source_lineage_sha256": lineage_sha,
+                "diagnostics_path": str(diagnostics_path),
+                "blocking_diagnostics": blocking,
+                "compilation_status": compilation_status,
+            }
+            self.lifecycle.transition(
+                run_id, "DOCX_INGEST", "COMPLETED",
+                outputs={
+                    "source_docx": str(docx_copy),
+                    "source_sha256": docx_sha,
+                    "source_size_bytes": docx_copy.stat().st_size,
+                    "parent_manifest_path": str(parent_copy),
+                    "parent_manifest_sha256": parent_sha,
+                    "resolved_manifest_path": str(active_manifest_copy),
+                    "resolved_manifest_sha256": resolved_sha,
+                    "project_profile_path": str(profile_copy),
+                    "project_profile_sha256": profile_sha,
+                    "source_lineage_path": str(lineage_path),
+                    "source_lineage_sha256": lineage_sha,
+                },
+            )
+            if blocking or compilation_status == "BLOCKED":
+                self.lifecycle.transition(
+                    run_id, "PLAN_COMPILE", "BLOCKED",
+                    outputs=manifest_outputs,
+                    error="Resolved Manifest retains blocking diagnostics; review is required before downstream stages.",
+                )
+            else:
+                self.lifecycle.transition(
+                    run_id, "PLAN_COMPILE", "COMPLETED",
+                    outputs=manifest_outputs,
+                )
+                self.lifecycle.transition(
+                    run_id, "EVIDENCE_REVIEW", "RUNNING",
+                    outputs={
+                        "review_required": True,
+                        "compilation_status": compilation_status,
+                        "profile_reconciliation_count": len(resolved.get("profile_reconciliation", [])),
+                        "unresolved_definition_count": len(resolved.get("unresolved_definitions", [])),
+                        "unresolved_structured_field_count": len(resolved.get("unresolved_structured_fields", [])),
+                    },
+                )
+            result = self.status(run_id)
+            result.update({
+                "project_run_root": str(root),
+                "resolved_manifest_sha256": resolved_sha,
+                "parent_manifest_sha256": parent_sha,
+                "frozen_docx_sha256": docx_sha,
+                "project_profile_sha256": profile_sha,
+                "source_lineage_sha256": lineage_sha,
+                "compilation_status": compilation_status,
+                "review_status": _stage_status(self.lifecycle, run_id, "EVIDENCE_REVIEW"),
+                "blocking_diagnostics": blocking,
+            })
+            return result
+        except Exception:
+            if root_created and root is not None:
+                shutil.rmtree(root, ignore_errors=True)
+            if run_id is not None:
+                self.lifecycle.discard_created_run(run_id)
+            raise
 
     def review(self, run_id: str) -> dict:
         manifest = self.lifecycle.manifest(run_id)
