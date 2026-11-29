@@ -167,6 +167,9 @@ def real_api():
         "data_analysis.register": _relative_module_path(register, da_root),
         "my_sci_toolkit": _relative_module_path(cst_package, cst_root),
         "my_sci_toolkit.md.analysis": _relative_module_path(cst_md, cst_root),
+        "MDAnalysis": str(Path(mda.__file__).resolve(strict=True)),
+        "ASE": str(Path(ase.__file__).resolve(strict=True)),
+        "ASE.io": str(Path(ase_io.__file__).resolve(strict=True)),
     }
 
     required_callables = {
