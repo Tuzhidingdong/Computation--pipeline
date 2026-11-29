@@ -130,43 +130,82 @@ def _claim_evidence_ids(claim: Mapping[str, Any]) -> list[str]:
     return result
 
 
-def _unique_authoritative_claim(field_path: str, claims: Sequence[Mapping[str, Any]],
-                                evidence_index: Mapping[str, Mapping[str, Any]],
-                                source_sha256: str) -> dict | None:
+def _is_sha256(value: Any) -> bool:
+    return isinstance(value, str) and bool(re.fullmatch(r"[0-9a-fA-F]{64}", value))
+
+
+def _manifest_user_confirmed_evidence_ids(manifest: Mapping[str, Any]) -> set[str]:
+    """Return only Evidence IDs named in an explicit owner confirmation record."""
+    known = set(_manifest_evidence_index(manifest))
+    confirmed: set[str] = set()
+    for item in manifest.get("confirmations", []):
+        if not isinstance(item, Mapping):
+            continue
+        if not _text(item.get("confirmed_by")) or not _text(item.get("rationale")):
+            continue
+        ids = item.get("evidence_ids")
+        if not isinstance(ids, list):
+            continue
+        confirmed.update(str(value) for value in ids if value and str(value) in known)
+    return confirmed
+
+
+def _unique_authoritative_claim(
+    field_path: str,
+    claims: Sequence[Mapping[str, Any]],
+    evidence_index: Mapping[str, Mapping[str, Any]],
+    source_sha256: str,
+    confirmed_evidence_ids: set[str] | None = None,
+) -> dict | None:
+    """Resolve only a single, non-conflicting claim explicitly confirmed by its owner."""
+    if not _is_sha256(source_sha256):
+        return None
+    confirmed = set(confirmed_evidence_ids or ())
     wanted = field_path.casefold().strip()
-    matches = []
+    matching = []
     for claim in claims:
         if _claim_field(claim).casefold().strip() != wanted:
             continue
         value = _claim_value(claim)
+        if value is None:
+            continue
         ids = _claim_evidence_ids(claim)
-        valid = [eid for eid in ids if eid in evidence_index]
-        if value is not None and valid and len(source_sha256) == 64:
-            matches.append((json.dumps(value, ensure_ascii=False, sort_keys=True), value, valid))
-    distinct = {item[0] for item in matches}
-    if len(distinct) != 1:
+        status = _text(claim.get("status") or claim.get("claim_status")).upper().replace("-", "_")
+        matching.append((json.dumps(value, ensure_ascii=False, sort_keys=True), value, ids, status))
+    # An unconfirmed competing value is still a conflict and cannot be ignored.
+    distinct = {item[0] for item in matching}
+    if len(distinct) != 1 or not matching:
         return None
-    _, value, _ = matches[0]
-    ids = sorted({evidence_id for _, matched_value, evidence_ids in matches
-                  if json.dumps(matched_value, ensure_ascii=False, sort_keys=True) == next(iter(distinct))
-                  for evidence_id in evidence_ids})
+    accepted_ids: set[str] = set()
+    for _, _, ids, status in matching:
+        if status not in {"USER_CONFIRMED", "CONFIRMED_BY_USER", "USER_APPROVED"}:
+            return None
+        if not ids or any(evidence_id not in evidence_index for evidence_id in ids):
+            return None
+        if not set(ids).issubset(confirmed):
+            return None
+        accepted_ids.update(ids)
+    ids = sorted(accepted_ids)
+    _, value, _, _ = matching[0]
     locations = []
     for evidence_id in ids:
         evidence = evidence_index[evidence_id]
         source = evidence.get("source") if isinstance(evidence.get("source"), Mapping) else {}
-        locator = ({"kind": "paragraph", "value": f"{source.get('part') or 'word/document.xml'}#paragraph={source['paragraph']}"}
-                   if source.get("paragraph") is not None else
-                   {"kind": "table", "value": f"{source.get('part') or 'word/document.xml'}#table={source['table']};row={source.get('row', '?')};column={source.get('column', '?')}"}
-                   if source.get("table") is not None else
-                   {"kind": "page", "value": str(evidence.get("page"))}
-                   if evidence.get("page") is not None else
-                   {"kind": "record", "value": evidence_id})
-        locations.append({"evidence_id": evidence_id, "locator": locator,
-                          "source_sha256": source_sha256})
-    return {"resolved_value": value, "evidence_ids": sorted(set(ids)),
-            "evidence_locations": locations,
-            "source_document_sha256": source_sha256,
-            "basis": "One unique extracted claim is traceable to hash-pinned source evidence."}
+        locator = (
+            {"kind": "paragraph", "value": f"{source.get('part') or 'word/document.xml'}#paragraph={source['paragraph']}"}
+            if source.get("paragraph") is not None else
+            {"kind": "table", "value": f"{source.get('part') or 'word/document.xml'}#table={source['table']};row={source.get('row', '?')};column={source.get('column', '?')}"}
+            if source.get("table") is not None else
+            {"kind": "page", "value": str(evidence.get("page"))}
+            if evidence.get("page") is not None else
+            {"kind": "record", "value": evidence_id}
+        )
+        locations.append({"evidence_id": evidence_id, "locator": locator, "source_sha256": source_sha256})
+    return {
+        "resolved_value": value, "evidence_ids": ids, "evidence_locations": locations,
+        "source_document_sha256": source_sha256,
+        "basis": "The unique, non-conflicting claim was explicitly confirmed by the owner for every referenced Evidence ID and is pinned to the Frozen DOCX SHA-256.",
+    }
 
 
 def _is_pipeline_interpretation_issue(code: str, message: str, field_path: str) -> bool:
@@ -198,50 +237,54 @@ def _approved_decisions_from_bundle(bundle: Mapping[str, Any] | None) -> list[di
     return [dict(x) for x in records if isinstance(x, Mapping)]
 
 
-def _prior_decision_resolution(field_path: str, prior_decisions: Sequence[Mapping[str, Any]],
-                               bundle_decisions: Sequence[Mapping[str, Any]]) -> dict | None:
+def _prior_decision_resolution(
+    field_path: str,
+    prior_decisions: Sequence[Mapping[str, Any]],
+    bundle_decisions: Sequence[Mapping[str, Any]] = (),
+) -> dict | None:
+    """Accept only an exact user approval attached to this revision, never a bundle hint."""
     matches = []
-    for record in list(prior_decisions) + list(bundle_decisions):
+    for record in prior_decisions:
         status = _text(record.get("status")).upper()
-        if status not in {"APPROVED", "APPROVED_BY_USER", "SELECTED_FROM_EVIDENCE"}:
+        if status not in {"APPROVED", "APPROVED_BY_USER"}:
             continue
-        subject = _text(record.get("field_path") or record.get("subject"))
-        if subject != field_path:
+        if _text(record.get("field_path") or record.get("subject")) != field_path:
+            continue
+        if not _text(record.get("approved_by")) or not _text(record.get("rationale")):
+            continue
+        if not _is_sha256(record.get("dossier_sha256")) or not _text(record.get("decision_record_id")):
             continue
         value = record.get("selected_value")
-        if value is None:
-            continue
-        matches.append((json.dumps(value, ensure_ascii=False, sort_keys=True), value, record))
+        if value is not None:
+            matches.append((json.dumps(value, ensure_ascii=False, sort_keys=True), value, record))
     distinct = {item[0] for item in matches}
     if len(distinct) != 1:
         return None
     _, value, record = matches[0]
-    status = _text(record.get("status")).upper()
-    refs = list(record.get("source_evidence_refs") or [])
+    refs = list(record.get("source_evidence_refs") or record.get("evidence_refs") or [])
     if not refs:
-        refs = list(record.get("evidence_refs") or [])
+        return None
     locations = []
     evidence_ids = []
     for ref in refs:
         if not isinstance(ref, Mapping) or not ref.get("evidence_id"):
-            continue
+            return None
         evidence_id = str(ref["evidence_id"])
+        locator = ref.get("locator")
+        if not _is_sha256(ref.get("source_sha256")) or not isinstance(locator, Mapping):
+            return None
+        if not _text(locator.get("kind")) or not _text(locator.get("value")):
+            return None
         evidence_ids.append(evidence_id)
-        locator = ref.get("locator") or {"kind": "record", "value": evidence_id}
-        locations.append({"evidence_id": evidence_id, "locator": dict(locator),
-                          "source_sha256": ref.get("source_sha256")})
+        locations.append({"evidence_id": evidence_id, "locator": dict(locator), "source_sha256": ref.get("source_sha256")})
+    expected_ids = record.get("evidence_ids")
+    if isinstance(expected_ids, list) and set(map(str, expected_ids)) != set(evidence_ids):
+        return None
     return {
-        "resolved_value": value,
-        "evidence_ids": sorted(set(evidence_ids)),
-        "evidence_locations": locations,
-        "decision_record_id": record.get("decision_record_id") or
-            (record.get("approval_ref") or {}).get("object_id"),
-        "dossier_sha256": record.get("dossier_sha256") or
-            (record.get("approval_ref") or {}).get("sha256"),
-        "prior_revision": True,
-        "basis": ("A matching prior source-selected ResearchPlan DecisionRecord preserves the uniquely extracted source fact."
-                  if status == "SELECTED_FROM_EVIDENCE" else
-                  "A matching prior user-approved DecisionRecord provides a unique selected value for this field."),
+        "resolved_value": value, "evidence_ids": sorted(set(evidence_ids)),
+        "evidence_locations": locations, "decision_record_id": record.get("decision_record_id"),
+        "dossier_sha256": record.get("dossier_sha256"), "prior_revision": True,
+        "basis": "The exact field and selected value match a user-approved DecisionRecord attached to this Project Run revision.",
     }
 
 
@@ -260,17 +303,19 @@ def detect_scientific_issues(
     source_doc = manifest.get("source_document") or {}
     source_sha = _text(source_doc.get("sha256"))
     evidence_index = _manifest_evidence_index(manifest)
+    confirmed_evidence_ids = _manifest_user_confirmed_evidence_ids(manifest)
     claims = [x for x in manifest.get("claims", []) if isinstance(x, Mapping)]
-    bundle_decisions = _approved_decisions_from_bundle(planning_bundle)
     candidates: list[dict[str, Any]] = []
     seen: set[str] = set()
 
     def add(code: str, field_path: str, description: str, source: Mapping[str, Any],
             related_objects: list[str] | None = None) -> None:
         field_path = field_path or "unknown"
-        resolution = _unique_authoritative_claim(field_path, claims, evidence_index, source_sha)
+        resolution = _unique_authoritative_claim(
+            field_path, claims, evidence_index, source_sha, confirmed_evidence_ids,
+        )
         if resolution is None:
-            resolution = _prior_decision_resolution(field_path, prior_decisions, bundle_decisions)
+            resolution = _prior_decision_resolution(field_path, prior_decisions)
         evidence_ids = [str(x) for x in source.get("evidence_ids", []) if x] if isinstance(source.get("evidence_ids"), list) else []
         if resolution:
             classification = "SOURCE_RESOLVED"
