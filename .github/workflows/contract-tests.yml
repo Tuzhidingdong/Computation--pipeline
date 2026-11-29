@@ -86,6 +86,10 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Run project pipeline E2E regressions
         run: python -m pytest -q tests/test_project_pipeline_e2e.py
+      - name: Run Task 4B production joint E2E regressions
+        run: python -m pytest -q tests/scientific_planning/test_task4b_joint_e2e.py
+      - name: Run ModelRecipe Planner and Project Model Flow regressions
+        run: python -m pytest -q tests/scientific_planning/test_model_recipe_planner.py tests/scientific_planning/test_project_model_flow.py
       - name: Run full pytest suite
         run: python -m pytest -q
       - name: Compile contract modules
