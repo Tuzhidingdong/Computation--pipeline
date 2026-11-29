@@ -407,7 +407,7 @@ class Task2DecisionDossierBridgeTests(unittest.TestCase):
         proposal = {
             "decision_id": record["decision_id"], "subject": record["subject"],
             "question": "Which model family is intended?",
-            "decision_record": record,
+            # The bridge recovers the canonical record from ModelRecipe.selection_records.
             "options": [
                 {"candidate_id": "candidate-a", "value": "FINITE_CLUSTER", "evidence_refs": [ref_a],
                  "advantages": ["SYNTHETIC_TEST advantage"], "disadvantages": [], "impact": ["SYNTHETIC_TEST impact"]},
@@ -417,7 +417,7 @@ class Task2DecisionDossierBridgeTests(unittest.TestCase):
         }
         return {
             "status": "DECISION_REQUIRED",
-            "model_recipe": {"decision_records": [record]},
+            "model_recipe": {"selection_records": [record]},
             "decision_proposals": [proposal],
         }, {"project_run_id": "synthetic-run", "manifest_sha256": "c" * 64,
             "frozen_docx_sha256": "d" * 64, "planning_bundle_sha256": "e" * 64,
@@ -428,6 +428,8 @@ class Task2DecisionDossierBridgeTests(unittest.TestCase):
         issues, decisions, matrix = _task2_dossier_projection(task2, provenance)
         self.assertEqual(len(issues), 1)
         self.assertEqual(len(decisions), 1)
+        self.assertEqual(decisions[0]["task2_decision_record"]["decision_id"],
+                         task2["model_recipe"]["selection_records"][0]["decision_id"])
         decision = decisions[0]
         self.assertEqual(decision["status"], "PROPOSED")
         self.assertEqual(decision["approval_status"], "PENDING")
