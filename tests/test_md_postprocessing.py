@@ -165,6 +165,19 @@ class MDPostProcessingTests(unittest.TestCase):
         outcome = result["analysis_outcome"]
         self.assertEqual(outcome["analysis_run_record"]["input_hashes"][self.api.source_id], _sha(self.source))
         self.assertEqual(outcome["evidence_package"]["evidence_package_id"], "EV-MD-SYNTHETIC-001")
+        evidence_ref = outcome["evidence_refs"][0]
+        self.assertEqual(
+            evidence_ref["source_artifact_ids"],
+            [self.api.source_id, self.api.output_id],
+        )
+        self.assertEqual(
+            evidence_ref["source_hashes"][self.api.source_id],
+            _sha(self.source),
+        )
+        self.assertEqual(
+            evidence_ref["source_hashes"][self.api.output_id],
+            _sha(self.api.paths[self.api.output_id]),
+        )
         dispatcher_call = next(item for item in self.api.calls if item[0] == "run_md_operation")
         self.assertEqual(dispatcher_call[1], "md.rdf")
         self.assertEqual(dispatcher_call[2]["input_artifacts"][0]["artifact_id"], self.api.source_id)
