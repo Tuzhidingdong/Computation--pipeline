@@ -1,0 +1,39 @@
+{
+  "report": "LOCAL_E2E_HPC_ACCEPTANCE_20261129.md",
+  "date": "2026-11-29",
+  "authority_comment": "issuecomment-7250414893",
+  "pinned_heads": {
+    "pipeline_pr15": "19e86b85a81da9dab0f8e065effdbb5e01a40a21",
+    "pipeline_pr19": "b0b6d6ddecc9b55f90b1fb6304af57704bd55373",
+    "data_analysis": "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11",
+    "chem_scitoolkit": "fcdb0405b0336a50bab46947039a700505a2a00a"
+  },
+  "items": {
+    "real_input_sha_verification": {"result": "PASS", "detail": "3/3 SHA matched before and after; no source file modified"},
+    "pr15_start_resolved": {"result": "PASS", "detail": "9/9 assertions; exit 0; project-3b1b9d79f0a24618; status/review/report exit 0"},
+    "pr19_model_creation_chain": {"result": "BLOCKED", "detail": "generate-models exit 1: RuntimeError model generation requires completed evidence review; compiler BLOCKED with NEEDS_MODEL_SPECIFICATION and GENUINE_SCIENTIFIC_DECISION; zero file/artifact side effects"},
+    "cp2k_input_generation": {"result": "NOT RUN", "detail": "no approved structure artifact and no frozen CalculationPlan"},
+    "hpc_submission": {"result": "NOT RUN", "detail": "gates 3 and 4 not passed and no explicit user approval; no SSH/SCP/Slurm/Job ID"},
+    "github_publication": {"result": "PASS", "detail": "independent diagnostics branch diagnostics/local-e2e-hpc-20261129, Draft PR https://github.com/Tuzhidingdong/Computation--pipeline/pull/20, comments on PR #19 and PR #15"}
+  },
+  "project_run_id": "project-3b1b9d79f0a24618",
+  "source_lineage_sha256": "c5753d4f0eb55470a9209f6f15cc718464ecf14d9e4e3fdc26232fb8dddab224",
+  "stage_summary": {
+    "DOCX_INGEST": "COMPLETED",
+    "PLAN_COMPILE": "COMPLETED",
+    "EVIDENCE_REVIEW": "RUNNING",
+    "MODEL_GENERATE": "PENDING",
+    "MODEL_VALIDATE": "PENDING",
+    "MODEL_REVIEW": "PENDING",
+    "MODEL_APPROVAL": "PENDING",
+    "MODEL_ARTIFACT_FREEZE": "PENDING",
+    "CALCULATION_PLAN": "PENDING",
+    "WORKFLOW_EXECUTION": "PENDING",
+    "RESULT_DELIVERY": "PENDING"
+  },
+  "workflow_runs": 0,
+  "artifacts_created": 0,
+  "cp2k_executed": false,
+  "hpc_contacted": false,
+  "production_code_modified": false
+}

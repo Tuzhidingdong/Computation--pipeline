@@ -1,0 +1,14 @@
+{
+  "diagnostic_only": true,
+  "note": "NOT an owner approval. Diagnostic probe only; no candidate transform, format ID, valence map or parent Artifact is asserted because none was scientifically approved for this run.",
+  "plugin_config": {
+    "plugin_id": "corr_dft_v4_1.explicit_atom_graph_ase",
+    "plugin_version": "1.0.0",
+    "transformation_config": {
+      "approved": false,
+      "candidate_transforms_by_model": {},
+      "random_seed_by_model": {},
+      "donor_atoms_by_model": {}
+    }
+  }
+}

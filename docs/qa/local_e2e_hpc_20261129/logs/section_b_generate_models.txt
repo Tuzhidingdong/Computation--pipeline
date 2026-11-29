@@ -1,0 +1,26 @@
+﻿python.exe : Traceback (most recent call last):
+所在位置 F:\cp2k practical\outputs\local_e2e_hpc_20261129\reports\section_b_run.ps1:44 字符: 10
++ $text = (& python @args19 2>&1 | Out-String)
++          ~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Traceback (most recent call last)::String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "F:\cp2k practical\outputs\local_e2e_hpc_20261129\checkouts\pipeline_pr19\pipeline_contracts\cli.py", line 474, 
+in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "F:\cp2k practical\outputs\local_e2e_hpc_20261129\checkouts\pipeline_pr19\pipeline_contracts\cli.py", line 368, 
+in main
+    return _project_cli(args)
+           ^^^^^^^^^^^^^^^^^^
+  File "F:\cp2k practical\outputs\local_e2e_hpc_20261129\checkouts\pipeline_pr19\pipeline_contracts\cli.py", line 61, i
+n _project_cli
+    result = pipeline.generate_models(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "F:\cp2k practical\outputs\local_e2e_hpc_20261129\checkouts\pipeline_pr19\pipeline_contracts\project_pipeline.py
+", line 821, in generate_models
+    raise RuntimeError("model generation requires completed evidence review")
+RuntimeError: model generation requires completed evidence review
+

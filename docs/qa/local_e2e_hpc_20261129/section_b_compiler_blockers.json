@@ -1,0 +1,265 @@
+{
+  "classification": "PR19_REAL_MANIFEST_COMPILER_DIAGNOSTIC_READ_ONLY",
+  "pinned_head": "b0b6d6ddecc9b55f90b1fb6304af57704bd55373",
+  "manifest_sha256": "b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c",
+  "project_profile_sha256": "c4f069ba50d1629d16da8322f976347fd46c154bc3fca541471994b509e6cd96",
+  "compiler_status": "BLOCKED",
+  "model_spec_count": 0,
+  "parent_artifact_ids": [],
+  "blockers": [
+    {
+      "code": "GENUINE_SCIENTIFIC_DECISION",
+      "field": "model_generation_plugin.transformation_config.approved",
+      "message": "candidate transforms require an explicit approved-by decision",
+      "evidence_ids": [],
+      "blocks_execution": true
+    },
+    {
+      "code": "NEEDS_MODEL_SPECIFICATION",
+      "field": "model_generation_plugin.transformation_config",
+      "message": "transformation config_id and version are required",
+      "evidence_ids": [],
+      "blocks_execution": true
+    },
+    {
+      "code": "NEEDS_MODEL_SPECIFICATION",
+      "field": "manifest.model_specifications",
+      "message": "Manifest has no explicit atom IDs, elements, 3D coordinates, bonds, fragments and expected composition; formula/prose alone is insufficient",
+      "evidence_ids": [],
+      "blocks_execution": true
+    },
+    {
+      "code": "NEEDS_MODEL_SPECIFICATION",
+      "field": "model_generation_plugin.parent_artifact_ids",
+      "message": "at least one registered source Artifact parent is required for candidate registration",
+      "evidence_ids": [],
+      "blocks_execution": true
+    }
+  ],
+  "blocker_codes": [
+    "GENUINE_SCIENTIFIC_DECISION",
+    "NEEDS_MODEL_SPECIFICATION"
+  ],
+  "required_field_inventory": {
+    "model_specifications_present": false,
+    "field_provenance_total_keys": 62,
+    "graph_related_field_provenance_keys": {
+      "models.Cu-20.support_atom_count": {
+        "status": "docx_evidence",
+        "evidence_ids": [
+          "docx-block-000155"
+        ],
+        "raw_values": [
+          "70"
+        ]
+      },
+      "models.Cu-20.cluster_atom_count": {
+        "status": "docx_evidence",
+        "evidence_ids": [
+          "docx-block-000155"
+        ],
+        "raw_values": [
+          "13"
+        ]
+      },
+      "models.Cu-20.complete_atom_count": {
+        "status": "docx_evidence",
+        "evidence_ids": [
+          "docx-block-000155"
+        ],
+        "raw_values": [
+          "83"
+        ]
+      },
+      "models.Cu-20.explicit_valence_electrons": {
+        "status": "docx_evidence",
+        "evidence_ids": [
+          "docx-block-000155"
+        ],
+        "raw_values": [
+          "417"
+        ]
+      },
+      "models.SnCu-20.support_atom_count": {
+        "status": "docx_evidence",
+        "evidence_ids": [
+          "docx-block-000155"
+        ],
+        "raw_values": [
+          "71"
+        ]
+      },
+      "models.SnCu-20.cluster_atom_count": {
+        "status": "docx_evidence",
+        "evidence_ids": [
+          "docx-block-000155"
+        ],
+        "raw_values": [
+          "13"
+        ]
+      },
+      "models.SnCu-20.complete_atom_count": {
+        "status": "docx_evidence",
+        "evidence_ids": [
+          "docx-block-000155"
+        ],
+        "raw_values": [
+          "84"
+        ]
+      },
+      "models.SnCu-20.explicit_valence_electrons": {
+        "status": "docx_evidence",
+        "evidence_ids": [
+          "docx-block-000155"
+        ],
+        "raw_values": [
+          "426"
+        ]
+      },
+      "scientific_constraints": {
+        "status": "absent",
+        "evidence_ids": [],
+        "raw_values": []
+      }
+    },
+    "nearest_available_model_fields": {
+      "models.Cu-20.support_motif": {
+        "status": "docx_evidence",
+        "evidence_ids": [
+          "docx-block-000155"
+        ],
+        "raw_values": [
+          "[Cu2(C7H5O5)4]0"
+        ]
+      },
+      "models.Cu-20.cluster_formula": {
+        "status": "docx_evidence",
+        "evidence_ids": [
+          "docx-block-000155"
+        ],
+        "raw_values": [
+          "Cu13"
+        ]
+      },
+      "models.Cu-20.support_atom_count": {
+        "status": "docx_evidence",
+        "evidence_ids": [
+          "docx-block-000155"
+        ],
+        "raw_values": [
+          "70"
+        ]
+      },
+      "models.Cu-20.cluster_atom_count": {
+        "status": "docx_evidence",
+        "evidence_ids": [
+          "docx-block-000155"
+        ],
+        "raw_values": [
+          "13"
+        ]
+      },
+      "models.Cu-20.complete_atom_count": {
+        "status": "docx_evidence",
+        "evidence_ids": [
+          "docx-block-000155"
+        ],
+        "raw_values": [
+          "83"
+        ]
+      },
+      "models.Cu-20.explicit_valence_electrons": {
+        "status": "docx_evidence",
+        "evidence_ids": [
+          "docx-block-000155"
+        ],
+        "raw_values": [
+          "417"
+        ]
+      },
+      "models.Cu-20.charge": {
+        "status": "docx_evidence",
+        "evidence_ids": [
+          "docx-block-000155"
+        ],
+        "raw_values": [
+          "0"
+        ]
+      },
+      "models.SnCu-20.support_motif": {
+        "status": "docx_evidence",
+        "evidence_ids": [
+          "docx-block-000155"
+        ],
+        "raw_values": [
+          "[CuSn(C7H5O5)2(C7H4O5)2(H2O)]0"
+        ]
+      },
+      "models.SnCu-20.cluster_formula": {
+        "status": "docx_evidence",
+        "evidence_ids": [
+          "docx-block-000155"
+        ],
+        "raw_values": [
+          "Cu13"
+        ]
+      },
+      "models.SnCu-20.support_atom_count": {
+        "status": "docx_evidence",
+        "evidence_ids": [
+          "docx-block-000155"
+        ],
+        "raw_values": [
+          "71"
+        ]
+      },
+      "models.SnCu-20.cluster_atom_count": {
+        "status": "docx_evidence",
+        "evidence_ids": [
+          "docx-block-000155"
+        ],
+        "raw_values": [
+          "13"
+        ]
+      },
+      "models.SnCu-20.complete_atom_count": {
+        "status": "docx_evidence",
+        "evidence_ids": [
+          "docx-block-000155"
+        ],
+        "raw_values": [
+          "84"
+        ]
+      },
+      "models.SnCu-20.explicit_valence_electrons": {
+        "status": "docx_evidence",
+        "evidence_ids": [
+          "docx-block-000155"
+        ],
+        "raw_values": [
+          "426"
+        ]
+      },
+      "models.SnCu-20.charge": {
+        "status": "docx_evidence",
+        "evidence_ids": [
+          "docx-block-000155"
+        ],
+        "raw_values": [
+          "0"
+        ]
+      }
+    },
+    "missing_required_roots": [
+      "manifest.model_specifications",
+      "field_provenance.atoms",
+      "field_provenance.bonds",
+      "field_provenance.fragments",
+      "field_provenance.expected_composition",
+      "field_provenance.donor_atoms",
+      "field_provenance.build_constraints",
+      "plugin_config.transformation_config.approved"
+    ]
+  },
+  "transformation_config_approved": false
+}

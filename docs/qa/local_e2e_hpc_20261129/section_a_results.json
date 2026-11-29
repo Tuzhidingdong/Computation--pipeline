@@ -1,0 +1,72 @@
+{
+  "section": "A - real WP1 input verification and project start-resolved",
+  "pinned_head": "19e86b85a81da9dab0f8e065effdbb5e01a40a21",
+  "project_run_id": "project-3b1b9d79f0a24618",
+  "checks": {
+    "1_ids_and_three_shas_exact": true,
+    "2_source_lineage_commit_and_hashes": true,
+    "3_parent_relation_exact_match": true,
+    "4_wp1_decisions_and_six_candidates": true,
+    "5_evidence_ids_exact_order": true,
+    "6_copies_byte_identical": true,
+    "7_gate_boundaries": true,
+    "8_all_three_cli_surfaces_find_run": true,
+    "9_original_inputs_unchanged": true
+  },
+  "all_pass": true,
+  "comp_checks": {
+    "compilation_status_needs_review": true,
+    "evidence_review_running": true,
+    "docx_ingest_and_plan_compile_completed": true,
+    "downstream_stages_pending": true,
+    "workflow_runs_zero": true,
+    "approval_records_zero": true
+  },
+  "copies_sha256": {
+    "active_manifest": "b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c",
+    "parent_copy": "89cc15f4e1dcebc5bb336073b509d0fb0cd1eecb91368b2089d956c472d896fa",
+    "resolved_copy": "b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c",
+    "docx_copy": "eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6",
+    "profile_copy": "c4f069ba50d1629d16da8322f976347fd46c154bc3fca541471994b509e6cd96"
+  },
+  "stages": {
+    "DOCX_INGEST": "COMPLETED",
+    "PLAN_COMPILE": "COMPLETED",
+    "EVIDENCE_REVIEW": "RUNNING",
+    "MODEL_GENERATE": "PENDING",
+    "MODEL_VALIDATE": "PENDING",
+    "MODEL_REVIEW": "PENDING",
+    "MODEL_APPROVAL": "PENDING",
+    "MODEL_ARTIFACT_FREEZE": "PENDING",
+    "CALCULATION_PLAN": "PENDING",
+    "WORKFLOW_EXECUTION": "PENDING",
+    "RESULT_DELIVERY": "PENDING"
+  },
+  "workflow_tables": [
+    "workflow_runs",
+    "workflow_tasks",
+    "workflow_attempts",
+    "workflow_events",
+    "sqlite_sequence",
+    "workflow_locks",
+    "project_lifecycle_runs",
+    "project_lifecycle_tasks",
+    "model_approval_records",
+    "scientific_research_dossiers",
+    "scientific_decision_records"
+  ],
+  "workflow_runs": 0,
+  "approval_records": 0,
+  "candidate_ids": [
+    "Cu13:M2",
+    "Cu13:M4",
+    "Cu13:M6",
+    "Cu20_support:M1",
+    "Cu20_support:M3",
+    "SnCu20_support:M2"
+  ],
+  "evidence_ids_in_lineage": 160,
+  "evidence_ids_in_parent_manifest": 160,
+  "source_lineage_sha256": "c5753d4f0eb55470a9209f6f15cc718464ecf14d9e4e3fdc26232fb8dddab224",
+  "blocking_diagnostics": []
+}

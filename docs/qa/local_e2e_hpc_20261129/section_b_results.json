@@ -1,0 +1,16 @@
+﻿{
+    "new_run_files":  [
+
+                      ],
+    "da_head":  "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11",
+    "cst_head":  "fcdb0405b0336a50bab46947039a700505a2a00a",
+    "changed_run_files":  [
+
+                          ],
+    "pr19_head":  "b0b6d6ddecc9b55f90b1fb6304af57704bd55373",
+    "stdout_stderr":  "python.exe : Traceback (most recent call last):\r\n所在位置 F:\\cp2k practical\\outputs\\local_e2e_hpc_20261129\\reports\\section_b_run.ps1:44 字符: 10\r\n+ $text = (\u0026 python @args19 2\u003e\u00261 | Out-String)\r\n+          ~~~~~~~~~~~~~~~~~~~~~\r\n    + CategoryInfo          : NotSpecified: (Traceback (most recent call last)::String) [], RemoteException\r\n    + FullyQualifiedErrorId : NativeCommandError\r\n \r\n  File \"\u003cfrozen runpy\u003e\", line 198, in _run_module_as_main\r\n  File \"\u003cfrozen runpy\u003e\", line 88, in _run_code\r\n  File \"F:\\cp2k practical\\outputs\\local_e2e_hpc_20261129\\checkouts\\pipeline_pr19\\pipeline_contracts\\cli.py\", line 474, \r\nin \u003cmodule\u003e\r\n    raise SystemExit(main())\r\n                     ^^^^^^\r\n  File \"F:\\cp2k practical\\outputs\\local_e2e_hpc_20261129\\checkouts\\pipeline_pr19\\pipeline_contracts\\cli.py\", line 368, \r\nin main\r\n    return _project_cli(args)\r\n           ^^^^^^^^^^^^^^^^^^\r\n  File \"F:\\cp2k practical\\outputs\\local_e2e_hpc_20261129\\checkouts\\pipeline_pr19\\pipeline_contracts\\cli.py\", line 61, i\r\nn _project_cli\r\n    result = pipeline.generate_models(\r\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\r\n  File \"F:\\cp2k practical\\outputs\\local_e2e_hpc_20261129\\checkouts\\pipeline_pr19\\pipeline_contracts\\project_pipeline.py\r\n\", line 821, in generate_models\r\n    raise RuntimeError(\"model generation requires completed evidence review\")\r\nRuntimeError: model generation requires completed evidence review\r\n",
+    "new_da_project_files":  [
+
+                             ],
+    "generate_models_exit":  1
+}
