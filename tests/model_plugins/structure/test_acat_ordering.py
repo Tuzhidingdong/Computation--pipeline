@@ -125,6 +125,7 @@ class TestOptionalACATOrdering(unittest.TestCase):
         self.assertTrue(runtime["available"], runtime)
         self.assertEqual(runtime["acat_version"], "2.0.3")
         self.assertEqual(runtime["generator_class"], "acat.build.ordering.SymmetricClusterOrderingGenerator")
+        self.assertIn("numpy_ninf_compatibility_shim", runtime)
         self.assertTrue(hasattr(np, "NINF"))
 
     def test_actual_acat_api_generates_distinct_exact_composition_candidates(self):

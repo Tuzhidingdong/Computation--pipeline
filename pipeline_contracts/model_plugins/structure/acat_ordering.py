@@ -50,15 +50,13 @@ def acat_runtime_status() -> dict[str, Any]:
                 "acat_version": acat_version,
             }
         import numpy as np
-        # ACAT 2.0.3 uses np.NINF in symmetry-group construction. NumPy 2
-        # removed this alias, so detect the incompatibility before invocation.
-        if not hasattr(np, "NINF"):
-            return {
-                "available": False,
-                "reason": "ACAT 2.0.3 ordering.py uses numpy.NINF; install numpy<2 for this optional adapter",
-                "acat_version": acat_version,
-                "numpy_version": importlib.metadata.version("numpy"),
-            }
+        # ACAT 2.0.3 uses the legacy np.NINF alias. NumPy 2 removed that name,
+        # although the required negative-infinity value is unchanged. Restore
+        # only this missing constant before importing ACAT; do not downgrade
+        # the process-wide NumPy and break unrelated Pipeline dependencies.
+        numpy_ninf_compatibility = not hasattr(np, "NINF")
+        if numpy_ninf_compatibility:
+            setattr(np, "NINF", -np.inf)
         module = importlib.import_module("acat.build.ordering")
         generator = getattr(module, "SymmetricClusterOrderingGenerator", None)
         if generator is None or not callable(generator):
@@ -72,6 +70,7 @@ def acat_runtime_status() -> dict[str, Any]:
             "ase_version": importlib.metadata.version("ase"),
             "networkx_version": importlib.metadata.version("networkx"),
             "numpy_version": importlib.metadata.version("numpy"),
+            "numpy_ninf_compatibility_shim": numpy_ninf_compatibility,
             "generator_class": "acat.build.ordering.SymmetricClusterOrderingGenerator",
         }
     except Exception as exc:

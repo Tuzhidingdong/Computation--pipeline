@@ -12,7 +12,7 @@ The existing unary ASE route is unchanged and remains usable without ACAT. Multi
 
 ## Runtime and dependency boundary
 
-- Optional requirements: `requirements-optional-acat.txt` (`acat==2.0.3`, `numpy<2`); ACAT brings its ASE and NetworkX runtime dependencies.
+- Optional requirements: `requirements-optional-acat.txt` (`acat==2.0.3`); ACAT brings its ASE and NetworkX runtime dependencies. No global NumPy downgrade is imposed.
 - The capability route is registered as `multi-element cluster ordering`; it reports unavailable when ACAT, its public API, or the compatible NumPy runtime is absent.
 - ASAP3 is not installed or imported. Only ACAT's geometry-based symmetry modes are accepted: spherical, cylindrical, planar, mirror-planar, circular and mirror-circular. Chemical, geometrical and concentric modes are excluded because their code paths import ASAP3.
 - ACAT 2.0.3's source uses `numpy.NINF`; NumPy 2 removed that alias. The adapter checks compatibility before invocation and the optional requirements pin NumPy below 2.
