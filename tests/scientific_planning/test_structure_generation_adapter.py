@@ -76,7 +76,7 @@ def _schema_recipe(step: dict, *, model_type: str, plugin_id: str) -> dict:
     return recipe
 
 
-class StructureGenerationAdapterTests(unittest.TestCase):
+class TestStructureGenerationAdapter(unittest.TestCase):
     def test_real_registered_ase_idpp_builder_creates_file_and_readback_receipt(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
