@@ -600,25 +600,21 @@ def plan_model_recipe_from_context(
     charge, charge_options, _ = _unique_confirmed(fields, "charge")
     multiplicity, multiplicity_options, _ = _unique_confirmed(fields, "multiplicity")
     spin_label, spin_options, _ = _unique_confirmed(fields, "spin_label")
-    for field_name, field_path in (
-        ("composition", "model_recipe.composition"),
-        ("topology", "model_recipe.topology"),
-        ("charge", "model_recipe.electronic_state.charge"),
-        ("multiplicity", "model_recipe.electronic_state.multiplicity"),
-        ("spin_label", "model_recipe.electronic_state.spin_label"),
-    ):
-        selected, selected_options = apply_approval(field_path, locals()[field_name + "_options"])
-        if selected is not None:
-            if field_name == "composition":
-                composition, composition_options = selected, selected_options
-            elif field_name == "topology":
-                topology, topology_options = selected, selected_options
-            elif field_name == "charge":
-                charge, charge_options = selected, selected_options
-            elif field_name == "multiplicity":
-                multiplicity, multiplicity_options = selected, selected_options
-            elif field_name == "spin_label":
-                spin_label, spin_options = selected, selected_options
+    selected, composition_options = apply_approval("model_recipe.composition", composition_options)
+    if selected is not None:
+        composition = selected
+    selected, topology_options = apply_approval("model_recipe.topology", topology_options)
+    if selected is not None:
+        topology = selected
+    selected, charge_options = apply_approval("model_recipe.electronic_state.charge", charge_options)
+    if selected is not None:
+        charge = selected
+    selected, multiplicity_options = apply_approval("model_recipe.electronic_state.multiplicity", multiplicity_options)
+    if selected is not None:
+        multiplicity = selected
+    selected, spin_options = apply_approval("model_recipe.electronic_state.spin_label", spin_options)
+    if selected is not None:
+        spin_label = selected
     if len(composition_options) > 1:
         record, proposal = _decision_proposal(
             field_path="model_recipe.composition", options=composition_options,
