@@ -567,9 +567,23 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
         supplied_refs = manifest_planning_input.get("evidence_refs")
         if not isinstance(supplied_refs, list):
             raise ValueError("manifest-planning-input evidence_refs must be a list")
-        refs = [dict(item) for item in supplied_refs]
-        for item in refs:
+        confirmed_ids = {
+            str(evidence_id)
+            for confirmation in manifest.get("confirmations", [])
+            if isinstance(confirmation, Mapping)
+            for evidence_id in confirmation.get("evidence_ids", [])
+        }
+        # Only evidence IDs explicitly confirmed in the retained Manifest feed
+        # the existing Planning object provenance. Task 2 still receives the
+        # full lossless adapter result, including unconfirmed source records.
+        confirmed_refs = [
+            dict(item) for item in supplied_refs
+            if isinstance(item, Mapping) and str(item.get("evidence_id") or "") in confirmed_ids
+        ]
+        for item in confirmed_refs:
             validate_object(item, "EvidenceRef")
+        if confirmed_refs:
+            refs = confirmed_refs
     profile_ref = _profile_evidence_ref(resolved_profile_path, profile_sha, project_id)
     all_refs = list(refs) + ([profile_ref] if profile_ref else [])
     known_ref_ids = {str(x.get("evidence_id")) for x in all_refs}
