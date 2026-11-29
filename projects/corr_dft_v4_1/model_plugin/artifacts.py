@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any, Mapping, Protocol
 import hashlib
 import json
+import shutil
 
 
 class DataAnalysisArtifactAPI(Protocol):
@@ -55,9 +56,15 @@ def register_candidate_structure(
 def register_candidate_package(
     candidate, validation_report: Mapping[str, Any], *, project_root: str | Path,
     data_analysis_api: DataAnalysisArtifactAPI, format_ids: Mapping[str, str],
-    parent_artifact_ids: list[str],
+    parent_artifact_ids: list[str], artifact_project_root: str | Path | None = None,
+    project_run_id: str | None = None,
 ) -> dict:
-    """Register structure, topology, metadata and validation report as Data_analysis Artifacts."""
+    """Stage and register the complete candidate package under Data_analysis data/derived.
+
+    Candidate Builder outputs stay in the immutable Project Run directory. Data_analysis
+    requires registered derived bytes to live below its project data/derived directory,
+    so the exact files are copied there before the public registration API is called.
+    """
     if validation_report.get("status") != "PASS":
         raise ValueError("candidate package registration requires a passing validation report")
     structure_hash = hashlib.sha256(candidate.structure_path.read_bytes()).hexdigest()
@@ -66,22 +73,49 @@ def register_candidate_package(
     validation_path = candidate.structure_path.parent / "validation_report.json"
     validation_path.write_text(json.dumps(dict(validation_report), ensure_ascii=False, indent=2) + "\n",
                                encoding="utf-8")
-    files = {
+    source_files = {
         "structure": candidate.structure_path,
         "topology": candidate.topology_path,
         "metadata": candidate.metadata_path,
         "validation_report": validation_path,
     }
+    artifact_root = Path(artifact_project_root or project_root).expanduser().resolve()
+    if not artifact_root.is_dir():
+        raise NotADirectoryError(f"Data_analysis Artifact project root does not exist: {artifact_root}")
+    run_scope = str(project_run_id or candidate.metadata.get("project_run_id") or "unspecified-run")
+    safe_scope = "".join(char if char.isalnum() or char in "._-" else "_" for char in run_scope)
+    safe_candidate = "".join(
+        char if char.isalnum() or char in "._-" else "_" for char in str(candidate.candidate_id)
+    )
     registered = {}
-    for role, file_path in files.items():
+    for role, source_path in source_files.items():
         format_id = str(format_ids.get(role, ""))
         if not format_id:
             raise ValueError(f"Data_analysis format_id for candidate {role} is required")
-        registered[role] = _register_file(
-            file_path, project_root=project_root, data_analysis_api=data_analysis_api,
-            format_id=format_id, parent_artifact_ids=parent_artifact_ids,
-            provenance={"candidate_id": candidate.candidate_id, "artifact_role": role,
-                        "structure_sha256": structure_hash},
+        destination = (
+            artifact_root / "data" / "derived" / "pipeline_model_candidates"
+            / safe_scope / safe_candidate / source_path.name
         )
-    return {"candidate_id": candidate.candidate_id, "artifacts": registered,
-            "structure_artifact": registered["structure"]}
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if destination.exists():
+            if hashlib.sha256(destination.read_bytes()).hexdigest() != hashlib.sha256(source_path.read_bytes()).hexdigest():
+                raise FileExistsError(f"existing staged candidate Artifact differs: {destination}")
+        else:
+            shutil.copy2(source_path, destination)
+        registered[role] = _register_file(
+            destination, project_root=artifact_root, data_analysis_api=data_analysis_api,
+            format_id=format_id, parent_artifact_ids=parent_artifact_ids,
+            provenance={
+                "candidate_id": candidate.candidate_id,
+                "artifact_role": role,
+                "project_run_id": project_run_id,
+                "original_project_run_path": str(source_path.resolve()),
+                "structure_sha256": structure_hash,
+            },
+        )
+    return {
+        "candidate_id": candidate.candidate_id,
+        "artifacts": registered,
+        "structure_artifact": registered["structure"],
+        "data_analysis_project_root": str(artifact_root),
+    }
