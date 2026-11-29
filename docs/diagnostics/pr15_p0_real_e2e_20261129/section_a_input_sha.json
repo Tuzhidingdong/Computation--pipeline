@@ -1,0 +1,16 @@
+{
+  "head": "b0b6d6ddecc9b55f90b1fb6304af57704bd55373",
+  "status": "",
+  "input_sha256": {
+    "resolved": "b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c",
+    "parent": "89cc15f4e1dcebc5bb336073b509d0fb0cd1eecb91368b2089d956c472d896fa",
+    "docx": "eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6",
+    "profile": "c4f069ba50d1629d16da8322f976347fd46c154bc3fca541471994b509e6cd96"
+  },
+  "sha_match": {
+    "resolved": true,
+    "parent": true,
+    "docx": true
+  }
+}
+

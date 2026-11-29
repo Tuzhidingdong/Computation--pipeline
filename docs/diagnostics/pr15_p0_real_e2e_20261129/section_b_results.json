@@ -1,0 +1,56 @@
+{
+  "pr19_tests": {
+    "command": "python -m pytest -q --basetemp <SHORT_TEMP>\\p0-pr19-tests tests/test_manifest_model_real_input_handoffs.py",
+    "exit_code": 0,
+    "tail": "...........                                                              [100%]\n11 passed in 1.79s\n"
+  },
+  "real_api_probe": {
+    "head": "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11",
+    "original_artifact_id": "ART-B9E3097DB09D468B",
+    "original_sha256": "c6517978fdfdb58d5323f1d87e1e258683aba673292aec6c7002a227a5fcb883",
+    "derived_artifact_id": "ART-6E669EBCA02D43C7",
+    "derived_sha256": "8018a46720807dfcaf90c9c429a55a77d56413dc1929658797177830125051b9",
+    "resolver_sha256": "8018a46720807dfcaf90c9c429a55a77d56413dc1929658797177830125051b9",
+    "registry_sha256": "8018a46720807dfcaf90c9c429a55a77d56413dc1929658797177830125051b9",
+    "parent_artifact_ids": [
+      "ART-B9E3097DB09D468B"
+    ],
+    "checks": {
+      "original_sha_match": true,
+      "derived_sha_match": true,
+      "parent_link": true,
+      "tamper_rejected": true
+    }
+  },
+  "gates": {
+    "workflow_tables": [
+      "workflow_runs",
+      "workflow_tasks",
+      "workflow_attempts",
+      "workflow_events",
+      "sqlite_sequence",
+      "workflow_locks",
+      "project_lifecycle_runs",
+      "project_lifecycle_tasks",
+      "model_approval_records",
+      "scientific_research_dossiers",
+      "scientific_decision_records"
+    ],
+    "workflow_runs": 0,
+    "model_approval_records": 0,
+    "stages": {
+      "DOCX_INGEST": "COMPLETED",
+      "PLAN_COMPILE": "COMPLETED",
+      "EVIDENCE_REVIEW": "RUNNING",
+      "MODEL_GENERATE": "PENDING",
+      "MODEL_VALIDATE": "PENDING",
+      "MODEL_REVIEW": "PENDING",
+      "MODEL_APPROVAL": "PENDING",
+      "MODEL_ARTIFACT_FREEZE": "PENDING",
+      "CALCULATION_PLAN": "PENDING",
+      "WORKFLOW_EXECUTION": "PENDING",
+      "RESULT_DELIVERY": "PENDING"
+    }
+  }
+}
+

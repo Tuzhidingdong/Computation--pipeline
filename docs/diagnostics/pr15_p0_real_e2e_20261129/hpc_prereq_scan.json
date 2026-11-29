@@ -1,0 +1,33 @@
+{
+  "runtime_local_json": [],
+  "hpc_skill_files": [
+    "<WORKSPACE>\\UCAS_hpc\\.agents\\skills\\hpc-remote-workflow\\SKILL.md"
+  ],
+  "calculation_plan_like_files": [
+    "<WORKSPACE>\\Computation--pipeline\\pipeline_contracts\\calculation_plan.py",
+    "<WORKSPACE>\\Computation--pipeline\\pipeline_contracts\\__pycache__\\calculation_plan.cpython-312.pyc",
+    "<WORKSPACE>\\hyy\\pipeline_real_test_20261127_01\\publish_run04_diagnostics\\pipeline_contracts\\calculation_plan.py",
+    "<WORKSPACE>\\hyy\\pipeline_real_test_20261127_01\\run_03_pr3_head_dccebf\\checkout\\pipeline_contracts\\calculation_plan.py",
+    "<WORKSPACE>\\hyy\\pipeline_real_test_20261127_01\\run_04_pr3_head_c0fe\\checkout\\pipeline_contracts\\calculation_plan.py",
+    "<WORKSPACE>\\hyy\\real_docx_data_analysis_acceptance_20261128\\checkout\\pipeline_contracts\\calculation_plan.py",
+    "<WORKSPACE>\\hyy\\real_docx_data_analysis_acceptance_20261128\\checkout\\pipeline_contracts\\scientific_planning\\calculation_plan_compiler.py",
+    "<WORKSPACE>\\hyy\\real_docx_data_analysis_acceptance_20261128\\publish_repo\\pipeline_contracts\\calculation_plan.py",
+    "<WORKSPACE>\\hyy\\real_docx_data_analysis_acceptance_20261128\\publish_repo\\pipeline_contracts\\scientific_planning\\calculation_plan_compiler.py",
+    "<WORKSPACE>\\hyy\\real_docx_data_analysis_acceptance_20261128\\wp1_source_trace_20261128\\publish_repo\\pipeline_contracts\\calculation_plan.py"
+  ],
+  "inp_files": [
+    "<WORKSPACE>\\.hpc-cp2k-test\\H2O-64.inp",
+    "<WORKSPACE>\\.agents\\skills\\hpc-remote-workflow\\tests\\software-smoke\\orca\\h2.inp",
+    "<WORKSPACE>\\Al_foil\\deep_Al_meta_solvation\\packmol.inp",
+    "<WORKSPACE>\\Al_foil\\deep_Al_meta_solvation\\packmol_bare_4l.inp",
+    "<WORKSPACE>\\Al_foil\\deep_Al_meta_solvation\\packmol_oh.inp",
+    "<WORKSPACE>\\Al_foil\\deep_Al_meta_solvation\\packmol_oh_4l.inp",
+    "<WORKSPACE>\\Beilong_HPC\\tests\\batch\\software-batch-v2\\cp2k-2025.1\\h2.inp",
+    "<WORKSPACE>\\Beilong_HPC\\tests\\batch\\software-batch-v2\\cp2k-2025.2\\h2.inp",
+    "<WORKSPACE>\\Beilong_HPC\\tests\\batch\\software-batch-v2\\orca-5.0.1\\h2.inp",
+    "<WORKSPACE>\\Beilong_HPC\\tests\\smoke\\cp2k-2025.2-h2\\cp2k_h2.inp"
+  ],
+  "hpc_connection_performed": false,
+  "slurm_submission_performed": false
+}
+

@@ -1,0 +1,19 @@
+{
+  "head": "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11",
+  "original_artifact_id": "ART-B9E3097DB09D468B",
+  "original_sha256": "c6517978fdfdb58d5323f1d87e1e258683aba673292aec6c7002a227a5fcb883",
+  "derived_artifact_id": "ART-6E669EBCA02D43C7",
+  "derived_sha256": "8018a46720807dfcaf90c9c429a55a77d56413dc1929658797177830125051b9",
+  "resolver_sha256": "8018a46720807dfcaf90c9c429a55a77d56413dc1929658797177830125051b9",
+  "registry_sha256": "8018a46720807dfcaf90c9c429a55a77d56413dc1929658797177830125051b9",
+  "parent_artifact_ids": [
+    "ART-B9E3097DB09D468B"
+  ],
+  "checks": {
+    "original_sha_match": true,
+    "derived_sha_match": true,
+    "parent_link": true,
+    "tamper_rejected": true
+  }
+}
+

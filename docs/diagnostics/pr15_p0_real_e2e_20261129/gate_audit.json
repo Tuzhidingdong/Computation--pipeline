@@ -1,0 +1,31 @@
+{
+  "workflow_tables": [
+    "workflow_runs",
+    "workflow_tasks",
+    "workflow_attempts",
+    "workflow_events",
+    "sqlite_sequence",
+    "workflow_locks",
+    "project_lifecycle_runs",
+    "project_lifecycle_tasks",
+    "model_approval_records",
+    "scientific_research_dossiers",
+    "scientific_decision_records"
+  ],
+  "workflow_runs": 0,
+  "model_approval_records": 0,
+  "stages": {
+    "DOCX_INGEST": "COMPLETED",
+    "PLAN_COMPILE": "COMPLETED",
+    "EVIDENCE_REVIEW": "RUNNING",
+    "MODEL_GENERATE": "PENDING",
+    "MODEL_VALIDATE": "PENDING",
+    "MODEL_REVIEW": "PENDING",
+    "MODEL_APPROVAL": "PENDING",
+    "MODEL_ARTIFACT_FREEZE": "PENDING",
+    "CALCULATION_PLAN": "PENDING",
+    "WORKFLOW_EXECUTION": "PENDING",
+    "RESULT_DELIVERY": "PENDING"
+  }
+}
+

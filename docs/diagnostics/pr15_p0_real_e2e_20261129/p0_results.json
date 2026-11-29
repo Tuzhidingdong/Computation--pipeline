@@ -1,0 +1,227 @@
+{
+  "decision": "HPC_NOT_RUN_GATES_UNMET",
+  "section_a": {
+    "head": "b0b6d6ddecc9b55f90b1fb6304af57704bd55373",
+    "status": "",
+    "input_sha256": {
+      "resolved": "b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c",
+      "parent": "89cc15f4e1dcebc5bb336073b509d0fb0cd1eecb91368b2089d956c472d896fa",
+      "docx": "eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6",
+      "profile": "c4f069ba50d1629d16da8322f976347fd46c154bc3fca541471994b509e6cd96"
+    },
+    "sha_match": {
+      "resolved": true,
+      "parent": true,
+      "docx": true
+    },
+    "command": "python -m pipeline_contracts.cli project start-resolved <WORKSPACE>\\outputs\\wp1_resolution_20261128\\manifest_wp1_resolved.json --parent-manifest-file <WORKSPACE>\\hyy\\real_docx_data_analysis_acceptance_20261128\\outputs\\project-1020e2056fa24f06\\manifest.json --docx-file <WORKSPACE>\\hyy\\CORR_DFT_Computational_Plan_v4.1_Frozen.docx --project-id corr_dft_v4_1 --project-profile <WORKSPACE>\\outputs\\pr15_p0_e2e_20261129\\checkouts\\pr19\\projects\\corr_dft_v4_1\\project_profile.json --expected-resolved-manifest-sha256 b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c --expected-parent-manifest-sha256 89cc15f4e1dcebc5bb336073b509d0fb0cd1eecb91368b2089d956c472d896fa --expected-frozen-docx-sha256 eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6 --state-db <WORKSPACE>\\outputs\\pr15_p0_e2e_20261129\\reports\\section_a\\workflow.sqlite --output-root <WORKSPACE>\\outputs\\pr15_p0_e2e_20261129\\reports\\section_a\\project_runs",
+    "exit_code": 0,
+    "run_id": "project-3a9e23ffedfe4ad4",
+    "start": {
+      "project_id": "corr_dft_v4_1",
+      "compilation_status": "NEEDS_REVIEW",
+      "review_status": "RUNNING",
+      "resolved_manifest_sha256": "b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c",
+      "parent_manifest_sha256": "89cc15f4e1dcebc5bb336073b509d0fb0cd1eecb91368b2089d956c472d896fa",
+      "frozen_docx_sha256": "eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6"
+    },
+    "status_exit": 0,
+    "review_exit": 0,
+    "report_exit": 0,
+    "lineage": {
+      "pipeline_git_commit": "b0b6d6ddecc9b55f90b1fb6304af57704bd55373",
+      "parent_relation": "RECONSTRUCTED_CONFIRM_V41_RESOLUTIONS_EXACT_MATCH",
+      "wp1": [
+        {
+          "field": "orientation_scope",
+          "value": "per_catalyst",
+          "candidate_ids": null
+        },
+        {
+          "field": "fragment_spin_resolution",
+          "value": "retain_all_six",
+          "candidate_ids": [
+            "Cu13:M2",
+            "Cu13:M4",
+            "Cu13:M6",
+            "Cu20_support:M1",
+            "Cu20_support:M3",
+            "SnCu20_support:M2"
+          ]
+        }
+      ]
+    },
+    "lineage_sha256": "85c8e8c6197797a4049cdd88f8b2f39e7c30f09f14f06b7de2735537a9456379",
+    "source_unchanged": true
+  },
+  "manifest_field_audit": {
+    "resolved_sha256": "b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c",
+    "profile_sha256": "c4f069ba50d1629d16da8322f976347fd46c154bc3fca541471994b509e6cd96",
+    "manifest_top_level_keys": [
+      "claims",
+      "compilation_status",
+      "confirmed_resolutions",
+      "dependencies",
+      "diagnostics",
+      "evidence",
+      "field_provenance",
+      "input_outputs",
+      "method",
+      "models",
+      "profile_field_provenance",
+      "profile_overlay",
+      "profile_reconciliation",
+      "project",
+      "project_decision_records",
+      "resources",
+      "schema_version",
+      "scientific_constraints",
+      "sections",
+      "source_document",
+      "systems",
+      "task_count_claims",
+      "tasks",
+      "unresolved_definitions",
+      "unresolved_structured_fields"
+    ],
+    "profile_top_level_keys": [
+      "description",
+      "known_blockers",
+      "method",
+      "project_id",
+      "schema_version",
+      "scientific_scope",
+      "systems",
+      "tasks",
+      "topology_requirements"
+    ],
+    "checks": {
+      "model_specifications_present_nonempty": false,
+      "model_specifications_count": 0,
+      "profile_model_generation_plugin_present": false,
+      "manifest_evidence_count": 160,
+      "manifest_confirmations_count": 0,
+      "source_document_sha256": "eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6",
+      "compilation_status": "NEEDS_REVIEW",
+      "required_spec_field_presence": {
+        "model_id": false,
+        "atoms": false,
+        "bonds": false,
+        "fragments": false,
+        "expected": false,
+        "donor_atoms": false,
+        "build_constraints": false,
+        "field_provenance": false
+      },
+      "field_provenance_entries": {
+        "atoms": false,
+        "bonds": false,
+        "fragments": false,
+        "expected": false,
+        "donor_atoms": false
+      },
+      "owner_approved_transform_config_present": false,
+      "parent_artifact_ids_present": false
+    },
+    "blocking_missing_items": [
+      "model_specifications_present_nonempty",
+      "profile_model_generation_plugin_present",
+      "owner_approved_transform_config_present",
+      "parent_artifact_ids_present"
+    ],
+    "decision": "BLOCKED_REAL_INPUT_INCOMPLETE"
+  },
+  "section_b_tests": {
+    "command": "python -m pytest -q --basetemp <SHORT_TEMP>\\p0-pr19-tests tests/test_manifest_model_real_input_handoffs.py",
+    "exit_code": 0,
+    "tail": "...........                                                              [100%]\n11 passed in 1.79s\n"
+  },
+  "real_api_probe": {
+    "head": "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11",
+    "original_artifact_id": "ART-B9E3097DB09D468B",
+    "original_sha256": "c6517978fdfdb58d5323f1d87e1e258683aba673292aec6c7002a227a5fcb883",
+    "derived_artifact_id": "ART-6E669EBCA02D43C7",
+    "derived_sha256": "8018a46720807dfcaf90c9c429a55a77d56413dc1929658797177830125051b9",
+    "resolver_sha256": "8018a46720807dfcaf90c9c429a55a77d56413dc1929658797177830125051b9",
+    "registry_sha256": "8018a46720807dfcaf90c9c429a55a77d56413dc1929658797177830125051b9",
+    "parent_artifact_ids": [
+      "ART-B9E3097DB09D468B"
+    ],
+    "checks": {
+      "original_sha_match": true,
+      "derived_sha_match": true,
+      "parent_link": true,
+      "tamper_rejected": true
+    }
+  },
+  "gates": {
+    "workflow_tables": [
+      "workflow_runs",
+      "workflow_tasks",
+      "workflow_attempts",
+      "workflow_events",
+      "sqlite_sequence",
+      "workflow_locks",
+      "project_lifecycle_runs",
+      "project_lifecycle_tasks",
+      "model_approval_records",
+      "scientific_research_dossiers",
+      "scientific_decision_records"
+    ],
+    "workflow_runs": 0,
+    "model_approval_records": 0,
+    "stages": {
+      "DOCX_INGEST": "COMPLETED",
+      "PLAN_COMPILE": "COMPLETED",
+      "EVIDENCE_REVIEW": "RUNNING",
+      "MODEL_GENERATE": "PENDING",
+      "MODEL_VALIDATE": "PENDING",
+      "MODEL_REVIEW": "PENDING",
+      "MODEL_APPROVAL": "PENDING",
+      "MODEL_ARTIFACT_FREEZE": "PENDING",
+      "CALCULATION_PLAN": "PENDING",
+      "WORKFLOW_EXECUTION": "PENDING",
+      "RESULT_DELIVERY": "PENDING"
+    }
+  },
+  "hpc_prereqs": {
+    "runtime_local_json": [],
+    "hpc_skill_files": [
+      "<WORKSPACE>\\UCAS_hpc\\.agents\\skills\\hpc-remote-workflow\\SKILL.md"
+    ],
+    "calculation_plan_like_files": [
+      "<WORKSPACE>\\Computation--pipeline\\pipeline_contracts\\calculation_plan.py",
+      "<WORKSPACE>\\Computation--pipeline\\pipeline_contracts\\__pycache__\\calculation_plan.cpython-312.pyc",
+      "<WORKSPACE>\\hyy\\pipeline_real_test_20261127_01\\publish_run04_diagnostics\\pipeline_contracts\\calculation_plan.py",
+      "<WORKSPACE>\\hyy\\pipeline_real_test_20261127_01\\run_03_pr3_head_dccebf\\checkout\\pipeline_contracts\\calculation_plan.py",
+      "<WORKSPACE>\\hyy\\pipeline_real_test_20261127_01\\run_04_pr3_head_c0fe\\checkout\\pipeline_contracts\\calculation_plan.py",
+      "<WORKSPACE>\\hyy\\real_docx_data_analysis_acceptance_20261128\\checkout\\pipeline_contracts\\calculation_plan.py",
+      "<WORKSPACE>\\hyy\\real_docx_data_analysis_acceptance_20261128\\checkout\\pipeline_contracts\\scientific_planning\\calculation_plan_compiler.py",
+      "<WORKSPACE>\\hyy\\real_docx_data_analysis_acceptance_20261128\\publish_repo\\pipeline_contracts\\calculation_plan.py",
+      "<WORKSPACE>\\hyy\\real_docx_data_analysis_acceptance_20261128\\publish_repo\\pipeline_contracts\\scientific_planning\\calculation_plan_compiler.py",
+      "<WORKSPACE>\\hyy\\real_docx_data_analysis_acceptance_20261128\\wp1_source_trace_20261128\\publish_repo\\pipeline_contracts\\calculation_plan.py"
+    ],
+    "inp_files": [
+      "<WORKSPACE>\\.hpc-cp2k-test\\H2O-64.inp",
+      "<WORKSPACE>\\.agents\\skills\\hpc-remote-workflow\\tests\\software-smoke\\orca\\h2.inp",
+      "<WORKSPACE>\\Al_foil\\deep_Al_meta_solvation\\packmol.inp",
+      "<WORKSPACE>\\Al_foil\\deep_Al_meta_solvation\\packmol_bare_4l.inp",
+      "<WORKSPACE>\\Al_foil\\deep_Al_meta_solvation\\packmol_oh.inp",
+      "<WORKSPACE>\\Al_foil\\deep_Al_meta_solvation\\packmol_oh_4l.inp",
+      "<WORKSPACE>\\Beilong_HPC\\tests\\batch\\software-batch-v2\\cp2k-2025.1\\h2.inp",
+      "<WORKSPACE>\\Beilong_HPC\\tests\\batch\\software-batch-v2\\cp2k-2025.2\\h2.inp",
+      "<WORKSPACE>\\Beilong_HPC\\tests\\batch\\software-batch-v2\\orca-5.0.1\\h2.inp",
+      "<WORKSPACE>\\Beilong_HPC\\tests\\smoke\\cp2k-2025.2-h2\\cp2k_h2.inp"
+    ],
+    "hpc_connection_performed": false,
+    "slurm_submission_performed": false
+  },
+  "boundaries": {
+    "ssh": false,
+    "slurm": false,
+    "cp2k": false,
+    "production_code_modified": false,
+    "credentials_read": false
+  }
+}
+

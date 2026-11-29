@@ -1,0 +1,55 @@
+{
+  "head": "b0b6d6ddecc9b55f90b1fb6304af57704bd55373",
+  "status": "",
+  "input_sha256": {
+    "resolved": "b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c",
+    "parent": "89cc15f4e1dcebc5bb336073b509d0fb0cd1eecb91368b2089d956c472d896fa",
+    "docx": "eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6",
+    "profile": "c4f069ba50d1629d16da8322f976347fd46c154bc3fca541471994b509e6cd96"
+  },
+  "sha_match": {
+    "resolved": true,
+    "parent": true,
+    "docx": true
+  },
+  "command": "python -m pipeline_contracts.cli project start-resolved <WORKSPACE>\\outputs\\wp1_resolution_20261128\\manifest_wp1_resolved.json --parent-manifest-file <WORKSPACE>\\hyy\\real_docx_data_analysis_acceptance_20261128\\outputs\\project-1020e2056fa24f06\\manifest.json --docx-file <WORKSPACE>\\hyy\\CORR_DFT_Computational_Plan_v4.1_Frozen.docx --project-id corr_dft_v4_1 --project-profile <WORKSPACE>\\outputs\\pr15_p0_e2e_20261129\\checkouts\\pr19\\projects\\corr_dft_v4_1\\project_profile.json --expected-resolved-manifest-sha256 b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c --expected-parent-manifest-sha256 89cc15f4e1dcebc5bb336073b509d0fb0cd1eecb91368b2089d956c472d896fa --expected-frozen-docx-sha256 eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6 --state-db <WORKSPACE>\\outputs\\pr15_p0_e2e_20261129\\reports\\section_a\\workflow.sqlite --output-root <WORKSPACE>\\outputs\\pr15_p0_e2e_20261129\\reports\\section_a\\project_runs",
+  "exit_code": 0,
+  "run_id": "project-3a9e23ffedfe4ad4",
+  "start": {
+    "project_id": "corr_dft_v4_1",
+    "compilation_status": "NEEDS_REVIEW",
+    "review_status": "RUNNING",
+    "resolved_manifest_sha256": "b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c",
+    "parent_manifest_sha256": "89cc15f4e1dcebc5bb336073b509d0fb0cd1eecb91368b2089d956c472d896fa",
+    "frozen_docx_sha256": "eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6"
+  },
+  "status_exit": 0,
+  "review_exit": 0,
+  "report_exit": 0,
+  "lineage": {
+    "pipeline_git_commit": "b0b6d6ddecc9b55f90b1fb6304af57704bd55373",
+    "parent_relation": "RECONSTRUCTED_CONFIRM_V41_RESOLUTIONS_EXACT_MATCH",
+    "wp1": [
+      {
+        "field": "orientation_scope",
+        "value": "per_catalyst",
+        "candidate_ids": null
+      },
+      {
+        "field": "fragment_spin_resolution",
+        "value": "retain_all_six",
+        "candidate_ids": [
+          "Cu13:M2",
+          "Cu13:M4",
+          "Cu13:M6",
+          "Cu20_support:M1",
+          "Cu20_support:M3",
+          "SnCu20_support:M2"
+        ]
+      }
+    ]
+  },
+  "lineage_sha256": "85c8e8c6197797a4049cdd88f8b2f39e7c30f09f14f06b7de2735537a9456379",
+  "source_unchanged": true
+}
+

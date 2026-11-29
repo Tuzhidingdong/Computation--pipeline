@@ -1,0 +1,78 @@
+{
+  "resolved_sha256": "b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c",
+  "profile_sha256": "c4f069ba50d1629d16da8322f976347fd46c154bc3fca541471994b509e6cd96",
+  "manifest_top_level_keys": [
+    "claims",
+    "compilation_status",
+    "confirmed_resolutions",
+    "dependencies",
+    "diagnostics",
+    "evidence",
+    "field_provenance",
+    "input_outputs",
+    "method",
+    "models",
+    "profile_field_provenance",
+    "profile_overlay",
+    "profile_reconciliation",
+    "project",
+    "project_decision_records",
+    "resources",
+    "schema_version",
+    "scientific_constraints",
+    "sections",
+    "source_document",
+    "systems",
+    "task_count_claims",
+    "tasks",
+    "unresolved_definitions",
+    "unresolved_structured_fields"
+  ],
+  "profile_top_level_keys": [
+    "description",
+    "known_blockers",
+    "method",
+    "project_id",
+    "schema_version",
+    "scientific_scope",
+    "systems",
+    "tasks",
+    "topology_requirements"
+  ],
+  "checks": {
+    "model_specifications_present_nonempty": false,
+    "model_specifications_count": 0,
+    "profile_model_generation_plugin_present": false,
+    "manifest_evidence_count": 160,
+    "manifest_confirmations_count": 0,
+    "source_document_sha256": "eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6",
+    "compilation_status": "NEEDS_REVIEW",
+    "required_spec_field_presence": {
+      "model_id": false,
+      "atoms": false,
+      "bonds": false,
+      "fragments": false,
+      "expected": false,
+      "donor_atoms": false,
+      "build_constraints": false,
+      "field_provenance": false
+    },
+    "field_provenance_entries": {
+      "atoms": false,
+      "bonds": false,
+      "fragments": false,
+      "expected": false,
+      "donor_atoms": false
+    },
+    "owner_approved_transform_config_present": false,
+    "parent_artifact_ids_present": false
+  },
+  "blocking_missing_items": [
+    "model_specifications_present_nonempty",
+    "profile_model_generation_plugin_present",
+    "owner_approved_transform_config_present",
+    "parent_artifact_ids_present"
+  ],
+  "decision": "BLOCKED_REAL_INPUT_INCOMPLETE"
+}
+
