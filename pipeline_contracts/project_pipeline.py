@@ -1725,7 +1725,7 @@ class ProjectPipeline:
                 str(artifact_root), str(staged_path),
                 source_artifact_ids=[str(approval["artifact_id"])],
                 format_id="cp2k_input",
-                source_class="computational_output",
+                source_class="other",
                 parser_id="chem-scitoolkit.cp2k-input-builder",
                 parser_version=str(chem_scitoolkit.get("library_version") or "unknown"),
                 provenance={
