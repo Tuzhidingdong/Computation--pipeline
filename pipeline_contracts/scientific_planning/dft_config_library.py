@@ -472,21 +472,61 @@ def resolve_dft_configuration(*, library: Mapping[str, Any] | None = None,
         and bool(_SHA256.fullmatch(str(override_approval_ref.get("sha256") or "")))
         and str(override_approval.get("decision_status") or "") == "APPROVED_BY_USER"
     )
-    override_is_approved = (
+    # A single approval may cover the whole override set only when it pins
+    # the exact canonical override object. Otherwise each field is approved
+    # independently by its own DecisionRecord.
+    whole_override_set_approved = (
         isinstance(override_approval, Mapping)
         and override_approval.get("approved") is True
+        and str(override_approval.get("approved_override_set_sha256") or "").lower()
+            == canonical_sha256(dict(project_overrides or {}))
         and (
             str(override_approval.get("evidence_id") or "") in evidence_ids
             or override_dossier_approved
         )
     )
+    field_approvals = (
+        override_approval.get("field_approvals", {})
+        if isinstance(override_approval, Mapping) else {}
+    )
+    if not isinstance(field_approvals, Mapping):
+        field_approvals = {}
+
+    def _field_override_approved(field: str, value: Any) -> bool:
+        approval = field_approvals.get(field)
+        if not isinstance(approval, Mapping) or approval.get("approved") is not True:
+            return False
+        if str(approval.get("decision_status") or "") != "APPROVED_BY_USER":
+            return False
+        if canonical_json(approval.get("value")) != canonical_json(value):
+            return False
+        reference = approval.get("approval_ref")
+        return bool(
+            isinstance(reference, Mapping)
+            and reference.get("object_type") == "DecisionRecord"
+            and str(reference.get("object_id") or "").strip()
+            and _SHA256.fullmatch(str(reference.get("sha256") or ""))
+        )
+
+    approved_override_fields = {
+        field for field, value in override_values.items()
+        if _field_override_approved(field, value)
+    }
+    override_is_approved = bool(override_values) and (
+        whole_override_set_approved
+        or len(approved_override_fields) == len(override_values)
+    )
     override_conflicts = []
     for field, value in override_values.items():
-        if field in selected_values and selected_values[field] != value and not override_is_approved:
+        field_is_approved = whole_override_set_approved or field in approved_override_fields
+        if not field_is_approved:
             override_conflicts.append({
-                "field": field, "profile_value": selected_values[field],
+                "field": field, "profile_value": selected_values.get(field),
                 "project_override_value": value,
-                "reason": "A project override may replace a profile value only with an explicit approval EvidenceRef.",
+                "reason": (
+                    "Every project override field requires its own exact approved DecisionRecord "
+                    "or one whole-override-set approval SHA, even when its value matches the base."
+                ),
             })
 
     refs = list(profile_refs)
@@ -528,7 +568,14 @@ def resolve_dft_configuration(*, library: Mapping[str, Any] | None = None,
         if override_values:
             method_sources.append({
                 "source_kind": "user_explicit" if override_is_approved else "candidate",
-                "source_ref": override_evidence_id if override_is_approved else "pending-project-dft-override-approval",
+                "source_ref": (
+                    override_evidence_id if whole_override_set_approved else
+                    "decision-records:" + ",".join(sorted(
+                        str(field_approvals[field]["approval_ref"]["object_id"])
+                        for field in approved_override_fields
+                    )) if override_is_approved else
+                    "pending-project-dft-override-approval"
+                ),
                 "rationale": "Explicit project override with a retained approval EvidenceRef." if override_is_approved
                 else "Project override is visible but not source-approved; it cannot supersede a profile value.",
                 "fields": deepcopy(project_overrides),
@@ -586,14 +633,23 @@ def resolve_dft_configuration(*, library: Mapping[str, Any] | None = None,
             "override_approval_evidence_id": override_evidence_id if override_is_approved else None,
             "override_approval_record_id": (
                 str(override_approval_ref.get("object_id"))
-                if override_is_approved and isinstance(override_approval_ref, Mapping)
+                if whole_override_set_approved and isinstance(override_approval_ref, Mapping)
                 else None
             ),
             "override_approval_dossier_sha256": (
                 str(override_approval_ref.get("sha256"))
-                if override_is_approved and isinstance(override_approval_ref, Mapping)
+                if whole_override_set_approved and isinstance(override_approval_ref, Mapping)
                 else None
             ),
+            "override_field_approval_records": {
+                field: {
+                    "decision_record_id": str(field_approvals[field]["approval_ref"]["object_id"]),
+                    "decision_record_sha256": str(field_approvals[field]["approval_ref"]["sha256"]).lower(),
+                    "approved_value_sha256": canonical_sha256(value),
+                }
+                for field, value in override_values.items()
+                if field in approved_override_fields
+            },
             "basis_potential_compatibility": profile_for_metadata.get("basis_potential_compatibility", "UNRESOLVED"),
             "basis_potential_compatibility_evidence_id": (
                 str(validation.get("compatibility_evidence_id")) if validated_for_scope else None

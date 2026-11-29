@@ -234,6 +234,75 @@ def test_approved_project_override_is_explicit_user_source():
     assert result["method_sources"][-1]["source_kind"] == "user_explicit"
 
 
+def test_one_dossier_override_approval_cannot_authorize_another_field():
+    library, profile = _approved_periodic_library()
+    profile_approval = {
+        "approved": True, "profile_id": profile["profile_id"],
+        "profile_sha256": profile["content_sha256"],
+        "evidence_id": "owner-profile-approval",
+    }
+    one_field_approval = {
+        "field_approvals": {
+            "rel_cutoff_ry": {
+                "approved": True, "value": 60,
+                "decision_status": "APPROVED_BY_USER",
+                "approval_ref": {
+                    "object_type": "DecisionRecord", "object_id": "rel-cutoff-approval",
+                    "schema_version": "1.0", "sha256": "a" * 64,
+                },
+            }
+        }
+    }
+    result = resolve_dft_configuration(
+        library=library, system_family="periodic_bulk",
+        calculation_task="cp2k.geo_opt",
+        profile_approval=profile_approval,
+        available_evidence_ids=["owner-profile-approval"],
+        project_overrides={"rel_cutoff_ry": 60, "scf.eps_scf": 1e-8},
+        override_approval=one_field_approval,
+    )
+    assert [item["field"] for item in result["override_conflicts"]] == ["scf.eps_scf"]
+    assert result["status"] == "BLOCKED_PROFILE_LAYER_CONFLICT"
+
+
+def test_each_dossier_override_field_must_have_its_own_approval_record():
+    library, profile = _approved_periodic_library()
+    profile_approval = {
+        "approved": True, "profile_id": profile["profile_id"],
+        "profile_sha256": profile["content_sha256"],
+        "evidence_id": "owner-profile-approval",
+    }
+    field_approvals = {
+        "rel_cutoff_ry": {
+            "approved": True, "value": 60, "decision_status": "APPROVED_BY_USER",
+            "approval_ref": {
+                "object_type": "DecisionRecord", "object_id": "rel-cutoff-approval",
+                "schema_version": "1.0", "sha256": "a" * 64,
+            },
+        },
+        "scf.eps_scf": {
+            "approved": True, "value": 1e-8, "decision_status": "APPROVED_BY_USER",
+            "approval_ref": {
+                "object_type": "DecisionRecord", "object_id": "eps-scf-approval",
+                "schema_version": "1.0", "sha256": "b" * 64,
+            },
+        },
+    }
+    result = resolve_dft_configuration(
+        library=library, system_family="periodic_bulk",
+        calculation_task="cp2k.geo_opt",
+        profile_approval=profile_approval,
+        available_evidence_ids=["owner-profile-approval"],
+        project_overrides={"rel_cutoff_ry": 60, "scf.eps_scf": 1e-8},
+        override_approval={"field_approvals": field_approvals},
+    )
+    assert result["override_conflicts"] == []
+    assert result["method_sources"][-1]["source_kind"] == "user_explicit"
+    assert set(result["plan_metadata"]["override_field_approval_records"]) == {
+        "rel_cutoff_ry", "scf.eps_scf",
+    }
+
+
 def test_profile_element_resource_lookup_and_missing_element():
     profile = _library()["profiles"][0]
     cu_o = check_profile_element_resources(profile, ["Cu", "O"])

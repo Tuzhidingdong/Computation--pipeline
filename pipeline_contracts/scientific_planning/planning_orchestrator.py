@@ -1037,12 +1037,12 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
             **dict(dft_profile_config),
             **deepcopy(dict(dft_profile_override["selected_value"])),
         }
-    dft_project_override = next((
+    dft_project_overrides = [
         item for item in approved_decision_objects
         if _dft_decision_field(item).startswith(
             "method.dft_profile.project_overrides."
         ) and item.get("status") == "APPROVED_BY_USER"
-    ), None)
+    ]
     explicit_family = str(dft_profile_config.get("system_family") or "").strip() or None
     if explicit_family is None:
         selected_families = dft_profile_config.get("system_families")
@@ -1067,12 +1067,21 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
         dft_profile_config.get("override_approval")
         if isinstance(dft_profile_config.get("override_approval"), Mapping) else None
     )
-    if override_approval is None and dft_project_override is not None:
-        override_approval = {
-            "approved": True,
-            "decision_status": "APPROVED_BY_USER",
-            "approval_ref": deepcopy(dft_project_override.get("approval_ref")),
-        }
+    if override_approval is None and dft_project_overrides:
+        field_approvals = {}
+        for item in dft_project_overrides:
+            path = _dft_decision_field(item)
+            field = path.removeprefix("method.dft_profile.project_overrides.")
+            if not field:
+                continue
+            field_approvals[field] = {
+                "approved": True,
+                "value": deepcopy(item.get("selected_value")),
+                "decision_status": "APPROVED_BY_USER",
+                "approval_ref": deepcopy(item.get("approval_ref")),
+            }
+        if field_approvals:
+            override_approval = {"field_approvals": field_approvals}
     dft_resolution = {
         "status": "NOT_REQUESTED", "system_family": dft_system_family,
         "calculation_task": None, "method_sources": [],
@@ -1109,7 +1118,10 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
             decision_refs = list(decision.get("source_evidence_refs") or [])
             decision_ids = {str(item.get("evidence_id")) for item in decision_refs}
             approval_evidence_refs = []
-            for approved_dft_decision in (dft_profile_override, dft_project_override):
+            approved_dft_decisions = (
+                [dft_profile_override] if isinstance(dft_profile_override, Mapping) else []
+            ) + list(dft_project_overrides)
+            for approved_dft_decision in approved_dft_decisions:
                 if isinstance(approved_dft_decision, Mapping):
                     approval_evidence_refs.extend(
                         approved_dft_decision.get("source_evidence_refs", [])
