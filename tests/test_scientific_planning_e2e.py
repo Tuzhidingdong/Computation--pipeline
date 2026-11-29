@@ -1018,12 +1018,6 @@ class TestScientificReasoningVerticalSliceE2E(unittest.TestCase):
                         "authors": support_record["authors"],
                         "year": support_record["year"],
                         "source_urls": [support_record["source_url"]],
-                        "databases": ["synthetic_fixture"],
-                        "retraction_status": "NOT_RECHECKED_BY_SYNTHETIC_FIXTURE",
-                        "identity_verification": {
-                            "status": "NOT_VERIFIED_SYNTHETIC_FIXTURE",
-                            "source_sha256": raw_source_sha,
-                        },
                         "source_sha256": raw_source_sha,
                         "raw_file_sha256": raw_source_sha,
                         "raw_source_artifact_id": "synthetic-raw-main",
