@@ -264,3 +264,67 @@ def test_real_execute_rejects_tampered_registered_input_before_stage_or_submit(t
     assert "SHA verification" in " ".join(result.diagnostics)
     assert hpc.stage_calls == 0
     assert hpc.submit_calls == 0
+
+
+
+@pytest.mark.parametrize(
+    ("field_path", "replacement", "message"),
+    [
+        ("plan_sha256", "b" * 64, "Plan identity/SHA"),
+        ("input_artifact_id", "ART-WRONG", "receipt identity"),
+        ("input_sha256", "c" * 64, "receipt identity"),
+        ("backend_id", "beilong", "backend/resource profile"),
+        ("resource_profile", "cpu-large", "backend/resource profile"),
+        ("resource_profile_sha256", "d" * 64, "resource profile contents"),
+    ],
+)
+def test_prepared_adapter_rejects_identity_and_backend_mismatches(
+    tmp_path, field_path, replacement, message,
+):
+    adapter, task, handoff, _ = _prepared_context(tmp_path)
+    changed = dict(handoff)
+    changed[field_path] = replacement
+    result = adapter.preflight_prepared(task, changed, hpc_preflight=False)
+    assert result["ready"] is False
+    assert message.lower() in result["reason"].lower()
+
+
+def test_prepared_adapter_rejects_dependency_hash_and_missing_file(tmp_path):
+    adapter, task, handoff, _ = _prepared_context(tmp_path)
+    changed = dict(handoff)
+    changed["dependencies"] = [dict(x) for x in handoff["dependencies"]]
+    changed["dependencies"][0]["sha256"] = "e" * 64
+    result = adapter.preflight_prepared(task, changed, hpc_preflight=False)
+    assert result["ready"] is False
+    assert "dependency path/size/SHA" in result["reason"]
+
+    missing_root = tmp_path / "missing-dependency"
+    missing_root.mkdir()
+    adapter, task, handoff, _ = _prepared_context(missing_root)
+    adapter.runtime["input_files"]["potential"] = str(tmp_path / "missing-POTENTIALS")
+    result = adapter.preflight_prepared(task, handoff, hpc_preflight=False)
+    assert result["ready"] is False
+
+
+def test_workflow_controller_dispatches_persisted_handoff_to_execute_prepared():
+    from pipeline_contracts.workflow import WorkflowController
+
+    calls = []
+
+    class Adapter:
+        def execute(self, *args, **kwargs):
+            raise AssertionError("ordinary execute must not consume the prepared handoff")
+
+        def execute_prepared(self, task, handoff, **kwargs):
+            calls.append((task, handoff, kwargs))
+            return "prepared"
+
+    task = {"task_id": "task-prepared"}
+    handoff = {"schema_version": "1.0.0", "input_artifact_id": "ART-INPUT-001"}
+    result = WorkflowController._execute(
+        Adapter(), task, None, {"prepared_input_handoff": handoff}, None, None,
+    )
+    assert result == "prepared"
+    assert len(calls) == 1
+    assert calls[0][0] == task
+    assert calls[0][1] == handoff
