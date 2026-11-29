@@ -1,0 +1,748 @@
+"""Build evidence-backed ModelRecipe proposals from high-level planning input.
+
+This module deliberately plans construction; it does not generate coordinates,
+guess topology, invoke a structure builder, or create Data_analysis Artifacts.
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from copy import deepcopy
+from typing import Any
+
+from .bundle import canonical_sha256, seal_object
+from .contracts import PLANNING_SCHEMA_VERSION, validate_object
+from .decision_policy import evidence_gap
+
+
+_INPUT_SCHEMA = "manifest-planning-input/v1"
+_CONFIRMED = {
+    "CONFIRMED", "USER_CONFIRMED", "APPROVED", "SOURCE_CONFIRMED",
+    "CONFIRMED_BY_USER", "USER_APPROVED",
+}
+_MODEL_TYPES = {
+    "MOLECULE", "CONFORMER", "CRYSTAL", "SURFACE", "SLAB", "ADSORPTION",
+    "INTERFACE", "EXPLICIT_SOLVENT", "IMPLICIT_SOLVATION_CONTEXT",
+    "TRANSITION_STATE_PATH",
+}
+_MODEL_TYPE_ALIASES = {
+    "MOLECULAR": "MOLECULE", "FINITE_MOLECULE": "MOLECULE",
+    "CONFORMER_GENERATION": "CONFORMER", "BULK_CRYSTAL": "CRYSTAL",
+    "PERIODIC_SURFACE": "SURFACE", "CATALYST_SLAB": "SLAB",
+    "ADSORBATE": "ADSORPTION", "ADSORBATE_ON_SURFACE": "ADSORPTION",
+    "SOLVENT_BOX": "EXPLICIT_SOLVENT", "IMPLICIT_SOLVATION": "IMPLICIT_SOLVATION_CONTEXT",
+    "NEB": "TRANSITION_STATE_PATH", "REACTION_PATH": "TRANSITION_STATE_PATH",
+}
+_ROUTE_LABELS = {
+    "MOLECULE": "molecule/conformer",
+    "CONFORMER": "molecule/conformer",
+    "CRYSTAL": "crystal/supercell",
+    "SURFACE": "slab/surface",
+    "SLAB": "slab/surface",
+    "ADSORPTION": "adsorption",
+    "INTERFACE": "interface",
+    "EXPLICIT_SOLVENT": "explicit solvation",
+    "IMPLICIT_SOLVATION_CONTEXT": "implicit solvation",
+    "TRANSITION_STATE_PATH": "transition-state initial path",
+}
+_PLUGIN_IDS = {
+    "molecule/conformer": "rdkit_conformer",
+    "crystal/supercell": "pymatgen_supercell",
+    "slab/surface": "pymatgen_slab_generator",
+    "adsorption": "pymatgen_adsorbate_builder",
+    "explicit solvation": "packmol_explicit_solvent",
+    "transition-state initial path": "ase_neb_idpp",
+}
+_OPERATION_IDS = {
+    "MOLECULE": "build_molecule_conformer_from_smiles",
+    "CONFORMER": "build_molecule_conformer_from_smiles",
+    "CRYSTAL": "build_supercell",
+    "SURFACE": "generate_slabs",
+    "SLAB": "generate_slabs",
+    "ADSORPTION": "build_adsorbate_candidates",
+    "EXPLICIT_SOLVENT": "build_explicit_solvent_box",
+    "TRANSITION_STATE_PATH": "build_neb_initial_path",
+}
+_REQUIRED_PARAMETERS = {
+    "MOLECULE": ("smiles", "random_seed"),
+    "CONFORMER": ("smiles", "random_seed"),
+    "CRYSTAL": ("source_artifact_ref", "supercell_matrix"),
+    "SURFACE": (
+        "source_artifact_ref", "miller_index", "min_slab_size_angstrom",
+        "min_vacuum_size_angstrom", "center_slab", "primitive", "lll_reduce",
+        "reorient_lattice", "symmetrically_distinct",
+    ),
+    "SLAB": (
+        "source_artifact_ref", "miller_index", "min_slab_size_angstrom",
+        "min_vacuum_size_angstrom", "center_slab", "primitive", "lll_reduce",
+        "reorient_lattice", "symmetrically_distinct",
+    ),
+    "ADSORPTION": (
+        "slab_artifact_ref", "adsorbate", "height_angstrom",
+        "distance_angstrom", "positions", "symm_reduce", "near_reduce",
+    ),
+    "EXPLICIT_SOLVENT": (
+        "solute_artifact_ref", "solvents", "box", "distance_tolerance_angstrom",
+        "random_seed",
+    ),
+    "TRANSITION_STATE_PATH": (
+        "initial_artifact_ref", "final_artifact_ref",
+        "atom_mapping_initial_to_final", "number_of_images", "endpoint_context",
+        "idpp", "validation",
+    ),
+}
+_SCIENTIFIC_FIELD_ALIASES = {
+    "model_type": {"model_type", "model_family", "model_class", "structure_type"},
+    "scientific_role": {"scientific_role", "model_role", "target_role", "purpose"},
+    "model_origin": {"model_origin", "origin"},
+    "composition": {"composition", "chemical_composition", "formula"},
+    "topology": {"topology", "connectivity", "bonding", "coordination_topology"},
+    "charge": {"charge", "total_charge"},
+    "multiplicity": {"multiplicity", "spin_multiplicity"},
+    "spin_label": {"spin_label", "spin_state"},
+    "constraints": {"constraint", "constraints", "model_constraints"},
+}
+
+
+def _status(record: Mapping[str, Any]) -> str:
+    raw = record.get("claim_status", record.get("status", record.get("confirmation_status", "")))
+    return str(raw or "").strip().upper().replace("-", "_").replace(" ", "_")
+
+
+def _value(record: Mapping[str, Any]) -> Any:
+    for key in ("normalized_value", "value", "raw_value"):
+        if key in record:
+            return record[key]
+    return None
+
+
+def _record_path(record: Mapping[str, Any]) -> str:
+    return str(record.get("field_path") or record.get("field") or record.get("key") or "").strip()
+
+
+def _all_records(planning_input: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
+    result: list[tuple[str, Mapping[str, Any]]] = []
+    for group in (
+        "scientific_goals", "systems", "task_intents", "model_requirements",
+        "scientific_constraints", "method_requirements",
+    ):
+        raw = planning_input.get(group, [])
+        if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
+            continue
+        for item in raw:
+            if isinstance(item, Mapping):
+                result.append((group, item))
+    return result
+
+
+def _flatten_record(record: Mapping[str, Any], group: str) -> list[tuple[str, Any, Mapping[str, Any]]]:
+    """Expose structured requirement leaves without losing the parent claim provenance."""
+    path = _record_path(record)
+    raw_value = _value(record)
+    if not path:
+        path = str(record.get("requirement_type") or record.get("kind") or group).strip()
+    leaves: list[tuple[str, Any, Mapping[str, Any]]] = []
+    if isinstance(raw_value, Mapping):
+        def walk(value: Mapping[str, Any], prefix: str) -> None:
+            for key, child in value.items():
+                token = str(key)
+                child_path = f"{prefix}.{token}" if prefix else token
+                if isinstance(child, Mapping):
+                    # Nested value records are flattened only as data; parent
+                    # provenance remains the source record.
+                    if any(k in child for k in ("value", "normalized_value", "raw_value")):
+                        leaves.append((child_path, _value(child), record))
+                    else:
+                        walk(child, child_path)
+                elif isinstance(child, list):
+                    leaves.append((child_path, child, record))
+                else:
+                    leaves.append((child_path, child, record))
+        walk(raw_value, path)
+    else:
+        leaves.append((path, raw_value, record))
+    return leaves
+
+
+def _field_token(path: str) -> str:
+    token = path.rsplit(".", 1)[-1].split("[", 1)[0].strip().casefold()
+    return token.replace("-", "_").replace(" ", "_")
+
+
+def _matching_refs(record: Mapping[str, Any], evidence_by_id: Mapping[str, dict]) -> list[dict]:
+    direct = record.get("evidence_refs")
+    if isinstance(direct, list):
+        refs = [dict(item) for item in direct if isinstance(item, Mapping)]
+        if refs:
+            return refs
+    identifiers = record.get("evidence_ids")
+    if not isinstance(identifiers, list):
+        one = record.get("evidence_id")
+        identifiers = [one] if one else []
+    return [deepcopy(evidence_by_id[str(item)]) for item in identifiers if str(item) in evidence_by_id]
+
+
+def _confirmed_value(record: Mapping[str, Any], evidence_by_id: Mapping[str, dict]) -> bool:
+    if _status(record) not in _CONFIRMED:
+        return False
+    refs = _matching_refs(record, evidence_by_id)
+    return bool(refs) and all(
+        isinstance(ref.get("source_sha256"), str)
+        and len(ref["source_sha256"]) == 64
+        and isinstance(ref.get("locator"), Mapping)
+        and bool(ref["locator"].get("kind") and ref["locator"].get("value"))
+        for ref in refs
+    )
+
+
+def _normalise_model_type(value: Any) -> str | None:
+    token = str(value or "").strip().upper().replace("-", "_").replace(" ", "_")
+    token = _MODEL_TYPE_ALIASES.get(token, token)
+    return token if token in _MODEL_TYPES else None
+
+
+def _equivalent(a: Any, b: Any) -> bool:
+    return canonical_sha256(a) == canonical_sha256(b)
+
+
+def _collect_fields(
+    records: list[tuple[str, Mapping[str, Any]]],
+    evidence_by_id: Mapping[str, dict],
+) -> dict[str, list[dict[str, Any]]]:
+    collected: dict[str, list[dict[str, Any]]] = {}
+    for group, record in records:
+        for path, value, parent in _flatten_record(record, group):
+            token = _field_token(path)
+            for canonical, aliases in _SCIENTIFIC_FIELD_ALIASES.items():
+                if token not in aliases:
+                    continue
+                collected.setdefault(canonical, []).append({
+                    "value": deepcopy(value),
+                    "confirmed": _confirmed_value(parent, evidence_by_id),
+                    "evidence_refs": _matching_refs(parent, evidence_by_id),
+                    "field_path": _record_path(parent) or path,
+                    "claim_id": parent.get("claim_id"),
+                    "claim_status": _status(parent),
+                    "raw_record": deepcopy(dict(parent)),
+                })
+    return collected
+
+
+def _unique_confirmed(
+    fields: Mapping[str, list[dict[str, Any]]], field: str,
+) -> tuple[Any | None, list[dict[str, Any]], list[dict[str, Any]]]:
+    entries = list(fields.get(field, []))
+    confirmed = [item for item in entries if item["confirmed"]]
+    distinct: list[dict[str, Any]] = []
+    for item in confirmed:
+        if item["value"] is None:
+            continue
+        existing = next((x for x in distinct if _equivalent(x["value"], item["value"])), None)
+        if existing is None:
+            distinct.append({
+                "value": deepcopy(item["value"]),
+                "evidence_refs": deepcopy(item["evidence_refs"]),
+                "field_path": item["field_path"],
+            })
+        else:
+            known = {ref["evidence_id"] for ref in existing["evidence_refs"]}
+            existing["evidence_refs"].extend(
+                deepcopy(ref) for ref in item["evidence_refs"]
+                if ref["evidence_id"] not in known
+            )
+    return (distinct[0]["value"] if len(distinct) == 1 else None), distinct, entries
+
+
+def _safe_refs(value: Any, name: str) -> list[dict]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError(f"{name} must be a list")
+    result = []
+    for item in value:
+        if not isinstance(item, Mapping):
+            raise ValueError(f"{name} entries must be objects")
+        result.append(dict(item))
+    return result
+
+
+def _decision_proposal(
+    *,
+    field_path: str,
+    options: list[dict[str, Any]],
+    project_run_id: str,
+    question: str,
+) -> tuple[dict, dict]:
+    """Return a schema-compatible DecisionRecord and a richer Dossier proposal view."""
+    evidence: list[dict] = []
+    candidates = []
+    option_views = []
+    for index, option in enumerate(options, 1):
+        refs = list(option.get("evidence_refs") or [])
+        for ref in refs:
+            if ref.get("evidence_id") not in {x.get("evidence_id") for x in evidence}:
+                evidence.append(deepcopy(ref))
+        value = deepcopy(option.get("value"))
+        candidate_id = f"option-{index:02d}-{canonical_sha256(value)[:8]}"
+        candidates.append({
+            "candidate_id": candidate_id,
+            "value": value,
+            "evidence_refs": refs,
+            "compatibility_status": "NOT_ASSESSED",
+        })
+        details = option.get("details") if isinstance(option.get("details"), Mapping) else {}
+        option_views.append({
+            "candidate_id": candidate_id,
+            "value": value,
+            "evidence_refs": refs,
+            "advantages": deepcopy(details.get("advantages") or []),
+            "disadvantages": deepcopy(details.get("disadvantages") or details.get("cons") or []),
+            "impact": deepcopy(details.get("impact") or ["Impact is not established by the supplied evidence."]),
+            "recommendation_rationale": str(
+                details.get("recommendation_rationale")
+                or "No option is recommended: this planner does not rank scientific alternatives without comparative evidence."
+            ),
+            "assessment_status": "SOURCE_DETAILS_ONLY" if details else "NOT_ASSESSED",
+        })
+    decision_id = "model-recipe-choice-" + canonical_sha256({
+        "project_run_id": project_run_id, "field_path": field_path, "options": [x["value"] for x in options],
+    })[:16]
+    record = {
+        "decision_id": decision_id,
+        "subject": field_path,
+        "selection_mode": "C_MISSING_DECISIVE_INFORMATION",
+        "status": "AWAITING_USER_APPROVAL",
+        "selected_value": None,
+        "source_evidence_refs": evidence,
+        "policy_ref": None,
+        "applicable_scope": f"Project Run {project_run_id}",
+        "candidates": candidates,
+        "excluded_candidates": [],
+        "assumptions": [],
+        "uncertainties": ["Multiple evidence-backed alternatives remain; the planner has not selected one."],
+        "requires_user_approval": True,
+        "approval_ref": None,
+        "missing_information": [field_path],
+        "minimum_questions": [{
+            "question_id": decision_id + "-question",
+            "question": question,
+            "field_path": field_path,
+            "answer_type": "user_scientific_decision",
+        }],
+    }
+    proposal = {
+        "classification": "GENUINE_SCIENTIFIC_DECISION",
+        "decision_id": decision_id,
+        "subject": field_path,
+        "question": question,
+        "options": option_views,
+        "source_evidence_refs": evidence,
+        "recommended_option_id": None,
+        "recommendation_rationale": "No evidence-supported ranking is available; approval is required without a fabricated recommendation.",
+        "decision_record": record,
+    }
+    return record, proposal
+
+
+def _route_for(model_type: str, capability_routes: Mapping[str, Any] | None) -> dict:
+    label = _ROUTE_LABELS.get(model_type, "")
+    route: Any = None
+    if isinstance(capability_routes, Mapping):
+        route = capability_routes.get(model_type)
+        if route is None:
+            route = capability_routes.get(label)
+    if route is None:
+        try:
+            from .plugin_registry import MODEL_PLUGIN_REGISTRY
+            route = MODEL_PLUGIN_REGISTRY.route(label)
+        except Exception as exc:  # a missing registry is an implementation gap, not a user decision
+            return {"status": "IMPLEMENTATION_GAP", "reason": f"Pipeline route registry unavailable: {type(exc).__name__}: {exc}"}
+    if isinstance(route, str):
+        route = {"status": route}
+    if not isinstance(route, Mapping):
+        return {"status": "IMPLEMENTATION_GAP", "reason": "Capability route must be a mapping or status token."}
+    return dict(route)
+
+
+def _required_parameter_gaps(
+    model_type: str, parameters: Mapping[str, Any], refs: list[dict],
+) -> list[dict]:
+    gaps = []
+    for name in _REQUIRED_PARAMETERS.get(model_type, ()):
+        if name not in parameters or parameters[name] is None or parameters[name] == "":
+            gaps.append(evidence_gap(
+                "MODEL_CONSTRUCTION_INPUT_MISSING",
+                f"model_recipe.construction_steps.parameters.{name}",
+                f"The selected registered builder requires an explicit {name}; this value is not inferred.",
+                f"Provide a source-backed {name} or select an evidenced alternative construction route.",
+                refs,
+            ))
+    return gaps
+
+
+def plan_model_recipe_from_context(
+    planning_input: Mapping[str, Any],
+    *,
+    capability_routes: Mapping[str, Any] | None = None,
+    approved_decisions: Sequence[Mapping[str, Any]] = (),
+) -> dict:
+    """Create a schema-valid ModelRecipe plan from normalized high-level context.
+
+    The function consumes only source-backed high-level fields and capability
+    metadata. It never requires user-supplied coordinates, atom graphs, bonds,
+    or a complete ModelSpec. It does not execute any builder.
+    """
+    if not isinstance(planning_input, Mapping):
+        raise TypeError("planning_input must be a Mapping")
+
+    schema_token = planning_input.get("schema_version") or planning_input.get("schema")
+    if schema_token != _INPUT_SCHEMA:
+        return {
+            "status": "BLOCKED", "model_recipe": None, "decision_proposals": [],
+            "evidence_gaps": [evidence_gap(
+                "PLANNING_INPUT_SCHEMA_UNSUPPORTED", "planning_input.schema_version",
+                f"Expected {_INPUT_SCHEMA}; received {schema_token!r}.",
+                "Pass the output of the manifest-planning-input/v1 adapter.", [],
+            )],
+            "implementation_gaps": [], "required_capabilities": [],
+            "provenance": {"input_schema": schema_token, "planner": "pipeline.model_recipe_planner/1.0.0"},
+        }
+
+    project = planning_input.get("project") if isinstance(planning_input.get("project"), Mapping) else {}
+    project_id = str(project.get("project_id") or planning_input.get("project_id") or "")
+    project_run_id = str(project.get("project_run_id") or planning_input.get("project_run_id") or "")
+    manifest_sha256 = str(project.get("manifest_sha256") or planning_input.get("manifest_sha256") or "")
+    frozen_docx_sha256 = str(project.get("frozen_docx_sha256") or planning_input.get("frozen_docx_sha256") or "")
+    if not project_id or not project_run_id or len(manifest_sha256) != 64 or len(frozen_docx_sha256) != 64:
+        return {
+            "status": "BLOCKED", "model_recipe": None, "decision_proposals": [],
+            "evidence_gaps": [evidence_gap(
+                "PLANNING_INPUT_IDENTITY_INCOMPLETE", "planning_input.project",
+                "Project ID, Project Run ID, Manifest SHA-256 and Frozen DOCX SHA-256 are required.",
+                "Provide the complete identity emitted by the Manifest planning adapter.", [],
+            )],
+            "implementation_gaps": [], "required_capabilities": [],
+            "provenance": {"planner": "pipeline.model_recipe_planner/1.0.0"},
+        }
+
+    try:
+        evidence_refs = _safe_refs(planning_input.get("evidence_refs", []), "evidence_refs")
+        from .contracts import validate_object as _validate
+        accepted_refs = []
+        for ref in evidence_refs:
+            _validate(ref, "EvidenceRef")
+            accepted_refs.append(ref)
+        evidence_refs = accepted_refs
+    except (TypeError, ValueError) as exc:
+        return {
+            "status": "BLOCKED", "model_recipe": None, "decision_proposals": [],
+            "evidence_gaps": [evidence_gap(
+                "PLANNING_INPUT_EVIDENCE_INVALID", "planning_input.evidence_refs",
+                str(exc), "Repair the Manifest adapter EvidenceRef mapping; do not fabricate locators.", [],
+            )],
+            "implementation_gaps": [], "required_capabilities": [],
+            "provenance": {"planner": "pipeline.model_recipe_planner/1.0.0"},
+        }
+    evidence_by_id = {str(item["evidence_id"]): item for item in evidence_refs}
+    records = _all_records(planning_input)
+    fields = _collect_fields(records, evidence_by_id)
+    source_ref_ids = {ref["evidence_id"] for ref in evidence_refs}
+    approved = [dict(item) for item in approved_decisions if isinstance(item, Mapping)]
+
+    model_type_value, model_type_options, _ = _unique_confirmed(fields, "model_type")
+    model_type = _normalise_model_type(model_type_value)
+    goals = list(planning_input.get("scientific_goals") or [])
+    role_value, role_options, _ = _unique_confirmed(fields, "scientific_role")
+    if role_value is None:
+        for goal in goals:
+            if isinstance(goal, Mapping) and goal.get("claim_status", goal.get("status")) in _CONFIRMED:
+                candidate = _value(goal) if _value(goal) is not None else goal.get("statement")
+                if isinstance(candidate, str) and candidate.strip():
+                    role_value = candidate.strip()
+                    break
+    if role_value is None:
+        role_value = "Generate the explicitly requested model candidate for review."
+
+    decision_records: list[dict] = []
+    decision_proposals: list[dict] = []
+    if len(model_type_options) > 1:
+        record, proposal = _decision_proposal(
+            field_path="model_recipe.model_type",
+            options=model_type_options,
+            project_run_id=project_run_id,
+            question="Which evidence-backed model family is the intended representation of the scientific system?",
+        )
+        decision_records.append(record)
+        decision_proposals.append(proposal)
+        model_type = None
+
+    evidence_gaps: list[dict] = []
+    implementation_gaps: list[dict] = []
+    if model_type is None and not decision_proposals:
+        evidence_gaps.append(evidence_gap(
+            "MODEL_FAMILY_UNRESOLVED", "model_recipe.model_type",
+            "The Manifest planning input does not contain one uniquely confirmed model family.",
+            "Identify the intended system/model family (molecule, crystal, surface/slab, adsorption, solvent, or reaction path).",
+            evidence_refs,
+        ))
+
+    composition, composition_options, _ = _unique_confirmed(fields, "composition")
+    topology, topology_options, _ = _unique_confirmed(fields, "topology")
+    charge, charge_options, _ = _unique_confirmed(fields, "charge")
+    multiplicity, multiplicity_options, _ = _unique_confirmed(fields, "multiplicity")
+    spin_label, spin_options, _ = _unique_confirmed(fields, "spin_label")
+    if len(composition_options) > 1:
+        record, proposal = _decision_proposal(
+            field_path="model_recipe.composition", options=composition_options,
+            project_run_id=project_run_id,
+            question="Which evidence-backed composition applies to the requested model?",
+        )
+        decision_records.append(record)
+        decision_proposals.append(proposal)
+    if len(topology_options) > 1:
+        record, proposal = _decision_proposal(
+            field_path="model_recipe.topology", options=topology_options,
+            project_run_id=project_run_id,
+            question="Which evidence-backed bonding/coordination topology represents the intended chemical state?",
+        )
+        decision_records.append(record)
+        decision_proposals.append(proposal)
+    for name, options, question in (
+        ("charge", charge_options, "Which total charge is supported for this model state?"),
+        ("multiplicity", multiplicity_options, "Which spin multiplicity applies to this model state?"),
+        ("spin_label", spin_options, "Which spin-state label is intended?"),
+    ):
+        if len(options) > 1:
+            record, proposal = _decision_proposal(
+                field_path=f"model_recipe.electronic_state.{name}", options=options,
+                project_run_id=project_run_id, question=question,
+            )
+            decision_records.append(record)
+            decision_proposals.append(proposal)
+
+    params: dict[str, Any] = {}
+    parameter_sources: dict[str, list[dict]] = {}
+    for group, record in records:
+        for path, value, parent in _flatten_record(record, group):
+            name = _field_token(path)
+            if not parent or not _confirmed_value(parent, evidence_by_id):
+                continue
+            if value is None or name in {"model_type", "model_family", "model_class", "structure_type"}:
+                continue
+            if name in {
+                "smiles", "random_seed", "source_artifact_ref", "supercell_matrix",
+                "miller_index", "min_slab_size_angstrom", "min_vacuum_size_angstrom",
+                "center_slab", "primitive", "lll_reduce", "reorient_lattice",
+                "symmetrically_distinct", "slab_artifact_ref", "adsorbate",
+                "height_angstrom", "distance_angstrom", "positions", "symm_reduce",
+                "near_reduce", "solute_artifact_ref", "solvents", "box",
+                "distance_tolerance_angstrom", "initial_artifact_ref",
+                "final_artifact_ref", "atom_mapping_initial_to_final",
+                "number_of_images", "endpoint_context", "idpp", "validation",
+                "optimize", "force_field", "target_site", "phase_or_termination",
+                "coverage_or_composition",
+            }:
+                previous = params.get(name)
+                if previous is None:
+                    params[name] = deepcopy(value)
+                    parameter_sources[name] = deepcopy(parent.get("evidence_refs") or _matching_refs(parent, evidence_by_id))
+                elif not _equivalent(previous, value):
+                    evidence_gaps.append(evidence_gap(
+                        "MODEL_BUILDER_PARAMETER_CONFLICT",
+                        f"model_recipe.construction_steps.parameters.{name}",
+                        f"Confirmed sources disagree on {name}; no builder parameter was selected.",
+                        f"Resolve the conflicting source-backed values for {name}.",
+                        _matching_refs(parent, evidence_by_id),
+                    ))
+
+    route: dict = {}
+    required_capabilities: list[dict] = []
+    operation = None
+    plugin_id = "unresolved"
+    route_status = "IMPLEMENTATION_GAP"
+    if model_type is not None:
+        route = _route_for(model_type, capability_routes)
+        route_status = str(route.get("status") or "UNSUPPORTED").upper()
+        operation = _OPERATION_IDS.get(model_type) or route.get("entrypoint")
+        plugin_id = str(route.get("plugin_id") or _PLUGIN_IDS.get(_ROUTE_LABELS[model_type]) or "unresolved")
+        required_capabilities.append({
+            "capability_id": f"structure_builder.{model_type.casefold()}",
+            "model_type": model_type,
+            "provider": route.get("provider"),
+            "entrypoint": operation,
+            "route_status": route_status,
+            "reason": route.get("reason"),
+        })
+        if route_status in {"UNSUPPORTED", "NOT_SUPPORTED", "TOOL_UNAVAILABLE", "MISSING"}:
+            implementation_gaps.append(evidence_gap(
+                "MODEL_BUILDER_UNAVAILABLE", "model_recipe.plugin_id",
+                str(route.get("reason") or f"No registered Pipeline builder is available for {model_type}."),
+                "This is a software capability gap; no scientific decision or manual coordinate entry is requested.",
+                evidence_refs,
+            ))
+        elif route_status in {"NOT_INTEGRATED", "IMPLEMENTATION_GAP", "PLANNABLE_ONLY"}:
+            implementation_gaps.append(evidence_gap(
+                "MODEL_BUILDER_NOT_INTEGRATED", "model_recipe.plugin_id",
+                str(route.get("reason") or f"The selected builder route for {model_type} is not integrated into the Pipeline."),
+                "Integrate or select a licensed, compatible builder; do not treat this as a scientific choice.",
+                evidence_refs,
+            ))
+
+    missing_parameters = _required_parameter_gaps(model_type or "", params, evidence_refs)
+    evidence_gaps.extend(missing_parameters)
+
+    role_refs = next((x["evidence_refs"] for x in role_options if _equivalent(x["value"], role_value)), [])
+    model_origin_value, _, _ = _unique_confirmed(fields, "model_origin")
+    model_origin = str(model_origin_value or "GENERATED").upper()
+    if model_origin not in {"SUPPLIED", "REPRODUCED", "DATABASE_DERIVED", "DESIGNED", "RECONSTRUCTED", "GENERATED"}:
+        model_origin = "GENERATED"
+
+    input_artifact_refs = []
+    source_artifact_refs = []
+    for key in ("input_artifact_refs", "source_artifact_refs"):
+        raw = planning_input.get(key, [])
+        refs = _safe_refs(raw, key)
+        if key == "input_artifact_refs":
+            input_artifact_refs = refs
+        else:
+            source_artifact_refs = refs
+    for artifact_ref in input_artifact_refs + source_artifact_refs:
+        if artifact_ref.get("object_type") != "DataAnalysisArtifact" or not artifact_ref.get("object_id"):
+            evidence_gaps.append(evidence_gap(
+                "MODEL_ARTIFACT_REFERENCE_INVALID", "model_recipe.input_artifact_refs",
+                "Artifact references must use the existing DataAnalysisArtifact ObjectRef contract.",
+                "Supply a registered Artifact ID and SHA-256 through the existing Data_analysis custody layer.",
+                evidence_refs,
+            ))
+
+    composition_refs = next((x["evidence_refs"] for x in composition_options if _equivalent(x["value"], composition)), [])
+    topology_refs = next((x["evidence_refs"] for x in topology_options if _equivalent(x["value"], topology)), [])
+    electronic_refs: list[dict] = []
+    for options, value in ((charge_options, charge), (multiplicity_options, multiplicity), (spin_options, spin_label)):
+        if value is not None:
+            found = next((x["evidence_refs"] for x in options if _equivalent(x["value"], value)), [])
+            electronic_refs.extend(ref for ref in found if ref["evidence_id"] not in {r["evidence_id"] for r in electronic_refs})
+
+    recipe = None
+    if model_type is not None and not (len(model_type_options) > 1):
+        construction_steps = []
+        if operation and not implementation_gaps:
+            construction_steps.append({
+                "step_id": "construct-model-001",
+                "operation_id": str(operation),
+                "inputs": ["confirmed_high_level_requirements", "source_artifacts_when_required"],
+                "parameters": deepcopy(params),
+                "expected_artifacts": ["candidate_structure", "builder_provenance", "readback_validation"],
+            })
+        recipe_status = "BLOCKED"
+        if decision_proposals:
+            recipe_status = "DRAFT"
+        elif implementation_gaps:
+            recipe_status = "BLOCKED"
+        elif evidence_gaps:
+            recipe_status = "BLOCKED"
+        elif route_status in {"SUPPORTED", "AVAILABLE", "READY", "INTEGRATED"}:
+            recipe_status = "READY_FOR_REVIEW"
+
+        body = {
+            "schema_version": PLANNING_SCHEMA_VERSION,
+            "recipe_id": "",
+            "model_type": model_type,
+            "plugin_id": plugin_id,
+            "plugin_version": "1.0.0",
+            "input_artifact_refs": input_artifact_refs,
+            "source_artifact_refs": source_artifact_refs,
+            "target_definition": {
+                "scientific_role": str(role_value),
+                "model_origin": model_origin,
+            },
+            "composition": deepcopy(composition) if isinstance(composition, Mapping) else None,
+            "topology": deepcopy(topology) if isinstance(topology, Mapping) else None,
+            "electronic_state": {
+                "charge": charge if isinstance(charge, int) and not isinstance(charge, bool) else None,
+                "multiplicity": multiplicity if isinstance(multiplicity, int) and not isinstance(multiplicity, bool) else None,
+                "spin_label": str(spin_label) if isinstance(spin_label, str) else None,
+                "source_evidence_refs": electronic_refs,
+            },
+            "construction_steps": construction_steps,
+            "constraints": [
+                str(item["value"]) for item in fields.get("constraints", [])
+                if item["confirmed"] and isinstance(item["value"], str) and item["value"].strip()
+            ],
+            "validation_contract": {
+                "execution_status": "NOT_EXECUTED",
+                "composition_evidence_status": "CONFIRMED" if composition is not None and composition_refs else "NOT_ESTABLISHED",
+                "topology_evidence_status": "CONFIRMED" if topology is not None and topology_refs else "NOT_ESTABLISHED",
+                "geometry_status": "NOT_GENERATED",
+                "required_checks": ["element_identity", "composition", "atom_mapping", "geometry_readback", "topology_consistency"],
+                "scientific_review_required": True,
+                "builder_must_not_treat_missing_topology_as_an_approved_graph": True,
+            },
+            "source_evidence_refs": evidence_refs,
+            "decision_records": decision_records,
+            "evidence_gaps": evidence_gaps,
+            "status": recipe_status,
+            "provenance": {
+                "source_evidence_refs": evidence_refs,
+                "generated_by": {"component_id": "pipeline.model_recipe_planner", "version": "1.0.0"},
+                "transform_sha256": canonical_sha256(planning_input),
+            },
+        }
+        recipe = seal_object(
+            body, object_type="ModelRecipe", id_field="recipe_id", prefix="model-recipe",
+            status=recipe_status,
+            source_evidence_refs=evidence_refs,
+            upstream_sha256s={"manifest": manifest_sha256, "frozen_docx": frozen_docx_sha256},
+            selection_records=decision_records,
+            missing_items=evidence_gaps + implementation_gaps,
+        )
+        try:
+            validate_object(recipe, "ModelRecipe")
+        except (TypeError, ValueError) as exc:
+            return {
+                "status": "BLOCKED", "model_recipe": None,
+                "decision_proposals": decision_proposals,
+                "evidence_gaps": evidence_gaps + [evidence_gap(
+                    "MODEL_RECIPE_SCHEMA_INVALID", "model_recipe",
+                    str(exc), "Correct the source/adapter mapping; do not bypass the existing ModelRecipe schema.",
+                    evidence_refs,
+                )],
+                "implementation_gaps": implementation_gaps,
+                "required_capabilities": required_capabilities,
+                "provenance": {
+                    "project_id": project_id, "project_run_id": project_run_id,
+                    "manifest_sha256": manifest_sha256, "frozen_docx_sha256": frozen_docx_sha256,
+                    "planner": "pipeline.model_recipe_planner/1.0.0",
+                },
+            }
+
+    if implementation_gaps:
+        status = "TOOL_UNAVAILABLE" if any(g["code"] == "MODEL_BUILDER_UNAVAILABLE" for g in implementation_gaps) else "IMPLEMENTATION_GAP"
+    elif decision_proposals:
+        status = "DECISION_REQUIRED"
+    elif evidence_gaps:
+        status = "BLOCKED"
+    else:
+        status = "READY"
+
+    return {
+        "status": status,
+        "model_recipe": recipe,
+        "decision_proposals": decision_proposals,
+        "evidence_gaps": evidence_gaps,
+        "implementation_gaps": implementation_gaps,
+        "required_capabilities": required_capabilities,
+        "provenance": {
+            "project_id": project_id,
+            "project_run_id": project_run_id,
+            "manifest_sha256": manifest_sha256,
+            "frozen_docx_sha256": frozen_docx_sha256,
+            "source_evidence_refs": evidence_refs,
+            "pipeline_decision_ids": [item["decision_id"] for item in decision_records],
+            "builder_derived_data": "NONE; no builder is invoked by this planner",
+            "planner": "pipeline.model_recipe_planner/1.0.0",
+            "planning_input_sha256": canonical_sha256(planning_input),
+        },
+    }
+
+
+__all__ = ["plan_model_recipe_from_context"]
