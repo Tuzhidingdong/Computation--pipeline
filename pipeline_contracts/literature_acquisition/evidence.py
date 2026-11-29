@@ -109,6 +109,14 @@ def source_package_evidence(
             "publication_status": paper_record.get("publication_status") or "FULL_TEXT_ACQUIRED",
             "retraction_status": paper_record.get("retraction_status") or "NOT_RECHECKED_BY_HARVESTER",
             "correction_status": paper_record.get("correction_status") or "NOT_RECHECKED_BY_HARVESTER",
+            # Source Package preprocessing pins bytes/locators; it does not verify
+            # bibliographic identity. Make that boundary explicit in the Dossier row.
+            "identity_verification": {
+                "status": "NOT_VERIFIED_BY_SOURCE_PREPROCESSOR",
+                "source_package_id": package_id,
+                "source_package_sha256": acquisition.get("source_package_sha256"),
+                "doi": doi or None,
+            },
             "publication_reliability": "NOT_ASSESSED",
             "study_design": "NOT_ASSESSED",
             "method_applicability": "NOT_ASSESSED",
