@@ -7,7 +7,7 @@ A committed test is not a passing test. A synthetic artifact registry is not the
 
 - Continuation branch: `agent-b/scientific-reasoning-vertical-slice-20261129`
 - Required starting commit: `885df9eee2d3233b99de807474bdf190afafd05c`
-- Data_analysis API dependency: `489ac0da2999e002add50d8181d8cb92274c7d05`
+- Data_analysis API dependency: `1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11`
 - Original PR #9 remains a separate Draft PR based on `agent-b/scientific-planning-architecture-20261128`.
 
 ## Phase status
@@ -15,7 +15,7 @@ A committed test is not a passing test. A synthetic artifact registry is not the
 | Phase | Implementation state | Execution evidence |
 |---|---|---|
 | A — Literature Evidence Package identity | Implemented: REGISTERED response now returns `package_id`; LOCAL_UNREGISTERED retains no Artifact claim. | The `package_id` assertion is in the real API integration test, which Hosted CI intentionally skipped. Code review completed; the pinned real API assertion remains pending local execution. |
-| B — Data_analysis API chain | Test asserts package identity and WorkflowStore source custody; Windows runbook uses `C:\\t` TEMP/TMP and pytest basetemp. | Hosted CI explicitly reported `1 skipped` for the pinned real API test. Exact Data_analysis API at `489ac0da2999e002add50d8181d8cb92274c7d05` remains **NOT RUN / NOT ACCEPTED** until Local Agent runs it on Windows. SKIP is not PASS. |
+| B — Data_analysis API chain | Test asserts package identity and WorkflowStore source custody; Windows runbook uses `C:\\t` TEMP/TMP and pytest basetemp. | Hosted CI explicitly reported `1 skipped` for the pinned real API test. Exact Data_analysis API at `1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11` remains **NOT RUN / NOT ACCEPTED** until Local Agent runs it on Windows. SKIP is not PASS. |
 | C — host Skill executor | Existing callback contract and no-executor abstention retained. No host executor implementation is present in this repository. | Host-machine discovery is not possible from this GitHub-only execution context. No executor is fabricated and no alternate model/runtime is introduced. **Blocked pending local host discovery.** |
 | D — Project Run decision closure | A single synthetic CLI → ProjectPipeline/WorkflowStore vertical-slice test exercises the source → Evidence Package → Dossier Artifact lineage, pending proposal, explicit `project approve-decision`, DecisionRecord, immutable child Run and child Planning Bundle. It includes a separate no-executor Project Run that abstains. | **Hosted CI PASS:** `tests/test_scientific_planning_e2e.py` — 6 passed. A downloadable archive contains the Dossier JSON/Markdown, parent/child/no-executor Run files, both WorkflowStore databases, synthetic registry and child Bundle. Everything in it is `SYNTHETIC_FIXTURE_ONLY`; it is not real literature or scientific assessment. |
 | E — acquisition security boundaries | Fail-closed code and offline regression cases added for access denial, SSO/session expiry, Elsevier PII verification before HTML print, HTML_PRINT_RENDERING labelling, and explicit partial status when multiple SI files are not mapped one-to-one. | **Hosted CI PASS:** `tests/test_literature_acquisition.py` — 32 passed. No WebVPN, Cookie or publisher access was attempted. |
@@ -94,7 +94,7 @@ try {
 }
 ```
 
-The command must report PASS, not SKIP. Retain the complete command output and resolver/WorkflowStore evidence. The exact source checkout must have HEAD `489ac0da2999e002add50d8181d8cb92274c7d05`.
+The command must report PASS, not SKIP. Retain the complete command output and resolver/WorkflowStore evidence. The exact source checkout must have HEAD `1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11`.
 
 ### 2. Synthetic Project Run and scientific-engine regressions
 
