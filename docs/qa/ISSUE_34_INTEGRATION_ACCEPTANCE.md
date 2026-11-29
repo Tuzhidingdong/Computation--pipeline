@@ -27,6 +27,10 @@ At the time of this initial report, these PR #37 runs had been created and were 
 
 The previous source-branch failures are not accepted as integrated-branch validation. The PR #37 result and exact final HEAD must be recorded after the runs finish.
 
+## Exact override approval contract
+
+A Project DFT override is accepted only when the approval binds the complete canonical override mapping via `approved_override_set_sha256 = canonical_sha256(project_overrides)`, and the approval carries a retained EvidenceRef or a valid DecisionRecord reference. A DecisionRecord reference or Evidence ID without the exact override-set SHA cannot authorize a changed parameter value. The focused tests now model this contract explicitly; the resolver remains fail-closed.
+
 ## Safety and evidence boundary
 
 - No `sbatch`, CP2K calculation, SSH/SCP, real HPC allocation or output retrieval was executed.
