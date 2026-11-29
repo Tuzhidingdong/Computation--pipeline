@@ -74,4 +74,4 @@ jobflow was evaluated for dynamic Flow expansion. It was not adopted because per
     python -m unittest discover -s tests -v
     python -m compileall -q pipeline_contracts tests examples
 
-Latest GitHub Actions evidence: 74 tests, 72 passed, 2 optional live upstream tests skipped; compileall passed. CI does not connect to either HPC system or run production calculations. See STATUS.md.
+Latest GitHub Actions evidence for the MD integration source at commit `372cbe6eda1eda41446a8e04a80aca007257cc21`: run [46235071608](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46235071608) passed with 80 tests (78 passed, 2 optional upstream-source tests skipped); compileall passed. Tests use synthetic fixtures and injected APIs; they do not connect to HPC or validate scientific MD results. CI does not connect to either HPC system or run production calculations. See STATUS.md.
