@@ -606,3 +606,50 @@ def test_prepare_cp2k_inputs_requires_explicit_approval_and_complete_kind_refere
         pipeline.freeze_calculation_plan(run_id, incomplete)
     assert pipeline.lifecycle.stage(run_id, "CALCULATION_PLAN")["status"] == "PENDING"
     pipeline.close()
+
+
+def test_freeze_and_input_preparation_reject_modified_plan_and_data_analysis_structure_bytes(tmp_path: Path):
+    pipeline, run_id, run_root, artifact_root, api, candidate, approval = _generate_approved_model(tmp_path)
+    plan = _plan(Path(candidate["structure_path"]))
+    frozen = pipeline.freeze_calculation_plan(run_id, plan)
+    plan_path = Path(frozen["plan_path"])
+
+    # The on-disk plan is immutable after lifecycle freeze.
+    plan_path.write_text(json.dumps({**plan, "title": "tampered after freeze"}), encoding="utf-8")
+    with pytest.raises(ValueError, match="CalculationPlan file SHA-256"):
+        pipeline.prepare_cp2k_inputs(
+            run_id,
+            data_analysis_api=api,
+            chem_scitoolkit={
+                "status": "AVAILABLE",
+                "api_commit": CHEM_SCI_TOOLKIT_COMMIT,
+                "library_version": "synthetic-adapter-test",
+                "builder_class": FakeCP2KInputBuilder,
+                "validator": lambda **kwargs: {"status": "passed"},
+            },
+            data_analysis_project_root=artifact_root,
+        )
+    assert not (run_root / "derived" / "cp2k_inputs").exists()
+    pipeline.close()
+
+    pipeline, run_id, run_root, artifact_root, api, candidate, approval = _generate_approved_model(tmp_path / "artifact-tamper")
+    frozen = pipeline.freeze_calculation_plan(run_id, _plan(Path(candidate["structure_path"])))
+    stored_structure = api.files[(str(artifact_root.resolve()), approval["artifact_id"])]
+    stored_structure.write_text("tampered registered Artifact bytes", encoding="utf-8")
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        pipeline.prepare_cp2k_inputs(
+            run_id,
+            data_analysis_api=api,
+            chem_scitoolkit={
+                "status": "AVAILABLE",
+                "api_commit": CHEM_SCI_TOOLKIT_COMMIT,
+                "library_version": "synthetic-adapter-test",
+                "builder_class": FakeCP2KInputBuilder,
+                "validator": lambda **kwargs: {"status": "passed"},
+            },
+            data_analysis_project_root=artifact_root,
+        )
+    assert not (run_root / "derived" / "cp2k_inputs").exists()
+    assert pipeline.lifecycle.stage(run_id, "WORKFLOW_EXECUTION")["status"] == "PENDING"
+    assert pipeline.store._db.execute("SELECT COUNT(*) FROM workflow_runs").fetchone()[0] == 0
+    pipeline.close()
