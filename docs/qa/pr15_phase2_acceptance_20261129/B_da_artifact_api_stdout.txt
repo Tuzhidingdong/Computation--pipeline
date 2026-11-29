@@ -1,0 +1,141 @@
+....F.....FF                                                             [100%]
+================================== FAILURES ===================================
+_ test_project_analysis_run_rejects_unregistered_or_tampered_output_artifacts _
+
+tmp_path = WindowsPath('<SHORT_TEMP>/p15-da-api/test_project_analysis_run_reje0')
+
+    def test_project_analysis_run_rejects_unregistered_or_tampered_output_artifacts(tmp_path: Path):
+        project, source_id = _project_with_input(tmp_path)
+        output = project / "data" / "derived" / "dft" / "partial-result.json"
+        output.parent.mkdir(parents=True)
+        output.write_text('{"status": "partial"}\\n', encoding="utf-8")
+        derived = register_derived_artifact(
+            project,
+            output,
+            source_artifact_ids=[source_id],
+            format_id="json_records",
+            source_class="other",
+            parser_id="synthetic-parser",
+            parser_version="1.0",
+            parse_status="partial",
+            parse_assurance="structurally_validated",
+            warnings=["Synthetic truncated output fixture"],
+            limitations=["Output ended before a normal-termination marker."],
+            provenance={"fixture": "truncated-output"},
+        )
+    
+        common = {
+            "project_root": str(project),
+            "input_artifact_ids": [source_id],
+            "operation_id": "dft.provenance.package",
+            "operation_version": "1.0.0",
+            "parameters": {"fixture": "truncated"},
+            "software": {"data-analysis": "0.1.0"},
+            "status": "partial",
+            "parser_id": "synthetic-parser",
+            "parser_version": "1.0",
+            "warnings": ["Synthetic truncated output fixture"],
+            "qc_status": "blocked",
+        }
+    
+        with pytest.raises(FileNotFoundError, match="registered Artifact record not found"):
+            create_dft_analysis_run_from_project(
+                **common,
+                output_artifacts=[{
+                    "artifact_id": "ART-NOT-REGISTERED",
+>                   "sha256": _sha(b"forged output"),
+                              ^^^^^^^^^^^^^^^^^^^^^^
+                    "role": "dft_result",
+                }],
+            )
+
+tests\test_dft_artifact_api.py:164: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+path = b'forged output'
+
+    def _sha(path: Path) -> str:
+>       return hashlib.sha256(path.read_bytes()).hexdigest()
+                              ^^^^^^^^^^^^^^^
+E       AttributeError: 'bytes' object has no attribute 'read_bytes'
+
+tests\test_dft_artifact_api.py:15: AttributeError
+_ test_project_provenance_verifies_registered_artifact_hash_and_persists_run __
+
+tmp_path = WindowsPath('<SHORT_TEMP>/p15-da-api/test_project_provenance_verifi0')
+
+    def test_project_provenance_verifies_registered_artifact_hash_and_persists_run(tmp_path: Path):
+        project = tmp_path / "project"
+        incoming = tmp_path / "incoming"
+        incoming.mkdir()
+        source = incoming / "cp2k.inp"
+        payload = b"&GLOBAL\n PROJECT synthetic\n&END GLOBAL\n&FORCE_EVAL\n&END FORCE_EVAL\n"
+        source.write_bytes(payload)
+        manifest = register_inputs(project, source, source_class="computational_output")
+        artifact_id = manifest["artifact_ids"][0]
+        output = project / "data" / "derived" / "dft" / "normalized-result.json"
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(b"synthetic output")
+        output_descriptor = register_derived_artifact(
+            project,
+            output,
+            source_artifact_ids=[artifact_id],
+            format_id="json_records",
+            source_class="other",
+            parser_id="synthetic-parser",
+            parser_version="1.0.0",
+            parse_status="parsed",
+            parse_assurance="structurally_validated",
+            provenance={"fixture": "project Analysis Run output"},
+        )
+    
+>       created = run_dft_operation(
+            "dft.provenance.package",
+            project_root=str(project),
+            input_artifact_ids=[artifact_id],
+            output_artifacts=[output_descriptor],
+            operation_id="dft.provenance.package",
+            operation_version="1.0.0",
+            parameters={"run_type":"ENERGY"},
+            software={"cp2k":"2025.2","data-analysis":"0.1.0"},
+            parser_id="cp2k-output-tools",
+            parser_version="0.5.0",
+            units={"energy":"hartree"},
+            warnings=["synthetic warning"],
+            assumptions=["synthetic fixture"],
+            qc_status="passed_with_warnings",
+        )
+E       TypeError: run_dft_operation() got multiple values for argument 'operation_id'
+
+tests\test_dft_provenance_storage.py:41: TypeError
+_________ test_project_provenance_rejects_modified_registered_source __________
+
+tmp_path = WindowsPath('<SHORT_TEMP>/p15-da-api/test_project_provenance_reject0')
+
+    def test_project_provenance_rejects_modified_registered_source(tmp_path: Path):
+        project = tmp_path / "project"
+        incoming = tmp_path / "incoming"
+        incoming.mkdir()
+        source = incoming / "result.out"
+        source.write_text("CP2K VERSION 2025.2\nPROGRAM STARTED\nENERGY|", encoding="utf-8")
+        manifest = register_inputs(project, source, source_class="computational_output")
+        artifact_id = manifest["artifact_ids"][0]
+        record = json.loads(next((project / "registry" / "artifacts").glob("*.json")).read_text(encoding="utf-8"))
+        stored = project / record["stored_relative_path"]
+        stored.write_text("tampered", encoding="utf-8")
+        try:
+>           run_dft_operation(
+            "dft.provenance.package",
+                project_root=str(project), input_artifact_ids=[artifact_id], output_artifacts=[],
+                operation_id="dft.provenance.package", operation_version="1.0.0",
+                parameters={}, software={"cp2k":"2025.2"}, status="partial",
+            )
+E           TypeError: run_dft_operation() got multiple values for argument 'operation_id'
+
+tests\test_dft_provenance_storage.py:102: TypeError
+=========================== short test summary info ===========================
+FAILED tests/test_dft_artifact_api.py::test_project_analysis_run_rejects_unregistered_or_tampered_output_artifacts
+FAILED tests/test_dft_provenance_storage.py::test_project_provenance_verifies_registered_artifact_hash_and_persists_run
+FAILED tests/test_dft_provenance_storage.py::test_project_provenance_rejects_modified_registered_source
+3 failed, 9 passed in 0.20s
+

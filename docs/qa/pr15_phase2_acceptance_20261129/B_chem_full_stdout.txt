@@ -1,0 +1,9 @@
+..........................................                               [100%]
+============================== warnings summary ===============================
+tests/test_simulation.py::test_legacy_hirshfeld_calibration_is_deprecated_and_preserves_residual
+  <WORKSPACE>\outputs\pr15_phase2_acceptance_20261129\repos\chem\tests\test_simulation.py:79: DeprecationWarning: calibrate_bader_from_hirshfeld is deprecated: it is an approximate calibrated Hirshfeld estimate, not a true Bader calculation. Use estimate_hirshfeld_charges for new work.
+    calibrate_bader_from_hirshfeld(df, atom_valences=valences)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+42 passed, 1 warning in 1.39s
+

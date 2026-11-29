@@ -1,0 +1,192 @@
+{
+  "command": "python -m pipeline_contracts.cli project start-resolved <WORKSPACE>\\outputs\\wp1_resolution_20261128\\manifest_wp1_resolved.json --parent-manifest-file <WORKSPACE>\\hyy\\real_docx_data_analysis_acceptance_20261128\\outputs\\project-1020e2056fa24f06\\manifest.json --docx-file <WORKSPACE>\\hyy\\CORR_DFT_Computational_Plan_v4.1_Frozen.docx --project-id corr_dft_v4_1 --project-profile <WORKSPACE>\\outputs\\pr15_phase2_acceptance_20261129\\checkouts\\pr15\\projects\\corr_dft_v4_1\\project_profile.json --expected-resolved-manifest-sha256 b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c --expected-parent-manifest-sha256 89cc15f4e1dcebc5bb336073b509d0fb0cd1eecb91368b2089d956c472d896fa --expected-frozen-docx-sha256 eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6 --state-db <WORKSPACE>\\outputs\\pr15_phase2_acceptance_20261129\\reports\\section_a\\workflow.sqlite --output-root <WORKSPACE>\\outputs\\pr15_phase2_acceptance_20261129\\reports\\section_a\\project_runs",
+  "exit_code": 0,
+  "input_sha256": {
+    "resolved": "b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c",
+    "parent": "89cc15f4e1dcebc5bb336073b509d0fb0cd1eecb91368b2089d956c472d896fa",
+    "docx": "eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6",
+    "profile": "c4f069ba50d1629d16da8322f976347fd46c154bc3fca541471994b509e6cd96"
+  },
+  "assertions": {
+    "1_project_id_and_three_sha": true,
+    "2_lineage_commit_and_hashes": true,
+    "3_parent_relation": true,
+    "4_wp1_decisions": true,
+    "4b_six_unique_candidates": true,
+    "5_evidence_ids_exact_order": true,
+    "6_copies_byte_identical": true,
+    "7_compilation_needs_review_and_review_running": true,
+    "8_source_files_unchanged": true
+  },
+  "status_exit_code": 0,
+  "review_exit_code": 0,
+  "report_exit_code": 0,
+  "workflow_tables": [
+    "workflow_runs",
+    "workflow_tasks",
+    "workflow_attempts",
+    "workflow_events",
+    "sqlite_sequence",
+    "workflow_locks",
+    "project_lifecycle_runs",
+    "project_lifecycle_tasks",
+    "model_approval_records",
+    "scientific_research_dossiers",
+    "scientific_decision_records"
+  ],
+  "workflow_runs_count": 0,
+  "model_approval_records_count": 0,
+  "stage_rows": [
+    {
+      "project_run_id": "project-b2d8a3cc10454413",
+      "stage": "CALCULATION_PLAN",
+      "status": "PENDING",
+      "input_json": "{}",
+      "output_json": null,
+      "error": null,
+      "updated_at": 1795922733.0514238
+    },
+    {
+      "project_run_id": "project-b2d8a3cc10454413",
+      "stage": "DOCX_INGEST",
+      "status": "COMPLETED",
+      "input_json": "{}",
+      "output_json": "{\"source_docx\": \"<WORKSPACE>\\\\outputs\\\\pr15_phase2_acceptance_20261129\\\\reports\\\\section_a\\\\project_runs\\\\project-b2d8a3cc10454413\\\\source\\\\CORR_DFT_Computational_Plan_v4.1_Frozen.docx\", \"source_sha256\": \"eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6\", \"source_size_bytes\": 330696, \"parent_manifest_path\": \"<WORKSPACE>\\\\outputs\\\\pr15_phase2_acceptance_20261129\\\\reports\\\\section_a\\\\project_runs\\\\project-b2d8a3cc10454413\\\\source\\\\parent_manifest.json\", \"parent_manifest_sha256\": \"89cc15f4e1dcebc5bb336073b509d0fb0cd1eecb91368b2089d956c472d896fa\", \"resolved_manifest_path\": \"<WORKSPACE>\\\\outputs\\\\pr15_phase2_acceptance_20261129\\\\reports\\\\section_a\\\\project_runs\\\\project-b2d8a3cc10454413\\\\manifest.json\", \"resolved_manifest_sha256\": \"b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c\", \"project_profile_path\": \"<WORKSPACE>\\\\outputs\\\\pr15_phase2_acceptance_20261129\\\\reports\\\\section_a\\\\project_runs\\\\project-b2d8a3cc10454413\\\\source\\\\project_profile.json\", \"project_profile_sha256\": \"c4f069ba50d1629d16da8322f976347fd46c154bc3fca541471994b509e6cd96\", \"source_lineage_path\": \"<WORKSPACE>\\\\outputs\\\\pr15_phase2_acceptance_20261129\\\\reports\\\\section_a\\\\project_runs\\\\project-b2d8a3cc10454413\\\\source_lineage.json\", \"source_lineage_sha256\": \"4e2ebe81e2fbad88bf708838e6387337a5244550a2b4d48742a232d1f77cd621\"}",
+      "error": null,
+      "updated_at": 1795922733.2235382
+    },
+    {
+      "project_run_id": "project-b2d8a3cc10454413",
+      "stage": "EVIDENCE_REVIEW",
+      "status": "RUNNING",
+      "input_json": "{}",
+      "output_json": "{\"review_required\": true, \"compilation_status\": \"NEEDS_REVIEW\", \"profile_reconciliation_count\": 104, \"unresolved_definition_count\": 130, \"unresolved_structured_field_count\": 65}",
+      "error": null,
+      "updated_at": 1795922733.2929077
+    },
+    {
+      "project_run_id": "project-b2d8a3cc10454413",
+      "stage": "MODEL_APPROVAL",
+      "status": "PENDING",
+      "input_json": "{}",
+      "output_json": null,
+      "error": null,
+      "updated_at": 1795922733.0514238
+    },
+    {
+      "project_run_id": "project-b2d8a3cc10454413",
+      "stage": "MODEL_ARTIFACT_FREEZE",
+      "status": "PENDING",
+      "input_json": "{}",
+      "output_json": null,
+      "error": null,
+      "updated_at": 1795922733.0514238
+    },
+    {
+      "project_run_id": "project-b2d8a3cc10454413",
+      "stage": "MODEL_GENERATE",
+      "status": "PENDING",
+      "input_json": "{}",
+      "output_json": null,
+      "error": null,
+      "updated_at": 1795922733.0514238
+    },
+    {
+      "project_run_id": "project-b2d8a3cc10454413",
+      "stage": "MODEL_REVIEW",
+      "status": "PENDING",
+      "input_json": "{}",
+      "output_json": null,
+      "error": null,
+      "updated_at": 1795922733.0514238
+    },
+    {
+      "project_run_id": "project-b2d8a3cc10454413",
+      "stage": "MODEL_VALIDATE",
+      "status": "PENDING",
+      "input_json": "{}",
+      "output_json": null,
+      "error": null,
+      "updated_at": 1795922733.0514238
+    },
+    {
+      "project_run_id": "project-b2d8a3cc10454413",
+      "stage": "PLAN_COMPILE",
+      "status": "COMPLETED",
+      "input_json": "{}",
+      "output_json": "{\"manifest_path\": \"<WORKSPACE>\\\\outputs\\\\pr15_phase2_acceptance_20261129\\\\reports\\\\section_a\\\\project_runs\\\\project-b2d8a3cc10454413\\\\manifest.json\", \"manifest_sha256\": \"b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c\", \"parent_manifest_path\": \"<WORKSPACE>\\\\outputs\\\\pr15_phase2_acceptance_20261129\\\\reports\\\\section_a\\\\project_runs\\\\project-b2d8a3cc10454413\\\\source\\\\parent_manifest.json\", \"parent_manifest_sha256\": \"89cc15f4e1dcebc5bb336073b509d0fb0cd1eecb91368b2089d956c472d896fa\", \"resolved_manifest_source_copy_path\": \"<WORKSPACE>\\\\outputs\\\\pr15_phase2_acceptance_20261129\\\\reports\\\\section_a\\\\project_runs\\\\project-b2d8a3cc10454413\\\\source\\\\resolved_manifest.json\", \"resolved_manifest_sha256\": \"b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c\", \"source_docx\": \"<WORKSPACE>\\\\outputs\\\\pr15_phase2_acceptance_20261129\\\\reports\\\\section_a\\\\project_runs\\\\project-b2d8a3cc10454413\\\\source\\\\CORR_DFT_Computational_Plan_v4.1_Frozen.docx\", \"source_sha256\": \"eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6\", \"project_profile_path\": \"<WORKSPACE>\\\\outputs\\\\pr15_phase2_acceptance_20261129\\\\reports\\\\section_a\\\\project_runs\\\\project-b2d8a3cc10454413\\\\source\\\\project_profile.json\", \"project_profile_sha256\": \"c4f069ba50d1629d16da8322f976347fd46c154bc3fca541471994b509e6cd96\", \"source_lineage_path\": \"<WORKSPACE>\\\\outputs\\\\pr15_phase2_acceptance_20261129\\\\reports\\\\section_a\\\\project_runs\\\\project-b2d8a3cc10454413\\\\source_lineage.json\", \"source_lineage_sha256\": \"4e2ebe81e2fbad88bf708838e6387337a5244550a2b4d48742a232d1f77cd621\", \"diagnostics_path\": \"<WORKSPACE>\\\\outputs\\\\pr15_phase2_acceptance_20261129\\\\reports\\\\section_a\\\\project_runs\\\\project-b2d8a3cc10454413\\\\compile_diagnostics.json\", \"blocking_diagnostics\": [], \"compilation_status\": \"NEEDS_REVIEW\"}",
+      "error": null,
+      "updated_at": 1795922733.2595143
+    },
+    {
+      "project_run_id": "project-b2d8a3cc10454413",
+      "stage": "RESULT_DELIVERY",
+      "status": "PENDING",
+      "input_json": "{}",
+      "output_json": null,
+      "error": null,
+      "updated_at": 1795922733.0514238
+    },
+    {
+      "project_run_id": "project-b2d8a3cc10454413",
+      "stage": "WORKFLOW_EXECUTION",
+      "status": "PENDING",
+      "input_json": "{}",
+      "output_json": null,
+      "error": null,
+      "updated_at": 1795922733.0514238
+    }
+  ],
+  "run_id": "project-b2d8a3cc10454413",
+  "run_root": "<WORKSPACE>\\outputs\\pr15_phase2_acceptance_20261129\\reports\\section_a\\project_runs\\project-b2d8a3cc10454413",
+  "run_file_sha256": [
+    {
+      "path": "compile_diagnostics.json",
+      "sha256": "a5338d955b09046ec0b16f3a9625b7955c763aae07dc722e474e6078745f932f"
+    },
+    {
+      "path": "final_project_report.json",
+      "sha256": "6a6195169d5ad45b537d0a4448a8e00a529adb4e1fd251a3161be4f121292d06"
+    },
+    {
+      "path": "manifest.json",
+      "sha256": "b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c"
+    },
+    {
+      "path": "source\\CORR_DFT_Computational_Plan_v4.1_Frozen.docx",
+      "sha256": "eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6"
+    },
+    {
+      "path": "source\\parent_manifest.json",
+      "sha256": "89cc15f4e1dcebc5bb336073b509d0fb0cd1eecb91368b2089d956c472d896fa"
+    },
+    {
+      "path": "source\\project_profile.json",
+      "sha256": "c4f069ba50d1629d16da8322f976347fd46c154bc3fca541471994b509e6cd96"
+    },
+    {
+      "path": "source\\resolved_manifest.json",
+      "sha256": "b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c"
+    },
+    {
+      "path": "source_lineage.json",
+      "sha256": "4e2ebe81e2fbad88bf708838e6387337a5244550a2b4d48742a232d1f77cd621"
+    }
+  ],
+  "status_sha256": "2f68fc0971460a599d0dec1356208de1948ec4cd73ec85a2164eb4346280790c",
+  "review_sha256": "e2f3c9ccd4b709f94a103e8850fe791cb1fdd7ab4f16f1d4324aa7300a608726",
+  "lineage_sha256": "4e2ebe81e2fbad88bf708838e6387337a5244550a2b4d48742a232d1f77cd621",
+  "wp1_candidates": [
+    "Cu13:M2",
+    "Cu13:M4",
+    "Cu13:M6",
+    "Cu20_support:M1",
+    "Cu20_support:M3",
+    "SnCu20_support:M2"
+  ],
+  "wp1_confirmation_fields": [
+    "orientation_scope",
+    "fragment_spin_resolution"
+  ]
+}
+

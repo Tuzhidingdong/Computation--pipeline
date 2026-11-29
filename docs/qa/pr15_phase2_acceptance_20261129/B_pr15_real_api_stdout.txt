@@ -1,0 +1,75 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+_____ test_pr11_real_data_analysis_artifact_and_literature_evidence_chain _____
+
+tmp_path = WindowsPath('<SHORT_TEMP>/p15-real-api/test_pr11_real_data_analysis_a0')
+
+    def test_pr11_real_data_analysis_artifact_and_literature_evidence_chain(tmp_path):
+        source_root = os.environ.get("PIPELINE_DATA_ANALYSIS_SOURCE_ROOT")
+        if not source_root:
+            pytest.skip("requires local Data_analysis checkout at pinned PR #11 commit")
+        project_root = tmp_path / "data-analysis-project"
+        project_root.mkdir()
+        run_root = tmp_path / "pipeline-run"
+        run_root.mkdir()
+>       integration = build_data_analysis_integration(
+            run_root, run_root, source_root=source_root,
+            data_analysis_project_root=project_root,
+        )
+
+tests\integration\test_data_analysis_pr11_artifact_chain.py:63: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+source_root = '<WORKSPACE>\\outputs\\pr15_phase2_acceptance_20261129\\repos\\da'
+data_analysis_project_root = WindowsPath('<SHORT_TEMP>/p15-real-api/test_pr11_real_data_analysis_a0/data-analysis-project')
+
+    def build_data_analysis_integration(
+        project_root: str | Path,
+        run_root: str | Path,
+        *,
+        source_root: str | Path | None = None,
+        data_analysis_project_root: str | Path | None = None,
+    ) -> dict[str, Any]:
+        """Load only the exact Data_analysis checkout and validate its public API.
+    
+        source_root is the Data_analysis Git checkout containing src/.
+        data_analysis_project_root is the existing Data_analysis project whose
+        Artifact Registry will be reused. It is never inferred from Pipeline run data.
+        """
+        del project_root, run_root  # Required by the generic Pipeline factory contract.
+        supplied = source_root or os.environ.get("PIPELINE_DATA_ANALYSIS_SOURCE_ROOT")
+        if not supplied:
+            raise DataAnalysisIntegrationUnavailable(
+                "set --data-analysis-source-root to the Data_analysis PR #11 checkout"
+            )
+        checkout = Path(supplied).expanduser().resolve(strict=True)
+        package_root = checkout / "src"
+        if not (package_root / "data_analysis" / "__init__.py").is_file():
+            raise DataAnalysisIntegrationUnavailable(
+                "source_root must be the Data_analysis repository root containing src/data_analysis"
+            )
+        actual_commit = _git_commit(checkout)
+        if actual_commit != EXPECTED_DATA_ANALYSIS_COMMIT:
+>           raise DataAnalysisIntegrationUnavailable(
+                f"Data_analysis checkout revision mismatch: expected {EXPECTED_DATA_ANALYSIS_COMMIT}, got {actual_commit}"
+            )
+E           pipeline_contracts.integrations.data_analysis.DataAnalysisIntegrationUnavailable: DATA_ANALYSIS_API_UNAVAILABLE: Data_analysis checkout revision mismatch: expected 489ac0da2999e002add50d8181d8cb92274c7d05, got 1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11
+
+pipeline_contracts\integrations\data_analysis.py:138: DataAnalysisIntegrationUnavailable
+============================== warnings summary ===============================
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type swigvarlink has no __module__ attribute
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/integration/test_data_analysis_pr11_artifact_chain.py::test_pr11_real_data_analysis_artifact_and_literature_evidence_chain
+1 failed, 5 warnings in 0.24s
+

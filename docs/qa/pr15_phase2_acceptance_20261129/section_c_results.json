@@ -1,0 +1,69 @@
+{
+  "head": "103eb792e1608b96dcb878581584da9105cb734c",
+  "chem_head": "fcdb0405b0336a50bab46947039a700505a2a00a",
+  "da_head": "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11",
+  "checks": {
+    "p0a_ready": true,
+    "p0a_real_structure_written": true,
+    "p0a_structure_sha_declared": true,
+    "p0a_fail_closed": true,
+    "p0b_pinned_builder_loaded": true,
+    "p0b_input_text_generated": true,
+    "p0b_validator_ran": true,
+    "p0b_input_on_disk": true,
+    "p0b_resolver_sha_match": true,
+    "p0b_candidate_is_parent": true,
+    "p0b_builder_fail_closed": true
+  },
+  "p0a_ready_status": "READY",
+  "p0a_ready_blockers": [],
+  "structure": {
+    "path": "<WORKSPACE>\\outputs\\pr15_phase2_acceptance_20261129\\reports\\section_c\\structures\\cu2-c1\\structure.extxyz",
+    "sha256": "39a210554555600d636668002fa18396f25799782e2fae4f9470cf43b66a9912",
+    "candidate_id": "cu2-c1",
+    "length": 175
+  },
+  "p0a_blocked_status": "BLOCKED",
+  "p0a_blocked_codes": [
+    "NEEDS_MODEL_SPECIFICATION"
+  ],
+  "chem_integration": {
+    "status": "AVAILABLE",
+    "api_commit": "fcdb0405b0336a50bab46947039a700505a2a00a",
+    "api_repository": "Tuzhidingdong/chem-scitoolkit",
+    "library_version": "0.1.0",
+    "builder_origin": "<WORKSPACE>\\outputs\\pr15_phase2_acceptance_20261129\\repos\\chem\\my_sci_toolkit\\simulation\\cp2k\\builder.py",
+    "validator_origin": "<WORKSPACE>\\outputs\\pr15_phase2_acceptance_20261129\\repos\\chem\\my_sci_toolkit\\simulation\\cp2k\\dft_workflows.py"
+  },
+  "builder_validation": {
+    "status": "passed",
+    "returncode": 0,
+    "command": [
+      "<WORKSPACE>\\Computation--pipeline\\.pipeline\\local_preflight\\pint0262_candidate_20261127\\site\\bin\\cp2klint.EXE",
+      "--base-dir",
+      "<WORKSPACE>\\outputs\\pr15_phase2_acceptance_20261129\\reports\\section_c",
+      "<WORKSPACE>\\outputs\\pr15_phase2_acceptance_20261129\\reports\\section_c\\da_project\\data\\derived\\cp2k\\cu2.inp"
+    ],
+    "stdout": "All done! Happy calculating!\n",
+    "stderr": "<WORKSPACE>\\Computation--pipeline\\.pipeline\\local_preflight\\pint0262_candidate_20261127\\site\\pint\\compat.py:244: UserWarning: A NumPy version >=1.22.4 and <2.3.0 is required for this version of SciPy (detected version 2.5.5)\n  import scipy  # noqa: F401\n",
+    "validator": "cp2k-input-tools/cp2klint"
+  },
+  "artifacts": {
+    "source": "ART-ABC95DFE45584D44",
+    "candidate": "ART-E35BA7A3120A452F",
+    "cp2k_input": "ART-79EDC0EAAE1E4A9F",
+    "input_sha256": "b9d375787a67f30e8495acadf8f39ec3545fba80cee50afbf115970d3b2195a1",
+    "resolver_sha256": "b9d375787a67f30e8495acadf8f39ec3545fba80cee50afbf115970d3b2195a1",
+    "registry_sha256": "b9d375787a67f30e8495acadf8f39ec3545fba80cee50afbf115970d3b2195a1",
+    "parent_artifact_ids": [
+      "ART-E35BA7A3120A452F"
+    ]
+  },
+  "builder_fail_closed_error": "KIND 'Cu' requires element",
+  "limitations": [
+    "No production stage in this continuation head calls compile_project_model_specs or build_chem_scitoolkit_integration; automatic P0-A/P0-B handoffs are not wired into ProjectPipeline.",
+    "Approval-gate enforcement and CalculationPlan freeze gate for CP2K input preparation are not implemented in the checked-out production code; this harness used an explicitly approved test config and real Artifact parent relationship.",
+    "No CP2K executable, HPC, Slurm or SSH was used."
+  ]
+}
+

@@ -1,0 +1,31 @@
+{
+  "head": "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11",
+  "checks": {
+    "original_sha_match": true,
+    "derived_sha_match": true,
+    "parent_link": true,
+    "tamper_rejected": true,
+    "restored_sha_match": true
+  },
+  "original": {
+    "artifact_id": "ART-06EF9A30C49F4555",
+    "registered_sha256": null,
+    "source_sha256": "37ba342946ff89ac81fd020b18d404844b9717175c56c4b46440abbffca2f9e0",
+    "resolver_path": "<WORKSPACE>\\outputs\\pr15_phase2_acceptance_20261129\\reports\\section_b_api\\project\\data\\original_received\\BATCH-20261129T032829Z-AEBBA5C5\\original.inp",
+    "resolver_sha256": "37ba342946ff89ac81fd020b18d404844b9717175c56c4b46440abbffca2f9e0",
+    "registry_sha256": "37ba342946ff89ac81fd020b18d404844b9717175c56c4b46440abbffca2f9e0"
+  },
+  "derived": {
+    "artifact_id": "ART-9657FF180DC74146",
+    "registered_sha256": "476a89bfdb6c27b493a06080dacabf51fc916f29b9d56b26d85231998c3c893a",
+    "source_sha256": "476a89bfdb6c27b493a06080dacabf51fc916f29b9d56b26d85231998c3c893a",
+    "resolver_path": "<WORKSPACE>\\outputs\\pr15_phase2_acceptance_20261129\\reports\\section_b_api\\project\\data\\derived\\probe\\cp2k.inp",
+    "resolver_sha256": "476a89bfdb6c27b493a06080dacabf51fc916f29b9d56b26d85231998c3c893a",
+    "registry_sha256": "476a89bfdb6c27b493a06080dacabf51fc916f29b9d56b26d85231998c3c893a",
+    "parent_artifact_ids": [
+      "ART-06EF9A30C49F4555"
+    ]
+  },
+  "tamper_error": "ValueError: registered Artifact SHA-256 mismatch: ART-9657FF180DC74146"
+}
+
