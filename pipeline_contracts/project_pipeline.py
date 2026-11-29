@@ -1351,6 +1351,417 @@ class ProjectPipeline:
         bound["structure"] = structure
         return compile_confirmed_manifest(self.lifecycle.manifest(run_id), bound)
 
+    def _approved_model_inputs(self, run_id: str, data_analysis_api, data_analysis_project_root=None):
+        approval_stage = self.lifecycle.stage(run_id, "MODEL_APPROVAL")
+        freeze_stage = self.lifecycle.stage(run_id, "MODEL_ARTIFACT_FREEZE")
+        if approval_stage["status"] != "COMPLETED" or freeze_stage["status"] != "COMPLETED":
+            raise RuntimeError("CP2K input preparation requires explicit model approval and a frozen model Artifact")
+        candidate_id = str(approval_stage["outputs"].get("candidate_id") or "")
+        if not candidate_id:
+            raise ValueError("completed model approval has no candidate_id")
+        approval = self.lifecycle.approval(run_id, candidate_id)
+        from projects.corr_dft_v4_1.model_plugin.approval import (
+            verify_approval_record, verify_approval_record_integrity,
+        )
+        if not verify_approval_record_integrity(approval):
+            raise ValueError("approved model record integrity is invalid")
+        if approval.get("approval_status") != "APPROVED":
+            raise RuntimeError("model Artifact is not explicitly APPROVED")
+        pipeline_result_path = approval_stage["outputs"].get("pipeline_result")
+        if not pipeline_result_path or not Path(pipeline_result_path).is_file():
+            raise FileNotFoundError("approved model pipeline result is unavailable")
+        pipeline_result = _load_json(pipeline_result_path)
+        candidate = next(
+            (item for item in pipeline_result.get("candidate_results", [])
+             if item.get("candidate_id") == candidate_id),
+            None,
+        )
+        if not isinstance(candidate, Mapping):
+            raise ValueError("approved candidate is absent from the persisted model pipeline result")
+        structure_path = Path(candidate.get("structure_path") or "").resolve(strict=True)
+        if not verify_approval_record(approval, structure_path):
+            raise ValueError("approved structure bytes differ from the frozen approval SHA-256")
+        artifact_id = str(approval.get("artifact_id") or "")
+        artifact_sha = str(approval.get("structure_sha256") or "").lower()
+        artifact_ref = approval.get("artifact_ref") or {}
+        if (not artifact_id or artifact_ref.get("artifact_id") != artifact_id
+                or str(artifact_ref.get("sha256") or "").lower() != artifact_sha
+                or artifact_ref.get("verified") is not True
+                or artifact_ref.get("source_system") != "Data_analysis"):
+            raise ValueError("approval record does not bind the exact verified Data_analysis structure Artifact")
+        if not callable(getattr(data_analysis_api, "resolve_artifact_path", None)):
+            raise ValueError("Data_analysis resolve_artifact_path API is required")
+        run_root = self._run_root(run_id)
+        artifact_root = Path(data_analysis_project_root).expanduser().resolve() if data_analysis_project_root else (
+            run_root / "model_candidates"
+        )
+        if not artifact_root.is_dir():
+            raise NotADirectoryError(f"Data_analysis Artifact project root is not a directory: {artifact_root}")
+        resolved = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), artifact_id)).resolve(strict=True)
+        if not resolved.is_file() or _sha256(resolved).lower() != artifact_sha:
+            raise ValueError("Data_analysis resolver did not return the exact approved structure Artifact bytes")
+        if _sha256(structure_path).lower() != artifact_sha:
+            raise ValueError("candidate structure bytes changed after explicit approval")
+        return approval, candidate, resolved, artifact_root
+
+    def freeze_calculation_plan(self, run_id: str, raw_plan: Mapping[str, Any]) -> dict:
+        """Validate and freeze a CalculationPlan without creating a Workflow Run."""
+        if _stage_status(self.lifecycle, run_id, "MODEL_APPROVAL") != "COMPLETED":
+            raise RuntimeError("CalculationPlan freeze requires completed explicit model approval")
+        if _stage_status(self.lifecycle, run_id, "MODEL_ARTIFACT_FREEZE") != "COMPLETED":
+            raise RuntimeError("CalculationPlan freeze requires a frozen approved structure Artifact")
+        approval = self.lifecycle.approval(
+            run_id, str(self.lifecycle.stage(run_id, "MODEL_APPROVAL")["outputs"].get("candidate_id") or "")
+        )
+        from projects.corr_dft_v4_1.model_plugin.approval import verify_approval_record_integrity
+        if not verify_approval_record_integrity(approval):
+            raise ValueError("approved structure record failed integrity validation")
+        plan = self._bind_approved_calculation_plan(run_id, raw_plan, approval)
+        plan.require_valid()
+        structure = dict(plan.structure)
+        if (str(structure.get("artifact_id") or "") != str(approval.get("artifact_id") or "")
+                or str(structure.get("sha256") or "").lower() != str(approval.get("structure_sha256") or "").lower()):
+            raise ValueError("CalculationPlan structure reference differs from the approved Artifact ID/SHA-256")
+        stage = self.lifecycle.stage(run_id, "CALCULATION_PLAN")
+        if stage["status"] == "COMPLETED":
+            existing = stage["outputs"]
+            if existing.get("plan_id") != plan.plan_id or existing.get("plan_sha256") != plan.sha256:
+                raise FileExistsError("a different CalculationPlan is already frozen for this Project Run")
+            return {"status": "FROZEN", **existing}
+        if stage["status"] != "PENDING":
+            raise RuntimeError(f"CalculationPlan cannot be frozen from lifecycle state {stage['status']!r}")
+        workflow_stage = self.lifecycle.stage(run_id, "WORKFLOW_EXECUTION")
+        if workflow_stage["status"] != "PENDING" or workflow_stage["outputs"].get("workflow_run_id"):
+            raise RuntimeError("CalculationPlan must be frozen before any Workflow Run exists")
+        path = self._run_root(run_id) / "calculation_plan.json"
+        if path.exists():
+            previous = CalculationPlan.from_mapping(_load_json(path))
+            self._require_same_calculation_plan(plan, previous, source="Existing CalculationPlan file")
+        else:
+            _write_json(path, plan.as_dict())
+        digest = _sha256(path)
+        if digest != hashlib.sha256(json.dumps(
+            plan.as_dict(), ensure_ascii=False, sort_keys=True, indent=2, default=str
+        ).encode("utf-8").__add__(b"\n")).hexdigest():
+            # The exact on-disk file hash is recorded separately; semantic identity is plan.sha256.
+            pass
+        outputs = {
+            "plan_path": str(path),
+            "plan_id": plan.plan_id,
+            "plan_sha256": plan.sha256,
+            "plan_file_sha256": digest,
+            "approved_candidate_id": approval.get("candidate_id"),
+            "approved_structure_artifact_id": approval.get("artifact_id"),
+            "approved_structure_sha256": approval.get("structure_sha256"),
+            "workflow_run_created": False,
+        }
+        self.lifecycle.transition(
+            run_id, "CALCULATION_PLAN", "COMPLETED",
+            inputs={"approved_artifact_id": approval["artifact_id"],
+                    "approved_structure_sha256": approval["structure_sha256"]},
+            outputs=outputs,
+        )
+        self.store.event(run_id, None, "CALCULATION_PLAN_FROZEN_NO_EXECUTION", outputs)
+        return {"status": "FROZEN", **outputs}
+
+    def prepare_cp2k_inputs(
+        self,
+        run_id: str,
+        *,
+        data_analysis_api,
+        chem_scitoolkit: Mapping[str, Any],
+        data_analysis_project_root: str | Path | None = None,
+    ) -> dict:
+        """Create and register local CP2K input decks from a frozen plan and approved structure.
+
+        This function does not create a Workflow Run, call a CP2K executable,
+        connect to HPC, or submit/monitor a scheduler job.
+        """
+        if _stage_status(self.lifecycle, run_id, "MODEL_APPROVAL") != "COMPLETED":
+            raise RuntimeError("CP2K input preparation requires explicit model approval")
+        if _stage_status(self.lifecycle, run_id, "MODEL_ARTIFACT_FREEZE") != "COMPLETED":
+            raise RuntimeError("CP2K input preparation requires a frozen model Artifact")
+        if _stage_status(self.lifecycle, run_id, "CALCULATION_PLAN") != "COMPLETED":
+            raise RuntimeError("CP2K input preparation requires a frozen, validated CalculationPlan")
+        execution_stage = self.lifecycle.stage(run_id, "WORKFLOW_EXECUTION")
+        if execution_stage["status"] != "PENDING" or execution_stage["outputs"].get("workflow_run_id"):
+            raise RuntimeError("CP2K input preparation must occur before Workflow Execution")
+        calculation_outputs = self.lifecycle.stage(run_id, "CALCULATION_PLAN")["outputs"]
+        plan_path = Path(calculation_outputs.get("plan_path") or "").resolve(strict=True)
+        plan = CalculationPlan.from_mapping(_load_json(plan_path))
+        plan.require_valid()
+        if plan.plan_id != calculation_outputs.get("plan_id") or plan.sha256 != calculation_outputs.get("plan_sha256"):
+            raise ValueError("on-disk CalculationPlan differs from the lifecycle-frozen Plan")
+        if _sha256(plan_path) != calculation_outputs.get("plan_file_sha256"):
+            raise ValueError("on-disk CalculationPlan file SHA-256 differs from the frozen record")
+        approval, candidate, resolved_structure, artifact_root = self._approved_model_inputs(
+            run_id, data_analysis_api, data_analysis_project_root
+        )
+        if (str(plan.structure.get("artifact_id") or "") != str(approval["artifact_id"])
+                or str(plan.structure.get("sha256") or "").lower() != str(approval["structure_sha256"]).lower()):
+            raise ValueError("frozen CalculationPlan does not reference the exact approved structure Artifact")
+
+        stages = [item for item in plan.calculations if item.get("operation") == "cp2k.geo_opt"]
+        if len(stages) != 1:
+            raise ValueError("local MVP input preparation requires exactly one declared initial cp2k.geo_opt stage")
+        calculation = stages[0]
+        method = dict(plan.method)
+        missing_method = sorted(CalculationPlan.REQUIRED_METHOD.difference(method))
+        if missing_method:
+            raise ValueError("CalculationPlan method is missing explicit fields: " + ", ".join(missing_method))
+        cell = plan.structure.get("cell")
+        if not isinstance(cell, Mapping) or any(cell.get(key) is None for key in ("a", "b", "c", "alpha", "beta", "gamma")):
+            raise ValueError("CalculationPlan structure.cell must explicitly contain all six cell values")
+        kind_definitions = method.get("kind_definitions")
+        if not isinstance(kind_definitions, Mapping) or not kind_definitions:
+            raise ValueError("CalculationPlan must explicitly define KIND-specific basis and potential references")
+        basis_file_name = method.get("basis_file_name")
+        potential_file_name = method.get("potential_file_name")
+        if not isinstance(basis_file_name, str) or not basis_file_name.strip():
+            raise ValueError("CalculationPlan method.basis_file_name is missing")
+        if not isinstance(potential_file_name, str) or not potential_file_name.strip():
+            raise ValueError("CalculationPlan method.potential_file_name is missing")
+        for label, definition in kind_definitions.items():
+            if not isinstance(definition, Mapping) or not all(
+                isinstance(definition.get(key), str) and definition.get(key).strip()
+                for key in ("element", "basis_set", "potential")
+            ):
+                raise ValueError(f"CalculationPlan KIND {label!r} requires explicit element, basis_set and potential")
+
+        try:
+            from ase.io import read as ase_read
+        except ImportError as exc:
+            raise RuntimeError("ASE is required to map the approved extxyz structure into CP2K coordinates") from exc
+        atoms_object = ase_read(str(resolved_structure), index=0)
+        symbols = atoms_object.get_chemical_symbols()
+        positions = atoms_object.get_positions().tolist()
+        raw_atom_ids = atoms_object.arrays.get("atom_id")
+        if raw_atom_ids is None or len(raw_atom_ids) != len(symbols):
+            raise ValueError("approved structure has no complete atom_id mapping; refusing ambiguous KIND mapping")
+        atom_ids = [
+            value.decode("utf-8") if isinstance(value, bytes) else str(value)
+            for value in raw_atom_ids.tolist()
+        ]
+        if len(set(atom_ids)) != len(atom_ids) or any(not item for item in atom_ids):
+            raise ValueError("approved structure atom IDs must be non-empty and unique")
+        kind_labels_by_atom_id = (
+            plan.structure.get("kind_labels_by_atom_id")
+            or plan.structure.get("atom_kind_labels")
+            or method.get("kind_labels_by_atom_id")
+        )
+        if kind_labels_by_atom_id is None:
+            by_element: dict[str, list[str]] = {}
+            for label, definition in kind_definitions.items():
+                by_element.setdefault(str(definition["element"]), []).append(str(label))
+            if any(len(by_element.get(symbol, [])) != 1 for symbol in set(symbols)):
+                raise ValueError(
+                    "multiple KIND labels can represent the same element; provide explicit kind_labels_by_atom_id"
+                )
+            kind_labels_by_atom_id = {
+                atom_id: by_element[symbol][0] for atom_id, symbol in zip(atom_ids, symbols)
+            }
+        if not isinstance(kind_labels_by_atom_id, Mapping):
+            raise ValueError("kind_labels_by_atom_id must be an explicit atom_id-to-KIND mapping")
+        missing_atom_labels = [atom_id for atom_id in atom_ids if not kind_labels_by_atom_id.get(atom_id)]
+        if missing_atom_labels:
+            raise ValueError("CalculationPlan lacks KIND labels for atom IDs: " + ", ".join(missing_atom_labels))
+        cp2k_atoms = []
+        for atom_id, symbol, position in zip(atom_ids, symbols, positions):
+            label = str(kind_labels_by_atom_id[atom_id])
+            definition = kind_definitions.get(label)
+            if not isinstance(definition, Mapping) or str(definition.get("element")) != symbol:
+                raise ValueError(f"atom {atom_id!r} maps to inconsistent CP2K KIND {label!r}/{symbol!r}")
+            cp2k_atoms.append((label, float(position[0]), float(position[1]), float(position[2])))
+
+        builder_class = chem_scitoolkit.get("builder_class")
+        validator = chem_scitoolkit.get("validator")
+        if not callable(builder_class) or not callable(validator):
+            raise ValueError("pinned chem-scitoolkit Builder and parser/linter APIs are required")
+        scf = method.get("scf")
+        if not isinstance(scf, Mapping):
+            raise ValueError("CalculationPlan method.scf must explicitly define method, eps_scf and max_scf")
+        run_type = "GEO_OPT"
+        builder = builder_class(
+            project_name=f"{run_id}-{calculation['id']}",
+            run_type=run_type,
+            functional=str(method["xc"]),
+            cutoff_ry=float(method["cutoff_ry"]),
+            rel_cutoff_ry=float(method["rel_cutoff_ry"]),
+            ot_method=str(scf["method"]).upper() == "OT",
+            periodic=str(method["cell_periodicity"]),
+        )
+        builder_parameters = {
+            "atoms": cp2k_atoms,
+            "cell": dict(cell),
+            "kind_definitions": {str(key): dict(value) for key, value in kind_definitions.items()},
+            "total_charge": int(method["charge"]),
+            "multiplicity": int(method["multiplicity"]),
+            "uks": bool(method["uks"]),
+            "cell_periodicity": str(method["cell_periodicity"]),
+            "poisson_periodicity": str(method["poisson_periodicity"]),
+            "poisson_solver": str(method["poisson_solver"]),
+            "center_coordinates": bool(method["center_coordinates"]),
+            "basis_file_name": basis_file_name,
+            "potential_file_name": potential_file_name,
+            "xc_functional": str(method["xc"]),
+            "cutoff_ry": float(method["cutoff_ry"]),
+            "rel_cutoff_ry": float(method["rel_cutoff_ry"]),
+            "run_type": run_type,
+            "scf_method": str(scf["method"]),
+            "eps_scf": float(scf["eps_scf"]),
+            "max_scf": int(scf["max_scf"]),
+            "smearing": dict(method["smearing"]) if isinstance(method.get("smearing"), Mapping) else None,
+            "added_mos": method.get("added_mos"),
+            "mixing": dict(method["mixing"]) if isinstance(method.get("mixing"), Mapping) else None,
+            "dispersion_model": method.get("dispersion_model"),
+            "dispersion_reference_functional": method.get("dispersion_reference_functional"),
+            "dispersion_parameter_file": method.get("dispersion_parameter_file"),
+            "print_sections": list(method["print_sections"]) if isinstance(method.get("print_sections"), list) else None,
+        }
+        input_text = builder.build_finite_system(**builder_parameters)
+        if not isinstance(input_text, str) or "&GLOBAL" not in input_text or "&COORD" not in input_text or "&KIND " not in input_text:
+            raise ValueError("chem-scitoolkit Builder did not return a complete finite-system CP2K input deck")
+
+        run_root = self._run_root(run_id)
+        stage_id = str(calculation["id"])
+        safe_stage_id = "".join(char if char.isalnum() or char in "._-" else "_" for char in stage_id)
+        input_path = run_root / "derived" / "cp2k_inputs" / f"{safe_stage_id}.inp"
+        if input_path.exists():
+            raise FileExistsError(f"refusing to overwrite prepared CP2K input: {input_path}")
+        input_path.parent.mkdir(parents=True, exist_ok=True)
+        input_path.write_text(input_text, encoding="utf-8", newline="\n")
+        linter_result = None
+        staged_path = None
+        registered_result = None
+        try:
+            linter_result = validator(input_path=str(input_path), base_dir=str(input_path.parent))
+            if not isinstance(linter_result, Mapping) or linter_result.get("status") != "passed":
+                raise ValueError(
+                    "chem-scitoolkit/CP2K input parser-linter did not pass: "
+                    + json.dumps(dict(linter_result or {}), ensure_ascii=False, sort_keys=True)
+                )
+            input_sha = _sha256(input_path)
+            destination_root = artifact_root / "data" / "derived" / "pipeline_cp2k_inputs" / run_id
+            destination_root.mkdir(parents=True, exist_ok=True)
+            staged_path = destination_root / input_path.name
+            if staged_path.exists():
+                raise FileExistsError(f"refusing to overwrite Data_analysis staging file: {staged_path}")
+            shutil.copyfile(input_path, staged_path)
+            if _sha256(staged_path) != input_sha:
+                raise ValueError("Data_analysis staging copy differs from generated CP2K input SHA-256")
+            register = getattr(data_analysis_api, "register_derived_artifact", None)
+            if not callable(register):
+                raise ValueError("Data_analysis register_derived_artifact API is required")
+            registered_result = register(
+                str(artifact_root), str(staged_path),
+                source_artifact_ids=[str(approval["artifact_id"])],
+                format_id="cp2k_input",
+                source_class="computational_output",
+                parser_id="chem-scitoolkit.cp2k-input-builder",
+                parser_version=str(chem_scitoolkit.get("library_version") or "unknown"),
+                provenance={
+                    "component": "Computation--pipeline",
+                    "operation": "local_cp2k_input_preparation",
+                    "project_run_id": run_id,
+                    "builder_repository": chem_scitoolkit.get("api_repository"),
+                    "builder_commit": chem_scitoolkit.get("api_commit"),
+                    "builder_version": chem_scitoolkit.get("library_version"),
+                    "calculation_plan_id": plan.plan_id,
+                    "calculation_plan_sha256": plan.sha256,
+                    "source_structure_artifact_id": approval["artifact_id"],
+                    "source_structure_sha256": approval["structure_sha256"],
+                    "input_sha256": input_sha,
+                    "input_parameters": builder_parameters,
+                    "parser_linter_result": dict(linter_result),
+                    "remote_basis_potential_module_check": "DEFERRED_TO_EXISTING_HPC_SKILL",
+                },
+                parse_status="parsed",
+                parse_assurance="structurally_validated",
+                quality_status="not_assessed",
+                analysis_eligibility="not_assessed",
+                use_status="undecided",
+                warnings=[],
+                limitations=[
+                    "Local input preparation only; no CP2K executable or calculation was run.",
+                    "Remote CP2K module and KIND basis/potential availability must be checked by UCAS_HPC or BeiLong_HPC before submission.",
+                ],
+            )
+            if not isinstance(registered_result, Mapping):
+                raise ValueError("Data_analysis derived registration returned a non-object response")
+            artifact_id = str(registered_result.get("artifact_id") or "")
+            registered_sha = str(registered_result.get("sha256") or "").lower()
+            if not artifact_id or registered_sha != input_sha.lower():
+                raise ValueError("Data_analysis registered CP2K input ID/SHA does not match the generated bytes")
+            artifact_record = registered_result.get("artifact")
+            if not isinstance(artifact_record, Mapping) or [str(x) for x in artifact_record.get("parent_artifact_ids", [])] != [str(approval["artifact_id"])]:
+                raise ValueError("registered CP2K input Artifact must name the exact approved structure Artifact as its sole parent")
+            resolved_input = Path(data_analysis_api.resolve_artifact_path(
+                str(artifact_root), artifact_id
+            )).resolve(strict=True)
+            if not resolved_input.is_file() or _sha256(resolved_input).lower() != input_sha.lower():
+                raise ValueError("Data_analysis resolver did not return the exact generated CP2K input bytes")
+            record = {
+                "status": "PREPARED_AND_REGISTERED",
+                "project_run_id": run_id,
+                "candidate_id": approval["candidate_id"],
+                "approved_structure_artifact_id": approval["artifact_id"],
+                "approved_structure_sha256": approval["structure_sha256"],
+                "calculation_plan_id": plan.plan_id,
+                "calculation_plan_sha256": plan.sha256,
+                "builder_repository": chem_scitoolkit.get("api_repository"),
+                "builder_commit": chem_scitoolkit.get("api_commit"),
+                "builder_version": chem_scitoolkit.get("library_version"),
+                "input_path": str(input_path),
+                "data_analysis_staged_path": str(staged_path),
+                "input_artifact_id": artifact_id,
+                "input_sha256": input_sha,
+                "input_parent_artifact_ids": [str(approval["artifact_id"])],
+                "resolved_path": str(resolved_input),
+                "parser_linter_result": dict(linter_result),
+                "builder_parameters": builder_parameters,
+                "execution_status": "NOT_STARTED",
+                "workflow_run_created": False,
+                "scheduler_submission": "NOT_REQUESTED",
+                "remote_basis_potential_module_check": "DEFERRED_TO_EXISTING_HPC_SKILL",
+                "diagnostics": [],
+            }
+            report_path = run_root / "cp2k_input_preparation.json"
+            _write_json(report_path, record)
+            self.store.event(run_id, None, "CP2K_INPUTS_PREPARED", {
+                "calculation_plan_id": plan.plan_id,
+                "calculation_plan_sha256": plan.sha256,
+                "source_structure_artifact_id": approval["artifact_id"],
+                "source_structure_sha256": approval["structure_sha256"],
+                "input_artifact_id": artifact_id,
+                "input_sha256": input_sha,
+                "input_path": str(input_path),
+                "parser_linter_result": dict(linter_result),
+                "execution_started": False,
+            })
+            return {**record, "record_path": str(report_path)}
+        except Exception as exc:
+            input_path.unlink(missing_ok=True)
+            if staged_path is not None:
+                staged_path.unlink(missing_ok=True)
+            record = {
+                "status": "BLOCKED",
+                "project_run_id": run_id,
+                "approved_structure_artifact_id": approval["artifact_id"],
+                "calculation_plan_id": plan.plan_id,
+                "calculation_plan_sha256": plan.sha256,
+                "input_artifact_registered": bool(registered_result),
+                "diagnostics": [{
+                    "code": "CP2K_INPUT_PREPARATION_BLOCKED",
+                    "message": f"{type(exc).__name__}: {exc}",
+                    "blocks_execution": True,
+                }],
+                "execution_started": False,
+            }
+            report_path = run_root / "cp2k_input_preparation.json"
+            _write_json(report_path, record)
+            self.store.event(run_id, None, "CP2K_INPUT_PREPARATION_BLOCKED", record)
+            raise
+
     @staticmethod
     def _require_same_calculation_plan(candidate: CalculationPlan, frozen: CalculationPlan,
                                        *, source: str) -> None:
