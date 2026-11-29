@@ -62,6 +62,7 @@ _OPERATION_IDS = {
     "EXPLICIT_SOLVENT": "build_explicit_solvent_box",
     "TRANSITION_STATE_PATH": "build_neb_initial_path",
 }
+_UNSUPPORTED_MODEL_FAMILIES = {"CLUSTER", "FINITE_CLUSTER", "ATOM_CLUSTER", "FINITE_ATOM_CLUSTER"}
 _REQUIRED_PARAMETERS = {
     "MOLECULE": ("smiles", "random_seed"),
     "CONFORMER": ("smiles", "random_seed"),
@@ -447,8 +448,53 @@ def plan_model_recipe_from_context(
     fields = _collect_fields(records, evidence_by_id)
     source_ref_ids = {ref["evidence_id"] for ref in evidence_refs}
     approved = [dict(item) for item in approved_decisions if isinstance(item, Mapping)]
+    evidence_gaps: list[dict] = []
+    implementation_gaps: list[dict] = []
+    approved_by_subject: dict[str, dict] = {}
+    approved_decision_records: list[dict] = []
+    for raw_decision in approved:
+        decision = raw_decision.get("decision_record") if isinstance(raw_decision.get("decision_record"), Mapping) else raw_decision
+        try:
+            validate_object(decision, "DecisionRecord")
+        except (TypeError, ValueError):
+            evidence_gaps.append(evidence_gap(
+                "APPROVED_DECISION_INVALID", "approved_decisions",
+                "An approved decision does not match the existing DecisionRecord schema.",
+                "Pass a schema-valid DecisionRecord created by the existing approval flow.", evidence_refs,
+            ))
+            continue
+        if decision.get("status") != "APPROVED_BY_USER" or not decision.get("approval_ref") or decision.get("selected_value") is None:
+            evidence_gaps.append(evidence_gap(
+                "APPROVED_DECISION_NOT_FINAL", f"approved_decisions.{decision.get('decision_id', 'unknown')}",
+                "A pending proposal cannot be used as an approved model selection.",
+                "Use only an APPROVED_BY_USER DecisionRecord with its approval_ref and selected_value.", evidence_refs,
+            ))
+            continue
+        approved_by_subject[str(decision.get("subject") or "")] = dict(decision)
+        approved_decision_records.append(dict(decision))
+
+    def apply_approval(field_path: str, options: list[dict[str, Any]]) -> tuple[Any | None, list[dict[str, Any]]]:
+        decision = approved_by_subject.get(field_path)
+        if decision is None:
+            return None, options
+        selected = decision.get("selected_value")
+        match = next((item for item in options if _equivalent(item["value"], selected)), None)
+        if match is None:
+            evidence_gaps.append(evidence_gap(
+                "APPROVED_DECISION_OPTION_MISMATCH", field_path,
+                "The approved selected_value is not one of the source-backed candidates supplied to this planning input.",
+                "Reconcile the DecisionRecord with the current source-backed alternatives; do not silently apply a stale approval.",
+                decision.get("source_evidence_refs") or evidence_refs,
+            ))
+            return None, options
+        return deepcopy(match["value"]), [match]
 
     model_type_value, model_type_options, _ = _unique_confirmed(fields, "model_type")
+    approved_model_type, model_type_options = apply_approval("model_recipe.model_type", model_type_options)
+    if approved_model_type is not None:
+        model_type_value = approved_model_type
+    raw_model_type_token = str(model_type_value or "").strip().upper().replace("-", "_").replace(" ", "_")
+    unsupported_model_family = raw_model_type_token if raw_model_type_token in _UNSUPPORTED_MODEL_FAMILIES else None
     model_type = _normalise_model_type(model_type_value)
     goals = list(planning_input.get("scientific_goals") or [])
     role_value, role_options, _ = _unique_confirmed(fields, "scientific_role")
@@ -462,7 +508,7 @@ def plan_model_recipe_from_context(
     if role_value is None:
         role_value = "Generate the explicitly requested model candidate for review."
 
-    decision_records: list[dict] = []
+    decision_records: list[dict] = list(approved_decision_records)
     decision_proposals: list[dict] = []
     if len(model_type_options) > 1:
         record, proposal = _decision_proposal(
@@ -475,9 +521,23 @@ def plan_model_recipe_from_context(
         decision_proposals.append(proposal)
         model_type = None
 
-    evidence_gaps: list[dict] = []
-    implementation_gaps: list[dict] = []
-    if model_type is None and not decision_proposals:
+    if unsupported_model_family:
+        implementation_gaps.append(evidence_gap(
+            "FINITE_CLUSTER_BUILDER_UNAVAILABLE", "model_recipe.model_type",
+            f"The requested finite-cluster family {unsupported_model_family} has no generic registered high-level structure builder in this Pipeline baseline.",
+            "This is an implementation/tooling gap, not a request for the user to supply atom coordinates or a graph.",
+            evidence_refs,
+        ))
+        # A cluster is not a member of the existing ModelRecipe.model_type enum.
+        required_cluster_capability = {
+            "capability_id": "structure_builder.finite_cluster",
+            "model_type": unsupported_model_family,
+            "route_status": "UNSUPPORTED",
+            "reason": "No generic finite-cluster model builder is registered.",
+        }
+    else:
+        required_cluster_capability = None
+    if model_type is None and not decision_proposals and not unsupported_model_family:
         evidence_gaps.append(evidence_gap(
             "MODEL_FAMILY_UNRESOLVED", "model_recipe.model_type",
             "The Manifest planning input does not contain one uniquely confirmed model family.",
@@ -490,6 +550,25 @@ def plan_model_recipe_from_context(
     charge, charge_options, _ = _unique_confirmed(fields, "charge")
     multiplicity, multiplicity_options, _ = _unique_confirmed(fields, "multiplicity")
     spin_label, spin_options, _ = _unique_confirmed(fields, "spin_label")
+    for field_name, field_path in (
+        ("composition", "model_recipe.composition"),
+        ("topology", "model_recipe.topology"),
+        ("charge", "model_recipe.electronic_state.charge"),
+        ("multiplicity", "model_recipe.electronic_state.multiplicity"),
+        ("spin_label", "model_recipe.electronic_state.spin_label"),
+    ):
+        selected, selected_options = apply_approval(field_path, locals()[field_name + "_options"])
+        if selected is not None:
+            if field_name == "composition":
+                composition, composition_options = selected, selected_options
+            elif field_name == "topology":
+                topology, topology_options = selected, selected_options
+            elif field_name == "charge":
+                charge, charge_options = selected, selected_options
+            elif field_name == "multiplicity":
+                multiplicity, multiplicity_options = selected, selected_options
+            elif field_name == "spin_label":
+                spin_label, spin_options = selected, selected_options
     if len(composition_options) > 1:
         record, proposal = _decision_proposal(
             field_path="model_recipe.composition", options=composition_options,
@@ -559,6 +638,8 @@ def plan_model_recipe_from_context(
     operation = None
     plugin_id = "unresolved"
     route_status = "IMPLEMENTATION_GAP"
+    if required_cluster_capability is not None:
+        required_capabilities.append(required_cluster_capability)
     if model_type is not None:
         route = _route_for(model_type, capability_routes)
         route_status = str(route.get("status") or "UNSUPPORTED").upper()
@@ -616,6 +697,10 @@ def plan_model_recipe_from_context(
 
     composition_refs = next((x["evidence_refs"] for x in composition_options if _equivalent(x["value"], composition)), [])
     topology_refs = next((x["evidence_refs"] for x in topology_options if _equivalent(x["value"], topology)), [])
+    if composition is not None and not isinstance(composition, Mapping):
+        composition = {"declared_composition": deepcopy(composition), "normalized_element_counts": False}
+    if topology is not None and not isinstance(topology, Mapping):
+        topology = {"source_description": str(topology), "normalized_connectivity": False}
     electronic_refs: list[dict] = []
     for options, value in ((charge_options, charge), (multiplicity_options, multiplicity), (spin_options, spin_label)):
         if value is not None:
@@ -665,8 +750,14 @@ def plan_model_recipe_from_context(
             },
             "construction_steps": construction_steps,
             "constraints": [
-                str(item["value"]) for item in fields.get("constraints", [])
-                if item["confirmed"] and isinstance(item["value"], str) and item["value"].strip()
+                str(text) for group, record in records if group == "scientific_constraints"
+                and _confirmed_value(record, evidence_by_id)
+                for text in (
+                    [_value(record)] if isinstance(_value(record), str)
+                    else ([ _value(record).get("description") ] if isinstance(_value(record), Mapping) and _value(record).get("description")
+                          else ([x for x in _value(record) if isinstance(x, str)] if isinstance(_value(record), list) else []))
+                )
+                if text and str(text).strip()
             ],
             "validation_contract": {
                 "execution_status": "NOT_EXECUTED",
@@ -716,7 +807,7 @@ def plan_model_recipe_from_context(
             }
 
     if implementation_gaps:
-        status = "TOOL_UNAVAILABLE" if any(g["code"] == "MODEL_BUILDER_UNAVAILABLE" for g in implementation_gaps) else "IMPLEMENTATION_GAP"
+        status = "TOOL_UNAVAILABLE" if any(g["code"] in {"MODEL_BUILDER_UNAVAILABLE", "FINITE_CLUSTER_BUILDER_UNAVAILABLE"} for g in implementation_gaps) else "IMPLEMENTATION_GAP"
     elif decision_proposals:
         status = "DECISION_REQUIRED"
     elif evidence_gaps:
