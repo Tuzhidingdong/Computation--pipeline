@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -416,7 +417,7 @@ def test_manifest_model_specs_generate_real_ase_structure_and_preserve_field_pro
         {"plugin_config": _plugin_config()},
         data_analysis_api=api,
         preview_renderer=None,
-        validator=_candidate_validator,
+        # validator=None selects the production validate_candidate implementation.
         project_profile=_profile(),
         data_analysis_project_root=artifact_root,
     )
@@ -431,7 +432,26 @@ def test_manifest_model_specs_generate_real_ase_structure_and_preserve_field_pro
     persisted_atoms = ase_read(str(structure), index=0)
     assert persisted_atoms.get_chemical_symbols() == ["Cu", "O"]
     assert persisted_atoms.arrays["atom_id"].tolist() == ["Cu-1", "O-1"]
+    expected_positions = [
+        [0.0, 0.0, 0.0],
+        [2.0 * math.cos(math.radians(15.0)), 2.0 * math.sin(math.radians(15.0)), 0.0],
+    ]
+    for actual, expected in zip(persisted_atoms.get_positions().tolist(), expected_positions):
+        assert actual == pytest.approx(expected, abs=1e-8)
     assert topology.is_file() and metadata.is_file()
+    topology_record = json.loads(topology.read_text(encoding="utf-8"))
+    assert [atom["atom_id"] for atom in topology_record["atoms"]] == ["Cu-1", "O-1"]
+    assert [atom["element"] for atom in topology_record["atoms"]] == ["Cu", "O"]
+    for atom, expected in zip(topology_record["atoms"], expected_positions):
+        assert atom["position"] == pytest.approx(expected, abs=1e-8)
+    assert topology_record["bonds"] == [{
+        "atom1": "Cu-1", "atom2": "O-1", "kind": "coordination",
+        "distance_range_angstrom": [1.5, 2.5],
+    }]
+    assert topology_record["fragments"] == {"oxygen-fragment": {"atom_ids": ["O-1"]}}
+    assert candidate["validation_report"]["status"] == "PASS"
+    assert candidate["validation_report"]["diagnostics"] == []
+    assert candidate["validation_report"]["bond_count"] == 1
     assert (run_root / "model_candidates").is_dir()
     assert candidate["artifact"]["source_system"] == "Data_analysis"
     assert candidate["artifact"]["verified"] is True
