@@ -371,7 +371,7 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
                 "pipeline_contracts.scientific_planning.planning_orchestrator.prepare_manifest_model_planning",
                 return_value=planning,
             ), patch(
-                "pipeline_contracts.project_pipeline._load_required_model_flow_function"
+                "pipeline_contracts.scientific_planning.planning_orchestrator._load_required_model_flow_function"
             ) as builder_resolver:
                 result = pipeline.generate_models(
                     run_id, None, data_analysis_api=api,
