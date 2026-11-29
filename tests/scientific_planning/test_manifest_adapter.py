@@ -162,6 +162,8 @@ def test_claim_status_and_evidence_lineage_are_not_promoted_or_rewritten():
     assert goal["claim_id"] == "claim-goal-1"
     assert goal["claim_status"] == "requires_confirmation"
     assert goal["raw_value"] == "SYNTHETIC_TEST question"
+    assert goal["raw_claim"]["label"] == "Research question"
+    assert goal["raw_claim"]["source"] == {"part": "word/document.xml", "paragraph": 2}
     assert goal["evidence_ids"] == ["ev-p1"]
     assert goal["docx_locators"] == [{
         "evidence_id": "ev-p1",
