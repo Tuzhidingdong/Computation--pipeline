@@ -2,15 +2,18 @@
 
 This integration consumes the exact `cp2k_input` Artifact registered by `project prepare-inputs`. It does not call the CST input Builder and does not register a second CP2K input Artifact.
 
-## Fixed dependencies
+## Fixed dependencies and current integration provenance
 
-- Pipeline integration branch: `feat/prepared-cp2k-input-handoff-20261129`
-- Input producer: PR #19 branch `agent-b/manifest-model-real-input-20261129`
-- Existing executor: PR #1 branch `agent-b/pipeline-mock-contracts-20261127`
+- Pipeline integration PR: [#37](https://github.com/Tuzhidingdong/Computation--pipeline/pull/37)
+- Pipeline integration branch: `integration/manifest-prepared-input-handoff-20261130`
+- Manifest-first / T1–T4 parent: PR #31 branch `integration/t1-t4-evidence-dossier-20261129`, HEAD `29bb11cbf6ab20f5ca8857ff85f3fdf5d13515b4`
+- DFT profile layer retained from PR #33 HEAD `ec9b67ec6e521f07eb939fc91ff8d0edbbff95a2`
+- Prepared-input consumer source: PR #21 HEAD `86cca4a219dd642e2e4c18819b3a4d204eaba4f2` (ported as a patch onto the current integration; PR #21 itself is not merged)
+- Existing real execution path: the parent Pipeline `RealCP2KWorkflowAdapter` / `WorkflowController`, extended to consume the persisted prepared-input handoff; no separate scheduler executor is introduced.
 - Data_analysis source: `1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11`
 - chem-scitoolkit source: `fcdb0405b0336a50bab46947039a700505a2a00a`
 
-The integration branch is based on PR #19 HEAD, which already contains the exact PR #1 executor HEAD. It adds only the prepared-input consumer, ProjectPipeline/CLI handoff, tests and this runbook.
+The current ProjectPipeline producer is `prepare_cp2k_inputs()` on PR #37. It invokes the pinned chem-scitoolkit Builder/validator and registers the input using the pinned Data_analysis API. PR #37 adds the consumer that re-resolves and SHA-verifies that same registered Artifact; it does not replace the producer or duplicate the real executor.
 
 ## Runtime requirements
 
