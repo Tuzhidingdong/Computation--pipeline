@@ -421,7 +421,9 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
                 "planning_input_sha256": "d" * 64,
             }
 
+            builder_calls = {"count": 0}
             def build(recipe_input, *, output_dir):
+                builder_calls["count"] += 1
                 self.assertEqual(recipe_input["recipe_id"], recipe["recipe_id"])
                 candidate_dir = Path(output_dir) / "candidate-001"
                 candidate_dir.mkdir(parents=True)
@@ -491,6 +493,68 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
             self.assertFalse(result["calculation_plan_created"])
             workflow_count = pipeline.store._db.execute("SELECT COUNT(*) AS n FROM workflow_runs").fetchone()["n"]
             self.assertEqual(workflow_count, 0)
+
+            # Once the existing Lifecycle reaches AWAITING_APPROVAL, retry is a read
+            # of the same immutable result, not another Builder or Artifact registration.
+            retry = pipeline.generate_models(
+                run_id, None, data_analysis_api=api,
+                preview_renderer=preview, data_analysis_project_root=da_root,
+            )
+            self.assertTrue(retry["idempotent_reuse"])
+            self.assertEqual(builder_calls["count"], 1)
+            self.assertEqual(len(api.registrations), 1)
+            self.assertEqual(len(api.intake_ids), 1)
+            pipeline.close()
+
+    def test_task3_failure_result_is_reused_instead_of_running_builder_twice(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline, run_id, _ = self._make_run(root)
+            da_root = root / "data-analysis"
+            da_root.mkdir()
+            api = _FakeDataAnalysis(da_root)
+            recipe = {"schema_version": "1.0.0", "recipe_id": "SYNTHETIC_TEST-blocked", "model_type": "MOLECULE"}
+            planning = {
+                "status": "READY",
+                "planning": {"bundle_id": "SYNTHETIC_TEST-bundle", "bundle_sha256": "c" * 64, "files": {}},
+                "model_recipe": recipe,
+                "model_recipe_sha256": "b" * 64,
+                "planning_input": {"evidence_refs": []},
+                "planning_input_sha256": "d" * 64,
+            }
+            calls = {"builder": 0}
+
+            def unavailable_builder(recipe_input, *, output_dir):
+                calls["builder"] += 1
+                return {
+                    "status": "IMPLEMENTATION_GAP",
+                    "candidate_structures": [],
+                    "provenance": {"recipe_id": recipe_input["recipe_id"], "synthetic": True},
+                    "diagnostics": [{"code": "SYNTHETIC_TEST_BUILDER_GAP"}],
+                }
+
+            with patch(
+                "pipeline_contracts.scientific_planning.planning_orchestrator.prepare_manifest_model_planning",
+                return_value=planning,
+            ), patch(
+                "pipeline_contracts.scientific_planning.planning_orchestrator._load_required_model_flow_function",
+                return_value=unavailable_builder,
+            ):
+                first = pipeline.generate_models(
+                    run_id, None, data_analysis_api=api,
+                    preview_renderer=None, data_analysis_project_root=da_root,
+                )
+                second = pipeline.generate_models(
+                    run_id, None, data_analysis_api=api,
+                    preview_renderer=None, data_analysis_project_root=da_root,
+                )
+
+            self.assertEqual(first["status"], "IMPLEMENTATION_GAP")
+            self.assertEqual(second["status"], "IMPLEMENTATION_GAP")
+            self.assertEqual(calls["builder"], 1)
+            self.assertEqual(api.registrations, [])
+            self.assertEqual(api.intake_ids, [])
+            self.assertEqual(pipeline.lifecycle.stage(run_id, "MODEL_GENERATE")["status"], "PENDING")
             pipeline.close()
 
 
