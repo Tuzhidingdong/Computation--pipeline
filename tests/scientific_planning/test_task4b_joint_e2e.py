@@ -514,6 +514,307 @@ class TestTask4BActualJointE2E(unittest.TestCase):
             finally:
                 pipeline.close()
 
+
+    def test_production_literature_engine_projects_task2_decisions_and_approval_round_trips(self):
+        from pipeline_contracts.scientific_planning import (
+            manifest_adapter,
+            model_recipe_planner,
+            structure_generation_adapter,
+        )
+        import pipeline_contracts.scientific_planning.literature_engine as literature_engine
+
+        provider_calls = []
+
+        def synthetic_literature_search(query, databases, *, max_records, max_calls):
+            provider_calls.append((query, list(databases)))
+            return [], [{"provider": SYNTHETIC_TEST, "status": "NO_RESULTS", "query": query}]
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = ProjectPipeline(root / "workflow.sqlite", root / "runs")
+            da_root = root / "data-analysis"
+            api = RecordingFakeDataAnalysisAPI(da_root)
+            manifest, frozen_bytes, _ = _make_manifest_and_endpoints(root)
+            parent_run_id, _ = _new_parent_run(pipeline, root, manifest, frozen_bytes)
+            call_order = []
+            task2_results = []
+            task2_approved_inputs = []
+            task3_results = []
+            real_t1 = manifest_adapter.adapt_manifest_for_scientific_planning
+            real_t2 = model_recipe_planner.plan_model_recipe_from_context
+            real_t3 = structure_generation_adapter.execute_model_recipe
+
+            def task1_recording(*args, **kwargs):
+                call_order.append("T1")
+                return real_t1(*args, **kwargs)
+
+            def task2_recording(planning_input, **kwargs):
+                call_order.append("T2")
+                task2_approved_inputs.append(list(kwargs.get("approved_decisions") or []))
+                result = real_t2(planning_input, **kwargs)
+                task2_results.append(result)
+                return result
+
+            def task3_recording(model_recipe, **kwargs):
+                call_order.append("T3")
+                result = real_t3(model_recipe, **kwargs)
+                task3_results.append(result)
+                return result
+
+            try:
+                with (
+                    patch.object(manifest_adapter, "adapt_manifest_for_scientific_planning",
+                                 side_effect=task1_recording),
+                    patch.object(model_recipe_planner, "plan_model_recipe_from_context",
+                                 side_effect=task2_recording),
+                    patch.object(structure_generation_adapter, "execute_model_recipe",
+                                 side_effect=task3_recording),
+                    patch.object(literature_engine, "_search_with_lookup",
+                                 side_effect=synthetic_literature_search),
+                ):
+                    generated = pipeline.generate_models(
+                        parent_run_id, None,
+                        data_analysis_api=api,
+                        preview_renderer=render_geometry_preview,
+                        data_analysis_project_root=da_root,
+                    )
+                    self.assertEqual(generated["status"], "DECISION_REQUIRED")
+                    self.assertEqual(len(task2_results), 1)
+                    task2_result = task2_results[0]
+                    task2_proposals = task2_result["decision_proposals"]
+                    self.assertTrue(task2_proposals)
+                    self.assertEqual(task3_results, [])
+                    self.assertEqual(api.events, [])
+
+                    model_stage = pipeline.lifecycle.stage(parent_run_id, "MODEL_GENERATE")
+                    outputs = model_stage.get("outputs") or {}
+                    context = json.loads(Path(outputs["planner_context_path"]).read_text(encoding="utf-8"))
+                    result_path = Path(context["model_recipe_planner_result_path"])
+                    persisted_task2 = json.loads(result_path.read_text(encoding="utf-8"))
+                    self.assertEqual(persisted_task2["decision_proposals"], task2_proposals)
+                    bundle = json.loads(Path(outputs["planning_bundle_path"]).read_text(encoding="utf-8"))
+                    bundle_sha = bundle["planning_metadata"]["object_sha256"]
+                    self.assertEqual(
+                        canonical_sha256({key: value for key, value in bundle.items()
+                                          if key != "planning_metadata"}),
+                        bundle_sha,
+                    )
+
+                    # Exercise the real public research path; no test helper writes a Dossier.
+                    research_result = pipeline.research_scientific(
+                        parent_run_id,
+                        skill_executor=None,
+                        allow_external_ai=False,
+                        full_text_enabled=False,
+                        max_records=2,
+                        max_calls=1,
+                    )
+                    dossier = pipeline.scientific_decisions(parent_run_id)
+                    self.assertEqual(research_result["dossier_id"], dossier["dossier_id"])
+                    self.assertEqual(dossier["project_run_id"], parent_run_id)
+                    self.assertEqual(
+                        dossier["dossier_sha256"],
+                        canonical_sha256({key: value for key, value in dossier.items()
+                                          if key != "dossier_sha256"}),
+                    )
+                    lineage = dossier["model_recipe_planning_provenance"]
+                    self.assertEqual(lineage["planning_bundle_sha256"], bundle_sha)
+                    self.assertEqual(lineage["planning_bundle_sha256_status"], "VERIFIED")
+                    self.assertEqual(
+                        lineage["task2_result_file_sha256"],
+                        hashlib.sha256(result_path.read_bytes()).hexdigest(),
+                    )
+                    recipe = persisted_task2.get("model_recipe")
+                    if isinstance(recipe, dict) and recipe.get("planning_metadata", {}).get("object_sha256"):
+                        self.assertEqual(lineage["model_recipe_sha256"],
+                                         recipe["planning_metadata"]["object_sha256"])
+                        self.assertEqual(lineage["model_recipe_sha256_status"], "VERIFIED")
+                    else:
+                        self.assertIsNone(lineage["model_recipe_sha256"])
+                        self.assertEqual(lineage["model_recipe_sha256_status"], "NOT_VERIFIED")
+
+                    decisions = {item["decision_id"]: item for item in dossier["decisions"]}
+                    evidence_by_id = {item["evidence_id"]: item for item in dossier["evidence_matrix"]}
+                    self.assertEqual(len(decisions), len(task2_proposals))
+                    for proposal in task2_proposals:
+                        decision = decisions[proposal["decision_id"]]
+                        record = proposal["decision_record"]
+                        self.assertEqual(decision["subject"], proposal["subject"])
+                        self.assertEqual(decision["question"], proposal["question"])
+                        self.assertEqual(decision["task2_decision_record"], record)
+                        self.assertEqual(decision["status"], "PROPOSED")
+                        self.assertEqual(decision["approval_status"], "PENDING")
+                        self.assertIsNone(decision["selected_option_id"])
+                        self.assertIsNone(decision["assessment"]["option_id"])
+                        self.assertEqual(decision["assessment"]["status"],
+                                         "NO_RECOMMENDATION_INSUFFICIENT_EVIDENCE")
+                        candidates = record["candidates"]
+                        self.assertEqual(
+                            [item["option_id"] for item in decision["options"]],
+                            [item["candidate_id"] for item in candidates],
+                        )
+                        for option, candidate in zip(decision["options"], candidates):
+                            self.assertEqual(option["value"], candidate["value"])
+                            self.assertEqual(option["source_evidence_refs"], candidate["evidence_refs"])
+                            self.assertEqual(option["polarity"], "UNASSESSED")
+                            self.assertEqual(option["assessment_status"], "NOT_ASSESSED")
+                            self.assertEqual(option["evidence_relation"], "CANDIDATE_SOURCE_PROVENANCE_ONLY")
+                            for evidence_ref in candidate["evidence_refs"]:
+                                row = evidence_by_id[evidence_ref["evidence_id"]]
+                                self.assertEqual(row["source_evidence_ref"], evidence_ref)
+                                self.assertEqual(row["polarity"], "UNASSESSED")
+                                self.assertEqual(row["publication_reliability"], "NOT_ASSESSED")
+
+                    # A stale/unknown option is rejected before a child Run or approvals exist.
+                    model_type_proposal = next(
+                        item for item in task2_proposals if item["subject"] == "model_recipe.model_type"
+                    )
+                    def table_counts():
+                        names = ("project_lifecycle_runs", "scientific_decision_records",
+                                 "model_approval_records", "workflow_runs")
+                        return {
+                            name: pipeline.store._db.execute(
+                                f"SELECT COUNT(*) AS n FROM {name}"
+                            ).fetchone()["n"]
+                            for name in names
+                        }
+                    before = table_counts()
+                    with self.assertRaises(ValueError):
+                        pipeline.approve_scientific_decision(
+                            parent_run_id,
+                            decision_id=model_type_proposal["decision_id"],
+                            option_id="SYNTHETIC_TEST_stale_option",
+                            approved_by="SYNTHETIC_TEST reviewer",
+                            rationale="SYNTHETIC_TEST stale option must be rejected.",
+                            data_analysis_api=api,
+                            data_analysis_project_root=da_root,
+                        )
+                    self.assertEqual(table_counts(), before)
+                    self.assertEqual(task3_results, [])
+                    self.assertEqual(api.events, [])
+
+                    selected = next(
+                        item for item in model_type_proposal["decision_record"]["candidates"]
+                        if item["value"] == "TRANSITION_STATE_PATH"
+                    )
+                    approval = pipeline.approve_scientific_decision(
+                        parent_run_id,
+                        decision_id=model_type_proposal["decision_id"],
+                        option_id=selected["candidate_id"],
+                        approved_by="SYNTHETIC_TEST reviewer",
+                        rationale="SYNTHETIC_TEST explicit choice from the persisted production Dossier.",
+                        data_analysis_api=api,
+                        data_analysis_project_root=da_root,
+                    )
+                    child_run_id = approval["new_project_run_id"]
+                    self.assertEqual(approval["planning_status"], "READY")
+                    self.assertEqual(task3_results, [])
+                    attached = pipeline.lifecycle.approved_scientific_decisions_for_revision(child_run_id)
+                    self.assertEqual(len(attached), 1)
+                    self.assertEqual(attached[0]["option_id"], selected["candidate_id"])
+
+                    final_result = pipeline.generate_models(
+                        child_run_id, None,
+                        data_analysis_api=api,
+                        preview_renderer=render_geometry_preview,
+                        data_analysis_project_root=da_root,
+                    )
+                    self.assertEqual(final_result["status"], "AWAITING_APPROVAL")
+                    self.assertEqual(len(task3_results), 1)
+                    approved_inputs = task2_approved_inputs[-1]
+                    self.assertEqual(len(approved_inputs), 1)
+                    approved_record = approved_inputs[0]
+                    self.assertEqual(approved_record["status"], "APPROVED_BY_USER")
+                    self.assertEqual(approved_record["decision_id"], model_type_proposal["decision_id"])
+                    self.assertEqual(approved_record["selected_value"], "TRANSITION_STATE_PATH")
+                    self.assertEqual(approved_record["approval_ref"]["object_id"],
+                                     attached[0]["decision_record_id"])
+                    final_task2 = task2_results[-1]
+                    self.assertFalse(any(
+                        item.get("decision_id") == model_type_proposal["decision_id"]
+                        for item in final_task2.get("decision_proposals", [])
+                    ))
+                    retained = [
+                        item for item in final_task2["model_recipe"]["decision_records"]
+                        if item.get("decision_id") == model_type_proposal["decision_id"]
+                        and item.get("status") == "APPROVED_BY_USER"
+                    ]
+                    self.assertEqual(len(retained), 1)
+                    self.assertEqual(call_order[-3:], ["T1", "T2", "T3"])
+                    self.assertEqual(task3_results[0]["status"], "STRUCTURES_BUILT")
+                    self.assertEqual(len(api.registrations), 1)
+                    self.assertFalse(final_result["workflow_created"])
+                    self.assertFalse(final_result["calculation_plan_created"])
+            finally:
+                pipeline.close()
+
+    def test_production_task2_missing_evidence_refs_blocks_dossier_before_side_effects(self):
+        from pipeline_contracts.scientific_planning import (
+            manifest_adapter,
+            model_recipe_planner,
+            structure_generation_adapter,
+        )
+        import pipeline_contracts.scientific_planning.literature_engine as literature_engine
+
+        def synthetic_literature_search(query, databases, *, max_records, max_calls):
+            return [], [{"provider": SYNTHETIC_TEST, "status": "NO_RESULTS", "query": query}]
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = ProjectPipeline(root / "workflow.sqlite", root / "runs")
+            da_root = root / "data-analysis"
+            api = RecordingFakeDataAnalysisAPI(da_root)
+            manifest, frozen_bytes, _ = _make_manifest_and_endpoints(root)
+            run_id, _ = _new_parent_run(pipeline, root, manifest, frozen_bytes)
+            task3_calls = []
+            real_t3 = structure_generation_adapter.execute_model_recipe
+
+            def task3_recording(*args, **kwargs):
+                task3_calls.append(True)
+                return real_t3(*args, **kwargs)
+
+            try:
+                with (
+                    patch.object(structure_generation_adapter, "execute_model_recipe",
+                                 side_effect=task3_recording),
+                    patch.object(literature_engine, "_search_with_lookup",
+                                 side_effect=synthetic_literature_search),
+                ):
+                    proposal = pipeline.generate_models(
+                        run_id, None,
+                        data_analysis_api=api,
+                        preview_renderer=render_geometry_preview,
+                        data_analysis_project_root=da_root,
+                    )
+                    self.assertEqual(proposal["status"], "DECISION_REQUIRED")
+                    stage = pipeline.lifecycle.stage(run_id, "MODEL_GENERATE")
+                    context = json.loads(Path(stage["outputs"]["planner_context_path"]).read_text(encoding="utf-8"))
+                    result_path = Path(context["model_recipe_planner_result_path"])
+                    task2_result = json.loads(result_path.read_text(encoding="utf-8"))
+                    self.assertTrue(task2_result["decision_proposals"])
+                    for proposal_item in task2_result["decision_proposals"]:
+                        for candidate in proposal_item["decision_record"]["candidates"]:
+                            candidate["evidence_refs"] = []
+                        for option in proposal_item["options"]:
+                            option["evidence_refs"] = []
+                    _write_json(result_path, task2_result)
+
+                    with self.assertRaisesRegex(ValueError, "Task 2 EvidenceRefs missing/changed"):
+                        pipeline.research_scientific(
+                            run_id,
+                            skill_executor=None,
+                            allow_external_ai=False,
+                            full_text_enabled=False,
+                            max_records=1,
+                            max_calls=1,
+                        )
+                    self.assertFalse((pipeline._run_root(run_id) / "scientific_research").exists())
+                    self.assertEqual(task3_calls, [])
+                    self.assertEqual(api.events, [])
+                    self.assertEqual(api.registrations, [])
+            finally:
+                pipeline.close()
+
     def test_stale_attached_dossier_stops_before_task2_builder_or_artifact_side_effects(self):
         from pipeline_contracts.scientific_planning import (
             manifest_adapter,

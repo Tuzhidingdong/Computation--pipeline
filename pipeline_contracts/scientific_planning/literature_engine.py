@@ -214,33 +214,121 @@ def _prior_decision_resolution(field_path, prior_decisions, bundle_decisions=())
 
 
 def _task2_planning_result(pipeline, run_id, manifest, bundle):
-    stage=pipeline.lifecycle.stage(run_id,"MODEL_GENERATE"); outputs=stage.get("outputs") or {}
-    ctx=outputs.get("planner_context_path"); bsha=str(((bundle or {}).get("planning_metadata") or {}).get("object_sha256") or "")
-    if not ctx: return None,{"status":"NOT_AVAILABLE","planning_bundle_sha256":bsha or None}
-    cp=Path(ctx)
-    if not cp.is_file(): raise ValueError("Recorded Task 4 planner context is missing")
-    context=json.loads(cp.read_text(encoding="utf-8")); result_path=context.get("model_recipe_planner_result_path")
-    if not result_path: return None,{"status":"NOT_AVAILABLE","planning_bundle_sha256":bsha or None}
-    rp=Path(str(result_path))
-    if not rp.is_file(): raise ValueError("Recorded Task 2 result file is missing")
-    result=json.loads(rp.read_text(encoding="utf-8")); prov=result.get("provenance") if isinstance(result.get("provenance"),Mapping) else {}
-    if str(prov.get("project_run_id") or "")!=str(run_id): raise ValueError("Task 2 result Project Run ID mismatch")
-    mp=pipeline._run_root(run_id)/"manifest.json"; msha=hashlib.sha256(mp.read_bytes()).hexdigest() if mp.is_file() else ""
-    dsha=str(prov.get("manifest_sha256") or ""); source=str((manifest.get("source_document") or {}).get("sha256") or "")
-    if msha and dsha and msha.lower()!=dsha.lower(): raise ValueError("Task 2 Manifest SHA-256 mismatch")
-    if source and prov.get("frozen_docx_sha256") and source.lower()!=str(prov["frozen_docx_sha256"]).lower(): raise ValueError("Task 2 Frozen DOCX SHA-256 mismatch")
-    recipe=result.get("model_recipe"); meta=recipe.get("planning_metadata") if isinstance(recipe,Mapping) else {}
-    rsha=str((meta or {}).get("object_sha256") or "")
-    if rsha and not _is_sha256(rsha): raise ValueError("ModelRecipe SHA-256 malformed")
-    if bsha and not _is_sha256(bsha): raise ValueError("PlanningBundle SHA-256 malformed")
-    if recipe and msha:
-        upstream=str((meta.get("upstream_sha256s") or {}).get("manifest") or "")
-        if upstream and upstream.lower()!=msha.lower(): raise ValueError("ModelRecipe upstream Manifest SHA-256 mismatch")
-    return result,{"status":str(result.get("status") or "UNKNOWN"),"task2_planner":"pipeline.model_recipe_planner/1.0.0",
-        "project_run_id":run_id,"manifest_sha256":msha or dsha or None,"frozen_docx_sha256":source or prov.get("frozen_docx_sha256"),
-        "planning_bundle_sha256":bsha or None,"model_recipe_sha256":rsha or None,
-        "task2_result_file_sha256":hashlib.sha256(rp.read_bytes()).hexdigest()}
+    """Load Task 2's persisted result and verify any claimed canonical object hashes."""
+    stage = pipeline.lifecycle.stage(run_id, "MODEL_GENERATE")
+    outputs = stage.get("outputs") or {}
+    context_path = outputs.get("planner_context_path")
 
+    def verified_object_sha(value, label):
+        if not isinstance(value, Mapping):
+            return None, "NOT_VERIFIED"
+        metadata = value.get("planning_metadata")
+        if not isinstance(metadata, Mapping):
+            return None, "NOT_VERIFIED"
+        declared = str(metadata.get("object_sha256") or "").lower()
+        if not declared:
+            return None, "NOT_VERIFIED"
+        if not _is_sha256(declared):
+            raise ValueError(f"{label} object_sha256 is malformed")
+        body = {key: item for key, item in value.items() if key != "planning_metadata"}
+        if canonical_sha256(body) != declared:
+            raise ValueError(f"{label} canonical SHA-256 does not match its payload")
+        return declared, "VERIFIED"
+
+    bundle_sha, bundle_sha_status = verified_object_sha(bundle, "PlanningBundle")
+    stage_bundle_sha = str(outputs.get("planning_bundle_sha256") or "").lower()
+    if stage_bundle_sha and bundle_sha and stage_bundle_sha != bundle_sha:
+        raise ValueError("MODEL_GENERATE PlanningBundle SHA-256 differs from the persisted PlanningBundle")
+    if not context_path:
+        return None, {
+            "status": "NOT_AVAILABLE",
+            "planning_bundle_sha256": bundle_sha,
+            "planning_bundle_sha256_status": bundle_sha_status,
+            "model_recipe_sha256": None,
+            "model_recipe_sha256_status": "NOT_VERIFIED",
+            "selection_records_status": "NOT_AVAILABLE",
+        }
+
+    context_file = Path(context_path)
+    if not context_file.is_file():
+        raise ValueError("Recorded Task 4 planner context is missing")
+    context = json.loads(context_file.read_text(encoding="utf-8"))
+    result_path = context.get("model_recipe_planner_result_path")
+    if not result_path:
+        return None, {
+            "status": "NOT_AVAILABLE",
+            "planning_bundle_sha256": bundle_sha,
+            "planning_bundle_sha256_status": bundle_sha_status,
+            "model_recipe_sha256": None,
+            "model_recipe_sha256_status": "NOT_VERIFIED",
+            "selection_records_status": "NOT_AVAILABLE",
+        }
+    result_file = Path(str(result_path))
+    if not result_file.is_file():
+        raise ValueError("Recorded Task 2 result file is missing")
+    result = json.loads(result_file.read_text(encoding="utf-8"))
+    if not isinstance(result, Mapping):
+        raise ValueError("Task 2 planner result is not a JSON object")
+    task2_provenance = result.get("provenance") if isinstance(result.get("provenance"), Mapping) else {}
+    if str(task2_provenance.get("project_run_id") or "") != str(run_id):
+        raise ValueError("Task 2 result Project Run ID mismatch")
+
+    manifest_path = pipeline._run_root(run_id) / "manifest.json"
+    actual_manifest_sha = hashlib.sha256(manifest_path.read_bytes()).hexdigest() if manifest_path.is_file() else ""
+    declared_manifest_sha = str(task2_provenance.get("manifest_sha256") or "").lower()
+    if actual_manifest_sha and declared_manifest_sha and actual_manifest_sha.lower() != declared_manifest_sha:
+        raise ValueError("Task 2 Manifest SHA-256 mismatch")
+    source_sha = str((manifest.get("source_document") or {}).get("sha256") or "").lower()
+    declared_docx_sha = str(task2_provenance.get("frozen_docx_sha256") or "").lower()
+    if source_sha and declared_docx_sha and source_sha != declared_docx_sha:
+        raise ValueError("Task 2 Frozen DOCX SHA-256 mismatch")
+
+    recipe = result.get("model_recipe")
+    recipe_sha, recipe_sha_status = verified_object_sha(recipe, "ModelRecipe")
+    recipe_metadata = recipe.get("planning_metadata") if isinstance(recipe, Mapping) else {}
+    upstream = recipe_metadata.get("upstream_sha256s") if isinstance(recipe_metadata, Mapping) else {}
+    if isinstance(upstream, Mapping):
+        upstream_manifest = str(upstream.get("manifest") or "").lower()
+        if upstream_manifest and actual_manifest_sha and upstream_manifest != actual_manifest_sha.lower():
+            raise ValueError("Task 2 ModelRecipe upstream Manifest SHA-256 mismatch")
+        upstream_docx = str(upstream.get("frozen_docx") or "").lower()
+        if upstream_docx and source_sha and upstream_docx != source_sha:
+            raise ValueError("Task 2 ModelRecipe upstream Frozen DOCX SHA-256 mismatch")
+
+    proposals = result.get("decision_proposals") or []
+    context_proposals = context.get("model_recipe_decision_proposals")
+    if context_proposals is not None and canonical_sha256(context_proposals) != canonical_sha256(proposals):
+        raise ValueError("Task 2 decision proposals differ from the recorded planner context")
+    if isinstance(recipe, Mapping):
+        selection_records = recipe.get("selection_records") or recipe.get("decision_records") or []
+        selection_status = "PRESENT" if selection_records else (
+            "PROPOSAL_DECISION_RECORDS_PENDING_MODEL_RECIPE" if proposals else "NOT_AVAILABLE"
+        )
+    else:
+        selection_status = (
+            "PROPOSAL_DECISION_RECORDS_PENDING_MODEL_RECIPE" if proposals else "NOT_AVAILABLE"
+        )
+
+    return result, {
+        "status": str(result.get("status") or "UNKNOWN"),
+        "task2_planner": "pipeline.model_recipe_planner/1.0.0",
+        "project_run_id": str(run_id),
+        "manifest_sha256": actual_manifest_sha or declared_manifest_sha or None,
+        "frozen_docx_sha256": source_sha or declared_docx_sha or None,
+        "planning_bundle_sha256": bundle_sha,
+        "planning_bundle_sha256_status": bundle_sha_status,
+        "model_recipe_sha256": recipe_sha,
+        "model_recipe_sha256_status": recipe_sha_status,
+        "model_recipe_upstream_manifest_sha256_status": (
+            "VERIFIED" if upstream and upstream.get("manifest") == actual_manifest_sha else "NOT_VERIFIED"
+        ),
+        "selection_records_status": selection_status,
+        "task2_result_file_sha256": hashlib.sha256(result_file.read_bytes()).hexdigest(),
+        "decision_ids": [
+            str(item.get("decision_id")) for item in proposals
+            if isinstance(item, Mapping) and item.get("decision_id")
+        ],
+    }
 
 def _task2_dossier_projection(task2, provenance):
     if not isinstance(task2,Mapping): return [],[],[]
