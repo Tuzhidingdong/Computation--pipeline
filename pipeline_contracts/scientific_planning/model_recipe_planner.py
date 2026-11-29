@@ -1067,6 +1067,10 @@ def plan_model_recipe_from_context(
     return {
         "status": status,
         "model_recipe": recipe,
+        # Canonical DecisionRecords are returned independently when a pending
+        # model-family choice means no executable ModelRecipe can yet be emitted.
+        # Task 4 seals these records into its hash-protected ModelRecipe placeholder.
+        "decision_records": deepcopy(decision_records),
         "decision_proposals": decision_proposals,
         "evidence_gaps": evidence_gaps,
         "implementation_gaps": implementation_gaps,

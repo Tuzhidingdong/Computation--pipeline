@@ -61,17 +61,27 @@ def _write_json(path: Path, payload: dict) -> Path:
 
 
 
-def _reseal_model_recipe(task2_result: dict) -> None:
-    """Refresh the real seal_object identity and digest after a deliberate test mutation."""
-    recipe = task2_result["model_recipe"]
+def _reseal_model_recipe(recipe: dict) -> None:
+    """Refresh a ModelRecipe's real seal_object identity and digest after a test mutation."""
     metadata = recipe["planning_metadata"]
     records = recipe["decision_records"]
     metadata["selection_records"] = json.loads(json.dumps(records, ensure_ascii=False))
     body = {key: value for key, value in recipe.items() if key != "planning_metadata"}
     id_material = dict(body)
     id_material["recipe_id"] = ""
-    recipe["recipe_id"] = "model-recipe-" + canonical_sha256(id_material)[:20]
+    recipe["recipe_id"] = "model-" + canonical_sha256(id_material)[:20]
     body = {key: value for key, value in recipe.items() if key != "planning_metadata"}
+    metadata["object_sha256"] = canonical_sha256(body)
+
+
+def _reseal_planning_bundle(bundle: dict) -> None:
+    """Refresh bundle identity after changing an embedded hash-protected ModelRecipe."""
+    metadata = bundle["planning_metadata"]
+    body = {key: value for key, value in bundle.items() if key != "planning_metadata"}
+    id_material = dict(body)
+    id_material["bundle_id"] = ""
+    bundle["bundle_id"] = "bundle-" + canonical_sha256(id_material)[:20]
+    body = {key: value for key, value in bundle.items() if key != "planning_metadata"}
     metadata["object_sha256"] = canonical_sha256(body)
 
 def _endpoint_context() -> dict:
@@ -645,14 +655,18 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                         lineage["task2_result_file_sha256"],
                         hashlib.sha256(result_path.read_bytes()).hexdigest(),
                     )
-                    recipe = persisted_task2.get("model_recipe")
-                    if isinstance(recipe, dict) and recipe.get("planning_metadata", {}).get("object_sha256"):
-                        self.assertEqual(lineage["model_recipe_sha256"],
-                                         recipe["planning_metadata"]["object_sha256"])
-                        self.assertEqual(lineage["model_recipe_sha256_status"], "VERIFIED")
-                    else:
-                        self.assertIsNone(lineage["model_recipe_sha256"])
-                        self.assertEqual(lineage["model_recipe_sha256_status"], "NOT_VERIFIED")
+                    # The Task 4 PlanningBundle owns the final SHA-protected
+                    # ModelRecipe, including when Task 2 has unresolved model-family
+                    # alternatives and therefore cannot yet return an executable recipe.
+                    recipe = bundle["model_recipes"][0]
+                    canonical_records = recipe["decision_records"]
+                    self.assertEqual(
+                        persisted_task2["decision_records"],
+                        canonical_records,
+                    )
+                    self.assertEqual(lineage["model_recipe_sha256"],
+                                     recipe["planning_metadata"]["object_sha256"])
+                    self.assertEqual(lineage["model_recipe_sha256_status"], "VERIFIED")
 
                     decisions = {item["decision_id"]: item for item in dossier["decisions"]}
                     evidence_by_id = {item["evidence_id"]: item for item in dossier["evidence_matrix"]}
@@ -667,7 +681,11 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     )
                     for proposal in task2_proposals:
                         decision = decisions[proposal["decision_id"]]
-                        record = proposal["decision_record"]
+                        record = next(
+                            item for item in canonical_records
+                            if item["decision_id"] == proposal["decision_id"]
+                        )
+                        self.assertEqual(proposal["decision_record"], record)
                         self.assertEqual(decision["subject"], proposal["subject"])
                         self.assertEqual(decision["question"], proposal["question"])
                         self.assertEqual(decision["task2_decision_record"], record)
@@ -843,16 +861,8 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     task2_result = json.loads(result_path.read_text(encoding="utf-8"))
                     self.assertTrue(task2_result["decision_proposals"])
                     for proposal_item in task2_result["decision_proposals"]:
-                        for candidate in proposal_item["decision_record"]["candidates"]:
-                            candidate["evidence_refs"] = []
                         for option in proposal_item["options"]:
                             option["evidence_refs"] = []
-                    # Keep the authoritative, hash-protected ModelRecipe copy aligned
-                    # so this fixture reaches canonical EvidenceRef validation.
-                    for record in task2_result["model_recipe"]["decision_records"]:
-                        for candidate in record["candidates"]:
-                            candidate["evidence_refs"] = []
-                    _reseal_model_recipe(task2_result)
                     _write_json(result_path, task2_result)
                     # Task 4 keeps a second immutable-flow copy of the planner result;
                     # update that synthetic fixture too so the test reaches the
@@ -882,7 +892,6 @@ class TestTask4BActualJointE2E(unittest.TestCase):
 
     def test_production_task2_proposals_are_bound_to_hash_protected_canonical_decision_records(self):
         from pipeline_contracts.scientific_planning import (
-            manifest_adapter,
             structure_generation_adapter,
         )
         import pipeline_contracts.scientific_planning.literature_engine as literature_engine
@@ -916,63 +925,72 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     for name in names
                 }
 
-            def refresh_task4_copies(task2_result, flow_template, context_template,
-                                     flow_path, context_path, result_path):
+            def refresh_task4_copies(task2_result, bundle, flow_template, context_template,
+                                     flow_path, context_path, result_path, bundle_path):
                 flow = json.loads(json.dumps(flow_template, ensure_ascii=False))
                 context = json.loads(json.dumps(context_template, ensure_ascii=False))
                 flow["model_recipe_planner_result"] = task2_result
                 context["model_recipe_decision_proposals"] = task2_result["decision_proposals"]
                 _write_json(result_path, task2_result)
+                _write_json(bundle_path, bundle)
+                flow["planning"]["bundle_sha256"] = bundle["planning_metadata"]["object_sha256"]
+                flow["planning"]["bundle_id"] = bundle["bundle_id"]
                 _write_json(Path(context_path), context)
                 _write_json(flow_path, flow)
 
-            def mutate_record_value(result):
-                proposal = result["decision_proposals"][0]
-                proposal["decision_record"]["candidates"][0]["value"] = "SYNTHETIC_TEST tampered raw value"
+            def mutate_record_value(result, bundle):
+                result["decision_proposals"][0]["decision_record"]["candidates"][0]["value"] = (
+                    "SYNTHETIC_TEST tampered raw value"
+                )
 
-            def mutate_record_evidence_ref(result):
-                proposal = result["decision_proposals"][0]
-                proposal["decision_record"]["candidates"][0]["evidence_refs"][0]["source_sha256"] = "0" * 64
+            def mutate_record_evidence_ref(result, bundle):
+                result["decision_proposals"][0]["decision_record"]["candidates"][0]["evidence_refs"][0]["source_sha256"] = "0" * 64
 
-            def mutate_question(result):
+            def mutate_question(result, bundle):
                 result["decision_proposals"][0]["question"] += " (SYNTHETIC_TEST tampered)"
 
-            def remove_option(result):
+            def remove_option(result, bundle):
                 result["decision_proposals"][0]["options"].pop()
 
-            def add_extra_option(result):
+            def add_extra_option(result, bundle):
                 options = result["decision_proposals"][0]["options"]
                 extra = json.loads(json.dumps(options[0], ensure_ascii=False))
                 extra["candidate_id"] = "SYNTHETIC_TEST-extra-candidate"
                 options.append(extra)
 
-            def duplicate_option_id(result):
+            def duplicate_option_id(result, bundle):
                 options = result["decision_proposals"][0]["options"]
                 options[1]["candidate_id"] = options[0]["candidate_id"]
 
-            def mutate_option_value(result):
+            def mutate_option_value(result, bundle):
                 result["decision_proposals"][0]["options"][0]["value"] = "SYNTHETIC_TEST changed option value"
 
-            def mutate_option_evidence_ref(result):
+            def mutate_option_evidence_ref(result, bundle):
                 result["decision_proposals"][0]["options"][0]["evidence_refs"][0]["source_sha256"] = "0" * 64
 
-            def mutate_proposal_source_refs(result):
+            def mutate_proposal_source_refs(result, bundle):
                 result["decision_proposals"][0]["source_evidence_refs"][0]["source_sha256"] = "0" * 64
 
-            def duplicate_canonical_decision_id(result):
-                recipe = result["model_recipe"]
-                duplicate = json.loads(json.dumps(recipe["decision_records"][0], ensure_ascii=False))
-                recipe["decision_records"].append(duplicate)
-                _reseal_model_recipe(result)
+            def duplicate_canonical_decision_id(result, bundle):
+                duplicate = json.loads(json.dumps(bundle["model_recipes"][0]["decision_records"][0],
+                                                  ensure_ascii=False))
+                bundle["model_recipes"][0]["decision_records"].append(duplicate)
+                result["decision_records"].append(json.loads(json.dumps(duplicate, ensure_ascii=False)))
+                _reseal_model_recipe(bundle["model_recipes"][0])
+                _reseal_planning_bundle(bundle)
 
-            def remove_canonical_decision_record(result):
+            def remove_canonical_decision_record(result, bundle):
                 proposal_id = result["decision_proposals"][0]["decision_id"]
-                recipe = result["model_recipe"]
-                recipe["decision_records"] = [
-                    item for item in recipe["decision_records"]
+                result["decision_records"] = [
+                    item for item in result["decision_records"] if item["decision_id"] != proposal_id
+                ]
+                canonical_recipe = bundle["model_recipes"][0]
+                canonical_recipe["decision_records"] = [
+                    item for item in canonical_recipe["decision_records"]
                     if item["decision_id"] != proposal_id
                 ]
-                _reseal_model_recipe(result)
+                _reseal_model_recipe(canonical_recipe)
+                _reseal_planning_bundle(bundle)
 
             cases = (
                 ("proposal DecisionRecord raw value copy tampered", mutate_record_value,
@@ -1019,18 +1037,26 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     context_path = flow_template["planning"]["files"]["planner_context.json"]
                     context_template = json.loads(Path(context_path).read_text(encoding="utf-8"))
                     result_path = Path(context_template["model_recipe_planner_result_path"])
+                    bundle_path = Path(flow_template["planning"]["files"]["planning_bundle.json"])
                     pristine_result = json.loads(result_path.read_text(encoding="utf-8"))
+                    pristine_bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
                     self.assertTrue(pristine_result["decision_proposals"])
-                    self.assertTrue(pristine_result["model_recipe"]["decision_records"])
+                    self.assertTrue(pristine_result["decision_records"])
+                    self.assertTrue(pristine_bundle["model_recipes"][0]["decision_records"])
+                    self.assertEqual(
+                        pristine_result["decision_records"],
+                        pristine_bundle["model_recipes"][0]["decision_records"],
+                    )
                     initial_counts = counts()
 
                     for label, mutate, expected_error in cases:
                         with self.subTest(case=label):
                             task2_result = json.loads(json.dumps(pristine_result, ensure_ascii=False))
-                            mutate(task2_result)
+                            bundle = json.loads(json.dumps(pristine_bundle, ensure_ascii=False))
+                            mutate(task2_result, bundle)
                             refresh_task4_copies(
-                                task2_result, flow_template, context_template,
-                                flow_path, context_path, result_path,
+                                task2_result, bundle, flow_template, context_template,
+                                flow_path, context_path, result_path, bundle_path,
                             )
                             with self.assertRaisesRegex(ValueError, expected_error):
                                 pipeline.research_scientific(

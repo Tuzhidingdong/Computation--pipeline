@@ -371,9 +371,42 @@ def _task2_planning_result(pipeline, run_id, manifest, bundle):
     if source_sha and declared_docx_sha and source_sha != declared_docx_sha:
         raise ValueError("Task 2 Frozen DOCX SHA-256 mismatch")
 
-    recipe = result.get("model_recipe")
-    recipe_sha, recipe_sha_status = verified_object_sha(recipe, "ModelRecipe")
-    recipe_metadata = recipe.get("planning_metadata") if isinstance(recipe, Mapping) else {}
+    task2_recipe = result.get("model_recipe")
+    proposals = result.get("decision_proposals") or []
+    canonical_recipe = None
+    if proposals:
+        bundle_recipes = bundle.get("model_recipes") if isinstance(bundle, Mapping) else None
+        if not isinstance(bundle_recipes, list) or len(bundle_recipes) != 1:
+            raise ValueError("Task 2 proposals require exactly one hash-protected ModelRecipe in the PlanningBundle")
+        canonical_recipe = bundle_recipes[0]
+        if not isinstance(canonical_recipe, Mapping):
+            raise ValueError("Task 2 canonical ModelRecipe in PlanningBundle is malformed")
+        from .contracts import validate_object
+        validate_object(canonical_recipe, "ModelRecipe")
+        recipe_sha, recipe_sha_status = verified_object_sha(canonical_recipe, "Task 4 canonical ModelRecipe")
+        if bundle_sha_status != "VERIFIED" or recipe_sha_status != "VERIFIED":
+            raise ValueError("Task 2 canonical ModelRecipe/PlanningBundle is not SHA-256 verified")
+        canonical_records = canonical_recipe.get("decision_records")
+        selection_records = (canonical_recipe.get("planning_metadata") or {}).get("selection_records")
+        task2_records = result.get("decision_records")
+        if (not isinstance(canonical_records, list) or not isinstance(selection_records, list)
+                or not isinstance(task2_records, list)
+                or canonical_sha256(selection_records) != canonical_sha256(canonical_records)
+                or canonical_sha256(task2_records) != canonical_sha256(canonical_records)):
+            raise ValueError("Task 2 canonical DecisionRecords differ from hash-protected ModelRecipe records")
+        if isinstance(task2_recipe, Mapping):
+            task2_recipe_sha, task2_recipe_status = verified_object_sha(task2_recipe, "Task 2 ModelRecipe")
+            if task2_recipe_status != "VERIFIED":
+                raise ValueError("Task 2 returned ModelRecipe is not SHA-256 verified")
+            if canonical_sha256(task2_recipe.get("decision_records") or []) != canonical_sha256(canonical_records):
+                raise ValueError("Task 2 returned ModelRecipe DecisionRecords differ from Task 4 canonical ModelRecipe")
+    else:
+        canonical_recipe = task2_recipe if isinstance(task2_recipe, Mapping) else None
+        recipe_sha, recipe_sha_status = verified_object_sha(canonical_recipe, "ModelRecipe")
+        if canonical_recipe is not None:
+            from .contracts import validate_object
+            validate_object(canonical_recipe, "ModelRecipe")
+    recipe_metadata = canonical_recipe.get("planning_metadata") if isinstance(canonical_recipe, Mapping) else {}
     upstream = recipe_metadata.get("upstream_sha256s") if isinstance(recipe_metadata, Mapping) else {}
     if isinstance(upstream, Mapping):
         upstream_manifest = str(upstream.get("manifest") or "").lower()
@@ -384,8 +417,9 @@ def _task2_planning_result(pipeline, run_id, manifest, bundle):
             raise ValueError("Task 2 ModelRecipe upstream Frozen DOCX SHA-256 mismatch")
 
     selection_records = []
-    if isinstance(recipe, Mapping):
-        selection_records = recipe.get("selection_records") or recipe.get("decision_records") or []
+    if isinstance(canonical_recipe, Mapping):
+        recipe_metadata = canonical_recipe.get("planning_metadata") or {}
+        selection_records = recipe_metadata.get("selection_records") or []
     selection_status = "PRESENT" if selection_records else (
         "PROPOSAL_DECISION_RECORDS_PENDING_MODEL_RECIPE" if proposals else "NOT_AVAILABLE"
     )
@@ -408,9 +442,10 @@ def _task2_planning_result(pipeline, run_id, manifest, bundle):
             str(item.get("decision_id")) for item in proposals
             if isinstance(item, Mapping) and item.get("decision_id")
         ],
+        "_canonical_model_recipe": canonical_recipe,
     }
 
-def _task2_dossier_projection(task2, provenance):
+def _task2_dossier_projection(task2, provenance, canonical_recipe=None):
     if not isinstance(task2, Mapping):
         return [], [], []
 
@@ -422,7 +457,7 @@ def _task2_dossier_projection(task2, provenance):
 
     from .contracts import validate_object
 
-    recipe = task2.get("model_recipe")
+    recipe = canonical_recipe
     if not isinstance(recipe, Mapping):
         raise ValueError("Task 2 hash-protected ModelRecipe missing")
     metadata = recipe.get("planning_metadata")
@@ -585,9 +620,9 @@ def _task2_dossier_projection(task2, provenance):
                 "evidence_refs": clean_refs,
                 "evidence_relation": "CANDIDATE_SOURCE_PROVENANCE_ONLY",
                 "polarity": "UNASSESSED", "assessment_status": "NOT_ASSESSED",
-                "advantages": candidate.get("advantages") or [],
-                "disadvantages": candidate.get("disadvantages") or [],
-                "impact": candidate.get("impact") or [],
+                "advantages": view.get("advantages") or [],
+                "disadvantages": view.get("disadvantages") or [],
+                "impact": view.get("impact") or [],
             })
 
         if canonical_sha256(list(refs_union.values())) != canonical_sha256(record_source_refs):
@@ -1603,8 +1638,9 @@ class ScientificResearchEngine:
         task2_result, task2_provenance = _task2_planning_result(
             self.pipeline, run_id, manifest, bundle,
         )
+        canonical_task2_recipe = task2_provenance.pop("_canonical_model_recipe", None)
         task2_issues, task2_decisions, task2_evidence = _task2_dossier_projection(
-            task2_result, task2_provenance,
+            task2_result, task2_provenance, canonical_task2_recipe,
         )
         issues = detect_scientific_issues(manifest, profile, bundle, previous)
         issues.extend(task2_issues)
@@ -2186,9 +2222,13 @@ class ScientificResearchEngine:
             if paper_package_refs:
                 paper["literature_evidence_packages"] = paper_package_refs
 
-        task2_recipe = task2_result.get("model_recipe") if isinstance(task2_result, Mapping) else {}
+        task2_recipe = (
+            canonical_task2_recipe
+            if isinstance(canonical_task2_recipe, Mapping)
+            else (task2_result.get("model_recipe") if isinstance(task2_result, Mapping) else {})
+        )
         task2_selection_records = (
-            task2_recipe.get("selection_records") or task2_recipe.get("decision_records") or []
+            task2_recipe.get("decision_records") or []
             if isinstance(task2_recipe, Mapping) else []
         )
         if not isinstance(task2_selection_records, list):

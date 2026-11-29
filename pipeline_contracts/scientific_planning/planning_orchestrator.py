@@ -899,13 +899,53 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
             # The existing compiler creates a schema-valid BLOCKED placeholder with
             # explicit missing-field gaps. It is never treated as a selected model.
             model_recipe, model_gaps = compile_model_recipe(config, None, all_refs, upstream)
-            model_recipe["status"] = "BLOCKED"
+            # Task 2 can legitimately return no executable ModelRecipe while a
+            # model-family decision is pending. Carry its independent canonical
+            # DecisionRecord list into this run-owned, hash-protected placeholder.
+            canonical_decisions = model_recipe_planner_result.get("decision_records") or []
+            if not isinstance(canonical_decisions, list):
+                raise ValueError("Task 2 canonical decision_records must be a list")
+            decision_index = {}
+            for decision_record in canonical_decisions:
+                if not isinstance(decision_record, Mapping):
+                    raise ValueError("Task 2 canonical DecisionRecord is malformed")
+                decision_id = decision_record.get("decision_id")
+                if (not isinstance(decision_id, str) or not decision_id.strip()
+                        or decision_id != decision_id.strip()):
+                    raise ValueError("Task 2 canonical DecisionRecord has an invalid decision_id")
+                if decision_id in decision_index:
+                    raise ValueError("Task 2 canonical DecisionRecord decision_id is duplicated")
+                validate_object(decision_record, "DecisionRecord")
+                decision_index[decision_id] = dict(decision_record)
+            proposal_ids = []
+            for proposal in model_recipe_planner_result.get("decision_proposals") or []:
+                if not isinstance(proposal, Mapping):
+                    raise ValueError("Task 2 decision proposal is malformed")
+                proposal_id = proposal.get("decision_id")
+                if not isinstance(proposal_id, str) or not proposal_id.strip():
+                    raise ValueError("Task 2 decision proposal has no decision_id")
+                proposal_ids.append(proposal_id)
+                canonical_record = decision_index.get(proposal_id)
+                attached_record = proposal.get("decision_record")
+                if (not isinstance(canonical_record, Mapping)
+                        or not isinstance(attached_record, Mapping)
+                        or canonical_sha256(canonical_record) != canonical_sha256(attached_record)):
+                    raise ValueError("Task 2 proposal does not match its canonical DecisionRecord")
+            if len(proposal_ids) != len(set(proposal_ids)):
+                raise ValueError("Task 2 decision proposal decision_id is duplicated")
+            model_recipe_body = {
+                key: value for key, value in model_recipe.items() if key != "planning_metadata"
+            }
+            model_recipe_body["decision_records"] = list(decision_index.values())
+            model_recipe_body["status"] = "DRAFT" if proposal_ids else "BLOCKED"
             model_recipe = seal_object(
-                {key: value for key, value in model_recipe.items() if key != "planning_metadata"},
+                model_recipe_body,
                 object_type="ModelRecipe", id_field="recipe_id", prefix="model",
-                status="BLOCKED", source_evidence_refs=all_refs, upstream_sha256s=upstream,
-                selection_records=[], missing_items=list(model_gaps),
+                status=model_recipe_body["status"], source_evidence_refs=all_refs,
+                upstream_sha256s=upstream,
+                selection_records=list(decision_index.values()), missing_items=list(model_gaps),
             )
+            validate_object(model_recipe, "ModelRecipe")
         for item in model_recipe_planner_result.get("evidence_gaps") or []:
             if isinstance(item, Mapping) and item not in model_gaps:
                 model_gaps.append(dict(item))
