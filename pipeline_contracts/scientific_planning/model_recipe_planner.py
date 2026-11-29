@@ -22,7 +22,7 @@ _CONFIRMED = {
 _MODEL_TYPES = {
     "MOLECULE", "CONFORMER", "CRYSTAL", "SURFACE", "SLAB", "ADSORPTION",
     "INTERFACE", "EXPLICIT_SOLVENT", "IMPLICIT_SOLVATION_CONTEXT",
-    "TRANSITION_STATE_PATH",
+    "TRANSITION_STATE_PATH", "FINITE_CLUSTER",
 }
 _MODEL_TYPE_ALIASES = {
     "MOLECULAR": "MOLECULE", "FINITE_MOLECULE": "MOLECULE",
@@ -31,6 +31,9 @@ _MODEL_TYPE_ALIASES = {
     "ADSORBATE": "ADSORPTION", "ADSORBATE_ON_SURFACE": "ADSORPTION",
     "SOLVENT_BOX": "EXPLICIT_SOLVENT", "IMPLICIT_SOLVATION": "IMPLICIT_SOLVATION_CONTEXT",
     "NEB": "TRANSITION_STATE_PATH", "REACTION_PATH": "TRANSITION_STATE_PATH",
+    "CLUSTER": "FINITE_CLUSTER", "METAL_CLUSTER": "FINITE_CLUSTER",
+    "FINITE_METAL_CLUSTER": "FINITE_CLUSTER", "ATOM_CLUSTER": "FINITE_CLUSTER",
+    "FINITE_ATOM_CLUSTER": "FINITE_CLUSTER",
 }
 _ROUTE_LABELS = {
     "MOLECULE": "molecule/conformer",
@@ -62,7 +65,6 @@ _OPERATION_IDS = {
     "EXPLICIT_SOLVENT": "build_explicit_solvent_box",
     "TRANSITION_STATE_PATH": "build_neb_initial_path",
 }
-_UNSUPPORTED_MODEL_FAMILIES = {"CLUSTER", "FINITE_CLUSTER", "ATOM_CLUSTER", "FINITE_ATOM_CLUSTER"}
 _REQUIRED_PARAMETERS = {
     "MOLECULE": ("smiles", "random_seed"),
     "CONFORMER": ("smiles", "random_seed"),
@@ -442,6 +444,15 @@ def _route_for(model_type: str, capability_routes: Mapping[str, Any] | None) -> 
         if route is None:
             route = capability_routes.get(label)
     if route is None:
+        if not label:
+            return {
+                "status": "UNSUPPORTED",
+                "reason": (
+                    "No high-level finite-cluster Builder route is registered. "
+                    "The Planner will not invent an operation_id or substitute the "
+                    "v4.1 explicit-atom-graph Builder."
+                ),
+            }
         try:
             from .plugin_registry import MODEL_PLUGIN_REGISTRY
             route = MODEL_PLUGIN_REGISTRY.route(label)
@@ -591,7 +602,6 @@ def plan_model_recipe_from_context(
     if approved_model_type is not None:
         model_type_value = approved_model_type
     raw_model_type_token = str(model_type_value or "").strip().upper().replace("-", "_").replace(" ", "_")
-    unsupported_model_family = raw_model_type_token if raw_model_type_token in _UNSUPPORTED_MODEL_FAMILIES else None
     model_type = _normalise_model_type(model_type_value)
     goals = list(planning_input.get("scientific_goals") or [])
     role_value, role_options, _ = _unique_confirmed(fields, "scientific_role")
@@ -624,23 +634,7 @@ def plan_model_recipe_from_context(
         decision_proposals.append(proposal)
         model_type = None
 
-    if unsupported_model_family:
-        implementation_gaps.append(evidence_gap(
-            "FINITE_CLUSTER_BUILDER_UNAVAILABLE", "model_recipe.model_type",
-            f"The requested finite-cluster family {unsupported_model_family} has no generic registered high-level structure builder in this Pipeline baseline.",
-            "This is an implementation/tooling gap, not a request for the user to supply atom coordinates or a graph.",
-            evidence_refs,
-        ))
-        # A cluster is not a member of the existing ModelRecipe.model_type enum.
-        required_cluster_capability = {
-            "capability_id": "structure_builder.finite_cluster",
-            "model_type": unsupported_model_family,
-            "route_status": "UNSUPPORTED",
-            "reason": "No generic finite-cluster model builder is registered.",
-        }
-    else:
-        required_cluster_capability = None
-    if model_type is None and not decision_proposals and not unsupported_model_family:
+    if model_type is None and not decision_proposals:
         evidence_gaps.append(evidence_gap(
             "MODEL_FAMILY_UNRESOLVED", "model_recipe.model_type",
             "The Manifest planning input does not contain one uniquely confirmed model family.",
@@ -725,13 +719,11 @@ def plan_model_recipe_from_context(
     operation = None
     plugin_id = "unresolved"
     route_status = "IMPLEMENTATION_GAP"
-    if required_cluster_capability is not None:
-        required_capabilities.append(required_cluster_capability)
     if model_type is not None:
         route = _route_for(model_type, capability_routes)
         route_status = str(route.get("status") or "UNSUPPORTED").upper()
         operation = _OPERATION_IDS.get(model_type) or route.get("entrypoint")
-        plugin_id = str(route.get("plugin_id") or _PLUGIN_IDS.get(_ROUTE_LABELS[model_type]) or "unresolved")
+        plugin_id = str(route.get("plugin_id") or _PLUGIN_IDS.get(_ROUTE_LABELS.get(model_type, "")) or "unresolved")
         required_capabilities.append({
             "capability_id": f"structure_builder.{model_type.casefold()}",
             "model_type": model_type,
@@ -741,8 +733,12 @@ def plan_model_recipe_from_context(
             "reason": route.get("reason"),
         })
         if route_status in {"UNSUPPORTED", "NOT_SUPPORTED", "TOOL_UNAVAILABLE", "MISSING"}:
+            unavailable_code = (
+                "FINITE_CLUSTER_BUILDER_UNAVAILABLE"
+                if model_type == "FINITE_CLUSTER" else "MODEL_BUILDER_UNAVAILABLE"
+            )
             implementation_gaps.append(evidence_gap(
-                "MODEL_BUILDER_UNAVAILABLE", "model_recipe.plugin_id",
+                unavailable_code, "model_recipe.plugin_id",
                 str(route.get("reason") or f"No registered Pipeline builder is available for {model_type}."),
                 "This is a software capability gap; no scientific decision or manual coordinate entry is requested.",
                 evidence_refs,
