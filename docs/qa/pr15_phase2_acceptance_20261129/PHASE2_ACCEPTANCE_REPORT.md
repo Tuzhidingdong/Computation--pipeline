@@ -8,7 +8,7 @@
 |---|---|
 | A. 原始 DOCX / 两个 Manifest 真实输入验收 | **PASS（8/8 断言）** |
 | B. 上游真实 API（Data_analysis `1edf2d28`、chem-scitoolkit `fcdb0405`） | **PARTIAL**：实际 API 注册/派生/resolver/SHA 复验通过；PR15 集成测试仍失败；DA 完整测试 11 失败 |
-| C. Agent B 新增两条链路 | **API 级 PASS（在已测 head `103eb79`）**；**生产 CLI 接线在最新 head `d282c61` 存在但仓库无对应测试**；PR 尚未发布 |
+| C. Agent B 两条新增链路 | **API 级 PASS（head `103eb79`）**；**PR #19 精确 head `2d0029d8` 专用测试 7 项中 4 项因测试期望不匹配失败、3 项 fail-closed 通过**；生产链路仍需线上 Agent 修正测试/接口 |
 
 ## 1. 环境与精确 HEAD
 
@@ -130,6 +130,26 @@ WorkflowStore：`workflow_runs = 0`、`model_approval_records = 0`。`source_lin
 | `python -m pytest -q --basetemp <SHORT_TEMP>\p15-latest-api tests/integration/test_data_analysis_pr11_artifact_chain.py` | 1 | 1 failed（同一负向断言） |
 
 22 项失败分类：已知 10 项（1 真实 API 负向断言、2 Packmol `PACKING_FAILED`、1 literature MAX_PATH、6 FakeAPI adapter 契约）；新增 12 项中 6 项为 Windows sqlite 文件锁 `PermissionError: [WinError 32]`（测试临时目录清理顺序），其余 6 项分别为 DA live `unsupported source_class: synthetic_test`、2 项 real workflow `FAILED != COMPLETED`、1 项 reasoning E2E `None != 'option-b'`、1 项 `KeyError: 'execution_class'`、1 项 vendored SKILL.md SHA-256 mismatch。完整 traceback 见 `reports/latest_full_stdout.txt`；未擅自归因或修复，交由线上 Agent 复核。
+
+
+### 4.3 PR #19 精确 head `2d0029d88a61c7684a49ad42ca6d9e02e448b572`
+
+PR #19 已在验收期间发布，新增专用测试 `tests/test_manifest_model_real_input_handoffs.py`（7 项）及本地验收 runbook。精确 checkout 实测：
+
+| 命令 | 退出码 | 结果 |
+|---|---|---|
+| `python -m pytest -q --basetemp <SHORT_TEMP>\pr19-handoffs tests/test_manifest_model_real_input_handoffs.py` | 1 | 4 failed, 7 passed |
+| `python -m pytest -q --basetemp <SHORT_TEMP>\pr19-model tests/test_v41_model_pipeline.py tests/test_v41_model_plugin.py` | 0 | 11 passed |
+| `python -m pytest -q --basetemp <SHORT_TEMP>\pr19-full tests/` | 1 | 26 failed, 270 passed, 112 subtests |
+
+通过的 3 项覆盖 fail-closed：`missing_topology_or_unconfirmed_coordinates_blocks_before_output_or_artifact_side_effects`、`model_spec_compiler_returns_typed_blockers_for_ambiguous_or_unconfirmed_inputs`、`prepare_cp2k_inputs_requires_explicit_approval_and_complete_kind_references` —— 未写出文件、未注册 Artifact。
+
+4 项失败均为测试期望/接口不匹配，交由线上 Agent 修正：
+- 成功路径测试用 `synthetic-preview-image` 作为 preview renderer 输出，却断言 `\x89PNG` 签名（`test_manifest_model_specs_generate_real_ase_structure_and_preserve_field_provenance`）；
+- 两项测试访问不存在的 `CalculationPlan.REQUIRED_METHOD` 类属性（freeze/prepare 成功路径与 bad-linter 分支）；
+- 修改 Plan 的负向测试期望消息 `CalculationPlan file SHA-256`，实际得到 `on-disk CalculationPlan differs from the lifecycle-frozen Plan`（两者都正确 fail-closed，仅消息不匹配）。
+
+结论：PR #19 的两条链路在生产代码中已有 CLI/API 与专用测试，但精确 head 上**未达到完整 PASS**；失败集中在测试期望与接口常量，不是未授权 Artifact 生成成功。未运行 CP2K/HPC/Slurm。
 
 ## 5. 边界与交付
 

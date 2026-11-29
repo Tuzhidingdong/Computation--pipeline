@@ -1,0 +1,224 @@
+da\Lib\tempfile.py:930: in _rmtree
+    _shutil.rmtree(name, onexc=onexc)
+<PYTHON>\Lib\shutil.py:781: in rmtree
+    return _rmtree_unsafe(path, onexc)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<PYTHON>\Lib\shutil.py:635: in _rmtree_unsafe
+    onexc(os.unlink, fullname, err)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+func = <built-in function unlink>, path = '<SHORT_TEMP>\\tmp_apnu4eo\\s.sqlite'
+exc = PermissionError(13, '另一个程序正在使用此文件，进程无法访问。')
+
+    def onexc(func, path, exc):
+        if isinstance(exc, PermissionError):
+            if repeated and path == name:
+                if ignore_errors:
+                    return
+                raise
+    
+            try:
+                if path != name:
+                    _resetperms(_os.path.dirname(path))
+                _resetperms(path)
+    
+                try:
+>                   _os.unlink(path)
+E                   PermissionError: [WinError 32] 另一个程序正在使用此文件，进程无法访问。: '<SHORT_TEMP>\\tmp_apnu4eo\\s.sqlite'
+
+<PYTHON>\Lib\tempfile.py:905: PermissionError
+_ WorkflowTests.test_scheduler_completed_with_nonzero_application_exit_is_failure _
+
+path = '<SHORT_TEMP>\\tmpno5_rewv'
+onexc = <function TemporaryDirectory._rmtree.<locals>.onexc at 0x000001D77AA75DA0>
+
+    def _rmtree_unsafe(path, onexc):
+        def onerror(err):
+            onexc(os.scandir, err.filename, err)
+        results = os.walk(path, topdown=False, onerror=onerror, followlinks=os._walk_symlinks_as_files)
+        for dirpath, dirnames, filenames in results:
+            for name in dirnames:
+                fullname = os.path.join(dirpath, name)
+                try:
+                    os.rmdir(fullname)
+                except OSError as err:
+                    onexc(os.rmdir, fullname, err)
+            for name in filenames:
+                fullname = os.path.join(dirpath, name)
+                try:
+>                   os.unlink(fullname)
+E                   PermissionError: [WinError 32] 另一个程序正在使用此文件，进程无法访问。: '<SHORT_TEMP>\\tmpno5_rewv\\s.sqlite'
+
+<PYTHON>\Lib\shutil.py:633: PermissionError
+
+During handling of the above exception, another exception occurred:
+
+self = <test_workflow.WorkflowTests testMethod=test_scheduler_completed_with_nonzero_application_exit_is_failure>
+
+    def test_scheduler_completed_with_nonzero_application_exit_is_failure(self):
+        class BadApplication(MockCP2KWorkflowAdapter):
+            def execute(self, task, existing_job_id=None):
+                result=super().execute(task,existing_job_id)
+                from dataclasses import replace
+                return replace(result,application_exit_code=17)
+>       with tempfile.TemporaryDirectory() as tmp:
+
+tests\test_workflow.py:70: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+<PYTHON>\Lib\tempfile.py:946: in __exit__
+    self.cleanup()
+<PYTHON>\Lib\tempfile.py:950: in cleanup
+    self._rmtree(self.name, ignore_errors=self._ignore_cleanup_errors)
+<PYTHON>\Lib\tempfile.py:930: in _rmtree
+    _shutil.rmtree(name, onexc=onexc)
+<PYTHON>\Lib\shutil.py:781: in rmtree
+    return _rmtree_unsafe(path, onexc)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<PYTHON>\Lib\shutil.py:635: in _rmtree_unsafe
+    onexc(os.unlink, fullname, err)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+func = <built-in function unlink>, path = '<SHORT_TEMP>\\tmpno5_rewv\\s.sqlite'
+exc = PermissionError(13, '另一个程序正在使用此文件，进程无法访问。')
+
+    def onexc(func, path, exc):
+        if isinstance(exc, PermissionError):
+            if repeated and path == name:
+                if ignore_errors:
+                    return
+                raise
+    
+            try:
+                if path != name:
+                    _resetperms(_os.path.dirname(path))
+                _resetperms(path)
+    
+                try:
+>                   _os.unlink(path)
+E                   PermissionError: [WinError 32] 另一个程序正在使用此文件，进程无法访问。: '<SHORT_TEMP>\\tmpno5_rewv\\s.sqlite'
+
+<PYTHON>\Lib\tempfile.py:905: PermissionError
+_ WorkflowTests.test_submission_intent_and_job_id_are_durable_before_polling __
+
+path = '<SHORT_TEMP>\\tmphouvry_8'
+onexc = <function TemporaryDirectory._rmtree.<locals>.onexc at 0x000001D77AA75D00>
+
+    def _rmtree_unsafe(path, onexc):
+        def onerror(err):
+            onexc(os.scandir, err.filename, err)
+        results = os.walk(path, topdown=False, onerror=onerror, followlinks=os._walk_symlinks_as_files)
+        for dirpath, dirnames, filenames in results:
+            for name in dirnames:
+                fullname = os.path.join(dirpath, name)
+                try:
+                    os.rmdir(fullname)
+                except OSError as err:
+                    onexc(os.rmdir, fullname, err)
+            for name in filenames:
+                fullname = os.path.join(dirpath, name)
+                try:
+>                   os.unlink(fullname)
+E                   PermissionError: [WinError 32] 另一个程序正在使用此文件，进程无法访问。: '<SHORT_TEMP>\\tmphouvry_8\\s.sqlite'
+
+<PYTHON>\Lib\shutil.py:633: PermissionError
+
+During handling of the above exception, another exception occurred:
+
+self = <test_workflow.WorkflowTests testMethod=test_submission_intent_and_job_id_are_durable_before_polling>
+
+    def test_submission_intent_and_job_id_are_durable_before_polling(self):
+        class RunningAdapter:
+            execution_mode="real"
+            def __init__(self): self.existing=[]; self.submits=0
+            def preflight(self,task): return {"ready":True}
+            def execute(self,task,existing_job_id=None,*,runtime_state=None,on_submission_intent=None,on_job_submitted=None):
+                self.existing.append(existing_job_id)
+                if existing_job_id is None:
+                    self.submits+=1
+                    details={"remote_workdir":"/opaque/runs/abc123","submission_time":"2026-11-27T00:00:00Z",
+                             "input_hashes":{"cp2k.inp":"a"*64}}
+                    on_submission_intent(details)
+                    on_job_submitted("98765",details)
+                return ExecutionResult("RUNNING",job_id=existing_job_id or "98765",
+                    scheduler_state="RUNNING",state_trace=("SUBMITTED","QUEUED","RUNNING"),
+                    execution_mode="real",runtime={"remote_workdir":"/opaque/runs/abc123"})
+            def analyze(self,task,artifacts): raise AssertionError("analysis not reached")
+>       with tempfile.TemporaryDirectory() as tmp:
+
+tests\test_workflow.py:184: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+<PYTHON>\Lib\tempfile.py:946: in __exit__
+    self.cleanup()
+<PYTHON>\Lib\tempfile.py:950: in cleanup
+    self._rmtree(self.name, ignore_errors=self._ignore_cleanup_errors)
+<PYTHON>\Lib\tempfile.py:930: in _rmtree
+    _shutil.rmtree(name, onexc=onexc)
+<PYTHON>\Lib\shutil.py:781: in rmtree
+    return _rmtree_unsafe(path, onexc)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<PYTHON>\Lib\shutil.py:635: in _rmtree_unsafe
+    onexc(os.unlink, fullname, err)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+func = <built-in function unlink>, path = '<SHORT_TEMP>\\tmphouvry_8\\s.sqlite'
+exc = PermissionError(13, '另一个程序正在使用此文件，进程无法访问。')
+
+    def onexc(func, path, exc):
+        if isinstance(exc, PermissionError):
+            if repeated and path == name:
+                if ignore_errors:
+                    return
+                raise
+    
+            try:
+                if path != name:
+                    _resetperms(_os.path.dirname(path))
+                _resetperms(path)
+    
+                try:
+>                   _os.unlink(path)
+E                   PermissionError: [WinError 32] 另一个程序正在使用此文件，进程无法访问。: '<SHORT_TEMP>\\tmphouvry_8\\s.sqlite'
+
+<PYTHON>\Lib\tempfile.py:905: PermissionError
+============================== warnings summary ===============================
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type swigvarlink has no __module__ attribute
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/integration/test_data_analysis_pr11_artifact_chain.py::test_pr11_real_data_analysis_artifact_and_literature_evidence_chain
+FAILED tests/model_plugins/structure/test_structure_plugins.py::RealPackmolEndToEndTests::test_real_packmol_generates_hash_pinned_explicit_solvent_box
+FAILED tests/test_literature_acquisition.py::test_source_package_registration_e2e_marks_mock_artifacts_and_links_evidence
+FAILED tests/test_manifest_model_real_input_handoffs.py::test_manifest_model_specs_generate_real_ase_structure_and_preserve_field_provenance
+FAILED tests/test_manifest_model_real_input_handoffs.py::test_freeze_approved_structure_and_prepare_resolver_verified_cp2k_input_without_workflow_run
+FAILED tests/test_manifest_model_real_input_handoffs.py::test_cp2k_input_preparation_blocks_unapproved_or_modified_structure_and_bad_linter_without_registering_deck
+FAILED tests/test_manifest_model_real_input_handoffs.py::test_freeze_and_input_preparation_reject_modified_plan_and_data_analysis_structure_bytes
+FAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_json_serialization_failure_keeps_in_memory_result_without_fake_output
+FAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_reader_unavailable_is_returned_as_failed_analysis_run
+FAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_registration_failure_keeps_written_file_but_no_fake_artifact
+FAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_resolver_registration_analysis_run_and_evidence_form_complete_chain
+FAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_unsupported_format_is_preserved_as_failed_reader_status
+FAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_validated_only_reader_result_is_registered_as_partial_parse
+FAILED tests/test_real_adapters.py::OptionalLiveUpstreamIntegrationTests::test_live_data_analysis_synthetic_force_table_path
+FAILED tests/test_real_workflow.py::RealWorkflowArtifactLifecycleTests::test_fake_real_adapter_completes_geo_opt_energy_with_real_artifact_references
+FAILED tests/test_real_workflow.py::RealWorkflowArtifactLifecycleTests::test_real_workflow_resumes_known_job_id_without_second_submission
+FAILED tests/test_scientific_planning_e2e.py::ScientificPlanningE2ETests::test_e2e_3_real_packmol_and_ase_idpp_preserve_states_and_artifact_sha
+FAILED tests/test_scientific_planning_e2e.py::TestScientificReasoningVerticalSliceE2E::test_project_run_research_dossier_explicit_approval_and_child_bundle_are_one_synthetic_closure
+FAILED tests/test_scientific_reasoning_engine.py::LiteratureEngineMockEndToEndTests::test_end_to_end_research_dossier_keeps_support_and_challenge_pending
+FAILED tests/test_scientific_reasoning_engine.py::UpstreamIntegrationSafetyTests::test_selected_skill_assets_are_hash_verified
+FAILED tests/test_workflow.py::WorkflowTests::test_failed_permanent_task_is_not_retried_by_ordinary_resume
+FAILED tests/test_workflow.py::WorkflowTests::test_infrastructure_failure_is_distinct_and_not_retried_by_resume
+FAILED tests/test_workflow.py::WorkflowTests::test_missing_real_adapter_is_not_silently_mocked
+FAILED tests/test_workflow.py::WorkflowTests::test_retry_wait_is_not_retried_by_ordinary_resume
+FAILED tests/test_workflow.py::WorkflowTests::test_scheduler_completed_with_nonzero_application_exit_is_failure
+FAILED tests/test_workflow.py::WorkflowTests::test_submission_intent_and_job_id_are_durable_before_polling
+26 failed, 270 passed, 5 warnings, 112 subtests passed in 14.09s
+

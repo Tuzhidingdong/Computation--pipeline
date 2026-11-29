@@ -1,0 +1,265 @@
+F......FF.F                                                              [100%]
+================================== FAILURES ===================================
+_ test_manifest_model_specs_generate_real_ase_structure_and_preserve_field_provenance _
+
+tmp_path = WindowsPath('<SHORT_TEMP>/pr19-handoffs/test_manifest_model_specs_gene0')
+
+    def test_manifest_model_specs_generate_real_ase_structure_and_preserve_field_provenance(tmp_path: Path):
+        pipeline, run_id, run_root = _prepare_pipeline(tmp_path)
+        artifact_root = tmp_path / "data-analysis-project"
+        artifact_root.mkdir()
+        api = FakeDataAnalysisAPI()
+        api.add_source(artifact_root)
+    
+        result = pipeline.generate_models(
+            run_id,
+            {"plugin_config": _plugin_config()},
+            data_analysis_api=api,
+            preview_renderer=_preview_renderer,
+            validator=_candidate_validator,
+            project_profile=_profile(),
+            data_analysis_project_root=artifact_root,
+        )
+    
+        assert result["pipeline_result"]["status"] == "AWAITING_APPROVAL"
+        candidate = result["pipeline_result"]["candidate_results"][0]
+        structure = Path(candidate["structure_path"])
+        topology = Path(candidate["topology_path"])
+        metadata = Path(candidate["metadata_path"])
+        assert structure.is_file() and structure.stat().st_size > 0
+        from ase.io import read as ase_read
+        persisted_atoms = ase_read(str(structure), index=0)
+        assert persisted_atoms.get_chemical_symbols() == ["Cu", "O"]
+        assert persisted_atoms.arrays["atom_id"].tolist() == ["Cu-1", "O-1"]
+        assert topology.is_file() and metadata.is_file()
+        assert (run_root / "model_candidates").is_dir()
+        assert candidate["artifact"]["source_system"] == "Data_analysis"
+        assert candidate["artifact"]["verified"] is True
+        artifact_record = api.records[(str(artifact_root.resolve()), candidate["artifact"]["artifact_id"])]
+        assert artifact_record["parent_artifact_ids"] == ["SOURCE-001"]
+    
+        stored_metadata = json.loads(metadata.read_text(encoding="utf-8"))
+        lineages = stored_metadata["source_evidence"]
+        review_package = json.loads(Path(result["pipeline_result"]["review_package"]).read_text(encoding="utf-8"))
+        assert review_package["review_status"] == "AWAITING_USER_REVIEW"
+        preview_path = Path(result["pipeline_result"]["review_package"]).parent / review_package["candidates"][0]["preview"]
+>       assert preview_path.is_file() and preview_path.read_bytes().startswith(bytes([137, 80, 78, 71]))
+E       AssertionError: assert (True and False)
+E        +  where True = is_file()
+E        +    where is_file = WindowsPath('<SHORT_TEMP>/pr19-handoffs/test_manifest_model_specs_gene0/runs/project-bc739a15f3c64a11/model_candidates/review/candidate-001.png').is_file
+E        +  and   False = <built-in method startswith of bytes object at 0x00000210F193CA30>(b'\x89PNG')
+E        +    where <built-in method startswith of bytes object at 0x00000210F193CA30> = b'synthetic-preview-image'.startswith
+E        +      where b'synthetic-preview-image' = read_bytes()
+E        +        where read_bytes = WindowsPath('<SHORT_TEMP>/pr19-handoffs/test_manifest_model_specs_gene0/runs/project-bc739a15f3c64a11/model_candidates/review/candidate-001.png').read_bytes
+E        +    and   b'\x89PNG' = bytes([137, 80, 78, 71])
+
+tests\test_manifest_model_real_input_handoffs.py:410: AssertionError
+_ test_freeze_approved_structure_and_prepare_resolver_verified_cp2k_input_without_workflow_run _
+
+tmp_path = WindowsPath('<SHORT_TEMP>/pr19-handoffs/test_freeze_approved_structure0')
+
+    def test_freeze_approved_structure_and_prepare_resolver_verified_cp2k_input_without_workflow_run(tmp_path: Path):
+        pipeline, run_id, run_root, artifact_root, api, candidate, approval = _generate_approved_model(tmp_path)
+        plan = _plan(Path(candidate["structure_path"]))
+        frozen = pipeline.freeze_calculation_plan(run_id, plan)
+        assert frozen["status"] == "FROZEN"
+        assert frozen["workflow_run_created"] is False
+    
+        FakeCP2KInputBuilder.instances.clear()
+        def linter(input_path: str, base_dir: str | None = None):
+            path = Path(input_path)
+            return {"status": "passed", "bytes": path.stat().st_size, "validator": "synthetic-linter"}
+    
+>       prepared = pipeline.prepare_cp2k_inputs(
+            run_id,
+            data_analysis_api=api,
+            chem_scitoolkit={
+                "status": "AVAILABLE",
+                "api_repository": "Tuzhidingdong/chem-scitoolkit",
+                "api_commit": CHEM_SCI_TOOLKIT_COMMIT,
+                "library_version": "synthetic-adapter-test",
+                "builder_class": FakeCP2KInputBuilder,
+                "validator": linter,
+            },
+            data_analysis_project_root=artifact_root,
+        )
+
+tests\test_manifest_model_real_input_handoffs.py:495: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <pipeline_contracts.project_pipeline.ProjectPipeline object at 0x00000210F1887560>
+run_id = 'project-75abf303d6a74333'
+data_analysis_api = <test_manifest_model_real_input_handoffs.FakeDataAnalysisAPI object at 0x00000210F1925190>
+chem_scitoolkit = {'status': 'AVAILABLE', 'api_repository': 'Tuzhidingdong/chem-scitoolkit', 'api_commit': 'fcdb0405b0336a50bab46947039a700505a2a00a', 'library_version': 'synthetic-adapter-test', ...}
+data_analysis_project_root = WindowsPath('<SHORT_TEMP>/pr19-handoffs/test_freeze_approved_structure0/data-analysis-project')
+
+    def prepare_cp2k_inputs(
+        self,
+        run_id: str,
+        *,
+        data_analysis_api,
+        chem_scitoolkit: Mapping[str, Any],
+        data_analysis_project_root: str | Path | None = None,
+    ) -> dict:
+        """Create and register local CP2K input decks from a frozen plan and approved structure.
+    
+        This function does not create a Workflow Run, call a CP2K executable,
+        connect to HPC, or submit/monitor a scheduler job.
+        """
+        if _stage_status(self.lifecycle, run_id, "MODEL_APPROVAL") != "COMPLETED":
+            raise RuntimeError("CP2K input preparation requires explicit model approval")
+        if _stage_status(self.lifecycle, run_id, "MODEL_ARTIFACT_FREEZE") != "COMPLETED":
+            raise RuntimeError("CP2K input preparation requires a frozen model Artifact")
+        if _stage_status(self.lifecycle, run_id, "CALCULATION_PLAN") != "COMPLETED":
+            raise RuntimeError("CP2K input preparation requires a frozen, validated CalculationPlan")
+        execution_stage = self.lifecycle.stage(run_id, "WORKFLOW_EXECUTION")
+        if execution_stage["status"] != "PENDING" or execution_stage["outputs"].get("workflow_run_id"):
+            raise RuntimeError("CP2K input preparation must occur before Workflow Execution")
+        calculation_outputs = self.lifecycle.stage(run_id, "CALCULATION_PLAN")["outputs"]
+        plan_path = Path(calculation_outputs.get("plan_path") or "").resolve(strict=True)
+        plan = CalculationPlan.from_mapping(_load_json(plan_path))
+        plan.require_valid()
+        if plan.plan_id != calculation_outputs.get("plan_id") or plan.sha256 != calculation_outputs.get("plan_sha256"):
+            raise ValueError("on-disk CalculationPlan differs from the lifecycle-frozen Plan")
+        if _sha256(plan_path) != calculation_outputs.get("plan_file_sha256"):
+            raise ValueError("on-disk CalculationPlan file SHA-256 differs from the frozen record")
+        approval, candidate, resolved_structure, artifact_root = self._approved_model_inputs(
+            run_id, data_analysis_api, data_analysis_project_root
+        )
+        if (str(plan.structure.get("artifact_id") or "") != str(approval["artifact_id"])
+                or str(plan.structure.get("sha256") or "").lower() != str(approval["structure_sha256"]).lower()):
+            raise ValueError("frozen CalculationPlan does not reference the exact approved structure Artifact")
+    
+        stages = [item for item in plan.calculations if item.get("operation") == "cp2k.geo_opt"]
+        if len(stages) != 1:
+            raise ValueError("local MVP input preparation requires exactly one declared initial cp2k.geo_opt stage")
+        calculation = stages[0]
+        method = dict(plan.method)
+>       missing_method = sorted(CalculationPlan.REQUIRED_METHOD.difference(method))
+                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: type object 'CalculationPlan' has no attribute 'REQUIRED_METHOD'
+
+pipeline_contracts\project_pipeline.py:1574: AttributeError
+_ test_cp2k_input_preparation_blocks_unapproved_or_modified_structure_and_bad_linter_without_registering_deck _
+
+tmp_path = WindowsPath('<SHORT_TEMP>/pr19-handoffs/test_cp2k_input_preparation_bl0')
+
+    def test_cp2k_input_preparation_blocks_unapproved_or_modified_structure_and_bad_linter_without_registering_deck(tmp_path: Path):
+        pipeline, run_id, run_root, artifact_root, api, candidate, approval = _generate_approved_model(tmp_path)
+        chem = {
+            "status": "AVAILABLE", "api_commit": CHEM_SCI_TOOLKIT_COMMIT,
+            "library_version": "synthetic-adapter-test",
+            "builder_class": FakeCP2KInputBuilder,
+            "validator": lambda **kwargs: {"status": "passed"},
+        }
+        with pytest.raises(RuntimeError, match="CalculationPlan"):
+            pipeline.prepare_cp2k_inputs(run_id, data_analysis_api=api, chem_scitoolkit=chem,
+                                         data_analysis_project_root=artifact_root)
+        bad_plan = _plan(Path(candidate["structure_path"]))
+        bad_plan["method"].pop("basis_file_name")
+        with pytest.raises(Exception):
+            pipeline.freeze_calculation_plan(run_id, bad_plan)
+        pipeline.close()
+    
+        # A fresh run proves the approval SHA is rechecked immediately before input preparation.
+        pipeline, run_id, run_root, artifact_root, api, candidate, approval = _generate_approved_model(tmp_path / "tamper")
+        plan = _plan(Path(candidate["structure_path"]))
+        pipeline.freeze_calculation_plan(run_id, plan)
+        Path(candidate["structure_path"]).write_text("tampered structure bytes", encoding="utf-8")
+        with pytest.raises(ValueError, match="approved structure bytes"):
+            pipeline.prepare_cp2k_inputs(run_id, data_analysis_api=api, chem_scitoolkit=chem,
+                                         data_analysis_project_root=artifact_root)
+        assert not (run_root / "derived" / "cp2k_inputs").exists()
+        pipeline.close()
+    
+        pipeline, run_id, run_root, artifact_root, api, candidate, approval = _generate_approved_model(tmp_path / "linter")
+        pipeline.freeze_calculation_plan(run_id, _plan(Path(candidate["structure_path"])))
+        previous_calls = len(api.calls)
+        def failed_linter(**kwargs):
+            return {"status": "failed", "returncode": 1, "stderr": "synthetic parse rejection"}
+        failed_chem = {**chem, "validator": failed_linter}
+        with pytest.raises(ValueError, match="parser-linter did not pass"):
+>           pipeline.prepare_cp2k_inputs(run_id, data_analysis_api=api, chem_scitoolkit=failed_chem,
+                                         data_analysis_project_root=artifact_root)
+
+tests\test_manifest_model_real_input_handoffs.py:561: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <pipeline_contracts.project_pipeline.ProjectPipeline object at 0x00000210F15974A0>
+run_id = 'project-b8092be579524449'
+data_analysis_api = <test_manifest_model_real_input_handoffs.FakeDataAnalysisAPI object at 0x00000210F1AEA120>
+chem_scitoolkit = {'status': 'AVAILABLE', 'api_commit': 'fcdb0405b0336a50bab46947039a700505a2a00a', 'library_version': 'synthetic-adapter-test', 'builder_class': <class 'test_manifest_model_real_input_handoffs.FakeCP2KInputBuilder'>, ...}
+data_analysis_project_root = WindowsPath('<SHORT_TEMP>/pr19-handoffs/test_cp2k_input_preparation_bl0/linter/data-analysis-project')
+
+    def prepare_cp2k_inputs(
+        self,
+        run_id: str,
+        *,
+        data_analysis_api,
+        chem_scitoolkit: Mapping[str, Any],
+        data_analysis_project_root: str | Path | None = None,
+    ) -> dict:
+        """Create and register local CP2K input decks from a frozen plan and approved structure.
+    
+        This function does not create a Workflow Run, call a CP2K executable,
+        connect to HPC, or submit/monitor a scheduler job.
+        """
+        if _stage_status(self.lifecycle, run_id, "MODEL_APPROVAL") != "COMPLETED":
+            raise RuntimeError("CP2K input preparation requires explicit model approval")
+        if _stage_status(self.lifecycle, run_id, "MODEL_ARTIFACT_FREEZE") != "COMPLETED":
+            raise RuntimeError("CP2K input preparation requires a frozen model Artifact")
+        if _stage_status(self.lifecycle, run_id, "CALCULATION_PLAN") != "COMPLETED":
+            raise RuntimeError("CP2K input preparation requires a frozen, validated CalculationPlan")
+        execution_stage = self.lifecycle.stage(run_id, "WORKFLOW_EXECUTION")
+        if execution_stage["status"] != "PENDING" or execution_stage["outputs"].get("workflow_run_id"):
+            raise RuntimeError("CP2K input preparation must occur before Workflow Execution")
+        calculation_outputs = self.lifecycle.stage(run_id, "CALCULATION_PLAN")["outputs"]
+        plan_path = Path(calculation_outputs.get("plan_path") or "").resolve(strict=True)
+        plan = CalculationPlan.from_mapping(_load_json(plan_path))
+        plan.require_valid()
+        if plan.plan_id != calculation_outputs.get("plan_id") or plan.sha256 != calculation_outputs.get("plan_sha256"):
+            raise ValueError("on-disk CalculationPlan differs from the lifecycle-frozen Plan")
+        if _sha256(plan_path) != calculation_outputs.get("plan_file_sha256"):
+            raise ValueError("on-disk CalculationPlan file SHA-256 differs from the frozen record")
+        approval, candidate, resolved_structure, artifact_root = self._approved_model_inputs(
+            run_id, data_analysis_api, data_analysis_project_root
+        )
+        if (str(plan.structure.get("artifact_id") or "") != str(approval["artifact_id"])
+                or str(plan.structure.get("sha256") or "").lower() != str(approval["structure_sha256"]).lower()):
+            raise ValueError("frozen CalculationPlan does not reference the exact approved structure Artifact")
+    
+        stages = [item for item in plan.calculations if item.get("operation") == "cp2k.geo_opt"]
+        if len(stages) != 1:
+            raise ValueError("local MVP input preparation requires exactly one declared initial cp2k.geo_opt stage")
+        calculation = stages[0]
+        method = dict(plan.method)
+>       missing_method = sorted(CalculationPlan.REQUIRED_METHOD.difference(method))
+                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: type object 'CalculationPlan' has no attribute 'REQUIRED_METHOD'
+
+pipeline_contracts\project_pipeline.py:1574: AttributeError
+_ test_freeze_and_input_preparation_reject_modified_plan_and_data_analysis_structure_bytes _
+
+tmp_path = WindowsPath('<SHORT_TEMP>/pr19-handoffs/test_freeze_and_input_preparat0')
+
+    def test_freeze_and_input_preparation_reject_modified_plan_and_data_analysis_structure_bytes(tmp_path: Path):
+        pipeline, run_id, run_root, artifact_root, api, candidate, approval = _generate_approved_model(tmp_path)
+        plan = _plan(Path(candidate["structure_path"]))
+        frozen = pipeline.freeze_calculation_plan(run_id, plan)
+        plan_path = Path(frozen["plan_path"])
+    
+        # The on-disk plan is immutable after lifecycle freeze.
+        plan_path.write_text(json.dumps({**plan, "title": "tampered after freeze"}), encoding="utf-8")
+>       with pytest.raises(ValueError, match="CalculationPlan file SHA-256"):
+E       AssertionError: Regex pattern did not match.
+E         Expected regex: 'CalculationPlan file SHA-256'
+E         Actual message: 'on-disk CalculationPlan differs from the lifecycle-frozen Plan'
+
+tests\test_manifest_model_real_input_handoffs.py:619: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_manifest_model_real_input_handoffs.py::test_manifest_model_specs_generate_real_ase_structure_and_preserve_field_provenance
+FAILED tests/test_manifest_model_real_input_handoffs.py::test_freeze_approved_structure_and_prepare_resolver_verified_cp2k_input_without_workflow_run
+FAILED tests/test_manifest_model_real_input_handoffs.py::test_cp2k_input_preparation_blocks_unapproved_or_modified_structure_and_bad_linter_without_registering_deck
+FAILED tests/test_manifest_model_real_input_handoffs.py::test_freeze_and_input_preparation_reject_modified_plan_and_data_analysis_structure_bytes
+4 failed, 7 passed in 1.72s
+
