@@ -170,6 +170,7 @@ class MDPostProcessingTests(unittest.TestCase):
         self.assertEqual(dispatcher_call[2]["input_artifacts"][0]["artifact_id"], self.api.source_id)
         self.assertEqual(dispatcher_call[2]["input_artifacts"][0]["sha256"], _sha(self.source))
         self.assertEqual(dispatcher_call[2]["metadata"], self.metadata)
+        self.assertIsNone(dispatcher_call[2]["upstream_job_reference"])
         self.assertEqual(result["execution_mode"], "real")
 
     def test_missing_or_unregistered_artifact_blocks_before_dispatch(self):
