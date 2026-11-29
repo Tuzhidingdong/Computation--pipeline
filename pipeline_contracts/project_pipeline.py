@@ -1988,6 +1988,18 @@ class ProjectPipeline:
         if not path.is_file():
             raise FileNotFoundError(f"Decision Dossier JSON is missing: {path}")
         dossier = _load_json(path)
+        dossier_run_id = dossier.get("project_run_id")
+        if (
+            not isinstance(dossier_run_id, str)
+            or not dossier_run_id
+            or not dossier_run_id.strip()
+            or dossier_run_id != run_id
+        ):
+            owner_label = dossier_run_id if isinstance(dossier_run_id, str) else "<missing-or-non-string>"
+            raise ValueError(
+                f"Decision Dossier project_run_id {owner_label!r} "
+                f"does not match requesting Project Run {run_id!r}"
+            )
         from .scientific_planning.bundle import canonical_sha256
         expected = str(dossier.get("dossier_sha256") or "")
         actual = canonical_sha256({k: v for k, v in dossier.items() if k != "dossier_sha256"})

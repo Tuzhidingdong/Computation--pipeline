@@ -1665,6 +1665,18 @@ def _lifecycle_decision_to_task2_record(pipeline, run_id: str, row: Mapping[str,
     if not dossier_path.is_file():
         raise ValueError("the immutable approved Decision Dossier file is missing")
     dossier = json.loads(dossier_path.read_text(encoding="utf-8"))
+    dossier_run_id = dossier.get("project_run_id")
+    if (
+        not isinstance(dossier_run_id, str)
+        or not dossier_run_id
+        or not dossier_run_id.strip()
+        or dossier_run_id != parent_run_id
+    ):
+        owner_label = dossier_run_id if isinstance(dossier_run_id, str) else "<missing-or-non-string>"
+        raise ValueError(
+            f"approved Decision Dossier project_run_id {owner_label!r} "
+            f"does not match Lifecycle approval parent Project Run {parent_run_id!r}"
+        )
     dossier_sha = str(dossier.get("dossier_sha256") or "").lower()
     calculated_dossier_sha = canonical_sha256({k: v for k, v in dossier.items() if k != "dossier_sha256"})
     if (
@@ -1853,64 +1865,10 @@ def prepare_manifest_model_planning(
     project_id = str(info["project_id"])
     manifest = pipeline.lifecycle.manifest(run_id)
     run_root = pipeline._run_root(run_id)
-    manifest_path = run_root / "manifest.json"
-    if not manifest_path.is_file():
-        return {
-            "status": "IMPLEMENTATION_GAP",
-            "stage": "MANIFEST_ADAPTER",
-            "diagnostics": [{"code": "RUN_MANIFEST_NOT_PERSISTED", "path": str(manifest_path)}],
-            "planning_input": None,
-        }
-    manifest_sha = _sha(manifest_path)
 
-    manifest_adapter = _load_required_model_flow_function(
-        "pipeline_contracts.scientific_planning.manifest_adapter",
-        "adapt_manifest_for_scientific_planning",
-    )
-    if manifest_adapter is None:
-        return {
-            "status": "IMPLEMENTATION_GAP",
-            "stage": "MANIFEST_ADAPTER",
-            "diagnostics": [{
-                "code": "MANIFEST_PLANNING_ADAPTER_UNAVAILABLE",
-                "message": "Task 1 public API is not present in this checkout; merge/retarget the sibling adapter PR before integrated execution.",
-            }],
-            "manifest_sha256": manifest_sha,
-        }
-    planning_input = manifest_adapter(
-        manifest, project_id=project_id, project_run_id=run_id,
-        manifest_sha256=manifest_sha,
-    )
-    if not isinstance(planning_input, Mapping):
-        raise TypeError("Task 1 Manifest adapter must return a Mapping")
-    if planning_input.get("schema_version") != "manifest-planning-input/v1":
-        raise ValueError("Task 1 Manifest adapter returned the wrong schema version")
-    identity = planning_input.get("project") or {}
-    provenance = planning_input.get("provenance") or {}
-    if (str(identity.get("project_id") or "") != project_id
-            or str(identity.get("project_run_id") or "") != run_id
-            or str(provenance.get("manifest_sha256") or "").lower() != manifest_sha.lower()):
-        raise ValueError("Task 1 adapter output does not match this immutable Project Run")
-    planning_input = dict(planning_input)
-    write_immutable_json(run_root / "manifest_planning_input.json", planning_input)
-
-    recipe_planner = _load_required_model_flow_function(
-        "pipeline_contracts.scientific_planning.model_recipe_planner",
-        "plan_model_recipe_from_context",
-    )
-    if recipe_planner is None:
-        return {
-            "status": "IMPLEMENTATION_GAP",
-            "stage": "MODEL_RECIPE_PLANNER",
-            "diagnostics": [{
-                "code": "MODEL_RECIPE_PLANNER_UNAVAILABLE",
-                "message": "Task 2 public API is not present in this checkout; no ModelSpec or structure was synthesized.",
-            }],
-            "planning_input": planning_input,
-            "planning_input_path": str(run_root / "manifest_planning_input.json"),
-            "planning_input_sha256": canonical_sha256(planning_input),
-            "manifest_sha256": manifest_sha,
-        }
+    # Validate the complete Lifecycle approval lineage before invoking Task 1 or
+    # writing any planning input. Invalid cross-Run Dossiers must have no planning
+    # or downstream side effects.
     try:
         approval_rows = pipeline.lifecycle.approved_scientific_decisions_for_revision(run_id)
         canonical_approvals = [
@@ -1952,13 +1910,73 @@ def prepare_manifest_model_planning(
                 "error_type": type(exc).__name__,
                 "message": str(exc),
             }],
+            "planning_input": None,
+            "planning_input_path": None,
+            "planning_input_sha256": None,
+            "no_builder_invoked": True,
+            "no_artifact_registered": True,
+            "workflow_created": False,
+        }
+
+    manifest_path = run_root / "manifest.json"
+    if not manifest_path.is_file():
+        return {
+            "status": "IMPLEMENTATION_GAP",
+            "stage": "MANIFEST_ADAPTER",
+            "diagnostics": [{"code": "RUN_MANIFEST_NOT_PERSISTED", "path": str(manifest_path)}],
+            "planning_input": None,
+        }
+    manifest_sha = _sha(manifest_path)
+
+    manifest_adapter = _load_required_model_flow_function(
+        "pipeline_contracts.scientific_planning.manifest_adapter",
+        "adapt_manifest_for_scientific_planning",
+    )
+    if manifest_adapter is None:
+        return {
+            "status": "IMPLEMENTATION_GAP",
+            "stage": "MANIFEST_ADAPTER",
+            "diagnostics": [{
+                "code": "MANIFEST_PLANNING_ADAPTER_UNAVAILABLE",
+                "message": "Task 1 public API is not present in this checkout; merge/retarget the sibling adapter PR before integrated execution.",
+            }],
+            "manifest_sha256": manifest_sha,
+        }
+    planning_input = manifest_adapter(
+        manifest, project_id=project_id, project_run_id=run_id,
+        manifest_sha256=manifest_sha,
+    )
+    if not isinstance(planning_input, Mapping):
+        raise TypeError("Task 1 Manifest adapter must return a Mapping")
+    if planning_input.get("schema_version") != "manifest-planning-input/v1":
+        raise ValueError("Task 1 Manifest adapter returned the wrong schema version")
+    identity = planning_input.get("project") or {}
+    provenance = planning_input.get("provenance") or {}
+    if (str(identity.get("project_id") or "") != project_id
+            or str(identity.get("project_run_id") or "") != run_id
+            or str(provenance.get("manifest_sha256") or "").lower() != manifest_sha.lower()):
+        raise ValueError("Task 1 adapter output does not match this immutable Project Run")
+    planning_input = dict(planning_input)
+    # Approval ownership was validated above; preserve the Task 1 input even when
+    # the independent Task 2 implementation is not yet present.
+    write_immutable_json(run_root / "manifest_planning_input.json", planning_input)
+
+    recipe_planner = _load_required_model_flow_function(
+        "pipeline_contracts.scientific_planning.model_recipe_planner",
+        "plan_model_recipe_from_context",
+    )
+    if recipe_planner is None:
+        return {
+            "status": "IMPLEMENTATION_GAP",
+            "stage": "MODEL_RECIPE_PLANNER",
+            "diagnostics": [{
+                "code": "MODEL_RECIPE_PLANNER_UNAVAILABLE",
+                "message": "Task 2 public API is not present in this checkout; no ModelSpec or structure was synthesized.",
+            }],
             "planning_input": planning_input,
             "planning_input_path": str(run_root / "manifest_planning_input.json"),
             "planning_input_sha256": canonical_sha256(planning_input),
             "manifest_sha256": manifest_sha,
-            "no_builder_invoked": True,
-            "no_artifact_registered": True,
-            "workflow_created": False,
         }
     planner_result = recipe_planner(
         planning_input, capability_routes=capability_routes, approved_decisions=approved_decisions,
