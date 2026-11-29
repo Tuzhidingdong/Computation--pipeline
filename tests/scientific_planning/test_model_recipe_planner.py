@@ -477,3 +477,235 @@ def test_accepts_actual_manifest_adapter_record_shape_and_provenance_layout():
         "random_seed": 314159,
     }
     assert recipe["validation_contract"]["unresolved_or_unmapped"] == planning_input["unresolved_or_unmapped"]
+
+def _finite_cluster_input(composition=None):
+    planning_input = _planning_input()
+    planning_input["data_classification"] = "SYNTHETIC"
+    planning_input["systems"] = [
+        _claim("systems.model_type", "FINITE_CLUSTER"),
+    ]
+    planning_input["model_requirements"] = [
+        _claim("model_requirements.composition", composition or {"Cu": 13}),
+        _claim("model_requirements.shape", "icosahedron"),
+        _claim("model_requirements.lattice_constant_angstrom", 3.615),
+        _claim("model_requirements.vacuum_angstrom", 5.0),
+        _claim("model_requirements.number_of_shells", 2),
+    ]
+    return planning_input
+
+
+def _supported_finite_cluster_route():
+    return {
+        "FINITE_CLUSTER": {
+            "status": "SUPPORTED",
+            "plugin_id": "ase_finite_metal_cluster",
+            "provider": "ASE native ase.cluster constructors (unary isolated clusters only)",
+            "entrypoint": "build_finite_metal_cluster",
+        }
+    }
+
+
+def test_finite_cluster_planner_emits_exact_registered_ase_contract_from_confirmed_inputs():
+    planning_input = _finite_cluster_input()
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_finite_cluster_route(),
+    )
+
+    assert result["status"] == "READY", {
+        "evidence_gaps": result["evidence_gaps"],
+        "implementation_gaps": result["implementation_gaps"],
+        "decision_proposals": result["decision_proposals"],
+    }
+    recipe = result["model_recipe"]
+    validate_object(recipe, "ModelRecipe")
+    assert recipe["model_type"] == "FINITE_CLUSTER"
+    assert recipe["plugin_id"] == "ase_finite_metal_cluster"
+    assert recipe["composition"] == {"Cu": 13}
+    assert recipe["validation_contract"]["construction_scope"] == "ISOLATED_FINITE_METAL_CLUSTER_INTERMEDIATE_ONLY"
+    assert recipe["validation_contract"]["support_assembly_status"] == "NOT_PROVIDED_BY_FINITE_CLUSTER_BUILDER"
+    assert len(recipe["construction_steps"]) == 1
+    step = recipe["construction_steps"][0]
+    assert step["operation_id"] == "build_finite_metal_cluster"
+    assert step["inputs"] == [
+        "confirmed_high_level_requirements", "source_artifacts_when_required",
+    ]
+    assert step["expected_artifacts"] == [
+        "candidate_structure", "builder_provenance", "readback_validation",
+    ]
+    assert step["parameters"] == {
+        "shape": "icosahedron",
+        "lattice_constant_angstrom": 3.615,
+        "vacuum_angstrom": 5.0,
+        "number_of_shells": 2,
+        "element": "Cu",
+    }
+    assert "model_spec" not in str(recipe).casefold()
+    assert "atom_graph" not in str(recipe).casefold()
+
+
+def test_finite_cluster_shape_ambiguity_requires_decision_and_emits_no_builder_step():
+    planning_input = _finite_cluster_input()
+    alternative = _claim("model_requirements.shape", "decahedron")
+    alternative["claim_id"] = "claim-shape-alternative"
+    planning_input["model_requirements"].append(alternative)
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_finite_cluster_route(),
+    )
+
+    assert result["status"] == "DECISION_REQUIRED"
+    proposal = next(
+        item for item in result["decision_proposals"]
+        if item["decision_record"]["subject"] == "model_recipe.construction_steps.parameters.shape"
+    )
+    assert proposal["classification"] == "GENUINE_SCIENTIFIC_DECISION"
+    assert proposal["recommended_option_id"] is None
+    assert {item["value"] for item in proposal["options"]} == {"icosahedron", "decahedron"}
+    recipe = result["model_recipe"]
+    assert recipe["status"] == "DRAFT"
+    assert recipe["construction_steps"] == []
+    validate_object(recipe, "ModelRecipe")
+
+
+def test_finite_cluster_missing_source_backed_shape_parameters_blocks_recipe():
+    planning_input = _finite_cluster_input()
+    planning_input["model_requirements"] = [
+        item for item in planning_input["model_requirements"]
+        if not item["field_path"].endswith("number_of_shells")
+    ]
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_finite_cluster_route(),
+    )
+
+    assert result["status"] == "BLOCKED"
+    assert result["model_recipe"]["status"] == "BLOCKED"
+    assert result["model_recipe"]["construction_steps"] == []
+    assert any(
+        item["field_path"].endswith("number_of_shells")
+        for item in result["evidence_gaps"]
+    )
+
+
+def test_finite_cluster_multielement_composition_is_tool_unavailable_not_guessed():
+    planning_input = _finite_cluster_input({"Cu": 12, "Sn": 1})
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_finite_cluster_route(),
+    )
+
+    assert result["status"] == "TOOL_UNAVAILABLE"
+    assert any(
+        item["code"] == "FINITE_CLUSTER_ALLOY_ORDERING_UNAVAILABLE"
+        for item in result["implementation_gaps"]
+    )
+    recipe = result["model_recipe"]
+    assert recipe["status"] == "BLOCKED"
+    assert recipe["construction_steps"] == []
+    assert recipe["composition"] == {"Cu": 12, "Sn": 1}
+    validate_object(recipe, "ModelRecipe")
+
+
+def test_finite_cluster_element_composition_conflict_blocks_builder_route():
+    planning_input = _finite_cluster_input()
+    planning_input["model_requirements"].append(
+        _claim("model_requirements.element", "Sn")
+    )
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_finite_cluster_route(),
+    )
+
+    assert result["status"] == "BLOCKED"
+    assert result["model_recipe"]["construction_steps"] == []
+    assert any(
+        item["code"] == "FINITE_CLUSTER_ELEMENT_COMPOSITION_MISMATCH"
+        for item in result["evidence_gaps"]
+    )
+
+
+def test_finite_cluster_stale_shape_approval_is_not_applied():
+    planning_input = _finite_cluster_input()
+    alternative = _claim("model_requirements.shape", "decahedron")
+    alternative["claim_id"] = "claim-shape-alternative"
+    planning_input["model_requirements"].append(alternative)
+    stale = {
+        "decision_id": "stale-cluster-shape",
+        "subject": "model_recipe.construction_steps.parameters.shape",
+        "selection_mode": "C_MISSING_DECISIVE_INFORMATION",
+        "status": "APPROVED_BY_USER",
+        "selected_value": "octahedron",
+        "source_evidence_refs": [_evidence()],
+        "policy_ref": None,
+        "applicable_scope": "SYNTHETIC TEST ONLY",
+        "candidates": [],
+        "excluded_candidates": [],
+        "assumptions": [],
+        "uncertainties": [],
+        "requires_user_approval": True,
+        "approval_ref": {
+            "object_type": "UserApproval",
+            "object_id": "approval-stale-cluster-shape",
+            "schema_version": "1.0.0",
+            "sha256": "4" * 64,
+        },
+        "missing_information": [],
+        "minimum_questions": [],
+    }
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_finite_cluster_route(),
+        approved_decisions=[stale],
+    )
+
+    assert result["status"] == "DECISION_REQUIRED"
+    assert any(
+        item["code"] == "APPROVED_DECISION_OPTION_MISMATCH"
+        for item in result["evidence_gaps"]
+    )
+    assert result["model_recipe"]["construction_steps"] == []
+
+
+def test_finite_cluster_planner_recipe_runs_unchanged_through_real_ase_builder_when_combined():
+    try:
+        from pipeline_contracts.scientific_planning.structure_generation_adapter import execute_model_recipe
+    except ImportError as exc:
+        pytest.skip(f"Task 3 finite-cluster adapter is not present in this isolated checkout: {exc}")
+    pytest.importorskip("ase")
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import hashlib
+
+    result = plan_model_recipe_from_context(
+        _finite_cluster_input(),
+        capability_routes=_supported_finite_cluster_route(),
+    )
+    assert result["status"] == "READY"
+    recipe = result["model_recipe"]
+    validate_object(recipe, "ModelRecipe")
+
+    # Pass the Planner's original schema-valid Recipe directly to T3. No test-side
+    # field patching or parallel recipe wrapper is permitted.
+    with TemporaryDirectory() as temp:
+        execution = execute_model_recipe(recipe, output_dir=Path(temp) / "candidate")
+        assert execution["status"] == "STRUCTURES_BUILT", execution["diagnostics"]
+        candidate = execution["candidate_structures"][0]
+        output = Path(candidate["path"])
+        assert output.is_file()
+        assert hashlib.sha256(output.read_bytes()).hexdigest() == candidate["sha256"]
+        assert candidate["data_classification"] == "SYNTHETIC"
+        assert candidate["builder_id"] == "ase_finite_metal_cluster"
+        assert candidate["atom_count"] == 13
+        assert candidate["composition"] == {"Cu": 13}
+        assert candidate["validation"]["readback"] == "PASS"
+        assert candidate["validation"]["pbc"] == [False, False, False]
+        assert candidate["validation"]["scientific_approval"] is False
+        assert execution["provenance"]["builder_executions"][0]["operation_id"] == "build_finite_metal_cluster"
+        assert "ase_version=" in candidate["builder_version"]
