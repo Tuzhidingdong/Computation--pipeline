@@ -46,27 +46,30 @@ No T1/T2/T3 schemas, Builder algorithms, Artifact APIs, or unrelated pipeline pa
 
 ## 4. Test execution evidence
 
-**Status: PENDING for exact code HEAD `b2efe62f658dc46f82274f1c8cb74b7eb8631c93`.**
+**Status: PASS for exact code HEAD `b2efe62f658dc46f82274f1c8cb74b7eb8631c93`.**
 
 ### First exact-HEAD run and corrective follow-up
 
-GitHub Actions run `46255974211` (run number 869) tested the prior HEAD `3a4d2ffdf927bd350d7f63bbdb9bc006b115d446`. The full test step reported:
+GitHub Actions run `46255974211` (run number 869) tested the prior HEAD `3a4d2ffdf927bd350d7f63bbdb9bc006b115d446`. It found two compatibility regressions: a stale-digest test fixture omitted its legitimate parent `project_run_id`, and moving Task 1 input persistence after Task 2 lookup broke the established Task-2-missing behavior. Both were corrected:
+- the stale-digest fixture now declares `project_run_id = parent`, so it reaches its intended SHA-256 assertion;
+- Task 1 input persistence now occurs after T1 schema/identity/SHA validation but before Task 2 adapter lookup. Invalid Lifecycle approvals are still checked before Task 1 and before any planning file is written.
 
-```text
-2 failed, 320 passed, 6 skipped, 112 subtests passed in 12.56s
-Process completed with exit code 1.
-```
+The first-run failure excerpt remains archived at [ci-run-46255974211-failures.log](artifacts/ci-run-46255974211-failures.log).
 
-The two failures and their causes were confirmed from the job log:
+### Final exact-HEAD validation
 
-1. `DecisionRecordBridgeTests.test_stale_dossier_digest_blocks_conversion`: the legacy negative fixture omitted `project_run_id`, so the new owner check correctly rejected the fixture before its intended stale-digest assertion. The fixture now declares `project_run_id = parent`, preserving the original digest test.
-2. `ManifestPlanningAdapterTests.test_missing_task2_returns_implementation_gap_after_persisting_task1_input`: moving the planning-input write too late broke the established Task-2-missing contract. The write is restored immediately after Task 1 schema/identity/SHA validation and before Task 2 adapter lookup. Crucially, attached Lifecycle approvals are validated earlier than Task 1, so invalid cross-Run approvals still cause no planning-file write.
+GitHub Actions run `46256125179` (run number 870) completed successfully against exact code HEAD `b2efe62f658dc46f82274f1c8cb74b7eb8631c93`.
 
-A focused log excerpt is stored at [ci-run-46255974211-failures.log](artifacts/ci-run-46255974211-failures.log).
+Observed successful steps include dependency setup, Scientific Planning E2E, Literature / Decision Dossier mock E2E, mock contract tests, Project Pipeline E2E regressions, the complete pytest suite, and module compilation.
 
-### Current rerun
+Test evidence from the run:
+- Python: `3.11.18` (GitHub-hosted runner).
+- `python -m pytest -q tests/test_project_pipeline_e2e.py`: **3 passed in 0.61s**.
+- `python -m pytest -q`: **322 passed, 6 skipped, 112 subtests passed in 11.30s**.
+- `python -m compileall -q pipeline_contracts tests examples`: completed successfully.
+- Workflow job conclusion: `success`.
 
-The corrected exact HEAD is `b2efe62f658dc46f82274f1c8cb74b7eb8631c93`. GitHub Actions run `46256125179` (run number 870) has started for this commit and is pending final results. The previous failing run is not treated as validation of this corrected HEAD.
+The raw command and summary excerpt is archived at [ci-run-46256125179-success.log](artifacts/ci-run-46256125179-success.log).
 
 No test command has been executed in the GitHub editing environment. Do not mark tests passed based on the earlier SHA.
 
@@ -87,4 +90,4 @@ Record the following here after execution:
 
 ## 5. Final acceptance
 
-Pending exact-HEAD test evidence. Do not merge PR #30 until the focused test command has passed on the exact HEAD and the result is appended to this report.
+Hosted full-suite and compile validation pass on the exact code HEAD. The invalid-owner negative paths are covered by the added synthetic tests. PR #30 remains Draft/open and is not merged.
