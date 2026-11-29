@@ -316,9 +316,26 @@ def compile_project_model_specs(
         atom_list = definition.get("atoms") if isinstance(definition.get("atoms"), list) else []
         atom_ids = [str(item.get("atom_id") or "") for item in atom_list if isinstance(item, Mapping)]
         unique_atom_ids = set(atom_ids)
-        if len(atom_ids) != len(unique_atom_ids) or not atom_list:
-            blockers.append(_block("NEEDS_MODEL_SPECIFICATION", f"{field_prefix}.atoms", "atom IDs must be non-empty and unique"))
+        if len(atom_ids) != len(unique_atom_ids) or not atom_list or any(not item for item in atom_ids):
+            blockers.append(_block("NEEDS_MODEL_SPECIFICATION", f"{field_prefix}.atoms", "atom IDs must be present, non-empty and unique"))
+        raw_bonds = definition.get("bonds")
+        if not isinstance(raw_bonds, list) or not raw_bonds:
+            blockers.append(_block(
+                "NEEDS_MODEL_SPECIFICATION", f"{field_prefix}.bonds",
+                "explicit molecular/coordination connectivity is missing; isolated element lists are not a topology",
+            ))
         fragment_map = definition.get("fragments") if isinstance(definition.get("fragments"), Mapping) else {}
+        if not fragment_map:
+            blockers.append(_block("NEEDS_MODEL_SPECIFICATION", f"{field_prefix}.fragments", "explicit fragment/atom membership is missing"))
+        for fragment_id, fragment in fragment_map.items():
+            fragment_atoms = fragment.get("atom_ids") if isinstance(fragment, Mapping) else None
+            if (not isinstance(fragment_atoms, list) or not fragment_atoms
+                    or len(fragment_atoms) != len(set(str(item) for item in fragment_atoms))
+                    or any(str(item) not in unique_atom_ids for item in fragment_atoms)):
+                blockers.append(_block(
+                    "NEEDS_MODEL_SPECIFICATION", f"{field_prefix}.fragments.{fragment_id}",
+                    "each fragment must contain a non-empty, unique list of known atom IDs",
+                ))
         transforms = transform_map.get(model_id)
         lineage.append({
             "field_path": f"{field_prefix}.candidate_transforms",
