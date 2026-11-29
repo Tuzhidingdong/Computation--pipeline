@@ -57,6 +57,48 @@ class ProjectLifecycle:
           FOREIGN KEY(project_run_id) REFERENCES project_lifecycle_runs(project_run_id)
         );
         """)
+    def discard_created_run(self, run_id: str) -> None:
+        """Rollback a partially-created Project Run before it becomes externally usable."""
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            exists = self.db.execute(
+                "SELECT 1 FROM project_lifecycle_runs WHERE project_run_id=?",
+                (run_id,),
+            ).fetchone()
+            if exists is None:
+                self.db.execute("COMMIT")
+                return
+            protected_tables = (
+                ("model_approval_records", "project_run_id"),
+                ("scientific_research_dossiers", "project_run_id"),
+                ("scientific_decision_records", "project_run_id"),
+            )
+            for table, column in protected_tables:
+                row = self.db.execute(
+                    f"SELECT 1 FROM {table} WHERE {column}=? LIMIT 1",
+                    (run_id,),
+                ).fetchone()
+                if row is not None:
+                    raise RuntimeError(
+                        f"refusing creation rollback for {run_id}: {table} already contains durable records"
+                    )
+            self.db.execute(
+                "DELETE FROM project_lifecycle_tasks WHERE project_run_id=?",
+                (run_id,),
+            )
+            self.db.execute(
+                "DELETE FROM workflow_events WHERE run_id=?",
+                (run_id,),
+            )
+            self.db.execute(
+                "DELETE FROM project_lifecycle_runs WHERE project_run_id=?",
+                (run_id,),
+            )
+            self.db.execute("COMMIT")
+        except Exception:
+            self.db.execute("ROLLBACK")
+            raise
+
     def create(self, project_id: str, manifest: Mapping[str, Any]) -> str:
         run_id = "project-" + uuid.uuid4().hex[:16]
         now = time.time()
