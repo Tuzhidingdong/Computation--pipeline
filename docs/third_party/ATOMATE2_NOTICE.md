@@ -1,6 +1,6 @@
 # atomate2 third-party notice
 
-The CP2K configuration reference data in `pipeline_contracts/scientific_planning/dft_profiles/library.json` is a limited, factual extraction from atomate2 v0.1.7 `BaseCp2kSet.yaml` (upstream Git blob SHA-1 `cc29d3aaf4faf35ea49a54254288c20e1edc5664`). The CP2K generator interface and molecule support are documented from `base.py` (Git blob SHA-1 `a63121c55bc8df3c6c2b734a4e282fc372b648ba`). No atomate2 Python implementation was copied. Upstream `LICENSE` Git blob SHA-1: `bf265451616290351eaadc7593b58715631e5c7c`; SHA-256: `9816495d2fc0b1f93852fde8984d3d308e5c9cf3f3e93d37d85eeb75989baf34`.
+The CP2K configuration reference data in `pipeline_contracts/scientific_planning/dft_profiles/library.json` is a limited, factual extraction from atomate2 v0.1.7 `BaseCp2kSet.yaml` (upstream Git blob SHA-1 `cc29d3aaf4faf35ea49a54254288c20e1edc5664`). The CP2K generator interface and molecule support are documented from `base.py` (Git blob SHA-1 `a63121c55bc8df3c6c2b734a4e282fc372b648ba`). No atomate2 Python implementation was copied. Upstream `LICENSE` Git blob SHA-1: `bf265451616290351eaadc7593b58715631e5c7c`; SHA-256: `3763f8ed8e1075a8a100984d0e25cc55d42a47f30af65119afa53546dc4a4ee0`.
 
 Upstream repository: https://github.com/materialsproject/atomate2/tree/v0.1.7
 

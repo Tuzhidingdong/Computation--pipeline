@@ -560,7 +560,7 @@
           "evidence_id": "atomate2-base-cp2k-set-v0.1.7",
           "source_type": "software_registry",
           "source_uri": "https://github.com/materialsproject/atomate2/blob/v0.1.7/src/atomate2/cp2k/sets/BaseCp2kSet.yaml",
-          "source_sha256": "06671f60363d1da745b68905df6fea030bfb1a4652eb78a70639ad728186ea62",
+          "source_sha256": "ede6a91346fbe9014dadbd1343f03aa30aefcbf3e187d4772aa2cc42e46b494c",
           "locator": {
             "kind": "file",
             "value": "src/atomate2/cp2k/sets/BaseCp2kSet.yaml#KPOINTS.reciprocal_density;cp2k_input.algorithm;basis_and_potential;cutoff;eps_scf;ot;rel_cutoff;smearing"
@@ -571,7 +571,7 @@
           "evidence_id": "atomate2-cp2k-input-generator-v0.1.7",
           "source_type": "software_registry",
           "source_uri": "https://github.com/materialsproject/atomate2/blob/v0.1.7/src/atomate2/cp2k/sets/base.py",
-          "source_sha256": "8f4f0a5bceadf38a2ab888bfc3d913ab49e83bd4369fd068ae7ef728d0ad2f51",
+          "source_sha256": "7b28a6d6ca494fd373f40854ca9ed224295a3f14d5bece31aae49ab8f5208133",
           "locator": {
             "kind": "section",
             "value": "Cp2kInputGenerator.get_input_set;_get_input;_get_basis_file;_get_potential_file"
@@ -617,7 +617,7 @@
         "The YAML provides no valence-electron counts or project KIND labels.",
         "No cutoff/basis convergence or CP2K runtime validation was performed."
       ],
-      "content_sha256": "1c328840fddf64b9ad3ee7a9e795a71b385b693fbd80d0c80e8bbe105a6f89af"
+      "content_sha256": "c23ab7a4897fb19bfdb85fffc8c55913720f4e191a3fe6f35d7bed226abc7bd4"
     },
     {
       "profile_id": "cp2k-molecule-input-generator-capability-reference",
@@ -640,7 +640,7 @@
           "evidence_id": "atomate2-cp2k-input-generator-v0.1.7",
           "source_type": "software_registry",
           "source_uri": "https://github.com/materialsproject/atomate2/blob/v0.1.7/src/atomate2/cp2k/sets/base.py",
-          "source_sha256": "8f4f0a5bceadf38a2ab888bfc3d913ab49e83bd4369fd068ae7ef728d0ad2f51",
+          "source_sha256": "7b28a6d6ca494fd373f40854ca9ed224295a3f14d5bece31aae49ab8f5208133",
           "locator": {
             "kind": "section",
             "value": "Cp2kInputGenerator.get_input_set;_get_input;_get_basis_file;_get_potential_file"
@@ -700,7 +700,7 @@
         "No finite-cluster-specific numerical settings were migrated.",
         "No supported-cluster geometry, charge, spin or Poisson defaults are provided."
       ],
-      "content_sha256": "aa7736fd4eb198848cd7f7b0e1d2b5155f33291d32160449daa99a5aa55bff2e"
+      "content_sha256": "08cf48d010d5e7e8b1f72ea61804bffb6c4e007a854d575532c9ccc6e92f1259"
     }
   ],
   "family_contracts": [

@@ -594,20 +594,35 @@ def resolve_dft_configuration(*, library: Mapping[str, Any] | None = None,
 
 
 def check_profile_element_resources(profile: Mapping[str, Any], elements: Sequence[str]) -> dict:
-    """Check upstream element resource keys only; this is not a CP2K KIND validation."""
+    """Inspect upstream selectors without inventing missing per-element pseudos."""
     resources = profile.get("element_resources") or {}
-    missing = []
-    for element in sorted({str(item) for item in elements}):
+    actual = sorted({str(item) for item in elements})
+    missing_basis = []
+    unresolved_potential = []
+    for element in actual:
         record = resources.get(element)
-        if not isinstance(record, Mapping) or not record.get("basis_resource_id") or not record.get("potential_resource_id"):
-            missing.append(element)
+        if not isinstance(record, Mapping) or not record.get("basis_resource_id"):
+            missing_basis.append(element)
+        if not isinstance(record, Mapping) or not record.get("potential_resource_id"):
+            unresolved_potential.append(element)
+    if missing_basis:
+        status = "UPSTREAM_BASIS_RESOURCE_ID_MISSING"
+    elif unresolved_potential:
+        status = "UPSTREAM_BASIS_RESOURCE_IDS_PRESENT_POTENTIAL_MAPPING_UNRESOLVED"
+    else:
+        status = "UPSTREAM_RESOURCE_IDS_PRESENT"
     return {
-        "status": "UPSTREAM_RESOURCE_IDS_PRESENT" if not missing else "UPSTREAM_RESOURCE_ID_MISSING",
-        "checked_elements": sorted({str(item) for item in elements}),
-        "missing_elements": missing,
-        "limitation": "Resource IDs are package selectors only; they do not establish exact CP2K KIND names, XC compatibility, valence count or runtime file availability.",
+        "status": status,
+        "checked_elements": actual,
+        "missing_elements": missing_basis,
+        "unresolved_potential_elements": unresolved_potential,
+        "limitation": (
+            "atomate2 v0.1.7 BaseCp2kSet.yaml provides per-element basis resource IDs "
+            "but no per-element potential resource IDs. Its global POTENTIAL filename "
+            "does not establish per-element CP2K KIND pseudo selectors, valence counts, "
+            "XC compatibility or actual runtime file availability."
+        ),
     }
-
 
 def check_kind_definitions(elements: Sequence[str], kind_definitions: Mapping[str, Any],
                            atom_elements: Mapping[str, str] | None = None,

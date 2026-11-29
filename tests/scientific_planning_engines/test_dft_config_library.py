@@ -223,8 +223,13 @@ def test_approved_project_override_is_explicit_user_source():
 
 def test_profile_element_resource_lookup_and_missing_element():
     profile = _library()["profiles"][0]
-    assert check_profile_element_resources(profile, ["Cu", "O"])["status"] == "UPSTREAM_RESOURCE_IDS_PRESENT"
-    assert check_profile_element_resources(profile, ["Cu", "Ac"])["missing_elements"] == ["Ac"]
+    cu_o = check_profile_element_resources(profile, ["Cu", "O"])
+    assert cu_o["status"] == "UPSTREAM_BASIS_RESOURCE_IDS_PRESENT_POTENTIAL_MAPPING_UNRESOLVED"
+    assert cu_o["missing_elements"] == []
+    assert cu_o["unresolved_potential_elements"] == ["Cu", "O"]
+    cu_ac = check_profile_element_resources(profile, ["Cu", "Ac"])
+    assert cu_ac["missing_elements"] == ["Ac"]
+    assert cu_ac["status"] == "UPSTREAM_BASIS_RESOURCE_ID_MISSING"
 
 
 def test_kind_definition_requires_complete_element_coverage_and_atom_mapping():
