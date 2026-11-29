@@ -297,3 +297,85 @@ def test_scientific_role_must_be_source_backed():
     assert result["status"] == "BLOCKED"
     assert result["model_recipe"]["status"] == "BLOCKED"
     assert any(item["code"] == "MODEL_SCIENTIFIC_ROLE_MISSING" for item in result["evidence_gaps"])
+
+
+def test_mapping_valued_composition_topology_and_builder_parameters_are_preserved():
+    planning_input = _planning_input()
+    planning_input["systems"] = [_claim("systems.model_type", "SURFACE")]
+    planning_input["model_requirements"] = [
+        _claim("model_requirements.source_artifact_ref", {
+            "object_type": "DataAnalysisArtifact",
+            "object_id": "synthetic-bulk-artifact",
+            "schema_version": "1.0.0",
+            "sha256": "5" * 64,
+        }),
+        _claim("model_requirements.miller_index", [1, 1, 1]),
+        _claim("model_requirements.min_slab_size_angstrom", 12.0),
+        _claim("model_requirements.min_vacuum_size_angstrom", 15.0),
+        _claim("model_requirements.center_slab", True),
+        _claim("model_requirements.primitive", True),
+        _claim("model_requirements.lll_reduce", False),
+        _claim("model_requirements.reorient_lattice", True),
+        _claim("model_requirements.symmetrically_distinct", True),
+        _claim("model_requirements.composition", {"Cu": 1, "Sn": 1}),
+        _claim("model_requirements.topology", {"description": "source-backed bulk connectivity not yet normalized"}),
+    ]
+    routes = {
+        "SURFACE": {
+            "status": "SUPPORTED",
+            "plugin_id": "pymatgen_slab_generator",
+            "provider": "pymatgen SlabGenerator",
+            "entrypoint": "generate_slabs",
+        }
+    }
+
+    result = plan_model_recipe_from_context(planning_input, capability_routes=routes)
+
+    assert result["status"] == "READY"
+    recipe = result["model_recipe"]
+    assert recipe["composition"] == {"Cu": 1, "Sn": 1}
+    assert recipe["topology"] == {"description": "source-backed bulk connectivity not yet normalized"}
+    parameters = recipe["construction_steps"][0]["parameters"]
+    assert parameters["source_artifact_ref"]["object_id"] == "synthetic-bulk-artifact"
+    assert parameters["miller_index"] == [1, 1, 1]
+    assert parameters["center_slab"] is True
+    validate_object(recipe, "ModelRecipe")
+
+
+def test_claim_with_unknown_or_unlinked_evidence_ids_is_not_eligible():
+    planning_input = _planning_input()
+    planning_input["systems"] = [{
+        "field_path": "systems.model_type",
+        "value": "MOLECULE",
+        "claim_id": "claim-model-type",
+        "claim_status": "CONFIRMED",
+        "evidence_ids": ["ev-model", "ev-not-in-adapter-evidence-index"],
+    }]
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+    )
+
+    assert result["status"] == "BLOCKED"
+    assert result["model_recipe"] is None
+    assert result["evidence_gaps"][0]["code"] == "MODEL_FAMILY_UNRESOLVED"
+
+
+def test_unmapped_adapter_context_is_retained_without_being_promoted_to_fact():
+    planning_input = _planning_input()
+    unresolved = {
+        "field_path": "systems.unclassified_system_detail",
+        "raw_value": "SYNTHETIC-UNMAPPED",
+        "reason": "No canonical field mapping.",
+    }
+    planning_input["unresolved_or_unmapped"] = [unresolved]
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+    )
+
+    assert result["status"] == "READY"
+    assert unresolved in result["model_recipe"]["validation_contract"]["unresolved_or_unmapped"]
+    assert "SYNTHETIC-UNMAPPED" not in str(result["model_recipe"]["composition"])
