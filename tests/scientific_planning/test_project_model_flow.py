@@ -79,6 +79,10 @@ class _PlanningLifecycle:
         assert run_id == self._run_id
         return list(self._approved)
 
+    def approved_scientific_decisions_for_revision(self, run_id):
+        assert run_id == self._run_id
+        return list(self._approved)
+
 
 class _PlanningPipeline:
     def __init__(self, root: Path, project_id="synthetic-project", run_id="synthetic-run"):
@@ -93,9 +97,7 @@ class _PlanningPipeline:
             "claims": [],
             "evidence": [],
         }
-        self.lifecycle = _PlanningLifecycle(project_id, run_id, self.manifest, approved=[
-            {"decision_id": "SYNTHETIC_TEST-approved-decision", "status": "APPROVED"}
-        ])
+        self.lifecycle = _PlanningLifecycle(project_id, run_id, self.manifest, approved=[])
         run_root = self._run_root(run_id)
         run_root.mkdir(parents=True, exist_ok=True)
         (run_root / "manifest.json").write_text(
@@ -105,6 +107,177 @@ class _PlanningPipeline:
     def _run_root(self, run_id):
         assert run_id == self.run_id
         return self.root / run_id
+
+
+class DecisionRecordBridgeTests(unittest.TestCase):
+    def test_attached_lifecycle_row_becomes_schema_valid_dossier_backed_task2_record(self):
+        from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+        from pipeline_contracts.scientific_planning.contracts import validate_object
+        from pipeline_contracts.scientific_planning.planning_orchestrator import (
+            _lifecycle_decision_to_task2_record,
+        )
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = ProjectPipeline(root / "workflow.sqlite", root / "runs")
+            docx = root / "source.docx"
+            docx.write_bytes(DOCX_BYTES)
+            manifest = {
+                "schema_version": "1.0.0",
+                "project": {"project_id": "SYNTHETIC_TEST"},
+                "source_document": {"file_name": docx.name, "sha256": DOCX_SHA},
+            }
+            parent = pipeline.lifecycle.create("SYNTHETIC_TEST", manifest)
+            parent_root = pipeline._run_root(parent)
+            parent_root.mkdir(parents=True)
+            (parent_root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            child = pipeline.lifecycle.create("SYNTHETIC_TEST", manifest)
+            child_root = pipeline._run_root(child)
+            child_root.mkdir(parents=True)
+            child_docx = child_root / "source" / docx.name
+            child_docx.parent.mkdir(parents=True)
+            child_docx.write_bytes(docx.read_bytes())
+            pipeline.lifecycle.transition(
+                child, "DOCX_INGEST", "COMPLETED",
+                outputs={"source_docx": str(child_docx), "parent_project_run_id": parent},
+            )
+            decision = {
+                "decision_id": "SYNTHETIC_TEST-decision",
+                "issue_id": "SYNTHETIC_TEST-issue",
+                "subject": "model_recipe.model_type",
+                "options": [{
+                    "option_id": "SYNTHETIC_TEST-option",
+                    "value": "MOLECULE",
+                    "supporting_evidence_ids": ["SYNTHETIC_TEST-literature-evidence"],
+                    "challenging_evidence_ids": [],
+                }],
+                "assessment": {"evidence_ids": []},
+            }
+            dossier = {
+                "schema_version": "1.0.0",
+                "dossier_id": "SYNTHETIC_TEST-dossier",
+                "project_run_id": parent,
+                "created_at": "2026-11-29T10:00:00+00:00",
+                "evidence_matrix": [{
+                    "evidence_id": "SYNTHETIC_TEST-literature-evidence",
+                    "excerpt": "SYNTHETIC_TEST source excerpt",
+                    "locator": {"kind": "page", "value": "1"},
+                    "source_urls": ["https://example.invalid/source"],
+                    "polarity": "SUPPORTS",
+                }],
+                "decisions": [decision],
+            }
+            dossier["dossier_sha256"] = canonical_sha256(dossier)
+            dossier_path = root / "dossier.json"
+            dossier_path.write_text(json.dumps(dossier, ensure_ascii=False), encoding="utf-8")
+            pipeline.lifecycle.persist_research_dossier(
+                parent, dossier["dossier_id"], dossier["dossier_sha256"],
+                str(dossier_path), str(root / "dossier.md"), {"data_classification": SYNTHETIC_TEST},
+            )
+            revision = {
+                "project_run_id": child, "parent_project_run_id": parent,
+                "decision_record_id": "SYNTHETIC_TEST-record",
+                "dossier_id": dossier["dossier_id"], "dossier_sha256": dossier["dossier_sha256"],
+                "frozen_source_sha256": DOCX_SHA,
+            }
+            (child_root / "revision.json").write_text(json.dumps(revision), encoding="utf-8")
+            pipeline.lifecycle.create_scientific_decision_record(
+                project_run_id=parent,
+                decision_id=decision["decision_id"],
+                issue_id=decision["issue_id"],
+                field_path=decision["subject"],
+                option_id="SYNTHETIC_TEST-option",
+                selected_value="MOLECULE",
+                approved_by="SYNTHETIC_TEST-reviewer",
+                rationale="SYNTHETIC_TEST explicit approval",
+                dossier_id=dossier["dossier_id"],
+                dossier_sha256=dossier["dossier_sha256"],
+                evidence_ids=["SYNTHETIC_TEST-literature-evidence"],
+                decision_record_id=revision["decision_record_id"],
+            )
+            pipeline.lifecycle.attach_decision_revision(revision["decision_record_id"], child)
+            row = pipeline.lifecycle.approved_scientific_decisions_for_revision(child)[0]
+            record = _lifecycle_decision_to_task2_record(pipeline, child, row)
+            validate_object(record, "DecisionRecord")
+            self.assertEqual(record["status"], "APPROVED_BY_USER")
+            self.assertEqual(record["subject"], "model_recipe.model_type")
+            self.assertEqual(record["selected_value"], "MOLECULE")
+            self.assertEqual(record["approval_ref"]["object_id"], revision["decision_record_id"])
+            self.assertEqual(
+                record["source_evidence_refs"][0]["evidence_id"],
+                "SYNTHETIC_TEST-literature-evidence",
+            )
+            self.assertEqual(record["candidates"][0]["candidate_id"], "SYNTHETIC_TEST-option")
+            pipeline.close()
+
+    def test_stale_dossier_digest_blocks_conversion(self):
+        from pipeline_contracts.scientific_planning.planning_orchestrator import (
+            _lifecycle_decision_to_task2_record,
+        )
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = ProjectPipeline(root / "workflow.sqlite", root / "runs")
+            docx = root / "source.docx"
+            docx.write_bytes(DOCX_BYTES)
+            manifest = {
+                "schema_version": "1.0.0",
+                "project": {"project_id": "SYNTHETIC_TEST"},
+                "source_document": {"file_name": docx.name, "sha256": DOCX_SHA},
+            }
+            parent = pipeline.lifecycle.create("SYNTHETIC_TEST", manifest)
+            child = pipeline.lifecycle.create("SYNTHETIC_TEST", manifest)
+            child_root = pipeline._run_root(child)
+            child_root.mkdir(parents=True)
+            child_docx = child_root / "source" / docx.name
+            child_docx.parent.mkdir(parents=True)
+            child_docx.write_bytes(DOCX_BYTES)
+            pipeline.lifecycle.transition(
+                child, "DOCX_INGEST", "COMPLETED",
+                outputs={"source_docx": str(child_docx), "parent_project_run_id": parent},
+            )
+            dossier = {
+                "dossier_id": "SYNTHETIC_TEST-dossier",
+                "evidence_matrix": [],
+                "decisions": [{
+                    "decision_id": "SYNTHETIC_TEST-decision",
+                    "issue_id": "SYNTHETIC_TEST-issue",
+                    "subject": "model_recipe.model_type",
+                    "options": [{
+                        "option_id": "SYNTHETIC_TEST-option",
+                        "value": "MOLECULE",
+                        "supporting_evidence_ids": ["SYNTHETIC_TEST-evidence"],
+                    }],
+                    "assessment": {"evidence_ids": []},
+                }],
+            }
+            dossier_path = root / "dossier.json"
+            dossier_path.write_text(json.dumps(dossier), encoding="utf-8")
+            pipeline.lifecycle.persist_research_dossier(
+                parent, dossier["dossier_id"], "a" * 64, str(dossier_path),
+                str(root / "dossier.md"), {},
+            )
+            pipeline.lifecycle.create_scientific_decision_record(
+                project_run_id=parent, decision_id="SYNTHETIC_TEST-decision",
+                issue_id="SYNTHETIC_TEST-issue", field_path="model_recipe.model_type",
+                option_id="SYNTHETIC_TEST-option", selected_value="MOLECULE",
+                approved_by="SYNTHETIC_TEST-reviewer", rationale="SYNTHETIC_TEST",
+                dossier_id="SYNTHETIC_TEST-dossier", dossier_sha256="a" * 64,
+                evidence_ids=["SYNTHETIC_TEST-evidence"],
+                decision_record_id="SYNTHETIC_TEST-record",
+            )
+            revision = {
+                "project_run_id": child, "parent_project_run_id": parent,
+                "decision_record_id": "SYNTHETIC_TEST-record",
+                "dossier_id": "SYNTHETIC_TEST-dossier", "dossier_sha256": "a" * 64,
+                "frozen_source_sha256": DOCX_SHA,
+            }
+            (child_root / "revision.json").write_text(json.dumps(revision), encoding="utf-8")
+            pipeline.lifecycle.attach_decision_revision("SYNTHETIC_TEST-record", child)
+            row = pipeline.lifecycle.approved_scientific_decisions_for_revision(child)[0]
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                _lifecycle_decision_to_task2_record(pipeline, child, row)
+            pipeline.close()
 
 
 class DecisionRevisionLineageTests(unittest.TestCase):
@@ -211,10 +384,7 @@ class ManifestPlanningAdapterTests(unittest.TestCase):
             self.assertIsNone(result["model_recipe"])
             self.assertEqual(calls["task1"]["manifest_sha256"], manifest_sha)
             self.assertEqual(calls["task2"]["capability_routes"], {"SYNTHETIC_TEST": "route"})
-            self.assertEqual(
-                calls["task2"]["approved_decisions"][0]["decision_id"],
-                "SYNTHETIC_TEST-approved-decision",
-            )
+            self.assertEqual(calls["task2"]["approved_decisions"], [])
             self.assertEqual(
                 calls["planning"]["model_recipe_planner_result"]["status"],
                 "DECISION_REQUIRED",
