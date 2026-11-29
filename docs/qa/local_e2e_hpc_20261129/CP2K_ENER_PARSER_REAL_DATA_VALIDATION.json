@@ -1,0 +1,92 @@
+{
+  "decision": "PASS",
+  "tested_sha": "9fdc9d8010b854fd0a79daf912738150d4044f05",
+  "sample": {
+    "file": "M0-1.ener (private local QA copy)",
+    "sha256": "0453242c3e054d0e97868d69fba580ea4019cddafca2fdebefa7757fc07dd54a",
+    "expected_sha256": "0453242c3e054d0e97868d69fba580ea4019cddafca2fdebefa7757fc07dd54a",
+    "sha_match": true
+  },
+  "environment": {
+    "python": "3.12.4 | packaged by Anaconda, Inc. | (main, Jun 18 2024, 15:03:56) [MSC v.1929 64 bit (AMD64)]",
+    "pandas": "2.2.2",
+    "numpy": "1.26.4"
+  },
+  "independent_read": {
+    "header_labels": [
+      "Step Nr.",
+      "Time[fs]",
+      "Kin.[a.u.]",
+      "Temp[K]",
+      "Pot.[a.u.]",
+      "Cons Qty[a.u.]",
+      "UsedTime[s]"
+    ],
+    "rows": 151,
+    "columns": 7,
+    "header_matches_expected_fields": true
+  },
+  "structured_reader": {
+    "columns": [
+      "step",
+      "time_fs",
+      "kinetic_energy_au",
+      "temperature_k",
+      "potential_energy_au",
+      "conserved_quantity_au",
+      "used_time_s"
+    ],
+    "rows": 151,
+    "columns_match_constant": true,
+    "all_finite": true,
+    "time_fs_monotonic": true,
+    "per_field_exact_match_to_source_column": {
+      "step": true,
+      "time_fs": true,
+      "kinetic_energy_au": true,
+      "temperature_k": true,
+      "potential_energy_au": true,
+      "conserved_quantity_au": true,
+      "used_time_s": true
+    },
+    "potential_from_pot_column": true,
+    "conserved_from_cons_qty_column": true,
+    "potential_and_conserved_distinct": true
+  },
+  "legacy_reader": {
+    "tuple_len": 3,
+    "time_ps_exact": true,
+    "temperature_exact": true,
+    "third_is_conserved_qty_exact": true,
+    "third_is_NOT_potential": true,
+    "docstring_says_conserved_quantity": true,
+    "docstring_says_not_total_energy": true
+  },
+  "fs_to_ps": {
+    "first_fs": 0.0,
+    "first_ps": 0.0,
+    "second_fs": 20.0,
+    "second_ps": 0.02,
+    "all_rows_exact": true
+  },
+  "tests": {
+    "targeted": {
+      "command": "python -m pytest -q --basetemp <SHORT_TEMP>\\ener-targeted tests/test_simulation.py -k cp2k_energy",
+      "exit_code": 0,
+      "tail": "...                                                                      [100%]\n3 passed, 5 deselected in 0.89s\n"
+    },
+    "full": {
+      "command": "python -m pytest -q --basetemp <SHORT_TEMP>\\ener-full tests/",
+      "exit_code": 0,
+      "tail": ".................                                                        [100%]\n17 passed in 0.94s\n"
+    }
+  },
+  "scope": {
+    "no_rdf_msd_diffusion": true,
+    "no_cp2k": true,
+    "no_hpc": true,
+    "m0_out_downloaded": false,
+    "raw_row_values_published": false,
+    "production_code_modified": false
+  }
+}
