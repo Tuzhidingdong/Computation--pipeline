@@ -1952,6 +1952,9 @@ def prepare_manifest_model_planning(
             or str(provenance.get("manifest_sha256") or "").lower() != manifest_sha.lower()):
         raise ValueError("Task 1 adapter output does not match this immutable Project Run")
     planning_input = dict(planning_input)
+    # Approval ownership was validated above; preserve the Task 1 input even when
+    # the independent Task 2 implementation is not yet present.
+    write_immutable_json(run_root / "manifest_planning_input.json", planning_input)
 
     recipe_planner = _load_required_model_flow_function(
         "pipeline_contracts.scientific_planning.model_recipe_planner",
@@ -1970,8 +1973,6 @@ def prepare_manifest_model_planning(
             "planning_input_sha256": canonical_sha256(planning_input),
             "manifest_sha256": manifest_sha,
         }
-    # Persist only after the Run/Dossier/approval chain has passed validation.
-    write_immutable_json(run_root / "manifest_planning_input.json", planning_input)
     planner_result = recipe_planner(
         planning_input, capability_routes=capability_routes, approved_decisions=approved_decisions,
     )
