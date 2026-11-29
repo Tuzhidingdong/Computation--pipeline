@@ -1,0 +1,114 @@
+GitHub Actions run: 46255974211 (run 869)
+Tested code HEAD: 3a4d2ffdf927bd350d7f63bbdb9bc006b115d446
+Result: FAIL — superseded by corrective code HEAD b2efe62f658dc46f82274f1c8cb74b7eb8631c93
+
+2026-11-29T11:12:23.7811584Z =================================== FAILURES ===================================
+2026-11-29T11:12:23.7812258Z ____ DecisionRecordBridgeTests.test_stale_dossier_digest_blocks_conversion _____
+2026-11-29T11:12:23.7813549Z ValueError: approved Decision Dossier project_run_id '<missing>' does not match Lifecycle approval parent Project Run 'project-e4ce6b144c134038'
+2026-11-29T11:12:23.7814478Z 
+2026-11-29T11:12:23.7814819Z During handling of the above exception, another exception occurred:
+2026-11-29T11:12:23.7815318Z 
+2026-11-29T11:12:23.7816004Z self = <test_project_model_flow.DecisionRecordBridgeTests testMethod=test_stale_dossier_digest_blocks_conversion>
+2026-11-29T11:12:23.7816837Z 
+2026-11-29T11:12:23.7817120Z     def test_stale_dossier_digest_blocks_conversion(self):
+2026-11-29T11:12:23.7817922Z         from pipeline_contracts.scientific_planning.planning_orchestrator import (
+2026-11-29T11:12:23.7818867Z             _lifecycle_decision_to_task2_record,
+2026-11-29T11:12:23.7819209Z         )
+2026-11-29T11:12:23.7819426Z     
+2026-11-29T11:12:23.7819704Z         with tempfile.TemporaryDirectory() as temp:
+2026-11-29T11:12:23.7820093Z             root = Path(temp)
+2026-11-29T11:12:23.7820523Z             pipeline = ProjectPipeline(root / "workflow.sqlite", root / "runs")
+2026-11-29T11:12:23.7820966Z             docx = root / "source.docx"
+2026-11-29T11:12:23.7821562Z             docx.write_bytes(DOCX_BYTES)
+2026-11-29T11:12:23.7821898Z             manifest = {
+2026-11-29T11:12:23.7822167Z                 "schema_version": "1.0.0",
+2026-11-29T11:12:23.7822526Z                 "project": {"project_id": "SYNTHETIC_TEST"},
+2026-11-29T11:12:23.7822964Z                 "source_document": {"file_name": docx.name, "sha256": DOCX_SHA},
+2026-11-29T11:12:23.7823350Z             }
+2026-11-29T11:12:23.7823673Z             parent = pipeline.lifecycle.create("SYNTHETIC_TEST", manifest)
+2026-11-29T11:12:23.7824196Z             child = pipeline.lifecycle.create("SYNTHETIC_TEST", manifest)
+2026-11-29T11:12:23.7824606Z             child_root = pipeline._run_root(child)
+2026-11-29T11:12:23.7824940Z             child_root.mkdir(parents=True)
+2026-11-29T11:12:23.7825285Z             child_docx = child_root / "source" / docx.name
+2026-11-29T11:12:23.7825643Z             child_docx.parent.mkdir(parents=True)
+2026-11-29T11:12:23.7825983Z             child_docx.write_bytes(DOCX_BYTES)
+2026-11-29T11:12:23.7826313Z             pipeline.lifecycle.transition(
+2026-11-29T11:12:23.7826637Z                 child, "DOCX_INGEST", "COMPLETED",
+2026-11-29T11:12:23.7827330Z                 outputs={"source_docx": str(child_docx), "parent_project_run_id": parent},
+2026-11-29T11:12:23.7827769Z             )
+2026-11-29T11:12:23.7827991Z             dossier = {
+2026-11-29T11:12:23.7828280Z                 "dossier_id": "SYNTHETIC_TEST-dossier",
+2026-11-29T11:12:23.7828623Z                 "evidence_matrix": [],
+2026-11-29T11:12:23.7828919Z                 "decisions": [{
+2026-11-29T11:12:23.7829238Z                     "decision_id": "SYNTHETIC_TEST-decision",
+2026-11-29T11:12:23.7829606Z                     "issue_id": "SYNTHETIC_TEST-issue",
+2026-11-29T11:12:23.7829956Z                     "subject": "model_recipe.model_type",
+2026-11-29T11:12:23.7830285Z                     "options": [{
+2026-11-29T11:12:23.7830602Z                         "option_id": "SYNTHETIC_TEST-option",
+2026-11-29T11:12:23.7830946Z                         "value": "MOLECULE",
+2026-11-29T11:12:23.7831548Z                         "supporting_evidence_ids": ["SYNTHETIC_TEST-evidence"],
+2026-11-29T11:12:23.7831932Z                     }],
+2026-11-29T11:12:23.7832203Z                     "assessment": {"evidence_ids": []},
+2026-11-29T11:12:23.7832497Z                 }],
+2026-11-29T11:12:23.7832707Z             }
+2026-11-29T11:12:23.7832941Z             dossier_path = root / "dossier.json"
+2026-11-29T11:12:23.7833340Z             dossier_path.write_text(json.dumps(dossier), encoding="utf-8")
+2026-11-29T11:12:23.7833778Z             pipeline.lifecycle.persist_research_dossier(
+2026-11-29T11:12:23.7834190Z                 parent, dossier["dossier_id"], "a" * 64, str(dossier_path),
+2026-11-29T11:12:23.7834572Z                 str(root / "dossier.md"), {},
+2026-11-29T11:12:23.7834859Z             )
+2026-11-29T11:12:23.7835148Z             pipeline.lifecycle.create_scientific_decision_record(
+2026-11-29T11:12:23.7835598Z                 project_run_id=parent, decision_id="SYNTHETIC_TEST-decision",
+2026-11-29T11:12:23.7836102Z                 issue_id="SYNTHETIC_TEST-issue", field_path="model_recipe.model_type",
+2026-11-29T11:12:23.7836605Z                 option_id="SYNTHETIC_TEST-option", selected_value="MOLECULE",
+2026-11-29T11:12:23.7837080Z                 approved_by="SYNTHETIC_TEST-reviewer", rationale="SYNTHETIC_TEST",
+2026-11-29T11:12:23.7837559Z                 dossier_id="SYNTHETIC_TEST-dossier", dossier_sha256="a" * 64,
+2026-11-29T11:12:23.7838133Z                 evidence_ids=["SYNTHETIC_TEST-evidence"],
+2026-11-29T11:12:23.7838499Z                 decision_record_id="SYNTHETIC_TEST-record",
+2026-11-29T11:12:23.7838816Z             )
+2026-11-29T11:12:23.7839031Z             revision = {
+2026-11-29T11:12:23.7839349Z                 "project_run_id": child, "parent_project_run_id": parent,
+2026-11-29T11:12:23.7839758Z                 "decision_record_id": "SYNTHETIC_TEST-record",
+2026-11-29T11:12:23.7840200Z                 "dossier_id": "SYNTHETIC_TEST-dossier", "dossier_sha256": "a" * 64,
+2026-11-29T11:12:23.7840611Z                 "frozen_source_sha256": DOCX_SHA,
+2026-11-29T11:12:23.7840914Z             }
+2026-11-29T11:12:23.7841497Z             (child_root / "revision.json").write_text(json.dumps(revision), encoding="utf-8")
+2026-11-29T11:12:23.7842090Z             pipeline.lifecycle.attach_decision_revision("SYNTHETIC_TEST-record", child)
+2026-11-29T11:12:23.7842677Z             row = pipeline.lifecycle.approved_scientific_decisions_for_revision(child)[0]
+2026-11-29T11:12:23.7843189Z >           with self.assertRaisesRegex(ValueError, "SHA-256"):
+2026-11-29T11:12:23.7844020Z E           AssertionError: "SHA-256" does not match "approved Decision Dossier project_run_id '<missing>' does not match Lifecycle approval parent Project Run 'project-e4ce6b144c134038'"
+2026-11-29T11:12:23.7844695Z 
+2026-11-29T11:12:23.7844913Z tests/scientific_planning/test_project_model_flow.py:327: AssertionError
+2026-11-29T11:12:23.7845577Z _ ManifestPlanningAdapterTests.test_missing_task2_returns_implementation_gap_after_persisting_task1_input _
+2026-11-29T11:12:23.7846032Z 
+2026-11-29T11:12:23.7846679Z self = <test_project_model_flow.ManifestPlanningAdapterTests testMethod=test_missing_task2_returns_implementation_gap_after_persisting_task1_input>
+2026-11-29T11:12:23.7847267Z 
+2026-11-29T11:12:23.7847536Z     def test_missing_task2_returns_implementation_gap_after_persisting_task1_input(self):
+2026-11-29T11:12:23.7848035Z         with tempfile.TemporaryDirectory() as temp:
+2026-11-29T11:12:23.7848375Z             root = Path(temp)
+2026-11-29T11:12:23.7848671Z             pipeline = _PlanningPipeline(root)
+2026-11-29T11:12:23.7849090Z             manifest_path = pipeline._run_root(pipeline.run_id) / "manifest.json"
+2026-11-29T11:12:23.7849518Z             manifest_sha = _sha(manifest_path)
+2026-11-29T11:12:23.7849977Z             task1_input = _planning_input(pipeline.project_id, pipeline.run_id, manifest_sha)
+2026-11-29T11:12:23.7850427Z             resolver = {
+2026-11-29T11:12:23.7850773Z                 "pipeline_contracts.scientific_planning.manifest_adapter":
+2026-11-29T11:12:23.7851195Z                     lambda manifest, **kwargs: task1_input,
+2026-11-29T11:12:23.7851845Z             }
+2026-11-29T11:12:23.7852094Z             with patch.object(
+2026-11-29T11:12:23.7852470Z                 planning_orchestrator, "_load_required_model_flow_function",
+2026-11-29T11:12:23.7852941Z                 side_effect=lambda module, function: resolver.get(module),
+2026-11-29T11:12:23.7853430Z             ), patch.object(planning_orchestrator, "plan_project_run") as plan:
+2026-11-29T11:12:23.7853931Z                 result = planning_orchestrator.prepare_manifest_model_planning(
+2026-11-29T11:12:23.7854347Z                     pipeline, pipeline.run_id,
+2026-11-29T11:12:23.7854644Z                 )
+2026-11-29T11:12:23.7854950Z             self.assertEqual(result["status"], "IMPLEMENTATION_GAP")
+2026-11-29T11:12:23.7855387Z             self.assertEqual(result["stage"], "MODEL_RECIPE_PLANNER")
+2026-11-29T11:12:23.7855844Z >           self.assertTrue(Path(result["planning_input_path"]).is_file())
+2026-11-29T11:12:23.7856245Z E           AssertionError: False is not true
+2026-11-29T11:12:23.7856458Z 
+2026-11-29T11:12:23.7856680Z tests/scientific_planning/test_project_model_flow.py:723: AssertionError
+2026-11-29T11:12:23.7857143Z =========================== short test summary info ============================
+2026-11-29T11:12:23.7858485Z FAILED tests/scientific_planning/test_project_model_flow.py::DecisionRecordBridgeTests::test_stale_dossier_digest_blocks_conversion - AssertionError: "SHA-256" does not match "approved Decision Dossier project_run_id '<missing>' does not match Lifecycle approval parent Project Run 'project-e4ce6b144c134038'"
+2026-11-29T11:12:23.7860457Z FAILED tests/scientific_planning/test_project_model_flow.py::ManifestPlanningAdapterTests::test_missing_task2_returns_implementation_gap_after_persisting_task1_input - AssertionError: False is not true
+2026-11-29T11:12:23.7861663Z 2 failed, 320 passed, 6 skipped, 112 subtests passed in 12.56s
+2026-11-29T11:12:24.0108092Z ##[error]Process completed with exit code 1.
