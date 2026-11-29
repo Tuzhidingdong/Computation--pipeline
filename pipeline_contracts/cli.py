@@ -46,6 +46,17 @@ def _runtime_path(plan, supplied):
 def _project_cli(args) -> int:
     from .project_pipeline import ProjectPipeline, load_integration_factory
 
+    if args.project_action in {"structure-inventory", "select-structures"}:
+        state_db = Path(args.state_db).expanduser()
+        output_root = Path(args.output_root).expanduser()
+        if not state_db.is_file():
+            raise FileNotFoundError(
+                f"read-only Structure Inventory commands require the existing ProjectPipeline database: {state_db}"
+            )
+        if not output_root.is_dir():
+            raise FileNotFoundError(
+                f"read-only Structure Inventory commands require the existing Project Run output root: {output_root}"
+            )
     pipeline = ProjectPipeline(args.state_db, args.output_root)
     try:
         if args.project_action == "start":
@@ -61,6 +72,20 @@ def _project_cli(args) -> int:
                 expected_resolved_manifest_sha256=args.expected_resolved_manifest_sha256,
                 expected_parent_manifest_sha256=args.expected_parent_manifest_sha256,
                 expected_frozen_docx_sha256=args.expected_frozen_docx_sha256,
+            )
+        elif args.project_action == "structure-inventory":
+            result = pipeline.build_structure_inventory(
+                args.project_run_id, project_profile_path=args.project_profile,
+            )
+        elif args.project_action == "select-structures":
+            if not args.confirm_selection:
+                raise ValueError("explicit --confirm-selection is required; selection never starts model generation")
+            result = pipeline.select_structure_targets(
+                args.project_run_id, mode=args.mode,
+                target_ids=args.target_id or [],
+                selected_by=args.selected_by, rationale=args.rationale,
+                expected_inventory_sha256=args.expected_inventory_sha256,
+                project_profile_path=args.project_profile,
             )
         elif args.project_action == "generate-models":
             run_root = pipeline._run_root(args.project_run_id)
@@ -259,6 +284,29 @@ def main(argv=None):
     p.add_argument("--expected-resolved-manifest-sha256")
     p.add_argument("--expected-parent-manifest-sha256")
     p.add_argument("--expected-frozen-docx-sha256")
+    p=project_sub.add_parser(
+        "structure-inventory",
+        help="extract a SHA-bound read-only target inventory from one retained Project Run; invokes no Builder",
+    )
+    p.add_argument("project_run_id")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+    p.add_argument("--project-profile", help="exact Project Profile file when no run-owned copy/Manifest overlay is available")
+    p=project_sub.add_parser(
+        "select-structures",
+        help="record an explicit ALL or SPECIFIED structure scope selection; does not generate structures",
+    )
+    p.add_argument("project_run_id")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+    p.add_argument("--project-profile", help="same exact Project Profile file used to create the current Inventory")
+    p.add_argument("--mode", choices=["all", "specified"], required=True)
+    p.add_argument("--target-id", action="append", default=[], help="repeat for each selected target; required with --mode specified")
+    p.add_argument("--selected-by", required=True)
+    p.add_argument("--rationale", required=True)
+    p.add_argument("--expected-inventory-sha256", required=True)
+    p.add_argument("--confirm-selection", action="store_true", required=True,
+                   help="affirm that this command records the requested selection; it does not grant scientific approval")
     p=project_sub.add_parser(
         "generate-models",
         help="plan model recipes directly from the reviewed Project Run Manifest, invoke the registered Builder, and prepare candidates for explicit review",
