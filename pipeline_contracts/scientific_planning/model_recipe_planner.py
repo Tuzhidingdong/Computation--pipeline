@@ -716,6 +716,9 @@ def plan_model_recipe_from_context(
         decision_records.append(record)
         decision_proposals.append(proposal)
 
+    composition_source_refs = next(
+        (x["evidence_refs"] for x in composition_options if _equivalent(x["value"], composition)), []
+    )
     finite_cluster_composition_unsupported = False
     if model_type == "FINITE_CLUSTER":
         if not isinstance(composition, Mapping) or not composition:
@@ -724,7 +727,7 @@ def plan_model_recipe_from_context(
                 "model_recipe.composition",
                 "The ASE finite-cluster route requires a source-backed, normalized element -> positive atom-count map.",
                 "Provide the actual cluster composition explicitly; a whole-system formula is not a substitute for cluster composition.",
-                composition_refs if "composition_refs" in locals() else evidence_refs,
+                composition_source_refs or evidence_refs,
             ))
         elif any(
             not isinstance(symbol, str) or not symbol.strip()
@@ -766,12 +769,12 @@ def plan_model_recipe_from_context(
                 # This is a lossless projection from an already normalized unary
                 # composition claim, not inference from a formula or prose.
                 params["element"] = composition_element
-                parameter_sources["element"] = deepcopy(composition_refs)
+                parameter_sources["element"] = deepcopy(composition_source_refs)
             if str(params.get("shape") or "").strip().lower() == "wulff" and "target_atom_count" not in params:
                 # Wulff's requested total is determined by the exact normalized
                 # composition already carried by ModelRecipe.composition.
                 params["target_atom_count"] = composition_count
-                parameter_sources["target_atom_count"] = deepcopy(composition_refs)
+                parameter_sources["target_atom_count"] = deepcopy(composition_source_refs)
     for name, options, question in (
         ("charge", charge_options, "Which total charge is supported for this model state?"),
         ("multiplicity", multiplicity_options, "Which spin multiplicity applies to this model state?"),
