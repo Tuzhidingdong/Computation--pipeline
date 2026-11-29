@@ -891,6 +891,62 @@ class ProjectPipeline:
                     "message": "at least one registered source Artifact parent is required before candidate registration",
                     "evidence_ids": [], "blocks_execution": True,
                 })
+            if data_analysis_project_root is None:
+                compile_blockers.append({
+                    "code": "NEEDS_MODEL_SPECIFICATION",
+                    "field": "data_analysis_project_root",
+                    "message": "automatic candidate generation requires the existing Data_analysis project root that owns the Manifest source Artifact IDs",
+                    "evidence_ids": [], "blocks_execution": True,
+                })
+                artifact_root = self._run_root(run_id) / "model_candidates"
+            else:
+                artifact_root = Path(data_analysis_project_root).expanduser().resolve()
+                if not artifact_root.is_dir():
+                    compile_blockers.append({
+                        "code": "DATA_ANALYSIS_API_UNAVAILABLE",
+                        "field": "data_analysis_project_root",
+                        "message": f"Data_analysis project root does not exist: {artifact_root}",
+                        "evidence_ids": [], "blocks_execution": True,
+                    })
+            if isinstance(valence, Mapping):
+                for compiled_spec in specs:
+                    element_set = {str(atom.get("element")) for atom in compiled_spec.get("atoms", [])}
+                    model_valence = valence.get(compiled_spec.get("model_id"))
+                    if not isinstance(model_valence, Mapping):
+                        compile_blockers.append({
+                            "code": "NEEDS_MODEL_SPECIFICATION",
+                            "field": f"pseudopotential_valence_by_model.{compiled_spec.get('model_id')}",
+                            "message": "explicit valence-electron entries are required for every element in this ModelSpec",
+                            "evidence_ids": [], "blocks_execution": True,
+                        })
+                        continue
+                    missing_elements = sorted(element_set - set(model_valence))
+                    invalid_elements = [
+                        element for element in element_set.intersection(model_valence)
+                        if isinstance(model_valence[element], bool)
+                        or not isinstance(model_valence[element], (int, float))
+                        or float(model_valence[element]) <= 0
+                    ]
+                    if missing_elements or invalid_elements:
+                        compile_blockers.append({
+                            "code": "NEEDS_MODEL_SPECIFICATION",
+                            "field": f"pseudopotential_valence_by_model.{compiled_spec.get('model_id')}",
+                            "message": f"missing elements={missing_elements}; invalid positive valence entries={invalid_elements}",
+                            "evidence_ids": [], "blocks_execution": True,
+                        })
+            if artifact_root.is_dir() and callable(getattr(data_analysis_api, "resolve_artifact_path", None)):
+                for parent_id in parent_artifact_ids:
+                    try:
+                        parent_path = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), str(parent_id))).resolve(strict=True)
+                        if not parent_path.is_file():
+                            raise FileNotFoundError(parent_path)
+                    except Exception as exc:
+                        compile_blockers.append({
+                            "code": "DATA_ANALYSIS_PARENT_ARTIFACT_UNAVAILABLE",
+                            "field": "model_generation_plugin.parent_artifact_ids",
+                            "message": f"parent Artifact {parent_id!r} cannot be resolved before structure generation: {type(exc).__name__}",
+                            "evidence_ids": [], "blocks_execution": True,
+                        })
             if compile_blockers:
                 result = {
                     "status": "BLOCKED",
