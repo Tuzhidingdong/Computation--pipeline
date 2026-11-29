@@ -129,6 +129,7 @@ def test_dossier_approved_project_override_uses_existing_decisionrecord_referenc
     }
     override_approval = {
         "approved": True, "decision_status": "APPROVED_BY_USER",
+        "approved_override_set_sha256": canonical_sha256({"rel_cutoff_ry": 60}),
         "approval_ref": {
             "object_type": "DecisionRecord", "object_id": "cutoff-override",
             "schema_version": "1.0", "sha256": "b" * 64,
@@ -227,7 +228,10 @@ def test_approved_project_override_is_explicit_user_source():
             "profile_sha256": profile["content_sha256"], "evidence_id": approval_id,
         },
         project_overrides={"rel_cutoff_ry": 60},
-        override_approval={"approved": True, "evidence_id": override_id},
+        override_approval={
+            "approved": True, "evidence_id": override_id,
+            "approved_override_set_sha256": canonical_sha256({"rel_cutoff_ry": 60}),
+        },
         available_evidence_ids=[approval_id, override_id],
     )
     assert not result["override_conflicts"]
