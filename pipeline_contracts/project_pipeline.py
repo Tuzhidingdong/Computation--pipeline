@@ -1440,11 +1440,6 @@ class ProjectPipeline:
         else:
             _write_json(path, plan.as_dict())
         digest = _sha256(path)
-        if digest != hashlib.sha256(json.dumps(
-            plan.as_dict(), ensure_ascii=False, sort_keys=True, indent=2, default=str
-        ).encode("utf-8").__add__(b"\n")).hexdigest():
-            # The exact on-disk file hash is recorded separately; semantic identity is plan.sha256.
-            pass
         outputs = {
             "plan_path": str(path),
             "plan_id": plan.plan_id,
@@ -2026,6 +2021,8 @@ class ProjectPipeline:
     def status(self, run_id: str) -> dict:
         info = self.lifecycle.run_info(run_id)
         stages = self.lifecycle.stages(run_id)
+        cp2k_path = self._run_root(run_id) / "cp2k_input_preparation.json"
+        cp2k_preparation = _load_json(cp2k_path) if cp2k_path.is_file() else None
         return {
             "project_run_id": run_id, "project_id": info["project_id"], "status": info["status"],
             "compilation_status": info["manifest"].get("compilation_status"),
@@ -2038,6 +2035,7 @@ class ProjectPipeline:
                                      if x.get("blocks_execution")],
             "workflow_run_id": next((x["outputs"].get("workflow_run_id") for x in stages
                                      if x["outputs"].get("workflow_run_id")), None),
+            "cp2k_input_preparation": cp2k_preparation,
         }
 
     def report(self, run_id: str, *, write: bool = True) -> dict:
@@ -2107,6 +2105,10 @@ class ProjectPipeline:
             "model_pipeline": candidate_pipeline, "scientific_planning_bundle": planning_bundle,
             "scientific_planning_index": planning_index,
             "scientific_calculation_plan": calculation_plan_object,
+            "cp2k_input_preparation": (
+                _load_json(root / "cp2k_input_preparation.json")
+                if (root / "cp2k_input_preparation.json").is_file() else None
+            ),
             "approval_record": approval_record,
             "approval_integrity_verified": approval_integrity,
             "approved_structure_current_sha_verified": structure_integrity,
