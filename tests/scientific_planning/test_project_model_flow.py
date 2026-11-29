@@ -161,7 +161,7 @@ class DecisionRecordBridgeTests(unittest.TestCase):
                 "evidence_matrix": [{
                     "evidence_id": "SYNTHETIC_TEST-literature-evidence",
                     "excerpt": "SYNTHETIC_TEST source excerpt",
-                    "locator": {"kind": "page", "value": "1"},
+                    "locator": {"kind": "abstract", "value": "1"},
                     "source_urls": ["https://example.invalid/source"],
                     "polarity": "SUPPORTS",
                 }],
@@ -206,6 +206,16 @@ class DecisionRecordBridgeTests(unittest.TestCase):
             self.assertEqual(
                 record["source_evidence_refs"][0]["evidence_id"],
                 "SYNTHETIC_TEST-literature-evidence",
+            )
+            # Decision Dossier's source-native "abstract" locator is mapped to
+            # the existing EvidenceRef "record" kind without changing its value.
+            self.assertEqual(
+                record["source_evidence_refs"][0]["locator"],
+                {"kind": "record", "value": "1"},
+            )
+            self.assertIn(
+                "Original Dossier locator kind: abstract",
+                record["source_evidence_refs"][0]["notes"],
             )
             self.assertEqual(record["candidates"][0]["candidate_id"], "SYNTHETIC_TEST-option")
             pipeline.close()

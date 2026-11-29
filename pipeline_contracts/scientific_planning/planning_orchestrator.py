@@ -1578,15 +1578,23 @@ def _decision_evidence_refs(dossier: Mapping[str, Any], evidence_ids: list[str],
         locator = item.get("locator")
         if not isinstance(locator, Mapping):
             raise ValueError(f"Decision Dossier EvidenceRef {evidence_id!r} has no source locator")
-        locator_kind = locator.get("kind")
+        original_locator_kind = locator.get("kind")
         locator_value = locator.get("value")
-        if locator_kind not in allowed_locator_kinds or not isinstance(locator_value, str) or not locator_value.strip():
+        if not isinstance(locator_value, (str, int)) or not str(locator_value).strip():
             raise ValueError(f"Decision Dossier EvidenceRef {evidence_id!r} has an invalid source locator")
+        # Existing Decision Dossier records use additional source-native locator
+        # kinds (for example "abstract"). The established bridge maps only the
+        # locator *kind* to the existing EvidenceRef enum and preserves the exact
+        # supplied locator value; it never manufactures a page/section position.
+        locator_kind = (
+            original_locator_kind
+            if original_locator_kind in allowed_locator_kinds else "record"
+        )
         ref = {
             "evidence_id": str(evidence_id),
             "source_type": "literature",
             "source_sha256": source_sha.lower(),
-            "locator": {"kind": locator_kind, "value": locator_value},
+            "locator": {"kind": locator_kind, "value": str(locator_value)},
             "scope": subject,
         }
         urls = item.get("source_urls")
@@ -1595,9 +1603,14 @@ def _decision_evidence_refs(dossier: Mapping[str, Any], evidence_ids: list[str],
         created_at = dossier.get("created_at")
         if isinstance(created_at, str) and created_at.strip():
             ref["captured_at"] = created_at
+        provenance_notes = []
+        if isinstance(original_locator_kind, str) and original_locator_kind not in allowed_locator_kinds:
+            provenance_notes.append(f"Original Dossier locator kind: {original_locator_kind}")
         polarity = item.get("polarity")
         if isinstance(polarity, str) and polarity.strip():
-            ref["notes"] = polarity.strip()
+            provenance_notes.append(polarity.strip())
+        if provenance_notes:
+            ref["notes"] = "; ".join(provenance_notes)
         validate_object(ref, "EvidenceRef")
         refs.append(ref)
     return refs
