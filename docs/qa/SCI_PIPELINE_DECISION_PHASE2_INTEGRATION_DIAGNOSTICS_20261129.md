@@ -3,7 +3,7 @@
 **Snapshot:** 2026-11-29  
 **PR:** [#31](https://github.com/Tuzhidingdong/Computation--pipeline/pull/31)  
 **Integration branch:** `integration/t1-t4-evidence-dossier-20261129`  
-**Exact integration HEAD recorded here:** `50f8dd49f019fadd4f2ddc69267a9e13f4ce5e01`  
+**Exact integration HEAD recorded here:** `3cbc9e5b5a6690b8c3b44daa9352f3391f67211f`  
 **Task 4 fixed base:** `571b8f051d047babdae1b49aa1ad2dc598db2522`  
 **Disposition:** Phase A PASS; reviewed Stage 0 T4-FIX transplanted; Phase B implementation committed and awaiting exact-HEAD CI plus independent Agent C review. PR #31 remains Draft/open/unmerged.
 
@@ -63,7 +63,7 @@ The exact blobs at the recorded integration HEAD are:
 | `pipeline_contracts/project_pipeline.py` | `0634c1776aa225654b3c814d9b7d36f15cd15802` |
 | `pipeline_contracts/scientific_planning/planning_orchestrator.py` | `0121faef328d1756a62024e7409c550654e8ac15` |
 | `pipeline_contracts/scientific_planning/literature_engine.py` | `a1eb157526c143014dc01c3c4e701fd2d6469a8d` |
-| `tests/scientific_planning/test_task4b_joint_e2e.py` | `04c0b89fbda7ddf47c88eff663717469ad44b2d0` |
+| `tests/scientific_planning/test_task4b_joint_e2e.py` | `35a80e4b5aafa209de0032d35557421fa51eb227` |
 | `docs/qa/SCI_PIPELINE_DECISION_PHASE2_IMPORTED_PROVENANCE_20261129.md` | `d19561ba698d34124d03b3596dd07c644813d93a` |
 | `docs/qa/SCI_PIPELINE_DECISION_PHASE2_PHASE_B_DOSSIER_BRIDGE_20261129.md` | `3b1eeab32a3f08d689b3285f06bd6ae2ef7e7e57` |
 
@@ -71,11 +71,13 @@ The implementation report in the PR branch records Phase-B design, exact Stage-0
 
 ## 5. Exact-HEAD CI status at report creation
 
-The current recorded integration HEAD is `50f8dd49f019fadd4f2ddc69267a9e13f4ce5e01`. Its hosted Actions run is:
+The current recorded integration HEAD is `3cbc9e5b5a6690b8c3b44daa9352f3391f67211f`. Its hosted Actions run is:
 
-[CI run 46263019261](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46263019261)
+[CI run 46263125633](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46263125633) — **completed successfully on this exact HEAD**.
 
-At report creation the run was **in progress** (job `contract-tests`). Therefore Phase B is **not yet declared CI-accepted**. Earlier Phase-B runs at older heads failed and their findings were addressed by subsequent commits; they are not evidence of acceptance for this exact HEAD. The exact run log and final test counts must be appended here after the run completes.
+The `contract-tests` job ran the complete full-suite command and compileall. Full pytest: **375 passed, 3 skipped, 6 warnings, 129 subtests passed in 13.87s**. Then `python -m compileall -q pipeline_contracts tests examples` completed successfully. The full 1,005-line/116,124-character raw job log is preserved in [CONTRACT_TESTS_RUN_46263125633_JOB_141347041033.log](ci_logs/CONTRACT_TESTS_RUN_46263125633_JOB_141347041033.log).
+
+This closes the hosted Phase-B exact-HEAD CI gate. The three environment-only live Data_analysis/CST skips remain **NOT VERIFIED** and must not be represented as passes. Earlier Phase-B runs on older heads failed; their findings were repaired and this exact later head is green.
 
 ## 6. Explicitly deferred / not claimed
 
@@ -91,3 +93,14 @@ At report creation the run was **in progress** (job `contract-tests`). Therefore
 1. Confirm the exact-HEAD CI run above completes successfully; preserve the full raw job log or a stable downloadable link and exact test counts.
 2. Have independent Agent C review the current Phase-B HEAD, especially source-only EvidenceRef handling in the approval API/child-Run conversion and whether Stage-0 Run-ownership guards remain intact.
 3. Only after an explicit Phase-B review PASS should Phase C begin. Keep PR #31 Draft/open/unmerged until separately authorized.
+
+
+## 8. Phase-B CI completion addendum
+
+- Exact tested PR #31 HEAD: `3cbc9e5b5a6690b8c3b44daa9352f3391f67211f`.
+- Workflow run: [46263125633](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46263125633), conclusion `success`.
+- Job: `contract-tests`, conclusion `success`.
+- Full pytest: `375 passed, 3 skipped, 6 warnings, 129 subtests passed in 13.87s`.
+- Compileall: `python -m compileall -q pipeline_contracts tests examples`, success.
+- Raw job log: `docs/qa/ci_logs/CONTRACT_TESTS_RUN_46263125633_JOB_141347041033.log`.
+- The PR remains Draft/open/unmerged. Independent Agent C Phase-B review is now requested against this exact SHA; Phase C/D are not started.
