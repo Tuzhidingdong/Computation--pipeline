@@ -1351,7 +1351,7 @@ class ProjectPipeline:
                         parent_id = source_ref
                     elif isinstance(source_ref, Mapping):
                         parent_id = str(source_ref.get("artifact_id") or source_ref.get("object_id") or "")
-                        parent_sha = str(source_ref.get("sha256") or "").lower()
+                        parent_sha = str(source_ref.get("artifact_sha256") or source_ref.get("sha256") or "").lower()
                         if not parent_id or len(parent_sha) != 64:
                             raise ValueError(f"{candidate_id}: source Artifact reference must carry ID and SHA-256")
                         expected_parent_sha = allowed_parent_refs.get(parent_id)
@@ -1365,6 +1365,8 @@ class ProjectPipeline:
                         parent_ids.append(parent_id)
 
                 topology_path_value = candidate.get("topology_path")
+                if not topology_path_value:
+                    topology_path_value = validation.get("topology_path")
                 if topology_path_value:
                     topology_path = Path(str(topology_path_value)).expanduser().resolve(strict=True)
                     try:
