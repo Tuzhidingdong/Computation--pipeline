@@ -559,3 +559,46 @@ def test_cp2k_input_preparation_blocks_unapproved_or_modified_structure_and_bad_
     assert len(api.calls) == previous_calls
     assert not (run_root / "derived" / "cp2k_inputs" / "relax.inp").exists()
     pipeline.close()
+
+
+def test_prepare_cp2k_inputs_requires_explicit_approval_and_complete_kind_references(tmp_path: Path):
+    pipeline, run_id, run_root = _prepare_pipeline(tmp_path)
+    artifact_root = tmp_path / "data-analysis-project"
+    artifact_root.mkdir()
+    api = FakeDataAnalysisAPI()
+    api.add_source(artifact_root)
+    generated = pipeline.generate_models(
+        run_id,
+        {"plugin_config": _plugin_config()},
+        data_analysis_api=api,
+        preview_renderer=_preview_renderer,
+        validator=_candidate_validator,
+        project_profile=_profile(),
+        data_analysis_project_root=artifact_root,
+    )
+    assert generated["pipeline_result"]["status"] == "AWAITING_APPROVAL"
+    chem = {
+        "status": "AVAILABLE",
+        "api_commit": CHEM_SCI_TOOLKIT_COMMIT,
+        "library_version": "synthetic-adapter-test",
+        "builder_class": FakeCP2KInputBuilder,
+        "validator": lambda **kwargs: {"status": "passed"},
+    }
+    with pytest.raises(RuntimeError, match="explicit model approval"):
+        pipeline.prepare_cp2k_inputs(
+            run_id, data_analysis_api=api, chem_scitoolkit=chem,
+            data_analysis_project_root=artifact_root,
+        )
+    assert not (run_root / "derived" / "cp2k_inputs").exists()
+
+    candidate = generated["pipeline_result"]["candidate_results"][0]
+    pipeline.approve_model(
+        run_id, candidate_id=candidate["candidate_id"],
+        approver="synthetic-owner", approved=True,
+    )
+    incomplete = _plan(Path(candidate["structure_path"]))
+    incomplete["method"]["kind_definitions"]["Cu"].pop("basis_set")
+    with pytest.raises(Exception):
+        pipeline.freeze_calculation_plan(run_id, incomplete)
+    assert pipeline.lifecycle.stage(run_id, "CALCULATION_PLAN")["status"] == "PENDING"
+    pipeline.close()
