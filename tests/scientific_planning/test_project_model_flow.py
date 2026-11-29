@@ -550,6 +550,41 @@ class DossierRunOwnershipTests(unittest.TestCase):
             })
             pipeline.lifecycle.attach_decision_revision(decision_record_id, child_run)
 
+            # Exercise both ownership gates directly. The Dossier is registered to
+            # parent_run, but its raw JSON ownership must be an exact non-blank
+            # string; normalization must never make a malformed value acceptable.
+            from pipeline_contracts.scientific_planning.planning_orchestrator import (
+                _lifecycle_decision_to_task2_record,
+            )
+            row = pipeline.lifecycle.approved_scientific_decisions_for_revision(child_run)[0]
+            malformed_owners = [
+                ("missing", None, False),
+                ("non-string", 17, True),
+                ("empty", "", True),
+                ("whitespace-only", " \t ", True),
+                ("leading-space", f" {parent_run}", True),
+                ("trailing-space", f"{parent_run} ", True),
+                ("foreign-run", foreign_run, True),
+            ]
+            for label, owner, present in malformed_owners:
+                malformed = dict(dossier)
+                if present:
+                    malformed["project_run_id"] = owner
+                else:
+                    malformed.pop("project_run_id", None)
+                _write_json(dossier_path, malformed)
+                with self.subTest(boundary="scientific_decisions", owner=label):
+                    with self.assertRaisesRegex(
+                        ValueError, "does not match requesting Project Run"
+                    ):
+                        pipeline.scientific_decisions(parent_run)
+                with self.subTest(boundary="lifecycle_to_task2", owner=label):
+                    with self.assertRaisesRegex(
+                        ValueError, "does not match Lifecycle approval parent Project Run"
+                    ):
+                        _lifecycle_decision_to_task2_record(pipeline, child_run, row)
+            _write_json(dossier_path, dossier)
+
             before_files = self._run_tree_snapshot(pipeline.output_root)
             before_approvals = self._count(pipeline, "scientific_decision_records")
             before_workflows = self._count(pipeline, "workflow_runs")
@@ -871,6 +906,164 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
         pipeline.lifecycle.transition(run_id, "PLAN_COMPILE", "COMPLETED")
         pipeline.lifecycle.transition(run_id, "EVIDENCE_REVIEW", "COMPLETED")
         return pipeline, run_id, docx
+
+    def test_generate_models_blocks_cross_run_approval_before_adapters_builder_or_artifacts(self):
+        from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = ProjectPipeline(root / "workflow.sqlite", root / "runs")
+            source_docx = root / "SYNTHETIC_TEST.docx"
+            source_docx.write_bytes(DOCX_BYTES)
+            manifest = {
+                "schema_version": "1.0.0",
+                "project": {"project_id": "synthetic-project", "source_format": "docx"},
+                "source_document": {
+                    "file_name": source_docx.name,
+                    "size_bytes": len(DOCX_BYTES),
+                    "sha256": DOCX_SHA,
+                    "parser": "SYNTHETIC_TEST",
+                },
+                "diagnostics": [],
+                "unresolved_definitions": [],
+            }
+
+            def create_run():
+                run_id = pipeline.lifecycle.create("synthetic-project", manifest)
+                run_root = pipeline._run_root(run_id)
+                run_root.mkdir(parents=True, exist_ok=True)
+                _write_json(run_root / "manifest.json", manifest)
+                return run_id, run_root
+
+            parent_run, _ = create_run()
+            foreign_run, _ = create_run()
+            child_run, child_root = create_run()
+            child_docx = child_root / "source" / source_docx.name
+            child_docx.parent.mkdir(parents=True)
+            child_docx.write_bytes(DOCX_BYTES)
+            pipeline.lifecycle.transition(
+                child_run, "DOCX_INGEST", "COMPLETED",
+                outputs={
+                    "source_docx": str(child_docx),
+                    "parent_project_run_id": parent_run,
+                },
+            )
+            pipeline.lifecycle.transition(child_run, "PLAN_COMPILE", "COMPLETED")
+            pipeline.lifecycle.transition(child_run, "EVIDENCE_REVIEW", "COMPLETED")
+
+            decision = {
+                "decision_id": "SYNTHETIC_TEST-cross-run-public-entry",
+                "issue_id": "SYNTHETIC_TEST-issue",
+                "subject": "model_recipe.model_type",
+                "options": [{
+                    "option_id": "SYNTHETIC_TEST-option",
+                    "value": "MOLECULE",
+                    "supporting_evidence_ids": ["SYNTHETIC_TEST-evidence"],
+                    "challenging_evidence_ids": [],
+                }],
+                "assessment": {"evidence_ids": []},
+            }
+            dossier = {
+                "schema_version": "1.0.0",
+                "dossier_id": "SYNTHETIC_TEST-foreign-dossier-public-entry",
+                "project_run_id": foreign_run,
+                "created_at": "2026-11-29T10:00:00+00:00",
+                "evidence_matrix": [{
+                    "evidence_id": "SYNTHETIC_TEST-evidence",
+                    "excerpt": "SYNTHETIC_TEST evidence excerpt",
+                    "locator": {"kind": "paragraph", "value": "1"},
+                    "source_urls": ["https://example.invalid/source"],
+                }],
+                "decisions": [decision],
+            }
+            dossier["dossier_sha256"] = canonical_sha256(dossier)
+            dossier_path = _write_json(root / "foreign-dossier-public-entry.json", dossier)
+            pipeline.lifecycle.persist_research_dossier(
+                parent_run, dossier["dossier_id"], dossier["dossier_sha256"],
+                str(dossier_path), str(root / "foreign-dossier-public-entry.md"), {},
+            )
+            approval = pipeline.lifecycle.create_scientific_decision_record(
+                project_run_id=parent_run,
+                decision_id=decision["decision_id"],
+                issue_id=decision["issue_id"],
+                field_path=decision["subject"],
+                option_id="SYNTHETIC_TEST-option",
+                selected_value="MOLECULE",
+                approved_by="SYNTHETIC_TEST-reviewer",
+                rationale="SYNTHETIC_TEST cross-Run public-entry rejection",
+                dossier_id=dossier["dossier_id"],
+                dossier_sha256=dossier["dossier_sha256"],
+                evidence_ids=["SYNTHETIC_TEST-evidence"],
+            )
+            _write_json(child_root / "revision.json", {
+                "project_run_id": child_run,
+                "parent_project_run_id": parent_run,
+                "decision_record_id": approval["decision_record_id"],
+                "dossier_id": dossier["dossier_id"],
+                "dossier_sha256": dossier["dossier_sha256"],
+                "frozen_source_sha256": DOCX_SHA,
+            })
+            pipeline.lifecycle.attach_decision_revision(approval["decision_record_id"], child_run)
+
+            data_analysis_root = root / "data-analysis"
+            api = _FakeDataAnalysis(data_analysis_root)
+            before_approvals = pipeline.store._db.execute(
+                "SELECT COUNT(*) AS n FROM scientific_decision_records"
+            ).fetchone()["n"]
+            before_workflows = pipeline.store._db.execute(
+                "SELECT COUNT(*) AS n FROM workflow_runs"
+            ).fetchone()["n"]
+            adapter_builder_lookups = []
+
+            def unexpected_resolver(module_name, function_name):
+                adapter_builder_lookups.append((module_name, function_name))
+                self.fail(
+                    "invalid approval must block before Task 1/Task 2 adapter resolution "
+                    "or Task 3 Builder resolution"
+                )
+
+            try:
+                with patch.object(
+                    planning_orchestrator,
+                    "_load_required_model_flow_function",
+                    side_effect=unexpected_resolver,
+                ):
+                    result = pipeline.generate_models(
+                        child_run, None,
+                        data_analysis_api=api,
+                        preview_renderer=None,
+                        data_analysis_project_root=data_analysis_root,
+                    )
+
+                self.assertEqual(result["status"], "BLOCKED")
+                self.assertEqual(result["stage"], "APPROVED_DECISION_VALIDATION")
+                self.assertTrue(result["no_builder_invoked"])
+                self.assertTrue(result["no_artifact_registered"])
+                self.assertFalse(result["workflow_created"])
+                self.assertEqual(adapter_builder_lookups, [])
+                self.assertEqual(api.registrations, [])
+                self.assertEqual(api.intake_ids, [])
+                self.assertFalse((child_root / "manifest_planning_input.json").exists())
+                self.assertFalse((child_root / "structures").exists())
+                self.assertFalse((child_root / "model_candidates").exists())
+                self.assertEqual(
+                    pipeline.store._db.execute(
+                        "SELECT COUNT(*) AS n FROM scientific_decision_records"
+                    ).fetchone()["n"],
+                    before_approvals,
+                )
+                self.assertEqual(
+                    pipeline.store._db.execute(
+                        "SELECT COUNT(*) AS n FROM workflow_runs"
+                    ).fetchone()["n"],
+                    before_workflows,
+                )
+                # The explicit BLOCKED diagnostic is intentionally persisted.
+                status_path = Path(result["flow_status_path"])
+                self.assertTrue(status_path.is_file())
+                self.assertEqual(json.loads(status_path.read_text(encoding="utf-8"))["status"], "BLOCKED")
+            finally:
+                pipeline.close()
 
     def test_default_cli_model_flow_stops_at_decision_required_without_builder_or_artifacts(self):
         with tempfile.TemporaryDirectory() as temp:
