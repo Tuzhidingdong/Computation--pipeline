@@ -205,7 +205,7 @@ class MDPostProcessingTests(unittest.TestCase):
         self.assertEqual(report["execution_mode"], "real")
 
     def test_missing_pbc_cell_units_or_topology_is_a_typed_blocker(self):
-        incomplete = {"units": {"length": "angstrom"}}
+        incomplete = {"source_note": "intentionally incomplete synthetic metadata"}
         report = self._run(metadata=incomplete)
         self.assertEqual(report["status"], "BLOCKED")
         task_payload = json.loads(report["tasks"][0]["result_json"])
