@@ -9,7 +9,9 @@ import zipfile
 import pymupdf
 import pytest
 
-from pipeline_contracts.integrations.data_analysis import build_data_analysis_integration
+from pipeline_contracts.integrations.data_analysis import (
+    EXPECTED_DATA_ANALYSIS_COMMIT, build_data_analysis_integration,
+  )
 from pipeline_contracts.literature_acquisition.literature_evidence import (
     persist_dossier_artifact,
     persist_literature_evidence_package,
@@ -66,7 +68,7 @@ def test_pr11_real_data_analysis_artifact_and_literature_evidence_chain(tmp_path
     )
     api = integration["data_analysis_api"]
     assert integration["data_analysis_integration"]["api_commit"] == (
-        "489ac0da2999e002add50d8181d8cb92274c7d05"
+        EXPECTED_DATA_ANALYSIS_COMMIT
     )
     assert Path(integration["data_analysis_integration"]["module_origins"]["data_analysis.register"]).is_relative_to(
         Path(source_root).resolve() / "src"
