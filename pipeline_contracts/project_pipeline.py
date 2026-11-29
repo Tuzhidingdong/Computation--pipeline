@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import asdict, replace
 import copy
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 import hashlib
 import importlib
 import inspect
@@ -806,6 +806,470 @@ class ProjectPipeline:
                 outputs={"manifest_path": str(path), "manifest_sha256": _sha256(path)})
         return self.status(run_id)
 
+    def build_structure_inventory(
+        self, run_id: str, *, project_profile_path: str | Path | None = None,
+    ) -> dict:
+        """Create/read the current Project Run's SHA-bound structure inventory.
+
+        This operation is a planning/readback operation only. It never calls a
+        structure Builder, creates a candidate structure, or registers an Artifact.
+        """
+        from .scientific_planning.bundle import canonical_sha256
+        from .scientific_planning.manifest_adapter import adapt_manifest_for_scientific_planning
+        from .scientific_planning.structure_inventory import (
+            build_structure_inventory, render_structure_inventory_markdown,
+        )
+
+        info = self.lifecycle.run_info(run_id)
+        project_id = str(info.get("project_id") or "")
+        root = self._run_root(run_id)
+        docx_stage = self.lifecycle.stage(run_id, "DOCX_INGEST")
+        compile_stage = self.lifecycle.stage(run_id, "PLAN_COMPILE")
+        if docx_stage.get("status") != "COMPLETED":
+            raise RuntimeError("Structure Inventory requires the same Project Run's completed DOCX_INGEST source record")
+        if compile_stage.get("status") not in {"COMPLETED", "BLOCKED"}:
+            raise RuntimeError("Structure Inventory requires a persisted Manifest from PLAN_COMPILE")
+
+        manifest_path = (root / "manifest.json").resolve(strict=True)
+        manifest = _load_json_mapping(manifest_path, label="retained Project Run Manifest")
+        lifecycle_manifest = info.get("manifest")
+        if not isinstance(lifecycle_manifest, Mapping) or dict(lifecycle_manifest) != manifest:
+            raise ValueError("retained Manifest bytes do not match the same Project Run's WorkflowStore Manifest")
+        manifest_sha = _sha256(manifest_path)
+        manifest_project = manifest.get("project") if isinstance(manifest.get("project"), Mapping) else {}
+        manifest_project_id = str(manifest_project.get("project_id") or project_id)
+        if manifest_project_id != project_id:
+            raise ValueError("retained Manifest project identity does not match its Project Run")
+
+        docx_outputs = docx_stage.get("outputs") or {}
+        docx_value = docx_outputs.get("source_docx")
+        if not isinstance(docx_value, str) or not docx_value.strip():
+            raise ValueError("DOCX_INGEST has no retained Frozen DOCX path; source bytes cannot be verified")
+        docx_path = Path(docx_value).expanduser().resolve(strict=True)
+        frozen_docx_sha = _sha256(docx_path)
+        expected_docx_sha = str(docx_outputs.get("source_sha256") or "").lower()
+        manifest_docx_sha = str((manifest.get("source_document") or {}).get("sha256") or "").lower()
+        if not expected_docx_sha or frozen_docx_sha != expected_docx_sha:
+            raise ValueError("retained Frozen DOCX bytes do not match the Project Run DOCX_INGEST SHA")
+        if not manifest_docx_sha or frozen_docx_sha != manifest_docx_sha:
+            raise ValueError("retained Frozen DOCX bytes do not match Manifest.source_document.sha256")
+
+        lineage_path = root / "source_lineage.json"
+        if lineage_path.is_file():
+            lineage = _load_json_mapping(lineage_path, label="Project Run source lineage")
+            if (lineage.get("project_run_id") != run_id
+                    or lineage.get("project_id") != project_id):
+                raise ValueError("Project Run source_lineage identity does not match this Run")
+            lineage_docx_sha = str(
+                (((lineage.get("created_from") or {}).get("frozen_docx") or {}).get("sha256") or "")
+            ).lower()
+            if lineage_docx_sha != frozen_docx_sha:
+                raise ValueError("Project Run source_lineage Frozen DOCX SHA does not match retained bytes")
+
+        profile_path = None
+        if project_profile_path is not None:
+            profile_path = Path(project_profile_path).expanduser().resolve(strict=True)
+        else:
+            candidates = [
+                docx_outputs.get("project_profile_path"),
+                str(root / "source" / "project_profile.json"),
+                str(root / "source" / "structure_inventory_project_profile.json"),
+            ]
+            candidate = next(
+                (value for value in candidates if isinstance(value, str) and value.strip()
+                 and Path(value).is_file()),
+                None,
+            )
+            if candidate:
+                profile_path = Path(candidate).expanduser().resolve(strict=True)
+
+        profile_origin = None
+        if profile_path is not None:
+            profile = _load_json_mapping(profile_path, label="Project Profile")
+            source_profile_sha = _sha256(profile_path)
+            expected_profile_sha = str(docx_outputs.get("project_profile_sha256") or "").lower()
+            if expected_profile_sha and source_profile_sha != expected_profile_sha:
+                raise ValueError("Project Profile bytes do not match the DOCX_INGEST retained Profile SHA")
+            # Every file-based Profile is retained under this Project Run, even
+            # when the caller supplied an external path. The exact original SHA
+            # is checked before and after copying; subsequent selection validation
+            # reads only the Run-owned copy.
+            try:
+                profile_path.relative_to(root)
+                retained_profile_path = profile_path
+            except ValueError:
+                retained_profile_path = root / "source" / "structure_inventory_project_profile.json"
+                retained_profile_path.parent.mkdir(parents=True, exist_ok=True)
+                if retained_profile_path.exists():
+                    if _sha256(retained_profile_path) != source_profile_sha:
+                        raise ValueError("an existing run-owned Structure Inventory Profile copy has different bytes")
+                else:
+                    shutil.copyfile(profile_path, retained_profile_path)
+                if _sha256(retained_profile_path) != source_profile_sha:
+                    raise ValueError("run-owned Project Profile copy failed SHA-256 verification")
+            profile_path = retained_profile_path.resolve(strict=True)
+            profile_sha = _sha256(profile_path)
+            profile_origin = str(profile_path.relative_to(root))
+            lineage_profile_sha = str(
+                ((((lineage if lineage_path.is_file() else {}).get("created_from") or {}).get("project_profile") or {}).get("sha256") or "")
+            ).lower()
+            if lineage_profile_sha and profile_sha != lineage_profile_sha:
+                raise ValueError("Project Profile bytes do not match the Project Run source_lineage SHA")
+        else:
+            overlay = manifest.get("profile_overlay")
+            embedded = overlay.get("values") if isinstance(overlay, Mapping) else None
+            if not isinstance(embedded, Mapping):
+                raise FileNotFoundError(
+                    "No run-owned Project Profile copy or verifiable Manifest profile_overlay.values is available"
+                )
+            profile = dict(embedded)
+            profile_sha = canonical_sha256(profile)
+            profile_origin = "Manifest.profile_overlay.values"
+        if str(profile.get("project_id") or project_id) != project_id:
+            raise ValueError("Project Profile project_id does not match this Project Run")
+        overlay = manifest.get("profile_overlay")
+        if isinstance(overlay, Mapping) and isinstance(overlay.get("values"), Mapping):
+            if dict(overlay["values"]) != dict(profile):
+                raise ValueError("selected Project Profile does not exactly match the retained Manifest Profile overlay")
+
+        # Rebuild Task 1 from the exact current Manifest SHA, or verify the cached
+        # result against this Run before reusing it. This is read-only with respect
+        # to chemistry and does not promote unconfirmed claims.
+        task1 = adapt_manifest_for_scientific_planning(
+            manifest, project_id=project_id, project_run_id=run_id,
+            manifest_sha256=manifest_sha,
+        )
+        task1_identity = task1.get("project") or {}
+        task1_provenance = task1.get("provenance") or {}
+        if (task1.get("schema_version") != "manifest-planning-input/v1"
+                or task1_identity.get("project_id") != project_id
+                or task1_identity.get("project_run_id") != run_id
+                or str(task1_provenance.get("manifest_sha256") or "").lower() != manifest_sha
+                or str(task1_provenance.get("frozen_docx_sha256") or "").lower() != frozen_docx_sha):
+            raise ValueError("Task 1 planning input does not preserve exact Project/Run/Manifest/DOCX identity")
+
+        from pipeline_contracts.model_plugins.structure import plugin_routes
+        inventory = build_structure_inventory(
+            manifest, profile, task1, project_id=project_id, project_run_id=run_id,
+            manifest_sha256=manifest_sha, frozen_docx_sha256=frozen_docx_sha,
+            profile_sha256=profile_sha, profile_source=profile_origin,
+            profile_path=str(profile_path) if profile_path is not None else None,
+            builder_routes=plugin_routes(),
+        )
+        revision_root = root / "structure_inventory_revisions"
+        revision_root.mkdir(parents=True, exist_ok=True)
+        existing_revisions = sorted(revision_root.glob("inventory_revision_*.json"))
+        if existing_revisions:
+            latest = _load_json_mapping(existing_revisions[-1], label="prior Structure Inventory")
+            if latest.get("inventory_sha256") == inventory.get("inventory_sha256"):
+                revision_path = existing_revisions[-1]
+                revision = int(revision_path.stem.rsplit("_", 1)[-1])
+                inventory = latest
+            else:
+                revision = int(existing_revisions[-1].stem.rsplit("_", 1)[-1]) + 1
+                revision_path = revision_root / f"inventory_revision_{revision:04d}.json"
+        else:
+            revision = 1
+            revision_path = revision_root / "inventory_revision_0001.json"
+        if not revision_path.exists():
+            _write_json(revision_path, inventory)
+        revision_markdown_path = revision_root / f"inventory_revision_{revision:04d}.md"
+        inventory_markdown = render_structure_inventory_markdown(inventory)
+        if revision_markdown_path.is_file():
+            if revision_markdown_path.read_text(encoding="utf-8") != inventory_markdown:
+                raise ValueError("immutable Structure Inventory Markdown revision differs from its SHA-bound Inventory")
+        else:
+            revision_markdown_path.write_text(inventory_markdown, encoding="utf-8")
+        task1_path = revision_root / f"task1_input_revision_{revision:04d}.json"
+        if task1_path.is_file():
+            persisted_task1 = _load_json_mapping(task1_path, label="revision Task 1 planning input")
+            if canonical_sha256(persisted_task1) != canonical_sha256(task1):
+                raise ValueError("persisted Task 1 input differs from the canonical input sealed into this Inventory revision")
+        else:
+            _write_json(task1_path, task1)
+        latest_path = root / "structure_inventory.json"
+        if (not latest_path.is_file()
+                or _load_json_mapping(latest_path, label="latest Structure Inventory").get("inventory_sha256")
+                != inventory.get("inventory_sha256")):
+            _write_json(latest_path, inventory)
+        latest_markdown_path = root / "structure_inventory.md"
+        if (not latest_markdown_path.is_file()
+                or latest_markdown_path.read_text(encoding="utf-8") != inventory_markdown):
+            latest_markdown_path.write_text(inventory_markdown, encoding="utf-8")
+
+        summary = {
+            "target_count": inventory["target_count"],
+            "status_counts": {
+                status: sum(1 for item in inventory["targets"] if item.get("status") == status)
+                for status in sorted({str(item.get("status")) for item in inventory["targets"]})
+            },
+            "profile_origin": profile_origin,
+            "profile_sha256": profile_sha,
+            "manifest_sha256": manifest_sha,
+            "frozen_docx_sha256": frozen_docx_sha,
+            "task1_planning_input_sha256": inventory["provenance"]["task1_planning_input_sha256"],
+        }
+        self.store.event(
+            run_id, None,
+            "STRUCTURE_INVENTORY_REUSED" if existing_revisions and revision_path == existing_revisions[-1]
+            else "STRUCTURE_INVENTORY_CREATED",
+            {
+                "inventory_sha256": inventory["inventory_sha256"],
+                "inventory_revision": revision,
+                "target_count": inventory["target_count"],
+                "status_counts": summary["status_counts"],
+                "manifest_sha256": manifest_sha,
+            },
+        )
+        return {
+            "status": "INVENTORY_READY",
+            "project_run_id": run_id,
+            "inventory_revision": revision,
+            "inventory_sha256": inventory["inventory_sha256"],
+            "inventory_path": str(latest_path),
+            "revision_path": str(revision_path),
+            "human_summary_path": str(latest_markdown_path),
+            "human_summary_revision_path": str(revision_markdown_path),
+            "task1_planning_input_path": str(task1_path),
+            "summary": summary,
+            "inventory": inventory,
+        }
+
+    def select_structure_targets(
+        self, run_id: str, *, mode: str, selected_by: str, rationale: str,
+        expected_inventory_sha256: str, target_ids: Sequence[str] = (),
+        project_profile_path: str | Path | None = None,
+    ) -> dict:
+        """Append an explicit execution-scope Selection Record; never starts a Builder."""
+        from .scientific_planning.structure_inventory import create_selection_record
+
+        current = self.build_structure_inventory(
+            run_id, project_profile_path=project_profile_path,
+        )
+        inventory = current["inventory"]
+        if str(expected_inventory_sha256 or "").lower() != inventory["inventory_sha256"]:
+            raise ValueError("expected_inventory_sha256 does not match the current Inventory; review the updated list")
+        revision_root = self._run_root(run_id) / "structure_selections"
+        revision_root.mkdir(parents=True, exist_ok=True)
+        prior_revisions = sorted(revision_root.glob("selection_revision_*.json"))
+        revision = int(prior_revisions[-1].stem.rsplit("_", 1)[-1]) + 1 if prior_revisions else 1
+        selection = create_selection_record(
+            inventory, mode=mode, target_ids=target_ids,
+            selected_by=selected_by, rationale=rationale,
+            selection_revision=revision,
+        )
+        revision_path = revision_root / f"selection_revision_{revision:04d}.json"
+        _write_json(revision_path, selection)
+        latest_path = self._run_root(run_id) / "structure_selection.json"
+        _write_json(latest_path, selection)
+        selected = set(selection["selected_target_ids"])
+        selected_targets = [
+            {
+                "target_id": item["target_id"], "name": item["name"],
+                "role": item["role"], "model_family": item.get("model_family"),
+                "composition": item.get("composition"), "atom_count": item.get("atom_count"),
+                "status": item.get("status"), "blocking_reasons": item.get("blocking_reasons", []),
+            }
+            for item in inventory["targets"] if item["target_id"] in selected
+        ]
+        self.store.event(run_id, None, "STRUCTURE_SELECTION_CONFIRMED", {
+            "selection_revision": revision,
+            "selection_sha256": selection["selection_sha256"],
+            "inventory_sha256": inventory["inventory_sha256"],
+            "selected_target_ids": selection["selected_target_ids"],
+            "excluded_target_ids": selection["excluded_target_ids"],
+            "scientific_approval": "NOT_GRANTED_BY_SCOPE_SELECTION",
+        })
+        return {
+            "status": "SELECTION_RECORDED",
+            "project_run_id": run_id,
+            "selection_path": str(latest_path),
+            "revision_path": str(revision_path),
+            "selection": selection,
+            "selected_targets": selected_targets,
+            "builder_invoked": False,
+            "artifact_registered": False,
+        }
+
+    def validate_structure_selection(self, run_id: str) -> dict:
+        """Return the latest Selection only if all Run, Manifest and Inventory SHAs still match."""
+        from .scientific_planning.structure_inventory import (
+            validate_selection_record, validate_structure_inventory,
+        )
+
+        root = self._run_root(run_id)
+        inventory_path = root / "structure_inventory.json"
+        selection_path = root / "structure_selection.json"
+        if not inventory_path.is_file() or not selection_path.is_file():
+            raise FileNotFoundError("a current Structure Inventory and explicit Selection Record are required before building")
+        inventory = _load_json_mapping(inventory_path, label="Structure Inventory")
+        selection = _load_json_mapping(selection_path, label="Structure Selection Record")
+        manifest_path = (root / "manifest.json").resolve(strict=True)
+        manifest = _load_json_mapping(manifest_path, label="retained Project Run Manifest")
+        manifest_sha = _sha256(manifest_path)
+        info = self.lifecycle.run_info(run_id)
+        if not isinstance(info.get("manifest"), Mapping) or dict(info["manifest"]) != manifest:
+            raise ValueError("retained Manifest bytes do not match the same Project Run's WorkflowStore Manifest")
+        if str(inventory.get("project_run_id") or "") != run_id:
+            raise ValueError("Structure Inventory belongs to another Project Run")
+        if str(info.get("project_id") or "") != str(inventory.get("project_id") or ""):
+            raise ValueError("Structure Inventory Project identity mismatch")
+        validate_structure_inventory(inventory)
+        provenance = inventory.get("provenance") or {}
+        docx_stage = self.lifecycle.stage(run_id, "DOCX_INGEST")
+        docx_outputs = docx_stage.get("outputs") or {}
+        docx_value = docx_outputs.get("source_docx")
+        if not isinstance(docx_value, str) or not docx_value.strip():
+            raise ValueError("current Project Run has no retained Frozen DOCX path")
+        current_docx_sha = _sha256(Path(docx_value).expanduser().resolve(strict=True))
+        if (current_docx_sha != str(provenance.get("frozen_docx_sha256") or "").lower()
+                or current_docx_sha != str(docx_outputs.get("source_sha256") or "").lower()):
+            raise ValueError("Structure Selection is stale: the retained Frozen DOCX SHA changed")
+
+        profile_path_value = provenance.get("project_profile_path")
+        if isinstance(profile_path_value, str) and profile_path_value:
+            profile_path = Path(profile_path_value).expanduser().resolve(strict=True)
+            current_profile_sha = _sha256(profile_path)
+            if current_profile_sha != str(provenance.get("project_profile_sha256") or "").lower():
+                raise ValueError("Structure Selection is stale: the run-owned Project Profile SHA changed")
+        elif provenance.get("project_profile_source") == "Manifest.profile_overlay.values":
+            embedded = (manifest.get("profile_overlay") or {}).get("values")
+            from .scientific_planning.structure_inventory import canonical_sha256
+            if not isinstance(embedded, Mapping) or canonical_sha256(embedded) != str(provenance.get("project_profile_sha256") or ""):
+                raise ValueError("Structure Selection is stale: the embedded Project Profile changed")
+        else:
+            raise ValueError("Structure Inventory does not identify a verifiable retained Project Profile")
+
+        revision_root = root / "structure_inventory_revisions"
+        all_revisions = sorted(revision_root.glob("inventory_revision_*.json"))
+        matching_revisions = []
+        for candidate in all_revisions:
+            record = _load_json_mapping(candidate, label="Structure Inventory revision")
+            if record.get("inventory_sha256") == inventory.get("inventory_sha256"):
+                matching_revisions.append(candidate)
+        if not matching_revisions or not all_revisions or matching_revisions[-1] != all_revisions[-1]:
+            raise ValueError("latest Structure Inventory does not match the newest immutable revision record")
+        revision = int(matching_revisions[-1].stem.rsplit("_", 1)[-1])
+        task1_path = revision_root / f"task1_input_revision_{revision:04d}.json"
+        if not task1_path.is_file():
+            raise FileNotFoundError("Structure Inventory Task 1 provenance record is missing")
+        task1 = _load_json_mapping(task1_path, label="Structure Inventory Task 1 input")
+        from .scientific_planning.structure_inventory import canonical_sha256
+        if canonical_sha256(task1) != str(provenance.get("task1_planning_input_sha256") or ""):
+            raise ValueError("Structure Inventory Task 1 planning input SHA does not match its immutable record")
+
+        validate_selection_record(selection, inventory, current_manifest_sha256=manifest_sha)
+
+        selection_root = root / "structure_selections"
+        selection_revisions = sorted(selection_root.glob("selection_revision_*.json"))
+        matching_selections = []
+        for candidate in selection_revisions:
+            record = _load_json_mapping(candidate, label="Structure Selection revision")
+            if record.get("selection_sha256") == selection.get("selection_sha256"):
+                matching_selections.append(candidate)
+        if (not selection_revisions or not matching_selections
+                or matching_selections[-1] != selection_revisions[-1]):
+            raise ValueError("latest Structure Selection pointer does not match the newest append-only Selection Record")
+        return {"inventory": inventory, "selection": selection}
+
+    def _single_target_structure_selection_gate(
+        self, run_id: str, *, expected_model_family: str | None = None,
+    ) -> dict:
+        """Permit a READY one-target selection only when it matches the planned Builder family."""
+        try:
+            scope = self.validate_structure_selection(run_id)
+        except (FileNotFoundError, KeyError, OSError, TypeError, ValueError, RuntimeError) as exc:
+            return {
+                "status": "BLOCKED",
+                "stage": "STRUCTURE_SELECTION",
+                "diagnostics": [{
+                    "code": "STRUCTURE_SELECTION_REQUIRED_OR_STALE",
+                    "error_type": type(exc).__name__,
+                    "message": str(exc),
+                }],
+                "no_builder_invoked": True,
+                "no_artifact_registered": True,
+                "workflow_created": False,
+                "calculation_plan_created": False,
+            }
+        selected_ids = list(scope["selection"].get("selected_target_ids") or [])
+        targets = list(scope["inventory"].get("targets") or [])
+        if len(targets) != 1 or len(selected_ids) != 1 or selected_ids[0] != targets[0].get("target_id"):
+            return {
+                "status": "BLOCKED",
+                "stage": "TARGET_SCOPED_EXECUTOR",
+                "structure_inventory_sha256": scope["inventory"].get("inventory_sha256"),
+                "structure_selection_sha256": scope["selection"].get("selection_sha256"),
+                "diagnostics": [{
+                    "code": "TARGET_SCOPED_EXECUTOR_NOT_IMPLEMENTED",
+                    "message": (
+                        "This execution route is not yet target-isolated. It may not pass a multi-target Manifest "
+                        "or a selected subset to the single-target Task 2/Builder path; no structure was built."
+                    ),
+                    "inventory_target_count": len(targets),
+                    "selected_target_ids": selected_ids,
+                }],
+                "no_builder_invoked": True,
+                "no_artifact_registered": True,
+                "workflow_created": False,
+                "calculation_plan_created": False,
+            }
+        target = targets[0]
+        if expected_model_family:
+            target_family = str(target.get("model_family") or "").upper().replace("-", "_").replace(" ", "_")
+            expected_family = str(expected_model_family).upper().replace("-", "_").replace(" ", "_")
+            if target_family != expected_family:
+                return {
+                    "status": "BLOCKED",
+                    "stage": "TARGET_SCOPED_EXECUTOR",
+                    "structure_inventory_sha256": scope["inventory"].get("inventory_sha256"),
+                    "structure_selection_sha256": scope["selection"].get("selection_sha256"),
+                    "diagnostics": [{
+                        "code": "SELECTED_TARGET_MODEL_FAMILY_MISMATCH",
+                        "target_id": target.get("target_id"),
+                        "inventory_model_family": target_family or None,
+                        "planned_model_family": expected_family,
+                    }],
+                    "no_builder_invoked": True,
+                    "no_artifact_registered": True,
+                    "workflow_created": False,
+                    "calculation_plan_created": False,
+                }
+        else:
+            return {
+                "status": "BLOCKED",
+                "stage": "TARGET_SCOPED_EXECUTOR",
+                "structure_inventory_sha256": scope["inventory"].get("inventory_sha256"),
+                "structure_selection_sha256": scope["selection"].get("selection_sha256"),
+                "diagnostics": [{
+                    "code": "PLANNED_MODEL_FAMILY_NOT_BOUND_TO_SELECTED_TARGET",
+                    "message": "The Task 2 READY ModelRecipe has no model family that can be matched to the selected target.",
+                }],
+                "no_builder_invoked": True,
+                "no_artifact_registered": True,
+                "workflow_created": False,
+                "calculation_plan_created": False,
+            }
+        if target.get("status") != "READY":
+            return {
+                "status": "BLOCKED",
+                "stage": "STRUCTURE_SELECTION",
+                "structure_inventory_sha256": scope["inventory"].get("inventory_sha256"),
+                "structure_selection_sha256": scope["selection"].get("selection_sha256"),
+                "diagnostics": [{
+                    "code": "SELECTED_TARGET_NOT_READY",
+                    "target_id": target.get("target_id"),
+                    "status": target.get("status"),
+                    "blocking_reasons": target.get("blocking_reasons", []),
+                    "missing_parameters": (target.get("parameter_completeness") or {}).get("missing", []),
+                }],
+                "no_builder_invoked": True,
+                "no_artifact_registered": True,
+                "workflow_created": False,
+                "calculation_plan_created": False,
+            }
+        return {"status": "READY", "scope": scope, "target": target}
+
     def generate_models(self, run_id: str, model_config: Mapping[str, Any] | None = None, *,
                         data_analysis_api, preview_renderer, structure_writer=None,
                         validator=None, project_profile: Mapping[str, Any] | None = None,
@@ -832,6 +1296,10 @@ class ProjectPipeline:
         legacy_manifest_compilation = "plugin_config" in config
         if blocking:
             raise RuntimeError("model generation blocked by Manifest diagnostics that explicitly block execution")
+        if not legacy_override and legacy_manifest_compilation:
+            scope_gate = self._single_target_structure_selection_gate(run_id)
+            if scope_gate.get("status") != "READY":
+                return scope_gate
         if manifest.get("unresolved_definitions") and legacy_override:
             raise RuntimeError("legacy explicit ModelSpec override remains blocked by unresolved Manifest definitions")
         if not legacy_override and not legacy_manifest_compilation:
@@ -1185,6 +1653,30 @@ class ProjectPipeline:
                 workflow_created=False,
                 calculation_plan_created=False,
             )
+
+        # Do not let the legacy single-target implementation execute a whole
+        # multi-target Manifest under a subset selection.
+        planned_recipe = planning_flow.get("model_recipe")
+        expected_model_family = (
+            str(planned_recipe.get("model_type") or "")
+            if isinstance(planned_recipe, Mapping) else None
+        )
+        scope_gate = self._single_target_structure_selection_gate(
+            run_id, expected_model_family=expected_model_family,
+        )
+        if scope_gate.get("status") != "READY":
+            return persist_status(
+                scope_gate.get("status") or "BLOCKED",
+                stage=scope_gate.get("stage"),
+                diagnostics=scope_gate.get("diagnostics", []),
+                structure_inventory_sha256=scope_gate.get("structure_inventory_sha256"),
+                structure_selection_sha256=scope_gate.get("structure_selection_sha256"),
+                no_builder_invoked=True,
+                no_artifact_registered=True,
+                workflow_created=False,
+                calculation_plan_created=False,
+            )
+        scope = scope_gate["scope"]
 
         planning = planning_flow.get("planning") or {}
         recipe = planning_flow.get("model_recipe")
