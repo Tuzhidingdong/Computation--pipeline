@@ -207,6 +207,28 @@ def real_api():
             f"does not publish CHEM_SCI_TOOLKIT_SOURCE_SHA={expected_cst}"
         )
 
+    reader_capabilities_fn = getattr(readers, "md_reader_capabilities", None)
+    if not callable(reader_capabilities_fn):
+        pytest.fail("B1 runtime source provenance API md_reader_capabilities() is missing")
+    runtime_reader_capabilities = reader_capabilities_fn()
+    if not isinstance(runtime_reader_capabilities, Mapping):
+        pytest.fail("md_reader_capabilities() did not return a mapping")
+    if runtime_reader_capabilities.get("chem_scitoolkit_expected_source_sha") != expected_cst:
+        pytest.fail(
+            "B1 runtime source provenance reports an unexpected expected CST SHA: "
+            f"{runtime_reader_capabilities.get('chem_scitoolkit_expected_source_sha')!r}"
+        )
+    if runtime_reader_capabilities.get("chem_scitoolkit_source_verified") is not True:
+        pytest.fail(
+            "B1 runtime source provenance did not verify the installed chem-scitoolkit source"
+        )
+    runtime_cst_sha = runtime_reader_capabilities.get("chem_scitoolkit_source_sha")
+    if runtime_cst_sha != expected_cst:
+        pytest.fail(
+            "B1 runtime source provenance SHA mismatch: "
+            f"expected {expected_cst}, actual {runtime_cst_sha!r}"
+        )
+
     versions = {
         "python": platform.python_version(),
         "windows": platform.platform(),
@@ -215,6 +237,8 @@ def real_api():
         "chem-scitoolkit": importlib.metadata.version("chem-scitoolkit"),
         "Data_analysis_git_sha": actual_da,
         "chem-scitoolkit_git_sha": actual_cst,
+        "chem_scitoolkit_runtime_source_sha": runtime_cst_sha,
+        "chem_scitoolkit_source_verified": True,
     }
 
     return SimpleNamespace(
@@ -401,8 +425,14 @@ def _assert_success_lineage(
             analysis, key, expected
         ), f"Analysis Run provenance did not retain explicit metadata field {key!r}"
 
-    assert analysis.get("warnings") is not None
-    assert analysis.get("limitations") is not None
+    analysis_limitations = md_provenance.get("limitations")
+    assert isinstance(analysis_limitations, (list, tuple)) and analysis_limitations, (
+        "Analysis Run md_provenance.limitations must be a non-empty sequence"
+    )
+    assert "warnings" in analysis, "Analysis Run must retain its warnings field"
+    assert isinstance(analysis.get("warnings"), list), (
+        "Analysis Run warnings must be persisted as a list"
+    )
 
     output_items = _find_list(pipeline_result, "output_artifacts")
     assert isinstance(output_items, list) and output_items
@@ -430,6 +460,29 @@ def _assert_success_lineage(
     evidence_package = _find_mapping(pipeline_result, "evidence_package")
     assert evidence_package is not None
     assert evidence_package.get("evidence_package_id") == evidence_id
+
+    md_evidence_runs = evidence_package.get("md_analysis_runs")
+    assert isinstance(md_evidence_runs, list) and md_evidence_runs, (
+        "Evidence Package must include its compact md_analysis_runs summary"
+    )
+    md_evidence_run = next(
+        (
+            item for item in md_evidence_runs
+            if isinstance(item, Mapping) and item.get("analysis_run_id") == analysis_id
+        ),
+        None,
+    )
+    assert md_evidence_run is not None, (
+        "Evidence Package MD summary must correspond to the persisted Analysis Run"
+    )
+    assert md_evidence_run.get("qc_status") == "not_assessed"
+    assert isinstance(md_evidence_run.get("limitations"), list)
+    assert md_evidence_run["limitations"] == list(analysis_limitations)
+    assert isinstance(md_evidence_run.get("warnings"), list)
+    evidence_md_provenance = md_evidence_run.get("md_provenance")
+    assert isinstance(evidence_md_provenance, Mapping)
+    assert evidence_md_provenance.get("limitations") == list(analysis_limitations)
+
     evidence_text = json.dumps(evidence_package, ensure_ascii=False)
     assert artifact_id in evidence_text
     assert source_sha in evidence_text
