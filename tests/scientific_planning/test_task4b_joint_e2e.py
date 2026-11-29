@@ -1,0 +1,655 @@
+"""Actual synthetic Task 1 -> Task 2 -> Task 3 -> Task 4 integration acceptance.
+
+The sibling adapters are independently owned. This test is skipped on the isolated
+Task 4 PR branch until their exact public modules are composed for joint acceptance.
+On the combined acceptance branch it calls the real T1/T2/T3 functions through the
+normal ProjectPipeline path. Only the external Data_analysis custody API is faked.
+All documents, endpoints and structures are SYNTHETIC_TEST inputs; no chemistry
+acceptance, CP2K execution or external Data_analysis acceptance is claimed.
+"""
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+from ase import Atoms
+from ase.io import write
+
+from pipeline_contracts.project_pipeline import ProjectPipeline
+from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+from pipeline_contracts.integrations.ase_geometry_preview import render_geometry_preview
+
+
+SYNTHETIC_TEST = "SYNTHETIC_TEST"
+_PROJECT_ID = "synthetic-task4b-project"
+_ADAPTER_MODULES = (
+    "pipeline_contracts.scientific_planning.manifest_adapter",
+    "pipeline_contracts.scientific_planning.model_recipe_planner",
+    "pipeline_contracts.scientific_planning.structure_generation_adapter",
+)
+
+
+def _adapters_available() -> bool:
+    for module in _ADAPTER_MODULES:
+        try:
+            if importlib.util.find_spec(module) is None:
+                return False
+        except (ImportError, ModuleNotFoundError, ValueError):
+            return False
+    return True
+
+
+ADAPTERS_AVAILABLE = _adapters_available()
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _write_json(path: Path, payload: dict) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+                    encoding="utf-8")
+    return path
+
+
+def _endpoint_context() -> dict:
+    values = {
+        "charge": 0,
+        "spin_multiplicity": 1,
+        "constraints": [],
+        "method_fingerprint": {
+            "engine": "synthetic-no-calculator",
+            "xc": "PBE",
+            "basis": "TEST_ONLY",
+            "fingerprint_version": 1,
+        },
+    }
+    return {"initial": dict(values), "final": dict(values)}
+
+
+class RecordingFakeDataAnalysisAPI:
+    """SYNTHETIC_TEST recording double for the external Data_analysis custody boundary."""
+
+    def __init__(self, project_root: Path):
+        self.root = project_root.resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.files: dict[str, Path] = {}
+        self.events: list[dict] = []
+        self.registrations: list[dict] = []
+        self.source_artifact_id = "SYNTHETIC_TEST-DOCX-ARTIFACT"
+
+    def _assert_root(self, project_root) -> None:
+        if Path(project_root).resolve() != self.root:
+            raise AssertionError("Data_analysis project root changed during the synthetic handoff")
+
+    def register_inputs(self, project_root, input_path, *, source_class, received_from):
+        self._assert_root(project_root)
+        if source_class != "literature_document":
+            raise AssertionError(f"unexpected source class: {source_class!r}")
+        source = Path(input_path).resolve(strict=True)
+        stored = (
+            self.root / "data" / "original_received"
+            / self.source_artifact_id / source.name
+        )
+        stored.parent.mkdir(parents=True, exist_ok=True)
+        stored.write_bytes(source.read_bytes())
+        self.files[self.source_artifact_id] = stored
+        self.events.append({
+            "operation": "register_inputs",
+            "artifact_id": self.source_artifact_id,
+            "sha256": _sha(stored),
+            "source_class": source_class,
+            "received_from": received_from,
+        })
+        return {"batch_id": "SYNTHETIC_TEST-BATCH", "artifact_ids": [self.source_artifact_id]}
+
+    def register_derived_artifact(
+        self, project_root, file_path, *, source_artifact_ids,
+        format_id, provenance,
+    ):
+        self._assert_root(project_root)
+        parents = list(source_artifact_ids)
+        if not parents:
+            raise AssertionError("derived Artifact registration has no source lineage")
+        if any(parent not in self.files for parent in parents):
+            raise AssertionError("derived Artifact refers to an unknown parent Artifact")
+        source = Path(file_path).resolve(strict=True)
+        source.relative_to(self.root / "data" / "derived")
+        digest = _sha(source)
+        artifact_id = f"SYNTHETIC_TEST-DERIVED-{len(self.registrations) + 1:03d}"
+        record = {
+            "artifact_id": artifact_id,
+            "sha256": digest,
+            "format_id": format_id,
+            "parent_artifact_ids": parents,
+            "provenance": dict(provenance),
+        }
+        self.files[artifact_id] = source
+        self.registrations.append(record)
+        self.events.append({"operation": "register_derived_artifact", **record})
+        return record
+
+    def resolve_artifact_path(self, project_root, artifact_id):
+        self._assert_root(project_root)
+        path = self.files[artifact_id]
+        self.events.append({
+            "operation": "resolve_artifact_path",
+            "artifact_id": artifact_id,
+            "sha256": _sha(path),
+        })
+        return str(path)
+
+
+def _new_parent_run(pipeline: ProjectPipeline, root: Path, manifest: dict, frozen_bytes: bytes):
+    run_id = pipeline.lifecycle.create(_PROJECT_ID, manifest)
+    run_root = pipeline._run_root(run_id)
+    run_root.mkdir(parents=True, exist_ok=True)
+    frozen_path = run_root / "source" / str(manifest["source_document"]["file_name"])
+    frozen_path.parent.mkdir(parents=True, exist_ok=True)
+    frozen_path.write_bytes(frozen_bytes)
+    _write_json(run_root / "manifest.json", manifest)
+    pipeline.lifecycle.transition(
+        run_id, "DOCX_INGEST", "COMPLETED",
+        outputs={
+            "source_docx": str(frozen_path),
+            "source_sha256": _sha(frozen_path),
+            "source_size_bytes": frozen_path.stat().st_size,
+        },
+    )
+    pipeline.lifecycle.transition(run_id, "PLAN_COMPILE", "COMPLETED")
+    pipeline.lifecycle.transition(run_id, "EVIDENCE_REVIEW", "COMPLETED", outputs={"reviewed": True})
+    return run_id, frozen_path
+
+
+def _make_manifest_and_endpoints(root: Path):
+    frozen_bytes = b"SYNTHETIC_TEST Frozen DOCX source bytes for Task 4B joint E2E\n"
+    frozen_sha = hashlib.sha256(frozen_bytes).hexdigest()
+    docx_name = "SYNTHETIC_TEST-source.docx"
+
+    initial = Atoms(
+        "OH2",
+        positions=[[0.0, 0.0, 0.0], [0.9572, 0.0, 0.0], [-0.239987, 0.927297, 0.0]],
+        cell=[12.0, 12.0, 12.0],
+        pbc=False,
+    )
+    angle = np.deg2rad(38.0)
+    rotation = np.array([
+        [np.cos(angle), -np.sin(angle), 0.0],
+        [np.sin(angle), np.cos(angle), 0.0],
+        [0.0, 0.0, 1.0],
+    ])
+    final = initial.copy()
+    final.positions = initial.positions @ rotation.T + np.array([0.15, 0.0, 0.0])
+
+    initial_path = root / "SYNTHETIC_TEST-initial.extxyz"
+    final_path = root / "SYNTHETIC_TEST-final.extxyz"
+    write(str(initial_path), initial, format="extxyz")
+    write(str(final_path), final, format="extxyz")
+    initial_ref = {"path": str(initial_path), "sha256": _sha(initial_path)}
+    final_ref = {"path": str(final_path), "sha256": _sha(final_path)}
+
+    candidate_id = "construct-model-001-candidate-001"
+    atom_ids = [f"{candidate_id}:atom:{index:06d}" for index in range(1, 4)]
+    topology = {
+        "atoms": [
+            {"atom_id": atom_ids[0], "element": "O"},
+            {"atom_id": atom_ids[1], "element": "H"},
+            {"atom_id": atom_ids[2], "element": "H"},
+        ],
+        "bonds": [
+            {"atom1": atom_ids[0], "atom2": atom_ids[1], "kind": "covalent"},
+            {"atom1": atom_ids[0], "atom2": atom_ids[2], "kind": "covalent"},
+        ],
+        "fragments": {"water": {"atom_ids": atom_ids}},
+    }
+
+    evidence_text = {
+        "ev-model-molecule": "SYNTHETIC_TEST evidence for the molecule model family.",
+        "ev-model-neb": "SYNTHETIC_TEST evidence for a transition-state initial path.",
+        "ev-goal": "SYNTHETIC_TEST goal: construct a reviewable water initial path.",
+        "ev-initial": "SYNTHETIC_TEST hash-pinned initial endpoint.",
+        "ev-final": "SYNTHETIC_TEST hash-pinned final endpoint.",
+        "ev-atom-map": "SYNTHETIC_TEST atom index correspondence for the endpoints.",
+        "ev-image-count": "SYNTHETIC_TEST requested total number of path images.",
+        "ev-context": "SYNTHETIC_TEST matching endpoint electronic/method context.",
+        "ev-idpp": "SYNTHETIC_TEST explicit IDPP interpolation settings.",
+        "ev-validation": "SYNTHETIC_TEST minimum pair-distance validation setting.",
+        "ev-topology": "SYNTHETIC_TEST explicit water topology for review.",
+    }
+    evidence = []
+    claims = []
+
+    def add_claim(field: str, value, evidence_id: str):
+        claims.append({
+            "claim_id": f"claim-{len(claims) + 1:03d}",
+            "field": field,
+            "value": value,
+            "status": "CONFIRMED",
+            "evidence_ids": [evidence_id],
+        })
+
+    for index, (evidence_id, excerpt) in enumerate(evidence_text.items(), start=1):
+        evidence.append({
+            "evidence_id": evidence_id,
+            "source": {"paragraph": index},
+            "block_kind": "paragraph",
+            "excerpt": excerpt,
+        })
+
+    # Two source-backed model families deliberately require a scientific decision.
+    add_claim("model_type", "MOLECULE", "ev-model-molecule")
+    add_claim("model_type", "TRANSITION_STATE_PATH", "ev-model-neb")
+    add_claim("aim", "Construct a reviewable synthetic water initial reaction path.", "ev-goal")
+    add_claim("initial_artifact_ref", initial_ref, "ev-initial")
+    add_claim("final_artifact_ref", final_ref, "ev-final")
+    add_claim("atom_mapping_initial_to_final", [0, 1, 2], "ev-atom-map")
+    add_claim("number_of_images", 5, "ev-image-count")
+    add_claim("endpoint_context", _endpoint_context(), "ev-context")
+    add_claim("idpp", {
+        "steps": 60,
+        "fmax_angstrom_per_step": 0.05,
+        "mic": False,
+    }, "ev-idpp")
+    add_claim("validation", {
+        "minimum_pair_distance_angstrom": 0.55,
+    }, "ev-validation")
+    add_claim("topology", topology, "ev-topology")
+
+    manifest = {
+        "schema_version": "1.0.0",
+        "project": {"project_id": _PROJECT_ID, "source_format": "docx"},
+        "source_document": {
+            "file_name": docx_name,
+            "sha256": frozen_sha,
+            "size_bytes": len(frozen_bytes),
+            "parser": "SYNTHETIC_TEST",
+        },
+        "diagnostics": [],
+        "unresolved_definitions": [],
+        "unresolved_structured_fields": [],
+        "claims": claims,
+        "evidence": evidence,
+        "confirmations": [],
+    }
+    return manifest, frozen_bytes, evidence_text
+
+
+def _persist_dossier_from_task2_proposal(
+    pipeline: ProjectPipeline, parent_run_id: str, root: Path,
+    proposal: dict, evidence_text: dict,
+) -> str:
+    options = []
+    evidence_matrix_by_id = {}
+    for item in proposal.get("options", []):
+        refs = item.get("evidence_refs") or []
+        supporting_ids = []
+        for ref in refs:
+            evidence_id = str(ref["evidence_id"])
+            supporting_ids.append(evidence_id)
+            evidence_matrix_by_id[evidence_id] = {
+                "evidence_id": evidence_id,
+                "title": f"SYNTHETIC_TEST {evidence_id}",
+                "excerpt": evidence_text[evidence_id],
+                "source_urls": [],
+                "locator": dict(ref["locator"]),
+                "polarity": "SUPPORTS",
+            }
+        options.append({
+            "option_id": str(item["candidate_id"]),
+            "label": str(item.get("value")),
+            "value": item["value"],
+            "supporting_evidence_ids": supporting_ids,
+            "challenging_evidence_ids": [],
+        })
+    decision_id = str(proposal["decision_id"])
+    dossier = {
+        "schema_version": "1.0.0",
+        "project_run_id": parent_run_id,
+        "created_at": "2026-11-29T10:00:00+00:00",
+        "status": "PROPOSED",
+        "dossier_id": "SYNTHETIC_TEST-decision-dossier",
+        "evidence_matrix": list(evidence_matrix_by_id.values()),
+        "decisions": [{
+            "decision_id": decision_id,
+            "issue_id": "SYNTHETIC_TEST-model-family-issue",
+            "subject": str(proposal["subject"]),
+            "question": str(proposal["question"]),
+            "status": "PROPOSED",
+            "approval_status": "PENDING",
+            "options": options,
+            "assessment": {"evidence_ids": [], "status": "NOT_ASSESSED"},
+        }],
+    }
+    dossier["dossier_sha256"] = canonical_sha256(dossier)
+    dossier_dir = pipeline._run_root(parent_run_id) / "scientific_research" / dossier["dossier_id"]
+    dossier_path = _write_json(dossier_dir / "decision_dossier.json", dossier)
+    markdown_path = dossier_path.with_suffix(".md")
+    markdown_path.write_text("# SYNTHETIC_TEST decision dossier\n", encoding="utf-8")
+    pipeline.lifecycle.persist_research_dossier(
+        parent_run_id, dossier["dossier_id"], dossier["dossier_sha256"],
+        str(dossier_path), str(markdown_path),
+        {"data_classification": SYNTHETIC_TEST, "decision_count": 1},
+    )
+    selected = next(item for item in options if item["value"] == "TRANSITION_STATE_PATH")
+    return str(selected["option_id"])
+
+
+@unittest.skipUnless(
+    ADAPTERS_AVAILABLE,
+    "T1/T2/T3 are independently owned sibling adapters; the exact modules are composed only in the joint acceptance branch.",
+)
+class TestTask4BActualJointE2E(unittest.TestCase):
+    def test_actual_proposal_approval_child_t1_t2_t3_and_projectpipeline_to_model_review(self):
+        from pipeline_contracts.scientific_planning import (
+            manifest_adapter,
+            model_recipe_planner,
+            structure_generation_adapter,
+        )
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = ProjectPipeline(root / "workflow.sqlite", root / "runs")
+            da_root = root / "data-analysis"
+            api = RecordingFakeDataAnalysisAPI(da_root)
+            manifest, frozen_bytes, evidence_text = _make_manifest_and_endpoints(root)
+            parent_run_id, _ = _new_parent_run(pipeline, root, manifest, frozen_bytes)
+
+            call_order = []
+            task2_results = []
+            task2_approved_inputs = []
+            task3_results = []
+            real_t1 = manifest_adapter.adapt_manifest_for_scientific_planning
+            real_t2 = model_recipe_planner.plan_model_recipe_from_context
+            real_t3 = structure_generation_adapter.execute_model_recipe
+
+            def task1_recording(*args, **kwargs):
+                call_order.append("T1")
+                return real_t1(*args, **kwargs)
+
+            def task2_recording(planning_input, **kwargs):
+                call_order.append("T2")
+                task2_approved_inputs.append(list(kwargs.get("approved_decisions") or []))
+                result = real_t2(planning_input, **kwargs)
+                task2_results.append(result)
+                return result
+
+            def task3_recording(model_recipe, **kwargs):
+                call_order.append("T3")
+                result = real_t3(model_recipe, **kwargs)
+                task3_results.append(result)
+                return result
+
+            try:
+                with (
+                    patch.object(manifest_adapter, "adapt_manifest_for_scientific_planning",
+                                 side_effect=task1_recording),
+                    patch.object(model_recipe_planner, "plan_model_recipe_from_context",
+                                 side_effect=task2_recording),
+                    patch.object(structure_generation_adapter, "execute_model_recipe",
+                                 side_effect=task3_recording),
+                ):
+                    # Normal ProjectPipeline call first asks T1/T2 to expose the actual
+                    # evidence-backed alternatives. No Builder or Artifact registration
+                    # is allowed while the model-family decision is pending.
+                    proposal_result = pipeline.generate_models(
+                        parent_run_id, None,
+                        data_analysis_api=api,
+                        preview_renderer=render_geometry_preview,
+                        data_analysis_project_root=da_root,
+                    )
+                    self.assertEqual(proposal_result["status"], "DECISION_REQUIRED")
+                    proposals = proposal_result["decision_proposals"]
+                    self.assertEqual(len(proposals), 1)
+                    self.assertEqual(proposals[0]["subject"], "model_recipe.model_type")
+                    self.assertEqual(task3_results, [])
+                    self.assertEqual(api.events, [])
+                    self.assertFalse(proposal_result.get("workflow_created", False))
+
+                    selected_option_id = _persist_dossier_from_task2_proposal(
+                        pipeline, parent_run_id, root, proposals[0], evidence_text,
+                    )
+                    # This public approval API creates the immutable child revision,
+                    # persists the approval, attaches it, and only then runs actual T1/T2.
+                    approval_result = pipeline.approve_scientific_decision(
+                        parent_run_id,
+                        decision_id=proposals[0]["decision_id"],
+                        option_id=selected_option_id,
+                        approved_by="SYNTHETIC_TEST reviewer",
+                        rationale="SYNTHETIC_TEST explicit choice after reviewing the declared alternatives.",
+                        data_analysis_api=api,
+                        data_analysis_project_root=da_root,
+                    )
+                    child_run_id = approval_result["new_project_run_id"]
+                    attached = pipeline.lifecycle.approved_scientific_decisions_for_revision(child_run_id)
+                    self.assertEqual(len(attached), 1)
+                    self.assertEqual(attached[0]["project_run_id"], parent_run_id)
+                    self.assertEqual(attached[0]["new_project_run_id"], child_run_id)
+                    self.assertEqual(approval_result["planning_status"], "READY")
+
+                    # The normal Task 4 entry re-runs the actual adapters and actual ASE
+                    # IDPP Builder; only the external Data_analysis custody API is faked.
+                    final_result = pipeline.generate_models(
+                        child_run_id, None,
+                        data_analysis_api=api,
+                        preview_renderer=render_geometry_preview,
+                        data_analysis_project_root=da_root,
+                    )
+
+                self.assertEqual(final_result["status"], "AWAITING_APPROVAL")
+                self.assertEqual(call_order[-3:], ["T1", "T2", "T3"])
+                self.assertGreaterEqual(call_order.count("T1"), 3)
+                self.assertGreaterEqual(call_order.count("T2"), 3)
+
+                approved_for_final_task2 = task2_approved_inputs[-1]
+                self.assertEqual(len(approved_for_final_task2), 1)
+                canonical_decision = approved_for_final_task2[0]
+                self.assertEqual(canonical_decision["status"], "APPROVED_BY_USER")
+                self.assertEqual(canonical_decision["subject"], "model_recipe.model_type")
+                self.assertEqual(canonical_decision["selected_value"], "TRANSITION_STATE_PATH")
+                self.assertEqual(
+                    canonical_decision["approval_ref"]["object_id"],
+                    attached[0]["decision_record_id"],
+                )
+
+                final_task2 = task2_results[-1]
+                self.assertEqual(final_task2["status"], "READY", final_task2.get("evidence_gaps"))
+                self.assertFalse(any(
+                    item.get("subject") == "model_recipe.model_type"
+                    for item in final_task2.get("decision_proposals", [])
+                ))
+                recipe = final_task2["model_recipe"]
+                self.assertEqual(recipe["status"], "READY_FOR_REVIEW")
+                self.assertEqual(recipe["model_type"], "TRANSITION_STATE_PATH")
+                retained = [
+                    item for item in recipe["decision_records"]
+                    if item.get("decision_id") == canonical_decision["decision_id"]
+                    and item.get("approval_ref") == canonical_decision["approval_ref"]
+                ]
+                self.assertEqual(len(retained), 1)
+
+                self.assertEqual(len(task3_results), 1)
+                builder_result = task3_results[0]
+                self.assertEqual(builder_result["status"], "STRUCTURES_BUILT", builder_result["diagnostics"])
+                self.assertEqual(len(builder_result["candidate_structures"]), 1)
+                task3_candidate = builder_result["candidate_structures"][0]
+                self.assertEqual(task3_candidate["validation"]["status"], "PASS")
+                receipt_path = Path(builder_result["provenance"]["receipt_path"])
+                self.assertEqual(_sha(receipt_path), builder_result["provenance"]["receipt_sha256"])
+
+                candidate = final_result["pipeline_result"]["candidate_results"][0]
+                self.assertEqual(candidate["validation_report"]["status"], "PASS")
+                structure_path = Path(candidate["structure_path"])
+                self.assertTrue(structure_path.is_file())
+                self.assertEqual(_sha(structure_path), candidate["artifact_ref"]["sha256"])
+
+                # Explicit Data_analysis boundary recording: one original parent,
+                # one derived candidate, and resolver SHA/read-back verification.
+                self.assertEqual(len(api.registrations), 1)
+                registration = api.registrations[0]
+                self.assertEqual(registration["parent_artifact_ids"], [api.source_artifact_id])
+                self.assertEqual(registration["sha256"], _sha(structure_path))
+                self.assertIn("register_inputs", [item["operation"] for item in api.events])
+                self.assertIn("register_derived_artifact", [item["operation"] for item in api.events])
+                self.assertIn("resolve_artifact_path", [item["operation"] for item in api.events])
+
+                child_stages = {item["stage"]: item for item in pipeline.lifecycle.stages(child_run_id)}
+                self.assertEqual(child_stages["MODEL_GENERATE"]["status"], "COMPLETED")
+                self.assertEqual(child_stages["MODEL_VALIDATE"]["status"], "COMPLETED")
+                self.assertEqual(child_stages["MODEL_REVIEW"]["status"], "COMPLETED")
+                self.assertEqual(child_stages["MODEL_APPROVAL"]["status"], "AWAITING_APPROVAL")
+                self.assertTrue(final_result["pipeline_result"]["explicit_user_approval_required"])
+                self.assertFalse(final_result["workflow_created"])
+                self.assertFalse(final_result["calculation_plan_created"])
+                workflow_count = pipeline.store._db.execute(
+                    "SELECT COUNT(*) AS n FROM workflow_runs"
+                ).fetchone()["n"]
+                self.assertEqual(workflow_count, 0)
+            finally:
+                pipeline.close()
+
+    def test_stale_attached_dossier_stops_before_task2_builder_or_artifact_side_effects(self):
+        from pipeline_contracts.scientific_planning import (
+            manifest_adapter,
+            model_recipe_planner,
+            structure_generation_adapter,
+        )
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = ProjectPipeline(root / "workflow.sqlite", root / "runs")
+            da_root = root / "data-analysis"
+            api = RecordingFakeDataAnalysisAPI(da_root)
+            frozen_bytes = b"SYNTHETIC_TEST stale Dossier gate source bytes\n"
+            frozen_sha = hashlib.sha256(frozen_bytes).hexdigest()
+            docx_path = root / "SYNTHETIC_TEST-stale.docx"
+            docx_path.write_bytes(frozen_bytes)
+            manifest = {
+                "schema_version": "1.0.0",
+                "project": {"project_id": _PROJECT_ID, "source_format": "docx"},
+                "source_document": {
+                    "file_name": docx_path.name, "sha256": frozen_sha,
+                    "size_bytes": len(frozen_bytes), "parser": "SYNTHETIC_TEST",
+                },
+                "diagnostics": [], "claims": [], "evidence": [], "confirmations": [],
+            }
+            parent_id, _ = _new_parent_run(pipeline, root, manifest, frozen_bytes)
+            child_id = pipeline.lifecycle.create(_PROJECT_ID, manifest)
+            child_root = pipeline._run_root(child_id)
+            child_root.mkdir(parents=True)
+            child_docx = child_root / "source" / docx_path.name
+            child_docx.parent.mkdir(parents=True)
+            child_docx.write_bytes(frozen_bytes)
+            _write_json(child_root / "manifest.json", manifest)
+            pipeline.lifecycle.transition(
+                child_id, "DOCX_INGEST", "COMPLETED",
+                outputs={
+                    "source_docx": str(child_docx),
+                    "source_sha256": frozen_sha,
+                    "parent_project_run_id": parent_id,
+                },
+            )
+            pipeline.lifecycle.transition(child_id, "PLAN_COMPILE", "COMPLETED")
+            pipeline.lifecycle.transition(child_id, "EVIDENCE_REVIEW", "COMPLETED")
+
+            dossier = {
+                "dossier_id": "SYNTHETIC_TEST-stale-dossier",
+                "project_run_id": parent_id,
+                "created_at": "2026-11-29T10:00:00+00:00",
+                "evidence_matrix": [],
+                "decisions": [{
+                    "decision_id": "SYNTHETIC_TEST-stale-decision",
+                    "issue_id": "SYNTHETIC_TEST-stale-issue",
+                    "subject": "model_recipe.model_type",
+                    "options": [{
+                        "option_id": "SYNTHETIC_TEST-stale-option",
+                        "value": "TRANSITION_STATE_PATH",
+                        "supporting_evidence_ids": ["SYNTHETIC_TEST-stale-evidence"],
+                        "challenging_evidence_ids": [],
+                    }],
+                    "assessment": {"evidence_ids": []},
+                }],
+                "dossier_sha256": "a" * 64,
+            }
+            dossier_path = _write_json(root / "stale-dossier.json", dossier)
+            pipeline.lifecycle.persist_research_dossier(
+                parent_id, dossier["dossier_id"], "a" * 64,
+                str(dossier_path), str(root / "stale-dossier.md"), {},
+            )
+            record_id = "SYNTHETIC_TEST-stale-approval"
+            pipeline.lifecycle.create_scientific_decision_record(
+                project_run_id=parent_id,
+                decision_id="SYNTHETIC_TEST-stale-decision",
+                issue_id="SYNTHETIC_TEST-stale-issue",
+                field_path="model_recipe.model_type",
+                option_id="SYNTHETIC_TEST-stale-option",
+                selected_value="TRANSITION_STATE_PATH",
+                approved_by="SYNTHETIC_TEST reviewer",
+                rationale="SYNTHETIC_TEST approval fixture",
+                dossier_id=dossier["dossier_id"],
+                dossier_sha256="a" * 64,
+                evidence_ids=["SYNTHETIC_TEST-stale-evidence"],
+                decision_record_id=record_id,
+            )
+            _write_json(child_root / "revision.json", {
+                "project_run_id": child_id,
+                "parent_project_run_id": parent_id,
+                "decision_record_id": record_id,
+                "dossier_id": dossier["dossier_id"],
+                "dossier_sha256": "a" * 64,
+                "frozen_source_sha256": frozen_sha,
+            })
+            pipeline.lifecycle.attach_decision_revision(record_id, child_id)
+
+            calls = []
+            real_task1 = manifest_adapter.adapt_manifest_for_scientific_planning
+            real_task2 = model_recipe_planner.plan_model_recipe_from_context
+            real_task3 = structure_generation_adapter.execute_model_recipe
+
+            def task1_recording(*args, **kwargs):
+                calls.append("T1")
+                return real_task1(*args, **kwargs)
+
+            def task2_recording(*args, **kwargs):
+                calls.append("T2")
+                return real_task2(*args, **kwargs)
+
+            def task3_recording(*args, **kwargs):
+                calls.append("T3")
+                return real_task3(*args, **kwargs)
+
+            try:
+                with (
+                    patch.object(manifest_adapter, "adapt_manifest_for_scientific_planning",
+                                 side_effect=task1_recording),
+                    patch.object(model_recipe_planner, "plan_model_recipe_from_context",
+                                 side_effect=task2_recording),
+                    patch.object(structure_generation_adapter, "execute_model_recipe",
+                                 side_effect=task3_recording),
+                ):
+                    result = pipeline.generate_models(
+                        child_id, None,
+                        data_analysis_api=api,
+                        preview_renderer=render_geometry_preview,
+                        data_analysis_project_root=da_root,
+                    )
+                self.assertEqual(result["status"], "BLOCKED")
+                self.assertEqual(result["stage"], "APPROVED_DECISION_VALIDATION")
+                self.assertEqual(calls, ["T1"])
+                self.assertEqual(api.events, [])
+                workflow_count = pipeline.store._db.execute(
+                    "SELECT COUNT(*) AS n FROM workflow_runs"
+                ).fetchone()["n"]
+                self.assertEqual(workflow_count, 0)
+                self.assertEqual(
+                    pipeline.lifecycle.stage(child_id, "MODEL_APPROVAL")["status"],
+                    "PENDING",
+                )
+            finally:
+                pipeline.close()

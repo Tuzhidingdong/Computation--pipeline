@@ -53,3 +53,39 @@ All fixtures are marked `SYNTHETIC_TEST`. They do not establish scientific valid
 - The sibling PRs remain independently reviewable; this Task 4 branch does not modify them.
 
 No external dependency was installed, no real science decision was made, no real structure was claimed as generated, and no CP2K/HPC/Slurm execution was performed by this work package.
+
+## Task 4B — approved DecisionRecord revision handoff
+
+The Lifecycle approval row remains in the existing WorkflowStore schema. Task 4 now
+queries only rows whose `new_project_run_id` equals the consuming child Run, and
+bridges each row into the current Scientific Planning `DecisionRecord` schema.
+The bridge verifies the exact parent/child Project identity, child Frozen DOCX SHA,
+`revision.json`, immutable Dossier identity/SHA, decision subject/issue, selected
+option/value, and non-empty source EvidenceRefs reconstructed from the Dossier's
+Evidence Matrix. The existing T2 schema is unchanged.
+
+Approval is persisted and attached before the child invokes the normal
+`prepare_manifest_model_planning()` T1→T2 path. It no longer freezes a different
+legacy Planning Core fingerprint first. T2 must retain exactly one matching
+`APPROVED_BY_USER` record, apply its value to the declared ModelRecipe field, and
+must not re-propose that approved subject. Invalid approvals return
+`BLOCKED / INVALID_APPROVAL` before the Task 3 Builder or Artifact custody API.
+
+Regression entry points:
+
+- `tests/scientific_planning/test_project_model_flow.py`: Lifecycle parent/child
+  attachment isolation, schema-valid bridge, and stale-Dossier digest rejection.
+- `tests/test_scientific_reasoning_engine.py`: approval is attached before the
+  child-planning entry point is invoked.
+- `tests/scientific_planning/test_task4b_joint_e2e.py`: actual synthetic
+  proposal→approval→child→T1→T2→T3→ProjectPipeline path using ASE NEB/IDPP and a
+  `RecordingFakeDataAnalysisAPI`. The same file has an invalid-Dossier negative path.
+  The joint file skips on the isolated Task 4 PR branch while sibling adapters remain
+  separately owned; it is intended to run unskipped in the combined acceptance tree.
+  
+All test structures and documents are `SYNTHETIC_TEST`. Data_analysis in the joint
+test is a recording fake of the external register/resolve boundary, not a live
+Data_analysis acceptance. The successful path stops at
+`MODEL_APPROVAL=AWAITING_APPROVAL`; it creates no CalculationPlan or Workflow Run,
+and performs no CP2K/HPC execution.
+
