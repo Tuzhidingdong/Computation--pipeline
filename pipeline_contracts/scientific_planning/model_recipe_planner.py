@@ -170,15 +170,20 @@ def _field_token(path: str) -> str:
 
 
 def _matching_refs(record: Mapping[str, Any], evidence_by_id: Mapping[str, dict]) -> list[dict]:
+    identifiers = record.get("evidence_ids")
     direct = record.get("evidence_refs")
     if isinstance(direct, list):
-        refs = [dict(item) for item in direct if isinstance(item, Mapping)]
-        if refs:
-            return refs
-    identifiers = record.get("evidence_ids")
+        direct_ids = [str(item.get("evidence_id")) for item in direct if isinstance(item, Mapping) and item.get("evidence_id")]
+        if not isinstance(identifiers, list):
+            identifiers = direct_ids
+        else:
+            identifiers = [item for item in identifiers if str(item) in direct_ids]
     if not isinstance(identifiers, list):
         one = record.get("evidence_id")
         identifiers = [one] if one else []
+    # Return only the canonical, top-level EvidenceRefs that have already
+    # passed the existing schema validator. Nested claim payloads cannot
+    # introduce a new/unregistered source reference.
     return [deepcopy(evidence_by_id[str(item)]) for item in identifiers if str(item) in evidence_by_id]
 
 
@@ -251,6 +256,16 @@ def _unique_confirmed(
                 if ref["evidence_id"] not in known
             )
     return (distinct[0]["value"] if len(distinct) == 1 else None), distinct, entries
+
+
+def _is_sha256(value: Any) -> bool:
+    if not isinstance(value, str) or len(value) != 64:
+        return False
+    try:
+        int(value, 16)
+    except ValueError:
+        return False
+    return True
 
 
 def _safe_refs(value: Any, name: str) -> list[dict]:
@@ -413,7 +428,7 @@ def plan_model_recipe_from_context(
     project_run_id = str(project.get("project_run_id") or planning_input.get("project_run_id") or "")
     manifest_sha256 = str(project.get("manifest_sha256") or planning_input.get("manifest_sha256") or "")
     frozen_docx_sha256 = str(project.get("frozen_docx_sha256") or planning_input.get("frozen_docx_sha256") or "")
-    if not project_id or not project_run_id or len(manifest_sha256) != 64 or len(frozen_docx_sha256) != 64:
+    if not project_id or not project_run_id or not _is_sha256(manifest_sha256) or not _is_sha256(frozen_docx_sha256):
         return {
             "status": "BLOCKED", "model_recipe": None, "decision_proposals": [],
             "evidence_gaps": [evidence_gap(
@@ -506,7 +521,13 @@ def plan_model_recipe_from_context(
                     role_value = candidate.strip()
                     break
     if role_value is None:
-        role_value = "Generate the explicitly requested model candidate for review."
+        evidence_gaps.append(evidence_gap(
+            "MODEL_SCIENTIFIC_ROLE_MISSING", "model_recipe.target_definition.scientific_role",
+            "The planning input does not contain a uniquely confirmed scientific role for this model.",
+            "Specify the scientific role/objective that this model candidate must represent.",
+            evidence_refs,
+        ))
+        role_value = "UNRESOLVED: scientific role required."
 
     decision_records: list[dict] = list(approved_decision_records)
     decision_proposals: list[dict] = []
@@ -767,6 +788,10 @@ def plan_model_recipe_from_context(
                 "required_checks": ["element_identity", "composition", "atom_mapping", "geometry_readback", "topology_consistency"],
                 "scientific_review_required": True,
                 "builder_must_not_treat_missing_topology_as_an_approved_graph": True,
+                "declared_task_intents": deepcopy(planning_input.get("task_intents") or []),
+                "declared_systems": deepcopy(planning_input.get("systems") or []),
+                "unresolved_or_unmapped": deepcopy(planning_input.get("unresolved_or_unmapped") or []),
+                "method_requirements_not_interpreted": deepcopy(planning_input.get("method_requirements") or []),
             },
             "source_evidence_refs": evidence_refs,
             "decision_records": decision_records,
