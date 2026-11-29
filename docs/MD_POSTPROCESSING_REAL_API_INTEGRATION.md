@@ -68,9 +68,18 @@ The test writes b3-real-da-md-integration-summary.json under PIPELINE_REAL_MD_EV
 
 The current contract-tests.yml workflow runs unittest discovery and compileall; it does not install pytest or provision the private Data_analysis/CST checkouts, and this nested pytest integration module is therefore not executed by that workflow. The compileall step can establish syntax only. When the module is explicitly invoked with pytest on a Hosted environment without the four checkout variables, it reports REAL_API_INTEGRATION_NOT_CONFIGURED as a skip; that is not a pass. Run the Windows command above with PIPELINE_REAL_MD_INTEGRATION_REQUIRED=1 for an actual integration result. Do not count Hosted synthetic tests or compileall as real API integration.
 
-## Expected status while B1/B2 are unfinished
+## Post-B1/B2 dependency gate (checked 2026-11-29)
 
-The B3 harness is BLOCKED until the final combined Data_analysis B1+B2 SHA is published and locally checked out. The old PR #12 head 11e9d2a4c151b14a81364c8b697a9eef0411e554 lacks the required md_capabilities(format_id=...), Pipeline run_md_operation(operation_id, **contract) and Evidence Package return contract, and it still carries the prior chem-scitoolkit pin. Running against that old SHA would be an invalid compatibility test and must not be reported as a pass.
+The two Data_analysis child changes are now published, but remain **sibling Draft PRs** on the same parent baseline; neither child HEAD is the combined integration target:
+
+| Workstream | PR | Exact child HEAD | State | Common base |
+|---|---|---|---|---|
+| B1 reader / CST source pin | [Data_analysis #13](https://github.com/Tuzhidingdong/Data_analysis/pull/13) | `790dc0240ab92a44c86a50a2aa07cabf51bbc813` | open, Draft | `11e9d2a4c151b14a81364c8b697a9eef0411e554` |
+| B2 dispatcher / Evidence contract | [Data_analysis #14](https://github.com/Tuzhidingdong/Data_analysis/pull/14) | `0dd15211b771f8b4f31954eb1a70c6f135edb606` | open, Draft | `11e9d2a4c151b14a81364c8b697a9eef0411e554` |
+
+**No final combined Data_analysis B1+B2 integration SHA has been published as of this check.** The two listed child HEADs are separate branches; do not test against PR #13 alone, PR #14 alone, or their common base as a substitute. Do not synthesize or guess a merge SHA. The Windows integration remains **BLOCKED / NOT RUN** until a single published Data_analysis commit contains both changes and their tests.
+
+Keep `PIPELINE_DATA_ANALYSIS_EXPECTED_SHA` set to the placeholder until that combined commit exists. Once published, replace the placeholder only with that commit's full 40-character SHA and check out that exact commit locally. The test independently verifies the checked-out Data_analysis and CST Git HEADs, imported module origins, the B1 runtime `md_reader_capabilities()` report (`chem_scitoolkit_source_verified=true` and the actual source SHA equal to `9fdc9d8010b854fd0a79daf912738150d4044f05`), and the B2 dispatcher signatures. Missing or stale global installations remain a hard failure.
 
 This branch adds only:
 
