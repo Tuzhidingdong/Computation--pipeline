@@ -228,7 +228,7 @@ def _task2_planning_result(pipeline, run_id, manifest, bundle):
         declared = str(metadata.get("object_sha256") or "").lower()
         if not declared:
             return None, "NOT_VERIFIED"
-        if not _is_sha256(declared):
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", declared):
             raise ValueError(f"{label} object_sha256 is malformed")
         body = {key: item for key, item in value.items() if key != "planning_metadata"}
         if canonical_sha256(body) != declared:
@@ -358,7 +358,7 @@ def _task2_dossier_projection(task2, provenance):
             clean_refs=[]; ids=[]
             for ref in refs:
                 validate_object(ref,"EvidenceRef"); eid=str(ref.get("evidence_id") or ""); loc=ref.get("locator")
-                if not eid or not _is_sha256(ref.get("source_sha256")) or not isinstance(loc,Mapping) or not loc.get("kind") or not loc.get("value"):
+                if not eid or not re.fullmatch(r"[0-9a-fA-F]{64}", str(ref.get("source_sha256") or "")) or not isinstance(loc,Mapping) or not loc.get("kind") or not loc.get("value"):
                     raise ValueError("Task 2 EvidenceRef lacks source SHA/locator")
                 clean=json.loads(json.dumps(dict(ref),ensure_ascii=False))
                 if eid in refs_union and canonical_sha256(refs_union[eid])!=canonical_sha256(clean): raise ValueError("Conflicting reused Task 2 Evidence ID")
