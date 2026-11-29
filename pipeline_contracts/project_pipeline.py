@@ -974,8 +974,11 @@ class ProjectPipeline:
                     "project_profile_sha256": profile_sha,
                 })
                 return result
+            if preview_renderer is None:
+                from .integrations.ase_geometry_preview import render_geometry_preview
+                preview_renderer = render_geometry_preview
             if not callable(preview_renderer):
-                raise ValueError("automatic model generation requires the registered 3D preview renderer")
+                raise ValueError("automatic model generation requires a callable geometry preview renderer")
             config["format_ids"] = dict(format_ids)
             config["pseudopotential_valence_by_model"] = dict(valence)
         else:
