@@ -1157,6 +1157,7 @@ class ProjectPipeline:
             self, run_id, profile_path=project_profile_path,
             data_analysis_api=data_analysis_api,
             data_analysis_project_root=artifact_root,
+            capability_routes=(model_config or {}).get("capability_routes"),
         )
         planner_status = str(planning_flow.get("status") or "").upper()
         if planner_status != "READY":
@@ -1465,9 +1466,64 @@ class ProjectPipeline:
         registrations = {}
         candidate_results = []
         try:
+            frozen_docx_artifact = None
             for item in normalized:
                 source_path = Path(item["source_path"])
                 candidate_id = item["candidate_id"]
+                if not item["parent_artifact_ids"]:
+                    source_marker = root / "data_analysis_frozen_docx_artifact.json"
+                    if source_marker.is_file():
+                        frozen_docx_artifact = _load_json(source_marker)
+                    else:
+                        docx_stage = self.lifecycle.stage(run_id, "DOCX_INGEST")
+                        docx_path_value = docx_stage["outputs"].get("source_docx")
+                        if not docx_path_value:
+                            raise RuntimeError("Frozen DOCX source path is absent from DOCX_INGEST")
+                        docx_path = Path(docx_path_value).resolve(strict=True)
+                        expected_docx_sha = str((self.lifecycle.manifest(run_id).get("source_document") or {}).get("sha256") or "").lower()
+                        if len(expected_docx_sha) != 64 or _sha256(docx_path).lower() != expected_docx_sha:
+                            raise ValueError("retained Frozen DOCX bytes do not match the Project Run Manifest")
+                        register_inputs = getattr(data_analysis_api, "register_inputs", None)
+                        if not callable(register_inputs):
+                            raise RuntimeError("Data_analysis register_inputs is required to establish a source Artifact parent")
+                        intake = register_inputs(
+                            str(artifact_root), str(docx_path),
+                            source_class="literature_document",
+                            received_from=f"Frozen Project Run {run_id}",
+                        )
+                        ids = list(intake.get("artifact_ids") or []) if isinstance(intake, Mapping) else []
+                        if len(ids) != 1:
+                            raise RuntimeError("Data_analysis Frozen DOCX intake did not return exactly one Artifact ID")
+                        source_id = str(ids[0])
+                        source_resolved = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), source_id)).resolve(strict=True)
+                        if _sha256(source_resolved).lower() != expected_docx_sha:
+                            raise RuntimeError("Data_analysis Frozen DOCX resolver SHA-256 mismatch")
+                        frozen_docx_artifact = {
+                            "artifact_id": source_id, "sha256": expected_docx_sha,
+                            "source_system": "Data_analysis", "verified": True,
+                            "uri": source_resolved.as_uri(), "batch_id": intake.get("batch_id"),
+                        }
+                        _write_json(source_marker, frozen_docx_artifact)
+                    if (not isinstance(frozen_docx_artifact, Mapping)
+                            or frozen_docx_artifact.get("source_system") != "Data_analysis"
+                            or frozen_docx_artifact.get("verified") is not True):
+                        raise RuntimeError("persisted Frozen DOCX parent Artifact reference is invalid")
+                    source_id = str(frozen_docx_artifact.get("artifact_id") or "")
+                    source_resolved = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), source_id)).resolve(strict=True)
+                    if _sha256(source_resolved).lower() != str(frozen_docx_artifact.get("sha256") or "").lower():
+                        raise RuntimeError("persisted Frozen DOCX parent Artifact SHA-256 mismatch")
+                    item["parent_artifact_ids"] = [source_id]
+                else:
+                    for parent_id in item["parent_artifact_ids"]:
+                        parent_path = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), parent_id)).resolve(strict=True)
+                        expected_parent_sha = next(
+                            (str(ref.get("sha256") or "").lower()
+                             for ref in recipe_refs if isinstance(ref, Mapping)
+                             and str(ref.get("object_id") or "") == parent_id),
+                            None,
+                        )
+                        if expected_parent_sha and _sha256(parent_path).lower() != expected_parent_sha:
+                            raise ValueError(f"{candidate_id}: Data_analysis parent Artifact SHA-256 mismatch for {parent_id}")
                 destination = (
                     artifact_root / "data" / "derived" / "pipeline_model_candidates"
                     / re.sub(r"[^A-Za-z0-9_.-]", "_", run_id)
@@ -1490,6 +1546,8 @@ class ProjectPipeline:
                     "builder_version": item["builder_metadata"]["builder_version"],
                     "builder_parameters": item["builder_metadata"]["parameters"],
                     "random_seed": item["builder_metadata"]["random_seed"],
+                    "source_artifact_ids": list(item["parent_artifact_ids"]),
+                    "frozen_docx_artifact": frozen_docx_artifact,
                     "source_artifacts": item["builder_metadata"]["source_artifacts"],
                     "source_evidence_refs": list((planning_flow.get("planning_input") or {}).get("evidence_refs") or []),
                     "structure_sha256": item["structure_sha256"],
