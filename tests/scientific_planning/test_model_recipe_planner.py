@@ -683,10 +683,9 @@ def test_finite_cluster_planner_recipe_runs_unchanged_through_real_ase_builder_w
     from tempfile import TemporaryDirectory
     import hashlib
 
-    result = plan_model_recipe_from_context(
-        _finite_cluster_input(),
-        capability_routes=_supported_finite_cluster_route(),
-    )
+    # No route fixture: the Planner must discover the actual registered T3
+    # capability from this combined checkout's existing plugin registry.
+    result = plan_model_recipe_from_context(_finite_cluster_input())
     assert result["status"] == "READY"
     recipe = result["model_recipe"]
     validate_object(recipe, "ModelRecipe")
