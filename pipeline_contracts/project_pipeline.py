@@ -806,36 +806,144 @@ class ProjectPipeline:
                 outputs={"manifest_path": str(path), "manifest_sha256": _sha256(path)})
         return self.status(run_id)
 
-    def generate_models(self, run_id: str, model_config: Mapping[str, Any], *,
+    def generate_models(self, run_id: str, model_config: Mapping[str, Any] | None = None, *,
                         data_analysis_api, preview_renderer, structure_writer=None,
-                        validator=None) -> dict:
+                        validator=None, project_profile: Mapping[str, Any] | None = None,
+                        project_profile_path: str | Path | None = None) -> dict:
+        """Build/register/review candidates from confirmed Manifest data or explicit legacy specs.
+
+        The normal path compiles typed ModelSpecs from Run Manifest, Project Profile
+        and a registered/approved transform plugin configuration. Explicit model_specs
+        remains a backward-compatible override for existing tests and controlled callers.
+        """
         if _stage_status(self.lifecycle, run_id, "EVIDENCE_REVIEW") != "COMPLETED":
             raise RuntimeError("model generation requires completed evidence review")
         manifest = self.lifecycle.manifest(run_id)
         blocking = [x for x in manifest.get("diagnostics", []) if x.get("blocks_execution")]
         if blocking or manifest.get("unresolved_definitions"):
             raise RuntimeError("model generation blocked by unresolved scientific decisions")
-        specs = model_config.get("model_specs")
-        if not isinstance(specs, list) or not specs:
-            raise ValueError("model_specs must be a non-empty list of complete ModelSpec mappings")
-        confirmed_ids = {
-            evidence_id for record in manifest.get("confirmations", [])
-            for evidence_id in record.get("evidence_ids", [])
-        }
-        source_ids = {item.get("evidence_id") for item in manifest.get("evidence", [])}
-        for raw in specs:
-            for item in raw.get("evidence", []):
-                evidence_id = item.get("evidence_id")
-                if evidence_id not in source_ids or evidence_id not in confirmed_ids:
-                    raise ValueError(f"ModelSpec evidence must reference explicitly confirmed Manifest evidence: {evidence_id}")
+        config = dict(model_config or {})
+        specs = config.get("model_specs")
+        automatic = not (isinstance(specs, list) and bool(specs))
+        compilation_provenance = None
+        parent_artifact_ids = list(config.get("parent_artifact_ids") or [])
+        if automatic:
+            from .model_spec_compiler import compile_project_model_specs
+            profile_path = Path(project_profile_path).expanduser().resolve(strict=True) if project_profile_path else None
+            if project_profile is not None:
+                profile = dict(project_profile)
+                profile_origin = str(profile_path) if profile_path else "caller-supplied project_profile mapping"
+                profile_sha = _sha256(profile_path) if profile_path and profile_path.is_file() else hashlib.sha256(
+                    json.dumps(profile, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                ).hexdigest()
+            else:
+                if profile_path is None:
+                    profile_path_value = self.lifecycle.stage(run_id, "DOCX_INGEST")["outputs"].get("project_profile_path")
+                    if profile_path_value:
+                        profile_path = Path(profile_path_value).expanduser().resolve(strict=True)
+                if profile_path is None:
+                    raise ValueError("automatic ModelSpec compilation requires the Run's retained Project Profile")
+                profile = _load_json_mapping(profile_path, label="Project Profile")
+                profile_origin = str(profile_path)
+                profile_sha = _sha256(profile_path)
+            active_manifest_path = self._run_root(run_id) / "manifest.json"
+            manifest_sha = _sha256(active_manifest_path) if active_manifest_path.is_file() else hashlib.sha256(
+                json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            ).hexdigest()
+            plugin_config = config.get("plugin_config") or profile.get("model_generation_plugin")
+            compiled = compile_project_model_specs(
+                manifest, profile, plugin_config,
+                manifest_sha256=manifest_sha,
+                profile_origin=profile_origin,
+                profile_sha256=profile_sha,
+            )
+            specs = list(compiled.model_specs)
+            parent_artifact_ids = list(compiled.parent_artifact_ids)
+            compilation_provenance = dict(compiled.provenance)
+            compile_blockers = [dict(item) for item in compiled.blockers]
+            format_ids = config.get("format_ids") or (
+                plugin_config.get("format_ids") if isinstance(plugin_config, Mapping) else None
+            ) or {}
+            valence = config.get("pseudopotential_valence_by_model") or (
+                plugin_config.get("pseudopotential_valence_by_model") if isinstance(plugin_config, Mapping) else None
+            ) or {}
+            if not isinstance(format_ids, Mapping) or not all(format_ids.get(key) for key in (
+                "structure", "topology", "metadata", "validation_report"
+            )):
+                compile_blockers.append({
+                    "code": "NEEDS_MODEL_SPECIFICATION",
+                    "field": "model_generation_plugin.format_ids",
+                    "message": "registered Data_analysis format IDs are required for structure/topology/metadata/validation files",
+                    "evidence_ids": [], "blocks_execution": True,
+                })
+            if not isinstance(valence, Mapping) or not valence:
+                compile_blockers.append({
+                    "code": "NEEDS_MODEL_SPECIFICATION",
+                    "field": "model_generation_plugin.pseudopotential_valence_by_model",
+                    "message": "explicit per-model pseudopotential valence map is required for candidate validation",
+                    "evidence_ids": [], "blocks_execution": True,
+                })
+            if not parent_artifact_ids:
+                compile_blockers.append({
+                    "code": "NEEDS_MODEL_SPECIFICATION",
+                    "field": "model_generation_plugin.parent_artifact_ids",
+                    "message": "at least one registered source Artifact parent is required before candidate registration",
+                    "evidence_ids": [], "blocks_execution": True,
+                })
+            if compile_blockers:
+                result = {
+                    "status": "BLOCKED",
+                    "planning_mode": "manifest_model_spec_compiler",
+                    "model_spec_compilation_status": "BLOCKED",
+                    "model_spec_compilation_provenance": compilation_provenance,
+                    "blocking_diagnostics": compile_blockers,
+                    "candidate_results": [],
+                    "registrations": {},
+                    "structure_artifacts_created": False,
+                }
+                diagnostic_path = _write_json(
+                    self._run_root(run_id) / "model_spec_compilation_blockers.json", result
+                )
+                self.lifecycle.transition(
+                    run_id, "MODEL_GENERATE", "BLOCKED",
+                    outputs={"model_spec_compilation": str(diagnostic_path),
+                             "blocking_diagnostics": compile_blockers,
+                             "structure_artifacts_created": False},
+                    error="automatic ModelSpec compilation is blocked by missing or unconfirmed source fields",
+                )
+                self.store.event(run_id, None, "MODEL_SPEC_COMPILATION_BLOCKED", {
+                    "blocking_diagnostics": compile_blockers,
+                    "manifest_sha256": manifest_sha,
+                    "project_profile_sha256": profile_sha,
+                })
+                return result
+            if not callable(preview_renderer):
+                raise ValueError("automatic model generation requires the registered 3D preview renderer")
+            config["format_ids"] = dict(format_ids)
+            config["pseudopotential_valence_by_model"] = dict(valence)
+        else:
+            confirmed_ids = {
+                evidence_id for record in manifest.get("confirmations", [])
+                for evidence_id in record.get("evidence_ids", [])
+            }
+            source_ids = {item.get("evidence_id") for item in manifest.get("evidence", [])}
+            for raw in specs:
+                for item in raw.get("evidence", []):
+                    evidence_id = item.get("evidence_id")
+                    if evidence_id not in source_ids or evidence_id not in confirmed_ids:
+                        raise ValueError(f"ModelSpec evidence must reference explicitly confirmed Manifest evidence: {evidence_id}")
+        # Validate every complete spec before the ASE Builder creates any candidate directory.
+        from projects.corr_dft_v4_1.model_plugin.spec import ModelSpec
+        for raw_spec in specs:
+            ModelSpec.from_mapping(raw_spec)
         root = self._run_root(run_id)
         try:
             kwargs = {
                 "lifecycle": self.lifecycle, "project_run_id": run_id,
                 "data_analysis_api": data_analysis_api,
-                "format_ids": dict(model_config.get("format_ids") or {}),
-                "parent_artifact_ids": list(model_config.get("parent_artifact_ids") or []),
-                "pseudopotential_valence_by_model": dict(model_config.get("pseudopotential_valence_by_model") or {}),
+                "format_ids": dict(config.get("format_ids") or {}),
+                "parent_artifact_ids": parent_artifact_ids,
+                "pseudopotential_valence_by_model": dict(config.get("pseudopotential_valence_by_model") or {}),
                 "structure_writer": structure_writer, "preview_renderer": preview_renderer,
             }
             if validator is not None:
@@ -843,12 +951,27 @@ class ProjectPipeline:
             result = generate_validate_review(
                 specs, root / "model_candidates", **kwargs,
             )
-            result_path = _write_json(root / "model_pipeline_result.json", result)
+            result_path = _write_json(root / "model_pipeline_result.json", {
+                **result,
+                "planning_mode": "manifest_model_spec_compiler" if automatic else "explicit_model_specs_override",
+                "model_spec_compilation_provenance": compilation_provenance,
+                "parent_artifact_ids": parent_artifact_ids,
+            })
             if result.get("status") == "AWAITING_APPROVAL":
                 self.lifecycle.transition(run_id, "MODEL_APPROVAL", "AWAITING_APPROVAL",
                     outputs={"pipeline_result": str(result_path),
                              "candidate_ids": [x["candidate_id"] for x in result["candidate_results"]],
-                             "review_package": result["review_package"]})
+                             "review_package": result["review_package"],
+                             "planning_mode": "manifest_model_spec_compiler" if automatic else "explicit_model_specs_override",
+                             "model_spec_compilation_provenance": compilation_provenance})
+            self.store.event(run_id, None, "MODEL_SPECS_COMPILED_AND_BUILT", {
+                "mode": "manifest_model_spec_compiler" if automatic else "explicit_model_specs_override",
+                "model_count": len(specs),
+                "candidate_ids": [x["candidate_id"] for x in result.get("candidate_results", [])],
+                "parent_artifact_ids": parent_artifact_ids,
+                "manifest_sha256": (compilation_provenance or {}).get("manifest_sha256"),
+                "project_profile_sha256": (compilation_provenance or {}).get("profile_sha256"),
+            })
             return {"pipeline_result": result, "pipeline_result_path": str(result_path)}
         except Exception as exc:
             stage = next((name for name in ("MODEL_GENERATE", "MODEL_VALIDATE", "MODEL_REVIEW")
