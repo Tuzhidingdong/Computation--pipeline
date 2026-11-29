@@ -662,6 +662,10 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                         for option, candidate in zip(decision["options"], candidates):
                             self.assertEqual(option["value"], candidate["value"])
                             self.assertEqual(option["source_evidence_refs"], candidate["evidence_refs"])
+                            self.assertEqual(option["source_evidence_ids"],
+                                             sorted(ref["evidence_id"] for ref in candidate["evidence_refs"]))
+                            self.assertEqual(option["supporting_evidence_ids"], [])
+                            self.assertEqual(option["challenging_evidence_ids"], [])
                             self.assertEqual(option["polarity"], "UNASSESSED")
                             self.assertEqual(option["assessment_status"], "NOT_ASSESSED")
                             self.assertEqual(option["evidence_relation"], "CANDIDATE_SOURCE_PROVENANCE_ONLY")
