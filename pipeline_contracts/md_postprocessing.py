@@ -321,6 +321,7 @@ class RealMDDataAnalysisAdapter:
                 metadata=dict(request.structure_metadata),
                 pipeline_task_id=request.task_id,
                 idempotency_key=idempotency_key,
+                upstream_job_reference=request.upstream_job_reference,
             )
             if not isinstance(raw, Mapping):
                 raise TypeError("run_md_operation() must return a mapping")
@@ -573,6 +574,7 @@ def run_existing_md_analysis(
     parameters: Mapping[str, Any] | None = None,
     metadata: Mapping[str, Any] | None = None,
     artifact_roles: Mapping[str, str] | None = None,
+    upstream_job_reference: str | None = None,
     api: Any | None = None,
 ) -> dict[str, Any]:
     """Run one MD operation over existing registered Artifacts and persist a Pipeline report.
@@ -611,6 +613,7 @@ def run_existing_md_analysis(
         "parameters": params,
         "metadata": source_metadata,
         "artifact_roles": roles,
+        "upstream_job_reference": upstream_job_reference,
         "md_dispatcher_contract": "1",
     }
     identity_hash = hashlib.sha256(_canonical(identity).encode("utf-8")).hexdigest()
@@ -665,6 +668,7 @@ def run_existing_md_analysis(
                 "question": "Post-process already registered CP2K MD output",
                 "workflow": "md.existing_artifact_postprocess.v1",
                 "artifact_roles": roles,
+                "upstream_job_reference": upstream_job_reference,
                 "idempotency_key": identity_hash,
             },
         )
