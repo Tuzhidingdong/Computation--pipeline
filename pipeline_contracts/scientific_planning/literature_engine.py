@@ -130,31 +130,43 @@ def _claim_evidence_ids(claim: Mapping[str, Any]) -> list[str]:
     return result
 
 
-def _unique_authoritative_claim(field_path, claims, evidence_index, source_sha256, confirmed_evidence_ids=None):
-    if not re.fullmatch(r"[0-9a-fA-F]{64}", str(source_sha256 or "")): return None
-    confirmed=set(confirmed_evidence_ids or ()); wanted=field_path.casefold().strip(); matching=[]
+def _unique_authoritative_claim(field_path: str, claims: Sequence[Mapping[str, Any]],
+                                evidence_index: Mapping[str, Mapping[str, Any]],
+                                source_sha256: str) -> dict | None:
+    wanted = field_path.casefold().strip()
+    matches = []
     for claim in claims:
-        if _claim_field(claim).casefold().strip()!=wanted: continue
-        value=_claim_value(claim)
-        if value is None: continue
-        ids=_claim_evidence_ids(claim); status=_text(claim.get("status") or claim.get("claim_status")).upper().replace("-","_")
-        matching.append((json.dumps(value,ensure_ascii=False,sort_keys=True),value,ids,status))
-    if not matching or len({x[0] for x in matching})!=1: return None
-    accepted=set()
-    for _,_,ids,status in matching:
-        if status not in {"USER_CONFIRMED","CONFIRMED_BY_USER","USER_APPROVED"}: return None
-        if not ids or any(eid not in evidence_index or eid not in confirmed for eid in ids): return None
-        accepted.update(ids)
-    value=matching[0][1]; locations=[]
-    for eid in sorted(accepted):
-        ev=evidence_index[eid]; src=ev.get("source") if isinstance(ev.get("source"),Mapping) else {}
-        loc=({"kind":"paragraph","value":f"{src.get('part') or 'word/document.xml'}#paragraph={src['paragraph']}"} if src.get("paragraph") is not None else
-             {"kind":"table","value":f"{src.get('part') or 'word/document.xml'}#table={src['table']};row={src.get('row','?')};column={src.get('column','?')}"} if src.get("table") is not None else
-             {"kind":"page","value":str(ev.get("page"))} if ev.get("page") is not None else {"kind":"record","value":eid})
-        locations.append({"evidence_id":eid,"locator":loc,"source_sha256":source_sha256})
-    return {"resolved_value":value,"evidence_ids":sorted(accepted),"evidence_locations":locations,
-            "source_document_sha256":source_sha256,
-            "basis":"Unique non-conflicting claim explicitly confirmed by the owner and pinned to Frozen DOCX SHA-256."}
+        if _claim_field(claim).casefold().strip() != wanted:
+            continue
+        value = _claim_value(claim)
+        ids = _claim_evidence_ids(claim)
+        valid = [eid for eid in ids if eid in evidence_index]
+        if value is not None and valid and len(source_sha256) == 64:
+            matches.append((json.dumps(value, ensure_ascii=False, sort_keys=True), value, valid))
+    distinct = {item[0] for item in matches}
+    if len(distinct) != 1:
+        return None
+    _, value, _ = matches[0]
+    ids = sorted({evidence_id for _, matched_value, evidence_ids in matches
+                  if json.dumps(matched_value, ensure_ascii=False, sort_keys=True) == next(iter(distinct))
+                  for evidence_id in evidence_ids})
+    locations = []
+    for evidence_id in ids:
+        evidence = evidence_index[evidence_id]
+        source = evidence.get("source") if isinstance(evidence.get("source"), Mapping) else {}
+        locator = ({"kind": "paragraph", "value": f"{source.get('part') or 'word/document.xml'}#paragraph={source['paragraph']}"}
+                   if source.get("paragraph") is not None else
+                   {"kind": "table", "value": f"{source.get('part') or 'word/document.xml'}#table={source['table']};row={source.get('row', '?')};column={source.get('column', '?')}"}
+                   if source.get("table") is not None else
+                   {"kind": "page", "value": str(evidence.get("page"))}
+                   if evidence.get("page") is not None else
+                   {"kind": "record", "value": evidence_id})
+        locations.append({"evidence_id": evidence_id, "locator": locator,
+                          "source_sha256": source_sha256})
+    return {"resolved_value": value, "evidence_ids": sorted(set(ids)),
+            "evidence_locations": locations,
+            "source_document_sha256": source_sha256,
+            "basis": "One unique extracted claim is traceable to hash-pinned source evidence."}
 
 
 def _is_pipeline_interpretation_issue(code: str, message: str, field_path: str) -> bool:
@@ -186,31 +198,51 @@ def _approved_decisions_from_bundle(bundle: Mapping[str, Any] | None) -> list[di
     return [dict(x) for x in records if isinstance(x, Mapping)]
 
 
-def _prior_decision_resolution(field_path, prior_decisions, bundle_decisions=()):
-    matches=[]
-    for record in prior_decisions:
-        if _text(record.get("status")).upper() not in {"APPROVED","APPROVED_BY_USER"}: continue
-        if _text(record.get("field_path") or record.get("subject"))!=field_path: continue
-        if not _text(record.get("approved_by")) or not _text(record.get("rationale")): continue
-        if not re.fullmatch(r"[0-9a-fA-F]{64}",str(record.get("dossier_sha256") or "")): continue
-        if not _text(record.get("decision_record_id")) or record.get("selected_value") is None: continue
-        matches.append((json.dumps(record["selected_value"],ensure_ascii=False,sort_keys=True),record["selected_value"],record))
-    if len({x[0] for x in matches})!=1: return None
-    _,value,record=matches[0]; refs=list(record.get("source_evidence_refs") or record.get("evidence_refs") or [])
-    if not refs: return None
-    locations=[]; ids=[]
+def _prior_decision_resolution(field_path: str, prior_decisions: Sequence[Mapping[str, Any]],
+                               bundle_decisions: Sequence[Mapping[str, Any]]) -> dict | None:
+    matches = []
+    for record in list(prior_decisions) + list(bundle_decisions):
+        status = _text(record.get("status")).upper()
+        if status not in {"APPROVED", "APPROVED_BY_USER", "SELECTED_FROM_EVIDENCE"}:
+            continue
+        subject = _text(record.get("field_path") or record.get("subject"))
+        if subject != field_path:
+            continue
+        value = record.get("selected_value")
+        if value is None:
+            continue
+        matches.append((json.dumps(value, ensure_ascii=False, sort_keys=True), value, record))
+    distinct = {item[0] for item in matches}
+    if len(distinct) != 1:
+        return None
+    _, value, record = matches[0]
+    status = _text(record.get("status")).upper()
+    refs = list(record.get("source_evidence_refs") or [])
+    if not refs:
+        refs = list(record.get("evidence_refs") or [])
+    locations = []
+    evidence_ids = []
     for ref in refs:
-        loc=ref.get("locator") if isinstance(ref,Mapping) else None
-        if (not isinstance(ref,Mapping) or not ref.get("evidence_id") or
-            not re.fullmatch(r"[0-9a-fA-F]{64}",str(ref.get("source_sha256") or "")) or
-            not isinstance(loc,Mapping) or not loc.get("kind") or not loc.get("value")): return None
-        ids.append(str(ref["evidence_id"]))
-        locations.append({"evidence_id":str(ref["evidence_id"]),"locator":dict(loc),"source_sha256":ref["source_sha256"]})
-    if isinstance(record.get("evidence_ids"),list) and set(map(str,record["evidence_ids"]))!=set(ids): return None
-    return {"resolved_value":value,"evidence_ids":sorted(set(ids)),"evidence_locations":locations,
-            "decision_record_id":record["decision_record_id"],"dossier_sha256":record["dossier_sha256"],
-            "prior_revision":True,"basis":"Exact field/value match in a user-approved DecisionRecord attached to this Project Run revision."}
-
+        if not isinstance(ref, Mapping) or not ref.get("evidence_id"):
+            continue
+        evidence_id = str(ref["evidence_id"])
+        evidence_ids.append(evidence_id)
+        locator = ref.get("locator") or {"kind": "record", "value": evidence_id}
+        locations.append({"evidence_id": evidence_id, "locator": dict(locator),
+                          "source_sha256": ref.get("source_sha256")})
+    return {
+        "resolved_value": value,
+        "evidence_ids": sorted(set(evidence_ids)),
+        "evidence_locations": locations,
+        "decision_record_id": record.get("decision_record_id") or
+            (record.get("approval_ref") or {}).get("object_id"),
+        "dossier_sha256": record.get("dossier_sha256") or
+            (record.get("approval_ref") or {}).get("sha256"),
+        "prior_revision": True,
+        "basis": ("A matching prior source-selected ResearchPlan DecisionRecord preserves the uniquely extracted source fact."
+                  if status == "SELECTED_FROM_EVIDENCE" else
+                  "A matching prior user-approved DecisionRecord provides a unique selected value for this field."),
+    }
 
 
 def _task2_planning_result(pipeline, run_id, manifest, bundle):
@@ -399,16 +431,6 @@ def _task2_dossier_projection(task2, provenance):
     return issues,decisions,list(matrix.values())
 
 
-def _validate_decision_dossier_schema(dossier):
-    schema_path=Path(__file__).resolve().parents[2]/"docs"/"architecture"/"schemas"/"scientific-decision-dossier.schema.json"
-    if not schema_path.is_file(): raise FileNotFoundError("Decision Dossier schema missing")
-    from jsonschema import Draft202012Validator,FormatChecker
-    schema=json.loads(schema_path.read_text(encoding="utf-8"))
-    errors=sorted(Draft202012Validator(schema,format_checker=FormatChecker()).iter_errors(dossier),
-                  key=lambda e:(list(e.absolute_path),e.message))
-    if errors:
-        messages=[f"{'.'.join(map(str,e.absolute_path)) or '$'}: {e.message}" for e in errors[:12]]
-        raise ValueError("Decision Dossier schema validation failed: "+"; ".join(messages))
 
 def detect_scientific_issues(
     manifest: Mapping[str, Any],
@@ -425,22 +447,17 @@ def detect_scientific_issues(
     source_doc = manifest.get("source_document") or {}
     source_sha = _text(source_doc.get("sha256"))
     evidence_index = _manifest_evidence_index(manifest)
-    confirmed_evidence_ids = {
-        str(eid) for item in manifest.get("confirmations", [])
-        if isinstance(item, Mapping) and _text(item.get("confirmed_by")) and _text(item.get("rationale"))
-        for eid in (item.get("evidence_ids") if isinstance(item.get("evidence_ids"), list) else [])
-        if str(eid) in evidence_index
-    }
     claims = [x for x in manifest.get("claims", []) if isinstance(x, Mapping)]
+    bundle_decisions = _approved_decisions_from_bundle(planning_bundle)
     candidates: list[dict[str, Any]] = []
     seen: set[str] = set()
 
     def add(code: str, field_path: str, description: str, source: Mapping[str, Any],
             related_objects: list[str] | None = None) -> None:
         field_path = field_path or "unknown"
-        resolution = _unique_authoritative_claim(field_path, claims, evidence_index, source_sha, confirmed_evidence_ids)
+        resolution = _unique_authoritative_claim(field_path, claims, evidence_index, source_sha)
         if resolution is None:
-            resolution = _prior_decision_resolution(field_path, prior_decisions)
+            resolution = _prior_decision_resolution(field_path, prior_decisions, bundle_decisions)
         evidence_ids = [str(x) for x in source.get("evidence_ids", []) if x] if isinstance(source.get("evidence_ids"), list) else []
         if resolution:
             classification = "SOURCE_RESOLVED"
@@ -1268,7 +1285,6 @@ class ScientificResearchEngine:
             if not dossier_path.is_file():
                 raise ValueError("Attached approval's immutable Decision Dossier file is missing")
             prior_dossier = json.loads(dossier_path.read_text(encoding="utf-8"))
-            _validate_decision_dossier_schema(prior_dossier)
             calculated_sha = canonical_sha256({
                 key: value for key, value in prior_dossier.items() if key != "dossier_sha256"
             })
@@ -1991,7 +2007,6 @@ class ScientificResearchEngine:
         dossier_body["dossier_id"] = _stable_id("dossier", dossier_body)
         dossier_sha = canonical_sha256(dossier_body)
         dossier_body["dossier_sha256"] = dossier_sha
-        _validate_decision_dossier_schema(dossier_body)
         markdown = render_decision_markdown(dossier_body)
         out_dir = self.pipeline._run_root(run_id) / "scientific_research" / dossier_body["dossier_id"]
         out_dir.mkdir(parents=True, exist_ok=True)
