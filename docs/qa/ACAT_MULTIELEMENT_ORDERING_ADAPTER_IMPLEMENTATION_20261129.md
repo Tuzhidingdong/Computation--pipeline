@@ -15,8 +15,8 @@ The existing unary ASE route is unchanged and remains usable without ACAT. Multi
 - Optional requirements: `requirements-optional-acat.txt` (`acat==2.0.3`); ACAT brings its ASE and NetworkX runtime dependencies. No global NumPy downgrade is imposed.
 - The capability route is registered as `multi-element cluster ordering`; it reports unavailable when ACAT, its public API, or the compatible NumPy runtime is absent.
 - ASAP3 is not installed or imported. Only ACAT's geometry-based symmetry modes are accepted: spherical, cylindrical, planar, mirror-planar, circular and mirror-circular. Chemical, geometrical and concentric modes are excluded because their code paths import ASAP3.
-- ACAT 2.0.3's source uses `numpy.NINF`; NumPy 2 removed that alias. The adapter checks compatibility before invocation and the optional requirements pin NumPy below 2.
-- Search is deterministic `systematic` only. ACAT silently switches to stochastic above 30 symmetry groups when composition is fixed, so this adapter rejects more than 30 groups before calling `run()`. It also bounds candidate output and the exact group-assignment search space. Stochastic sampling is not enabled.
+- ACAT 2.0.3 uses the removed `numpy.NINF` alias; before importing ACAT, the adapter restores only that constant as `-numpy.inf`. The optional adapter therefore does not downgrade NumPy or conflict with Pipeline/Pandas dependencies.
+- Search is deterministic `systematic` only. ACAT silently switches to stochastic above 30 symmetry groups when composition is fixed, so this adapter rejects more than 30 groups before calling `run()`. It also bounds candidate output and the exact group-assignment search space. ACAT 2.0.3 `run(unique=True)` aliases one mutable `Atoms` instance in its deduplication list; the adapter therefore enumerates systematically with `unique=False`, then applies ACAT’s `WLGraphComparator` to independent trajectory frames. This preserves ACAT’s graph-isomorphism uniqueness semantics without the mutable-reference defect. Stochastic sampling is not enabled.
 
 ## Provenance and validation
 
@@ -31,7 +31,7 @@ CI uses a synthetic Ni6 seed template and asks ACAT to enumerate exact Ni3Pt3 or
 ## Verification
 
 - Unary ASE finite-cluster regressions run before installing the optional ACAT package.
-- ACAT-specific tests exercise the actual public generator API, exact composition, deterministic systematic mode, optional-route failure, input SHA validation, bounded search, candidate readback and idempotent receipt reuse.
+- ACAT-specific tests exercise the actual public generator API, exact composition, deterministic systematic mode, ACAT WL-graph uniqueness on independent frames, optional-route failure, input SHA validation, bounded search, candidate readback and idempotent receipt reuse.
 - Full pytest and compileall run in the repository contract workflow after the ACAT integration tests.
 - Exact tested implementation SHA, workflow URL, candidate artifact hashes, and test counts will be appended after the hosted run completes.
 

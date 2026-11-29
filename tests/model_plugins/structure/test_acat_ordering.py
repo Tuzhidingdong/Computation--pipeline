@@ -154,6 +154,8 @@ class TestOptionalACATOrdering(unittest.TestCase):
             self.assertEqual(len(signatures), len(candidates))
             self.assertEqual(result["provenance"]["asap3_used"], False)
             self.assertEqual(result["provenance"]["parameters"]["run_mode"], "systematic")
+            self.assertEqual(result["provenance"]["parameters"]["acat_run_unique_flag"], False)
+            self.assertIn("WLGraphComparator", result["provenance"]["parameters"]["unique_deduplication"])
             self.assertIsNone(result["provenance"]["parameters"]["random_seed"])
 
     def test_wrong_artifact_sha_noninteger_composition_and_bad_indices_write_no_candidates(self):

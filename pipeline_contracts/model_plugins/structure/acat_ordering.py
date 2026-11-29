@@ -32,6 +32,15 @@ MAX_GROUPS = 30
 MAX_ENUMERATION_ASSIGNMENTS = 100_000
 
 
+def _iter_trajectory_frames(path: Path):
+    """Yield independent ASE Atoms snapshots without materializing the full trajectory."""
+    from ase.io import Trajectory
+
+    with Trajectory(str(path), mode="r") as trajectory:
+        for index in range(len(trajectory)):
+            yield index + 1, trajectory[index]
+
+
 def acat_runtime_status() -> dict[str, Any]:
     """Return an evidence-based optional-dependency/API compatibility status."""
     for module_name in ("ase", "networkx", "numpy", "acat"):
@@ -206,7 +215,6 @@ def build_multielement_cluster_orderings(
 
     try:
         from ase.data import atomic_numbers
-        from ase.io import read
         import numpy as np
         from pipeline_contracts.model_plugins.structure.core import (
             ase_structure_mapping,
@@ -296,18 +304,24 @@ def build_multielement_cluster_orderings(
                 f"systematic search would examine more than {MAX_ENUMERATION_ASSIGNMENTS} group assignments; reduce eligible sites or refine explicit symmetry"
             )
 
-        generator.run(max_gen=max_candidates, mode="systematic", unique=True, verbose=False)
+        # ACAT 2.0.3's run(unique=True) stores repeated references to one
+        # mutable Atoms object in its internal de-duplication list. That makes
+        # later candidates compare against the same mutated object and vanish.
+        # Enumerate every bounded systematic assignment, then apply ACAT's own
+        # WL graph comparator to independent trajectory snapshots here.
+        generator.run(max_gen=assignment_count, mode="systematic", unique=False, verbose=False)
         if not trajectory_path.is_file():
             return _problem("ACAT completed without writing an ordering trajectory")
-        frames = read(str(trajectory_path), index=":")
-        if not isinstance(frames, list):
-            frames = [frames]
-        if not frames:
-            return _problem("ACAT returned zero unique ordering candidates")
 
+        from acat.ga.graph_comparators import WLGraphComparator
+        comparator = WLGraphComparator()
         candidates = []
         signatures = set()
-        for frame_index, frame in enumerate(frames, start=1):
+        accepted_frames = []
+        frames = _iter_trajectory_frames(trajectory_path)
+        frames_seen = 0
+        for frame_index, frame in frames:
+            frames_seen = frame_index
             if len(frame) != len(indices):
                 return _problem("ACAT candidate atom count differs from the eligible-site template")
             if frame.get_chemical_symbols() == eligible.get_chemical_symbols():
@@ -327,7 +341,10 @@ def build_multielement_cluster_orderings(
             signature = tuple(frame_symbols)
             if signature in signatures:
                 continue
+            if any(comparator.looks_like(frame, previous) for previous in accepted_frames):
+                continue
             signatures.add(signature)
+            accepted_frames.append(frame.copy())
 
             full = seed_atoms.copy()
             if "atom_id" not in full.arrays:
@@ -404,6 +421,8 @@ def build_multielement_cluster_orderings(
                     "generator_class": "acat.build.ordering.SymmetricClusterOrderingGenerator",
                 },
             })
+            if len(candidates) >= max_candidates:
+                break
         if not candidates:
             return _problem("ACAT produced no distinct ordering candidates within the specified bound")
 
@@ -442,6 +461,8 @@ def build_multielement_cluster_orderings(
                     "run_mode": "systematic",
                     "max_candidates": max_candidates,
                     "unique": True,
+                    "acat_run_unique_flag": False,
+                    "unique_deduplication": "ACAT_WLGraphComparator_on_independent_trajectory_frames",
                     "max_groups": MAX_GROUPS,
                     "max_systematic_assignments": MAX_ENUMERATION_ASSIGNMENTS,
                     "random_seed": None,
@@ -451,6 +472,8 @@ def build_multielement_cluster_orderings(
                     [int(indices[local_index]) for local_index in group] for group in groups
                 ],
                 "systematic_assignment_space": assignment_count,
+                "systematic_assignments_generated": assignment_count,
+                "candidate_frames_examined_for_unique_bound": frames_seen,
                 "asap3_used": False,
                 "scientific_boundary": (
                     "Chemical-site ordering only. No seed geometry construction, coordinate relaxation, "
@@ -470,4 +493,8 @@ def build_multielement_cluster_orderings(
         }
     finally:
         import shutil
+        if "frames" in locals():
+            close_frames = getattr(frames, "close", None)
+            if callable(close_frames):
+                close_frames()
         shutil.rmtree(work_dir, ignore_errors=True)
