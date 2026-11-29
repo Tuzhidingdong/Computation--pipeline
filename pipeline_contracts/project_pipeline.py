@@ -2041,6 +2041,7 @@ class ProjectPipeline:
             raise ValueError("the selected scientific option must declare an explicit non-null value")
         source_run = self.lifecycle.run_info(run_id)
         evidence_ids = sorted(set(
+            list(option.get("source_evidence_ids") or []) +
             list(option.get("supporting_evidence_ids") or []) +
             list(option.get("challenging_evidence_ids") or []) +
             list((decision.get("assessment") or {}).get("evidence_ids") or [])
