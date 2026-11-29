@@ -309,6 +309,7 @@ def _plan(structure_path: Path) -> dict[str, Any]:
 
 
 def _prepare_pipeline(tmp_path: Path, manifest: Mapping[str, Any] | None = None):
+    tmp_path.mkdir(parents=True, exist_ok=True)
     pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
     active_manifest = dict(manifest or _manifest())
     run_id = pipeline.lifecycle.create("corr_dft_v4_1", active_manifest)
@@ -390,6 +391,10 @@ def test_manifest_model_specs_generate_real_ase_structure_and_preserve_field_pro
     topology = Path(candidate["topology_path"])
     metadata = Path(candidate["metadata_path"])
     assert structure.is_file() and structure.stat().st_size > 0
+    from ase.io import read as ase_read
+    persisted_atoms = ase_read(str(structure), index=0)
+    assert persisted_atoms.get_chemical_symbols() == ["Cu", "O"]
+    assert persisted_atoms.arrays["atom_id"].tolist() == ["Cu-1", "O-1"]
     assert topology.is_file() and metadata.is_file()
     assert (run_root / "model_candidates").is_dir()
     assert candidate["artifact"]["source_system"] == "Data_analysis"
@@ -401,7 +406,14 @@ def test_manifest_model_specs_generate_real_ase_structure_and_preserve_field_pro
     lineages = stored_metadata["source_evidence"]
     for field in ("atoms", "bonds", "fragments", "expected", "donor_atoms", "candidate_transforms", "random_seed"):
         entry = next(item for item in lineages if item["field_path"].endswith("." + field))
-        assert entry["source_document_sha256"] == "a" * 64 if field in {"atoms", "bonds", "fragments", "expected", "donor_atoms"} else entry["config_sha256"]
+        if field in {"atoms", "bonds", "fragments", "expected", "donor_atoms"}:
+            assert "EV-STRUCTURE-001" in entry["evidence_ids"]
+            assert entry["source_document_sha256"] == "a" * 64
+            assert entry["manifest_sha256"]
+            assert entry["source_locations"]
+        else:
+            assert len(entry["config_sha256"]) == 64
+            assert entry["config_id"] == "owner-approved-transforms-v1"
         assert entry["profile_version"] == "1.0.0"
         assert entry["profile_sha256"]
     assert all("EV-STRUCTURE-001" in item.get("evidence_ids", []) for item in lineages if item["source_kind"] == "confirmed_manifest_evidence")
