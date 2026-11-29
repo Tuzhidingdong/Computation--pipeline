@@ -1,0 +1,393 @@
+{
+  "status": "BLOCKED_NO_ELIGIBLE_REAL_RUN",
+  "refs_verified": {
+    "PR19": "6a500eef7558b862d61198da505a44800ab828bb",
+    "PR22": "8a9615a1eb21e511b163ab38f2341cbcfff7fddf",
+    "PR25": "9beca7dce5e44a5e4f86c36d35947a05f0748765",
+    "PR23": "7395bd22b2f53246c3afbce28786e53866bdd19c",
+    "PR24": "571b8f051d047babdae1b49aa1ad2dc598db2522",
+    "PR21": "86cca4a219dd642e2e4c18819b3a4d204eaba4f2",
+    "all_match": true
+  },
+  "prerequisites": {
+    "evidence_review_completed": {
+      "status": "NOT_MET",
+      "evidence": "No ProjectLifecycle DB has EVIDENCE_REVIEW=COMPLETED; eligible-looking runs show RUNNING; others PENDING/BLOCKED."
+    },
+    "model_approval_explicit": {
+      "status": "NOT_MET",
+      "evidence": "All scanned WorkflowStores have model_approval_records=0 and MODEL_APPROVAL=PENDING."
+    },
+    "model_artifact_freeze": {
+      "status": "NOT_MET",
+      "evidence": "All scanned WorkflowStores have MODEL_ARTIFACT_FREEZE=PENDING."
+    },
+    "calculation_plan_valid": {
+      "status": "NOT_MET",
+      "evidence": "All scanned WorkflowStores have CALCULATION_PLAN=PENDING; no frozen plan bound to an approved structure."
+    },
+    "prepared_and_registered_cp2k_input": {
+      "status": "NOT_MET",
+      "evidence": "No artifact record has status PREPARED_AND_REGISTERED; no cp2k_input_preparation.json found. 4 cp2k_input-format records are either original-source registrations in a throwaway custody test or synthetic QA probes."
+    },
+    "artifact_sha_parent_resolver_custody": {
+      "status": "NOT_MET",
+      "evidence": "Real sample artifacts have no parent lineage/preparation provenance; probe artifacts have synthetic parents and throwaway project roots."
+    }
+  },
+  "databases_scanned": 14,
+  "runs_scanned": 8,
+  "databases": [
+    {
+      "db": "<WORKSPACE>\\Computation--pipeline\\.pipeline\\local_preflight\\tmp4t5crn8n\\s.sqlite",
+      "runs": [],
+      "counts": {
+        "workflow_runs": 1
+      },
+      "stages": {}
+    },
+    {
+      "db": "<WORKSPACE>\\Computation--pipeline\\.pipeline\\local_preflight\\tmpby7cwo3f\\s.sqlite",
+      "runs": [],
+      "counts": {
+        "workflow_runs": 1
+      },
+      "stages": {}
+    },
+    {
+      "db": "<WORKSPACE>\\Computation--pipeline\\.pipeline\\local_preflight\\tmpexakwww0\\s.sqlite",
+      "runs": [],
+      "counts": {
+        "workflow_runs": 1
+      },
+      "stages": {}
+    },
+    {
+      "db": "<WORKSPACE>\\Computation--pipeline\\.pipeline\\local_preflight\\tmpna0bjns9\\s.sqlite",
+      "runs": [],
+      "counts": {
+        "workflow_runs": 1
+      },
+      "stages": {}
+    },
+    {
+      "db": "<WORKSPACE>\\Computation--pipeline\\.pipeline\\local_preflight\\tmpqtua9eev\\s.sqlite",
+      "runs": [],
+      "counts": {
+        "workflow_runs": 1
+      },
+      "stages": {}
+    },
+    {
+      "db": "<WORKSPACE>\\Computation--pipeline\\.pipeline\\local_preflight\\tmp_kyjdbv8\\s.sqlite",
+      "runs": [],
+      "counts": {
+        "workflow_runs": 1
+      },
+      "stages": {}
+    },
+    {
+      "db": "<WORKSPACE>\\hyy\\real_docx_data_analysis_acceptance_20261128\\qa_state.sqlite",
+      "runs": [
+        {
+          "project_run_id": "project-1020e2056fa24f06",
+          "project_id": "corr_dft_v4_1",
+          "status": "BLOCKED",
+          "created_at": 1795849734.404095
+        }
+      ],
+      "counts": {
+        "model_approval_records": 0,
+        "workflow_runs": 0
+      },
+      "stages": {
+        "DOCX_INGEST": "COMPLETED",
+        "PLAN_COMPILE": "BLOCKED",
+        "EVIDENCE_REVIEW": "PENDING",
+        "MODEL_GENERATE": "PENDING",
+        "MODEL_VALIDATE": "PENDING",
+        "MODEL_REVIEW": "PENDING",
+        "MODEL_APPROVAL": "PENDING",
+        "MODEL_ARTIFACT_FREEZE": "PENDING",
+        "CALCULATION_PLAN": "PENDING",
+        "WORKFLOW_EXECUTION": "PENDING",
+        "RESULT_DELIVERY": "PENDING"
+      }
+    },
+    {
+      "db": "<WORKSPACE>\\outputs\\audit_real_upstream_20261129\\reports\\real_api_workflow.sqlite",
+      "runs": [
+        {
+          "project_run_id": "project-e6d536a2d2d648e1",
+          "project_id": "synthetic-project",
+          "status": "PENDING",
+          "created_at": 1795920096.384232
+        }
+      ],
+      "counts": {
+        "model_approval_records": 0,
+        "workflow_runs": 0,
+        "scientific_research_dossiers": 1,
+        "scientific_decision_records": 0
+      },
+      "stages": {
+        "DOCX_INGEST": "PENDING",
+        "PLAN_COMPILE": "PENDING",
+        "EVIDENCE_REVIEW": "PENDING",
+        "MODEL_GENERATE": "PENDING",
+        "MODEL_VALIDATE": "PENDING",
+        "MODEL_REVIEW": "PENDING",
+        "MODEL_APPROVAL": "PENDING",
+        "MODEL_ARTIFACT_FREEZE": "PENDING",
+        "CALCULATION_PLAN": "PENDING",
+        "WORKFLOW_EXECUTION": "PENDING",
+        "RESULT_DELIVERY": "PENDING"
+      }
+    },
+    {
+      "db": "<WORKSPACE>\\outputs\\audit_real_upstream_20261129\\reports\\stage1_real_run\\workflow.sqlite",
+      "runs": [
+        {
+          "project_run_id": "project-cbc1ecdc733642ec",
+          "project_id": "corr_dft_v4_1",
+          "status": "RUNNING",
+          "created_at": 1795920277.0449755
+        }
+      ],
+      "counts": {
+        "model_approval_records": 0,
+        "workflow_runs": 0,
+        "scientific_research_dossiers": 0,
+        "scientific_decision_records": 0
+      },
+      "stages": {
+        "DOCX_INGEST": "COMPLETED",
+        "PLAN_COMPILE": "COMPLETED",
+        "EVIDENCE_REVIEW": "RUNNING",
+        "MODEL_GENERATE": "PENDING",
+        "MODEL_VALIDATE": "PENDING",
+        "MODEL_REVIEW": "PENDING",
+        "MODEL_APPROVAL": "PENDING",
+        "MODEL_ARTIFACT_FREEZE": "PENDING",
+        "CALCULATION_PLAN": "PENDING",
+        "WORKFLOW_EXECUTION": "PENDING",
+        "RESULT_DELIVERY": "PENDING"
+      }
+    },
+    {
+      "db": "<WORKSPACE>\\outputs\\local_e2e_hpc_20261129\\section_a\\workflow.sqlite",
+      "runs": [
+        {
+          "project_run_id": "project-3b1b9d79f0a24618",
+          "project_id": "corr_dft_v4_1",
+          "status": "RUNNING",
+          "created_at": 1795925813.91686
+        }
+      ],
+      "counts": {
+        "model_approval_records": 0,
+        "workflow_runs": 0,
+        "scientific_research_dossiers": 0,
+        "scientific_decision_records": 0
+      },
+      "stages": {
+        "DOCX_INGEST": "COMPLETED",
+        "PLAN_COMPILE": "COMPLETED",
+        "EVIDENCE_REVIEW": "RUNNING",
+        "MODEL_GENERATE": "PENDING",
+        "MODEL_VALIDATE": "PENDING",
+        "MODEL_REVIEW": "PENDING",
+        "MODEL_APPROVAL": "PENDING",
+        "MODEL_ARTIFACT_FREEZE": "PENDING",
+        "CALCULATION_PLAN": "PENDING",
+        "WORKFLOW_EXECUTION": "PENDING",
+        "RESULT_DELIVERY": "PENDING"
+      }
+    },
+    {
+      "db": "<WORKSPACE>\\outputs\\pr10_real_da_acceptance_20261129\\reports\\phase_a_workflow.sqlite",
+      "runs": [
+        {
+          "project_run_id": "project-fc5bff4998b84390",
+          "project_id": "synthetic-project",
+          "status": "PENDING",
+          "created_at": 1795917567.3893342
+        }
+      ],
+      "counts": {
+        "model_approval_records": 0,
+        "workflow_runs": 0,
+        "scientific_research_dossiers": 1,
+        "scientific_decision_records": 0
+      },
+      "stages": {
+        "DOCX_INGEST": "PENDING",
+        "PLAN_COMPILE": "PENDING",
+        "EVIDENCE_REVIEW": "PENDING",
+        "MODEL_GENERATE": "PENDING",
+        "MODEL_VALIDATE": "PENDING",
+        "MODEL_REVIEW": "PENDING",
+        "MODEL_APPROVAL": "PENDING",
+        "MODEL_ARTIFACT_FREEZE": "PENDING",
+        "CALCULATION_PLAN": "PENDING",
+        "WORKFLOW_EXECUTION": "PENDING",
+        "RESULT_DELIVERY": "PENDING"
+      }
+    },
+    {
+      "db": "<WORKSPACE>\\outputs\\pr15_p0_e2e_20261129\\reports\\section_a\\workflow.sqlite",
+      "runs": [
+        {
+          "project_run_id": "project-3a9e23ffedfe4ad4",
+          "project_id": "corr_dft_v4_1",
+          "status": "RUNNING",
+          "created_at": 1795925489.9366674
+        }
+      ],
+      "counts": {
+        "model_approval_records": 0,
+        "workflow_runs": 0,
+        "scientific_research_dossiers": 0,
+        "scientific_decision_records": 0
+      },
+      "stages": {
+        "DOCX_INGEST": "COMPLETED",
+        "PLAN_COMPILE": "COMPLETED",
+        "EVIDENCE_REVIEW": "RUNNING",
+        "MODEL_GENERATE": "PENDING",
+        "MODEL_VALIDATE": "PENDING",
+        "MODEL_REVIEW": "PENDING",
+        "MODEL_APPROVAL": "PENDING",
+        "MODEL_ARTIFACT_FREEZE": "PENDING",
+        "CALCULATION_PLAN": "PENDING",
+        "WORKFLOW_EXECUTION": "PENDING",
+        "RESULT_DELIVERY": "PENDING"
+      }
+    },
+    {
+      "db": "<WORKSPACE>\\outputs\\pr15_phase2_acceptance_20261129\\reports\\section_a\\workflow.sqlite",
+      "runs": [
+        {
+          "project_run_id": "project-b2d8a3cc10454413",
+          "project_id": "corr_dft_v4_1",
+          "status": "RUNNING",
+          "created_at": 1795922733.0514238
+        }
+      ],
+      "counts": {
+        "model_approval_records": 0,
+        "workflow_runs": 0,
+        "scientific_research_dossiers": 0,
+        "scientific_decision_records": 0
+      },
+      "stages": {
+        "DOCX_INGEST": "COMPLETED",
+        "PLAN_COMPILE": "COMPLETED",
+        "EVIDENCE_REVIEW": "RUNNING",
+        "MODEL_GENERATE": "PENDING",
+        "MODEL_VALIDATE": "PENDING",
+        "MODEL_REVIEW": "PENDING",
+        "MODEL_APPROVAL": "PENDING",
+        "MODEL_ARTIFACT_FREEZE": "PENDING",
+        "CALCULATION_PLAN": "PENDING",
+        "WORKFLOW_EXECUTION": "PENDING",
+        "RESULT_DELIVERY": "PENDING"
+      }
+    },
+    {
+      "db": "<WORKSPACE>\\outputs\\pr20_docx_compile_20261129\\reports\\compile_run\\workflow.sqlite",
+      "runs": [
+        {
+          "project_run_id": "project-a0c49dde569241de",
+          "project_id": "corr_dft_v4_1",
+          "status": "BLOCKED",
+          "created_at": 1795929059.1303885
+        }
+      ],
+      "counts": {
+        "model_approval_records": 0,
+        "workflow_runs": 0,
+        "scientific_research_dossiers": 0,
+        "scientific_decision_records": 0
+      },
+      "stages": {
+        "DOCX_INGEST": "COMPLETED",
+        "PLAN_COMPILE": "BLOCKED",
+        "EVIDENCE_REVIEW": "PENDING",
+        "MODEL_GENERATE": "PENDING",
+        "MODEL_VALIDATE": "PENDING",
+        "MODEL_REVIEW": "PENDING",
+        "MODEL_APPROVAL": "PENDING",
+        "MODEL_ARTIFACT_FREEZE": "PENDING",
+        "CALCULATION_PLAN": "PENDING",
+        "WORKFLOW_EXECUTION": "PENDING",
+        "RESULT_DELIVERY": "PENDING"
+      }
+    }
+  ],
+  "cp2k_input_format_artifacts": [
+    {
+      "artifact_id": "ART-CBD2BA0BAE774C73",
+      "sha256": "b2814d1333860bcc93b9a1b518ae8584952f60d243f4fc16e1ebe3b54620333f",
+      "format_id": "cp2k_input",
+      "source_class": "computational_output",
+      "parent_artifact_ids": null,
+      "status": null,
+      "mock": null,
+      "provenance_keys": [],
+      "origin": "throwaway QA custody test / synthetic probe"
+    },
+    {
+      "artifact_id": "ART-EED854E8FD26423A",
+      "sha256": "c14a036c2d26f44383a232c3f24c348508735ec5beec664fbf32dc2f5ed06fb7",
+      "format_id": "cp2k_input",
+      "source_class": "computational_output",
+      "parent_artifact_ids": null,
+      "status": null,
+      "mock": null,
+      "provenance_keys": [],
+      "origin": "throwaway QA custody test / synthetic probe"
+    },
+    {
+      "artifact_id": "ART-9657FF180DC74146",
+      "sha256": "476a89bfdb6c27b493a06080dacabf51fc916f29b9d56b26d85231998c3c893a",
+      "format_id": "cp2k_input",
+      "source_class": "computational_output",
+      "parent_artifact_ids": [
+        "ART-06EF9A30C49F4555"
+      ],
+      "status": null,
+      "mock": null,
+      "provenance_keys": [
+        "probe"
+      ],
+      "origin": "throwaway QA custody test / synthetic probe"
+    },
+    {
+      "artifact_id": "ART-79EDC0EAAE1E4A9F",
+      "sha256": "b9d375787a67f30e8495acadf8f39ec3545fba80cee50afbf115970d3b2195a1",
+      "format_id": "cp2k_input",
+      "source_class": "computational_output",
+      "parent_artifact_ids": [
+        "ART-E35BA7A3120A452F"
+      ],
+      "status": null,
+      "mock": null,
+      "provenance_keys": [
+        "builder_api_commit"
+      ],
+      "origin": "throwaway QA custody test / synthetic probe"
+    }
+  ],
+  "prep_manifest_files": [],
+  "earliest_blocker": "EVIDENCE_REVIEW not completed (real DOCX compile produced WP1_ORIENTATION_SCOPE_UNRESOLVED and WP1_FRAGMENT_SPIN_COUNT_MISMATCH; start-resolved runs leave EVIDENCE_REVIEW=RUNNING), so no model can reach approval/freeze/prepared-input gates.",
+  "side_effects": {
+    "sqlite_opened_read_only": true,
+    "files_modified": false,
+    "models_or_artifacts_created": false,
+    "hpc_ssh_slurm_cp2k": false,
+    "credentials_read": false,
+    "raw_data_uploaded": false
+  }
+}
+
