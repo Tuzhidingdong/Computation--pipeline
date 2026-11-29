@@ -487,6 +487,60 @@ def _preflight(recipe: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | N
     return planned, None, []
 
 
+def _source_artifacts(*values: Any) -> list[dict[str, str]]:
+    found: dict[tuple[str, str], dict[str, str]] = {}
+
+    def visit(value: Any) -> None:
+        if isinstance(value, Mapping):
+            has_identity = "artifact_id" in value or "object_id" in value or "artifact_sha256" in value
+            if has_identity:
+                artifact_id = value.get("artifact_id") or value.get("object_id")
+                digest = value.get("artifact_sha256") or value.get("sha256")
+                if not isinstance(artifact_id, str) or not artifact_id.strip():
+                    raise ValueError("source Artifact reference requires a non-empty artifact_id/object_id")
+                if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+                    raise ValueError(f"source Artifact {artifact_id!r} requires a 64-character SHA-256")
+                key = (artifact_id, digest.lower())
+                record = {"artifact_id": artifact_id, "artifact_sha256": digest.lower()}
+                object_type = value.get("object_type")
+                if isinstance(object_type, str) and object_type:
+                    record["object_type"] = object_type
+                found[key] = record
+            for child in value.values():
+                visit(child)
+        elif isinstance(value, (list, tuple)):
+            for child in value:
+                visit(child)
+
+    for value in values:
+        visit(value)
+    return list(found.values())
+
+
+def _find_seed(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        if "random_seed" in value:
+            return value["random_seed"]
+        for child in value.values():
+            found = _find_seed(child)
+            if found is not _MISSING:
+                return found
+    elif isinstance(value, (list, tuple)):
+        for child in value:
+            found = _find_seed(child)
+            if found is not _MISSING:
+                return found
+    return _MISSING
+
+
+def _data_classification(recipe: Mapping[str, Any]) -> str:
+    value = recipe.get("data_classification")
+    if not isinstance(value, str):
+        contract = recipe.get("validation_contract")
+        value = contract.get("data_classification") if isinstance(contract, Mapping) else None
+    return value if isinstance(value, str) and value.strip() else "UNSPECIFIED"
+
+
 def _builder_version(operation: str, result: Mapping[str, Any]) -> str:
     versions = []
     provenance = result.get("provenance")
@@ -619,7 +673,7 @@ def _make_candidate(
             "scientific_approval": False,
         },
         "structure_type": step.get("structure_type") or recipe.get("structure_type") or recipe.get("model_type"),
-        "data_classification": recipe.get("data_classification", "UNSPECIFIED"),
+        "data_classification": _data_classification(recipe),
     }
     return record, validation_ok
 
@@ -828,7 +882,7 @@ def execute_model_recipe(model_recipe: Mapping[str, Any], *, output_dir: str | P
             "recipe_id": model_recipe.get("recipe_id"),
             "recipe_sha256": recipe_sha256,
             "recipe_schema_version": model_recipe.get("schema_version"),
-            "data_classification": model_recipe.get("data_classification", "UNSPECIFIED"),
+            "data_classification": _data_classification(model_recipe),
             "source_artifacts": _source_artifacts(
                 model_recipe.get("input_artifact_refs", []),
                 model_recipe.get("source_artifact_refs", []),
