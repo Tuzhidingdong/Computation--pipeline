@@ -99,7 +99,7 @@ def _metadata_requirements(*sources: Any) -> tuple[str, ...]:
 
 def _api_status_failure(status: str) -> tuple[str, bool]:
     value = str(status or "").strip().lower()
-    if value in {"tool_unavailable", "unavailable", "dependency_missing", "dependency_unavailable"}:
+    if value in {"tool_unavailable", "operation_unavailable", "unavailable", "dependency_missing", "dependency_unavailable"}:
         return "MD_TOOL_UNAVAILABLE", True
     if value in {"implementation_gap", "not_implemented", "candidate", "planned"}:
         return "MD_IMPLEMENTATION_GAP", True
