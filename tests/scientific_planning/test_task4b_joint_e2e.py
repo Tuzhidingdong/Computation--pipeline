@@ -825,6 +825,13 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                         for option in proposal_item["options"]:
                             option["evidence_refs"] = []
                     _write_json(result_path, task2_result)
+                    # Task 4 keeps a second immutable-flow copy of the planner result;
+                    # update that synthetic fixture too so the test reaches the
+                    # candidate EvidenceRef validator rather than the duplicate-copy guard.
+                    flow_path = pipeline._run_root(run_id) / "manifest_model_flow_status.json"
+                    flow = json.loads(flow_path.read_text(encoding="utf-8"))
+                    flow["model_recipe_planner_result"] = task2_result
+                    _write_json(flow_path, flow)
 
                     with self.assertRaisesRegex(ValueError, "Task 2 EvidenceRefs missing/changed"):
                         pipeline.research_scientific(
@@ -969,7 +976,9 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     )
                 self.assertEqual(result["status"], "BLOCKED")
                 self.assertEqual(result["stage"], "APPROVED_DECISION_VALIDATION")
-                self.assertEqual(calls, ["T1"])
+                # Approval lineage is rejected before Task 1 as well as before
+                # Task 2/Builder/Artifact side effects.
+                self.assertEqual(calls, [])
                 self.assertEqual(api.events, [])
                 workflow_count = pipeline.store._db.execute(
                     "SELECT COUNT(*) AS n FROM workflow_runs"
