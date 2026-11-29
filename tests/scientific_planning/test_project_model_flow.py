@@ -37,6 +37,54 @@ def _write_json(path: Path, value: dict) -> Path:
     return path
 
 
+def _confirm_synthetic_scope_selection(pipeline: ProjectPipeline, run_id: str):
+    """Create a fully synthetic, source-pinned one-target Inventory and explicit Selection."""
+    manifest = pipeline.lifecycle.manifest(run_id)
+    evidence_id = "SYNTHETIC_TEST-scope-target-evidence"
+    manifest["evidence"] = [{
+        "evidence_id": evidence_id,
+        "source": {"paragraph": 1},
+        "block_kind": "paragraph",
+    }]
+    manifest["model_targets"] = [{
+        "target_id": "SYNTHETIC_TEST-scope-target",
+        "name": "SYNTHETIC_TEST CuO model",
+        "role": "model_target",
+        "model_type": "MOLECULE",
+        "composition": {"Cu": 1, "O": 1},
+        "atom_count": 2,
+        "smiles": "[Cu+2].[O-2]",
+        "random_seed": 7,
+        "evidence_ids": [evidence_id],
+    }]
+    pipeline.lifecycle.update_manifest(run_id, manifest)
+    run_root = pipeline._run_root(run_id)
+    _write_json(run_root / "manifest.json", manifest)
+
+    plugin_routes = {
+        "molecule/conformer": {
+            "status": "SUPPORTED",
+            "provider": "SYNTHETIC_TEST",
+            "entrypoint": "synthetic_test_builder",
+        },
+    }
+    with patch("pipeline_contracts.model_plugins.structure.plugin_routes",
+               return_value=plugin_routes):
+        inventory_result = pipeline.build_structure_inventory(run_id)
+        inventory = inventory_result["inventory"]
+        if inventory["target_count"] != 1 or inventory["targets"][0]["status"] != "READY":
+            raise AssertionError(f"SYNTHETIC_TEST target Inventory is not READY: {inventory['targets']}")
+        selection_result = pipeline.select_structure_targets(
+            run_id, mode="ALL", selected_by="SYNTHETIC_TEST reviewer",
+            rationale="SYNTHETIC_TEST explicitly selects the only listed target.",
+            expected_inventory_sha256=inventory_result["inventory_sha256"],
+        )
+        pipeline.validate_structure_selection(run_id)
+    if selection_result["builder_invoked"] or selection_result["artifact_registered"]:
+        raise AssertionError("SYNTHETIC_TEST scope selection must have no Builder/Artifact side effects")
+    return inventory_result, selection_result
+
+
 def _planning_input(project_id: str, run_id: str, manifest_sha: str) -> dict:
     return {
         "schema_version": MANIFEST_PLANNING_INPUT_SCHEMA,
@@ -899,9 +947,18 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
         run_root = pipeline._run_root(run_id)
         run_root.mkdir(parents=True, exist_ok=True)
         _write_json(run_root / "manifest.json", manifest)
+        profile_path = run_root / "source" / "project_profile.json"
+        profile = {"project_id": "synthetic-project", "systems": {}}
+        _write_json(profile_path, profile)
         pipeline.lifecycle.transition(
             run_id, "DOCX_INGEST", "COMPLETED",
-            outputs={"source_docx": str(docx), "manifest_path": str(run_root / "manifest.json")},
+            outputs={
+                "source_docx": str(docx),
+                "source_sha256": _sha(docx),
+                "manifest_path": str(run_root / "manifest.json"),
+                "project_profile_path": str(profile_path),
+                "project_profile_sha256": _sha(profile_path),
+            },
         )
         pipeline.lifecycle.transition(run_id, "PLAN_COMPILE", "COMPLETED")
         pipeline.lifecycle.transition(run_id, "EVIDENCE_REVIEW", "COMPLETED")
@@ -1175,6 +1232,11 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
             def fail_preview(candidate, path):
                 raise RuntimeError("SYNTHETIC_TEST preview failure after Artifact registration")
 
+            inventory, selection = _confirm_synthetic_scope_selection(pipeline, run_id)
+            self.assertEqual(inventory["inventory"]["targets"][0]["name"], "SYNTHETIC_TEST CuO model")
+            self.assertEqual(selection["selection"]["selected_target_ids"],
+                             [inventory["inventory"]["targets"][0]["target_id"]])
+
             with patch(
                 "pipeline_contracts.scientific_planning.planning_orchestrator.prepare_manifest_model_planning",
                 return_value=planning,
@@ -1255,6 +1317,10 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
                     "provenance": {"recipe_id": recipe_input["recipe_id"], "synthetic": True},
                     "diagnostics": [{"code": "SYNTHETIC_TEST_BUILDER_GAP"}],
                 }
+
+            inventory, selection = _confirm_synthetic_scope_selection(pipeline, run_id)
+            self.assertEqual(inventory["inventory"]["target_count"], 1)
+            self.assertEqual(selection["selection"]["mode"], "ALL")
 
             with patch(
                 "pipeline_contracts.scientific_planning.planning_orchestrator.prepare_manifest_model_planning",
