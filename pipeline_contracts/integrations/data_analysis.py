@@ -15,7 +15,7 @@ import subprocess
 import sys
 from typing import Any, Mapping
 
-EXPECTED_DATA_ANALYSIS_COMMIT = "489ac0da2999e002add50d8181d8cb92274c7d05"
+EXPECTED_DATA_ANALYSIS_COMMIT = "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11"
 EXPECTED_DATA_ANALYSIS_REPOSITORY = "Tuzhidingdong/Data_analysis"
 
 
