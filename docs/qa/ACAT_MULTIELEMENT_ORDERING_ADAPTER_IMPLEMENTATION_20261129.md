@@ -2,7 +2,7 @@
 
 **PR:** [#32](https://github.com/Tuzhidingdong/Computation--pipeline/pull/32)  
 **Branch:** `feat/acat-multielement-ordering-adapter-20261129`  
-**Status:** Implementation committed; exact-HEAD hosted CI and independent Agent C review are pending. PR remains Draft/open/unmerged.
+**Status:** Implementation and exact-HEAD hosted CI passed. Independent Agent C review is requested and pending. PR remains Draft/open/unmerged.
 
 ## Scope
 
@@ -30,10 +30,49 @@ CI uses a synthetic Ni6 seed template and asks ACAT to enumerate exact Ni3Pt3 or
 
 ## Verification
 
-- Unary ASE finite-cluster regressions run before installing the optional ACAT package.
-- ACAT-specific tests exercise the actual public generator API, exact composition, deterministic systematic mode, ACAT WL-graph uniqueness on independent frames, optional-route failure, input SHA validation, bounded search, candidate readback and idempotent receipt reuse.
-- Full pytest and compileall run in the repository contract workflow after the ACAT integration tests.
-- Exact tested implementation SHA, workflow URL, candidate artifact hashes, and test counts will be appended after the hosted run completes.
+**Exact tested implementation HEAD:** `5341a9922ce5b4e3006d52828b5f190c5b862d85`  
+**Hosted GitHub Actions:** [Run 46272502647 — SUCCESS](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46272502647)  
+**PR:** #32 remains Draft / open / unmerged.
+
+All workflow steps completed successfully, including the optional dependency install (`pip check` reported no broken requirements), the ACAT integration, the existing project E2E groups, full pytest, and compileall.
+
+| Verification | Exact result |
+|---|---:|
+| Unary ASE finite-cluster focused regressions | 8 passed, 10 deselected, 4 warnings, 3 subtests passed |
+| ACAT public-API ordering + synthetic ModelRecipe persistence/retry | 8 passed, 3 subtests passed |
+| Scientific Planning E2E | 6 passed |
+| SourcePreprocessor regressions | 4 passed |
+| Literature acquisition | 33 passed |
+| Scientific reasoning engine | 24 passed |
+| Project Pipeline E2E | 3 passed |
+| Task 4B joint E2E | 6 passed, 11 subtests passed |
+| ModelRecipe Planner + Project Model Flow | 40 passed, 1 warning, 14 subtests passed |
+| Full repository pytest | **384 passed, 4 skipped, 6 warnings, 143 subtests passed** |
+| `python -m compileall -q pipeline_contracts tests examples` | success |
+
+The four full-suite skips are explicit environment/fixture boundaries: one ACAT artifact-export test is rerun without its artifact-directory environment variable; two live upstream integrations require owner-approved `CHEM_SCI_TOOLKIT_SOURCE_ROOT` / `DATA_ANALYSIS_SOURCE_ROOT`; and the real Data_analysis PR11 checkout/custody integration is intentionally not substituted with a Mock. The separate live Data_analysis PR11 integration step also reports one skip for its missing approved checkout. No real CORR structure, DFT, CP2K or HPC calculation was run.
+
+### Exact synthetic artifact evidence
+
+CI artifact: [`acat-multielement-ordering-synthetic`](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46272502647/artifacts/15315215301)  
+Artifact ID: `15315215301`  
+Uploaded archive SHA-256: `5c0dedb3316ce7abcef8050793edd092a63851a4ab1e61a8ed82d30a73559121`  
+Manifest SHA-256: `37ca7db6aaee62057c5406730ffdea17677054dce5e0a05d002b2f9c5474d6d6`  
+Seed template SHA-256: `c74410c1db1f1fa294ae1a0d45ab3378885159429bab5915452080dbdaa16acb`  
+Structure-generation receipt SHA-256: `0498335cc728ef38667cf17daeb99651dc94f97ee97bae1b17e48d45cd53ee58`
+
+Four distinct synthetic Ni3Pt3 candidates (6 atoms each) were generated and read back successfully:
+
+| Candidate ID | extxyz SHA-256 |
+|---|---|
+| `acat-ordering-96ab33c5c575803d` | `e136498fecfabe83b868bc81568a5c2046805e645db2bb69dd74e46536cb65a9` |
+| `acat-ordering-5ecfc9f2a1598edc` | `03c5c9df2c4b549039e4060d03c5ace40b938aa1edf7456478eb25635517aaf6` |
+| `acat-ordering-7b5f3255faa3a6de` | `61660a4ecf282f9104fa2374bf742849e8a7a9e97f8074fb3128a51c8cd2ded9` |
+| `acat-ordering-8315d03c622d55c3` | `9e8226a9c44b74003cadb93a14f2321239b2dec36c79ea6c0909645655682e06` |
+
+Each candidate has exactly 3 Ni and 3 Pt atoms, 6 stable seed atom IDs, unchanged coordinates/cell/PBC, fixed-site and composition checks passing, and final extxyz read-back marked PASS. The seed and all four candidates are synthetic software fixtures only; they are not CORR project structures or scientific recommendations.
+
+The exact implementation SHA above was tested before this report-only evidence update. The subsequent report commit changes documentation only; it does not change source code, tests, dependencies, workflow or generated artifacts.
 
 ## External API/license references
 
