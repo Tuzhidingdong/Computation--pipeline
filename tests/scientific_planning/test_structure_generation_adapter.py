@@ -78,6 +78,55 @@ def _schema_recipe(step: dict, *, model_type: str, plugin_id: str) -> dict:
     return recipe
 
 
+def _finite_cluster_recipe(parameters: dict, expected_composition: dict | None = None) -> dict:
+    target = {"structure_type": "FINITE_CLUSTER"}
+    if expected_composition is not None:
+        target["expected_composition"] = expected_composition
+    return {
+        "schema_version": "1.0.0",
+        "recipe_id": "synthetic-finite-cluster-recipe",
+        "model_type": "FINITE_CLUSTER",
+        "plugin_id": "ase_finite_metal_cluster",
+        "plugin_version": "1.0.0",
+        "input_artifact_refs": [],
+        "source_artifact_refs": [],
+        "target_definition": target,
+        "composition": expected_composition,
+        "topology": None,
+        "electronic_state": {
+            "charge": None, "multiplicity": None, "spin_label": None,
+            "source_evidence_refs": [],
+        },
+        "construction_steps": [{
+            "step_id": "synthetic-metal-cluster",
+            "operation_id": "build_finite_metal_cluster",
+            "inputs": ["confirmed_high_level_requirements"],
+            "parameters": parameters,
+            "expected_artifacts": ["candidate_structure", "builder_provenance", "readback_validation"],
+        }],
+        "constraints": [],
+        "validation_contract": {
+            "execution_status": "NOT_EXECUTED",
+            "geometry_status": "NOT_GENERATED",
+            "data_classification": "SYNTHETIC",
+            "required_capabilities": [{
+                "capability_id": "structure_builder.finite_metal_cluster",
+                "model_type": "FINITE_CLUSTER",
+                "entrypoint": "build_finite_metal_cluster",
+            }],
+        },
+        "source_evidence_refs": [],
+        "decision_records": [],
+        "evidence_gaps": [],
+        "status": "READY_FOR_REVIEW",
+        "provenance": {
+            "source_evidence_refs": [],
+            "generated_by": {"component_id": "tests.finite_cluster_adapter", "version": "1.0.0"},
+            "transform_sha256": "0" * 64,
+        },
+    }
+
+
 class TestStructureGenerationAdapter(unittest.TestCase):
     def test_real_registered_ase_idpp_builder_creates_file_and_readback_receipt(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -452,6 +501,123 @@ class TestStructureGenerationAdapter(unittest.TestCase):
             self.assertEqual(result["status"], "TOOL_UNAVAILABLE")
             self.assertFalse(out.exists())
             self.assertEqual(result["diagnostics"][0]["code"], "STRUCTURE_ROUTE_MISMATCH")
+
+
+    def test_real_ase_icosahedron_cluster_uses_registered_route_and_readback(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "cluster-output"
+            recipe = _finite_cluster_recipe({
+                "shape": "icosahedron",
+                "element": "Cu",
+                "lattice_constant_angstrom": 3.615,
+                "vacuum_angstrom": 5.0,
+                "number_of_shells": 2,
+            }, expected_composition={"Cu": 13})
+            result = execute_model_recipe(recipe, output_dir=root)
+            self.assertEqual(result["status"], "STRUCTURES_BUILT", result["diagnostics"])
+            candidate = result["candidate_structures"][0]
+            self.assertEqual(candidate["data_classification"], "SYNTHETIC")
+            self.assertEqual(candidate["builder_id"], "ase_finite_metal_cluster")
+            self.assertEqual(candidate["atom_count"], 13)
+            self.assertEqual(candidate["composition"], {"Cu": 13})
+            self.assertEqual(candidate["validation"]["readback"], "PASS")
+            self.assertEqual(candidate["validation"]["pbc"], [False, False, False])
+            self.assertEqual(len(candidate["atom_ids"]), 13)
+            self.assertTrue(all(value.startswith(candidate["candidate_id"] + ":atom:") for value in candidate["atom_ids"]))
+            self.assertEqual(_sha(Path(candidate["path"])), candidate["sha256"])
+            self.assertIn("ase_version=", candidate["builder_version"])
+            self.assertEqual(result["provenance"]["builder_executions"][0]["route"]["provider"],
+                             "ASE native ase.cluster constructors (unary isolated clusters only)")
+            warnings.warn(
+                f"SYNTHETIC_CLUSTER_OUTPUT_SHA256={candidate['sha256']} "
+                f"ATOM_COUNT={candidate['atom_count']} COMPOSITION={candidate['composition']}",
+                UserWarning,
+            )
+
+    def test_finite_cluster_actual_composition_mismatch_writes_no_structure_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "cluster-output"
+            recipe = _finite_cluster_recipe({
+                "shape": "icosahedron",
+                "element": "Cu",
+                "lattice_constant_angstrom": 3.615,
+                "vacuum_angstrom": 5.0,
+                "number_of_shells": 2,
+            }, expected_composition={"Cu": 12})
+            result = execute_model_recipe(recipe, output_dir=root)
+            self.assertEqual(result["status"], "IMPLEMENTATION_GAP", result["diagnostics"])
+            self.assertTrue(root.exists())
+            self.assertEqual(list(root.rglob("*.extxyz")), [])
+
+    def test_finite_cluster_binary_composition_is_rejected_before_output_creation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "cluster-output"
+            recipe = _finite_cluster_recipe({
+                "shape": "icosahedron",
+                "element": "Cu",
+                "lattice_constant_angstrom": 3.615,
+                "vacuum_angstrom": 5.0,
+                "number_of_shells": 2,
+            }, expected_composition={"Cu": 12, "Sn": 1})
+            result = execute_model_recipe(recipe, output_dir=root)
+            self.assertEqual(result["status"], "IMPLEMENTATION_GAP", result["diagnostics"])
+            self.assertFalse(root.exists())
+            self.assertEqual(result["diagnostics"][0]["code"], "FINITE_CLUSTER_INPUTS_INVALID")
+
+    def test_wulff_route_requires_explicit_surface_energies_before_output_creation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "cluster-output"
+            recipe = _finite_cluster_recipe({
+                "shape": "wulff",
+                "element": "Cu",
+                "lattice_constant_angstrom": 3.615,
+                "vacuum_angstrom": 5.0,
+                "surfaces": [[1, 0, 0], [1, 1, 0], [1, 1, 1]],
+                "target_atom_count": 13,
+                "lattice_structure": "fcc",
+                "rounding": "closest",
+            })
+            result = execute_model_recipe(recipe, output_dir=root)
+            self.assertEqual(result["status"], "IMPLEMENTATION_GAP", result["diagnostics"])
+            self.assertFalse(root.exists())
+
+    def test_native_ase_decahedron_octahedron_and_wulff_apis_are_callable(self):
+        from pipeline_contracts.model_plugins.structure import build_finite_metal_cluster
+
+        cases = [
+            ("decahedron", {
+                "shape": "decahedron", "element": "Cu",
+                "lattice_constant_angstrom": 3.615, "vacuum_angstrom": 5.0,
+                "p": 2, "q": 1, "r": 0,
+            }),
+            ("octahedron", {
+                "shape": "octahedron", "element": "Cu",
+                "lattice_constant_angstrom": 3.615, "vacuum_angstrom": 5.0,
+                "length": 3, "cutoff": 0,
+            }),
+            ("wulff", {
+                "shape": "wulff", "element": "Cu",
+                "lattice_constant_angstrom": 3.615, "vacuum_angstrom": 5.0,
+                "surfaces": [[1, 0, 0], [1, 1, 0], [1, 1, 1]],
+                "surface_energies_ev_angstrom2": [1.0, 1.2, 1.4],
+                "target_atom_count": 13, "lattice_structure": "fcc", "rounding": "closest",
+            }),
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            for name, parameters in cases:
+                with self.subTest(shape=name):
+                    output = Path(temp) / f"{name}.extxyz"
+                    result = build_finite_metal_cluster(parameters, output_path=output)
+                    self.assertEqual(result["status"], "STRUCTURE_BUILT_FOR_REVIEW", result)
+                    self.assertTrue(output.is_file())
+                    self.assertEqual(result["provenance"]["pbc"], [False, False, False])
+                    self.assertEqual(result["provenance"]["composition"], {"Cu": result["provenance"]["atom_count"]})
+                    self.assertTrue(result["provenance"]["output_sha256"])
+                    warnings.warn(
+                        f"SYNTHETIC_{name.upper()}_OUTPUT_SHA256={result['provenance']['output_sha256']} "
+                        f"ATOM_COUNT={result['provenance']['atom_count']}",
+                        UserWarning,
+                    )
 
 if __name__ == "__main__":
     unittest.main()

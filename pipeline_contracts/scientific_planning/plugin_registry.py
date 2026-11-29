@@ -31,7 +31,7 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
     from pipeline_contracts.model_plugins.structure import (
         load_structure_model, build_explicit_solvent_box, build_neb_initial_path,
         build_supercell, generate_slabs, find_adsorption_sites, build_adsorbate_candidates,
-        build_molecule_conformer_from_smiles,
+        build_molecule_conformer_from_smiles, build_finite_metal_cluster,
     )
     args = dict(arguments)
     if operation == "load_structure_model":
@@ -54,6 +54,11 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
         mapping.setdefault("plugin", "ase.structure_loader")
         mapping.setdefault("plugin_schema_version", "1.0.0")
         return mapping
+    if operation == "build_finite_metal_cluster":
+        if output_dir is None:
+            raise ValueError("finite metal cluster generation requires an explicit output directory")
+        output = Path(output_dir) / "ase_finite_metal_cluster.extxyz"
+        return build_finite_metal_cluster(args, output_path=output)
     if operation == "build_explicit_solvent_box":
         if output_dir is None:
             raise ValueError("Packmol requires an explicit output directory")

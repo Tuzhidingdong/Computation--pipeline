@@ -6,6 +6,7 @@ these pure Mapping-in/Mapping-out entry points to ModelRecipe after review.
 from .adapters import (
     ase_to_pymatgen,
     build_adsorbate_candidates,
+    build_finite_metal_cluster,
     build_molecule_conformer_from_smiles,
     build_supercell,
     find_adsorption_sites,
@@ -21,6 +22,7 @@ from .solvent import build_explicit_solvent_box
 __all__ = [
     "ase_to_pymatgen",
     "build_adsorbate_candidates",
+    "build_finite_metal_cluster",
     "build_explicit_solvent_box",
     "build_molecule_conformer_from_smiles",
     "build_neb_initial_path",
