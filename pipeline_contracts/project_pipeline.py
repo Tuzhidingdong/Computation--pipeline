@@ -1297,10 +1297,6 @@ class ProjectPipeline:
         legacy_manifest_compilation = "plugin_config" in config
         if blocking:
             raise RuntimeError("model generation blocked by Manifest diagnostics that explicitly block execution")
-        if not legacy_override and legacy_manifest_compilation:
-            scope_gate = self._single_target_structure_selection_gate(run_id)
-            if scope_gate.get("status") != "READY":
-                return scope_gate
         if manifest.get("unresolved_definitions") and legacy_override:
             raise RuntimeError("legacy explicit ModelSpec override remains blocked by unresolved Manifest definitions")
         if not legacy_override and not legacy_manifest_compilation:
