@@ -1,0 +1,39 @@
+﻿python.exe : D:\Anaconda\Lib\site-packages\pytest_asyncio\plugin.py:300: PytestDeprecationWarning: The configuration op
+tion "asyncio_default_fixture_loop_scope" is unset.
+所在位置 F:\cp2k practical\outputs\cp_pr23_20261129\reports\run_t3.ps1:17 字符: 5
++ $t=(& python -m pytest -q tests/scientific_planning/test_structure_ge ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (D:\Anaconda\Lib...cope" is unset.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+The event loop scope for asynchronous fixtures will default to the "fixture" caching scope. Future versions of pytest-a
+syncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope ex
+plicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "modu
+le", "package", "session"
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+..............s...                                                    [100%]
+============================== warnings summary ===============================
+tests/scientific_planning/test_structure_generation_adapter.py::TestStructureGenerationAdapter::test_native_ase_decahedron_octahedron_and_wulff_apis_are_callable
+  F:\cp2k practical\outputs\cp_pr23_20261129\checkouts\t3\tests\scientific_planning\test_structure_generation_adapter.py:625: UserWarning: SYNTHETIC_DECAHEDRON_OUTPUT_SHA256=5e5bda5c6f53d085d849a7f04a99cea4720b2188e23b4b1a6b08f1124811caf0 ATOM_COUNT=7
+    warnings.warn(
+
+tests/scientific_planning/test_structure_generation_adapter.py::TestStructureGenerationAdapter::test_native_ase_decahedron_octahedron_and_wulff_apis_are_callable
+  F:\cp2k practical\outputs\cp_pr23_20261129\checkouts\t3\tests\scientific_planning\test_structure_generation_adapter.py:625: UserWarning: SYNTHETIC_OCTAHEDRON_OUTPUT_SHA256=e93758348f20dcd39f219c3fd386cd21ff91684b4860089308b4cb4e3f2504b5 ATOM_COUNT=19
+    warnings.warn(
+
+tests/scientific_planning/test_structure_generation_adapter.py::TestStructureGenerationAdapter::test_native_ase_decahedron_octahedron_and_wulff_apis_are_callable
+  F:\cp2k practical\outputs\cp_pr23_20261129\checkouts\t3\tests\scientific_planning\test_structure_generation_adapter.py:625: UserWarning: SYNTHETIC_WULFF_OUTPUT_SHA256=2a44ee4ceb8ca4c15bcd3d570d7ea12793a3dcdad5be2c83de6157f97fa3ea8e ATOM_COUNT=13
+    warnings.warn(
+
+tests/scientific_planning/test_structure_generation_adapter.py::TestStructureGenerationAdapter::test_real_ase_icosahedron_cluster_uses_registered_route_and_readback
+  F:\cp2k practical\outputs\cp_pr23_20261129\checkouts\t3\tests\scientific_planning\test_structure_generation_adapter.py:540: UserWarning: SYNTHETIC_CLUSTER_OUTPUT_SHA256=7c032dd8980874fdd35776f25eb5dbfe82a60e12419ca7ad4f3a2b06dfdfd918 ATOM_COUNT=13 COMPOSITION={'Cu': 13}
+    warnings.warn(
+
+tests/scientific_planning/test_structure_generation_adapter.py::TestStructureGenerationAdapter::test_real_registered_ase_idpp_builder_creates_file_and_readback_receipt
+  F:\cp2k practical\outputs\cp_pr23_20261129\checkouts\t3\tests\scientific_planning\test_structure_generation_adapter.py:191: UserWarning: SYNTHETIC_IDPP_BUILDER_RECEIPT builder=neb_initial_path version=ase_version=3.29.0 sha256=607b313e1d2d0ade3f29c2571ed335361f7accd13992d523fcde6dfabac67d65 atom_count=3 composition={'H': 2, 'O': 1} atom_ids=['idpp-path-candidate-001:atom:000001', 'idpp-path-candidate-001:atom:000002', 'idpp-path-candidate-001:atom:000003'] readback=PASS
+    warnings.warn(receipt_line, UserWarning, stacklevel=1)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+17 passed, 1 skipped, 5 warnings, 3 subtests passed in 0.76s
+

@@ -1,0 +1,306 @@
+{
+  "classification": "SYNTHETIC_TEST_FIXTURE_NOT_CORR_SCIENCE",
+  "checkout": "F:\\cp2k practical\\outputs\\cp_pr23_20261129\\checkouts\\combo",
+  "cases": {
+    "cu13_complete_chain": {
+      "status": "READY",
+      "recipe_status": "READY_FOR_REVIEW",
+      "operation_id": "build_finite_metal_cluster",
+      "parameters": {
+        "shape": "icosahedron",
+        "element": "Cu",
+        "lattice_constant_angstrom": 3.615,
+        "vacuum_angstrom": 5.0,
+        "number_of_shells": 2
+      },
+      "execution_status": "FAILED_VALIDATION"
+    },
+    "cu13_missing_parameters": {
+      "status": "BLOCKED",
+      "recipe_status": "BLOCKED",
+      "construction_steps": [],
+      "evidence_gaps": [
+        {
+          "code": "MODEL_CONSTRUCTION_INPUT_MISSING",
+          "field_path": "model_recipe.construction_steps.parameters.shape",
+          "why_decisive": "The selected registered builder requires an explicit shape; this value is not inferred.",
+          "minimum_question": "Provide a source-backed shape or select an evidenced alternative construction route.",
+          "related_evidence_refs": [
+            {
+              "evidence_id": "synthetic-planner-evidence",
+              "source_type": "document",
+              "source_uri": "synthetic://frozen-manifest.docx",
+              "source_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+              "locator": {
+                "kind": "paragraph",
+                "value": "word/document.xml#paragraph=12"
+              },
+              "scope": "SYNTHETIC TEST FIXTURE ONLY",
+              "notes": "Synthetic test evidence; not a scientific source."
+            }
+          ]
+        },
+        {
+          "code": "MODEL_CONSTRUCTION_INPUT_MISSING",
+          "field_path": "model_recipe.construction_steps.parameters.lattice_constant_angstrom",
+          "why_decisive": "The selected registered builder requires an explicit lattice_constant_angstrom; this value is not inferred.",
+          "minimum_question": "Provide a source-backed lattice_constant_angstrom or select an evidenced alternative construction route.",
+          "related_evidence_refs": [
+            {
+              "evidence_id": "synthetic-planner-evidence",
+              "source_type": "document",
+              "source_uri": "synthetic://frozen-manifest.docx",
+              "source_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+              "locator": {
+                "kind": "paragraph",
+                "value": "word/document.xml#paragraph=12"
+              },
+              "scope": "SYNTHETIC TEST FIXTURE ONLY",
+              "notes": "Synthetic test evidence; not a scientific source."
+            }
+          ]
+        },
+        {
+          "code": "MODEL_CONSTRUCTION_INPUT_MISSING",
+          "field_path": "model_recipe.construction_steps.parameters.vacuum_angstrom",
+          "why_decisive": "The selected registered builder requires an explicit vacuum_angstrom; this value is not inferred.",
+          "minimum_question": "Provide a source-backed vacuum_angstrom or select an evidenced alternative construction route.",
+          "related_evidence_refs": [
+            {
+              "evidence_id": "synthetic-planner-evidence",
+              "source_type": "document",
+              "source_uri": "synthetic://frozen-manifest.docx",
+              "source_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+              "locator": {
+                "kind": "paragraph",
+                "value": "word/document.xml#paragraph=12"
+              },
+              "scope": "SYNTHETIC TEST FIXTURE ONLY",
+              "notes": "Synthetic test evidence; not a scientific source."
+            }
+          ]
+        }
+      ],
+      "implementation_gaps": [],
+      "decision_proposals": []
+    },
+    "cu12sn1_multielement": {
+      "status": "TOOL_UNAVAILABLE",
+      "recipe_status": "BLOCKED",
+      "implementation_gaps": [
+        {
+          "code": "FINITE_CLUSTER_ALLOY_ORDERING_UNAVAILABLE",
+          "field_path": "model_recipe.composition",
+          "why_decisive": "The verified ASE route constructs unary isolated clusters only; it does not choose Cu/Sn occupancy or alloy ordering.",
+          "minimum_question": "A separately verified alloy-ordering route and source-backed/approved site ordering are required before Builder execution.",
+          "related_evidence_refs": [
+            {
+              "evidence_id": "synthetic-planner-evidence",
+              "source_type": "document",
+              "source_uri": "synthetic://frozen-manifest.docx",
+              "source_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+              "locator": {
+                "kind": "paragraph",
+                "value": "word/document.xml#paragraph=12"
+              },
+              "scope": "SYNTHETIC TEST FIXTURE ONLY",
+              "notes": "Synthetic test evidence; not a scientific source."
+            }
+          ]
+        },
+        {
+          "code": "FINITE_CLUSTER_ALLOY_ORDERING_UNAVAILABLE",
+          "field_path": "model_recipe.composition",
+          "why_decisive": "The registered ASE Builder is available only for unary isolated clusters; it cannot assign multi-element alloy sites.",
+          "minimum_question": "Use a verified alloy-ordering tool only after its callable API and approved chemical-ordering inputs are available.",
+          "related_evidence_refs": [
+            {
+              "evidence_id": "synthetic-planner-evidence",
+              "source_type": "document",
+              "source_uri": "synthetic://frozen-manifest.docx",
+              "source_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+              "locator": {
+                "kind": "paragraph",
+                "value": "word/document.xml#paragraph=12"
+              },
+              "scope": "SYNTHETIC TEST FIXTURE ONLY",
+              "notes": "Synthetic test evidence; not a scientific source."
+            }
+          ]
+        }
+      ],
+      "construction_steps": [],
+      "execution_status": "IMPLEMENTATION_GAP",
+      "execution_diagnostics": [
+        {
+          "code": "RECIPE_NOT_EXECUTABLE",
+          "message": "ModelRecipe status 'BLOCKED' is not executable."
+        }
+      ],
+      "output_dir_exists": false,
+      "candidate_files": []
+    },
+    "conflicting_shape_claims": {
+      "status": "DECISION_REQUIRED",
+      "recipe_status": "DRAFT",
+      "construction_steps": [],
+      "decision_proposals": [
+        {
+          "classification": "GENUINE_SCIENTIFIC_DECISION",
+          "decision_id": "model-recipe-choice-1c18d466c0db8f83",
+          "subject": "model_recipe.construction_steps.parameters.shape",
+          "question": "Which source-backed shape value should define the finite-cluster geometry? The Planner will not select a first option or use an ASE default.",
+          "options": [
+            {
+              "candidate_id": "option-01-d399fe64",
+              "value": "icosahedron",
+              "evidence_refs": [
+                {
+                  "evidence_id": "synthetic-planner-evidence",
+                  "source_type": "document",
+                  "source_uri": "synthetic://frozen-manifest.docx",
+                  "source_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+                  "locator": {
+                    "kind": "paragraph",
+                    "value": "word/document.xml#paragraph=12"
+                  },
+                  "scope": "SYNTHETIC TEST FIXTURE ONLY",
+                  "notes": "Synthetic test evidence; not a scientific source."
+                }
+              ],
+              "advantages": [],
+              "disadvantages": [],
+              "impact": [
+                "Impact is not established by the supplied evidence."
+              ],
+              "recommendation_rationale": "No option is recommended: this planner does not rank scientific alternatives without comparative evidence.",
+              "assessment_status": "NOT_ASSESSED"
+            },
+            {
+              "candidate_id": "option-02-e08b68bb",
+              "value": "decahedron",
+              "evidence_refs": [
+                {
+                  "evidence_id": "synthetic-planner-evidence",
+                  "source_type": "document",
+                  "source_uri": "synthetic://frozen-manifest.docx",
+                  "source_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+                  "locator": {
+                    "kind": "paragraph",
+                    "value": "word/document.xml#paragraph=12"
+                  },
+                  "scope": "SYNTHETIC TEST FIXTURE ONLY",
+                  "notes": "Synthetic test evidence; not a scientific source."
+                }
+              ],
+              "advantages": [],
+              "disadvantages": [],
+              "impact": [
+                "Impact is not established by the supplied evidence."
+              ],
+              "recommendation_rationale": "No option is recommended: this planner does not rank scientific alternatives without comparative evidence.",
+              "assessment_status": "NOT_ASSESSED"
+            }
+          ],
+          "source_evidence_refs": [
+            {
+              "evidence_id": "synthetic-planner-evidence",
+              "source_type": "document",
+              "source_uri": "synthetic://frozen-manifest.docx",
+              "source_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+              "locator": {
+                "kind": "paragraph",
+                "value": "word/document.xml#paragraph=12"
+              },
+              "scope": "SYNTHETIC TEST FIXTURE ONLY",
+              "notes": "Synthetic test evidence; not a scientific source."
+            }
+          ],
+          "recommended_option_id": null,
+          "recommendation_rationale": "No evidence-supported ranking is available; approval is required without a fabricated recommendation.",
+          "decision_record": {
+            "decision_id": "model-recipe-choice-1c18d466c0db8f83",
+            "subject": "model_recipe.construction_steps.parameters.shape",
+            "selection_mode": "C_MISSING_DECISIVE_INFORMATION",
+            "status": "AWAITING_USER_APPROVAL",
+            "selected_value": null,
+            "source_evidence_refs": [
+              {
+                "evidence_id": "synthetic-planner-evidence",
+                "source_type": "document",
+                "source_uri": "synthetic://frozen-manifest.docx",
+                "source_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+                "locator": {
+                  "kind": "paragraph",
+                  "value": "word/document.xml#paragraph=12"
+                },
+                "scope": "SYNTHETIC TEST FIXTURE ONLY",
+                "notes": "Synthetic test evidence; not a scientific source."
+              }
+            ],
+            "policy_ref": null,
+            "applicable_scope": "Project Run synthetic-run-t2-t3-combined",
+            "candidates": [
+              {
+                "candidate_id": "option-01-d399fe64",
+                "value": "icosahedron",
+                "evidence_refs": [
+                  {
+                    "evidence_id": "synthetic-planner-evidence",
+                    "source_type": "document",
+                    "source_uri": "synthetic://frozen-manifest.docx",
+                    "source_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+                    "locator": {
+                      "kind": "paragraph",
+                      "value": "word/document.xml#paragraph=12"
+                    },
+                    "scope": "SYNTHETIC TEST FIXTURE ONLY",
+                    "notes": "Synthetic test evidence; not a scientific source."
+                  }
+                ],
+                "compatibility_status": "NOT_ASSESSED"
+              },
+              {
+                "candidate_id": "option-02-e08b68bb",
+                "value": "decahedron",
+                "evidence_refs": [
+                  {
+                    "evidence_id": "synthetic-planner-evidence",
+                    "source_type": "document",
+                    "source_uri": "synthetic://frozen-manifest.docx",
+                    "source_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+                    "locator": {
+                      "kind": "paragraph",
+                      "value": "word/document.xml#paragraph=12"
+                    },
+                    "scope": "SYNTHETIC TEST FIXTURE ONLY",
+                    "notes": "Synthetic test evidence; not a scientific source."
+                  }
+                ],
+                "compatibility_status": "NOT_ASSESSED"
+              }
+            ],
+            "excluded_candidates": [],
+            "assumptions": [],
+            "uncertainties": [
+              "Multiple evidence-backed alternatives remain; the planner has not selected one."
+            ],
+            "requires_user_approval": true,
+            "approval_ref": null,
+            "missing_information": [
+              "model_recipe.construction_steps.parameters.shape"
+            ],
+            "minimum_questions": [
+              {
+                "question_id": "model-recipe-choice-1c18d466c0db8f83-question",
+                "question": "Which source-backed shape value should define the finite-cluster geometry? The Planner will not select a first option or use an ASE default.",
+                "field_path": "model_recipe.construction_steps.parameters.shape",
+                "answer_type": "user_scientific_decision"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

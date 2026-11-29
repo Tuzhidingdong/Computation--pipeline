@@ -1,0 +1,35 @@
+﻿{
+  "cu13_complete_chain": {
+    "status": "READY",
+    "recipe_status": "READY_FOR_REVIEW",
+    "execution_status": "FAILED_VALIDATION",
+    "candidate": null,
+    "output_dir_exists": null,
+    "candidate_files": null
+  },
+  "cu13_missing_parameters": {
+    "status": "BLOCKED",
+    "recipe_status": "BLOCKED",
+    "execution_status": null,
+    "candidate": null,
+    "output_dir_exists": null,
+    "candidate_files": null
+  },
+  "cu12sn1_multielement": {
+    "status": "TOOL_UNAVAILABLE",
+    "recipe_status": "BLOCKED",
+    "execution_status": "IMPLEMENTATION_GAP",
+    "candidate": null,
+    "output_dir_exists": false,
+    "candidate_files": []
+  },
+  "conflicting_shape_claims": {
+    "status": "DECISION_REQUIRED",
+    "recipe_status": "DRAFT",
+    "execution_status": null,
+    "candidate": null,
+    "output_dir_exists": null,
+    "candidate_files": null
+  }
+}
+

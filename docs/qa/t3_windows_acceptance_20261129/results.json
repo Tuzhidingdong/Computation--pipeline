@@ -1,0 +1,49 @@
+{
+  "task": "T3-WINDOWS local acceptance (tester only)",
+  "authority_comments": ["7254902368", "7254798338"],
+  "environment": {
+    "windows": "Windows 10 Enterprise G build 19044",
+    "python": "3.12.4",
+    "pytest": "9.2.0",
+    "ase": "3.29.0",
+    "dependencies_installed_or_upgraded": false,
+    "source_or_config_modified": false
+  },
+  "checkouts": [
+    {"label": "T3", "branch": "parallel/structure-builder-adapter-20261129", "sha": "666d8cfe70eba8d719bb9b23bc56f3fcc641cdac", "status_before": "", "status_after": "", "result": "PASS"},
+    {"label": "T2", "branch": "parallel/model-recipe-planner-20261129", "sha": "3dddebb3480927ff5d16d2b9a0a48b50cc7bfdc4", "status_before": "", "status_after": "", "result": "NOT RUN (no standalone command in dispatch)"},
+    {"label": "COMBO", "branch": "agent-b/finite-cluster-t2-t3-combined-20261129", "sha": "cf7c90d1bfa53ba816b4b152755bebd931409943", "status_before": "", "status_after": "", "result": "PASS"}
+  ],
+  "t3": {
+    "pytest_command": "python -m pytest -q tests/scientific_planning/test_structure_generation_adapter.py",
+    "exit_code": 0,
+    "counts": "17 passed, 1 skipped, 3 subtests passed",
+    "route": {"status": "SUPPORTED", "entrypoint": "build_finite_metal_cluster", "provider": "ASE native ase.cluster constructors (unary isolated clusters only)"},
+    "execute_model_recipe": {"status": "STRUCTURES_BUILT", "candidate_sha256": "7c032dd8980874fdd35776f25eb5dbfe82a60e12419ca7ad4f3a2b06dfdfd918", "atom_count": 13, "composition": {"Cu": 13}, "readback": "PASS", "classification": "SYNTHETIC"},
+    "ase_paths": {
+      "icosahedron": {"sha256": "3c35fbb1614d14f86a65b15168bc56aa054d7b3c3cb0bad57fc6e700a1adea03", "atom_count": 13, "composition": {"Cu": 13}, "pbc": [false, false, false], "max_readback_delta_angstrom": 4.704556744172805e-09},
+      "decahedron": {"sha256": "5e5bda5c6f53d085d849a7f04a99cea4720b2188e23b4b1a6b08f1124811caf0", "atom_count": 7, "composition": {"Cu": 7}, "pbc": [false, false, false], "max_readback_delta_angstrom": 4.744606485473923e-09},
+      "octahedron": {"sha256": "e93758348f20dcd39f219c3fd386cd21ff91684b4860089308b4cb4e3f2504b5", "atom_count": 19, "composition": {"Cu": 19}, "pbc": [false, false, false], "max_readback_delta_angstrom": 0.0},
+      "wulff": {"sha256": "2a44ee4ceb8ca4c15bcd3d570d7ea12793a3dcdad5be2c83de6157f97fa3ea8e", "atom_count": 13, "composition": {"Cu": 13}, "pbc": [false, false, false], "max_readback_delta_angstrom": 1.7763568394002505e-15, "surfaces": [[1,0,0],[1,1,0],[1,1,1]], "surface_energies_ev_angstrom2": [1.0,1.2,1.4], "classification": "SYNTHETIC_NOT_CORR"}
+    }
+  },
+  "combo": {
+    "pytest_command": "python -m pytest -q tests/scientific_planning/test_structure_generation_adapter.py tests/scientific_planning/test_model_recipe_planner.py",
+    "exit_code": 0,
+    "counts": "41 passed, 3 subtests passed",
+    "planner_chain": {
+      "cu13_complete": {"planner_status": "READY", "recipe_status": "READY_FOR_REVIEW", "execution_status": "STRUCTURES_BUILT", "candidate_sha256": "303b11babbf30a9b7c25e87a36b1d0bd41343b2f5f4c0281e76c1188fa4de946"},
+      "cu13_missing_parameters": {"planner_status": "BLOCKED", "recipe_status": "BLOCKED", "construction_steps": [], "evidence_gap_codes": ["MODEL_CONSTRUCTION_INPUT_MISSING"], "missing_fields": ["shape", "lattice_constant_angstrom", "vacuum_angstrom"]},
+      "cu12sn1": {"planner_status": "TOOL_UNAVAILABLE", "recipe_status": "BLOCKED", "construction_steps": [], "gap_codes": ["FINITE_CLUSTER_ALLOY_ORDERING_UNAVAILABLE"], "execution_status": "IMPLEMENTATION_GAP", "output_dir_exists": false, "candidate_files": 0},
+      "conflicting_shape_claims": {"planner_status": "DECISION_REQUIRED", "recipe_status": "DRAFT", "construction_steps": [], "decision_classification": "GENUINE_SCIENTIFIC_DECISION", "recommended_option_id": null}
+    },
+    "ase_paths_same_as_t3": true
+  },
+  "exclusions": {
+    "cp2k_hpc_slurm_ssh": "NOT RUN",
+    "corr_scientific_data": "NOT USED",
+    "scientific_approval": "NONE",
+    "pr_merge": "NONE",
+    "source_edits": "NONE"
+  }
+}

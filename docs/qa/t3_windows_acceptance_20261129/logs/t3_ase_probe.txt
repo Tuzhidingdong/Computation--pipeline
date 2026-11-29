@@ -1,0 +1,63 @@
+﻿{
+  "head": "666d8cfe70eba8d719bb9b23bc56f3fcc641cdac",
+  "route_status": "SUPPORTED",
+  "cases": {
+    "icosahedron": {
+      "invoke_status": "STRUCTURE_BUILT_FOR_REVIEW",
+      "atom_count": 13,
+      "composition": {
+        "Cu": 13
+      },
+      "pbc": [
+        false,
+        false,
+        false
+      ],
+      "sha256": "3c35fbb1614d14f86a65b15168bc56aa054d7b3c3cb0bad57fc6e700a1adea03",
+      "readback_max_coordinate_delta_angstrom": 4.704556744172805e-09
+    },
+    "decahedron": {
+      "invoke_status": "STRUCTURE_BUILT_FOR_REVIEW",
+      "atom_count": 7,
+      "composition": {
+        "Cu": 7
+      },
+      "pbc": [
+        false,
+        false,
+        false
+      ],
+      "sha256": "5e5bda5c6f53d085d849a7f04a99cea4720b2188e23b4b1a6b08f1124811caf0",
+      "readback_max_coordinate_delta_angstrom": 4.744606485473923e-09
+    },
+    "octahedron": {
+      "invoke_status": "STRUCTURE_BUILT_FOR_REVIEW",
+      "atom_count": 19,
+      "composition": {
+        "Cu": 19
+      },
+      "pbc": [
+        false,
+        false,
+        false
+      ],
+      "sha256": "e93758348f20dcd39f219c3fd386cd21ff91684b4860089308b4cb4e3f2504b5",
+      "readback_max_coordinate_delta_angstrom": 0.0
+    },
+    "wulff": {
+      "invoke_status": "STRUCTURE_BUILT_FOR_REVIEW",
+      "atom_count": 13,
+      "composition": {
+        "Cu": 13
+      },
+      "pbc": [
+        false,
+        false,
+        false
+      ],
+      "sha256": "2a44ee4ceb8ca4c15bcd3d570d7ea12793a3dcdad5be2c83de6157f97fa3ea8e",
+      "readback_max_coordinate_delta_angstrom": 1.7763568394002505e-15
+    }
+  }
+}
+

@@ -1,0 +1,203 @@
+{
+  "classification": "SYNTHETIC_TEST_FIXTURE_NOT_CORR_SCIENCE",
+  "checkout": "F:\\cp2k practical\\outputs\\cp_pr23_20261129\\checkouts\\t3",
+  "head": "666d8cfe70eba8d719bb9b23bc56f3fcc641cdac",
+  "route": {
+    "status": "SUPPORTED",
+    "provider": "ASE native ase.cluster constructors (unary isolated clusters only)",
+    "entrypoint": "build_finite_metal_cluster",
+    "dependencies": [
+      "ase>=3.23"
+    ],
+    "reason": null
+  },
+  "cases": {
+    "icosahedron": {
+      "parameters": {
+        "shape": "icosahedron",
+        "element": "Cu",
+        "lattice_constant_angstrom": 3.615,
+        "vacuum_angstrom": 5.0,
+        "number_of_shells": 2
+      },
+      "invoke_status": "STRUCTURE_BUILT_FOR_REVIEW",
+      "builder_api": "ase.cluster.Icosahedron",
+      "output_exists": true,
+      "sha256": "3c35fbb1614d14f86a65b15168bc56aa054d7b3c3cb0bad57fc6e700a1adea03",
+      "size_bytes": 980,
+      "atom_count": 13,
+      "composition": {
+        "Cu": 13
+      },
+      "pbc": [
+        false,
+        false,
+        false
+      ],
+      "finite_coordinates": true,
+      "readback_max_coordinate_delta_angstrom": 4.704556744172805e-09,
+      "builder_reported_sha256": "3c35fbb1614d14f86a65b15168bc56aa054d7b3c3cb0bad57fc6e700a1adea03",
+      "builder_reported_atom_count": 13,
+      "builder_reported_composition": {
+        "Cu": 13
+      },
+      "builder_validation": {
+        "status": "PASS",
+        "readback": "PASS",
+        "cartesian_coordinate_tolerance_angstrom": 1e-08,
+        "max_cartesian_coordinate_delta_angstrom": 4.704556744172805e-09,
+        "atom_count_match": true,
+        "composition_match": true,
+        "pbc_match": true,
+        "finite_coordinates": true
+      }
+    },
+    "decahedron": {
+      "parameters": {
+        "shape": "decahedron",
+        "element": "Cu",
+        "lattice_constant_angstrom": 3.615,
+        "vacuum_angstrom": 5.0,
+        "p": 2,
+        "q": 1,
+        "r": 0
+      },
+      "invoke_status": "STRUCTURE_BUILT_FOR_REVIEW",
+      "builder_api": "ase.cluster.Decahedron",
+      "output_exists": true,
+      "sha256": "5e5bda5c6f53d085d849a7f04a99cea4720b2188e23b4b1a6b08f1124811caf0",
+      "size_bytes": 522,
+      "atom_count": 7,
+      "composition": {
+        "Cu": 7
+      },
+      "pbc": [
+        false,
+        false,
+        false
+      ],
+      "finite_coordinates": true,
+      "readback_max_coordinate_delta_angstrom": 4.744606485473923e-09,
+      "builder_reported_sha256": "5e5bda5c6f53d085d849a7f04a99cea4720b2188e23b4b1a6b08f1124811caf0",
+      "builder_reported_atom_count": 7,
+      "builder_reported_composition": {
+        "Cu": 7
+      },
+      "builder_validation": {
+        "status": "PASS",
+        "readback": "PASS",
+        "cartesian_coordinate_tolerance_angstrom": 1e-08,
+        "max_cartesian_coordinate_delta_angstrom": 4.744606485473923e-09,
+        "atom_count_match": true,
+        "composition_match": true,
+        "pbc_match": true,
+        "finite_coordinates": true
+      }
+    },
+    "octahedron": {
+      "parameters": {
+        "shape": "octahedron",
+        "element": "Cu",
+        "lattice_constant_angstrom": 3.615,
+        "vacuum_angstrom": 5.0,
+        "length": 3,
+        "cutoff": 0
+      },
+      "invoke_status": "STRUCTURE_BUILT_FOR_REVIEW",
+      "builder_api": "ase.cluster.Octahedron",
+      "output_exists": true,
+      "sha256": "e93758348f20dcd39f219c3fd386cd21ff91684b4860089308b4cb4e3f2504b5",
+      "size_bytes": 1145,
+      "atom_count": 19,
+      "composition": {
+        "Cu": 19
+      },
+      "pbc": [
+        false,
+        false,
+        false
+      ],
+      "finite_coordinates": true,
+      "readback_max_coordinate_delta_angstrom": 0.0,
+      "builder_reported_sha256": "e93758348f20dcd39f219c3fd386cd21ff91684b4860089308b4cb4e3f2504b5",
+      "builder_reported_atom_count": 19,
+      "builder_reported_composition": {
+        "Cu": 19
+      },
+      "builder_validation": {
+        "status": "PASS",
+        "readback": "PASS",
+        "cartesian_coordinate_tolerance_angstrom": 1e-08,
+        "max_cartesian_coordinate_delta_angstrom": 0.0,
+        "atom_count_match": true,
+        "composition_match": true,
+        "pbc_match": true,
+        "finite_coordinates": true
+      }
+    },
+    "wulff": {
+      "parameters": {
+        "shape": "wulff",
+        "element": "Cu",
+        "lattice_constant_angstrom": 3.615,
+        "vacuum_angstrom": 5.0,
+        "surfaces": [
+          [
+            1,
+            0,
+            0
+          ],
+          [
+            1,
+            1,
+            0
+          ],
+          [
+            1,
+            1,
+            1
+          ]
+        ],
+        "surface_energies_ev_angstrom2": [
+          1.0,
+          1.2,
+          1.4
+        ],
+        "target_atom_count": 13,
+        "lattice_structure": "fcc",
+        "rounding": "closest"
+      },
+      "invoke_status": "STRUCTURE_BUILT_FOR_REVIEW",
+      "builder_api": "ase.cluster.wulff.wulff_construction",
+      "output_exists": true,
+      "sha256": "2a44ee4ceb8ca4c15bcd3d570d7ea12793a3dcdad5be2c83de6157f97fa3ea8e",
+      "size_bytes": 818,
+      "atom_count": 13,
+      "composition": {
+        "Cu": 13
+      },
+      "pbc": [
+        false,
+        false,
+        false
+      ],
+      "finite_coordinates": true,
+      "readback_max_coordinate_delta_angstrom": 1.7763568394002505e-15,
+      "builder_reported_sha256": "2a44ee4ceb8ca4c15bcd3d570d7ea12793a3dcdad5be2c83de6157f97fa3ea8e",
+      "builder_reported_atom_count": 13,
+      "builder_reported_composition": {
+        "Cu": 13
+      },
+      "builder_validation": {
+        "status": "PASS",
+        "readback": "PASS",
+        "cartesian_coordinate_tolerance_angstrom": 1e-08,
+        "max_cartesian_coordinate_delta_angstrom": 1.7763568394002505e-15,
+        "atom_count_match": true,
+        "composition_match": true,
+        "pbc_match": true,
+        "finite_coordinates": true
+      }
+    }
+  }
+}

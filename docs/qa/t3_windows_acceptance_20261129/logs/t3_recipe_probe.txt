@@ -1,0 +1,19 @@
+﻿{
+  "status": "STRUCTURES_BUILT",
+  "candidates": [
+    {
+      "path": "F:\\cp2k practical\\outputs\\cp_pr23_20261129\\artifacts\\t3_recipe\\t3_recipe_execution\\synthetic-metal-cluster\\candidate-records\\synthetic-metal-cluster-candidate-001.extxyz",
+      "exists": true,
+      "sha256": "7c032dd8980874fdd35776f25eb5dbfe82a60e12419ca7ad4f3a2b06dfdfd918",
+      "declared_sha256": "7c032dd8980874fdd35776f25eb5dbfe82a60e12419ca7ad4f3a2b06dfdfd918",
+      "atom_count": 13,
+      "composition": {
+        "Cu": 13
+      },
+      "builder_id": "ase_finite_metal_cluster",
+      "readback": "PASS",
+      "data_classification": "SYNTHETIC"
+    }
+  ]
+}
+
