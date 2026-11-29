@@ -178,13 +178,23 @@ class WorkflowController:
                 task=json.loads(row["task_json"]); deps=json.loads(row["dependencies_json"])
                 if any(self.store.task(rid,d)["status"]!="COMPLETED" for d in deps):
                     self.store.update_task(rid,tid,"BLOCKED",error="Dependency has not completed."); continue
-                preflight=self.adapter.preflight(task)
+                runtime=self._decode_runtime(row)
+                handoff = runtime.get("prepared_input_handoff")
+                if handoff is not None:
+                    prepared_preflight = getattr(self.adapter, "preflight_prepared", None)
+                    if not callable(prepared_preflight):
+                        preflight = {"ready": False, "status": "BLOCKED",
+                                     "reason": "adapter cannot consume a persisted prepared-input handoff"}
+                    else:
+                        preflight = prepared_preflight(task, handoff)
+                else:
+                    preflight=self.adapter.preflight(task)
                 if not preflight.get("ready"):
                     reason=str(preflight.get("reason") or preflight.get("status") or "real runtime unavailable")
                     outcome="UNAVAILABLE" if str(preflight.get("status","")).upper()=="UNAVAILABLE" else "BLOCKED"
                     self.store.update_task(rid,tid,outcome,error=reason); self.store.set_run_status(rid,outcome)
                     self.store.event(rid,tid,"PREFLIGHT_BLOCKED",{"reason":reason}); return outcome
-                runtime=self._decode_runtime(row); existing=row.get("job_id")
+                existing=row.get("job_id")
                 aid=self.store.attempt_start(rid,tid,existing)
                 def on_intent(details): self.store.persist_submission_intent(rid,tid,details)
                 def on_job(job_id,details): self.store.persist_job_id(rid,tid,job_id,details)

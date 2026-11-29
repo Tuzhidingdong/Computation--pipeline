@@ -22,6 +22,7 @@ from .models import (
 from .real_adapters import RealCSTAdapter, RealDataAnalysisAdapter, load_data_analysis_api
 from .runtime_config import load_runtime_config, validate_runtime_for_backend
 from .workflow import ExecutionResult
+from .prepared_input import validate_prepared_input_handoff
 
 
 class RealWorkflowUnavailable(RuntimeError):
@@ -192,13 +193,14 @@ class RealCP2KWorkflowAdapter:
                 )
             # Validate exact public upstream callables without creating Artifacts or submitting jobs.
             builder_cls, workflows, _style = self.cst._load_components()
-            if not callable(getattr(builder_cls, "build_finite_system", None)):
+            prepared_mode = bool(getattr(self, "_prepared_execution", False))
+            if not prepared_mode and not callable(getattr(builder_cls, "build_finite_system", None)):
                 raise RealWorkflowUnavailable("chem-scitoolkit CP2KInputBuilder.build_finite_system is unavailable")
             try:
                 import ase  # noqa: F401
             except ImportError as exc:
                 raise RealWorkflowUnavailable("ASE is required to read structure/optimized-geometry files") from exc
-            if isinstance(self.cst, RealCSTAdapter) and shutil.which("cp2klint") is None:
+            if not prepared_mode and isinstance(self.cst, RealCSTAdapter) and shutil.which("cp2klint") is None:
                 raise RealWorkflowUnavailable(
                     "chem-scitoolkit input validation requires cp2k-input-tools executable 'cp2klint' on local PATH"
                 )
@@ -404,6 +406,8 @@ class RealCP2KWorkflowAdapter:
         return dict(stage)
 
     def _prepare_task(self, task: Mapping[str, Any], runtime_state: Mapping[str, Any] | None) -> dict[str, Any]:
+        if runtime_state and runtime_state.get("prepared_input_handoff"):
+            return self._prepare_prepared_task(task, runtime_state)
         cached = self._prepared.get(str(task["task_id"]))
         if cached:
             return cached
@@ -594,6 +598,196 @@ class RealCP2KWorkflowAdapter:
             "resources": self.resources,
             "python_executable": self.runtime.get("python_executable") or sys.executable,
             "run_type": stage_type,
+        }
+        self._prepared[str(task["task_id"])] = data
+        return data
+
+    def _verify_prepared_input_handoff(self, task: Mapping[str, Any], value: Mapping[str, Any]) -> dict[str, Any]:
+        """Re-resolve the exact input and approved parent through Data_analysis before staging."""
+        from .prepared_input import canonical_json_sha256
+
+        handoff = validate_prepared_input_handoff(value)
+        if str(task.get("task_id")) != handoff["task_id"] or str(task.get("stage_id")) != handoff["stage_id"]:
+            raise RealWorkflowUnavailable("prepared input handoff task/stage identity mismatch")
+        if handoff["plan_id"] != str(self.plan.plan_id) or handoff["plan_sha256"] != str(self.plan.sha256):
+            raise RealWorkflowUnavailable("prepared input handoff CalculationPlan identity/SHA mismatch")
+        supplied_plan_path = Path(handoff["plan_path"]).expanduser()
+        if supplied_plan_path.is_symlink():
+            raise RealWorkflowUnavailable("frozen CalculationPlan path must not be a symlink")
+        plan_path = supplied_plan_path.resolve(strict=True)
+        if not plan_path.is_file() or _sha(plan_path).lower() != handoff["plan_file_sha256"]:
+            raise RealWorkflowUnavailable("frozen CalculationPlan file SHA-256 mismatch")
+        if str(handoff["data_analysis_project_root"]) != str(self.da_project_root):
+            raise RealWorkflowUnavailable("prepared input handoff Data_analysis project root mismatch")
+        profile_ref = str(self.plan.execution.get("resources", {}).get("profile") or "")
+        if handoff["backend_id"] != self.backend_id or handoff["resource_profile"] != profile_ref:
+            raise RealWorkflowUnavailable("prepared input handoff backend/resource profile mismatch")
+        if canonical_json_sha256(self.resources) != handoff["resource_profile_sha256"]:
+            raise RealWorkflowUnavailable("configured resource profile contents changed after handoff creation")
+        if handoff.get("input_linter_result", {}).get("status") != "passed":
+            raise RealWorkflowUnavailable("prepared CP2K input lacks a passing pinned CST parser/linter result")
+
+        structure_ref = ArtifactRef(
+            artifact_id=handoff["structure_artifact_id"],
+            sha256=handoff["structure_sha256"],
+            source_system="Data_analysis",
+        )
+        input_ref = ArtifactRef(
+            artifact_id=handoff["input_artifact_id"],
+            sha256=handoff["input_sha256"],
+            format_id="cp2k_input",
+            source_system="Data_analysis",
+        )
+        structure_path = Path(self.da.resolve_artifact_path(structure_ref)).resolve(strict=True)
+        input_path = Path(self.da.resolve_artifact_path(input_ref)).resolve(strict=True)
+        if not structure_path.is_file() or _sha(structure_path).lower() != handoff["structure_sha256"]:
+            raise RealWorkflowUnavailable("approved structure Artifact failed official resolver/SHA verification")
+        if not input_path.is_file() or _sha(input_path).lower() != handoff["input_sha256"]:
+            raise RealWorkflowUnavailable("prepared CP2K input Artifact failed official resolver/SHA verification")
+        recorded_input_path = Path(handoff["input_resolved_path"]).expanduser().resolve(strict=True)
+        if recorded_input_path != input_path:
+            raise RealWorkflowUnavailable("Data_analysis resolver path differs from the recorded prepared input path")
+
+        runtime_files = dict(self.runtime.get("input_files") or {})
+        method = dict(self.plan.method)
+        verified_dependencies = []
+        for role, plan_name_key in (("basis", "basis_file_name"), ("potential", "potential_file_name")):
+            supplied = runtime_files.get(role)
+            if not supplied:
+                raise RealWorkflowUnavailable(f"runtime input_files.{role} is required for prepared execution")
+            candidate = Path(str(supplied)).expanduser()
+            if candidate.is_symlink():
+                raise RealWorkflowUnavailable(f"{role} dependency must not be a symlink")
+            dependency_path = candidate.resolve(strict=True)
+            if not dependency_path.is_file():
+                raise RealWorkflowUnavailable(f"{role} dependency is not a regular file")
+            expected_name = str(method[plan_name_key])
+            if dependency_path.name != expected_name:
+                raise RealWorkflowUnavailable(f"{role} dependency basename differs from the frozen CalculationPlan")
+            dependency = next(item for item in handoff["dependencies"] if item["role"] == role)
+            if (
+                Path(dependency["path"]).expanduser().resolve(strict=True) != dependency_path
+                or dependency["basename"] != dependency_path.name
+                or dependency["size_bytes"] != dependency_path.stat().st_size
+                or _sha(dependency_path).lower() != dependency["sha256"]
+            ):
+                raise RealWorkflowUnavailable(f"{role} dependency path/size/SHA differs from the prepared handoff")
+            verified_dependencies.append({"role": role, "path": dependency_path, "name": dependency_path.name})
+
+        return {
+            "handoff": handoff,
+            "structure_ref": structure_ref,
+            "input_ref": input_ref,
+            "structure_path": structure_path,
+            "input_path": input_path,
+            "dependencies": verified_dependencies,
+        }
+
+    def preflight_prepared(
+        self, task: Mapping[str, Any], handoff: Mapping[str, Any], *, hpc_preflight: bool = True,
+    ) -> Mapping[str, Any]:
+        """Read-only preflight for a previously prepared Artifact; never builds or registers input.
+
+        hpc_preflight=False is the local Windows API/SHA acceptance mode: it verifies
+        all local inputs and configuration without opening an SSH/SCP connection.
+        """
+        try:
+            self._verify_prepared_input_handoff(task, handoff)
+            self._prepared_execution = True
+            if hpc_preflight:
+                return self.preflight(task)
+            if not self.project_root.is_dir() or not self.active_project_root.is_dir():
+                raise RealWorkflowUnavailable("Data_analysis and local HPC project roots must both exist")
+            return {
+                "ready": True, "status": "LOCAL_PREPARED_INPUT_VERIFIED",
+                "backend": self.backend_id, "resource_profile": self.plan.execution.get("resources", {}).get("profile"),
+                "input_artifact_id": handoff.get("input_artifact_id"),
+                "input_sha256": handoff.get("input_sha256"),
+                "ssh_or_scp_opened": False, "scheduler_submission": "NOT_REQUESTED",
+            }
+        except Exception as exc:
+            return {"ready": False, "status": "BLOCKED", "reason": f"{type(exc).__name__}: {exc}"}
+
+    def _prepare_prepared_task(
+        self, task: Mapping[str, Any], runtime_state: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Build only the HPC staging manifest around existing, SHA-verified Artifacts."""
+        verified = self._verify_prepared_input_handoff(
+            task, runtime_state["prepared_input_handoff"]
+        )
+        self._prepared_execution = True
+        handoff = verified["handoff"]
+        stage = self._stage_spec(task)
+        stage_type = "GEO_OPT" if task["operation"] == "cp2k.geo_opt" else "ENERGY"
+        input_name = "input.inp"
+        output_files = dict(stage.get("output_files") or {})
+        output_files.setdefault("cp2k_output", "cp2k.out")
+        output_files.setdefault("slurm_stdout", "wcl-JOB_ID.out" if self.backend_id == "beilong" else "slurm-JOB_ID.out")
+        output_files.setdefault("slurm_stderr", "wcl-JOB_ID.err" if self.backend_id == "beilong" else "slurm-JOB_ID.err")
+        if task["operation"] == "cp2k.geo_opt":
+            output_files.setdefault("optimized_structure", "optimized_structure.xyz")
+        runtime_files = dict(self.runtime.get("input_files") or {})
+        script_name = "job.slurm"
+        script_path = self.active_project_root / ".pipeline" / "staging" / str(task["task_id"]) / script_name
+        if self.backend_id == "beilong":
+            profile = self.backend_config
+            header = Path(str(profile["privacy_header_template"])).read_text(encoding="utf-8")
+            script = render_beilong_cp2k_script(
+                header, allowed_workspace_root=str(profile["allowed_workspace_root"]),
+                remote_workdir=str((runtime_state or {}).get("remote_workdir") or self.hpc._new_remote_workdir(str(task["task_id"]))),
+                resources=self.resources, module_init_path=str(profile["module_init_path"]),
+                input_name=input_name, output_name=str(output_files["cp2k_output"]),
+                cp2k_executable=str(profile.get("cp2k_executable", "cp2k.psmp")),
+                cp2k_data_dir="__WORKDIR__" if runtime_files.get("basis") else (
+                    str(profile.get("remote_cp2k_data_dir")) if profile.get("remote_cp2k_data_dir") else None
+                ),
+            )
+        else:
+            template = Path(str(self.backend_config["slurm_template"])).read_text(encoding="utf-8")
+            script = render_ucas_cp2k_script(
+                template, resources=self.resources, input_name=input_name,
+                output_name=str(output_files["cp2k_output"]),
+                cp2k_data_dir="__WORKDIR__" if runtime_files.get("basis") else (
+                    str(self.backend_config.get("remote_cp2k_data_dir")) if self.backend_config.get("remote_cp2k_data_dir") else None
+                ),
+            )
+        script_bytes = script.encode("utf-8")
+        script_path.parent.mkdir(parents=True, exist_ok=True)
+        if script_path.is_symlink():
+            raise RealWorkflowUnavailable("refusing a symlink prepared job script")
+        if script_path.exists():
+            if not script_path.is_file() or _sha(script_path).lower() != hashlib.sha256(script_bytes).hexdigest():
+                raise RealWorkflowUnavailable("existing prepared job script differs from the frozen runtime/backend profile")
+        else:
+            _atomic_new_file(script_path, script_bytes)
+
+        local_files = [{"path": str(verified["input_path"]), "name": input_name}]
+        local_files.extend(
+            {"path": str(item["path"]), "name": str(item["name"])}
+            for item in verified["dependencies"]
+        )
+        local_files.append({"path": str(script_path.resolve(strict=True)), "name": script_name})
+        structure_ref, input_ref = verified["structure_ref"], verified["input_ref"]
+        data = {
+            "structure_artifact_id": structure_ref.artifact_id,
+            "structure_sha256": structure_ref.sha256,
+            "cp2k_input_artifact_id": input_ref.artifact_id,
+            "cp2k_input_sha256": input_ref.sha256,
+            "registered_input_artifacts": [
+                {"artifact_id": ref.artifact_id, "sha256": ref.sha256,
+                 "uri": ref.uri, "format_id": ref.format_id}
+                for ref in (structure_ref, input_ref)
+            ],
+            "local_files": local_files,
+            "output_files": output_files,
+            "input_filename": input_name,
+            "job_script_name": script_name,
+            "job_script_sha256": hashlib.sha256(script_bytes).hexdigest(),
+            "resources": self.resources,
+            "python_executable": self.runtime.get("python_executable") or sys.executable,
+            "run_type": stage_type,
+            "prepared_input_handoff": handoff,
+            "prepared_input_reused": True,
         }
         self._prepared[str(task["task_id"])] = data
         return data

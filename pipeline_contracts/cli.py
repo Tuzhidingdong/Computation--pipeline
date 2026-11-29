@@ -116,6 +116,32 @@ def _project_cli(args) -> int:
                     "data_analysis_project_root", bound_artifact_root
                 ),
             )
+        elif args.project_action in {"preflight-prepared-inputs", "execute-prepared-inputs"}:
+            run_root = pipeline._run_root(args.project_run_id)
+            approval_stage = pipeline.lifecycle.stage(args.project_run_id, "MODEL_APPROVAL")
+            bound_artifact_root = (
+                approval_stage["outputs"].get("data_analysis_project_root")
+                or args.data_analysis_project_root
+            )
+            integrations = load_integration_factory(
+                args.integration_factory,
+                project_root=run_root, run_root=run_root,
+                factory_options={
+                    "source_root": args.data_analysis_source_root,
+                    "data_analysis_project_root": bound_artifact_root,
+                },
+            )
+            result = pipeline.execute_prepared_cp2k_inputs(
+                args.project_run_id,
+                data_analysis_api=integrations["data_analysis_api"],
+                data_analysis_project_root=integrations.get(
+                    "data_analysis_project_root", bound_artifact_root
+                ),
+                runtime_config=args.runtime_config,
+                authorize_submission=(args.project_action == "execute-prepared-inputs"),
+            )
+            if args.project_action == "execute-prepared-inputs" and not args.authorize_submit:
+                raise ValueError("execute-prepared-inputs requires explicit --authorize-submit")
         elif args.project_action == "status":
             result = pipeline.status(args.project_run_id)
         elif args.project_action == "review":
@@ -296,6 +322,26 @@ def main(argv=None):
                    help="existing Data_analysis project workspace; defaults to the root recorded at candidate approval")
     p.add_argument("--chem-scitoolkit-source-root", required=True,
                    help="clean chem-scitoolkit PR #1 checkout at the reviewed pinned commit")
+    for name in ("preflight-prepared-inputs", "execute-prepared-inputs"):
+        p=project_sub.add_parser(
+            name,
+            help=("read-only real HPC preflight for the already registered CP2K input" if name == "preflight-prepared-inputs"
+                  else "explicitly authorize execution of the already registered CP2K input through the existing Real HPC adapter"),
+        )
+        p.add_argument("project_run_id")
+        p.add_argument("--state-db", required=True)
+        p.add_argument("--output-root", required=True)
+        p.add_argument("--runtime-config", required=True,
+                       help="local-only runtime JSON; its Data_analysis source_root must point to the pinned PR #11 checkout")
+        p.add_argument("--integration-factory", required=True,
+                       help="module:function returning the pinned Data_analysis Artifact API")
+        p.add_argument("--data-analysis-source-root", required=True,
+                       help="clean Data_analysis PR #11 checkout at the pinned commit")
+        p.add_argument("--data-analysis-project-root",
+                       help="existing Data_analysis project workspace; defaults to the root recorded at approval")
+        if name == "execute-prepared-inputs":
+            p.add_argument("--authorize-submit", action="store_true", required=True,
+                           help="explicit authorization gate for HPC staging and Slurm submission")
     for name in ("status","review","report"):
         p=project_sub.add_parser(name)
         p.add_argument("project_run_id"); p.add_argument("--state-db",required=True)
