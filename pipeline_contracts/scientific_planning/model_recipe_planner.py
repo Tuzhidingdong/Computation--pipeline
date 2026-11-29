@@ -756,6 +756,12 @@ def plan_model_recipe_from_context(
             if selected_value is not None:
                 params[name] = deepcopy(selected_value)
                 parameter_sources[name] = deepcopy(selected_options[0]["evidence_refs"])
+            elif subject not in approved_by_subject and len(options) == 1:
+                # A unique confirmed source value is deterministic planning input,
+                # not an unapproved scientific choice. Only competing values need
+                # a DecisionRecord; never apply an unmatched/stale approval.
+                params[name] = deepcopy(options[0]["value"])
+                parameter_sources[name] = deepcopy(options[0]["evidence_refs"])
             elif len(options) > 1:
                 record, proposal = _decision_proposal(
                     field_path=subject,
