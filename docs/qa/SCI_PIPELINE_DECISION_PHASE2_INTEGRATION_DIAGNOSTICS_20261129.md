@@ -3,9 +3,9 @@
 **Snapshot:** 2026-11-29  
 **PR:** [#31](https://github.com/Tuzhidingdong/Computation--pipeline/pull/31)  
 **Integration branch:** `integration/t1-t4-evidence-dossier-20261129`  
-**Exact integration HEAD recorded here:** `3cbc9e5b5a6690b8c3b44daa9352f3391f67211f`  
+**Final PR #31 HEAD recorded here:** `e0dab9cadc5ef2f60b5587253c917b6418d08333`  
 **Task 4 fixed base:** `571b8f051d047babdae1b49aa1ad2dc598db2522`  
-**Disposition:** Phase A PASS; reviewed Stage 0 T4-FIX transplanted; Phase B implementation committed and awaiting exact-HEAD CI plus independent Agent C review. PR #31 remains Draft/open/unmerged.
+**Disposition:** Phase A PASS; Stage 0 transplanted; Phase B exact-current-HEAD hosted CI PASS; independent Agent C Phase-B review pending. PR #31 remains Draft/open/unmerged.
 
 ## 1. Phase A — source integration and provenance
 
@@ -111,3 +111,12 @@ This closes the hosted Phase-B exact-HEAD CI gate. The three environment-only li
 A read-only Agent C review has been requested against the exact CI-tested Phase-B HEAD `3cbc9e5b5a6690b8c3b44daa9352f3391f67211f` in [PR #31 comment 7255968318](https://github.com/Tuzhidingdong/Computation--pipeline/pull/31#issuecomment-7255968318). It specifically covers production Research/Dossier consumption, exact candidate EvidenceRefs, no fabricated assessment, Manifest/DOCX/Task4 SHA lineage, public approval to child Task2 round trip, and re-validation of Stage-0 F1/F2 Run-ownership guards after Phase-B additions.
 
 The Phase-2 report has been posted back on the original Task 4 PR #24 in [comment 7255970495](https://github.com/Tuzhidingdong/Computation--pipeline/pull/24#issuecomment-7255970495). **Execution is stopped after Phase B pending Agent C's verdict.** No Phase C/D changes are authorized or present in the integration snapshot.
+
+
+## 10. Final PR-head CI and review target update
+
+After the Phase-B code HEAD `3cbc9e5b5a6690b8c3b44daa9352f3391f67211f` passed CI run 46263125633, PR #31 advanced to `e0dab9cadc5ef2f60b5587253c917b6418d08333` with a documentation-only commit updating the Phase-B implementation report. The commit changes only `docs/qa/SCI_PIPELINE_DECISION_PHASE2_PHASE_B_DOSSIER_BRIDGE_20261129.md`; no production or test code changed.
+
+The current exact PR HEAD was then tested by [workflow run 46263362450](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46263362450) and **passed**. Full suite: **375 passed, 3 skipped, 6 warnings, 129 subtests passed in 13.12s**. Compileall `python -m compileall -q pipeline_contracts tests examples` also succeeded. The full 1,005-line/116,120-character job log is preserved in [CONTRACT_TESTS_RUN_46263362450_JOB_141347774709.log](ci_logs/CONTRACT_TESTS_RUN_46263362450_JOB_141347774709.log).
+
+The independent review target was updated to the current PR HEAD in [PR #31 comment 7255973353](https://github.com/Tuzhidingdong/Computation--pipeline/pull/31#issuecomment-7255973353). Agent C's verdict is still pending. No Phase C/D implementation was started.
