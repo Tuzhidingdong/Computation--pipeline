@@ -2040,40 +2040,64 @@ class ProjectPipeline:
             }
 
         controller = WorkflowController(self.store, adapter)
-        existing_workflow = workflow_stage["outputs"].get("workflow_run_id")
-        if existing_workflow:
-            workflow_run_id = str(existing_workflow)
-            workflow_info = self.store.run_info(workflow_run_id)
-            if (
-                workflow_info.get("execution_mode") != "real"
-                or workflow_info.get("plan_id") != plan.plan_id
-                or workflow_info.get("plan_hash") != plan.sha256
-            ):
-                raise ValueError("existing Workflow Run is not the exact real-mode frozen CalculationPlan")
-        else:
-            workflow_run_id = controller.create(plan)
-        handoff["workflow_run_id"] = workflow_run_id
-        task_row = self.store.task(workflow_run_id, str(task["task_id"]))
+        existing_workflow = None
+        self.store._db.execute("BEGIN IMMEDIATE")
         try:
-            runtime_state = json.loads(task_row.get("result_json") or "{}")
-        except (TypeError, json.JSONDecodeError):
-            runtime_state = {}
-        if not isinstance(runtime_state, dict):
-            runtime_state = {}
-        runtime_state["prepared_input_handoff"] = handoff
-        self.store.update_task(
-            workflow_run_id, str(task["task_id"]), str(task_row["status"]),
-            result=runtime_state, merge_result=False,
-        )
-        plan_outputs = dict(calculation_outputs)
-        plan_outputs.update({"workflow_run_id": workflow_run_id, "workflow_run_created": True})
-        self.lifecycle.transition(run_id, "CALCULATION_PLAN", "COMPLETED", outputs=plan_outputs)
-        self.lifecycle.transition(run_id, "WORKFLOW_EXECUTION", "RUNNING", outputs={
-            "workflow_run_id": workflow_run_id, "execution_mode": "real",
-            "calculation_plan_id": plan.plan_id, "calculation_plan_sha256": plan.sha256,
-            "input_artifact_id": input_id, "input_sha256": input_sha,
-            "prepared_input_handoff_schema": "1.0.0", "submission_authorized": True,
-        })
+            # Serialize first-time Workflow Run creation for this Project Run. A
+            # concurrent CLI invocation must reuse the same durable Workflow Run,
+            # never create a second run that could independently submit the task.
+            latest_workflow_stage = self.lifecycle.stage(run_id, "WORKFLOW_EXECUTION")
+            latest_stage_status = latest_workflow_stage["status"]
+            existing_workflow = latest_workflow_stage["outputs"].get("workflow_run_id")
+            if latest_stage_status not in {"PENDING", "RUNNING"}:
+                raise RuntimeError(
+                    f"WORKFLOW_EXECUTION changed to {latest_stage_status} during prepared execution"
+                )
+            if existing_workflow:
+                if latest_stage_status != "RUNNING":
+                    raise RuntimeError("persisted Workflow Run ID is inconsistent with Project lifecycle state")
+                workflow_run_id = str(existing_workflow)
+                workflow_info = self.store.run_info(workflow_run_id)
+                if (
+                    workflow_info.get("execution_mode") != "real"
+                    or workflow_info.get("plan_id") != plan.plan_id
+                    or workflow_info.get("plan_hash") != plan.sha256
+                ):
+                    raise ValueError("existing Workflow Run is not the exact real-mode frozen CalculationPlan")
+            else:
+                if latest_stage_status != "PENDING":
+                    raise RuntimeError(
+                        "WORKFLOW_EXECUTION is RUNNING without a durable Workflow Run ID; refusing duplicate creation"
+                    )
+                workflow_run_id = controller.create(plan)
+
+            handoff["workflow_run_id"] = workflow_run_id
+            task_row = self.store.task(workflow_run_id, str(task["task_id"]))
+            try:
+                runtime_state = json.loads(task_row.get("result_json") or "{}")
+            except (TypeError, json.JSONDecodeError):
+                runtime_state = {}
+            if not isinstance(runtime_state, dict):
+                runtime_state = {}
+            runtime_state["prepared_input_handoff"] = handoff
+            self.store.update_task(
+                workflow_run_id, str(task["task_id"]), str(task_row["status"]),
+                result=runtime_state, merge_result=False,
+            )
+            plan_outputs = dict(calculation_outputs)
+            plan_outputs.update({"workflow_run_id": workflow_run_id, "workflow_run_created": not bool(existing_workflow)})
+            self.lifecycle.transition(run_id, "CALCULATION_PLAN", "COMPLETED", outputs=plan_outputs)
+            self.lifecycle.transition(run_id, "WORKFLOW_EXECUTION", "RUNNING", outputs={
+                "workflow_run_id": workflow_run_id, "execution_mode": "real",
+                "calculation_plan_id": plan.plan_id, "calculation_plan_sha256": plan.sha256,
+                "input_artifact_id": input_id, "input_sha256": input_sha,
+                "prepared_input_handoff_schema": "1.0.0", "submission_authorized": True,
+            })
+            self.store._db.execute("COMMIT")
+        except Exception:
+            if self.store._db.in_transaction:
+                self.store._db.execute("ROLLBACK")
+            raise
         workflow_status = controller.resume(workflow_run_id, plan) if existing_workflow else controller.run(workflow_run_id, plan)
         workflow_report = controller.report(workflow_run_id)
         workflow_report_path = _write_json(run_root / "workflow_report.json", workflow_report)
