@@ -1176,7 +1176,9 @@ class ProjectPipeline:
                 model_recipe_planner_result=planning_flow.get("model_recipe_planner_result"),
                 diagnostics=planning_flow.get("diagnostics", []),
                 decision_proposals=(
-                    (planning_flow.get("model_recipe_planner_result") or {}).get("decision_proposals", [])
+                    planning_flow.get("decision_proposals")
+                    if planning_flow.get("decision_proposals") is not None
+                    else (planning_flow.get("model_recipe_planner_result") or {}).get("decision_proposals", [])
                 ),
                 no_builder_invoked=True,
                 no_artifact_registered=True,
