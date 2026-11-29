@@ -35,13 +35,16 @@ def _seed(root: Path) -> dict:
     path = root / "synthetic_ni6_seed.extxyz"
     atoms = Atoms(
         symbols=["Ni"] * 6,
+        # A connected, deliberately asymmetric six-site cluster. Adjacent
+        # Ni-Ni distances form a path-like nearest-neighbour graph while the
+        # distinct z coordinates yield six explicit planar symmetry groups.
         positions=[
             [0.0, 0.0, 0.0],
-            [0.1, 0.0, 1.3],
-            [0.2, 0.0, 3.1],
-            [0.3, 0.0, 5.7],
-            [0.4, 0.0, 9.2],
-            [0.5, 0.0, 13.4],
+            [2.4, 0.2, 0.1],
+            [2.6, 2.5, 0.3],
+            [5.0, 2.7, 0.6],
+            [5.2, 5.0, 1.0],
+            [7.7, 5.3, 1.5],
         ],
         cell=[20.0, 20.0, 20.0],
         pbc=False,

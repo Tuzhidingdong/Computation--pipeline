@@ -42,7 +42,7 @@ def plugin_routes() -> dict[str, dict[str, Any]]:
             "provider": "ACAT 2.0.3 SymmetricClusterOrderingGenerator (systematic chemical ordering only)",
             "plugin_id": "acat_multi_element_cluster_ordering",
             "entrypoint": "build_multielement_cluster_orderings",
-            "dependencies": ["acat==2.0.3", "ase>=3.23", "networkx>=2.4", "numpy<2"],
+            "dependencies": ["acat==2.0.3", "ase>=3.23", "networkx>=2.4"],
             "reason": None if acat_status.get("available") else acat_status.get("reason"),
         },
         "molecule/conformer": {
