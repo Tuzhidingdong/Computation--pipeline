@@ -16,6 +16,7 @@ import numpy as np
 from ase import Atoms
 from ase.io import write
 
+from pipeline_contracts.cli import main as cli_main
 from pipeline_contracts.project_pipeline import ProjectPipeline
 from pipeline_contracts.scientific_planning import planning_orchestrator
 
@@ -226,6 +227,57 @@ class ManifestPlanningAdapterTests(unittest.TestCase):
                     planning_orchestrator.prepare_manifest_model_planning(
                         pipeline, pipeline.run_id,
                     )
+
+
+    def test_cli_generate_models_does_not_require_internal_model_generation_config(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            da_root = root / "data-analysis"
+            da_root.mkdir()
+            api = object()
+            calls = {}
+
+            class FakePipeline:
+                def __init__(self, state_db, output_root):
+                    calls["created"] = (state_db, output_root)
+
+                def _run_root(self, run_id):
+                    return root / run_id
+
+                def generate_models(self, run_id, model_config, **kwargs):
+                    calls["generate"] = {"run_id": run_id, "model_config": model_config, "kwargs": kwargs}
+                    return {"status": "IMPLEMENTATION_GAP", "stage": "SYNTHETIC_TEST"}
+
+                def close(self):
+                    calls["closed"] = True
+
+            def fake_factory(factory, *, project_root, run_root, factory_options):
+                calls["factory"] = factory
+                return {
+                    "data_analysis_api": api,
+                    "data_analysis_project_root": da_root,
+                    "preview_renderer": None,
+                    "structure_writer": None,
+                }
+
+            args = [
+                "project", "generate-models", "synthetic-run",
+                "--state-db", str(root / "state.sqlite"),
+                "--output-root", str(root / "runs"),
+                "--integration-factory", "SYNTHETIC_TEST:factory",
+                "--data-analysis-source-root", str(root / "data-analysis-source"),
+                "--data-analysis-project-root", str(da_root),
+            ]
+            with patch("pipeline_contracts.project_pipeline.ProjectPipeline", FakePipeline), patch(
+                "pipeline_contracts.project_pipeline.load_integration_factory", side_effect=fake_factory
+            ):
+                exit_code = cli_main(args)
+
+            self.assertEqual(exit_code, 0)
+            self.assertIsNone(calls["generate"]["model_config"])
+            self.assertEqual(calls["generate"]["run_id"], "synthetic-run")
+            self.assertIs(calls["generate"]["kwargs"]["data_analysis_api"], api)
+            self.assertTrue(calls["closed"])
 
 
 class _FakeDataAnalysis:
