@@ -1,0 +1,446 @@
+"""Synthetic contract/integration tests for the ProjectPipeline Manifest model flow.
+
+All structures, Manifest inputs and Artifact API records in this module are
+SYNTHETIC_TEST fixtures. They test orchestration/provenance only, not chemistry.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+from ase import Atoms
+from ase.io import write
+
+from pipeline_contracts.project_pipeline import ProjectPipeline
+from pipeline_contracts.scientific_planning import planning_orchestrator
+
+
+SYNTHETIC_TEST = "SYNTHETIC_TEST"
+DOCX_BYTES = b"SYNTHETIC_TEST Frozen DOCX source bytes\n"
+DOCX_SHA = hashlib.sha256(DOCX_BYTES).hexdigest()
+MANIFEST_PLANNING_INPUT_SCHEMA = "manifest-planning-input/v1"
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _write_json(path: Path, value: dict) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def _planning_input(project_id: str, run_id: str, manifest_sha: str) -> dict:
+    return {
+        "schema_version": MANIFEST_PLANNING_INPUT_SCHEMA,
+        "project": {
+            "project_id": project_id,
+            "project_run_id": run_id,
+            "manifest_project_id": project_id,
+        },
+        "provenance": {
+            "manifest_sha256": manifest_sha,
+            "frozen_docx_sha256": DOCX_SHA,
+        },
+        "scientific_goals": [],
+        "systems": [],
+        "task_intents": [],
+        "model_requirements": [],
+        "scientific_constraints": [],
+        "method_requirements": [],
+        "evidence_refs": [],
+        "unresolved_or_unmapped": [{"source_manifest_path": "SYNTHETIC_TEST", "raw_value": None}],
+    }
+
+
+class _PlanningLifecycle:
+    def __init__(self, project_id: str, run_id: str, manifest: dict, approved=None):
+        self._info = {"project_id": project_id}
+        self._manifest = manifest
+        self._run_id = run_id
+        self._approved = list(approved or [])
+
+    def run_info(self, run_id):
+        assert run_id == self._run_id
+        return dict(self._info)
+
+    def manifest(self, run_id):
+        assert run_id == self._run_id
+        return dict(self._manifest)
+
+    def approved_scientific_decisions(self, run_id):
+        assert run_id == self._run_id
+        return list(self._approved)
+
+
+class _PlanningPipeline:
+    def __init__(self, root: Path, project_id="synthetic-project", run_id="synthetic-run"):
+        self.root = root
+        self.project_id = project_id
+        self.run_id = run_id
+        self.manifest = {
+            "schema_version": "1.0.0",
+            "project": {"project_id": project_id, "source_format": "docx"},
+            "source_document": {"file_name": "SYNTHETIC_TEST.docx", "sha256": DOCX_SHA},
+            "diagnostics": [],
+            "claims": [],
+            "evidence": [],
+        }
+        self.lifecycle = _PlanningLifecycle(project_id, run_id, self.manifest, approved=[
+            {"decision_id": "SYNTHETIC_TEST-approved-decision", "status": "APPROVED"}
+        ])
+        run_root = self._run_root(run_id)
+        run_root.mkdir(parents=True, exist_ok=True)
+        (run_root / "manifest.json").write_text(
+            json.dumps(self.manifest, ensure_ascii=False, sort_keys=True), encoding="utf-8"
+        )
+
+    def _run_root(self, run_id):
+        assert run_id == self.run_id
+        return self.root / run_id
+
+
+class ManifestPlanningAdapterTests(unittest.TestCase):
+    def test_task1_then_task2_decision_required_uses_existing_planner_without_inventing_model(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = _PlanningPipeline(root)
+            manifest_path = pipeline._run_root(pipeline.run_id) / "manifest.json"
+            manifest_sha = _sha(manifest_path)
+            task1_input = _planning_input(pipeline.project_id, pipeline.run_id, manifest_sha)
+            calls = {}
+
+            def task1(manifest, *, project_id, project_run_id, manifest_sha256):
+                calls["task1"] = {
+                    "project_id": project_id, "project_run_id": project_run_id,
+                    "manifest_sha256": manifest_sha256,
+                }
+                return task1_input
+
+            def task2(planning_input, *, capability_routes=None, approved_decisions=()):
+                calls["task2"] = {
+                    "planning_input": planning_input,
+                    "capability_routes": capability_routes,
+                    "approved_decisions": list(approved_decisions),
+                }
+                return {
+                    "status": "DECISION_REQUIRED",
+                    "model_recipe": None,
+                    "decision_proposals": [{
+                        "decision_id": "SYNTHETIC_TEST-decision",
+                        "options": [{"option_id": "A"}, {"option_id": "B"}],
+                    }],
+                    "evidence_gaps": [],
+                    "implementation_gaps": [],
+                    "required_capabilities": [],
+                    "provenance": {"data_classification": SYNTHETIC_TEST},
+                }
+
+            planning_dir = root / "planning"
+            planning_dir.mkdir()
+            def fake_plan_project_run(*args, **kwargs):
+                calls["planning"] = kwargs
+                return {
+                    "project_run_id": pipeline.run_id,
+                    "planning_directory": str(planning_dir),
+                    "bundle_sha256": "a" * 64,
+                    "files": {},
+                    "workflow_created": False,
+                    "calculation_plan_created": False,
+                }
+
+            resolver = {
+                "pipeline_contracts.scientific_planning.manifest_adapter": task1,
+                "pipeline_contracts.scientific_planning.model_recipe_planner": task2,
+            }
+            with patch.object(
+                planning_orchestrator, "_load_required_model_flow_function",
+                side_effect=lambda module, function: resolver.get(module),
+            ), patch.object(planning_orchestrator, "plan_project_run", side_effect=fake_plan_project_run):
+                result = planning_orchestrator.prepare_manifest_model_planning(
+                    pipeline, pipeline.run_id,
+                    capability_routes={"SYNTHETIC_TEST": "route"},
+                )
+
+            self.assertEqual(result["status"], "DECISION_REQUIRED")
+            self.assertIsNone(result["model_recipe"])
+            self.assertEqual(calls["task1"]["manifest_sha256"], manifest_sha)
+            self.assertEqual(calls["task2"]["capability_routes"], {"SYNTHETIC_TEST": "route"})
+            self.assertEqual(
+                calls["task2"]["approved_decisions"][0]["decision_id"],
+                "SYNTHETIC_TEST-approved-decision",
+            )
+            self.assertEqual(
+                calls["planning"]["model_recipe_planner_result"]["status"],
+                "DECISION_REQUIRED",
+            )
+            self.assertTrue(Path(result["planning_input_path"]).is_file())
+            self.assertTrue((planning_dir / "model_recipe_planning_result.json").is_file())
+
+    def test_missing_task2_returns_implementation_gap_after_persisting_task1_input(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = _PlanningPipeline(root)
+            manifest_path = pipeline._run_root(pipeline.run_id) / "manifest.json"
+            manifest_sha = _sha(manifest_path)
+            task1_input = _planning_input(pipeline.project_id, pipeline.run_id, manifest_sha)
+            resolver = {
+                "pipeline_contracts.scientific_planning.manifest_adapter":
+                    lambda manifest, **kwargs: task1_input,
+            }
+            with patch.object(
+                planning_orchestrator, "_load_required_model_flow_function",
+                side_effect=lambda module, function: resolver.get(module),
+            ), patch.object(planning_orchestrator, "plan_project_run") as plan:
+                result = planning_orchestrator.prepare_manifest_model_planning(
+                    pipeline, pipeline.run_id,
+                )
+            self.assertEqual(result["status"], "IMPLEMENTATION_GAP")
+            self.assertEqual(result["stage"], "MODEL_RECIPE_PLANNER")
+            self.assertTrue(Path(result["planning_input_path"]).is_file())
+            self.assertFalse(plan.called)
+
+    def test_manifest_adapter_identity_or_sha_mismatch_is_rejected_before_task2(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = _PlanningPipeline(root)
+            manifest_sha = _sha(pipeline._run_root(pipeline.run_id) / "manifest.json")
+            invalid = _planning_input("another-project", pipeline.run_id, manifest_sha)
+            resolver = {
+                "pipeline_contracts.scientific_planning.manifest_adapter":
+                    lambda manifest, **kwargs: invalid,
+                "pipeline_contracts.scientific_planning.model_recipe_planner":
+                    lambda *args, **kwargs: self.fail("Task2 must not be invoked for invalid Task1 identity"),
+            }
+            with patch.object(
+                planning_orchestrator, "_load_required_model_flow_function",
+                side_effect=lambda module, function: resolver.get(module),
+            ):
+                with self.assertRaisesRegex(ValueError, "identity"):
+                    planning_orchestrator.prepare_manifest_model_planning(
+                        pipeline, pipeline.run_id,
+                    )
+
+
+class _FakeDataAnalysis:
+    """SYNTHETIC_TEST double that enforces the existing parent/derived Artifact contract."""
+    def __init__(self, project_root: Path):
+        self.root = project_root.resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.files = {}
+        self.registrations = []
+        self.intake_ids = []
+
+    def register_inputs(self, project_root, input_path, *, source_class, received_from):
+        self.assert_root(project_root)
+        assert source_class == "literature_document"
+        source = Path(input_path).resolve(strict=True)
+        artifact_id = "SYNTHETIC-ARTIFACT-DOCX"
+        stored = self.root / "data" / "original_received" / artifact_id / source.name
+        stored.parent.mkdir(parents=True, exist_ok=True)
+        stored.write_bytes(source.read_bytes())
+        self.files[artifact_id] = stored
+        self.intake_ids.append(artifact_id)
+        return {"batch_id": "SYNTHETIC-BATCH", "artifact_ids": [artifact_id]}
+
+    def register_derived_artifact(self, project_root, file_path, *, source_artifact_ids,
+                                  format_id, provenance):
+        self.assert_root(project_root)
+        assert source_artifact_ids, "Data_analysis requires at least one parent Artifact ID"
+        for source_id in source_artifact_ids:
+            assert source_id in self.files
+        source = Path(file_path).resolve(strict=True)
+        source.relative_to(self.root / "data" / "derived")
+        digest = _sha(source)
+        artifact_id = f"SYNTHETIC-ARTIFACT-{len(self.registrations) + 1}"
+        self.files[artifact_id] = source
+        record = {
+            "artifact_id": artifact_id, "sha256": digest,
+            "format_id": format_id,
+            "parent_artifact_ids": list(source_artifact_ids),
+            "provenance": dict(provenance),
+        }
+        self.registrations.append(record)
+        return record
+
+    def resolve_artifact_path(self, project_root, artifact_id):
+        self.assert_root(project_root)
+        return str(self.files[artifact_id])
+
+    def assert_root(self, root):
+        assert Path(root).resolve() == self.root
+
+
+class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
+    def _make_run(self, root: Path):
+        pipeline = ProjectPipeline(root / "workflow.sqlite", root / "runs")
+        docx = root / "SYNTHETIC_TEST.docx"
+        docx.write_bytes(DOCX_BYTES)
+        manifest = {
+            "schema_version": "1.0.0",
+            "project": {"project_id": "synthetic-project", "source_format": "docx"},
+            "source_document": {
+                "file_name": docx.name, "size_bytes": len(DOCX_BYTES), "sha256": DOCX_SHA,
+                "parser": "SYNTHETIC_TEST",
+            },
+            "diagnostics": [], "unresolved_definitions": [],
+        }
+        run_id = pipeline.lifecycle.create("synthetic-project", manifest)
+        run_root = pipeline._run_root(run_id)
+        run_root.mkdir(parents=True, exist_ok=True)
+        _write_json(run_root / "manifest.json", manifest)
+        pipeline.lifecycle.transition(
+            run_id, "DOCX_INGEST", "COMPLETED",
+            outputs={"source_docx": str(docx), "manifest_path": str(run_root / "manifest.json")},
+        )
+        pipeline.lifecycle.transition(run_id, "PLAN_COMPILE", "COMPLETED")
+        pipeline.lifecycle.transition(run_id, "EVIDENCE_REVIEW", "COMPLETED")
+        return pipeline, run_id, docx
+
+    def test_default_cli_model_flow_stops_at_decision_required_without_builder_or_artifacts(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline, run_id, _ = self._make_run(root)
+            da_root = root / "data-analysis"
+            da_root.mkdir()
+            api = _FakeDataAnalysis(da_root)
+            planning = {
+                "status": "DECISION_REQUIRED",
+                "decision_proposals": [{"decision_id": "SYNTHETIC_TEST-choice"}],
+                "no_builder_invoked": True,
+            }
+            with patch(
+                "pipeline_contracts.scientific_planning.planning_orchestrator.prepare_manifest_model_planning",
+                return_value=planning,
+            ), patch(
+                "pipeline_contracts.project_pipeline._load_required_model_flow_function"
+            ) as builder_resolver:
+                result = pipeline.generate_models(
+                    run_id, None, data_analysis_api=api,
+                    preview_renderer=None, data_analysis_project_root=da_root,
+                )
+            self.assertEqual(result["status"], "DECISION_REQUIRED")
+            self.assertEqual(result["decision_proposals"], planning["decision_proposals"])
+            self.assertFalse(builder_resolver.called)
+            self.assertEqual(api.registrations, [])
+            self.assertEqual(api.intake_ids, [])
+            self.assertEqual(pipeline.lifecycle.stage(run_id, "MODEL_GENERATE")["status"], "PENDING")
+            self.assertEqual(pipeline.lifecycle.stage(run_id, "MODEL_APPROVAL")["status"], "PENDING")
+            workflow_count = pipeline.store._db.execute("SELECT COUNT(*) AS n FROM workflow_runs").fetchone()["n"]
+            self.assertEqual(workflow_count, 0)
+            pipeline.close()
+
+    def test_builder_candidate_is_readback_checked_registered_and_awaits_existing_human_approval(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline, run_id, _ = self._make_run(root)
+            da_root = root / "data-analysis"
+            da_root.mkdir()
+            api = _FakeDataAnalysis(da_root)
+            recipe_sha = "b" * 64
+            topology = {
+                "atoms": [{"atom_id": "Cu1", "element": "Cu"}, {"atom_id": "O1", "element": "O"}],
+                "bonds": [{"atom1": "Cu1", "atom2": "O1", "kind": "coordination"}],
+            }
+            recipe = {
+                "schema_version": "1.0.0",
+                "recipe_id": "SYNTHETIC_TEST-recipe",
+                "model_type": "MOLECULE",
+                "topology": topology,
+                "input_artifact_refs": [],
+                "source_artifact_refs": [],
+            }
+            planning = {
+                "status": "READY",
+                "planning": {
+                    "bundle_id": "SYNTHETIC_TEST-bundle",
+                    "bundle_sha256": "c" * 64,
+                    "files": {"planning_bundle.json": "SYNTHETIC_TEST"},
+                },
+                "model_recipe": recipe,
+                "model_recipe_sha256": recipe_sha,
+                "planning_input": {"evidence_refs": []},
+                "planning_input_sha256": "d" * 64,
+            }
+
+            def build(recipe_input, *, output_dir):
+                self.assertEqual(recipe_input["recipe_id"], recipe["recipe_id"])
+                candidate_dir = Path(output_dir) / "candidate-001"
+                candidate_dir.mkdir(parents=True)
+                structure_path = candidate_dir / "candidate.extxyz"
+                atoms = Atoms(
+                    symbols=["Cu", "O"],
+                    positions=[[0.0, 0.0, 0.0], [1.9, 0.0, 0.0]],
+                    cell=[12.0, 12.0, 12.0],
+                    pbc=[False, False, False],
+                )
+                atoms.new_array("atom_id", np.asarray(["Cu1", "O1"], dtype=str))
+                write(str(structure_path), atoms, format="extxyz")
+                topology_path = candidate_dir / "topology.json"
+                _write_json(topology_path, topology)
+                return {
+                    "status": "STRUCTURES_BUILT",
+                    "candidate_structures": [{
+                        "candidate_id": "SYNTHETIC_TEST-candidate-001",
+                        "path": str(structure_path),
+                        "format_id": "extxyz",
+                        "sha256": _sha(structure_path),
+                        "atom_count": 2,
+                        "composition": {"Cu": 1, "O": 1},
+                        "builder_id": "SYNTHETIC_TEST-builder",
+                        "builder_version": "SYNTHETIC_TEST-1",
+                        "parameters": {"synthetic": True},
+                        "random_seed": 7,
+                        "source_artifacts": [],
+                        "validation": {"status": "PASS", "topology_path": str(topology_path)},
+                        "data_classification": SYNTHETIC_TEST,
+                    }],
+                    "provenance": {"synthetic": True, "data_classification": SYNTHETIC_TEST},
+                    "diagnostics": [],
+                }
+
+            def preview(candidate, path):
+                Path(path).write_bytes(b"SYNTHETIC_TEST preview bytes")
+
+            with patch(
+                "pipeline_contracts.scientific_planning.planning_orchestrator.prepare_manifest_model_planning",
+                return_value=planning,
+            ), patch(
+                "pipeline_contracts.scientific_planning.planning_orchestrator._load_required_model_flow_function",
+                return_value=build,
+            ):
+                result = pipeline.generate_models(
+                    run_id, None, data_analysis_api=api,
+                    preview_renderer=preview, data_analysis_project_root=da_root,
+                )
+
+            self.assertEqual(result["status"], "AWAITING_APPROVAL")
+            self.assertEqual(len(api.intake_ids), 1)
+            self.assertEqual(len(api.registrations), 1)
+            record = api.registrations[0]
+            self.assertEqual(record["parent_artifact_ids"], ["SYNTHETIC-ARTIFACT-DOCX"])
+            self.assertEqual(record["sha256"], _sha(Path(result["pipeline_result"]["candidate_results"][0]["structure_path"])))
+            self.assertEqual(
+                record["provenance"]["model_recipe_sha256"], recipe_sha,
+            )
+            self.assertTrue(record["provenance"]["frozen_docx_artifact"]["verified"])
+            self.assertEqual(pipeline.lifecycle.stage(run_id, "MODEL_GENERATE")["status"], "COMPLETED")
+            self.assertEqual(pipeline.lifecycle.stage(run_id, "MODEL_VALIDATE")["status"], "COMPLETED")
+            self.assertEqual(pipeline.lifecycle.stage(run_id, "MODEL_REVIEW")["status"], "COMPLETED")
+            self.assertEqual(pipeline.lifecycle.stage(run_id, "MODEL_APPROVAL")["status"], "AWAITING_APPROVAL")
+            self.assertTrue(result["pipeline_result"]["explicit_user_approval_required"])
+            self.assertFalse(result["workflow_created"])
+            self.assertFalse(result["calculation_plan_created"])
+            workflow_count = pipeline.store._db.execute("SELECT COUNT(*) AS n FROM workflow_runs").fetchone()["n"]
+            self.assertEqual(workflow_count, 0)
+            pipeline.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
