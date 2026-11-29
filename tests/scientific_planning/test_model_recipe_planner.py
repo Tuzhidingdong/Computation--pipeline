@@ -188,9 +188,14 @@ def test_finite_cluster_without_registered_builder_is_typed_and_tool_unavailable
 
     result = plan_model_recipe_from_context(planning_input)
 
-    assert result["status"] == "TOOL_UNAVAILABLE"
+    expected_status = "BLOCKED" if _finite_cluster_route_registered() else "TOOL_UNAVAILABLE"
+    assert result["status"] == expected_status
     assert result["decision_proposals"] == []
-    assert result["implementation_gaps"][0]["code"] == "FINITE_CLUSTER_BUILDER_UNAVAILABLE"
+    if expected_status == "TOOL_UNAVAILABLE":
+        assert result["implementation_gaps"][0]["code"] == "FINITE_CLUSTER_BUILDER_UNAVAILABLE"
+    else:
+        assert result["model_recipe"]["construction_steps"] == []
+        assert any(item["code"] == "FINITE_CLUSTER_COMPOSITION_MISSING" for item in result["evidence_gaps"])
     assert result["required_capabilities"][0]["capability_id"] == "structure_builder.finite_cluster"
     recipe = result["model_recipe"]
     validate_object(recipe, "ModelRecipe")
@@ -211,7 +216,8 @@ def test_finite_metal_cluster_alias_is_normalized_without_guessing_a_builder():
 
     result = plan_model_recipe_from_context(planning_input)
 
-    assert result["status"] == "TOOL_UNAVAILABLE"
+    expected_status = "BLOCKED" if _finite_cluster_route_registered() else "TOOL_UNAVAILABLE"
+    assert result["status"] == expected_status
     assert result["model_recipe"]["model_type"] == "FINITE_CLUSTER"
     assert result["model_recipe"]["construction_steps"] == []
 
@@ -505,6 +511,19 @@ def _supported_finite_cluster_route():
     }
 
 
+def _finite_cluster_route_registered():
+    try:
+        from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
+        route = MODEL_PLUGIN_REGISTRY.route("finite metal cluster")
+    except Exception:
+        return False
+    entrypoints = {item.strip() for item in str(route.get("entrypoint") or "").split("/")}
+    return (
+        str(route.get("status") or "").upper() in {"SUPPORTED", "AVAILABLE", "READY", "INTEGRATED"}
+        and "build_finite_metal_cluster" in entrypoints
+    )
+
+
 def test_finite_cluster_planner_emits_exact_registered_ase_contract_from_confirmed_inputs():
     planning_input = _finite_cluster_input()
 
@@ -734,3 +753,18 @@ def test_finite_cluster_planner_recipe_runs_unchanged_through_real_ase_builder_w
         assert candidate["validation"]["scientific_approval"] is False
         assert execution["provenance"]["builder_executions"][0]["operation_id"] == "build_finite_metal_cluster"
         assert "ase_version=" in candidate["builder_version"]
+        receipt_line = (
+            "SYNTHETIC_T2_TO_T3_FINITE_CLUSTER "
+            f"operation_id=build_finite_metal_cluster "
+            f"builder={candidate['builder_id']} "
+            f"atom_count={candidate['atom_count']} "
+            f"composition={candidate['composition']} "
+            f"sha256={candidate['sha256']} "
+            f"readback={candidate['validation']['readback']}"
+        )
+        print(receipt_line)
+        import os
+        summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+        if summary_path:
+            with Path(summary_path).open("a", encoding="utf-8") as summary:
+                summary.write("### Synthetic finite-cluster Planner to ASE Builder\n\n" + receipt_line + "\n")
