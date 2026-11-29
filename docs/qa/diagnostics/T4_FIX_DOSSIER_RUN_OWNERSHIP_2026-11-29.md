@@ -46,9 +46,11 @@ No T1/T2/T3 schemas, Builder algorithms, Artifact APIs, or unrelated pipeline pa
 
 ## 4. Test execution evidence
 
-**Status at report creation: PENDING for exact code HEAD `3a4d2ffdf927bd350d7f63bbdb9bc006b115d446`.**
+**Status: PENDING for exact code HEAD `3a4d2ffdf927bd350d7f63bbdb9bc006b115d446`.**
 
-The repository's GitHub Actions workflow was observed running against the previous code HEAD `aea454856d50aef461e5ff877c5e86fe8745c3f7` (workflow run `46255890823`). That run predates the separate empty-string regression test and is not accepted as validation evidence for the final HEAD.
+The repository's GitHub Actions workflow for the exact final HEAD is run `46255974211` (run number 869). At the latest inspection it was still in progress; dependency installation and the scientific planning / literature acquisition / decision E2E workflow steps had completed successfully, while the mock contract tests and later project-pipeline/full-pytest steps had not all completed. This is progress evidence only, not a passing overall result.
+
+The earlier run `46255890823` targeted the previous code HEAD `aea454856d50aef461e5ff877c5e86fe8745c3f7`. It predates the separate empty-string regression test and is not accepted as validation evidence for the final HEAD.
 
 No test command has been executed in the GitHub editing environment. Do not mark tests passed based on the earlier SHA.
 
