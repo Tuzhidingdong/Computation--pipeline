@@ -716,65 +716,6 @@ def plan_model_recipe_from_context(
         decision_records.append(record)
         decision_proposals.append(proposal)
 
-    composition_source_refs = next(
-        (x["evidence_refs"] for x in composition_options if _equivalent(x["value"], composition)), []
-    )
-    finite_cluster_composition_unsupported = False
-    if model_type == "FINITE_CLUSTER":
-        if not isinstance(composition, Mapping) or not composition:
-            evidence_gaps.append(evidence_gap(
-                "FINITE_CLUSTER_COMPOSITION_MISSING",
-                "model_recipe.composition",
-                "The ASE finite-cluster route requires a source-backed, normalized element -> positive atom-count map.",
-                "Provide the actual cluster composition explicitly; a whole-system formula is not a substitute for cluster composition.",
-                composition_source_refs or evidence_refs,
-            ))
-        elif any(
-            not isinstance(symbol, str) or not symbol.strip()
-            or isinstance(count, bool) or not isinstance(count, int) or count < 1
-            for symbol, count in composition.items()
-        ):
-            evidence_gaps.append(evidence_gap(
-                "FINITE_CLUSTER_COMPOSITION_NOT_NORMALIZED",
-                "model_recipe.composition",
-                "Finite-cluster composition must already be an exact element-symbol -> positive-integer-count mapping.",
-                "Normalize the cluster's own composition from confirmed source evidence; do not parse or guess it from a full-system formula.",
-                evidence_refs,
-            ))
-        elif len(composition) > 1:
-            finite_cluster_composition_unsupported = True
-            implementation_gaps.append(evidence_gap(
-                "FINITE_CLUSTER_ALLOY_ORDERING_UNAVAILABLE",
-                "model_recipe.composition",
-                "The verified ASE route constructs unary isolated clusters only; it does not choose Cu/Sn occupancy or alloy ordering.",
-                "A separately verified alloy-ordering route and source-backed/approved site ordering are required before Builder execution.",
-                evidence_refs,
-            ))
-        else:
-            composition_element, composition_count = next(iter(composition.items()))
-            selected_element = params.get("element")
-            if selected_element is not None and selected_element != composition_element:
-                evidence_gaps.append(evidence_gap(
-                    "FINITE_CLUSTER_ELEMENT_COMPOSITION_MISMATCH",
-                    "model_recipe.construction_steps.parameters.element",
-                    f"The explicit Builder element {selected_element!r} conflicts with normalized cluster composition {composition!r}.",
-                    "Resolve the source-backed element/composition conflict; do not select one silently.",
-                    evidence_refs,
-                ))
-            elif selected_element is None and not any(
-                proposal.get("decision_record", {}).get("subject")
-                == "model_recipe.construction_steps.parameters.element"
-                for proposal in decision_proposals
-            ):
-                # This is a lossless projection from an already normalized unary
-                # composition claim, not inference from a formula or prose.
-                params["element"] = composition_element
-                parameter_sources["element"] = deepcopy(composition_source_refs)
-            if str(params.get("shape") or "").strip().lower() == "wulff" and "target_atom_count" not in params:
-                # Wulff's requested total is determined by the exact normalized
-                # composition already carried by ModelRecipe.composition.
-                params["target_atom_count"] = composition_count
-                parameter_sources["target_atom_count"] = deepcopy(composition_source_refs)
     for name, options, question in (
         ("charge", charge_options, "Which total charge is supported for this model state?"),
         ("multiplicity", multiplicity_options, "Which spin multiplicity applies to this model state?"),
@@ -849,6 +790,65 @@ def plan_model_recipe_from_context(
                             _matching_refs(parent, evidence_by_id),
                         ))
 
+    composition_source_refs = next(
+        (x["evidence_refs"] for x in composition_options if _equivalent(x["value"], composition)), []
+    )
+    finite_cluster_composition_unsupported = False
+    if model_type == "FINITE_CLUSTER":
+        if not isinstance(composition, Mapping) or not composition:
+            evidence_gaps.append(evidence_gap(
+                "FINITE_CLUSTER_COMPOSITION_MISSING",
+                "model_recipe.composition",
+                "The ASE finite-cluster route requires a source-backed, normalized element -> positive atom-count map.",
+                "Provide the actual cluster composition explicitly; a whole-system formula is not a substitute for cluster composition.",
+                composition_source_refs or evidence_refs,
+            ))
+        elif any(
+            not isinstance(symbol, str) or not symbol.strip()
+            or isinstance(count, bool) or not isinstance(count, int) or count < 1
+            for symbol, count in composition.items()
+        ):
+            evidence_gaps.append(evidence_gap(
+                "FINITE_CLUSTER_COMPOSITION_NOT_NORMALIZED",
+                "model_recipe.composition",
+                "Finite-cluster composition must already be an exact element-symbol -> positive-integer-count mapping.",
+                "Normalize the cluster's own composition from confirmed source evidence; do not parse or guess it from a full-system formula.",
+                evidence_refs,
+            ))
+        elif len(composition) > 1:
+            finite_cluster_composition_unsupported = True
+            implementation_gaps.append(evidence_gap(
+                "FINITE_CLUSTER_ALLOY_ORDERING_UNAVAILABLE",
+                "model_recipe.composition",
+                "The verified ASE route constructs unary isolated clusters only; it does not choose Cu/Sn occupancy or alloy ordering.",
+                "A separately verified alloy-ordering route and source-backed/approved site ordering are required before Builder execution.",
+                evidence_refs,
+            ))
+        else:
+            composition_element, composition_count = next(iter(composition.items()))
+            selected_element = params.get("element")
+            if selected_element is not None and selected_element != composition_element:
+                evidence_gaps.append(evidence_gap(
+                    "FINITE_CLUSTER_ELEMENT_COMPOSITION_MISMATCH",
+                    "model_recipe.construction_steps.parameters.element",
+                    f"The explicit Builder element {selected_element!r} conflicts with normalized cluster composition {composition!r}.",
+                    "Resolve the source-backed element/composition conflict; do not select one silently.",
+                    evidence_refs,
+                ))
+            elif selected_element is None and not any(
+                proposal.get("decision_record", {}).get("subject")
+                == "model_recipe.construction_steps.parameters.element"
+                for proposal in decision_proposals
+            ):
+                # This is a lossless projection from an already normalized unary
+                # composition claim, not inference from a formula or prose.
+                params["element"] = composition_element
+                parameter_sources["element"] = deepcopy(composition_source_refs)
+            if str(params.get("shape") or "").strip().lower() == "wulff" and "target_atom_count" not in params:
+                # Wulff's requested total is determined by the exact normalized
+                # composition already carried by ModelRecipe.composition.
+                params["target_atom_count"] = composition_count
+                parameter_sources["target_atom_count"] = deepcopy(composition_source_refs)
     route: dict = {}
     required_capabilities: list[dict] = []
     operation = None
