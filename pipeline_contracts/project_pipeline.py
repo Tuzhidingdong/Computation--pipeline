@@ -2036,31 +2036,16 @@ class ProjectPipeline:
         dossier_sha = str(dossier["dossier_sha256"])
         import uuid
         decision_record_id = "decision-record-" + uuid.uuid4().hex[:16]
-        from .scientific_planning.bundle import canonical_sha256
-        import hashlib
-        evidence_index = {str(x.get("evidence_id")): x for x in dossier.get("evidence_matrix", [])
-                          if isinstance(x, Mapping) and x.get("evidence_id")}
-        source_evidence_refs = []
-        for evidence_id in evidence_ids:
-            item = evidence_index.get(evidence_id)
-            if not item:
-                continue
-            excerpt = str(item.get("excerpt") or "")
-            if not excerpt and not item.get("full_text_sha256"):
-                continue
-            source_sha = item.get("full_text_sha256") or hashlib.sha256(excerpt.encode("utf-8")).hexdigest()
-            locator = item.get("locator") or {"kind": "record", "value": str(item.get("title") or evidence_id)}
-            allowed_locator_kinds = {"page", "section", "paragraph", "table", "figure", "record", "file", "uri", "fixture", "other"}
-            locator_kind = locator.get("kind") if locator.get("kind") in allowed_locator_kinds else "record"
-            source_evidence_refs.append({
-                "evidence_id": evidence_id, "source_type": "literature",
-                "source_uri": (item.get("source_urls") or [None])[0],
-                "source_sha256": source_sha,
-                "locator": {"kind": locator_kind, "value": str(locator.get("value") or item.get("title") or evidence_id)},
-                "captured_at": dossier.get("created_at"),
-                "scope": str(decision.get("subject") or "scientific decision"),
-                "notes": str(item.get("polarity") or "UNASSESSED"),
-            })
+        if not evidence_ids:
+            raise ValueError("approved scientific option has no linked source Evidence IDs")
+        from .scientific_planning.planning_orchestrator import _decision_evidence_refs
+        # Validate the original Dossier evidence now, before creating a child Run
+        # or persisting an approval. Missing locators/SHA must never be fabricated.
+        source_evidence_refs = _decision_evidence_refs(
+            dossier, evidence_ids, subject=str(decision.get("subject") or ""),
+        )
+        if not source_evidence_refs:
+            raise ValueError("approved scientific option has no resolvable source EvidenceRefs")
 
         # Validate the frozen parent inputs before creating any approval record.
         # No existing Run, Planning Bundle or CalculationPlan is overwritten.
@@ -2114,15 +2099,9 @@ class ProjectPipeline:
                 profile_path = parent_context.get("project_profile_path")
             if data_analysis_project_root is None:
                 data_analysis_project_root = parent_context.get("data_analysis_project_root")
-        approved_overrides = [{
-            "decision_record_id": decision_record_id, "decision_id": decision_id,
-            "field_path": decision["subject"], "value": option.get("value"),
-            "option_id": option_id, "approved_by": approved_by,
-            "dossier_sha256": dossier_sha, "evidence_ids": evidence_ids,
-            "source_evidence_refs": source_evidence_refs,
-        }]
-        # Persist and attach the immutable approval before any child planning call.
-        # The child's later Task 1 -> Task 2 entry point must be able to resolve it.
+        # Persist and attach the immutable approval before the child's first
+        # planning call. The child must enter through Task 1 -> Task 2, not the
+        # legacy planning path that freezes a different input fingerprint.
         record = self.lifecycle.create_scientific_decision_record(
             project_run_id=run_id, decision_id=decision_id,
             issue_id=str(decision["issue_id"]), field_path=str(decision["subject"]),
@@ -2132,11 +2111,14 @@ class ProjectPipeline:
             evidence_ids=evidence_ids, decision_record_id=decision_record_id,
         )
         self.lifecycle.attach_decision_revision(decision_record_id, child_id)
-        plan_result = self.plan_scientific(
-            child_id, profile_path=profile_path,
+        from .scientific_planning.planning_orchestrator import prepare_manifest_model_planning
+        plan_result = prepare_manifest_model_planning(
+            self, child_id, profile_path=profile_path,
             data_analysis_api=data_analysis_api,
             data_analysis_project_root=data_analysis_project_root,
-            decision_overrides=approved_overrides,
+        )
+        planning_status = str(
+            plan_result.get("status") or plan_result.get("planning_status") or "BLOCKED"
         )
         return {
             "project_run_id": run_id, "decision_record": record,
@@ -2144,7 +2126,7 @@ class ProjectPipeline:
             "approved_decision": {"decision_id": decision_id, "option_id": option_id,
                                   "field_path": decision["subject"], "value": option.get("value")},
             "planning_revision": plan_result,
-            "planning_status": plan_result.get("planning_status"),
+            "planning_status": planning_status,
             "decision_status": "APPROVED",
         }
 

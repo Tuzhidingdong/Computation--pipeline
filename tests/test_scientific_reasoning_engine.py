@@ -854,18 +854,28 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                     str(dossier_path), str(markdown_path), {"decision_count": 1, "evidence_count": 1},
                 )
 
+                from pipeline_contracts.scientific_planning import planning_orchestrator
+
                 captured = {}
-                pipeline.plan_scientific = lambda project_run_id, **kwargs: (
-                    captured.update({"project_run_id": project_run_id, **kwargs}) or
-                    {"project_run_id": project_run_id, "planning_status": "BLOCKED"}
-                )
-                result = pipeline.approve_scientific_decision(
+                def record_child_planning(pipeline_instance, project_run_id, **kwargs):
+                    captured["project_run_id"] = project_run_id
+                    captured["attached_approvals"] = (
+                        pipeline_instance.lifecycle.approved_scientific_decisions_for_revision(project_run_id)
+                    )
+                    captured["kwargs"] = kwargs
+                    return {"status": "IMPLEMENTATION_GAP", "stage": "SYNTHETIC_TEST_ADAPTERS_ABSENT"}
+
+                with patch.object(
+                    planning_orchestrator, "prepare_manifest_model_planning",
+                    side_effect=record_child_planning,
+                ):
+                    result = pipeline.approve_scientific_decision(
                     parent_id,
                     decision_id="decision-approval-1",
                     option_id="option-a",
                     approved_by="Synthetic Reviewer",
-                    rationale="Explicitly selected for the approval lifecycle test.",
-                )
+                        rationale="Explicitly selected for the approval lifecycle test.",
+                    )
                 child_id = result["new_project_run_id"]
                 self.assertNotEqual(child_id, parent_id)
                 self.assertEqual(result["decision_status"], "APPROVED")
@@ -876,10 +886,13 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                 self.assertEqual(approved["option_id"], "option-a")
                 self.assertEqual(approved["evidence_ids"], ["ev-approval-1"])
                 self.assertEqual(approved["new_project_run_id"], child_id)
-                self.assertEqual(captured["decision_overrides"][0]["field_path"], "method.spin_resolution")
-                self.assertEqual(captured["decision_overrides"][0]["value"], "A")
-                self.assertEqual(captured["decision_overrides"][0]["source_evidence_refs"][0]["evidence_id"],
-                                 "ev-approval-1")
+                self.assertEqual(captured["project_run_id"], child_id)
+                self.assertEqual(len(captured["attached_approvals"]), 1)
+                self.assertEqual(
+                    captured["attached_approvals"][0]["decision_record_id"],
+                    result["decision_record"]["decision_record_id"],
+                )
+                self.assertEqual(result["planning_status"], "IMPLEMENTATION_GAP")
                 self.assertEqual(pipeline.lifecycle.manifest(parent_id), manifest)
                 self.assertEqual(pipeline.lifecycle.manifest(child_id), manifest)
                 child_stages = {x["stage"]: x for x in pipeline.lifecycle.stages(child_id)}
