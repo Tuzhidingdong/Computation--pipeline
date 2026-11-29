@@ -601,7 +601,6 @@ def plan_model_recipe_from_context(
     approved_model_type, model_type_options = apply_approval("model_recipe.model_type", model_type_options)
     if approved_model_type is not None:
         model_type_value = approved_model_type
-    raw_model_type_token = str(model_type_value or "").strip().upper().replace("-", "_").replace(" ", "_")
     model_type = _normalise_model_type(model_type_value)
     goals = list(planning_input.get("scientific_goals") or [])
     role_value, role_options, _ = _unique_confirmed(fields, "scientific_role")
