@@ -34,6 +34,17 @@ def _project_cli(args) -> int:
         if args.project_action == "start":
             result = pipeline.start_docx(args.docx_file, project_id=args.project_id,
                                          compiler=args.compiler, plan_version=args.plan_version)
+        elif args.project_action == "start-resolved":
+            result = pipeline.start_from_resolved_manifest(
+                args.resolved_manifest_file,
+                parent_manifest_path=args.parent_manifest_file,
+                frozen_docx_path=args.docx_file,
+                project_id=args.project_id,
+                project_profile_path=args.project_profile,
+                expected_resolved_manifest_sha256=args.expected_resolved_manifest_sha256,
+                expected_parent_manifest_sha256=args.expected_parent_manifest_sha256,
+                expected_frozen_docx_sha256=args.expected_frozen_docx_sha256,
+            )
         elif args.project_action == "status":
             result = pipeline.status(args.project_run_id)
         elif args.project_action == "review":
@@ -166,6 +177,20 @@ def main(argv=None):
     p.add_argument("--compiler",choices=["generic","corr_dft_v4_1"],default="corr_dft_v4_1")
     p.add_argument("--plan-version"); p.add_argument("--state-db",required=True)
     p.add_argument("--output-root",required=True)
+    p=project_sub.add_parser(
+        "start-resolved",
+        help="create an immutable Project Run from a verified resolved Manifest, its parent Manifest and Frozen DOCX",
+    )
+    p.add_argument("resolved_manifest_file")
+    p.add_argument("--parent-manifest-file", required=True)
+    p.add_argument("--docx-file", required=True)
+    p.add_argument("--project-id", required=True)
+    p.add_argument("--project-profile", required=True)
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+    p.add_argument("--expected-resolved-manifest-sha256")
+    p.add_argument("--expected-parent-manifest-sha256")
+    p.add_argument("--expected-frozen-docx-sha256")
     for name in ("status","review","report"):
         p=project_sub.add_parser(name)
         p.add_argument("project_run_id"); p.add_argument("--state-db",required=True)
