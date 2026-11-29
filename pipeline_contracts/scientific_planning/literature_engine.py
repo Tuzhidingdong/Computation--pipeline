@@ -248,7 +248,21 @@ def _prior_decision_resolution(field_path: str, prior_decisions: Sequence[Mappin
 def _task2_planning_result(pipeline, run_id, manifest, bundle):
     """Load Task 2's immutable result through its owning Task 4 status record."""
     run_root = pipeline._run_root(run_id)
-    stage = pipeline.lifecycle.stage(run_id, "MODEL_GENERATE")
+    stage_reader = getattr(pipeline.lifecycle, "stage", None)
+    if not callable(stage_reader):
+        # Literature-only Lifecycle hosts predate the Task 4 stage API. They
+        # have no Task 2 planner result to project, so keep their normal Dossier
+        # path without treating an absent optional integration as corruption.
+        return None, {
+            "status": "NOT_AVAILABLE",
+            "reason": "Lifecycle host does not expose MODEL_GENERATE outputs",
+            "planning_bundle_sha256": None,
+            "planning_bundle_sha256_status": "NOT_VERIFIED",
+            "model_recipe_sha256": None,
+            "model_recipe_sha256_status": "NOT_VERIFIED",
+            "selection_records_status": "NOT_AVAILABLE",
+        }
+    stage = stage_reader(run_id, "MODEL_GENERATE")
     outputs = stage.get("outputs") or {}
     flow_path = run_root / "manifest_model_flow_status.json"
     flow = {}
