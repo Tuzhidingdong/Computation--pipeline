@@ -86,7 +86,7 @@ def main(argv=None):
                 if output.exists():
                     raise FileExistsError(f"refusing to overwrite existing report: {output}")
                 output.parent.mkdir(parents=True, exist_ok=True)
-                output.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\\n", encoding="utf-8")
+                output.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
             print(json.dumps(report, indent=2, ensure_ascii=False))
             return 0 if report.get("status") == "COMPLETED" else 1
         finally:
