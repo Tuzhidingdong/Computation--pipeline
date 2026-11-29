@@ -1,0 +1,305 @@
+{
+  "decision": "CUSTODY_AND_REUSE_PASS_SCIENCE_NOT_RUN",
+  "source": {
+    "backend": "UCAS",
+    "job_id": "172158",
+    "job_name": "M0_MD",
+    "state": "COMPLETED",
+    "exit_code": "0:0",
+    "program": "CP2K 2025.2",
+    "relative_workdir": "UCAS_C1_WORKDIR_FROM_JOB_RECORD",
+    "job_record": "local UCAS Skill .hpc/job-records/172158.json"
+  },
+  "retrieval": {
+    "method": "read-only scp via existing alias; BatchMode",
+    "expected_files": 8,
+    "files": {
+      "M0(1).inp": {
+        "status": "VERIFIED",
+        "sha256": "c14a036c2d26f44383a232c3f24c348508735ec5beec664fbf32dc2f5ed06fb7",
+        "expected": "c14a036c2d26f44383a232c3f24c348508735ec5beec664fbf32dc2f5ed06fb7",
+        "size_bytes": 25588
+      },
+      "job.slurm": {
+        "status": "VERIFIED",
+        "sha256": "42a0a39b8a48b51f6c7963ebaa932e5694774225dad0e8d5562284bcbd70110c",
+        "expected": "42a0a39b8a48b51f6c7963ebaa932e5694774225dad0e8d5562284bcbd70110c",
+        "size_bytes": 1125
+      },
+      "slurm-172158.out": {
+        "status": "VERIFIED",
+        "sha256": "bf7a3d68cf18df32af1ec06a7d51a2288121e01968556a08bbb13f4401a83985",
+        "expected": "bf7a3d68cf18df32af1ec06a7d51a2288121e01968556a08bbb13f4401a83985",
+        "size_bytes": 409
+      },
+      "slurm-172158.err": {
+        "status": "VERIFIED",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "expected": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "size_bytes": 0
+      },
+      "M0-1.ener": {
+        "status": "VERIFIED",
+        "sha256": "0453242c3e054d0e97868d69fba580ea4019cddafca2fdebefa7757fc07dd54a",
+        "expected": "0453242c3e054d0e97868d69fba580ea4019cddafca2fdebefa7757fc07dd54a",
+        "size_bytes": 19912
+      },
+      "M0-1.restart": {
+        "status": "VERIFIED",
+        "sha256": "b2814d1333860bcc93b9a1b518ae8584952f60d243f4fc16e1ebe3b54620333f",
+        "expected": "b2814d1333860bcc93b9a1b518ae8584952f60d243f4fc16e1ebe3b54620333f",
+        "size_bytes": 66684
+      },
+      "M0-pos-1.xyz": {
+        "status": "VERIFIED",
+        "sha256": "4f3def857f08ece1768ba6af7b95ddb0812d710806bc25fd922ce0ed76d80aa5",
+        "expected": "4f3def857f08ece1768ba6af7b95ddb0812d710806bc25fd922ce0ed76d80aa5",
+        "size_bytes": 3543970
+      },
+      "M0-frc-1.xyz": {
+        "status": "VERIFIED",
+        "sha256": "b4e86af9bf4a8f94bd87558b042a01864d1f0d01bfe7aad7ba82efae87c674ca",
+        "expected": "b4e86af9bf4a8f94bd87558b042a01864d1f0d01bfe7aad7ba82efae87c674ca",
+        "size_bytes": 3543970
+      }
+    },
+    "excluded": {
+      "M0.out": {
+        "size": 369148536,
+        "sha256": "2bdb9517352bc265f923b3a3cb18ec78aa0af1dcbfd18dc58380957f4a09763f",
+        "reason": "large file not needed for this parser test"
+      }
+    }
+  },
+  "environment": {
+    "python_version": "3.12.4 | packaged by Anaconda, Inc. | (main, Jun 18 2024, 15:03:56) [MSC v.1929 64 bit (AMD64)]",
+    "platform": "Windows-10-10.0.19044-SP0",
+    "packages": {
+      "ase": "3.29.0",
+      "MDAnalysis": "NOT_INSTALLED",
+      "pandas": "2.2.2",
+      "numpy": "1.26.4",
+      "cp2k-input-tools": "NOT_INSTALLED",
+      "scientific-data-analysis": "NOT_INSTALLED"
+    },
+    "origins": {
+      "read_cp2k_energy_trajectory": "<WORKSPACE>\\outputs\\part003_ucas_c1_import_20261129\\chem\\my_sci_toolkit\\simulation\\cp2k\\parser.py",
+      "calculate_diffusion_coefficient": "<WORKSPACE>\\outputs\\part003_ucas_c1_import_20261129\\chem\\my_sci_toolkit\\md\\analysis.py",
+      "ase.io.read": "<PYTHON>\\Lib\\site-packages\\ase\\io\\__init__.py"
+    },
+    "chem_head": "fcdb0405b0336a50bab46947039a700505a2a00a"
+  },
+  "reuse_tests": {
+    "energy_parser": {
+      "status": "PASS",
+      "elapsed_s": 0.0108,
+      "peak_traced_bytes": 293331,
+      "arrays": {
+        "time_ps": 151,
+        "temperature_K": 151,
+        "total_energy_au": 151
+      },
+      "first_row": [
+        0.0,
+        298.15,
+        -2928.04687037
+      ],
+      "last_row": [
+        3.0,
+        295.242981082,
+        -2928.046555994
+      ],
+      "all_finite": true,
+      "time_ps_monotonic": true,
+      "declared_schema": "Step, Time[fs], Kinetic[a.u.], Temperature[K], Potential[a.u.], Total[a.u.] (6 columns; parser returns 3)"
+    },
+    "colvar": {
+      "status": "NOT_RUN",
+      "reason": "No COLVAR file in sample; read_cp2k_colvar not applicable",
+      "callable": true,
+      "files_found": []
+    },
+    "diffusion": {
+      "status": "NOT_RUN",
+      "reason": "No real MSD curve provided; calculate_diffusion_coefficient consumes an MSD curve and is not an MSD calculator",
+      "callable": true
+    },
+    "trajectory": {
+      "status": "PASS",
+      "position_frames": 151,
+      "force_frames": 151,
+      "atoms_per_frame": [
+        360,
+        360,
+        360,
+        "..."
+      ],
+      "force_atoms_per_frame": [
+        360,
+        360,
+        360
+      ],
+      "symbols_first_frame_counts": {
+        "Al": 72,
+        "H": 120,
+        "O": 168
+      },
+      "atom_order_consistent_pos_vs_force": true,
+      "extxyz_arrays_first_frame": [
+        "numbers",
+        "positions"
+      ],
+      "extxyz_info_keys_first_frame": [
+        "E",
+        "i",
+        "time"
+      ],
+      "cell_first_frame": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "pbc_first_frame": [
+        false,
+        false,
+        false
+      ],
+      "has_forces_array_in_position_file": false,
+      "has_forces_array_in_force_file": false,
+      "mdanalysis_installed": false
+    },
+    "metadata": {
+      "has_units_section": false,
+      "run_type": "MD",
+      "has_timestep": true,
+      "has_cell_section": true,
+      "note": "Time unit/velocity unit must come from explicit input metadata; no inference from file names."
+    }
+  },
+  "data_analysis_api": {
+    "head": "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11",
+    "project": "throwaway local QA project",
+    "originals": [
+      {
+        "file": "job.slurm",
+        "artifact_id": "ART-FE99EC6BFA0049AB",
+        "source_sha256": "42a0a39b8a48b51f6c7963ebaa932e5694774225dad0e8d5562284bcbd70110c",
+        "registry_sha256": "42a0a39b8a48b51f6c7963ebaa932e5694774225dad0e8d5562284bcbd70110c",
+        "resolver_sha256": "42a0a39b8a48b51f6c7963ebaa932e5694774225dad0e8d5562284bcbd70110c",
+        "match": true
+      },
+      {
+        "file": "M0(1).inp",
+        "artifact_id": "ART-EED854E8FD26423A",
+        "source_sha256": "c14a036c2d26f44383a232c3f24c348508735ec5beec664fbf32dc2f5ed06fb7",
+        "registry_sha256": "c14a036c2d26f44383a232c3f24c348508735ec5beec664fbf32dc2f5ed06fb7",
+        "resolver_sha256": "c14a036c2d26f44383a232c3f24c348508735ec5beec664fbf32dc2f5ed06fb7",
+        "match": true
+      },
+      {
+        "file": "M0-1.ener",
+        "artifact_id": "ART-C75F93FECC50408C",
+        "source_sha256": "0453242c3e054d0e97868d69fba580ea4019cddafca2fdebefa7757fc07dd54a",
+        "registry_sha256": "0453242c3e054d0e97868d69fba580ea4019cddafca2fdebefa7757fc07dd54a",
+        "resolver_sha256": "0453242c3e054d0e97868d69fba580ea4019cddafca2fdebefa7757fc07dd54a",
+        "match": true
+      },
+      {
+        "file": "M0-1.restart",
+        "artifact_id": "ART-CBD2BA0BAE774C73",
+        "source_sha256": "b2814d1333860bcc93b9a1b518ae8584952f60d243f4fc16e1ebe3b54620333f",
+        "registry_sha256": "b2814d1333860bcc93b9a1b518ae8584952f60d243f4fc16e1ebe3b54620333f",
+        "resolver_sha256": "b2814d1333860bcc93b9a1b518ae8584952f60d243f4fc16e1ebe3b54620333f",
+        "match": true
+      },
+      {
+        "file": "M0-frc-1.xyz",
+        "artifact_id": "ART-FD59E41A628A4230",
+        "source_sha256": "b4e86af9bf4a8f94bd87558b042a01864d1f0d01bfe7aad7ba82efae87c674ca",
+        "registry_sha256": "b4e86af9bf4a8f94bd87558b042a01864d1f0d01bfe7aad7ba82efae87c674ca",
+        "resolver_sha256": "b4e86af9bf4a8f94bd87558b042a01864d1f0d01bfe7aad7ba82efae87c674ca",
+        "match": true
+      },
+      {
+        "file": "M0-pos-1.xyz",
+        "artifact_id": "ART-185227A5DF23441A",
+        "source_sha256": "4f3def857f08ece1768ba6af7b95ddb0812d710806bc25fd922ce0ed76d80aa5",
+        "registry_sha256": "4f3def857f08ece1768ba6af7b95ddb0812d710806bc25fd922ce0ed76d80aa5",
+        "resolver_sha256": "4f3def857f08ece1768ba6af7b95ddb0812d710806bc25fd922ce0ed76d80aa5",
+        "match": true
+      },
+      {
+        "file": "slurm-172158.err",
+        "artifact_id": "ART-244CE7BB98354C8F",
+        "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "registry_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "resolver_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "match": true
+      },
+      {
+        "file": "slurm-172158.out",
+        "artifact_id": "ART-920972D500C847FB",
+        "source_sha256": "bf7a3d68cf18df32af1ec06a7d51a2288121e01968556a08bbb13f4401a83985",
+        "registry_sha256": "bf7a3d68cf18df32af1ec06a7d51a2288121e01968556a08bbb13f4401a83985",
+        "resolver_sha256": "bf7a3d68cf18df32af1ec06a7d51a2288121e01968556a08bbb13f4401a83985",
+        "match": true
+      }
+    ],
+    "derived": {
+      "artifact_id": "ART-FD685E8B28674DA2",
+      "sha256": "faa552ce17b548d3c2a9a17519e56809e79eb7c658057dcbd7b6db5eb63317f6",
+      "resolver_sha256": "faa552ce17b548d3c2a9a17519e56809e79eb7c658057dcbd7b6db5eb63317f6",
+      "registry_sha256": "faa552ce17b548d3c2a9a17519e56809e79eb7c658057dcbd7b6db5eb63317f6",
+      "parent_artifact_ids": [
+        "ART-FE99EC6BFA0049AB"
+      ],
+      "match": true,
+      "parent_ok": true
+    },
+    "negative": {
+      "unregistered_parent_rejected": true,
+      "error_type": "FileNotFoundError"
+    },
+    "path_guard": {
+      "outside_project_root_rejected": true,
+      "error_type": "ValueError",
+      "error_head": "path escapes project root: <WORKSPACE>\\outputs\\part003_ucas_c1_import_20261129\\reports\\outside_guard.json"
+    }
+  },
+  "reused_apis": [
+    "my_sci_toolkit.simulation.cp2k.parser.read_cp2k_energy_trajectory",
+    "ase.io.read",
+    "data_analysis.register.register_inputs",
+    "data_analysis.artifact_store.register_derived_artifact",
+    "data_analysis.artifact_store.resolve_artifact_path"
+  ],
+  "absent_or_not_applicable": [
+    "read_cp2k_colvar (no COLVAR input)",
+    "calculate_diffusion_coefficient (no MSD curve)",
+    "MDAnalysis (not installed)",
+    "cp2k-input-tools (not installed)"
+  ],
+  "typed_blockers": [
+    {
+      "code": "FORCE_ARRAY_UNLABELLED",
+      "detail": "M0-frc-1.xyz stores force vectors as coordinate columns; extxyz has no forces array label; ASE reads positions only."
+    },
+    {
+      "code": "UNITS_NOT_EXPLICIT",
+      "detail": "Input has TIMESTEP/CELL but no &UNITS; full time/velocity/force units cannot be established without inference."
+    },
+    {
+      "code": "MSD_CURVE_MISSING",
+      "detail": "No real MSD curve; no RDF/MSD/diffusion result claimed."
+    }
+  ],
+  "side_effects": {
+    "remote_changes": false,
+    "slurm": false,
+    "cp2k": false,
+    "production_code_changes": false,
+    "credentials_read": false,
+    "raw_data_uploaded": false
+  }
+}
+
