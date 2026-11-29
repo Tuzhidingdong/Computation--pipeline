@@ -6,6 +6,7 @@ from pathlib import Path
 from .calculation_plan import CalculationPlan, compile_initial_tasks
 from .real_workflow import build_real_workflow_adapter
 from .workflow import WorkflowController, WorkflowStore, MockCP2KWorkflowAdapter
+from .md_postprocessing import run_existing_md_analysis
 
 
 def _state_path(plan):
@@ -34,7 +35,62 @@ def main(argv=None):
             p.add_argument("--mock",action="store_true")
             p.add_argument("--runtime-config")
         if name=="report": p.add_argument("--output")
+    md=sub.add_parser("md-analyze", help="post-process already registered MD Artifact IDs; never submits HPC work")
+    md.add_argument("--project-root", required=True)
+    md.add_argument("--operation", required=True, help="registered Data_analysis operation ID, e.g. md.rdf")
+    md.add_argument("--artifact", action="append", required=True, metavar="ARTIFACT_ID=FORMAT_ID",
+                    help="registered Artifact ID and explicit Data_analysis format ID; repeat for each source")
+    md.add_argument("--parameters-json", help="JSON file containing operation parameters")
+    md.add_argument("--metadata-json", help="JSON file containing explicit source metadata (units/PBC/cell/topology)")
+    md.add_argument("--roles-json", help="JSON file mapping Artifact IDs to semantic input roles")
+    md.add_argument("--state-db", help="WorkflowStore SQLite path (default: PROJECT_ROOT/.pipeline/workflow.sqlite)")
+    md.add_argument("--output", help="optional path for the resulting Workflow Run report")
+
     args=parser.parse_args(argv)
+
+    if args.command == "md-analyze":
+        def read_mapping(path, option):
+            if not path:
+                return {}
+            value = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
+            if not isinstance(value, dict):
+                raise ValueError(f"{option} must contain a JSON object")
+            return value
+
+        artifacts = []
+        for value in args.artifact:
+            if "=" not in value:
+                raise ValueError("--artifact must use ARTIFACT_ID=FORMAT_ID")
+            artifact_id, format_id = value.split("=", 1)
+            if not artifact_id.strip() or not format_id.strip():
+                raise ValueError("--artifact requires both ARTIFACT_ID and FORMAT_ID")
+            artifacts.append({"artifact_id": artifact_id.strip(), "format_id": format_id.strip()})
+        project_root = Path(args.project_root).expanduser().resolve()
+        state_path = Path(args.state_db).expanduser().resolve() if args.state_db else (
+            project_root / ".pipeline" / "workflow.sqlite"
+        )
+        store = WorkflowStore(state_path)
+        try:
+            report = run_existing_md_analysis(
+                store,
+                project_root,
+                operation_id=args.operation,
+                input_artifacts=artifacts,
+                parameters=read_mapping(args.parameters_json, "--parameters-json"),
+                metadata=read_mapping(args.metadata_json, "--metadata-json"),
+                artifact_roles=read_mapping(args.roles_json, "--roles-json"),
+            )
+            report["state_db"] = str(store.path)
+            if args.output:
+                output = Path(args.output).expanduser().resolve()
+                if output.exists():
+                    raise FileExistsError(f"refusing to overwrite existing report: {output}")
+                output.parent.mkdir(parents=True, exist_ok=True)
+                output.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\\n", encoding="utf-8")
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+            return 0 if report.get("status") == "COMPLETED" else 1
+        finally:
+            store.close()
 
     if args.command in {"plan","validate","preflight","run"}:
         plan=CalculationPlan.load(args.plan_file)
