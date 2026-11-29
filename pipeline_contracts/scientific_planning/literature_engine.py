@@ -446,7 +446,7 @@ def _task2_dossier_projection(task2, provenance):
             if len(ids)!=len(set(ids)): raise ValueError("Repeated Evidence ID in Task 2 candidate")
             options.append({"option_id":cid,"candidate_id":cid,"label":cid,"value":cand["value"],
                 "declared_by":"Task 2 ModelRecipe Planner","proposal_origin":"TASK2_MODEL_RECIPE_PLANNER",
-                "supporting_evidence_ids":sorted(set(ids)),"challenging_evidence_ids":[],
+                "supporting_evidence_ids":[],"challenging_evidence_ids":[],
                 "source_evidence_ids":sorted(set(ids)),"source_evidence_refs":clean_refs,"evidence_refs":clean_refs,
                 "evidence_relation":"CANDIDATE_SOURCE_PROVENANCE_ONLY","polarity":"UNASSESSED","assessment_status":"NOT_ASSESSED",
                 "advantages":view.get("advantages") or [],"disadvantages":view.get("disadvantages") or [],"impact":view.get("impact") or []})
