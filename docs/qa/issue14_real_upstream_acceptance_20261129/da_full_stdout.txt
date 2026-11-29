@@ -1,0 +1,210 @@
+, semicolon or tab")
+            return provided
+        with path.open("r", encoding="utf-8-sig", newline="") as stream:
+            sample = stream.read(8192)
+        try:
+>           return csv.Sniffer().sniff(sample, delimiters=",;\t").delimiter
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+src\data_analysis\statistics.py:69: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <csv.Sniffer object at 0x00000225FB14CA70>
+sample = 'value\r\n1\r\n""\r\nnot-a-number\r\n3\r\n', delimiters = ',;\t'
+
+    def sniff(self, sample, delimiters=None):
+        """
+        Returns a dialect (or None) corresponding to the sample
+        """
+    
+        quotechar, doublequote, delimiter, skipinitialspace = \
+                   self._guess_quote_and_delimiter(sample, delimiters)
+        if not delimiter:
+            delimiter, skipinitialspace = self._guess_delimiter(sample,
+                                                                delimiters)
+    
+        if not delimiter:
+>           raise Error("Could not determine delimiter")
+E           _csv.Error: Could not determine delimiter
+
+<PYTHON>\Lib\csv.py:194: Error
+
+The above exception was the direct cause of the following exception:
+
+tmp_path = WindowsPath('<SHORT_TEMP>/da-full/test_missing_and_invalid_value0')
+
+    def test_missing_and_invalid_values_are_counted(tmp_path: Path):
+        source = tmp_path / "missing.csv"
+        _write(source, [
+            {"value":"1"},
+            {"value":""},
+            {"value":"not-a-number"},
+            {"value":"3"},
+        ])
+>       report = summarize_table(source, tmp_path / "out", value_columns=["value"])
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_statistics.py:74: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+src\data_analysis\statistics.py:122: in summarize_table
+    sep = _delimiter(source_path, delimiter)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+path = WindowsPath('<SHORT_TEMP>/da-full/test_missing_and_invalid_value0/missing.csv')
+provided = None
+
+    def _delimiter(path: Path, provided: str | None) -> str:
+        if provided:
+            if provided not in {",", ";", "\t"}:
+                raise ValueError("delimiter must be comma, semicolon or tab")
+            return provided
+        with path.open("r", encoding="utf-8-sig", newline="") as stream:
+            sample = stream.read(8192)
+        try:
+            return csv.Sniffer().sniff(sample, delimiters=",;\t").delimiter
+        except csv.Error as exc:
+>           raise ValueError("cannot determine table delimiter; provide an explicit delimited file") from exc
+E           ValueError: cannot determine table delimiter; provide an explicit delimited file
+
+src\data_analysis\statistics.py:71: ValueError
+________________ test_refuses_extra_fields_and_raw_output_path ________________
+
+tmp_path = WindowsPath('<SHORT_TEMP>/da-full/test_refuses_extra_fields_and_0')
+
+    def test_refuses_extra_fields_and_raw_output_path(tmp_path: Path):
+        source = tmp_path / "data.csv"
+        source.write_text("value\n1,unexpected\n", encoding="utf-8")
+>       with pytest.raises(ValueError, match="extra fields"):
+E       AssertionError: Regex pattern did not match.
+E         Expected regex: 'extra fields'
+E         Actual message: 'cannot determine table delimiter; provide an explicit delimited file'
+
+tests\test_statistics.py:90: AssertionError
+_______ test_openreadout_vendor_scan_route_is_complete_and_provenanced ________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x00000225FB14CEF0>
+tmp_path = WindowsPath('<SHORT_TEMP>/da-full/test_openreadout_vendor_scan_r0')
+
+    def test_openreadout_vendor_scan_route_is_complete_and_provenanced(monkeypatch, tmp_path: Path):
+        import data_analysis.openreadout as openreadout
+        from data_analysis.xrd import parse_xrd_file
+        source = tmp_path / "bruker.raw"
+        source.write_bytes(b"RAW4.00" + b"reference fixture")
+        def fake_run(path, *, action, extra_args=(), timeout_seconds=120, executable=None, strict=False):
+            if action == "info":
+                return {"ok": True, "payload": {
+                    "ok": True, "tool": {"version": "1.2.3"},
+                    "data": {"traces": [{"channels": [{"name": "intensity"}]}],
+                             "assurance": {"level": "validated"}, "notes": []}
+                }}
+            return {"ok": True, "payload": {"ok": True, "data": {
+                "truncated": False, "sample_count": 3, "sweep_sample_count": 3,
+                "axis": {"first": 10.0, "step": 1.0, "unit": "degree", "quantity": "2Theta"},
+                "channels": [{"name": "intensity", "unit": "counts", "samples": [1.0, 2.0, 1.0]}]
+            }}}
+        monkeypatch.setattr(openreadout, "run_openreadout", fake_run)
+>       report = parse_xrd_file(source, tmp_path / "out")
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_xrd.py:127: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+src\data_analysis\xrd.py:320: in parse_xrd_file
+    parsed = parse_xy(source, delimiter=delimiter, has_header=has_header,
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+path = WindowsPath('<SHORT_TEMP>/da-full/test_openreadout_vendor_scan_r0/bruker.raw')
+delimiter = None, has_header = None, x_column = 0, y_column = 1, skip_rows = 0
+
+    def parse_xy(
+        path: str | Path,
+        *,
+        delimiter: str | None = None,
+        has_header: bool | None = None,
+        x_column: int | str = 0,
+        y_column: int | str = 1,
+        skip_rows: int = 0,
+    ) -> dict[str, Any]:
+        """Parse a generic 1D XY powder-diffraction export."""
+        source = Path(path).expanduser().resolve()
+        if not source.is_file():
+            raise FileNotFoundError(source)
+        if skip_rows < 0:
+            raise ValueError("skip_rows cannot be negative")
+        source_hash = _sha256(source)
+        lines = []
+        with source.open("r", encoding="utf-8-sig", errors="strict") as stream:
+            for line in stream:
+                stripped = line.strip()
+                if not stripped or stripped.startswith(("#", "!", ";")):
+                    continue
+                lines.append(stripped)
+        if skip_rows:
+            lines = lines[skip_rows:]
+        if not lines:
+            raise ValueError("no XY data rows remain after comments/skip_rows")
+    
+        chosen = delimiter
+        if chosen is None:
+            sample = "\n".join(lines[:30])
+            try:
+                chosen = csv.Sniffer().sniff(sample, delimiters=",;\t").delimiter
+            except csv.Error:
+                chosen = None
+        rows = [next(csv.reader([line], delimiter=chosen)) if chosen else line.split() for line in lines]
+        first = rows[0]
+        second = rows[1] if len(rows) > 1 else None
+        def is_numeric(value: str) -> bool:
+            return bool(NUMBER.fullmatch(value.strip()))
+        inferred_header = bool(second) and not all(is_numeric(x) for x in first) and all(is_numeric(x) for x in second)
+        header_present = inferred_header if has_header is None else has_header
+        if header_present:
+            labels = [x.strip() for x in first]
+            data_rows = rows[1:]
+        else:
+            labels = [f"column_{i+1}" for i in range(len(first))]
+            data_rows = rows
+    
+        def resolve_column(spec: int | str) -> int:
+            if isinstance(spec, int):
+                return spec
+            if spec not in labels:
+                raise ValueError(f"column label not found: {spec}")
+            return labels.index(spec)
+        xi, yi = resolve_column(x_column), resolve_column(y_column)
+        if xi < 0 or yi < 0 or xi >= len(labels) or yi >= len(labels) or xi == yi:
+            raise ValueError("x/y column selections must be distinct valid columns")
+        x_values, y_values = [], []
+        malformed = []
+        for row_index, row in enumerate(data_rows, start=2 if header_present else 1):
+            if len(row) != len(labels):
+                malformed.append({"row": row_index, "columns": len(row), "expected": len(labels)})
+                continue
+            try:
+                x, y = float(row[xi]), float(row[yi])
+            except ValueError:
+                malformed.append({"row": row_index, "error": "non-numeric x/y"})
+                continue
+            if not math.isfinite(x) or not math.isfinite(y):
+                malformed.append({"row": row_index, "error": "non-finite x/y"})
+                continue
+            x_values.append(x)
+            y_values.append(y)
+        if len(x_values) < 3:
+>           raise ValueError("at least three valid XY points are required")
+E           ValueError: at least three valid XY points are required
+
+src\data_analysis\xrd.py:282: ValueError
+=========================== short test summary info ===========================
+FAILED tests/test_battery.py::test_extra_table_fields_fail_instead_of_being_dropped
+FAILED tests/test_dft.py::test_force_table_requires_all_explicit_mapping_and_vector_columns
+FAILED tests/test_dft_provenance_storage.py::test_project_provenance_verifies_registered_artifact_hash_and_persists_run
+FAILED tests/test_dft_provenance_storage.py::test_project_provenance_rejects_modified_registered_source
+FAILED tests/test_eis.py::test_headerless_input_requires_explicit_mapping_and_sign
+FAILED tests/test_eis.py::test_impedance_units_are_explicitly_converted_to_ohm
+FAILED tests/test_eis.py::test_frequency_unit_is_detected_or_explicitly_declared_and_converted
+FAILED tests/test_statistics.py::test_missing_and_invalid_values_are_counted
+FAILED tests/test_statistics.py::test_refuses_extra_fields_and_raw_output_path
+FAILED tests/test_xrd.py::test_openreadout_vendor_scan_route_is_complete_and_provenanced
+10 failed, 101 passed in 1.74s
+

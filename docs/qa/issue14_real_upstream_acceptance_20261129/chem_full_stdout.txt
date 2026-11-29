@@ -1,0 +1,23 @@
+python : <PYTHON>\Lib\site-packages\pytest_asyncio\plugin.py:300: PytestDeprecationWarning: The configuration option
+ "asyncio_default_fixture_loop_scope" is unset.
+所在位置 行:1 字符: 253
++ ... citoolkit"; python -m pytest -q --basetemp <SHORT_TEMP>\chem tests/ > "$qa\re ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (<PYTHON>\Lib...cope" is unset.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+The event loop scope for asynchronous fixtures will default to the "fixture" caching scope. Future versions of pytest-a
+syncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope ex
+plicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "modu
+le", "package", "session"
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+...........................                                              [100%]
+============================== warnings summary ===============================
+tests/test_simulation.py::test_calibrate_bader_from_hirshfeld
+  <WORKSPACE>\outputs\audit_real_upstream_20261129\repos\chem-scitoolkit\tests\test_simulation.py:67: DeprecationWarning: calibrate_bader_from_hirshfeld is deprecated: it is an approximate calibrated Hirshfeld estimate, not a true Bader calculation. Use estimate_hirshfeld_charges for new work.
+    bader_df = calibrate_bader_from_hirshfeld(df, atom_valences=valences)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+27 passed, 1 warning in 1.08s
+

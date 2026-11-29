@@ -1,0 +1,320 @@
+{
+  "issue": "Tuzhidingdong/Computation--pipeline#14",
+  "decision": "PARTIAL_FAIL",
+  "summary": {
+    "chem_scitoolkit_pr1": "TESTED (27 passed)",
+    "data_analysis_pr11": "PARTIAL_FAIL (10 failed / 101 passed; Artifact API targeted tests pass)",
+    "pipeline_pr10_real_api": "FAIL (package_id fixed; negative assertion mismatch)",
+    "agent_b_new_sha_19e86b85": "TESTED (7 new tests + real-input Project Run created)",
+    "stage1_docx_to_manifest": "TESTED / NEEDS_REVIEW",
+    "stage2_manifest_to_structure_artifact": "BLOCKED (real Packmol PACKING_FAILED; no approved structure)",
+    "stage3_artifact_to_cp2k_input": "BLOCKED (no approved Artifact/Plan/basis)"
+  },
+  "checkouts": {
+    "chem_scitoolkit": {
+      "head": "dc1290a6c58aa9291b1b5d28503ac9a95ffbc4ba",
+      "status": ""
+    },
+    "data_analysis": {
+      "head": "489ac0da2999e002add50d8181d8cb92274c7d05",
+      "status": "?? src/data_analysis/__pycache__/\n?? tests/__pycache__/"
+    },
+    "pr3": {
+      "head": "58d3b06be63b7d9fd778ae39522908e0df6391a4",
+      "status": ""
+    },
+    "pr5": {
+      "head": "23e664acaae01ee55f77e252bfa6eb838bd35db1",
+      "status": ""
+    },
+    "pr6": {
+      "head": "54a8a942773fbbb31421181ae23b04e11e6a3f2f",
+      "status": ""
+    },
+    "pr7": {
+      "head": "79d421b2d0d2290f9f37848cd04d3858e6e2ce67",
+      "status": ""
+    },
+    "pr8": {
+      "head": "bd441d6a13e000480a5a56589ca4dea9efa07fb0",
+      "status": ""
+    },
+    "pr10": {
+      "head": "097dedba00f3f6c562ca8df57ca06ff639a3794f",
+      "status": ""
+    },
+    "agentb_19e86b85": {
+      "head": "19e86b85a81da9dab0f8e065effdbb5e01a40a21",
+      "status": ""
+    }
+  },
+  "test_runs": [
+    {
+      "label": "pr10_real_api",
+      "cwd": "<WORKSPACE>\\outputs\\audit_real_upstream_20261129\\checkouts\\pr10",
+      "command": "python -m pytest -q --basetemp <SHORT_TEMP>\\issue14-api tests/integration/test_data_analysis_pr11_artifact_chain.py",
+      "env_data_analysis_root": "<WORKSPACE>\\outputs\\audit_real_upstream_20261129\\repos\\data_analysis",
+      "exit_code": 1,
+      "stdout_tail": "ts\" / f\"{dossier_ref['artifact_id']}.json\").read_text(encoding=\"utf-8\")\n        )\n        assert package_ref[\"artifact_id\"] in dossier_record[\"parent_artifact_ids\"]\n        assert set(parent_ids).issubset(set(dossier_record[\"parent_artifact_ids\"]))\n    \n        store = WorkflowStore(tmp_path / \".pipeline\" / \"workflow.sqlite\")\n        try:\n            lifecycle = ProjectLifecycle(store)\n            project_run_id = lifecycle.create(\"synthetic-project\", {})\n            metadata = {\n                \"dossier_canonical_sha256\": dossier[\"dossier_sha256\"],\n                \"dossier_file_sha256\": dossier_ref[\"sha256\"],\n                \"dossier_artifact\": dossier_ref,\n                \"literature_evidence_packages\": [package_ref],\n                \"raw_source_artifact_ids\": parent_ids,\n            }\n            lifecycle.persist_research_dossier(\n                project_run_id, dossier[\"dossier_id\"], dossier[\"dossier_sha256\"],\n                str(dossier_path), str(tmp_path / \"decision_dossier.md\"), metadata,\n            )\n            persisted = lifecycle.latest_research_dossier(project_run_id)\n            assert persisted[\"metadata\"][\"dossier_artifact\"][\"artifact_id\"] == dossier_ref[\"artifact_id\"]\n            assert persisted[\"metadata\"][\"dossier_artifact\"][\"sha256\"] == dossier_ref[\"sha256\"]\n            assert persisted[\"metadata\"][\"literature_evidence_packages\"][0][\"artifact_id\"] == package_ref[\"artifact_id\"]\n            assert persisted[\"metadata\"][\"raw_source_artifact_ids\"] == parent_ids\n        finally:\n            store.close()\n    \n        # The public API must reject files outside data/derived and unregistered parents.\n        outside = tmp_path / \"outside.json\"\n        outside.write_text(\"{}\", encoding=\"utf-8\")\n>       with pytest.raises(ValueError, match=\"data/derived\"):\nE       AssertionError: Regex pattern did not match.\nE         Expected regex: 'data/derived'\nE         Actual message: 'path escapes project root: C:\\\\t\\\\issue14-api\\\\test_pr11_real_data_analysis_a0\\\\outside.json'\n\ntests\\integration\\test_data_analysis_pr11_artifact_chain.py:260: AssertionError\n============================== warnings summary ===============================\n<frozen importlib._bootstrap>:488\n<frozen importlib._bootstrap>:488\n  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute\n\n<frozen importlib._bootstrap>:488\n<frozen importlib._bootstrap>:488\n  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute\n\n<frozen importlib._bootstrap>:488\n  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type swigvarlink has no __module__ attribute\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n=========================== short test summary info ===========================\nFAILED tests/integration/test_data_analysis_pr11_artifact_chain.py::test_pr11_real_data_analysis_artifact_and_literature_evidence_chain\n1 failed, 5 warnings in 0.46s\n",
+      "stderr_tail": "<PYTHON>\\Lib\\site-packages\\pytest_asyncio\\plugin.py:300: PytestDeprecationWarning: The configuration option \"asyncio_default_fixture_loop_scope\" is unset.\nThe event loop scope for asynchronous fixtures will default to the \"fixture\" caching scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to \"function\" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: \"function\", \"class\", \"module\", \"package\", \"session\"\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\nsys:1: DeprecationWarning: builtin type swigvarlink has no __module__ attribute\n"
+    },
+    {
+      "label": "da_artifact_api",
+      "cwd": "<WORKSPACE>\\outputs\\audit_real_upstream_20261129\\repos\\data_analysis",
+      "command": "python -m pytest -q --basetemp <SHORT_TEMP>\\issue14-da-artifact tests/test_dft_artifact_api.py",
+      "env_data_analysis_root": null,
+      "exit_code": 0,
+      "stdout_tail": "....                                                                     [100%]\n4 passed in 0.07s\n",
+      "stderr_tail": "<PYTHON>\\Lib\\site-packages\\pytest_asyncio\\plugin.py:300: PytestDeprecationWarning: The configuration option \"asyncio_default_fixture_loop_scope\" is unset.\nThe event loop scope for asynchronous fixtures will default to the \"fixture\" caching scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to \"function\" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: \"function\", \"class\", \"module\", \"package\", \"session\"\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\n"
+    },
+    {
+      "label": "da_register",
+      "cwd": "<WORKSPACE>\\outputs\\audit_real_upstream_20261129\\repos\\data_analysis",
+      "command": "python -m pytest -q --basetemp <SHORT_TEMP>\\issue14-da-register tests/test_register.py",
+      "env_data_analysis_root": null,
+      "exit_code": 0,
+      "stdout_tail": "....                                                                     [100%]\n4 passed in 0.05s\n",
+      "stderr_tail": "<PYTHON>\\Lib\\site-packages\\pytest_asyncio\\plugin.py:300: PytestDeprecationWarning: The configuration option \"asyncio_default_fixture_loop_scope\" is unset.\nThe event loop scope for asynchronous fixtures will default to the \"fixture\" caching scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to \"function\" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: \"function\", \"class\", \"module\", \"package\", \"session\"\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\n"
+    },
+    {
+      "label": "da_dft_evidence",
+      "cwd": "<WORKSPACE>\\outputs\\audit_real_upstream_20261129\\repos\\data_analysis",
+      "command": "python -m pytest -q --basetemp <SHORT_TEMP>\\issue14-da-evidence tests/test_dft_evidence.py",
+      "env_data_analysis_root": null,
+      "exit_code": 0,
+      "stdout_tail": ".                                                                        [100%]\n1 passed in 0.03s\n",
+      "stderr_tail": "<PYTHON>\\Lib\\site-packages\\pytest_asyncio\\plugin.py:300: PytestDeprecationWarning: The configuration option \"asyncio_default_fixture_loop_scope\" is unset.\nThe event loop scope for asynchronous fixtures will default to the \"fixture\" caching scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to \"function\" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: \"function\", \"class\", \"module\", \"package\", \"session\"\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\n"
+    },
+    {
+      "label": "pr5_e2e",
+      "checkout": "pr5",
+      "command": "python -m pytest -q --basetemp <SHORT_TEMP>\\i14-pr5 tests/test_project_pipeline_e2e.py",
+      "exit_code": 0,
+      "stdout_tail": "...                                                                      [100%]\n3 passed in 1.07s\n"
+    },
+    {
+      "label": "pr6_planning",
+      "checkout": "pr6",
+      "command": "python -m pytest -q --basetemp <SHORT_TEMP>\\i14-pr6 tests/test_scientific_planning_e2e.py",
+      "exit_code": 1,
+      "stdout_tail": "..F..                                                                    [100%]\n================================== FAILURES ===================================\n_ ScientificPlanningE2ETests.test_e2e_3_real_packmol_and_ase_idpp_preserve_states_and_artifact_sha _\n\nself = <test_scientific_planning_e2e.ScientificPlanningE2ETests testMethod=test_e2e_3_real_packmol_and_ase_idpp_preserve_states_and_artifact_sha>\n\n    def test_e2e_3_real_packmol_and_ase_idpp_preserve_states_and_artifact_sha(self):\n        if shutil.which(\"packmol\") is None:\n            self.fail(\"Packmol must be installed in the contract-test runner; this E2E is not a mock\")\n        with tempfile.TemporaryDirectory() as tmp:\n            root = Path(tmp)\n            solute = _write_extxyz(root / \"solute.extxyz\", atoms=[(\"Cu\", (6.0, 6.0, 6.0))])\n            solvent = _write_extxyz(root / \"water.extxyz\", cell=5.0,\n                                    atoms=[(\"O\", (0.0, 0.0, 0.0)), (\"H\", (0.96, 0.0, 0.0)),\n                                           (\"H\", (-0.24, 0.93, 0.0))])\n            solute_spec = {\"path\": str(solute), \"sha256\": _sha(solute),\n                           \"artifact_id\": \"registered-solute-001\", \"artifact_sha256\": _sha(solute)}\n            solvent_spec = {\"path\": str(solvent), \"sha256\": _sha(solvent),\n                            \"artifact_id\": \"registered-water-001\", \"artifact_sha256\": _sha(solvent)}\n            invalid_dir = root / \"invalid-packmol-output\"\n            invalid = MODEL_PLUGIN_REGISTRY.invoke(\"build_explicit_solvent_box\", {\"recipe\": {\"solvents\": []}},\n                                           invalid_dir)\n            self.assertEqual(invalid[\"status\"], \"NEEDS_DECISION\")\n            self.assertFalse(invalid_dir.exists())\n    \n            packed_dir = root / \"packmol-output\"\n            packed = run_structure_plugin(\"build_explicit_solvent_box\", {\n                \"recipe\": {\n                    \"solute\": solute_spec,\n                    \"solvents\": [{\"id\": \"water\", **solvent_spec, \"count\": 2}],\n                    \"box\": {\"bounds_angstrom\": [[0, 0, 0], [12, 12, 12]],\n                            \"pbc\": [False, False, False]},\n                    \"distance_tolerance_angstrom\": 2.0, \"random_seed\": 20261128,\n                    \"output_format\": \"extxyz\",\n                    \"validation\": {\"minimum_inter_molecular_distance_angstrom\": 1.0},\n                    \"timeout_seconds\": 120,\n                }\n            }, packed_dir)\n>           self.assertEqual(packed[\"status\"], \"VALIDATED_INITIAL_STRUCTURE\")\nE           AssertionError: 'PACKING_FAILED' != 'VALIDATED_INITIAL_STRUCTURE'\nE           - PACKING_FAILED\nE           + VALIDATED_INITIAL_STRUCTURE\n\ntests\\test_scientific_planning_e2e.py:575: AssertionError\n=========================== short test summary info ===========================\nFAILED tests/test_scientific_planning_e2e.py::ScientificPlanningE2ETests::test_e2e_3_real_packmol_and_ase_idpp_preserve_states_and_artifact_sha\n1 failed, 4 passed in 1.58s\n"
+    },
+    {
+      "label": "pr7_structure",
+      "checkout": "pr7",
+      "command": "python -m pytest -q --basetemp <SHORT_TEMP>\\i14-pr7 tests/model_plugins/structure/test_structure_plugins.py",
+      "exit_code": 1,
+      "stdout_tail": "['<PACKMOL_HOME>\\\\packmol.EXE', '--version'], 'returncode': 0, 'output': '################################################################################\\n\\n PACKMOL - Packing optimization for the automated generation of\\n starting configurations for molecular dynamics simulations.\\n \\n                                                              Version 18.169 \\n\\n################################################################################\\n\\n  Packmol must be run with: packmol < inputfile.inp \\n\\n  Userguide at: www.ime.unicamp.br/~martinez/packmol \\n\\n  Reading input file... (Control-C aborts)\\n\\n  WARNING: File type not (correctly?) specified, using PDB\\n  Seed for random number generator:      1234567\\n  ERROR: Output file not (correctly?) specified.'}}, 'random_seed': 20261128, 'source_inputs': [{'role': 'solute', 'path': '<SHORT_TEMP>/tmp0n39qjpv/packmol-output/inputs/source_00_solute.xyz', 'sha256': 'cc999b5891e1862b7d88e56d4dc34eb24fddc23635f884b446d643aca44be4a5', 'size_bytes': 78, 'artifact_id': 'data-analysis:solute:real-packmol', 'artifact_sha256': 'cc999b5891e1862b7d88e56d4dc34eb24fddc23635f884b446d643aca44be4a5'}, {'role': 'solvents[0]', 'path': '<SHORT_TEMP>/tmp0n39qjpv/packmol-output/inputs/source_01_solvents_0.xyz', 'sha256': '9a6c343f662b721a87c014dc83af57a5d761683f242faa5389ce5cd4c5ce6095', 'size_bytes': 224, 'artifact_id': 'data-analysis:solvent:water:real-packmol', 'artifact_sha256': '9a6c343f662b721a87c014dc83af57a5d761683f242faa5389ce5cd4c5ce6095'}, {'role': 'solvents[1]', 'path': '<SHORT_TEMP>/tmp0n39qjpv/packmol-output/inputs/source_02_solvents_1.xyz', 'sha256': 'ddb0f754244640d834be01be1d32dde435746bdf42cbf3e029395e7100dd0b06', 'size_bytes': 78, 'artifact_id': 'data-analysis:solvent:argon:real-packmol', 'artifact_sha256': 'ddb0f754244640d834be01be1d32dde435746bdf42cbf3e029395e7100dd0b06'}], 'provenance': {'source_artifacts': [{'role': 'solute', 'artifact_id': 'data-analysis:solute:real-packmol', 'artifact_sha256': 'cc999b5891e1862b7d88e56d4dc34eb24fddc23635f884b446d643aca44be4a5'}, {'role': 'solvents[0]', 'artifact_id': 'data-analysis:solvent:water:real-packmol', 'artifact_sha256': '9a6c343f662b721a87c014dc83af57a5d761683f242faa5389ce5cd4c5ce6095'}, {'role': 'solvents[1]', 'artifact_id': 'data-analysis:solvent:argon:real-packmol', 'artifact_sha256': 'ddb0f754244640d834be01be1d32dde435746bdf42cbf3e029395e7100dd0b06'}]}, 'artifacts': [{'path': 'packmol.inp', 'size_bytes': 426, 'sha256': '7cd59a41fe905b6876ac96c9a56dff9a31536ed1eb1b414192cec38f133ba02b'}, {'path': 'packmol.log', 'size_bytes': 701, 'sha256': 'fccd2d43fb7b8012a5439ed0dc9f760898ecef728d8788c4e6592fc41a4116cf'}]}\n\ntests\\model_plugins\\structure\\test_structure_plugins.py:378: AssertionError\n=========================== short test summary info ===========================\nFAILED tests/model_plugins/structure/test_structure_plugins.py::RealPackmolEndToEndTests::test_real_packmol_generates_hash_pinned_explicit_solvent_box\n1 failed, 19 passed, 4 subtests passed in 0.77s\n"
+    },
+    {
+      "label": "pr10_real_adapters",
+      "checkout": "pr10",
+      "command": "python -m pytest -q --basetemp <SHORT_TEMP>\\i14-pr10-ra tests/test_real_adapters.py",
+      "exit_code": 1,
+      "stdout_tail": "ionError: <TaskStatus.FAILED: 'failed'> != <TaskStatus.SUCCEEDED: 'succeeded'> : Analysis Run input hash for ART-SYNTHETIC-INPUT does not match the bytes read by Data_analysis\n\ntests\\test_real_adapters.py:235: AssertionError\n_ DataAnalysisRealAdapterTests.test_unsupported_format_is_preserved_as_failed_reader_status _\n\nself = <test_real_adapters.DataAnalysisRealAdapterTests testMethod=test_unsupported_format_is_preserved_as_failed_reader_status>\n\n    def test_unsupported_format_is_preserved_as_failed_reader_status(self):\n        with tempfile.TemporaryDirectory() as temp:\n            root = Path(temp)\n            source, project, api, request = self._setup(root)\n            api.reader_status = \"unsupported_format\"\n            outcome = RealDataAnalysisAdapter(project, api=api).analyze(request)\n            self.assertEqual(outcome.status, TaskStatus.FAILED)\n>           self.assertEqual(outcome.diagnostics[0].code, \"DFT_FORMAT_UNSUPPORTED\")\nE           AssertionError: 'DA_ARTIFACT_PROVENANCE_REJECTED' != 'DFT_FORMAT_UNSUPPORTED'\nE           - DA_ARTIFACT_PROVENANCE_REJECTED\nE           + DFT_FORMAT_UNSUPPORTED\n\ntests\\test_real_adapters.py:386: AssertionError\n_ DataAnalysisRealAdapterTests.test_validated_only_reader_result_is_registered_as_partial_parse _\n\nself = <test_real_adapters.DataAnalysisRealAdapterTests testMethod=test_validated_only_reader_result_is_registered_as_partial_parse>\n\n    def test_validated_only_reader_result_is_registered_as_partial_parse(self):\n        with tempfile.TemporaryDirectory() as temp:\n            root = Path(temp)\n            source, project, api, request = self._setup(root)\n            api.reader_status = \"validated\"\n            outcome = RealDataAnalysisAdapter(project, api=api).analyze(request)\n    \n>           self.assertEqual(outcome.status, TaskStatus.SUCCEEDED, outcome.error)\nE           AssertionError: <TaskStatus.FAILED: 'failed'> != <TaskStatus.SUCCEEDED: 'succeeded'> : Analysis Run input hash for ART-SYNTHETIC-INPUT does not match the bytes read by Data_analysis\n\ntests\\test_real_adapters.py:294: AssertionError\n=========================== short test summary info ===========================\nFAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_json_serialization_failure_keeps_in_memory_result_without_fake_output\nFAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_reader_unavailable_is_returned_as_failed_analysis_run\nFAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_registration_failure_keeps_written_file_but_no_fake_artifact\nFAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_resolver_registration_analysis_run_and_evidence_form_complete_chain\nFAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_unsupported_format_is_preserved_as_failed_reader_status\nFAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_validated_only_reader_result_is_registered_as_partial_parse\n6 failed, 7 passed, 2 skipped in 0.23s\n"
+    },
+    {
+      "label": "pr10_pipeline_e2e",
+      "checkout": "pr10",
+      "command": "python -m pytest -q --basetemp <SHORT_TEMP>\\i14-pr10-e2e tests/test_project_pipeline_e2e.py",
+      "exit_code": 0,
+      "stdout_tail": "...                                                                      [100%]\n3 passed in 1.13s\n"
+    }
+  ],
+  "real_api_evidence": {
+    "artifacts": [
+      {
+        "artifact_id": "ART-396ED7FFA50947D7",
+        "sha256": "69fbc29ddfddfd28b890f048298a1ab2057a67319782cdf79544fbe0b0f51e3a",
+        "parent_artifact_ids": [
+          "ART-C91EEE02B82C4C4C",
+          "ART-CD81B6C7743E463B",
+          "ART-F4C35896F8D9464E"
+        ],
+        "received_from": "Data_analysis derived output registration",
+        "provenance": {
+          "artifact_role": "SCIENTIFIC_DECISION_DOSSIER",
+          "component": "Computation--pipeline",
+          "dossier_canonical_sha256": "a6e9c0be8440ae536d992333523e4b7ef951a189cbbd34c5a1ff4880428ede17",
+          "dossier_id": "synthetic-dossier",
+          "literature_evidence_package_artifact_ids": [
+            "ART-F4C35896F8D9464E"
+          ],
+          "parent_artifact_ids": [
+            "ART-C91EEE02B82C4C4C",
+            "ART-CD81B6C7743E463B",
+            "ART-F4C35896F8D9464E"
+          ],
+          "project_run_id": "synthetic-project-run"
+        }
+      },
+      {
+        "artifact_id": "ART-B817533E42844925",
+        "sha256": "c15dc28ee5abfb842cc888a53a3cd3d616239935c4206faade903b3271c249f3",
+        "parent_artifact_ids": [
+          "ART-CD81B6C7743E463B"
+        ],
+        "received_from": "Data_analysis derived output registration",
+        "provenance": {
+          "doi": "10.1000/synthetic-literature-e2e",
+          "operation_version": "test-v1",
+          "role": "MAIN_ANALYSIS"
+        }
+      },
+      {
+        "artifact_id": "ART-C91EEE02B82C4C4C",
+        "sha256": "acc4f972ce9acd384ce90445dfdce634488b7cde382b3b2c6f1ce57166c018d3",
+        "parent_artifact_ids": null,
+        "received_from": "DOI=10.1000/synthetic-literature-e2e; role=SI_ARCHIVE; source_url=https://doi.org/10.1000/synthetic-literature-e2e",
+        "provenance": null
+      },
+      {
+        "artifact_id": "ART-CC118B7C497D4C95",
+        "sha256": "f466fce763a0bc6e5d72bdafd923b1de8f46209c698bee0a33205f3c47c361e6",
+        "parent_artifact_ids": [
+          "ART-C91EEE02B82C4C4C"
+        ],
+        "received_from": "Data_analysis derived output registration",
+        "provenance": {
+          "archive_artifact_id": "ART-C91EEE02B82C4C4C",
+          "doi": "10.1000/synthetic-literature-e2e",
+          "role": "SI_ARCHIVE_MEMBER"
+        }
+      },
+      {
+        "artifact_id": "ART-CD81B6C7743E463B",
+        "sha256": "d6a88833117ade3f18d870199b26577dfcb225f1f9739e2ba98519ee9bbf9be3",
+        "parent_artifact_ids": null,
+        "received_from": "DOI=10.1000/synthetic-literature-e2e; role=MAIN; source_url=https://doi.org/10.1000/synthetic-literature-e2e",
+        "provenance": null
+      },
+      {
+        "artifact_id": "ART-F4C35896F8D9464E",
+        "sha256": "aeb6d6408fe18cdcc64666e41143bcd902ecb7761154a710c103f02f4ea98847",
+        "parent_artifact_ids": [
+          "ART-B817533E42844925",
+          "ART-C91EEE02B82C4C4C",
+          "ART-CC118B7C497D4C95",
+          "ART-CD81B6C7743E463B"
+        ],
+        "received_from": "Data_analysis derived output registration",
+        "provenance": {
+          "artifact_role": "LITERATURE_EVIDENCE_PACKAGE",
+          "component": "Computation--pipeline",
+          "package_id": "LIT-EV-0d3ab1cf14e98c547ac7",
+          "package_schema_version": "1.0.0",
+          "project_run_id": "synthetic-project-run",
+          "source_artifact_ids": [
+            "ART-B817533E42844925",
+            "ART-C91EEE02B82C4C4C",
+            "ART-CC118B7C497D4C95",
+            "ART-CD81B6C7743E463B"
+          ]
+        }
+      }
+    ],
+    "workflow": {
+      "project_lifecycle_runs": [
+        {
+          "project_run_id": "project-e6d536a2d2d648e1",
+          "project_id": "synthetic-project",
+          "manifest_json": "{}",
+          "status": "PENDING",
+          "created_at": 1795920096.384232,
+          "updated_at": 1795920096.384232
+        }
+      ],
+      "scientific_research_dossiers": [
+        {
+          "project_run_id": "project-e6d536a2d2d648e1",
+          "dossier_id": "synthetic-dossier",
+          "dossier_sha256": "a6e9c0be8440ae536d992333523e4b7ef951a189cbbd34c5a1ff4880428ede17",
+          "json_path": "<SHORT_TEMP>\\issue14-api\\test_pr11_real_data_analysis_a0\\decision_dossier.json",
+          "markdown_path": "<SHORT_TEMP>\\issue14-api\\test_pr11_real_data_analysis_a0\\decision_dossier.md",
+          "metadata_json": "{\"dossier_artifact\": {\"artifact_id\": \"ART-396ED7FFA50947D7\", \"dossier_canonical_sha256\": \"a6e9c0be8440ae536d992333523e4b7ef951a189cbbd34c5a1ff4880428ede17\", \"mock\": false, \"parent_artifact_ids\": [\"ART-C91EEE02B82C4C4C\", \"ART-CD81B6C7743E463B\", \"ART-F4C35896F8D9464E\"], \"path\": \"C:\\\\t\\\\issue14-api\\\\test_pr11_real_data_analysis_a0\\\\data-analysis-project\\\\data\\\\derived\\\\pipeline_literature\\\\dossiers\\\\synthetic-dossier\\\\a6e9c0be8440ae536d992333523e4b7ef951a189cbbd34c5a1ff4880428ede17.json\", \"resolved_path\": \"C:\\\\t\\\\issue14-api\\\\test_pr11_real_data_analysis_a0\\\\data-analysis-project\\\\data\\\\derived\\\\pipeline_literature\\\\dossiers\\\\synthetic-dossier\\\\a6e9c0be8440ae536d992333523e4b7ef951a189cbbd34c5a1ff4880428ede17.json\", \"sha256\": \"69fbc29ddfddfd28b890f048298a1ab2057a67319782cdf79544fbe0b0f51e3a\", \"source_system\": \"Data_analysis\", \"status\": \"REGISTERED\"}, \"dossier_canonical_sha256\": \"a6e9c0be8440ae536d992333523e4b7ef951a189cbbd34c5a1ff4880428ede17\", \"dossier_file_sha256\": \"69fbc29ddfddfd28b890f048298a1ab2057a67319782cdf79544fbe0b0f51e3a\", \"literature_evidence_packages\": [{\"artifact_id\": \"ART-F4C35896F8D9464E\", \"canonical_sha256\": \"45031f73da71b88cbbeee6f29c82403284b4e17858712d512448e675b0927166\", \"mock\": false, \"package_id\": \"LIT-EV-0d3ab1cf14e98c547ac7\", \"parent_artifact_ids\": [\"ART-B817533E42844925\", \"ART-C91EEE02B82C4C4C\", \"ART-CC118B7C497D4C95\", \"ART-CD81B6C7743E463B\"], \"path\": \"C:\\\\t\\\\issue14-api\\\\test_pr11_real_data_analysis_a0\\\\data-analysis-project\\\\data\\\\derived\\\\pipeline_literature\\\\evidence_packages\\\\LIT-EV-0d3ab1cf14e98c547ac7.json\", \"resolved_path\": \"C:\\\\t\\\\issue14-api\\\\test_pr11_real_data_analysis_a0\\\\data-analysis-project\\\\data\\\\derived\\\\pipeline_literature\\\\evidence_packages\\\\LIT-EV-0d3ab1cf14e98c547ac7.json\", \"sha256\": \"aeb6d6408fe18cdcc64666e41143bcd902ecb7761154a710c103f02f4ea98847\", \"source_system\": \"Data_analysis\", \"status\": \"REGISTERED\"}], \"raw_source_artifact_ids\": [\"ART-CD81B6C7743E463B\", \"ART-C91EEE02B82C4C4C\"]}",
+          "created_at": 1795920096.4037876
+        }
+      ]
+    },
+    "derived_files": [
+      {
+        "name": "a6e9c0be8440ae536d992333523e4b7ef951a189cbbd34c5a1ff4880428ede17.json",
+        "sha256": "69fbc29ddfddfd28b890f048298a1ab2057a67319782cdf79544fbe0b0f51e3a"
+      },
+      {
+        "name": "LIT-EV-0d3ab1cf14e98c547ac7.json",
+        "sha256": "aeb6d6408fe18cdcc64666e41143bcd902ecb7761154a710c103f02f4ea98847"
+      }
+    ]
+  },
+  "real_project_run": {
+    "project_run_id": "project-cbc1ecdc733642ec",
+    "pipeline_git_commit": "19e86b85a81da9dab0f8e065effdbb5e01a40a21",
+    "compilation_status": "NEEDS_REVIEW",
+    "review_status": "RUNNING",
+    "inputs": {
+      "resolved_manifest": {
+        "path": "<WORKSPACE>\\outputs\\wp1_resolution_20261128\\manifest_wp1_resolved.json",
+        "sha256": "b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c"
+      },
+      "parent_manifest": {
+        "path": "<WORKSPACE>\\hyy\\real_docx_data_analysis_acceptance_20261128\\outputs\\project-1020e2056fa24f06\\manifest.json",
+        "sha256": "89cc15f4e1dcebc5bb336073b509d0fb0cd1eecb91368b2089d956c472d896fa"
+      },
+      "frozen_docx": {
+        "path": "<WORKSPACE>\\hyy\\CORR_DFT_Computational_Plan_v4.1_Frozen.docx",
+        "sha256": "eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6"
+      },
+      "project_profile": {
+        "path": "<WORKSPACE>\\outputs\\audit_real_upstream_20261129\\checkouts\\agentb\\projects\\corr_dft_v4_1\\project_profile.json",
+        "sha256": "c4f069ba50d1629d16da8322f976347fd46c154bc3fca541471994b509e6cd96"
+      }
+    },
+    "run_files": [
+      {
+        "path": "project-cbc1ecdc733642ec\\compile_diagnostics.json",
+        "sha256": "a5338d955b09046ec0b16f3a9625b7955c763aae07dc722e474e6078745f932f"
+      },
+      {
+        "path": "project-cbc1ecdc733642ec\\final_project_report.json",
+        "sha256": "0850e25a068b66e69ed4963fff833069247c1667a9ff3823586dc9d6a6e46d5a"
+      },
+      {
+        "path": "project-cbc1ecdc733642ec\\manifest.json",
+        "sha256": "b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c"
+      },
+      {
+        "path": "project-cbc1ecdc733642ec\\source\\CORR_DFT_Computational_Plan_v4.1_Frozen.docx",
+        "sha256": "eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6"
+      },
+      {
+        "path": "project-cbc1ecdc733642ec\\source\\parent_manifest.json",
+        "sha256": "89cc15f4e1dcebc5bb336073b509d0fb0cd1eecb91368b2089d956c472d896fa"
+      },
+      {
+        "path": "project-cbc1ecdc733642ec\\source\\project_profile.json",
+        "sha256": "c4f069ba50d1629d16da8322f976347fd46c154bc3fca541471994b509e6cd96"
+      },
+      {
+        "path": "project-cbc1ecdc733642ec\\source\\resolved_manifest.json",
+        "sha256": "b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c"
+      },
+      {
+        "path": "project-cbc1ecdc733642ec\\source_lineage.json",
+        "sha256": "976ec3bf5f1947fb1c1658bec0b2cfd4b2c698b22d02556aea13e09ecd7f4834"
+      }
+    ]
+  },
+  "boundaries": {
+    "cp2k_executed": false,
+    "slurm_submitted": false,
+    "hpc_connected": false,
+    "cookie_read": false,
+    "publisher_accessed": false,
+    "browser_started": false,
+    "production_code_modified": false,
+    "pr_or_main_modified": false,
+    "mock_counted_as_real": false
+  }
+}
+

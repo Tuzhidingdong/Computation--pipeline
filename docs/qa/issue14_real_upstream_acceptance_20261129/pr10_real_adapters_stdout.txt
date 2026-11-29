@@ -1,0 +1,103 @@
+F.....FFFFF..ss                                                          [100%]
+================================== FAILURES ===================================
+_ DataAnalysisRealAdapterTests.test_json_serialization_failure_keeps_in_memory_result_without_fake_output _
+
+self = <test_real_adapters.DataAnalysisRealAdapterTests testMethod=test_json_serialization_failure_keeps_in_memory_result_without_fake_output>
+
+    def test_json_serialization_failure_keeps_in_memory_result_without_fake_output(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, project, api, request = self._setup(root)
+            api.unserializable_result = True
+            outcome = RealDataAnalysisAdapter(project, api=api).analyze(request)
+    
+>           self.assertEqual(outcome.status, TaskStatus.WARNING)
+E           AssertionError: <TaskStatus.FAILED: 'failed'> != <TaskStatus.WARNING: 'warning'>
+
+tests\test_real_adapters.py:396: AssertionError
+_ DataAnalysisRealAdapterTests.test_reader_unavailable_is_returned_as_failed_analysis_run _
+
+self = <test_real_adapters.DataAnalysisRealAdapterTests testMethod=test_reader_unavailable_is_returned_as_failed_analysis_run>
+
+    def test_reader_unavailable_is_returned_as_failed_analysis_run(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, project, api, request = self._setup(root)
+            api.reader_status = "reader_unavailable"
+            outcome = RealDataAnalysisAdapter(project, api=api).analyze(request)
+            self.assertEqual(outcome.status, TaskStatus.FAILED)
+>           self.assertEqual(outcome.analysis_run_record["status"], "failed")
+                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           KeyError: 'status'
+
+tests\test_real_adapters.py:372: KeyError
+_ DataAnalysisRealAdapterTests.test_registration_failure_keeps_written_file_but_no_fake_artifact _
+
+self = <test_real_adapters.DataAnalysisRealAdapterTests testMethod=test_registration_failure_keeps_written_file_but_no_fake_artifact>
+
+    def test_registration_failure_keeps_written_file_but_no_fake_artifact(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, project, api, request = self._setup(root)
+            api.fail_derived_registration = True
+            outcome = RealDataAnalysisAdapter(project, api=api).analyze(request)
+    
+>           self.assertEqual(outcome.status, TaskStatus.WARNING)
+E           AssertionError: <TaskStatus.FAILED: 'failed'> != <TaskStatus.WARNING: 'warning'>
+
+tests\test_real_adapters.py:414: AssertionError
+_ DataAnalysisRealAdapterTests.test_resolver_registration_analysis_run_and_evidence_form_complete_chain _
+
+self = <test_real_adapters.DataAnalysisRealAdapterTests testMethod=test_resolver_registration_analysis_run_and_evidence_form_complete_chain>
+
+    def test_resolver_registration_analysis_run_and_evidence_form_complete_chain(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, project, api, request = self._setup(root)
+            outcome = RealDataAnalysisAdapter(project, api=api).analyze(request)
+    
+>           self.assertEqual(outcome.status, TaskStatus.SUCCEEDED, outcome.error)
+E           AssertionError: <TaskStatus.FAILED: 'failed'> != <TaskStatus.SUCCEEDED: 'succeeded'> : Analysis Run input hash for ART-SYNTHETIC-INPUT does not match the bytes read by Data_analysis
+
+tests\test_real_adapters.py:235: AssertionError
+_ DataAnalysisRealAdapterTests.test_unsupported_format_is_preserved_as_failed_reader_status _
+
+self = <test_real_adapters.DataAnalysisRealAdapterTests testMethod=test_unsupported_format_is_preserved_as_failed_reader_status>
+
+    def test_unsupported_format_is_preserved_as_failed_reader_status(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, project, api, request = self._setup(root)
+            api.reader_status = "unsupported_format"
+            outcome = RealDataAnalysisAdapter(project, api=api).analyze(request)
+            self.assertEqual(outcome.status, TaskStatus.FAILED)
+>           self.assertEqual(outcome.diagnostics[0].code, "DFT_FORMAT_UNSUPPORTED")
+E           AssertionError: 'DA_ARTIFACT_PROVENANCE_REJECTED' != 'DFT_FORMAT_UNSUPPORTED'
+E           - DA_ARTIFACT_PROVENANCE_REJECTED
+E           + DFT_FORMAT_UNSUPPORTED
+
+tests\test_real_adapters.py:386: AssertionError
+_ DataAnalysisRealAdapterTests.test_validated_only_reader_result_is_registered_as_partial_parse _
+
+self = <test_real_adapters.DataAnalysisRealAdapterTests testMethod=test_validated_only_reader_result_is_registered_as_partial_parse>
+
+    def test_validated_only_reader_result_is_registered_as_partial_parse(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, project, api, request = self._setup(root)
+            api.reader_status = "validated"
+            outcome = RealDataAnalysisAdapter(project, api=api).analyze(request)
+    
+>           self.assertEqual(outcome.status, TaskStatus.SUCCEEDED, outcome.error)
+E           AssertionError: <TaskStatus.FAILED: 'failed'> != <TaskStatus.SUCCEEDED: 'succeeded'> : Analysis Run input hash for ART-SYNTHETIC-INPUT does not match the bytes read by Data_analysis
+
+tests\test_real_adapters.py:294: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_json_serialization_failure_keeps_in_memory_result_without_fake_output
+FAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_reader_unavailable_is_returned_as_failed_analysis_run
+FAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_registration_failure_keeps_written_file_but_no_fake_artifact
+FAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_resolver_registration_analysis_run_and_evidence_form_complete_chain
+FAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_unsupported_format_is_preserved_as_failed_reader_status
+FAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_validated_only_reader_result_is_registered_as_partial_parse
+6 failed, 7 passed, 2 skipped in 0.23s
+

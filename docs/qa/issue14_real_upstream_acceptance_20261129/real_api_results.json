@@ -1,0 +1,39 @@
+[
+  {
+    "label": "pr10_real_api",
+    "cwd": "<WORKSPACE>\\outputs\\audit_real_upstream_20261129\\checkouts\\pr10",
+    "command": "python -m pytest -q --basetemp <SHORT_TEMP>\\issue14-api tests/integration/test_data_analysis_pr11_artifact_chain.py",
+    "env_data_analysis_root": "<WORKSPACE>\\outputs\\audit_real_upstream_20261129\\repos\\data_analysis",
+    "exit_code": 1,
+    "stdout_tail": "ts\" / f\"{dossier_ref['artifact_id']}.json\").read_text(encoding=\"utf-8\")\n        )\n        assert package_ref[\"artifact_id\"] in dossier_record[\"parent_artifact_ids\"]\n        assert set(parent_ids).issubset(set(dossier_record[\"parent_artifact_ids\"]))\n    \n        store = WorkflowStore(tmp_path / \".pipeline\" / \"workflow.sqlite\")\n        try:\n            lifecycle = ProjectLifecycle(store)\n            project_run_id = lifecycle.create(\"synthetic-project\", {})\n            metadata = {\n                \"dossier_canonical_sha256\": dossier[\"dossier_sha256\"],\n                \"dossier_file_sha256\": dossier_ref[\"sha256\"],\n                \"dossier_artifact\": dossier_ref,\n                \"literature_evidence_packages\": [package_ref],\n                \"raw_source_artifact_ids\": parent_ids,\n            }\n            lifecycle.persist_research_dossier(\n                project_run_id, dossier[\"dossier_id\"], dossier[\"dossier_sha256\"],\n                str(dossier_path), str(tmp_path / \"decision_dossier.md\"), metadata,\n            )\n            persisted = lifecycle.latest_research_dossier(project_run_id)\n            assert persisted[\"metadata\"][\"dossier_artifact\"][\"artifact_id\"] == dossier_ref[\"artifact_id\"]\n            assert persisted[\"metadata\"][\"dossier_artifact\"][\"sha256\"] == dossier_ref[\"sha256\"]\n            assert persisted[\"metadata\"][\"literature_evidence_packages\"][0][\"artifact_id\"] == package_ref[\"artifact_id\"]\n            assert persisted[\"metadata\"][\"raw_source_artifact_ids\"] == parent_ids\n        finally:\n            store.close()\n    \n        # The public API must reject files outside data/derived and unregistered parents.\n        outside = tmp_path / \"outside.json\"\n        outside.write_text(\"{}\", encoding=\"utf-8\")\n>       with pytest.raises(ValueError, match=\"data/derived\"):\nE       AssertionError: Regex pattern did not match.\nE         Expected regex: 'data/derived'\nE         Actual message: 'path escapes project root: C:\\\\t\\\\issue14-api\\\\test_pr11_real_data_analysis_a0\\\\outside.json'\n\ntests\\integration\\test_data_analysis_pr11_artifact_chain.py:260: AssertionError\n============================== warnings summary ===============================\n<frozen importlib._bootstrap>:488\n<frozen importlib._bootstrap>:488\n  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute\n\n<frozen importlib._bootstrap>:488\n<frozen importlib._bootstrap>:488\n  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute\n\n<frozen importlib._bootstrap>:488\n  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type swigvarlink has no __module__ attribute\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n=========================== short test summary info ===========================\nFAILED tests/integration/test_data_analysis_pr11_artifact_chain.py::test_pr11_real_data_analysis_artifact_and_literature_evidence_chain\n1 failed, 5 warnings in 0.46s\n",
+    "stderr_tail": "<PYTHON>\\Lib\\site-packages\\pytest_asyncio\\plugin.py:300: PytestDeprecationWarning: The configuration option \"asyncio_default_fixture_loop_scope\" is unset.\nThe event loop scope for asynchronous fixtures will default to the \"fixture\" caching scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to \"function\" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: \"function\", \"class\", \"module\", \"package\", \"session\"\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\nsys:1: DeprecationWarning: builtin type swigvarlink has no __module__ attribute\n"
+  },
+  {
+    "label": "da_artifact_api",
+    "cwd": "<WORKSPACE>\\outputs\\audit_real_upstream_20261129\\repos\\data_analysis",
+    "command": "python -m pytest -q --basetemp <SHORT_TEMP>\\issue14-da-artifact tests/test_dft_artifact_api.py",
+    "env_data_analysis_root": null,
+    "exit_code": 0,
+    "stdout_tail": "....                                                                     [100%]\n4 passed in 0.07s\n",
+    "stderr_tail": "<PYTHON>\\Lib\\site-packages\\pytest_asyncio\\plugin.py:300: PytestDeprecationWarning: The configuration option \"asyncio_default_fixture_loop_scope\" is unset.\nThe event loop scope for asynchronous fixtures will default to the \"fixture\" caching scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to \"function\" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: \"function\", \"class\", \"module\", \"package\", \"session\"\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\n"
+  },
+  {
+    "label": "da_register",
+    "cwd": "<WORKSPACE>\\outputs\\audit_real_upstream_20261129\\repos\\data_analysis",
+    "command": "python -m pytest -q --basetemp <SHORT_TEMP>\\issue14-da-register tests/test_register.py",
+    "env_data_analysis_root": null,
+    "exit_code": 0,
+    "stdout_tail": "....                                                                     [100%]\n4 passed in 0.05s\n",
+    "stderr_tail": "<PYTHON>\\Lib\\site-packages\\pytest_asyncio\\plugin.py:300: PytestDeprecationWarning: The configuration option \"asyncio_default_fixture_loop_scope\" is unset.\nThe event loop scope for asynchronous fixtures will default to the \"fixture\" caching scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to \"function\" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: \"function\", \"class\", \"module\", \"package\", \"session\"\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\n"
+  },
+  {
+    "label": "da_dft_evidence",
+    "cwd": "<WORKSPACE>\\outputs\\audit_real_upstream_20261129\\repos\\data_analysis",
+    "command": "python -m pytest -q --basetemp <SHORT_TEMP>\\issue14-da-evidence tests/test_dft_evidence.py",
+    "env_data_analysis_root": null,
+    "exit_code": 0,
+    "stdout_tail": ".                                                                        [100%]\n1 passed in 0.03s\n",
+    "stderr_tail": "<PYTHON>\\Lib\\site-packages\\pytest_asyncio\\plugin.py:300: PytestDeprecationWarning: The configuration option \"asyncio_default_fixture_loop_scope\" is unset.\nThe event loop scope for asynchronous fixtures will default to the \"fixture\" caching scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to \"function\" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: \"function\", \"class\", \"module\", \"package\", \"session\"\n\n  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))\n"
+  }
+]
+

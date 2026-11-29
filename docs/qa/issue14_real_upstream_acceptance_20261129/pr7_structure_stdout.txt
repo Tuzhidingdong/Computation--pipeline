@@ -1,0 +1,58 @@
+............F.......                                                 [100%]
+================================== FAILURES ===================================
+_ RealPackmolEndToEndTests.test_real_packmol_generates_hash_pinned_explicit_solvent_box _
+
+self = <model_plugins.structure.test_structure_plugins.RealPackmolEndToEndTests testMethod=test_real_packmol_generates_hash_pinned_explicit_solvent_box>
+
+    def test_real_packmol_generates_hash_pinned_explicit_solvent_box(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            solute_atoms = Atoms("C", positions=[[7.0, 7.0, 7.0]])
+            water_atoms = Atoms(
+                "OH2",
+                positions=[[0.0, 0.0, 0.0], [0.9572, 0.0, 0.0], [-0.239987, 0.927297, 0.0]],
+            )
+            argon_atoms = Atoms("Ar", positions=[[0.0, 0.0, 0.0]])
+            solute = with_artifact_identity(
+                write_xyz(root / "solute.xyz", solute_atoms), "data-analysis:solute:real-packmol"
+            )
+            water = with_artifact_identity(
+                write_xyz(root / "water.xyz", water_atoms), "data-analysis:solvent:water:real-packmol"
+            )
+            argon = with_artifact_identity(
+                write_xyz(root / "argon.xyz", argon_atoms), "data-analysis:solvent:argon:real-packmol"
+            )
+            output = root / "packmol-output"
+            recipe = {
+                "solute": solute,
+                "solvents": [
+                    {"id": "water", "count": 4, **water},
+                    {"id": "argon", "count": 2, **argon},
+                ],
+                "box": {
+                    "bounds_angstrom": [[0, 0, 0], [14, 14, 14]],
+                    "pbc": [True, True, True],
+                },
+                "distance_tolerance_angstrom": 1.2,
+                "random_seed": 20261128,
+                "output_format": "extxyz",
+                "validation": {
+                    "minimum_inter_molecular_distance_angstrom": 0.6,
+                },
+            }
+            result = build_explicit_solvent_box(
+                recipe,
+                output,
+                packmol_executable=self.packmol_executable,
+            )
+>           self.assertEqual(result["status"], "VALIDATED_INITIAL_STRUCTURE", result)
+E           AssertionError: 'PACKING_FAILED' != 'VALIDATED_INITIAL_STRUCTURE'
+E           - PACKING_FAILED
+E           + VALIDATED_INITIAL_STRUCTURE
+E            : {'schema_version': '1.0.0', 'plugin': 'explicit_solvent_packmol', 'status': 'PACKING_FAILED', 'packmol_returncode': 0, 'packmol_version': {'version': '18.169', 'package_version': 'not-installed', 'probe': {'command': ['<PACKMOL_HOME>\\packmol.EXE', '--version'], 'returncode': 0, 'output': '################################################################################\n\n PACKMOL - Packing optimization for the automated generation of\n starting configurations for molecular dynamics simulations.\n \n                                                              Version 18.169 \n\n################################################################################\n\n  Packmol must be run with: packmol < inputfile.inp \n\n  Userguide at: www.ime.unicamp.br/~martinez/packmol \n\n  Reading input file... (Control-C aborts)\n\n  WARNING: File type not (correctly?) specified, using PDB\n  Seed for random number generator:      1234567\n  ERROR: Output file not (correctly?) specified.'}}, 'random_seed': 20261128, 'source_inputs': [{'role': 'solute', 'path': '<SHORT_TEMP>/tmp0n39qjpv/packmol-output/inputs/source_00_solute.xyz', 'sha256': 'cc999b5891e1862b7d88e56d4dc34eb24fddc23635f884b446d643aca44be4a5', 'size_bytes': 78, 'artifact_id': 'data-analysis:solute:real-packmol', 'artifact_sha256': 'cc999b5891e1862b7d88e56d4dc34eb24fddc23635f884b446d643aca44be4a5'}, {'role': 'solvents[0]', 'path': '<SHORT_TEMP>/tmp0n39qjpv/packmol-output/inputs/source_01_solvents_0.xyz', 'sha256': '9a6c343f662b721a87c014dc83af57a5d761683f242faa5389ce5cd4c5ce6095', 'size_bytes': 224, 'artifact_id': 'data-analysis:solvent:water:real-packmol', 'artifact_sha256': '9a6c343f662b721a87c014dc83af57a5d761683f242faa5389ce5cd4c5ce6095'}, {'role': 'solvents[1]', 'path': '<SHORT_TEMP>/tmp0n39qjpv/packmol-output/inputs/source_02_solvents_1.xyz', 'sha256': 'ddb0f754244640d834be01be1d32dde435746bdf42cbf3e029395e7100dd0b06', 'size_bytes': 78, 'artifact_id': 'data-analysis:solvent:argon:real-packmol', 'artifact_sha256': 'ddb0f754244640d834be01be1d32dde435746bdf42cbf3e029395e7100dd0b06'}], 'provenance': {'source_artifacts': [{'role': 'solute', 'artifact_id': 'data-analysis:solute:real-packmol', 'artifact_sha256': 'cc999b5891e1862b7d88e56d4dc34eb24fddc23635f884b446d643aca44be4a5'}, {'role': 'solvents[0]', 'artifact_id': 'data-analysis:solvent:water:real-packmol', 'artifact_sha256': '9a6c343f662b721a87c014dc83af57a5d761683f242faa5389ce5cd4c5ce6095'}, {'role': 'solvents[1]', 'artifact_id': 'data-analysis:solvent:argon:real-packmol', 'artifact_sha256': 'ddb0f754244640d834be01be1d32dde435746bdf42cbf3e029395e7100dd0b06'}]}, 'artifacts': [{'path': 'packmol.inp', 'size_bytes': 426, 'sha256': '7cd59a41fe905b6876ac96c9a56dff9a31536ed1eb1b414192cec38f133ba02b'}, {'path': 'packmol.log', 'size_bytes': 701, 'sha256': 'fccd2d43fb7b8012a5439ed0dc9f760898ecef728d8788c4e6592fc41a4116cf'}]}
+
+tests\model_plugins\structure\test_structure_plugins.py:378: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/model_plugins/structure/test_structure_plugins.py::RealPackmolEndToEndTests::test_real_packmol_generates_hash_pinned_explicit_solvent_box
+1 failed, 19 passed, 4 subtests passed in 0.77s
+

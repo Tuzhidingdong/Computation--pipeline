@@ -1,0 +1,48 @@
+..F..                                                                    [100%]
+================================== FAILURES ===================================
+_ ScientificPlanningE2ETests.test_e2e_3_real_packmol_and_ase_idpp_preserve_states_and_artifact_sha _
+
+self = <test_scientific_planning_e2e.ScientificPlanningE2ETests testMethod=test_e2e_3_real_packmol_and_ase_idpp_preserve_states_and_artifact_sha>
+
+    def test_e2e_3_real_packmol_and_ase_idpp_preserve_states_and_artifact_sha(self):
+        if shutil.which("packmol") is None:
+            self.fail("Packmol must be installed in the contract-test runner; this E2E is not a mock")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            solute = _write_extxyz(root / "solute.extxyz", atoms=[("Cu", (6.0, 6.0, 6.0))])
+            solvent = _write_extxyz(root / "water.extxyz", cell=5.0,
+                                    atoms=[("O", (0.0, 0.0, 0.0)), ("H", (0.96, 0.0, 0.0)),
+                                           ("H", (-0.24, 0.93, 0.0))])
+            solute_spec = {"path": str(solute), "sha256": _sha(solute),
+                           "artifact_id": "registered-solute-001", "artifact_sha256": _sha(solute)}
+            solvent_spec = {"path": str(solvent), "sha256": _sha(solvent),
+                            "artifact_id": "registered-water-001", "artifact_sha256": _sha(solvent)}
+            invalid_dir = root / "invalid-packmol-output"
+            invalid = MODEL_PLUGIN_REGISTRY.invoke("build_explicit_solvent_box", {"recipe": {"solvents": []}},
+                                           invalid_dir)
+            self.assertEqual(invalid["status"], "NEEDS_DECISION")
+            self.assertFalse(invalid_dir.exists())
+    
+            packed_dir = root / "packmol-output"
+            packed = run_structure_plugin("build_explicit_solvent_box", {
+                "recipe": {
+                    "solute": solute_spec,
+                    "solvents": [{"id": "water", **solvent_spec, "count": 2}],
+                    "box": {"bounds_angstrom": [[0, 0, 0], [12, 12, 12]],
+                            "pbc": [False, False, False]},
+                    "distance_tolerance_angstrom": 2.0, "random_seed": 20261128,
+                    "output_format": "extxyz",
+                    "validation": {"minimum_inter_molecular_distance_angstrom": 1.0},
+                    "timeout_seconds": 120,
+                }
+            }, packed_dir)
+>           self.assertEqual(packed["status"], "VALIDATED_INITIAL_STRUCTURE")
+E           AssertionError: 'PACKING_FAILED' != 'VALIDATED_INITIAL_STRUCTURE'
+E           - PACKING_FAILED
+E           + VALIDATED_INITIAL_STRUCTURE
+
+tests\test_scientific_planning_e2e.py:575: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_scientific_planning_e2e.py::ScientificPlanningE2ETests::test_e2e_3_real_packmol_and_ase_idpp_preserve_states_and_artifact_sha
+1 failed, 4 passed in 1.58s
+
