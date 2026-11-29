@@ -764,6 +764,8 @@ def test_finite_cluster_planner_recipe_runs_unchanged_through_real_ase_builder_w
         )
         print(receipt_line)
         import os
+        import warnings
+        warnings.warn(receipt_line, UserWarning, stacklevel=1)
         summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
         if summary_path:
             with Path(summary_path).open("a", encoding="utf-8") as summary:
