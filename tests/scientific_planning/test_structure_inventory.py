@@ -140,6 +140,18 @@ def test_human_inventory_markdown_is_multiline_and_lists_every_target_and_blocke
     assert "Blockers:" in rendered
 
 
+def test_missing_or_wrong_docx_sha_marks_only_the_cited_target_not_verified():
+    manifest, profile, task1 = _inputs()
+    task1["evidence_refs"][0]["source_sha256"] = "d" * 64
+    inventory = _inventory(manifest, profile, task1)
+    by_name = {item["name"]: item for item in inventory["targets"]}
+    assert by_name["Cu isolated fragment"]["status"] == "MISSING_SOURCE_EVIDENCE"
+    assert by_name["Cu isolated fragment"]["evidence_status"] == "NOT_VERIFIED"
+    assert by_name["Cu isolated fragment"]["source_evidence_refs"] == []
+    assert by_name["Sn isolated fragment"]["status"] == "READY"
+    assert by_name["Sn isolated fragment"]["evidence_status"] == "VERIFIED"
+
+
 def test_task1_projection_evidence_refs_attach_to_exact_manifest_target_path():
     manifest, profile, task1 = _inputs()
     for target in manifest["systems"]:

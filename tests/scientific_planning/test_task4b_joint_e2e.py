@@ -507,23 +507,13 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     inventory_result, selection_result = _confirm_synthetic_target_scope(
                         pipeline, child_run_id,
                     )
-                    self.assertEqual(inventory_result["inventory"]["targets"][0]["target_id"],
-                                     "SYNTHETIC_TEST-water-transition-path")
+                    self.assertEqual(inventory_result["inventory"]["targets"][0]["name"],
+                                     "SYNTHETIC_TEST water transition path")
                     self.assertEqual(selection_result["selection"]["mode"], "ALL")
                     self.assertEqual(task3_results, [])
 
                     # The normal Task 4 entry re-runs the actual adapters and actual ASE
                     # IDPP Builder only after the explicit scope Selection Record exists.
-                    # The Dossier approval created a scientific revision but did not
-                    # authorize structure generation; the separate explicit scope choice
-                    # is recorded against this child Run before Task 3.
-                    self.assertEqual(task3_results, [])
-                    inventory_result, selection_result = _confirm_synthetic_target_scope(
-                        pipeline, child_run_id,
-                    )
-                    self.assertEqual(inventory_result["inventory"]["target_count"], 1)
-                    self.assertEqual(selection_result["selection"]["scientific_approval"],
-                                     "NOT_GRANTED_BY_SCOPE_SELECTION")
                     final_result = pipeline.generate_models(
                         child_run_id, None,
                         data_analysis_api=api,
@@ -827,6 +817,17 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     attached = pipeline.lifecycle.approved_scientific_decisions_for_revision(child_run_id)
                     self.assertEqual(len(attached), 1)
                     self.assertEqual(attached[0]["option_id"], selected["candidate_id"])
+
+                    # A scientific Decision approval is not a structure-scope approval.
+                    # Create and explicitly select the single SYNTHETIC_TEST target first.
+                    self.assertEqual(task3_results, [])
+                    inventory_result, selection_result = _confirm_synthetic_target_scope(
+                        pipeline, child_run_id,
+                    )
+                    self.assertEqual(inventory_result["inventory"]["target_count"], 1)
+                    self.assertEqual(selection_result["selection"]["scientific_approval"],
+                                     "NOT_GRANTED_BY_SCOPE_SELECTION")
+                    self.assertEqual(task3_results, [])
 
                     final_result = pipeline.generate_models(
                         child_run_id, None,

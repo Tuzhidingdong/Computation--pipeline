@@ -665,22 +665,31 @@ def build_structure_inventory(
     targets = _collect_targets(manifest, profile, manifest_sha256, profile_sha256)
     refs = task1_planning_input.get("evidence_refs")
     refs_by_id: dict[str, dict] = {}
+    invalid_evidence_ref_ids: set[str] = set()
     for item in (refs if isinstance(refs, list) else []):
-        if not isinstance(item, Mapping) or not isinstance(item.get("evidence_id"), str):
-            raise ValueError("Task 1 EvidenceRefs contain a malformed entry")
+        if not isinstance(item, Mapping) or not isinstance(item.get("evidence_id"), str) or not item.get("evidence_id"):
+            # A malformed unkeyed reference cannot be assigned to a target.
+            continue
         evidence_id = str(item["evidence_id"])
         candidate = dict(item)
         previous = refs_by_id.get(evidence_id)
         if previous is not None and previous != candidate:
-            raise ValueError(f"Task 1 EvidenceRef ID {evidence_id!r} is duplicated with conflicting content")
-        refs_by_id[evidence_id] = candidate
-    for evidence_id, ref in refs_by_id.items():
-        locator = ref.get("locator")
-        if (ref.get("source_type") != "document"
-                or str(ref.get("source_sha256") or "").lower() != frozen_docx_sha256.lower()
+            # Do not choose one of two conflicting refs. Only targets that cite
+            # this ID become NOT_VERIFIED; unrelated targets remain independent.
+            refs_by_id.pop(evidence_id, None)
+            invalid_evidence_ref_ids.add(evidence_id)
+            continue
+        if evidence_id in invalid_evidence_ref_ids:
+            continue
+        locator = candidate.get("locator")
+        if (candidate.get("source_type") != "document"
+                or str(candidate.get("source_sha256") or "").lower() != frozen_docx_sha256.lower()
                 or not isinstance(locator, Mapping)
                 or not locator.get("kind") or not locator.get("value")):
-            raise ValueError(f"Task 1 EvidenceRef {evidence_id!r} is not bound to the exact Frozen DOCX and locator")
+            invalid_evidence_ref_ids.add(evidence_id)
+            refs_by_id.pop(evidence_id, None)
+            continue
+        refs_by_id[evidence_id] = candidate
     # Attach Task 1 projection records without treating Profile data as DOCX evidence.
     task1_records = []
     for group in ("systems", "model_requirements"):
