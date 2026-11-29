@@ -514,7 +514,10 @@ def test_finite_cluster_planner_emits_exact_registered_ase_contract_from_confirm
     )
 
     assert result["status"] == "READY", {
-        "evidence_gaps": result["evidence_gaps"],
+        "evidence_gaps": [
+            (item.get("code"), item.get("field_path"), item.get("message"))
+            for item in result["evidence_gaps"]
+        ],
         "implementation_gaps": result["implementation_gaps"],
         "decision_proposals": result["decision_proposals"],
     }
@@ -588,7 +591,10 @@ def test_finite_cluster_missing_source_backed_shape_parameters_blocks_recipe():
     assert any(
         item["field_path"].endswith("number_of_shells")
         for item in result["evidence_gaps"]
-    )
+    ), [
+        (item.get("code"), item.get("field_path"), item.get("message"))
+        for item in result["evidence_gaps"]
+    ]
 
 
 def test_finite_cluster_multielement_composition_is_tool_unavailable_not_guessed():
@@ -627,7 +633,10 @@ def test_finite_cluster_element_composition_conflict_blocks_builder_route():
     assert any(
         item["code"] == "FINITE_CLUSTER_ELEMENT_COMPOSITION_MISMATCH"
         for item in result["evidence_gaps"]
-    )
+    ), [
+        (item.get("code"), item.get("field_path"), item.get("message"))
+        for item in result["evidence_gaps"]
+    ]
 
 
 def test_finite_cluster_stale_shape_approval_is_not_applied():
