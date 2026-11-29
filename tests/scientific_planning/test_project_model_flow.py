@@ -329,6 +329,232 @@ class DecisionRecordBridgeTests(unittest.TestCase):
             pipeline.close()
 
 
+class DossierRunOwnershipTests(unittest.TestCase):
+    def _create_run(self, pipeline, manifest):
+        run_id = pipeline.lifecycle.create("SYNTHETIC_TEST_PROJECT", manifest)
+        run_root = pipeline._run_root(run_id)
+        run_root.mkdir(parents=True)
+        _write_json(run_root / "manifest.json", manifest)
+        return run_id
+
+    def _persist_dossier(self, pipeline, root, ledger_run_id, dossier):
+        from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+
+        payload = dict(dossier)
+        payload["dossier_sha256"] = canonical_sha256(payload)
+        dossier_path = _write_json(root / f"{payload['dossier_id']}.json", payload)
+        pipeline.lifecycle.persist_research_dossier(
+            ledger_run_id, payload["dossier_id"], payload["dossier_sha256"],
+            str(dossier_path), str(dossier_path.with_suffix(".md")), {},
+        )
+        return payload
+
+    def _run_tree_snapshot(self, root):
+        return {
+            str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in sorted(root.rglob("*"))
+            if path.is_file()
+        }
+
+    def _count(self, pipeline, table):
+        return int(pipeline.store._db.execute(
+            f"SELECT COUNT(*) AS n FROM {table}"
+        ).fetchone()["n"])
+
+    def test_run_a_cannot_read_or_approve_run_b_dossier(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = ProjectPipeline(root / "workflow.sqlite", root / "runs")
+            manifest = {
+                "schema_version": "1.0.0",
+                "project": {"project_id": "SYNTHETIC_TEST_PROJECT"},
+                "source_document": {"file_name": "source.docx", "sha256": DOCX_SHA},
+            }
+            run_a = self._create_run(pipeline, manifest)
+            run_b = self._create_run(pipeline, manifest)
+            self._persist_dossier(pipeline, root, run_a, {
+                "schema_version": "1.0.0",
+                "dossier_id": "SYNTHETIC_TEST-cross-run-dossier",
+                "project_run_id": run_b,
+                "evidence_matrix": [],
+                "decisions": [],
+            })
+
+            before_files = self._run_tree_snapshot(pipeline.output_root)
+            before_runs = self._count(pipeline, "project_lifecycle_runs")
+            before_approvals = self._count(pipeline, "scientific_decision_records")
+            before_workflows = self._count(pipeline, "workflow_runs")
+            try:
+                with self.assertRaisesRegex(ValueError, "does not match requesting Project Run"):
+                    pipeline.approve_scientific_decision(
+                        run_a,
+                        decision_id="SYNTHETIC_TEST-decision",
+                        option_id="SYNTHETIC_TEST-option",
+                        approved_by="SYNTHETIC_TEST-reviewer",
+                        rationale="SYNTHETIC_TEST cross-Run rejection",
+                    )
+
+                self.assertEqual(self._run_tree_snapshot(pipeline.output_root), before_files)
+                self.assertEqual(self._count(pipeline, "project_lifecycle_runs"), before_runs)
+                self.assertEqual(self._count(pipeline, "scientific_decision_records"), before_approvals)
+                self.assertEqual(self._count(pipeline, "workflow_runs"), before_workflows)
+            finally:
+                pipeline.close()
+
+    def test_dossier_without_project_run_id_is_rejected_without_side_effects(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = ProjectPipeline(root / "workflow.sqlite", root / "runs")
+            manifest = {
+                "schema_version": "1.0.0",
+                "project": {"project_id": "SYNTHETIC_TEST_PROJECT"},
+                "source_document": {"file_name": "source.docx", "sha256": DOCX_SHA},
+            }
+            run_a = self._create_run(pipeline, manifest)
+            self._persist_dossier(pipeline, root, run_a, {
+                "schema_version": "1.0.0",
+                "dossier_id": "SYNTHETIC_TEST-missing-run-id",
+                "evidence_matrix": [],
+                "decisions": [],
+            })
+
+            before_files = self._run_tree_snapshot(pipeline.output_root)
+            before_runs = self._count(pipeline, "project_lifecycle_runs")
+            before_approvals = self._count(pipeline, "scientific_decision_records")
+            before_workflows = self._count(pipeline, "workflow_runs")
+            try:
+                with self.assertRaisesRegex(ValueError, "does not match requesting Project Run"):
+                    pipeline.scientific_decisions(run_a)
+
+                self.assertEqual(self._run_tree_snapshot(pipeline.output_root), before_files)
+                self.assertEqual(self._count(pipeline, "project_lifecycle_runs"), before_runs)
+                self.assertEqual(self._count(pipeline, "scientific_decision_records"), before_approvals)
+                self.assertEqual(self._count(pipeline, "workflow_runs"), before_workflows)
+            finally:
+                pipeline.close()
+
+    def test_lifecycle_approval_with_foreign_dossier_blocks_before_task1_or_any_writes(self):
+        from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = ProjectPipeline(root / "workflow.sqlite", root / "runs")
+            source_docx = root / "source.docx"
+            source_docx.write_bytes(DOCX_BYTES)
+            manifest = {
+                "schema_version": "1.0.0",
+                "project": {"project_id": "SYNTHETIC_TEST_PROJECT"},
+                "source_document": {"file_name": source_docx.name, "sha256": DOCX_SHA},
+            }
+            parent_run = self._create_run(pipeline, manifest)
+            foreign_run = self._create_run(pipeline, manifest)
+            child_run = self._create_run(pipeline, manifest)
+
+            child_root = pipeline._run_root(child_run)
+            child_docx = child_root / "source" / source_docx.name
+            child_docx.parent.mkdir(parents=True)
+            child_docx.write_bytes(DOCX_BYTES)
+            pipeline.lifecycle.transition(
+                child_run, "DOCX_INGEST", "COMPLETED",
+                outputs={"source_docx": str(child_docx), "parent_project_run_id": parent_run},
+            )
+
+            decision = {
+                "decision_id": "SYNTHETIC_TEST-cross-run-approval",
+                "issue_id": "SYNTHETIC_TEST-issue",
+                "subject": "model_recipe.model_type",
+                "options": [{
+                    "option_id": "SYNTHETIC_TEST-option",
+                    "value": "MOLECULE",
+                    "supporting_evidence_ids": ["SYNTHETIC_TEST-evidence"],
+                    "challenging_evidence_ids": [],
+                }],
+                "assessment": {"evidence_ids": []},
+            }
+            dossier = {
+                "schema_version": "1.0.0",
+                "dossier_id": "SYNTHETIC_TEST-foreign-dossier",
+                # The Lifecycle record below belongs to parent_run, but the JSON
+                # claims to belong to a different Project Run.
+                "project_run_id": foreign_run,
+                "created_at": "2026-11-29T10:00:00+00:00",
+                "evidence_matrix": [{
+                    "evidence_id": "SYNTHETIC_TEST-evidence",
+                    "excerpt": "SYNTHETIC_TEST evidence excerpt",
+                    "locator": {"kind": "paragraph", "value": "1"},
+                    "source_urls": ["https://example.invalid/source"],
+                }],
+                "decisions": [decision],
+            }
+            dossier["dossier_sha256"] = canonical_sha256(dossier)
+            dossier_path = _write_json(root / "foreign-dossier.json", dossier)
+            pipeline.lifecycle.persist_research_dossier(
+                parent_run, dossier["dossier_id"], dossier["dossier_sha256"],
+                str(dossier_path), str(root / "foreign-dossier.md"), {},
+            )
+            approval = pipeline.lifecycle.create_scientific_decision_record(
+                project_run_id=parent_run,
+                decision_id=decision["decision_id"],
+                issue_id=decision["issue_id"],
+                field_path=decision["subject"],
+                option_id="SYNTHETIC_TEST-option",
+                selected_value="MOLECULE",
+                approved_by="SYNTHETIC_TEST-reviewer",
+                rationale="SYNTHETIC_TEST cross-Run approval rejection",
+                dossier_id=dossier["dossier_id"],
+                dossier_sha256=dossier["dossier_sha256"],
+                evidence_ids=["SYNTHETIC_TEST-evidence"],
+            )
+            decision_record_id = approval["decision_record_id"]
+            _write_json(child_root / "revision.json", {
+                "project_run_id": child_run,
+                "parent_project_run_id": parent_run,
+                "decision_record_id": decision_record_id,
+                "dossier_id": dossier["dossier_id"],
+                "dossier_sha256": dossier["dossier_sha256"],
+                "frozen_source_sha256": DOCX_SHA,
+            })
+            pipeline.lifecycle.attach_decision_revision(decision_record_id, child_run)
+
+            before_files = self._run_tree_snapshot(pipeline.output_root)
+            before_approvals = self._count(pipeline, "scientific_decision_records")
+            before_workflows = self._count(pipeline, "workflow_runs")
+            resolver_calls = []
+
+            def unexpected_adapter_lookup(module_name, function_name):
+                resolver_calls.append((module_name, function_name))
+                self.fail("Task 1 / Task 2 must not be resolved for an invalid Lifecycle approval")
+
+            try:
+                with patch.object(
+                    planning_orchestrator,
+                    "_load_required_model_flow_function",
+                    side_effect=unexpected_adapter_lookup,
+                ):
+                    result = planning_orchestrator.prepare_manifest_model_planning(
+                        pipeline, child_run,
+                    )
+
+                self.assertEqual(result["status"], "BLOCKED")
+                self.assertEqual(result["stage"], "APPROVED_DECISION_VALIDATION")
+                self.assertIn("does not match Lifecycle approval parent Project Run",
+                              result["diagnostics"][0]["message"])
+                self.assertTrue(result["no_builder_invoked"])
+                self.assertTrue(result["no_artifact_registered"])
+                self.assertFalse(result["workflow_created"])
+                self.assertEqual(resolver_calls, [])
+                self.assertEqual(
+                    self._run_tree_snapshot(pipeline.output_root),
+                    before_files,
+                    "invalid approval must not write manifest_planning_input.json or other Run files",
+                )
+                self.assertFalse((child_root / "manifest_planning_input.json").exists())
+                self.assertEqual(self._count(pipeline, "scientific_decision_records"), before_approvals)
+                self.assertEqual(self._count(pipeline, "workflow_runs"), before_workflows)
+            finally:
+                pipeline.close()
+
+
 class DecisionRevisionLineageTests(unittest.TestCase):
     def test_only_explicitly_attached_approval_is_visible_to_exact_child_revision(self):
         with tempfile.TemporaryDirectory() as temp:
