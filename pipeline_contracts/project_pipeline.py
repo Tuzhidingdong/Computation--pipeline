@@ -1038,7 +1038,11 @@ class ProjectPipeline:
                 "manifest_sha256": (compilation_provenance or {}).get("manifest_sha256"),
                 "project_profile_sha256": (compilation_provenance or {}).get("profile_sha256"),
             })
-            return {"pipeline_result": result, "pipeline_result_path": str(result_path)}
+            return {
+                "status": result.get("status"),
+                "pipeline_result": result,
+                "pipeline_result_path": str(result_path),
+            }
         except Exception as exc:
             stage = next((name for name in ("MODEL_GENERATE", "MODEL_VALIDATE", "MODEL_REVIEW")
                           if _stage_status(self.lifecycle, run_id, name) in {"RUNNING", "PENDING"}), None)

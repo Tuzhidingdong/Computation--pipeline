@@ -13,7 +13,7 @@ import json
 import math
 import re
 
-from .spec import ModelSpec
+from .spec import ModelSpec, validate_candidate_transforms
 
 
 @dataclass(frozen=True)
@@ -74,6 +74,8 @@ def build_candidates(
     transforms = spec.build_constraints.get("candidate_transforms")
     if not isinstance(transforms, list) or len(transforms) != int(spec.expected["candidate_count"]):
         raise ValueError("candidate_transforms must contain exactly expected.candidate_count entries; planned candidates cannot be silently reduced")
+    validate_candidate_transforms(transforms, spec.expected["candidate_count"],
+                                   spec.fragments, {str(atom["atom_id"]) for atom in spec.atoms})
     writer = writer or _ase_writer()
     root = Path(output_dir)
     root.mkdir(parents=True, exist_ok=True)

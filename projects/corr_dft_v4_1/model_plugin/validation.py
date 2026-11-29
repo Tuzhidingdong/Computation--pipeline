@@ -38,9 +38,13 @@ def validate_candidate(
         diagnostics.append("STRUCTURE_MUST_BE_NONPERIODIC")
     if len(atoms) != int(expected.get("atom_count", -1)):
         diagnostics.append("ATOM_COUNT_MISMATCH")
-    if expected.get("composition") and dict(counts) != dict(expected["composition"]):
+    if not isinstance(expected.get("composition"), Mapping) or not expected.get("composition"):
+        diagnostics.append("EXPECTED_COMPOSITION_MISSING")
+    elif dict(counts) != dict(expected["composition"]):
         diagnostics.append("ELEMENT_COMPOSITION_MISMATCH")
-    if expected.get("formula") and formula != expected["formula"]:
+    if not isinstance(expected.get("formula"), str) or not expected["formula"].strip():
+        diagnostics.append("EXPECTED_FORMULA_MISSING")
+    elif formula != expected["formula"]:
         diagnostics.append("FORMULA_MISMATCH")
 
     topology_atoms = topology.get("atoms", [])

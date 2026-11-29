@@ -6,8 +6,9 @@ import hashlib
 import json
 import math
 from typing import Any, Mapping, Sequence
+import re
 
-from projects.corr_dft_v4_1.model_plugin.spec import ModelSpec
+from projects.corr_dft_v4_1.model_plugin.spec import ModelSpec, is_safe_path_component
 
 PLUGIN_ID = "corr_dft_v4_1.explicit_atom_graph_ase"
 PLUGIN_VERSION = "1.0.0"
@@ -57,6 +58,53 @@ def _index(records: Any, key: str) -> dict[str, Mapping[str, Any]]:
     }
 
 
+def _valid_source_locator(location: Any, evidence_record: Mapping[str, Any]) -> bool:
+    """Accept a typed paragraph/table-cell locator only when it matches its Evidence."""
+    if not isinstance(location, Mapping):
+        return False
+    evidence_source = evidence_record.get("source")
+    if not isinstance(evidence_source, Mapping):
+        return False
+    paragraph = location.get("paragraph")
+    table_coordinates = (location.get("table"), location.get("row"), location.get("column"))
+    if isinstance(paragraph, int) and not isinstance(paragraph, bool) and paragraph > 0:
+        keys = ("paragraph",)
+        kind = location.get("block_kind") or location.get("type") or location.get("kind") or evidence_record.get("block_kind")
+        if kind not in (None, "paragraph"):
+            return False
+    elif all(isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in table_coordinates):
+        keys = ("table", "row", "column")
+        kind = location.get("block_kind") or location.get("type") or location.get("kind") or evidence_record.get("block_kind")
+        if kind not in (None, "table_cell", "table-cell"):
+            return False
+    else:
+        return False
+    for optional_key in ("block_id", "part"):
+        if optional_key in location:
+            if optional_key == "block_id" and (not isinstance(location[optional_key], str) or not location[optional_key].strip()):
+                return False
+            keys = (*keys, optional_key)
+    return all(key in evidence_source and evidence_source.get(key) == location.get(key) for key in keys)
+
+
+def _iter_leaf_field_paths(value: Any, prefix: str):
+    """Yield a stable indexed path for each atom/bond scalar leaf."""
+    if isinstance(value, Mapping):
+        if not value:
+            yield prefix
+        else:
+            for key, child in value.items():
+                yield from _iter_leaf_field_paths(child, f"{prefix}.{key}")
+    elif isinstance(value, (list, tuple)):
+        if not value:
+            yield prefix
+        else:
+            for index, child in enumerate(value):
+                yield from _iter_leaf_field_paths(child, f"{prefix}[{index}]")
+    else:
+        yield prefix
+
+
 def _field_lineage(
     field_path: str,
     source: Any,
@@ -71,67 +119,95 @@ def _field_lineage(
     profile_sha256: str,
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     if not isinstance(source, Mapping):
-        return None, _block(
-            "NEEDS_MODEL_SPECIFICATION", field_path,
-            "the structure field has no field-level source provenance",
-        )
-    evidence_ids = [str(item) for item in source.get("evidence_ids", [])]
-    claim_ids = [str(item) for item in source.get("claim_ids", [])]
-    if not evidence_ids:
-        return None, _block(
-            "NEEDS_MODEL_SPECIFICATION", field_path,
-            "every Manifest-derived structure field requires explicit Evidence IDs",
-        )
+        return None, _block("NEEDS_MODEL_SPECIFICATION", field_path,
+                            "the structure field has no field-level source provenance")
+    raw_evidence_ids = source.get("evidence_ids")
+    raw_claim_ids = source.get("claim_ids")
+    if not isinstance(raw_evidence_ids, list) or not raw_evidence_ids:
+        return None, _block("NEEDS_MODEL_SPECIFICATION", field_path,
+                            "every Manifest-derived structure field requires explicit Evidence IDs")
+    if not isinstance(raw_claim_ids, list) or not raw_claim_ids:
+        return None, _block("NEEDS_MODEL_SPECIFICATION", field_path,
+                            "every Manifest-derived structure field requires at least one Claim ID")
+    evidence_ids = [str(item) for item in raw_evidence_ids if str(item)]
+    claim_ids = [str(item) for item in raw_claim_ids if str(item)]
+    if not evidence_ids or len(set(evidence_ids)) != len(evidence_ids):
+        return None, _block("NEEDS_MODEL_SPECIFICATION", field_path,
+                            "Evidence IDs must be non-empty and unique")
     missing_evidence = [item for item in evidence_ids if item not in evidence]
     if missing_evidence:
-        return None, _block(
-            "NEEDS_MODEL_SPECIFICATION", field_path,
-            "source references unknown Evidence IDs: " + ", ".join(missing_evidence),
-            evidence_ids,
-        )
+        return None, _block("NEEDS_MODEL_SPECIFICATION", field_path,
+                            "source references unknown Evidence IDs: " + ", ".join(missing_evidence), evidence_ids)
     unconfirmed = [item for item in evidence_ids if item not in confirmed_ids]
     if unconfirmed:
-        return None, _block(
-            "GENUINE_SCIENTIFIC_DECISION", field_path,
-            "source evidence has not been explicitly confirmed: " + ", ".join(unconfirmed),
-            evidence_ids,
-        )
+        return None, _block("GENUINE_SCIENTIFIC_DECISION", field_path,
+                            "source evidence has not been explicitly confirmed: " + ", ".join(unconfirmed), evidence_ids)
+    if not claim_ids or len(set(claim_ids)) != len(claim_ids):
+        return None, _block("NEEDS_MODEL_SPECIFICATION", field_path,
+                            "Claim IDs must be non-empty and unique", evidence_ids)
     missing_claims = [item for item in claim_ids if item not in claims]
     if missing_claims:
-        return None, _block(
-            "NEEDS_MODEL_SPECIFICATION", field_path,
-            "source references unknown claim IDs: " + ", ".join(missing_claims),
-            evidence_ids,
-        )
-    locations = list(source.get("source_locations") or [])
-    if not locations:
+        return None, _block("NEEDS_MODEL_SPECIFICATION", field_path,
+                            "source references unknown claim IDs: " + ", ".join(missing_claims), evidence_ids)
+    linked_ids: set[str] = set()
+    unrelated = []
+    allowed = set(evidence_ids)
+    for claim_id in claim_ids:
+        claim = claims[claim_id]
+        claim_evidence = claim.get("evidence_ids")
+        if not isinstance(claim_evidence, list) or not claim_evidence:
+            claim_evidence = [claim.get("evidence_id")] if claim.get("evidence_id") else []
+        claim_ids_for_evidence = {str(item) for item in claim_evidence if item}
+        if not claim_ids_for_evidence or not claim_ids_for_evidence.issubset(allowed):
+            unrelated.append(claim_id)
+        linked_ids.update(claim_ids_for_evidence)
+    uncovered = sorted(allowed - linked_ids)
+    if unrelated or uncovered:
+        details = []
+        if unrelated:
+            details.append("unrelated or out-of-scope Claim IDs=" + ", ".join(unrelated))
+        if uncovered:
+            details.append("Evidence IDs not covered by Claims=" + ", ".join(uncovered))
+        return None, _block("NEEDS_MODEL_SPECIFICATION", field_path,
+                            "Claim/Evidence association is invalid: " + "; ".join(details), evidence_ids)
+
+    locations = source.get("source_locations")
+    if locations is None or locations == []:
+        locations = []
         for evidence_id in evidence_ids:
-            location = evidence[evidence_id].get("source")
-            if isinstance(location, Mapping) and location:
-                locations.append(dict(location))
-    if not locations:
-        return None, _block(
-            "NEEDS_MODEL_SPECIFICATION", field_path,
-            "source needs a paragraph/table-cell/other exact locator",
-            evidence_ids,
-        )
+            loc = evidence[evidence_id].get("source")
+            if isinstance(loc, Mapping):
+                locations.append({"evidence_id": evidence_id, **dict(loc)})
+    if not isinstance(locations, list) or not locations:
+        return None, _block("NEEDS_MODEL_SPECIFICATION", field_path,
+                            "source needs explicit paragraph or table-cell coordinates tied to Evidence", evidence_ids)
+    covered: set[str] = set()
+    for location in locations:
+        if not isinstance(location, Mapping):
+            return None, _block("NEEDS_MODEL_SPECIFICATION", field_path,
+                                "source_locations entries must be typed locator objects", evidence_ids)
+        locator_id = location.get("evidence_id")
+        candidates = [str(locator_id)] if locator_id is not None else evidence_ids
+        matched = [eid for eid in candidates if eid in allowed and _valid_source_locator(location, evidence[eid])]
+        if not matched:
+            return None, _block("NEEDS_MODEL_SPECIFICATION", field_path,
+                                "source locator is malformed or does not match the referenced Evidence", evidence_ids)
+        covered.update(matched)
+    missing_locations = sorted(allowed - covered)
+    if missing_locations:
+        return None, _block("NEEDS_MODEL_SPECIFICATION", field_path,
+                            "source locator is missing for Evidence IDs: " + ", ".join(missing_locations), evidence_ids)
+
     source_document_sha = str((manifest.get("source_document") or {}).get("sha256") or "")
-    if len(source_document_sha) != 64:
-        return None, _block(
-            "NEEDS_MODEL_SPECIFICATION", field_path,
-            "Manifest source_document.sha256 is missing or invalid",
-            evidence_ids,
-        )
+    if not re.fullmatch(r"[a-fA-F0-9]{64}", source_document_sha):
+        return None, _block("NEEDS_MODEL_SPECIFICATION", field_path,
+                            "Manifest source_document.sha256 is missing or invalid", evidence_ids)
     return {
-        "field_path": field_path,
-        "source_kind": "confirmed_manifest_evidence",
-        "evidence_ids": evidence_ids,
-        "claim_ids": claim_ids,
-        "source_locations": locations,
-        "source_document_sha256": source_document_sha,
-        "manifest_sha256": manifest_sha256,
-        "profile_origin": profile_origin,
-        "profile_version": profile_version,
+        "field_path": field_path, "source_kind": "confirmed_manifest_evidence",
+        "evidence_ids": evidence_ids, "claim_ids": claim_ids,
+        "source_locations": [dict(item) for item in locations],
+        "source_document_sha256": source_document_sha, "manifest_sha256": manifest_sha256,
+        "profile_origin": profile_origin, "profile_version": profile_version,
         "profile_sha256": profile_sha256,
     }, None
 
@@ -157,8 +233,11 @@ def _validate_transform_config(
             issues.append(_block("NEEDS_MODEL_SPECIFICATION", item_field, "transform must be an object"))
             continue
         candidate_id = str(item.get("candidate_id") or "")
-        if not candidate_id or candidate_id in seen:
-            issues.append(_block("NEEDS_MODEL_SPECIFICATION", item_field, "candidate_id must be non-empty and unique"))
+        if not is_safe_path_component(candidate_id):
+            issues.append(_block("NEEDS_MODEL_SPECIFICATION", item_field,
+                                 "candidate_id must be a safe single filename component"))
+        elif candidate_id in seen:
+            issues.append(_block("NEEDS_MODEL_SPECIFICATION", item_field, "candidate_id must be unique"))
         seen.add(candidate_id)
         fragment = fragments.get(str(item.get("fragment_id") or ""))
         if not isinstance(fragment, Mapping) or not isinstance(fragment.get("atom_ids"), list):
@@ -288,8 +367,12 @@ def compile_project_model_specs(
             blockers.append(_block("NEEDS_MODEL_SPECIFICATION", field_prefix, "model specification must be an object"))
             continue
         model_id = str(definition.get("model_id") or "")
-        if not model_id or model_id in seen_models:
-            blockers.append(_block("NEEDS_MODEL_SPECIFICATION", f"{field_prefix}.model_id", "model IDs must be non-empty and unique"))
+        if not is_safe_path_component(model_id):
+            blockers.append(_block("NEEDS_MODEL_SPECIFICATION", f"{field_prefix}.model_id",
+                                   "model_id must be a safe single filename component; paths and traversal tokens are forbidden"))
+            continue
+        if model_id in seen_models:
+            blockers.append(_block("NEEDS_MODEL_SPECIFICATION", f"{field_prefix}.model_id", "model IDs must be unique"))
             continue
         seen_models.add(model_id)
         field_sources = definition.get("field_provenance")
@@ -319,6 +402,23 @@ def compile_project_model_specs(
         unique_atom_ids = set(atom_ids)
         if len(atom_ids) != len(unique_atom_ids) or not atom_list or any(not item for item in atom_ids):
             blockers.append(_block("NEEDS_MODEL_SPECIFICATION", f"{field_prefix}.atoms", "atom IDs must be present, non-empty and unique"))
+        # Keep provenance at each atom/bond leaf, including each coordinate scalar.
+        for collection in ("atoms", "bonds"):
+            records = definition.get(collection)
+            if isinstance(records, list):
+                for record_index, record in enumerate(records):
+                    for leaf_path in _iter_leaf_field_paths(record, f"{collection}[{record_index}]"):
+                        leaf_lineage, leaf_error = _field_lineage(
+                            f"{field_prefix}.{leaf_path}", field_sources.get(leaf_path),
+                            evidence=evidence, claims=claims, confirmed_ids=confirmed_ids,
+                            manifest=manifest, manifest_sha256=manifest_sha256,
+                            profile_origin=profile_origin, profile_version=profile_version,
+                            profile_sha256=profile_sha256,
+                        )
+                        if leaf_error:
+                            blockers.append(leaf_error)
+                        else:
+                            lineage.append(leaf_lineage)
         raw_bonds = definition.get("bonds")
         if not isinstance(raw_bonds, list) or not raw_bonds:
             blockers.append(_block(
