@@ -739,6 +739,20 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     self.assertEqual(approved_record["selected_value"], "TRANSITION_STATE_PATH")
                     self.assertEqual(approved_record["approval_ref"]["object_id"],
                                      attached[0]["decision_record_id"])
+                    selected_source_candidate = next(
+                        item for item in model_type_proposal["decision_record"]["candidates"]
+                        if item["candidate_id"] == selected["candidate_id"]
+                    )
+                    expected_source_refs = selected_source_candidate["evidence_refs"]
+                    expected_source_ids = sorted(ref["evidence_id"] for ref in expected_source_refs)
+                    self.assertEqual(attached[0]["evidence_ids"], expected_source_ids)
+                    self.assertEqual(approved_record["source_evidence_refs"], expected_source_refs)
+                    converted_selected = next(
+                        item for item in approved_record["candidates"]
+                        if item["candidate_id"] == selected["candidate_id"]
+                    )
+                    self.assertEqual(converted_selected["evidence_refs"], expected_source_refs)
+                    self.assertEqual(approved_record["status"], "APPROVED_BY_USER")
                     final_task2 = task2_results[-1]
                     self.assertFalse(any(
                         item.get("decision_id") == model_type_proposal["decision_id"]
