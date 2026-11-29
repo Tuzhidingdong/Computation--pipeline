@@ -311,6 +311,10 @@ class ProjectPipeline:
     def _run_root(self, run_id: str) -> Path:
         return self.output_root / run_id
 
+    def _source_lineage(self, run_id: str) -> dict | None:
+        path = self._run_root(run_id) / "source_lineage.json"
+        return _load_json(path) if path.is_file() else None
+
     def start_docx(self, docx_path: str | Path, *, project_id: str,
                    compiler: str = "generic", plan_version: str | None = None) -> dict:
         source = Path(docx_path).expanduser().resolve(strict=True)
@@ -731,6 +735,8 @@ class ProjectPipeline:
         review_path = root / "model_review" / "model_review_package.json"
         return {
             "project_run_id": run_id, "status": self.lifecycle.run_info(run_id)["status"],
+            "compilation_status": manifest.get("compilation_status"),
+            "source_lineage": self._source_lineage(run_id),
             "source_document": manifest.get("source_document"),
             "manifest": manifest, "claims": manifest.get("claims", []),
             "evidence": manifest.get("evidence", []),
@@ -1488,6 +1494,9 @@ class ProjectPipeline:
         stages = self.lifecycle.stages(run_id)
         return {
             "project_run_id": run_id, "project_id": info["project_id"], "status": info["status"],
+            "compilation_status": info["manifest"].get("compilation_status"),
+            "review_status": next((x["status"] for x in stages if x["stage"] == "EVIDENCE_REVIEW"), "PENDING"),
+            "source_lineage": self._source_lineage(run_id),
             "created_at": info["created_at"], "updated_at": info["updated_at"],
             "stages": [{"stage": x["stage"], "status": x["status"], "error": x["error"],
                         "outputs": x["outputs"]} for x in stages],
@@ -1553,7 +1562,11 @@ class ProjectPipeline:
             calculation_plan_object = _load_json(calculation_plan_object_path)
         result = {
             "schema_version": "1.0.0", "project_run_id": run_id, "project_id": info["project_id"],
-            "project_status": info["status"], "created_at": info["created_at"],
+            "project_status": info["status"],
+            "compilation_status": manifest.get("compilation_status"),
+            "review_status": _stage_status(self.lifecycle, run_id, "EVIDENCE_REVIEW"),
+            "created_at": info["created_at"],
+            "source_lineage": self._source_lineage(run_id),
             "source_document": manifest.get("source_document"),
             "manifest": manifest, "manifest_sha256": _sha256(root / "manifest.json") if (root / "manifest.json").is_file() else None,
             "confirmations": manifest.get("confirmations", []),
@@ -1582,11 +1595,17 @@ class ProjectPipeline:
                     item["outputs"].pop("final_report_sha256", None)
             _write_json(final_path, result)
             digest = _sha256(final_path)
-            delivery_outputs = self.lifecycle.stage(run_id, "RESULT_DELIVERY")["outputs"]
-            delivery_outputs.update({"final_report": str(final_path), "final_report_sha256": digest})
-            self.lifecycle.transition(run_id, "RESULT_DELIVERY",
-                                      self.lifecycle.stage(run_id, "RESULT_DELIVERY")["status"],
-                                      outputs=delivery_outputs)
+            delivery_stage = self.lifecycle.stage(run_id, "RESULT_DELIVERY")
+            # A report is queryable while the Run is still under review. Do not
+            # transition or mark RESULT_DELIVERY complete merely because a report
+            # was requested before model approval and calculation stages.
+            if delivery_stage["status"] != "PENDING":
+                delivery_outputs = delivery_stage["outputs"]
+                delivery_outputs.update({"final_report": str(final_path), "final_report_sha256": digest})
+                self.lifecycle.transition(
+                    run_id, "RESULT_DELIVERY", delivery_stage["status"],
+                    outputs=delivery_outputs,
+                )
             result["final_report_path"] = str(final_path)
             result["final_report_sha256"] = digest
         return result
