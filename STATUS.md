@@ -72,7 +72,7 @@ The Data_analysis MD child branch currently starts from PR #11 HEAD 1edf2d28ee7d
 
 ## Verification
 
-Latest successful Actions run before the final docs/runtime-config test commit: 74 tests, 72 passed, 2 optional upstream tests skipped; compileall passed.
+Latest successful MD integration Actions run: [46235071608](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46235071608), tested source commit `372cbe6eda1eda41446a8e04a80aca007257cc21`: 80 tests, 78 passed, 2 optional upstream-source tests skipped; compileall passed. This is synthetic/contract validation only.
 
 The suite uses injected command runners and fake HPC/CST/Data_analysis implementations. Tests cover:
 - BeiLong/UCAS command construction and SSH config differences;
