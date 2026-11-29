@@ -606,6 +606,10 @@ def resolve_dft_configuration(*, library: Mapping[str, Any] | None = None,
         validation = profile_for_metadata.get("validation") or {}
         data_file_sha256 = validation.get("data_file_sha256") or {}
         required_hashes = ("basis", "potential")
+        supported_versions = {
+            str(item).strip() for item in profile_for_metadata.get("supported_cp2k_versions", [])
+        }
+        actual_version = str(validation.get("runtime_cp2k_version") or "").strip()
         plan_metadata = {
             "profile_id": profile_for_metadata["profile_id"],
             "profile_version": profile_for_metadata["profile_version"],
