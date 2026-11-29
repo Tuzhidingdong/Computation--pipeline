@@ -1399,7 +1399,11 @@ class ProjectPipeline:
         if not callable(getattr(data_analysis_api, "resolve_artifact_path", None)):
             raise ValueError("Data_analysis resolve_artifact_path API is required")
         run_root = self._run_root(run_id)
-        artifact_root = Path(data_analysis_project_root).expanduser().resolve() if data_analysis_project_root else (
+        configured_artifact_root = (
+            data_analysis_project_root
+            or approval_stage["outputs"].get("data_analysis_project_root")
+        )
+        artifact_root = Path(configured_artifact_root).expanduser().resolve() if configured_artifact_root else (
             run_root / "model_candidates"
         )
         if not artifact_root.is_dir():
