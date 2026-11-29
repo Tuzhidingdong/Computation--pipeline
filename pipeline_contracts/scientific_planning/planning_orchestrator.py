@@ -1665,9 +1665,14 @@ def _lifecycle_decision_to_task2_record(pipeline, run_id: str, row: Mapping[str,
     if not dossier_path.is_file():
         raise ValueError("the immutable approved Decision Dossier file is missing")
     dossier = json.loads(dossier_path.read_text(encoding="utf-8"))
-    dossier_run_id = str(dossier.get("project_run_id") or "").strip()
-    if dossier_run_id != parent_run_id:
-        owner_label = dossier_run_id or "<missing>"
+    dossier_run_id = dossier.get("project_run_id")
+    if (
+        not isinstance(dossier_run_id, str)
+        or not dossier_run_id
+        or not dossier_run_id.strip()
+        or dossier_run_id != parent_run_id
+    ):
+        owner_label = dossier_run_id if isinstance(dossier_run_id, str) else "<missing-or-non-string>"
         raise ValueError(
             f"approved Decision Dossier project_run_id {owner_label!r} "
             f"does not match Lifecycle approval parent Project Run {parent_run_id!r}"
