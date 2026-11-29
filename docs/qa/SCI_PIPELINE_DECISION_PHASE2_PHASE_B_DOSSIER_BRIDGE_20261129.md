@@ -2,8 +2,9 @@
 
 Date: 2026-11-29  
 Branch: `integration/t1-t4-evidence-dossier-20261129`  
-Recorded implementation HEAD before this report: `61eb661e129732333d09537416e833106c127a12`  
-Status: **implementation committed; exact-HEAD hosted CI pending; independent review required**
+Final Phase B implementation HEAD: `3cbc9e5b5a6690b8c3b44daa9352f3391f67211f`  
+Exact-HEAD hosted CI: [run 46263125633](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46263125633) — **SUCCESS**  
+Status: **Phase B implementation and hosted tests pass; independent Agent C review required before Phase C**
 
 ## Scope
 
@@ -98,22 +99,38 @@ Current Phase B blobs at the recorded implementation HEAD:
 | `pipeline_contracts/project_pipeline.py` | `0634c1776aa225654b3c814d9b7d36f15cd15802` |
 | `pipeline_contracts/scientific_planning/planning_orchestrator.py` | `0121faef328d1756a62024e7409c550654e8ac15` |
 | `pipeline_contracts/scientific_planning/literature_engine.py` | `a1eb157526c143014dc01c3c4e701fd2d6469a8d` |
-| `tests/scientific_planning/test_task4b_joint_e2e.py` | `04c0b89fbda7ddf47c88eff663717469ad44b2d0` |
+| `tests/scientific_planning/test_task4b_joint_e2e.py` | `35a80e4b5aafa209de0032d35557421fa51eb227` |
+| `tests/scientific_planning/test_project_model_flow.py` | `80ee9c68d9552d0e7c6cf19e1e52a46d84e9f128` |
 
 ## Test status and boundaries
 
-Hosted CI run `46262703207` at prior HEAD `936bebfd9a87b1219ec29723e3a9efe3f918c010`
-completed with **3 failures, 372 passed, 3 skipped, 6 warnings, 129 subtests
-passed**. Those failures exposed the Task2 evidence-row `claim_assessments`
-default, duplicated Task4-flow fixture consistency, and stale-approval test
-ordering. These have been corrected in subsequent commits. Exact-HEAD CI for
-the final Phase B revision is not yet recorded in this report; it must pass
-before Phase B is declared accepted.
+Exact-final-HEAD hosted workflow `46263125633` tested
+`3cbc9e5b5a6690b8c3b44daa9352f3391f67211f` and completed **SUCCESS**.
 
-Live Data_analysis / CST integrations remain unverified in hosted CI and are
-not replaced by the synthetic fixtures. No local Windows Agent, HPC, CP2K,
-real CORR geometry, chemistry approval, CalculationPlan, or WorkflowRun was
-used or created by this Phase B bridge.
+The workflow completed every required stage:
+- Scientific Planning E2E and generated Planning Bundle export — success
+- Original migrated MAIN/SI SourcePreprocessor regressions — success
+- Native literature acquisition and Source Package mock E2E — success
+- Scientific reasoning and Literature Decision Dossier E2E — success
+- Mock contract tests — success
+- Project Pipeline E2E regressions — success
+- Full `python -m pytest -q` — **375 passed, 3 skipped, 6 warnings, 129 subtests passed in 13.87s**
+- `python -m compileall -q pipeline_contracts tests examples` — success
+
+The three skips remain explicit environment-only boundaries:
+1. `tests/integration/test_data_analysis_pr11_artifact_chain.py`: real Data_analysis Artifact custody acceptance requires a local clean checkout at `1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11`; hosted Actions cannot access that checkout. It was skipped, not replaced by Mock.
+2. `test_live_cst_finite_builder_without_running_cp2k`: requires an owner-approved `CHEM_SCI_TOOLKIT_SOURCE_ROOT`.
+3. `test_live_data_analysis_synthetic_force_table_path`: requires an owner-approved `DATA_ANALYSIS_SOURCE_ROOT`.
+
+All three live integrations therefore remain **NOT VERIFIED**. Six warnings are emitted by synthetic builder/read-back receipt tests; they are warnings, not test failures.
+
+CI artifacts:
+- [Scientific Planning synthetic example](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46263125633/artifacts/15310662741)
+- [Scientific Reasoning vertical-slice synthetic artifacts](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46263125633/artifacts/15310787503)
+- [Literature acquisition / Dossier mock E2E](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46263125633/artifacts/15311320777)
+- [Scientific Decision Dossier mock demo](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46263125633/artifacts/15311032113)
+
+No local Windows Agent, HPC, CP2K, real CORR geometry, chemistry approval, CalculationPlan, or WorkflowRun was used or created by this Phase B bridge.
 
 Phase C source-confirmation work and Phase D runtime-schema hardening are
 explicitly deferred. Stop after Phase B and obtain independent Agent C review
