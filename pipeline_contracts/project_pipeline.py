@@ -811,21 +811,37 @@ class ProjectPipeline:
                         validator=None, project_profile: Mapping[str, Any] | None = None,
                         project_profile_path: str | Path | None = None,
                         data_analysis_project_root: str | Path | None = None) -> dict:
-        """Build/register/review candidates from confirmed Manifest data or explicit legacy specs.
+        """Build/register/review candidates from a Project Run.
 
-        The normal path compiles typed ModelSpecs from Run Manifest, Project Profile
-        and a registered/approved transform plugin configuration. Explicit model_specs
-        remains a backward-compatible override for existing tests and controlled callers.
+        The default path is Manifest-first ModelRecipe planning. Existing callers that
+        supply the legacy plugin_config retain the published Manifest ModelSpec
+        compiler/build contract; an explicit model_specs list remains a direct
+        compatibility override.
         """
         if _stage_status(self.lifecycle, run_id, "EVIDENCE_REVIEW") != "COMPLETED":
             raise RuntimeError("model generation requires completed evidence review")
         manifest = self.lifecycle.manifest(run_id)
         blocking = [x for x in manifest.get("diagnostics", []) if x.get("blocks_execution")]
-        if blocking or manifest.get("unresolved_definitions"):
-            raise RuntimeError("model generation blocked by unresolved scientific decisions")
         config = dict(model_config or {})
         specs = config.get("model_specs")
-        automatic = not (isinstance(specs, list) and bool(specs))
+        legacy_override = isinstance(specs, list) and bool(specs)
+        # plugin_config is the pre-existing public route used by callers that
+        # compile Manifest model_specifications into typed ModelSpecs. Keep it on
+        # that route; only a normal call without either legacy input enters the new
+        # Manifest -> ModelRecipe -> Builder flow by default.
+        legacy_manifest_compilation = "plugin_config" in config
+        if blocking:
+            raise RuntimeError("model generation blocked by Manifest diagnostics that explicitly block execution")
+        if manifest.get("unresolved_definitions") and legacy_override:
+            raise RuntimeError("legacy explicit ModelSpec override remains blocked by unresolved Manifest definitions")
+        if not legacy_override and not legacy_manifest_compilation:
+            return self._generate_models_from_manifest_planning(
+                run_id, model_config=config, data_analysis_api=data_analysis_api,
+                preview_renderer=preview_renderer, project_profile=project_profile,
+                project_profile_path=project_profile_path,
+                data_analysis_project_root=data_analysis_project_root,
+            )
+        automatic = not legacy_override
         compilation_provenance = None
         parent_artifact_ids = list(config.get("parent_artifact_ids") or [])
         if automatic:
@@ -1049,6 +1065,771 @@ class ProjectPipeline:
             if stage and _stage_status(self.lifecycle, run_id, stage) == "RUNNING":
                 self.lifecycle.transition(run_id, stage, "FAILED", error=f"{type(exc).__name__}: {exc}")
             raise
+
+    def _generate_models_from_manifest_planning(
+        self, run_id: str, *, model_config: Mapping[str, Any] | None,
+        data_analysis_api, preview_renderer,
+        project_profile: Mapping[str, Any] | None = None,
+        project_profile_path: str | Path | None = None,
+        data_analysis_project_root: str | Path | None = None,
+    ) -> dict:
+        """Default high-level Manifest -> Recipe -> Builder -> Artifact -> review flow.
+
+        This path accepts a normal Project Run and the existing runtime integration.
+        It does not require the caller to hand-author ModelSpecs, atom coordinates,
+        bond graphs or a prebuilt recipe. The sibling planning/builder APIs are
+        called by their fixed public contracts; missing implementations fail closed.
+        """
+        import json
+        import math
+        import re
+        import uuid
+        from collections import Counter
+
+        from .scientific_planning.bundle import canonical_sha256
+        from .scientific_planning.planning_orchestrator import prepare_manifest_model_planning
+
+        if _stage_status(self.lifecycle, run_id, "EVIDENCE_REVIEW") != "COMPLETED":
+            raise RuntimeError("model generation requires completed Manifest evidence review")
+        root = self._run_root(run_id)
+        root.mkdir(parents=True, exist_ok=True)
+        flow_status_path = root / "manifest_model_flow_status.json"
+
+        # Once a review package is awaiting approval, repeat invocations are reads,
+        # not a second Builder execution or a second set of Data_analysis Artifacts.
+        approval_stage = self.lifecycle.stage(run_id, "MODEL_APPROVAL")
+        if approval_stage["status"] == "AWAITING_APPROVAL":
+            prior_path = approval_stage["outputs"].get("pipeline_result")
+            if not prior_path or not Path(prior_path).is_file():
+                raise RuntimeError("MODEL_APPROVAL is awaiting approval but its pipeline result is missing")
+            prior = _load_json(prior_path)
+            return {
+                "status": prior.get("status"),
+                "pipeline_result": prior,
+                "pipeline_result_path": str(prior_path),
+                "idempotent_reuse": True,
+            }
+
+        def persist_status(status: str, **details) -> dict:
+            payload = {
+                "schema_version": "1.0.0",
+                "project_run_id": run_id,
+                "status": status,
+                **details,
+            }
+            _write_json(flow_status_path, payload)
+            self.store.event(run_id, None, "MANIFEST_MODEL_FLOW_" + status, {
+                "status_path": str(flow_status_path),
+                "details": details,
+            })
+            return {
+                "status": status,
+                "flow_status_path": str(flow_status_path),
+                **details,
+            }
+
+        if data_analysis_api is None or not callable(getattr(data_analysis_api, "register_derived_artifact", None)) or not callable(
+            getattr(data_analysis_api, "resolve_artifact_path", None)
+        ):
+            return persist_status(
+                "IMPLEMENTATION_GAP",
+                stage="DATA_ANALYSIS_INTEGRATION",
+                diagnostics=[{
+                    "code": "DATA_ANALYSIS_ARTIFACT_API_UNAVAILABLE",
+                    "message": "The existing Data_analysis register_derived_artifact / resolve_artifact_path API is required.",
+                }],
+            )
+        if data_analysis_project_root is None:
+            return persist_status(
+                "IMPLEMENTATION_GAP",
+                stage="DATA_ANALYSIS_INTEGRATION",
+                diagnostics=[{
+                    "code": "DATA_ANALYSIS_PROJECT_ROOT_REQUIRED",
+                    "message": "Supply the existing Data_analysis project root; no second Artifact store will be created.",
+                }],
+            )
+        artifact_root = Path(data_analysis_project_root).expanduser().resolve()
+        if not artifact_root.is_dir():
+            return persist_status(
+                "IMPLEMENTATION_GAP",
+                stage="DATA_ANALYSIS_INTEGRATION",
+                diagnostics=[{
+                    "code": "DATA_ANALYSIS_PROJECT_ROOT_UNAVAILABLE",
+                    "path": str(artifact_root),
+                }],
+            )
+
+        planning_flow = prepare_manifest_model_planning(
+            self, run_id, profile_path=project_profile_path,
+            data_analysis_api=data_analysis_api,
+            data_analysis_project_root=artifact_root,
+            capability_routes=(model_config or {}).get("capability_routes"),
+        )
+        planner_status = str(planning_flow.get("status") or "").upper()
+        if planner_status != "READY":
+            return persist_status(
+                planner_status or "IMPLEMENTATION_GAP",
+                stage=planning_flow.get("stage"),
+                planning=planning_flow.get("planning"),
+                planning_input_path=planning_flow.get("planning_input_path"),
+                planning_input_sha256=planning_flow.get("planning_input_sha256"),
+                model_recipe_planner_result=planning_flow.get("model_recipe_planner_result"),
+                diagnostics=planning_flow.get("diagnostics", []),
+                decision_proposals=(
+                    planning_flow.get("decision_proposals")
+                    if planning_flow.get("decision_proposals") is not None
+                    else (planning_flow.get("model_recipe_planner_result") or {}).get("decision_proposals", [])
+                ),
+                no_builder_invoked=True,
+                no_artifact_registered=True,
+                workflow_created=False,
+                calculation_plan_created=False,
+            )
+
+        planning = planning_flow.get("planning") or {}
+        recipe = planning_flow.get("model_recipe")
+        planner_result = planning_flow.get("model_recipe_planner_result") or {}
+        if not isinstance(recipe, Mapping):
+            return persist_status(
+                "BLOCKED",
+                stage="MODEL_RECIPE",
+                planning=planning,
+                diagnostics=[{"code": "READY_RECIPE_MISSING", "message": "Task 2 READY status returned no ModelRecipe."}],
+                no_builder_invoked=True,
+                no_artifact_registered=True,
+            )
+        recipe_sha = str(planning_flow.get("model_recipe_sha256") or "")
+        if len(recipe_sha) != 64:
+            return persist_status(
+                "BLOCKED",
+                stage="MODEL_RECIPE",
+                planning=planning,
+                diagnostics=[{"code": "MODEL_RECIPE_SHA_MISSING", "message": "The immutable ModelRecipe SHA-256 is missing."}],
+                no_builder_invoked=True,
+                no_artifact_registered=True,
+            )
+
+        try:
+            from .scientific_planning.planning_orchestrator import _load_required_model_flow_function
+            structure_builder = _load_required_model_flow_function(
+                "pipeline_contracts.scientific_planning.structure_generation_adapter",
+                "execute_model_recipe",
+            )
+        except Exception as exc:
+            return persist_status(
+                "IMPLEMENTATION_GAP",
+                stage="STRUCTURE_BUILDER_ADAPTER",
+                planning=planning,
+                model_recipe_sha256=recipe_sha,
+                diagnostics=[{
+                    "code": "STRUCTURE_BUILDER_ADAPTER_IMPORT_FAILED",
+                    "error_type": type(exc).__name__,
+                    "message": str(exc),
+                }],
+                no_builder_invoked=True,
+                no_artifact_registered=True,
+            )
+        if structure_builder is None:
+            return persist_status(
+                "IMPLEMENTATION_GAP",
+                stage="STRUCTURE_BUILDER_ADAPTER",
+                planning=planning,
+                model_recipe_sha256=recipe_sha,
+                diagnostics=[{
+                    "code": "STRUCTURE_BUILDER_ADAPTER_UNAVAILABLE",
+                    "message": "Task 3 execute_model_recipe API is not present in this checkout; no fallback coordinates or placeholder structure are generated.",
+                }],
+                no_builder_invoked=True,
+                no_artifact_registered=True,
+            )
+
+        structure_root = root / "structures" / ("recipe-" + recipe_sha[:16])
+        structure_root.mkdir(parents=True, exist_ok=True)
+        output_dir = structure_root / "builder-output"
+        builder_result_path = structure_root / "task3_builder_result.json"
+        recipe_execution_sha = hashlib.sha256(json.dumps(
+            recipe, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False,
+        ).encode("utf-8")).hexdigest()
+        if builder_result_path.is_file():
+            builder_result = _load_json(builder_result_path)
+            saved_sha = str((builder_result.get("provenance") or {}).get("task4_recipe_sha256") or "")
+            if saved_sha != recipe_execution_sha:
+                return persist_status(
+                    "RECOVERY_REQUIRED",
+                    stage="STRUCTURE_BUILDER",
+                    diagnostics=[{
+                        "code": "BUILDER_REPLAY_RECIPE_MISMATCH",
+                        "message": "A prior Task 3 result is retained for this Project Run/ModelRecipe directory but its recipe SHA differs; refusing to overwrite or execute again.",
+                    }],
+                    builder_result_path=str(builder_result_path),
+                    no_artifact_registered=True,
+                )
+        else:
+            if output_dir.exists() and any(output_dir.iterdir()):
+                return persist_status(
+                    "RECOVERY_REQUIRED",
+                    stage="STRUCTURE_BUILDER",
+                    diagnostics=[{
+                        "code": "BUILDER_OUTPUT_WITHOUT_RESULT_RECORD",
+                        "message": "Builder output exists but the immutable Task 3 result record is absent. No second Builder execution is attempted; reconcile this partial run or create a new Project Run revision.",
+                    }],
+                    builder_output_dir=str(output_dir),
+                    no_artifact_registered=True,
+                )
+            output_dir.mkdir(parents=True, exist_ok=True)
+            builder_result = structure_builder(recipe, output_dir=output_dir)
+            if not isinstance(builder_result, Mapping):
+                raise TypeError("Task 3 execute_model_recipe must return a Mapping")
+            builder_result = dict(builder_result)
+            provenance_record = dict(builder_result.get("provenance") or {})
+            provenance_record["task4_recipe_sha256"] = recipe_execution_sha
+            provenance_record["task4_model_recipe_sha256"] = recipe_sha
+            builder_result["provenance"] = provenance_record
+            _write_json(builder_result_path, builder_result)
+        builder_status = str(builder_result.get("status") or "").upper()
+        if builder_status != "STRUCTURES_BUILT":
+            return persist_status(
+                builder_status if builder_status in {"TOOL_UNAVAILABLE", "IMPLEMENTATION_GAP", "FAILED_VALIDATION"} else "BLOCKED",
+                stage="STRUCTURE_BUILDER",
+                planning=planning,
+                model_recipe_sha256=recipe_sha,
+                builder_result=builder_result,
+                builder_output_dir=str(output_dir),
+                no_artifact_registered=True,
+                workflow_created=False,
+                calculation_plan_created=False,
+            )
+
+        raw_candidates = builder_result.get("candidate_structures")
+        if not isinstance(raw_candidates, list) or not raw_candidates:
+            return persist_status(
+                "FAILED_VALIDATION",
+                stage="STRUCTURE_BUILDER",
+                planning=planning,
+                model_recipe_sha256=recipe_sha,
+                builder_result=builder_result,
+                diagnostics=[{"code": "BUILDER_CANDIDATES_EMPTY", "message": "STRUCTURES_BUILT must contain at least one candidate file."}],
+                no_artifact_registered=True,
+            )
+
+        # Validate every output before registering any of them, so a malformed
+        # member of a candidate batch cannot leave a partially-approved batch.
+        try:
+            from ase.io import read as ase_read
+            from projects.corr_dft_v4_1.model_plugin.review import build_review_package
+
+            source_dir = output_dir.resolve(strict=True)
+            recipe_refs = list(recipe.get("input_artifact_refs") or []) + list(recipe.get("source_artifact_refs") or [])
+            allowed_parent_refs = {
+                str(item.get("object_id")): str(item.get("sha256") or "").lower()
+                for item in recipe_refs if isinstance(item, Mapping) and item.get("object_id")
+            }
+            normalized = []
+            candidate_ids = set()
+            topology_record = recipe.get("topology")
+            for index, raw in enumerate(raw_candidates):
+                if not isinstance(raw, Mapping):
+                    raise ValueError(f"candidate_structures[{index}] is not an object")
+                candidate = dict(raw)
+                candidate_id = str(candidate.get("candidate_id") or "").strip()
+                if not candidate_id or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", candidate_id):
+                    raise ValueError(f"candidate_structures[{index}] has an invalid candidate_id")
+                if candidate_id in candidate_ids:
+                    raise ValueError(f"duplicate candidate_id: {candidate_id}")
+                candidate_ids.add(candidate_id)
+                source_path = Path(str(candidate.get("path") or "")).expanduser().resolve(strict=True)
+                try:
+                    source_path.relative_to(source_dir)
+                except ValueError as exc:
+                    raise ValueError(f"{candidate_id}: Builder output must remain inside its declared output_dir") from exc
+                if not source_path.is_file() or source_path.is_symlink():
+                    raise ValueError(f"{candidate_id}: Builder output is not a regular file")
+                structure_sha = _sha256(source_path)
+                reported_sha = str(candidate.get("sha256") or "").lower()
+                if len(reported_sha) != 64 or reported_sha != structure_sha.lower():
+                    raise ValueError(f"{candidate_id}: Builder-reported SHA-256 does not match output bytes")
+                format_id = str(candidate.get("format_id") or "").strip()
+                builder_id = str(candidate.get("builder_id") or "").strip()
+                builder_version = str(candidate.get("builder_version") or "").strip()
+                parameters = candidate.get("parameters")
+                source_artifacts = candidate.get("source_artifacts")
+                validation = candidate.get("validation")
+                if not format_id or not builder_id or not builder_version or not isinstance(parameters, Mapping):
+                    raise ValueError(f"{candidate_id}: format_id, builder identity/version and parameters are required")
+                if not isinstance(source_artifacts, list) or not isinstance(validation, Mapping):
+                    raise ValueError(f"{candidate_id}: source_artifacts and validation records are required")
+                validation_status = str(validation.get("status") or validation.get("validation_status") or "").upper()
+                if validation_status != "PASS":
+                    raise ValueError(f"{candidate_id}: builder validation status is not PASS")
+                atoms = ase_read(str(source_path), index=0)
+                symbols = [str(item) for item in atoms.get_chemical_symbols()]
+                actual_count = len(symbols)
+                expected_count = candidate.get("atom_count")
+                if isinstance(expected_count, bool) or not isinstance(expected_count, int) or expected_count != actual_count:
+                    raise ValueError(f"{candidate_id}: read-back atom count differs from the Builder record")
+                actual_composition = dict(sorted(Counter(symbols).items()))
+                supplied_composition = candidate.get("composition")
+                if not isinstance(supplied_composition, Mapping):
+                    raise ValueError(f"{candidate_id}: Builder composition must be a mapping")
+                normalized_composition = {
+                    str(element): int(count) for element, count in supplied_composition.items()
+                    if not isinstance(count, bool) and isinstance(count, (int, float)) and float(count).is_integer()
+                }
+                if normalized_composition != actual_composition:
+                    raise ValueError(f"{candidate_id}: read-back element composition differs from the Builder record")
+                positions = atoms.get_positions()
+                if any(not math.isfinite(float(value)) for row in positions for value in row):
+                    raise ValueError(f"{candidate_id}: read-back coordinates contain non-finite values")
+                atom_id_values = atoms.arrays.get("atom_id")
+                if atom_id_values is None:
+                    raise ValueError(f"{candidate_id}: structure file is missing the stable atom_id array required for review")
+                atom_ids = [str(value) for value in atom_id_values.tolist()]
+                if len(atom_ids) != actual_count or any(not value for value in atom_ids) or len(set(atom_ids)) != len(atom_ids):
+                    raise ValueError(f"{candidate_id}: read-back atom_id values are missing or non-unique")
+
+                parent_ids = []
+                for source_ref in source_artifacts:
+                    if isinstance(source_ref, str):
+                        parent_id = source_ref
+                    elif isinstance(source_ref, Mapping):
+                        parent_id = str(source_ref.get("artifact_id") or source_ref.get("object_id") or "")
+                        parent_sha = str(source_ref.get("artifact_sha256") or source_ref.get("sha256") or "").lower()
+                        if not parent_id or len(parent_sha) != 64:
+                            raise ValueError(f"{candidate_id}: source Artifact reference must carry ID and SHA-256")
+                        expected_parent_sha = allowed_parent_refs.get(parent_id)
+                        if expected_parent_sha is None or expected_parent_sha != parent_sha:
+                            raise ValueError(f"{candidate_id}: Builder source Artifact is not an exact ModelRecipe input/source reference")
+                    else:
+                        raise ValueError(f"{candidate_id}: malformed source_artifacts entry")
+                    if not parent_id or parent_id not in allowed_parent_refs:
+                        raise ValueError(f"{candidate_id}: Builder referenced an undeclared ModelRecipe parent Artifact")
+                    if parent_id not in parent_ids:
+                        parent_ids.append(parent_id)
+
+                topology_path_value = candidate.get("topology_path")
+                if not topology_path_value:
+                    topology_path_value = validation.get("topology_path")
+                if topology_path_value:
+                    topology_path = Path(str(topology_path_value)).expanduser().resolve(strict=True)
+                    try:
+                        topology_path.relative_to(source_dir)
+                    except ValueError as exc:
+                        raise ValueError(f"{candidate_id}: topology output escaped the Builder output directory") from exc
+                    topology = _load_json(topology_path)
+                    if not isinstance(topology, Mapping):
+                        raise ValueError(f"{candidate_id}: topology JSON must contain an object")
+                else:
+                    if not isinstance(topology_record, Mapping):
+                        raise ValueError(f"{candidate_id}: ModelRecipe contains no explicit topology for review")
+                    topology = dict(topology_record)
+                    topology_path = output_dir / candidate_id / "topology.json"
+                    _write_json(topology_path, topology)
+                bonds = topology.get("bonds")
+                if not isinstance(bonds, list):
+                    raise ValueError(f"{candidate_id}: explicit topology has no bonds list; preview/review cannot be fabricated")
+                for bond in bonds:
+                    if not isinstance(bond, Mapping):
+                        raise ValueError(f"{candidate_id}: topology bond record is malformed")
+                    first = str(bond.get("atom1") or "")
+                    second = str(bond.get("atom2") or "")
+                    if first not in atom_ids or second not in atom_ids:
+                        raise ValueError(f"{candidate_id}: topology bond references an atom_id absent from the structure file")
+
+                candidate_dir = output_dir / candidate_id
+                candidate_dir.mkdir(parents=True, exist_ok=True)
+                metadata_path = candidate_dir / "builder_metadata.json"
+                metadata = {
+                    "schema_version": "1.0.0",
+                    "candidate_id": candidate_id,
+                    "model_recipe_id": recipe.get("recipe_id"),
+                    "model_recipe_sha256": recipe_sha,
+                    "builder_id": builder_id,
+                    "builder_version": builder_version,
+                    "parameters": dict(parameters),
+                    "random_seed": candidate.get("random_seed"),
+                    "source_artifacts": list(source_artifacts),
+                    "builder_provenance": dict(builder_result.get("provenance") or {}),
+                    "candidate_validation": dict(validation),
+                    "structure_sha256": structure_sha,
+                    "synthetic": bool((builder_result.get("provenance") or {}).get("synthetic", False)),
+                }
+                _write_json(metadata_path, metadata)
+                cell = atoms.cell.array.tolist()
+                pbc = [bool(value) for value in atoms.pbc.tolist()]
+                report = {
+                    "status": "PASS",
+                    "structure_sha256": structure_sha,
+                    "atom_count": actual_count,
+                    "composition": actual_composition,
+                    "formula": atoms.get_chemical_formula(),
+                    "atom_ids": atom_ids,
+                    "cell_angstrom": cell,
+                    "pbc": pbc,
+                    "builder_validation": dict(validation),
+                    "validation_scope": "read-back, file SHA-256, atom count, element composition, finite coordinates, atom identity and explicit topology integrity",
+                    "scientific_validity": "REQUIRES_EXPLICIT_HUMAN_REVIEW",
+                    "charge": (recipe.get("electronic_state") or {}).get("charge"),
+                    "multiplicity": (recipe.get("electronic_state") or {}).get("multiplicity"),
+                }
+                validation_path = candidate_dir / "validation_report.json"
+                _write_json(validation_path, report)
+                normalized.append({
+                    "candidate_id": candidate_id,
+                    "source_path": str(source_path),
+                    "structure_sha256": structure_sha,
+                    "format_id": format_id,
+                    "parent_artifact_ids": parent_ids,
+                    "topology_path": str(topology_path),
+                    "metadata_path": str(metadata_path),
+                    "validation_report_path": str(validation_path),
+                    "validation_report": report,
+                    "builder_metadata": metadata,
+                    "atom_ids": atom_ids,
+                    "composition": actual_composition,
+                    "atom_count": actual_count,
+                    "coordination": [
+                        dict(bond) for bond in bonds
+                        if str(bond.get("kind") or "").casefold() in {"coordination", "dative", "metal-ligand"}
+                    ],
+                })
+        except Exception as exc:
+            return persist_status(
+                "FAILED_VALIDATION",
+                stage="STRUCTURE_READBACK",
+                planning=planning,
+                model_recipe_sha256=recipe_sha,
+                builder_output_dir=str(output_dir),
+                builder_result=builder_result,
+                diagnostics=[{"code": "CANDIDATE_READBACK_OR_VALIDATION_FAILED",
+                              "error_type": type(exc).__name__, "message": str(exc)}],
+                no_artifact_registered=True,
+                workflow_created=False,
+                calculation_plan_created=False,
+            )
+
+        registrations = {}
+        candidate_results = []
+        try:
+            frozen_docx_artifact = None
+            for item in normalized:
+                source_path = Path(item["source_path"])
+                candidate_id = item["candidate_id"]
+                if not item["parent_artifact_ids"]:
+                    source_marker = root / "data_analysis_frozen_docx_artifact.json"
+                    if source_marker.is_file():
+                        frozen_docx_artifact = _load_json(source_marker)
+                    else:
+                        docx_stage = self.lifecycle.stage(run_id, "DOCX_INGEST")
+                        docx_path_value = docx_stage["outputs"].get("source_docx")
+                        if not docx_path_value:
+                            raise RuntimeError("Frozen DOCX source path is absent from DOCX_INGEST")
+                        docx_path = Path(docx_path_value).resolve(strict=True)
+                        expected_docx_sha = str((self.lifecycle.manifest(run_id).get("source_document") or {}).get("sha256") or "").lower()
+                        if len(expected_docx_sha) != 64 or _sha256(docx_path).lower() != expected_docx_sha:
+                            raise ValueError("retained Frozen DOCX bytes do not match the Project Run Manifest")
+                        register_inputs = getattr(data_analysis_api, "register_inputs", None)
+                        if not callable(register_inputs):
+                            raise RuntimeError("Data_analysis register_inputs is required to establish a source Artifact parent")
+                        _write_json(source_marker, {
+                            "registration_status": "REGISTERING",
+                            "source_system": "Data_analysis",
+                            "expected_sha256": expected_docx_sha,
+                            "project_run_id": run_id,
+                        })
+                        intake = register_inputs(
+                            str(artifact_root), str(docx_path),
+                            source_class="literature_document",
+                            received_from=f"Frozen Project Run {run_id}",
+                        )
+                        ids = list(intake.get("artifact_ids") or []) if isinstance(intake, Mapping) else []
+                        if len(ids) != 1:
+                            raise RuntimeError("Data_analysis Frozen DOCX intake did not return exactly one Artifact ID")
+                        source_id = str(ids[0])
+                        source_resolved = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), source_id)).resolve(strict=True)
+                        if _sha256(source_resolved).lower() != expected_docx_sha:
+                            raise RuntimeError("Data_analysis Frozen DOCX resolver SHA-256 mismatch")
+                        frozen_docx_artifact = {
+                            "registration_status": "REGISTERED",
+                            "artifact_id": source_id, "sha256": expected_docx_sha,
+                            "source_system": "Data_analysis", "verified": True,
+                            "uri": source_resolved.as_uri(), "batch_id": intake.get("batch_id"),
+                        }
+                        _write_json(source_marker, frozen_docx_artifact)
+                    if (not isinstance(frozen_docx_artifact, Mapping)
+                            or frozen_docx_artifact.get("registration_status") == "REGISTERING"
+                            or frozen_docx_artifact.get("source_system") != "Data_analysis"
+                            or frozen_docx_artifact.get("verified") is not True):
+                        raise RuntimeError("persisted Frozen DOCX parent Artifact reference is invalid")
+                    source_id = str(frozen_docx_artifact.get("artifact_id") or "")
+                    source_resolved = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), source_id)).resolve(strict=True)
+                    if _sha256(source_resolved).lower() != str(frozen_docx_artifact.get("sha256") or "").lower():
+                        raise RuntimeError("persisted Frozen DOCX parent Artifact SHA-256 mismatch")
+                    item["parent_artifact_ids"] = [source_id]
+                else:
+                    for parent_id in item["parent_artifact_ids"]:
+                        parent_path = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), parent_id)).resolve(strict=True)
+                        expected_parent_sha = next(
+                            (str(ref.get("sha256") or "").lower()
+                             for ref in recipe_refs if isinstance(ref, Mapping)
+                             and str(ref.get("object_id") or "") == parent_id),
+                            None,
+                        )
+                        if expected_parent_sha and _sha256(parent_path).lower() != expected_parent_sha:
+                            raise ValueError(f"{candidate_id}: Data_analysis parent Artifact SHA-256 mismatch for {parent_id}")
+                destination = (
+                    artifact_root / "data" / "derived" / "pipeline_model_candidates"
+                    / re.sub(r"[^A-Za-z0-9_.-]", "_", run_id)
+                    / candidate_id / source_path.name
+                )
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                if destination.exists():
+                    if destination.is_symlink() or _sha256(destination) != item["structure_sha256"]:
+                        raise FileExistsError(f"staged Data_analysis candidate differs: {destination}")
+                else:
+                    shutil.copy2(source_path, destination)
+                provenance = {
+                    "project_run_id": run_id,
+                    "manifest_sha256": _sha256(root / "manifest.json"),
+                    "manifest_planning_input_sha256": planning_flow.get("planning_input_sha256"),
+                    "model_recipe_id": recipe.get("recipe_id"),
+                    "model_recipe_sha256": recipe_sha,
+                    "candidate_id": candidate_id,
+                    "builder_id": item["builder_metadata"]["builder_id"],
+                    "builder_version": item["builder_metadata"]["builder_version"],
+                    "builder_parameters": item["builder_metadata"]["parameters"],
+                    "random_seed": item["builder_metadata"]["random_seed"],
+                    "source_artifact_ids": list(item["parent_artifact_ids"]),
+                    "frozen_docx_artifact": frozen_docx_artifact,
+                    "source_artifacts": item["builder_metadata"]["source_artifacts"],
+                    "source_evidence_refs": list((planning_flow.get("planning_input") or {}).get("evidence_refs") or []),
+                    "structure_sha256": item["structure_sha256"],
+                    "validation_report_sha256": _sha256(item["validation_report_path"]),
+                    "generated_by": "pipeline_contracts.scientific_planning.structure_generation_adapter",
+                    "builder_provenance": item["builder_metadata"]["builder_provenance"],
+                    "validation_scope": item["validation_report"]["validation_scope"],
+                    "scientific_validity": "REQUIRES_EXPLICIT_HUMAN_REVIEW",
+                }
+                handoff_root = root / "model_artifact_handoff" / ("recipe-" + recipe_sha[:16]) / candidate_id
+                handoff_root.mkdir(parents=True, exist_ok=True)
+                handoff_marker = handoff_root / "artifact_registration.json"
+                if handoff_marker.is_file():
+                    handoff_state = _load_json(handoff_marker)
+                    if handoff_state.get("registration_status") == "REGISTERING":
+                        raise RuntimeError(
+                            f"{candidate_id}: a prior Data_analysis registration is in an indeterminate state; "
+                            "refusing to submit a duplicate registration. Reconcile the Artifact registry first."
+                        )
+                    if handoff_state.get("registration_status") != "REGISTERED":
+                        raise ValueError(f"{candidate_id}: invalid persisted Artifact handoff state")
+                    if (handoff_state.get("candidate_id") != candidate_id
+                            or handoff_state.get("model_recipe_sha256") != recipe_sha):
+                        raise ValueError(f"{candidate_id}: persisted Artifact handoff belongs to a different candidate or ModelRecipe")
+                    artifact_ref = dict(handoff_state.get("artifact_ref") or {})
+                    registered = dict(handoff_state.get("registration_record") or {})
+                    artifact_id = str(artifact_ref.get("artifact_id") or "")
+                    if (not artifact_id
+                            or str(artifact_ref.get("sha256") or "").lower() != item["structure_sha256"].lower()
+                            or str(registered.get("sha256") or "").lower() != item["structure_sha256"].lower()):
+                        raise ValueError(f"{candidate_id}: persisted Artifact handoff does not match current structure bytes")
+                else:
+                    _write_json(handoff_marker, {
+                        "registration_status": "REGISTERING",
+                        "candidate_id": candidate_id,
+                        "expected_structure_sha256": item["structure_sha256"],
+                        "source_artifact_ids": list(item["parent_artifact_ids"]),
+                        "model_recipe_sha256": recipe_sha,
+                    })
+                    registered = data_analysis_api.register_derived_artifact(
+                        str(artifact_root), str(destination),
+                        source_artifact_ids=list(item["parent_artifact_ids"]),
+                        format_id=item["format_id"],
+                        provenance=provenance,
+                    )
+                    if not isinstance(registered, Mapping):
+                        raise RuntimeError(f"{candidate_id}: Data_analysis registration returned no object")
+                    registered = dict(registered)
+                    artifact_id = str(registered.get("artifact_id") or "")
+                    registered_sha = str(registered.get("sha256") or "").lower()
+                    if not artifact_id or registered_sha != item["structure_sha256"].lower():
+                        raise RuntimeError(f"{candidate_id}: Data_analysis registration ID/SHA verification failed")
+                    resolved = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), artifact_id)).resolve(strict=True)
+                    if not resolved.is_file() or _sha256(resolved).lower() != item["structure_sha256"].lower():
+                        raise RuntimeError(f"{candidate_id}: Data_analysis resolver returned different candidate bytes")
+                    artifact_ref = {
+                        "artifact_id": artifact_id,
+                        "sha256": item["structure_sha256"],
+                        "artifact_sha256": item["structure_sha256"],
+                        "format_id": item["format_id"],
+                        "source_system": "Data_analysis",
+                        "verified": True,
+                        "uri": resolved.as_uri(),
+                    }
+                    _write_json(handoff_marker, {
+                        "registration_status": "REGISTERED",
+                        "candidate_id": candidate_id,
+                        "artifact_ref": artifact_ref,
+                        "registration_record": registered,
+                        "model_recipe_sha256": recipe_sha,
+                    })
+                resolved = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), artifact_id)).resolve(strict=True)
+                if not resolved.is_file() or _sha256(resolved).lower() != item["structure_sha256"].lower():
+                    raise RuntimeError(f"{candidate_id}: Data_analysis resolver returned different candidate bytes")
+                registrations[candidate_id] = {
+                    "structure_artifact": artifact_ref,
+                    "registration_record": registered,
+                    "resolved_path": str(resolved),
+                }
+                candidate_results.append({
+                    "candidate_id": candidate_id,
+                    "structure_path": str(resolved),
+                    "generated_structure_path": item["source_path"],
+                    "artifact_id": artifact_id,
+                    "structure_sha256": item["structure_sha256"],
+                    "artifact_ref": artifact_ref,
+                    "validation_report": item["validation_report"],
+                    "validation_report_path": item["validation_report_path"],
+                    "topology_path": item["topology_path"],
+                    "metadata_path": item["metadata_path"],
+                    "builder_metadata": item["builder_metadata"],
+                    "model_recipe_id": recipe.get("recipe_id"),
+                    "model_recipe_sha256": recipe_sha,
+                })
+        except Exception as exc:
+            return persist_status(
+                "ARTIFACT_HANDOFF_FAILED",
+                stage="DATA_ANALYSIS_REGISTRATION",
+                planning=planning,
+                model_recipe_sha256=recipe_sha,
+                builder_output_dir=str(output_dir),
+                builder_result=builder_result,
+                candidate_results=candidate_results,
+                registrations=registrations,
+                diagnostics=[{"code": "DATA_ANALYSIS_ARTIFACT_HANDOFF_FAILED",
+                              "error_type": type(exc).__name__, "message": str(exc)}],
+                no_approval_created=True,
+                workflow_created=False,
+                calculation_plan_created=False,
+            )
+
+        if preview_renderer is None:
+            from .integrations.ase_geometry_preview import render_geometry_preview
+            preview_renderer = render_geometry_preview
+        if not callable(preview_renderer):
+            return persist_status(
+                "IMPLEMENTATION_GAP",
+                stage="MODEL_REVIEW",
+                planning=planning,
+                candidate_results=candidate_results,
+                registrations=registrations,
+                diagnostics=[{"code": "GEOMETRY_PREVIEW_RENDERER_UNAVAILABLE"}],
+                no_approval_created=True,
+            )
+        review_candidates = []
+        for item, candidate_result in zip(normalized, candidate_results):
+            review_candidates.append({
+                "candidate_id": item["candidate_id"],
+                "structure_path": candidate_result["structure_path"],
+                "topology_path": item["topology_path"],
+                "artifact": candidate_result["artifact_ref"],
+                "validation_report": item["validation_report"],
+                "composition": item["composition"],
+                "formula": item["validation_report"]["formula"],
+                "atom_count": item["atom_count"],
+                "charge": item["validation_report"]["charge"],
+                "multiplicity": item["validation_report"]["multiplicity"],
+                "coordination": item["coordination"],
+                "differences": [],
+            })
+        review_dir = root / "model_review" / ("recipe-" + recipe_sha[:16])
+        review_path = build_review_package(
+            review_candidates, review_dir, preview_renderer=preview_renderer,
+        )
+        review_package = _load_json(review_path)
+        if review_package.get("review_status") != "AWAITING_USER_REVIEW":
+            return persist_status(
+                "BLOCKED_PREVIEW_UNAVAILABLE",
+                stage="MODEL_REVIEW",
+                planning=planning,
+                candidate_results=candidate_results,
+                registrations=registrations,
+                review_package_path=str(review_path),
+                review_package=review_package,
+                no_approval_created=True,
+            )
+
+        builder_result_path = _write_json(output_dir / "structure_generation_result.json", builder_result)
+        pipeline_result = {
+            "planning_mode": "scientific_planning_core",
+            "status": "AWAITING_APPROVAL",
+            "candidate_results": candidate_results,
+            "registrations": registrations,
+            "review_package": review_package,
+            "review_package_path": str(review_path),
+            "review_status": review_package.get("review_status"),
+            "model_recipe_id": recipe.get("recipe_id"),
+            "model_recipe_sha256": recipe_sha,
+            "planning_bundle_id": planning.get("bundle_id"),
+            "planning_bundle_sha256": planning.get("bundle_sha256"),
+            "manifest_planning_input_path": planning_flow.get("planning_input_path"),
+            "manifest_planning_input_sha256": planning_flow.get("planning_input_sha256"),
+            "structure_generation_result_path": str(builder_result_path),
+            "structure_generation_status": builder_status,
+            "explicit_user_approval_required": True,
+            "workflow_created": False,
+            "calculation_plan_created": False,
+        }
+        pipeline_result_path = _write_json(root / "model_pipeline_result.json", pipeline_result)
+        self.lifecycle.transition(
+            run_id, "MODEL_GENERATE", "COMPLETED",
+            inputs={"manifest_planning_input_sha256": planning_flow.get("planning_input_sha256"),
+                    "model_recipe_sha256": recipe_sha},
+            outputs={"planning_bundle_path": planning.get("files", {}).get("planning_bundle.json"),
+                     "planning_bundle_sha256": planning.get("bundle_sha256"),
+                     "model_recipe_path": planning.get("files", {}).get("model_recipe.json"),
+                     "model_recipe_sha256": recipe_sha,
+                     "structure_generation_result_path": str(builder_result_path),
+                     "candidate_ids": [item["candidate_id"] for item in candidate_results]},
+        )
+        self.lifecycle.transition(
+            run_id, "MODEL_VALIDATE", "COMPLETED",
+            outputs={"candidate_ids": [item["candidate_id"] for item in candidate_results],
+                     "validation_reports": [item["validation_report_path"] for item in normalized],
+                     "artifact_refs": [item["artifact_ref"] for item in candidate_results]},
+        )
+        self.lifecycle.transition(
+            run_id, "MODEL_REVIEW", "COMPLETED",
+            outputs={"review_package_path": str(review_path),
+                     "review_status": review_package.get("review_status"),
+                     "candidate_ids": [item["candidate_id"] for item in candidate_results]},
+        )
+        self.lifecycle.transition(
+            run_id, "MODEL_APPROVAL", "AWAITING_APPROVAL",
+            outputs={"pipeline_result": str(pipeline_result_path),
+                     "candidate_ids": [item["candidate_id"] for item in candidate_results],
+                     "candidate_id": candidate_results[0]["candidate_id"],
+                     "review_package_path": str(review_path),
+                     "review_package": review_package,
+                     "planning_mode": "scientific_planning_core",
+                     "model_recipe_sha256": recipe_sha,
+                     "data_analysis_project_root": str(artifact_root)},
+        )
+        self.store.event(run_id, None, "MANIFEST_MODEL_FLOW_AWAITING_APPROVAL", {
+            "candidate_ids": [item["candidate_id"] for item in candidate_results],
+            "model_recipe_sha256": recipe_sha,
+            "structure_generation_result_path": str(builder_result_path),
+            "pipeline_result_path": str(pipeline_result_path),
+            "data_analysis_artifact_ids": [item["artifact_id"] for item in candidate_results],
+        })
+        return {
+            "status": pipeline_result["status"],
+            "pipeline_result": pipeline_result,
+            "pipeline_result_path": str(pipeline_result_path),
+            "planning": planning,
+            "candidate_ids": [item["candidate_id"] for item in candidate_results],
+            "workflow_created": False,
+            "calculation_plan_created": False,
+            "idempotent_reuse": False,
+        }
 
     def plan_scientific(self, run_id: str, *, profile_path: str | Path | None = None,
                         data_analysis_api=None, data_analysis_project_root: str | Path | None = None,

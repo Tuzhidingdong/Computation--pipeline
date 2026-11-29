@@ -3,13 +3,14 @@ from __future__ import annotations
 from collections import Counter
 from copy import deepcopy
 import hashlib
+import importlib
 import json
 import re
 from pathlib import Path
 from typing import Any, Mapping
 
 from .bundle import canonical_sha256, object_index, seal_object, write_immutable_json
-from .contracts import PLANNING_SCHEMA_VERSION, validate_bundle
+from .contracts import PLANNING_SCHEMA_VERSION, validate_bundle, validate_object
 from .decision_policy import aggregate_status, evidence_gap
 from .intent_compiler import compile_intent, compile_model_recipe, evidence_refs
 from .object_adapters import method_plan_object, build_qc_gates, build_resource_profile
@@ -426,7 +427,10 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
                      data_analysis_api=None, data_analysis_project_root: str | Path | None = None,
                      runtime_verified_version: str | None = None,
                      decision_overrides: list[Mapping[str, Any]] | None = None,
-                     source_resolutions: list[Mapping[str, Any]] | None = None) -> dict:
+                     source_resolutions: list[Mapping[str, Any]] | None = None,
+                     manifest_planning_input: Mapping[str, Any] | None = None,
+                     model_recipe_planner_result: Mapping[str, Any] | None = None,
+                     defer_model_generation: bool = False) -> dict:
     """Compile a deterministic bundle from one existing Project Run and its Project Profile."""
     info = pipeline.lifecycle.run_info(run_id)
     project_id = str(info["project_id"])
@@ -437,6 +441,54 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
     if not isinstance(config, Mapping):
         raise ValueError("Project Profile scientific_planning section must be an object")
     config = json.loads(json.dumps(dict(config), ensure_ascii=False))
+    manifest_profile_conflicts = []
+    if manifest_planning_input is not None:
+        if manifest_planning_input.get("schema_version") != "manifest-planning-input/v1":
+            raise ValueError("manifest planning adapter returned an unsupported schema_version")
+        input_project = manifest_planning_input.get("project") or {}
+        if (str(input_project.get("project_id") or "") != project_id
+                or str(input_project.get("project_run_id") or "") != run_id):
+            raise ValueError("manifest-planning-input Project/Project Run identity mismatch")
+        input_manifest_sha = str((manifest_planning_input.get("provenance") or {}).get("manifest_sha256") or "")
+        if input_manifest_sha.lower() != _sha(run_root / "manifest.json").lower():
+            raise ValueError("manifest-planning-input SHA-256 does not match the retained Project Run Manifest")
+        # Only a uniquely identified, explicitly user-confirmed research_question
+        # may fill the existing Intent contract. Other high-level records remain
+        # intact in manifest_planning_input for Task 2; prose is never reinterpreted.
+        confirmed_questions = []
+        for record in manifest_planning_input.get("scientific_goals", []):
+            raw_claim = record.get("raw_claim") if isinstance(record, Mapping) else None
+            if not isinstance(raw_claim, Mapping):
+                continue
+            field_name = str(raw_claim.get("field") or "").strip().casefold()
+            claim_status = str(raw_claim.get("status") or record.get("claim_status") or "").strip().casefold()
+            value = raw_claim.get("value")
+            if field_name == "research_question" and claim_status in {"user_confirmed", "confirmed"}:
+                if isinstance(value, str) and value.strip():
+                    confirmed_questions.append(value.strip())
+        distinct_questions = list(dict.fromkeys(confirmed_questions))
+        intent_config = config.setdefault("intent", {})
+        if not isinstance(intent_config, dict):
+            raise ValueError("scientific_planning.intent must be an object")
+        existing_question = intent_config.get("research_question")
+        if len(distinct_questions) == 1:
+            proposed_question = distinct_questions[0]
+            if existing_question in (None, ""):
+                intent_config["research_question"] = proposed_question
+            elif str(existing_question).strip() != proposed_question:
+                manifest_profile_conflicts.append(evidence_gap(
+                    "MANIFEST_PROFILE_CONFLICT", "scientific_planning.intent.research_question",
+                    "The explicitly confirmed Manifest research_question differs from the retained Project Profile value; neither source was silently preferred.",
+                    "Reconcile the Manifest and Project Profile through the existing source-resolution / decision process.",
+                    list(manifest_planning_input.get("evidence_refs") or []),
+                ))
+        elif len(distinct_questions) > 1:
+            manifest_profile_conflicts.append(evidence_gap(
+                "MANIFEST_GOAL_AMBIGUOUS", "manifest_planning_input.scientific_goals",
+                "Multiple distinct user-confirmed research_question claims are present; the adapter did not choose one.",
+                "Resolve the conflicting confirmed research questions before treating one as the project Intent.",
+                list(manifest_planning_input.get("evidence_refs") or []),
+            ))
     approved_decision_objects = []
     for override in decision_overrides or []:
         if not isinstance(override, Mapping):
@@ -511,6 +563,27 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
             raise TypeError("runtime_verified_version must be supplied as an independent version string")
         runtime_verified_version = runtime_verified_version.strip() or None
     refs = evidence_refs(manifest)
+    if manifest_planning_input is not None:
+        supplied_refs = manifest_planning_input.get("evidence_refs")
+        if not isinstance(supplied_refs, list):
+            raise ValueError("manifest-planning-input evidence_refs must be a list")
+        confirmed_ids = {
+            str(evidence_id)
+            for confirmation in manifest.get("confirmations", [])
+            if isinstance(confirmation, Mapping)
+            for evidence_id in confirmation.get("evidence_ids", [])
+        }
+        # Only evidence IDs explicitly confirmed in the retained Manifest feed
+        # the existing Planning object provenance. Task 2 still receives the
+        # full lossless adapter result, including unconfirmed source records.
+        confirmed_refs = [
+            dict(item) for item in supplied_refs
+            if isinstance(item, Mapping) and str(item.get("evidence_id") or "") in confirmed_ids
+        ]
+        for item in confirmed_refs:
+            validate_object(item, "EvidenceRef")
+        if confirmed_refs:
+            refs = confirmed_refs
     profile_ref = _profile_evidence_ref(resolved_profile_path, profile_sha, project_id)
     all_refs = list(refs) + ([profile_ref] if profile_ref else [])
     known_ref_ids = {str(x.get("evidence_id")) for x in all_refs}
@@ -551,6 +624,10 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
         fingerprint_payload["approved_decision_overrides"] = list(decision_overrides)
     if source_resolutions:
         fingerprint_payload["source_resolutions"] = list(source_resolutions)
+    if manifest_planning_input is not None:
+        fingerprint_payload["manifest_planning_input_sha256"] = canonical_sha256(manifest_planning_input)
+    if model_recipe_planner_result is not None:
+        fingerprint_payload["model_recipe_planner_result_sha256"] = canonical_sha256(model_recipe_planner_result)
     # Preserve old same-input fingerprints when there is no external runtime
     # observation; a supplied observation becomes part of this frozen input.
     if runtime_verified_version is not None:
@@ -628,7 +705,7 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
         raise RuntimeError("Scientific planning is immutable after model approval or any downstream stage starts")
 
     review_complete = pipeline.lifecycle.stage(run_id, "EVIDENCE_REVIEW")["status"] == "COMPLETED"
-    readiness_gaps = list(intent_gaps)
+    readiness_gaps = list(intent_gaps) + list(manifest_profile_conflicts)
     if not review_complete:
         readiness_gaps.append(evidence_gap(
             "EVIDENCE_REVIEW_INCOMPLETE", "project_run.EVIDENCE_REVIEW",
@@ -685,7 +762,7 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
             ))
     else:
         model_route_status = "READY"
-    if operation and review_complete:
+    if operation and review_complete and model_recipe_planner_result is None:
         plugin_config = dict(config.get("structure_plugin") or {})
         if operation == "load_structure_model":
             route_status = "READY"
@@ -771,7 +848,7 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
                     ))
         # IDPP is a reviewable initial path only. Capability routing below
         # retains PLANNABLE_ONLY; it never becomes an executable NEB task.
-    elif not operation and review_complete:
+    elif not operation and review_complete and model_recipe_planner_result is None:
         structure_mapping, structure_path, artifact_ref, structure_gaps = _resolve_structure(
             model_config, data_analysis_api, run_root, data_analysis_project_root,
         )
@@ -795,7 +872,53 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
                 "locator": {"kind": "file", "value": artifact_evidence_id},
                 "scope": "hash-verified Data_analysis structure Artifact",
             })
-    if structure_mapping is not None:
+    if model_recipe_planner_result is not None:
+        planner_status = str(model_recipe_planner_result.get("status") or "").upper()
+        allowed_planner_statuses = {"READY", "DECISION_REQUIRED", "IMPLEMENTATION_GAP", "TOOL_UNAVAILABLE", "BLOCKED"}
+        if planner_status not in allowed_planner_statuses:
+            raise ValueError(f"model recipe planner returned unknown status: {planner_status!r}")
+        supplied_recipe = model_recipe_planner_result.get("model_recipe")
+        if supplied_recipe is not None:
+            if not isinstance(supplied_recipe, Mapping):
+                raise TypeError("model recipe planner model_recipe must be a Mapping or None")
+            model_recipe = dict(supplied_recipe)
+            if not isinstance(model_recipe.get("planning_metadata"), Mapping):
+                recipe_status = str(model_recipe.get("status") or ("READY_FOR_REVIEW" if planner_status == "READY" else "BLOCKED"))
+                model_recipe = seal_object(
+                    {key: value for key, value in model_recipe.items() if key != "planning_metadata"},
+                    object_type="ModelRecipe", id_field="recipe_id", prefix="model",
+                    status=recipe_status,
+                    source_evidence_refs=list(model_recipe.get("source_evidence_refs") or all_refs),
+                    upstream_sha256s=upstream,
+                    selection_records=list(model_recipe.get("decision_records") or []),
+                    missing_items=list(model_recipe.get("evidence_gaps") or []),
+                )
+            validate_object(model_recipe, "ModelRecipe")
+            model_gaps = list(model_recipe.get("evidence_gaps") or [])
+        else:
+            # The existing compiler creates a schema-valid BLOCKED placeholder with
+            # explicit missing-field gaps. It is never treated as a selected model.
+            model_recipe, model_gaps = compile_model_recipe(config, None, all_refs, upstream)
+            model_recipe["status"] = "BLOCKED"
+            model_recipe = seal_object(
+                {key: value for key, value in model_recipe.items() if key != "planning_metadata"},
+                object_type="ModelRecipe", id_field="recipe_id", prefix="model",
+                status="BLOCKED", source_evidence_refs=all_refs, upstream_sha256s=upstream,
+                selection_records=[], missing_items=list(model_gaps),
+            )
+        for item in model_recipe_planner_result.get("evidence_gaps") or []:
+            if isinstance(item, Mapping) and item not in model_gaps:
+                model_gaps.append(dict(item))
+        for item in model_recipe_planner_result.get("implementation_gaps") or []:
+            detail = item.get("message") or item.get("reason") or json.dumps(dict(item), ensure_ascii=False)
+            readiness_gaps.append(evidence_gap(
+                "MODEL_RECIPE_IMPLEMENTATION_GAP", str(item.get("capability") or item.get("component") or "model_recipe_planner"),
+                str(detail),
+                "Complete the named reusable implementation/tool capability; do not ask the user to decide a scientific fact.",
+                all_refs,
+            ))
+        readiness_gaps.extend(item for item in model_gaps if isinstance(item, Mapping) and item not in readiness_gaps)
+    elif structure_mapping is not None:
         model_recipe, model_gaps = compile_model_recipe(
         config, structure_mapping, all_refs, upstream, plugin_result=model_plugin_result,
     )
@@ -835,7 +958,12 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
             missing_items=prior_metadata["missing_items"],
         )
     readiness_gaps.extend(model_gaps)
-    model_status = "BLOCKED" if model_gaps or not artifact_ref else "READY"
+    model_status = (
+        "READY" if model_recipe_planner_result is not None
+        and str(model_recipe_planner_result.get("status") or "").upper() == "READY"
+        and model_recipe_planner_result.get("model_recipe") is not None
+        else ("BLOCKED" if model_gaps or not artifact_ref else "READY")
+    )
 
     method_config = dict(config.get("method") or {})
     method_sources = _method_sources(method_config, manifest, profile_ref, structure_mapping)
@@ -1273,6 +1401,10 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
         "selection_records": method_decisions, "missing_items": readiness_gaps,
     }
     write_immutable_json(out_dir / "planning_index.json", index)
+    if manifest_planning_input is not None:
+        write_immutable_json(out_dir / "manifest_planning_input.json", dict(manifest_planning_input))
+    if model_recipe_planner_result is not None:
+        write_immutable_json(out_dir / "model_recipe_planning_result.json", dict(model_recipe_planner_result))
     context = {
         "schema_version": PLANNING_SCHEMA_VERSION, "project_run_id": run_id,
         "project_id": project_id, "project_profile_path": resolved_profile_path,
@@ -1284,14 +1416,33 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
         "data_analysis_project_root": str(data_analysis_project_root or (run_root / "model_candidates")),
         "structure_path": structure_path, "artifact_ref": artifact_ref,
         "model_plugin_result": model_plugin_result,
+        "manifest_planning_input_path": (
+            str(out_dir / "manifest_planning_input.json") if manifest_planning_input is not None else None
+        ),
+        "manifest_planning_input_sha256": (
+            canonical_sha256(manifest_planning_input) if manifest_planning_input is not None else None
+        ),
+        "model_recipe_planner_status": (
+            str(model_recipe_planner_result.get("status")) if model_recipe_planner_result is not None else None
+        ),
+        "model_recipe_planner_result_path": (
+            str(out_dir / "model_recipe_planning_result.json") if model_recipe_planner_result is not None else None
+        ),
+        "model_recipe_decision_proposals": (
+            list(model_recipe_planner_result.get("decision_proposals") or [])
+            if model_recipe_planner_result is not None else []
+        ),
         "runtime_config": deepcopy(config.get("runtime") or {}),
         "runtime_execution": deepcopy(config.get("execution") or {}),
     }
     write_immutable_json(out_dir / "planner_context.json", context)
 
-    # Prepare the existing ProjectLifecycle stages for a human model approval.
+    # Task 4 can defer the lifecycle model stages until Task 3 has actually
+    # produced and read-back-validated candidate bytes. This preserves the
+    # existing stage owner while preventing the planning step from fabricating
+    # a candidate Artifact or advancing an approval gate.
     current_generate_status = pipeline.lifecycle.stage(run_id, "MODEL_GENERATE")["status"]
-    if review_complete and overall in {"READY", "PLANNABLE_ONLY"} and structure_path and artifact_ref:
+    if not defer_model_generation and review_complete and overall in {"READY", "PLANNABLE_ONLY"} and structure_path and artifact_ref:
         candidate_id = "candidate-" + model_recipe["planning_metadata"]["object_sha256"][:16]
         candidate_result = {
             "candidate_id": candidate_id, "structure_path": structure_path,
@@ -1338,7 +1489,7 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
             if pipeline.lifecycle.stage(run_id, "MODEL_APPROVAL")["status"] == "PENDING":
                 pipeline.lifecycle.transition(run_id, "MODEL_APPROVAL", "AWAITING_APPROVAL",
                                                outputs=outputs)
-    elif review_complete and current_generate_status == "PENDING":
+    elif not defer_model_generation and review_complete and current_generate_status == "PENDING":
         pipeline.lifecycle.transition(
             run_id, "MODEL_GENERATE", "BLOCKED",
             outputs={"planning_bundle_path": str(out_dir / "planning_bundle.json"),
@@ -1364,10 +1515,159 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
         "missing_items": readiness_gaps,
         "questions": [item["minimum_question"] for item in readiness_gaps],
         "model_plugin_status": (model_plugin_result or {}).get("status"),
+        "model_recipe_planner_status": (
+            str(model_recipe_planner_result.get("status")) if model_recipe_planner_result is not None else None
+        ),
+        "manifest_planning_input_path": (
+            str(out_dir / "manifest_planning_input.json") if manifest_planning_input is not None else None
+        ),
+        "model_recipe_decision_proposals": (
+            list(model_recipe_planner_result.get("decision_proposals") or [])
+            if model_recipe_planner_result is not None else []
+        ),
         "workflow_created": False,
         "calculation_plan_created": False,
         "method_status": method_plan["planning_metadata"]["planning_status"],
         "execution_status": execution_plan["planning_metadata"]["planning_status"],
         "resource_profile_status": resource_raw.get("status"),
         "qc_status": qc_plan["planning_metadata"]["planning_status"],
+    }
+
+
+def _load_required_model_flow_function(module_name: str, function_name: str):
+    """Resolve a sibling parallel-task API without copying or locally reimplementing it."""
+    try:
+        module = importlib.import_module(module_name)
+    except ModuleNotFoundError as exc:
+        if exc.name == module_name:
+            return None
+        raise
+    function = getattr(module, function_name, None)
+    if not callable(function):
+        return None
+    return function
+
+
+def prepare_manifest_model_planning(
+    pipeline, run_id: str, *, profile_path: str | Path | None = None,
+    data_analysis_api=None, data_analysis_project_root: str | Path | None = None,
+    capability_routes: Mapping[str, Any] | None = None,
+) -> dict:
+    """Run Task 1 -> Task 2 and persist the existing seven-object PlanningBundle.
+
+    The sibling modules are imported by their fixed public API paths. Missing
+    implementations are reported as IMPLEMENTATION_GAP, not replaced by a
+    hand-authored ModelSpec or a local chemistry algorithm.
+    """
+    info = pipeline.lifecycle.run_info(run_id)
+    project_id = str(info["project_id"])
+    manifest = pipeline.lifecycle.manifest(run_id)
+    run_root = pipeline._run_root(run_id)
+    manifest_path = run_root / "manifest.json"
+    if not manifest_path.is_file():
+        return {
+            "status": "IMPLEMENTATION_GAP",
+            "stage": "MANIFEST_ADAPTER",
+            "diagnostics": [{"code": "RUN_MANIFEST_NOT_PERSISTED", "path": str(manifest_path)}],
+            "planning_input": None,
+        }
+    manifest_sha = _sha(manifest_path)
+
+    manifest_adapter = _load_required_model_flow_function(
+        "pipeline_contracts.scientific_planning.manifest_adapter",
+        "adapt_manifest_for_scientific_planning",
+    )
+    if manifest_adapter is None:
+        return {
+            "status": "IMPLEMENTATION_GAP",
+            "stage": "MANIFEST_ADAPTER",
+            "diagnostics": [{
+                "code": "MANIFEST_PLANNING_ADAPTER_UNAVAILABLE",
+                "message": "Task 1 public API is not present in this checkout; merge/retarget the sibling adapter PR before integrated execution.",
+            }],
+            "manifest_sha256": manifest_sha,
+        }
+    planning_input = manifest_adapter(
+        manifest, project_id=project_id, project_run_id=run_id,
+        manifest_sha256=manifest_sha,
+    )
+    if not isinstance(planning_input, Mapping):
+        raise TypeError("Task 1 Manifest adapter must return a Mapping")
+    if planning_input.get("schema_version") != "manifest-planning-input/v1":
+        raise ValueError("Task 1 Manifest adapter returned the wrong schema version")
+    identity = planning_input.get("project") or {}
+    provenance = planning_input.get("provenance") or {}
+    if (str(identity.get("project_id") or "") != project_id
+            or str(identity.get("project_run_id") or "") != run_id
+            or str(provenance.get("manifest_sha256") or "").lower() != manifest_sha.lower()):
+        raise ValueError("Task 1 adapter output does not match this immutable Project Run")
+    planning_input = dict(planning_input)
+    write_immutable_json(run_root / "manifest_planning_input.json", planning_input)
+
+    recipe_planner = _load_required_model_flow_function(
+        "pipeline_contracts.scientific_planning.model_recipe_planner",
+        "plan_model_recipe_from_context",
+    )
+    if recipe_planner is None:
+        return {
+            "status": "IMPLEMENTATION_GAP",
+            "stage": "MODEL_RECIPE_PLANNER",
+            "diagnostics": [{
+                "code": "MODEL_RECIPE_PLANNER_UNAVAILABLE",
+                "message": "Task 2 public API is not present in this checkout; no ModelSpec or structure was synthesized.",
+            }],
+            "planning_input": planning_input,
+            "planning_input_path": str(run_root / "manifest_planning_input.json"),
+            "planning_input_sha256": canonical_sha256(planning_input),
+            "manifest_sha256": manifest_sha,
+        }
+    approved_decisions = pipeline.lifecycle.approved_scientific_decisions(run_id)
+    planner_result = recipe_planner(
+        planning_input, capability_routes=capability_routes, approved_decisions=approved_decisions,
+    )
+    if not isinstance(planner_result, Mapping):
+        raise TypeError("Task 2 ModelRecipe planner must return a Mapping")
+    planner_result = dict(planner_result)
+    planner_status = str(planner_result.get("status") or "").upper()
+    if planner_status not in {"READY", "DECISION_REQUIRED", "IMPLEMENTATION_GAP", "TOOL_UNAVAILABLE", "BLOCKED"}:
+        raise ValueError(f"Task 2 returned an unknown planning status: {planner_status!r}")
+    recipe = planner_result.get("model_recipe")
+    if recipe is not None:
+        if not isinstance(recipe, Mapping):
+            raise TypeError("Task 2 model_recipe must be a Mapping or None")
+        validate_object(recipe, "ModelRecipe")
+        recipe_metadata = recipe.get("planning_metadata") or {}
+        if (not isinstance(recipe_metadata, Mapping)
+                or len(str(recipe_metadata.get("object_sha256") or "")) != 64):
+            raise ValueError("Task 2 ModelRecipe must carry the existing immutable Planning metadata/SHA")
+    if planner_status == "READY":
+        if recipe is None:
+            raise ValueError("Task 2 READY status requires a schema-valid ModelRecipe")
+        if str(recipe.get("status") or "").upper() != "READY_FOR_REVIEW":
+            raise ValueError("Task 2 READY status must produce a ModelRecipe with status READY_FOR_REVIEW")
+        if recipe.get("evidence_gaps") or planner_result.get("implementation_gaps"):
+            raise ValueError("Task 2 READY status cannot carry unresolved evidence or implementation gaps")
+
+    planning_result = plan_project_run(
+        pipeline, run_id, profile_path=profile_path,
+        data_analysis_api=data_analysis_api,
+        data_analysis_project_root=data_analysis_project_root,
+        manifest_planning_input=planning_input,
+        model_recipe_planner_result=planner_result,
+        defer_model_generation=True,
+    )
+    planning_directory = Path(planning_result["planning_directory"])
+    write_immutable_json(planning_directory / "model_recipe_planning_result.json", planner_result)
+    return {
+        "status": planner_status,
+        "planning": planning_result,
+        "planning_input": planning_input,
+        "planning_input_path": str(run_root / "manifest_planning_input.json"),
+        "planning_input_sha256": canonical_sha256(planning_input),
+        "model_recipe_planner_result": planner_result,
+        "model_recipe": dict(recipe) if isinstance(recipe, Mapping) else None,
+        "model_recipe_sha256": (
+            str((recipe.get("planning_metadata") or {}).get("object_sha256"))
+            if isinstance(recipe, Mapping) else None
+        ),
     }

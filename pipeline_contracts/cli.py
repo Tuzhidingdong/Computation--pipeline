@@ -72,9 +72,11 @@ def _project_cli(args) -> int:
                     "data_analysis_project_root": args.data_analysis_project_root,
                 },
             )
-            model_config = json.loads(Path(args.model_generation_config).read_text(encoding="utf-8"))
-            if not isinstance(model_config, dict):
-                raise ValueError("--model-generation-config must contain a JSON object")
+            model_config = None
+            if args.model_generation_config:
+                model_config = json.loads(Path(args.model_generation_config).read_text(encoding="utf-8"))
+                if not isinstance(model_config, dict):
+                    raise ValueError("--model-generation-config must contain a JSON object")
             result = pipeline.generate_models(
                 args.project_run_id, model_config,
                 data_analysis_api=integrations["data_analysis_api"],
@@ -259,14 +261,14 @@ def main(argv=None):
     p.add_argument("--expected-frozen-docx-sha256")
     p=project_sub.add_parser(
         "generate-models",
-        help="compile confirmed Manifest structure data into ModelSpecs and create new ASE candidate structure files",
+        help="plan model recipes directly from the reviewed Project Run Manifest, invoke the registered Builder, and prepare candidates for explicit review",
     )
     p.add_argument("project_run_id")
     p.add_argument("--state-db", required=True)
     p.add_argument("--output-root", required=True)
     p.add_argument("--project-profile", help="versioned Project Profile; defaults to the retained Run copy")
-    p.add_argument("--model-generation-config", required=True,
-                   help="approved plugin/transform configuration JSON; not a hand-authored ModelSpec bundle")
+    p.add_argument("--model-generation-config",
+                   help="optional compatibility override JSON; supply model_specs only for the legacy explicit ModelSpec route")
     p.add_argument("--integration-factory", required=True,
                    help="module:function returning the existing Data_analysis API and registered 3D preview renderer")
     p.add_argument("--data-analysis-source-root", required=True,
