@@ -140,14 +140,22 @@ class RealMDDataAnalysisAdapter:
     def _api(self) -> Any:
         return self.api if self.api is not None else load_data_analysis_md_api()
 
+    def _artifact_resolver(self) -> Any:
+        if self.api is not None:
+            return getattr(self.api, "resolve_artifact_path", None)
+        try:
+            artifact_store = importlib.import_module("data_analysis.artifact_store")
+        except (ImportError, ModuleNotFoundError) as exc:
+            raise RuntimeError("Data_analysis Artifact resolver is unavailable") from exc
+        return getattr(artifact_store, "resolve_artifact_path", None)
+
     def resolve_artifact_path(self, artifact: ArtifactRef) -> Path:
         """Resolve only by registered Artifact ID and recheck the returned bytes."""
         if artifact.mock:
             raise ValueError("real MD adapter refuses Mock Artifact references")
         if not artifact.artifact_id.strip():
             raise ValueError("a registered Artifact ID is required")
-        api = self._api()
-        resolver = getattr(api, "resolve_artifact_path", None)
+        resolver = self._artifact_resolver()
         if not callable(resolver):
             raise RuntimeError("Data_analysis resolve_artifact_path() is unavailable")
         root = self.project_root.resolve(strict=True)
@@ -441,6 +449,19 @@ class RealMDDataAnalysisAdapter:
                     "MD Analysis Run must record the operation/library versions in software provenance.",
                     result={"analysis_run": analysis_run},
                 )
+            md_provenance = analysis_run.get("md_provenance")
+            recorded_metadata = analysis_run.get("metadata")
+            if not isinstance(recorded_metadata, Mapping) and isinstance(md_provenance, Mapping):
+                recorded_metadata = md_provenance.get("source_metadata")
+            if not isinstance(recorded_metadata, Mapping) or any(
+                recorded_metadata.get(key) != value
+                for key, value in request.structure_metadata.items()
+            ):
+                return self._failure(
+                    request, "MD_METADATA_PROVENANCE_MISSING",
+                    "MD Analysis Run does not preserve all explicitly supplied source metadata.",
+                    result={"analysis_run": analysis_run, "source_metadata": dict(request.structure_metadata)},
+                )
 
             evidence_package = raw.get("evidence_package")
             if not isinstance(evidence_package, Mapping):
@@ -458,7 +479,12 @@ class RealMDDataAnalysisAdapter:
                     result={"evidence_package": evidence_package},
                 )
 
-            warnings = tuple(str(item) for item in (raw.get("warnings") or []) if str(item).strip())
+            raw_warnings = raw.get("warnings") or []
+            if isinstance(raw_warnings, str):
+                raw_warnings = [raw_warnings]
+            if not isinstance(raw_warnings, Sequence):
+                raise TypeError("MD dispatcher warnings must be a sequence of strings")
+            warnings = tuple(str(item) for item in raw_warnings if str(item).strip())
             warning_status = raw_status in {"partial", "completed_with_warnings"} or bool(warnings)
             diagnostics = [
                 Diagnostic(
