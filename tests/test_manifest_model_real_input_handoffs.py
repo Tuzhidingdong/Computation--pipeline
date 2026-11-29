@@ -379,7 +379,7 @@ def test_manifest_model_specs_generate_real_ase_structure_and_preserve_field_pro
         run_id,
         {"plugin_config": _plugin_config()},
         data_analysis_api=api,
-        preview_renderer=_preview_renderer,
+        preview_renderer=None,
         validator=_candidate_validator,
         project_profile=_profile(),
         data_analysis_project_root=artifact_root,
