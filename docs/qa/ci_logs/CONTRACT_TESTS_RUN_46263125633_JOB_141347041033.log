@@ -1,0 +1,1004 @@
+﻿2026-11-29T12:36:07.4176816Z Current runner version: '2.338.2'
+2026-11-29T12:36:07.4204235Z ##[group]Runner Image Provisioner
+2026-11-29T12:36:07.4205261Z Hosted Compute Agent
+2026-11-29T12:36:07.4205884Z Version: 20261111.635
+2026-11-29T12:36:07.4206710Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-11-29T12:36:07.4207492Z Build Date: 2026-11-11T01:49:01Z
+2026-11-29T12:36:07.4208292Z Worker ID: {f4fc0bcb-1d7e-4c74-93f0-94202b0d1d81}
+2026-11-29T12:36:07.4209439Z Region: eastus
+2026-11-29T12:36:07.4210084Z Cloud: Azure
+2026-11-29T12:36:07.4210818Z ##[endgroup]
+2026-11-29T12:36:07.4214367Z ##[group]Operating System
+2026-11-29T12:36:07.4215237Z Ubuntu
+2026-11-29T12:36:07.4215804Z 26.04.1
+2026-11-29T12:36:07.4216331Z LTS
+2026-11-29T12:36:07.4217075Z ##[endgroup]
+2026-11-29T12:36:07.4217634Z ##[group]Runner Image
+2026-11-29T12:36:07.4218445Z Image: ubuntu-26.04
+2026-11-29T12:36:07.4219146Z Version: 20261122.9.1
+2026-11-29T12:36:07.4220621Z Included Software: https://github.com/actions/runner-images/blob/ubuntu26/20261122.9/images/ubuntu/Ubuntu2604-Readme.md
+2026-11-29T12:36:07.4222261Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu26%2F20261122.9
+2026-11-29T12:36:07.4223316Z ##[endgroup]
+2026-11-29T12:36:07.4224482Z ##[group]GITHUB_TOKEN Permissions
+2026-11-29T12:36:07.4226732Z Contents: read
+2026-11-29T12:36:07.4227337Z Metadata: read
+2026-11-29T12:36:07.4227998Z ##[endgroup]
+2026-11-29T12:36:07.4230738Z Secret source: Actions
+2026-11-29T12:36:07.4231917Z Cache mode: write
+2026-11-29T12:36:07.4232651Z Prepare workflow directory
+2026-11-29T12:36:07.4604694Z Prepare all required actions
+2026-11-29T12:36:07.4660387Z Getting action download info
+2026-11-29T12:36:07.6557173Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-11-29T12:36:07.7532967Z Download action repository 'actions/setup-python@v5' (SHA:a26af69be951a213d495a4c3e4e4022e16d87065)
+2026-11-29T12:36:07.8261901Z Download action repository 'actions/upload-artifact@v4' (SHA:ea165f8d65b6e75b540449e92b4886f43607fa02)
+2026-11-29T12:36:08.0531024Z Complete job name: contract-tests
+2026-11-29T12:36:08.1617453Z ##[group]Run actions/checkout@v4
+2026-11-29T12:36:08.1618531Z with:
+2026-11-29T12:36:08.1619364Z   repository: Tuzhidingdong/Computation--pipeline
+2026-11-29T12:36:08.1623256Z   token: ***
+2026-11-29T12:36:08.1623693Z   ssh-strict: true
+2026-11-29T12:36:08.1624137Z   ssh-user: git
+2026-11-29T12:36:08.1624583Z   persist-credentials: true
+2026-11-29T12:36:08.1625064Z   clean: true
+2026-11-29T12:36:08.1625505Z   sparse-checkout-cone-mode: true
+2026-11-29T12:36:08.1626037Z   fetch-depth: 1
+2026-11-29T12:36:08.1626469Z   fetch-tags: false
+2026-11-29T12:36:08.1626915Z   show-progress: true
+2026-11-29T12:36:08.1627361Z   lfs: false
+2026-11-29T12:36:08.1627770Z   submodules: false
+2026-11-29T12:36:08.1628226Z   set-safe-directory: true
+2026-11-29T12:36:08.1628744Z   allow-unsafe-pr-checkout: false
+2026-11-29T12:36:08.1629942Z ##[endgroup]
+2026-11-29T12:36:08.4470738Z Syncing repository: Tuzhidingdong/Computation--pipeline
+2026-11-29T12:36:08.4474431Z ##[group]Getting Git version info
+2026-11-29T12:36:08.4475540Z Working directory is '/home/runner/work/Computation--pipeline/Computation--pipeline'
+2026-11-29T12:36:08.4476919Z [command]/usr/bin/git version
+2026-11-29T12:36:08.4516166Z git version 2.56.1
+2026-11-29T12:36:08.4553305Z ##[endgroup]
+2026-11-29T12:36:08.4567622Z Temporarily overriding HOME='/home/runner/work/_temp/63cdb3a8-00fd-4d7a-83c7-ca72d5a95212' before making global git config changes
+2026-11-29T12:36:08.4571141Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-29T12:36:08.4575982Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/Computation--pipeline/Computation--pipeline
+2026-11-29T12:36:08.4653451Z Deleting the contents of '/home/runner/work/Computation--pipeline/Computation--pipeline'
+2026-11-29T12:36:08.4660092Z ##[group]Initializing the repository
+2026-11-29T12:36:08.4667202Z [command]/usr/bin/git init /home/runner/work/Computation--pipeline/Computation--pipeline
+2026-11-29T12:36:08.4789732Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-11-29T12:36:08.4792500Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-11-29T12:36:08.4794776Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-11-29T12:36:08.4796698Z hint: call:
+2026-11-29T12:36:08.4797595Z hint:
+2026-11-29T12:36:08.4798421Z hint: 	git config --global init.defaultBranch <name>
+2026-11-29T12:36:08.4802873Z hint:
+2026-11-29T12:36:08.4804049Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-11-29T12:36:08.4805852Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-11-29T12:36:08.4807292Z hint:
+2026-11-29T12:36:08.4808141Z hint: 	git branch -m <name>
+2026-11-29T12:36:08.4809487Z hint:
+2026-11-29T12:36:08.4810845Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-11-29T12:36:08.4821802Z Initialized empty Git repository in /home/runner/work/Computation--pipeline/Computation--pipeline/.git/
+2026-11-29T12:36:08.4832675Z [command]/usr/bin/git remote add origin https://github.com/Tuzhidingdong/Computation--pipeline
+2026-11-29T12:36:08.4929374Z ##[endgroup]
+2026-11-29T12:36:08.4930402Z ##[group]Disabling automatic garbage collection
+2026-11-29T12:36:08.4931324Z [command]/usr/bin/git config --local gc.auto 0
+2026-11-29T12:36:08.4991681Z ##[endgroup]
+2026-11-29T12:36:08.4993608Z ##[group]Setting up auth
+2026-11-29T12:36:08.4995468Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-29T12:36:08.5046318Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-29T12:36:08.5612475Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-29T12:36:08.5682662Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-29T12:36:08.6020341Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-29T12:36:08.6073657Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-29T12:36:08.6403794Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-11-29T12:36:08.6456565Z ##[endgroup]
+2026-11-29T12:36:08.6457590Z ##[group]Fetching the repository
+2026-11-29T12:36:08.6467920Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +05fd782752fac1a86feddd9fd4a967afcb808771:refs/remotes/pull/31/merge
+2026-11-29T12:36:08.9751255Z From https://github.com/Tuzhidingdong/Computation--pipeline
+2026-11-29T12:36:08.9753113Z  * [new ref]         05fd782752fac1a86feddd9fd4a967afcb808771 -> pull/31/merge
+2026-11-29T12:36:08.9757010Z ##[endgroup]
+2026-11-29T12:36:08.9758584Z ##[group]Determining the checkout info
+2026-11-29T12:36:08.9767208Z ##[endgroup]
+2026-11-29T12:36:08.9775399Z [command]/usr/bin/git sparse-checkout disable
+2026-11-29T12:36:08.9832054Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-11-29T12:36:08.9867401Z ##[group]Checking out the ref
+2026-11-29T12:36:08.9871586Z [command]/usr/bin/git checkout --progress --force refs/remotes/pull/31/merge
+2026-11-29T12:36:09.0123394Z Note: switching to 'refs/remotes/pull/31/merge'.
+2026-11-29T12:36:09.0124739Z 
+2026-11-29T12:36:09.0125786Z You are in 'detached HEAD' state. You can look around, make experimental
+2026-11-29T12:36:09.0127692Z changes and commit them, and you can discard any commits you make in this
+2026-11-29T12:36:09.0130183Z state without impacting any branches by switching back to a branch.
+2026-11-29T12:36:09.0131918Z 
+2026-11-29T12:36:09.0133541Z If you want to create a new branch to retain commits you create, you may
+2026-11-29T12:36:09.0136089Z do so (now or later) by using -c with the switch command. Example:
+2026-11-29T12:36:09.0137585Z 
+2026-11-29T12:36:09.0138307Z   git switch -c <new-branch-name>
+2026-11-29T12:36:09.0139737Z 
+2026-11-29T12:36:09.0140657Z Or undo this operation with:
+2026-11-29T12:36:09.0141924Z 
+2026-11-29T12:36:09.0142751Z   git switch -
+2026-11-29T12:36:09.0143726Z 
+2026-11-29T12:36:09.0145166Z Turn off this advice by setting config variable advice.detachedHead to false
+2026-11-29T12:36:09.0147159Z 
+2026-11-29T12:36:09.0149715Z HEAD is now at 05fd782 Merge 3cbc9e5b5a6690b8c3b44daa9352f3391f67211f into 6a500eef7558b862d61198da505a44800ab828bb
+2026-11-29T12:36:09.0155726Z ##[endgroup]
+2026-11-29T12:36:09.0194571Z [command]/usr/bin/git log -1 --format=%H
+2026-11-29T12:36:09.0253431Z 05fd782752fac1a86feddd9fd4a967afcb808771
+2026-11-29T12:36:09.0704603Z ##[group]Run actions/setup-python@v5
+2026-11-29T12:36:09.0705985Z with:
+2026-11-29T12:36:09.0706935Z   python-version: 3.11
+2026-11-29T12:36:09.0707970Z   check-latest: false
+2026-11-29T12:36:09.0717977Z   token: ***
+2026-11-29T12:36:09.0718933Z   update-environment: true
+2026-11-29T12:36:09.0720175Z   allow-prereleases: false
+2026-11-29T12:36:09.0721264Z   freethreaded: false
+2026-11-29T12:36:09.0722263Z ##[endgroup]
+2026-11-29T12:36:09.2310790Z ##[group]Installed versions
+2026-11-29T12:36:09.2437042Z (node:2420) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-29T12:36:09.2442482Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-29T12:36:09.2445538Z Successfully set up CPython (3.11.18)
+2026-11-29T12:36:09.2462355Z ##[endgroup]
+2026-11-29T12:36:09.2667853Z ##[group]Run sudo apt-get update
+2026-11-29T12:36:09.2669554Z [36;1msudo apt-get update[0m
+2026-11-29T12:36:09.2670773Z [36;1msudo apt-get install -y packmol[0m
+2026-11-29T12:36:09.2726851Z shell: /usr/bin/bash -e {0}
+2026-11-29T12:36:09.2728918Z env:
+2026-11-29T12:36:09.2731126Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:09.2734371Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-29T12:36:09.2737387Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:09.2739863Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:09.2741595Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:09.2743604Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-29T12:36:09.2746755Z ##[endgroup]
+2026-11-29T12:36:09.3773683Z Get:1 file:/etc/apt/apt-mirrors.txt Mirrorlist [144 B]
+2026-11-29T12:36:09.3988161Z Get:6 https://packages.microsoft.com/ubuntu/26.04/prod resolute InRelease [3964 B]
+2026-11-29T12:36:09.4193264Z Hit:2 http://azure.archive.ubuntu.com/ubuntu resolute InRelease
+2026-11-29T12:36:09.4227098Z Get:3 http://azure.archive.ubuntu.com/ubuntu resolute-updates InRelease [137 kB]
+2026-11-29T12:36:09.4276701Z Get:4 http://azure.archive.ubuntu.com/ubuntu resolute-backports InRelease [137 kB]
+2026-11-29T12:36:09.4312349Z Get:5 http://azure.archive.ubuntu.com/ubuntu resolute-security InRelease [137 kB]
+2026-11-29T12:36:09.4391113Z Get:7 https://packages.microsoft.com/ubuntu/26.04/prod resolute/main amd64 Packages [192 kB]
+2026-11-29T12:36:09.4628603Z Get:8 https://packages.microsoft.com/ubuntu/26.04/prod resolute/main arm64 Packages [178 kB]
+2026-11-29T12:36:09.4825643Z Get:9 http://azure.archive.ubuntu.com/ubuntu resolute-updates/main amd64v3 Packages [928 kB]
+2026-11-29T12:36:09.5012196Z Get:10 http://azure.archive.ubuntu.com/ubuntu resolute-updates/main Translation-en [205 kB]
+2026-11-29T12:36:09.5065067Z Get:11 http://azure.archive.ubuntu.com/ubuntu resolute-updates/universe amd64v3 Packages [402 kB]
+2026-11-29T12:36:09.5129262Z Get:12 http://azure.archive.ubuntu.com/ubuntu resolute-updates/universe Translation-en [127 kB]
+2026-11-29T12:36:09.5137060Z Get:13 http://azure.archive.ubuntu.com/ubuntu resolute-updates/restricted amd64v3 Packages [640 kB]
+2026-11-29T12:36:09.5172381Z Get:14 http://azure.archive.ubuntu.com/ubuntu resolute-updates/restricted Translation-en [132 kB]
+2026-11-29T12:36:09.5202887Z Get:15 http://azure.archive.ubuntu.com/ubuntu resolute-security/main amd64v3 Packages [765 kB]
+2026-11-29T12:36:09.5238926Z Get:16 http://azure.archive.ubuntu.com/ubuntu resolute-security/main Translation-en [165 kB]
+2026-11-29T12:36:09.5261334Z Get:17 http://azure.archive.ubuntu.com/ubuntu resolute-security/universe amd64v3 Packages [229 kB]
+2026-11-29T12:36:09.5276535Z Get:18 http://azure.archive.ubuntu.com/ubuntu resolute-security/universe Translation-en [74.4 kB]
+2026-11-29T12:36:09.5717322Z Get:19 http://azure.archive.ubuntu.com/ubuntu resolute-security/restricted amd64v3 Packages [618 kB]
+2026-11-29T12:36:09.5751961Z Get:20 http://azure.archive.ubuntu.com/ubuntu resolute-security/restricted Translation-en [128 kB]
+2026-11-29T12:36:13.4999533Z Fetched 5199 kB in 0s (11.5 MB/s)
+2026-11-29T12:36:14.3308335Z Reading package lists...
+2026-11-29T12:36:14.3671908Z Reading package lists...
+2026-11-29T12:36:14.5871991Z Building dependency tree...
+2026-11-29T12:36:14.5880029Z Reading state information...
+2026-11-29T12:36:14.6908586Z Solving dependencies...
+2026-11-29T12:36:14.8623128Z The following NEW packages will be installed:
+2026-11-29T12:36:14.8624260Z   packmol
+2026-11-29T12:36:14.8923490Z 0 upgraded, 1 newly installed, 0 to remove and 38 not upgraded.
+2026-11-29T12:36:14.8924419Z Need to get 125 kB of archives.
+2026-11-29T12:36:14.8925123Z After this operation, 449 kB of additional disk space will be used.
+2026-11-29T12:36:14.8925958Z Get:1 file:/etc/apt/apt-mirrors.txt Mirrorlist [144 B]
+2026-11-29T12:36:14.9157146Z Get:2 http://azure.archive.ubuntu.com/ubuntu resolute/universe amd64v3 packmol amd64 1:21.2.1-1 [125 kB]
+2026-11-29T12:36:15.2817161Z Fetched 125 kB in 0s (3246 kB/s)
+2026-11-29T12:36:15.3056311Z Selecting previously unselected package packmol.
+2026-11-29T12:36:15.3348696Z (Reading database ... 
+2026-11-29T12:36:15.3349545Z (Reading database ... 5%
+2026-11-29T12:36:15.3349874Z (Reading database ... 10%
+2026-11-29T12:36:15.3350695Z (Reading database ... 15%
+2026-11-29T12:36:15.3351242Z (Reading database ... 20%
+2026-11-29T12:36:15.3351750Z (Reading database ... 25%
+2026-11-29T12:36:15.3352052Z (Reading database ... 30%
+2026-11-29T12:36:15.3352339Z (Reading database ... 35%
+2026-11-29T12:36:15.3352618Z (Reading database ... 40%
+2026-11-29T12:36:15.3352908Z (Reading database ... 45%
+2026-11-29T12:36:15.3353239Z (Reading database ... 50%
+2026-11-29T12:36:15.3680676Z (Reading database ... 55%
+2026-11-29T12:36:15.4055464Z (Reading database ... 60%
+2026-11-29T12:36:15.4379311Z (Reading database ... 65%
+2026-11-29T12:36:15.4719476Z (Reading database ... 70%
+2026-11-29T12:36:15.5230402Z (Reading database ... 75%
+2026-11-29T12:36:15.5934672Z (Reading database ... 80%
+2026-11-29T12:36:15.7053478Z (Reading database ... 85%
+2026-11-29T12:36:15.8264069Z (Reading database ... 90%
+2026-11-29T12:36:15.9663967Z (Reading database ... 95%
+2026-11-29T12:36:15.9664420Z (Reading database ... 100%
+2026-11-29T12:36:15.9664988Z (Reading database ... 214389 files and directories currently installed.)
+2026-11-29T12:36:15.9707563Z Preparing to unpack .../packmol_1%3a21.2.1-1_amd64v3.deb ...
+2026-11-29T12:36:15.9729952Z Unpacking packmol (1:21.2.1-1) ...
+2026-11-29T12:36:16.0188381Z Setting up packmol (1:21.2.1-1) ...
+2026-11-29T12:36:16.6636023Z 
+2026-11-29T12:36:16.6636627Z Running kernel seems to be up-to-date.
+2026-11-29T12:36:16.6636993Z 
+2026-11-29T12:36:16.6637146Z Restarting services...
+2026-11-29T12:36:16.6735602Z 
+2026-11-29T12:36:16.6737184Z Service restarts being deferred:
+2026-11-29T12:36:16.6738877Z  systemctl restart hosted-compute-agent.service
+2026-11-29T12:36:16.6739673Z 
+2026-11-29T12:36:16.6740398Z No containers need to be restarted.
+2026-11-29T12:36:16.6740616Z 
+2026-11-29T12:36:16.6740748Z No user sessions are running outdated binaries.
+2026-11-29T12:36:16.6741044Z 
+2026-11-29T12:36:16.6741584Z No VM guests are running outdated hypervisor (qemu) binaries on this host.
+2026-11-29T12:36:17.8416510Z ##[group]Run python -m pip install pytest ase jsonschema
+2026-11-29T12:36:17.8416974Z [36;1mpython -m pip install pytest ase jsonschema[0m
+2026-11-29T12:36:17.8417428Z [36;1mpython -m pip install -r requirements-literature-acquisition.txt[0m
+2026-11-29T12:36:17.8453867Z shell: /usr/bin/bash -e {0}
+2026-11-29T12:36:17.8454130Z env:
+2026-11-29T12:36:17.8454408Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:17.8454867Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-29T12:36:17.8455301Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:17.8455679Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:17.8456052Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:17.8456428Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-29T12:36:17.8456765Z ##[endgroup]
+2026-11-29T12:36:19.4412023Z Collecting pytest
+2026-11-29T12:36:19.4658618Z   Downloading pytest-9.2.0-py3-none-any.whl.metadata (7.9 kB)
+2026-11-29T12:36:19.4848386Z Collecting ase
+2026-11-29T12:36:19.4889807Z   Downloading ase-3.30.0-py3-none-any.whl.metadata (4.4 kB)
+2026-11-29T12:36:19.5128865Z Collecting jsonschema
+2026-11-29T12:36:19.5167796Z   Downloading jsonschema-4.26.0-py3-none-any.whl.metadata (7.6 kB)
+2026-11-29T12:36:19.5406877Z Collecting iniconfig>=2 (from pytest)
+2026-11-29T12:36:19.5443586Z   Downloading iniconfig-2.3.1-py3-none-any.whl.metadata (2.8 kB)
+2026-11-29T12:36:19.5594147Z Collecting packaging>=24 (from pytest)
+2026-11-29T12:36:19.5632615Z   Downloading packaging-26.4-py3-none-any.whl.metadata (3.5 kB)
+2026-11-29T12:36:19.5762200Z Collecting pluggy<2,>=1.6 (from pytest)
+2026-11-29T12:36:19.5798716Z   Downloading pluggy-1.7.0-py3-none-any.whl.metadata (5.0 kB)
+2026-11-29T12:36:19.5971697Z Collecting pygments>=2.15 (from pytest)
+2026-11-29T12:36:19.6009847Z   Downloading pygments-2.21.0-py3-none-any.whl.metadata (2.5 kB)
+2026-11-29T12:36:19.7897904Z Collecting numpy>=1.24 (from ase)
+2026-11-29T12:36:19.7936467Z   Downloading numpy-2.4.6-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl.metadata (6.6 kB)
+2026-11-29T12:36:19.9095074Z Collecting scipy>=1.10 (from ase)
+2026-11-29T12:36:19.9135548Z   Downloading scipy-1.17.1-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl.metadata (62 kB)
+2026-11-29T12:36:20.0723472Z Collecting matplotlib>=3.7 (from ase)
+2026-11-29T12:36:20.0764410Z   Downloading matplotlib-3.11.2-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (80 kB)
+2026-11-29T12:36:20.1027844Z Collecting attrs>=22.2.0 (from jsonschema)
+2026-11-29T12:36:20.1066762Z   Downloading attrs-26.1.0-py3-none-any.whl.metadata (8.8 kB)
+2026-11-29T12:36:20.1189637Z Collecting jsonschema-specifications>=2023.03.6 (from jsonschema)
+2026-11-29T12:36:20.1224533Z   Downloading jsonschema_specifications-2025.9.1-py3-none-any.whl.metadata (2.9 kB)
+2026-11-29T12:36:20.1422162Z Collecting referencing>=0.28.4 (from jsonschema)
+2026-11-29T12:36:20.1458520Z   Downloading referencing-0.37.0-py3-none-any.whl.metadata (2.8 kB)
+2026-11-29T12:36:20.3794991Z Collecting rpds-py>=0.25.0 (from jsonschema)
+2026-11-29T12:36:20.3834878Z   Downloading rpds_py-2026.9.1-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl.metadata (4.1 kB)
+2026-11-29T12:36:20.4438727Z Collecting contourpy>=1.0.1 (from matplotlib>=3.7->ase)
+2026-11-29T12:36:20.4477392Z   Downloading contourpy-1.3.3-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl.metadata (5.5 kB)
+2026-11-29T12:36:20.4606869Z Collecting cycler>=0.10 (from matplotlib>=3.7->ase)
+2026-11-29T12:36:20.4644870Z   Downloading cycler-0.12.1-py3-none-any.whl.metadata (3.8 kB)
+2026-11-29T12:36:20.6156113Z Collecting fonttools>=4.28.2 (from matplotlib>=3.7->ase)
+2026-11-29T12:36:20.6198754Z   Downloading fonttools-4.69.1-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (147 kB)
+2026-11-29T12:36:20.6912230Z Collecting kiwisolver>=1.3.1 (from matplotlib>=3.7->ase)
+2026-11-29T12:36:20.6951938Z   Downloading kiwisolver-1.5.1-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl.metadata (5.2 kB)
+2026-11-29T12:36:20.8542128Z Collecting pillow>=9 (from matplotlib>=3.7->ase)
+2026-11-29T12:36:20.8581870Z   Downloading pillow-13.0.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl.metadata (9.1 kB)
+2026-11-29T12:36:20.8810977Z Collecting pyparsing>=3 (from matplotlib>=3.7->ase)
+2026-11-29T12:36:20.8848720Z   Downloading pyparsing-3.3.3-py3-none-any.whl.metadata (5.9 kB)
+2026-11-29T12:36:20.8983690Z Collecting python-dateutil>=2.7 (from matplotlib>=3.7->ase)
+2026-11-29T12:36:20.9021572Z   Downloading python_dateutil-4.0.0-py3-none-any.whl.metadata (7.3 kB)
+2026-11-29T12:36:20.9217605Z Collecting tzdata (from python-dateutil>=2.7->matplotlib>=3.7->ase)
+2026-11-29T12:36:20.9256189Z   Downloading tzdata-2026.6-py2.py3-none-any.whl.metadata (1.4 kB)
+2026-11-29T12:36:20.9428265Z Collecting typing-extensions>=4.4.0 (from referencing>=0.28.4->jsonschema)
+2026-11-29T12:36:20.9465076Z   Downloading typing_extensions-4.16.0-py3-none-any.whl.metadata (3.3 kB)
+2026-11-29T12:36:20.9573283Z Downloading pytest-9.2.0-py3-none-any.whl (411 kB)
+2026-11-29T12:36:20.9648102Z Downloading pluggy-1.7.0-py3-none-any.whl (27 kB)
+2026-11-29T12:36:20.9776629Z Downloading ase-3.30.0-py3-none-any.whl (3.1 MB)
+2026-11-29T12:36:20.9981783Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 3.1/3.1 MB 260.9 MB/s  0:00:00
+2026-11-29T12:36:21.0027507Z Downloading jsonschema-4.26.0-py3-none-any.whl (90 kB)
+2026-11-29T12:36:21.0091948Z Downloading attrs-26.1.0-py3-none-any.whl (67 kB)
+2026-11-29T12:36:21.0150767Z Downloading iniconfig-2.3.1-py3-none-any.whl (7.6 kB)
+2026-11-29T12:36:21.0202712Z Downloading jsonschema_specifications-2025.9.1-py3-none-any.whl (18 kB)
+2026-11-29T12:36:21.0265569Z Downloading matplotlib-3.11.2-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (9.9 MB)
+2026-11-29T12:36:21.0589714Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 9.9/9.9 MB 325.8 MB/s  0:00:00
+2026-11-29T12:36:21.0633318Z Downloading contourpy-1.3.3-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl (355 kB)
+2026-11-29T12:36:21.0712878Z Downloading cycler-0.12.1-py3-none-any.whl (8.3 kB)
+2026-11-29T12:36:21.0771352Z Downloading fonttools-4.69.1-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (6.8 MB)
+2026-11-29T12:36:21.0974448Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 6.8/6.8 MB 360.9 MB/s  0:00:00
+2026-11-29T12:36:21.1013745Z Downloading kiwisolver-1.5.1-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl (1.4 MB)
+2026-11-29T12:36:21.1084187Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1.4/1.4 MB 261.5 MB/s  0:00:00
+2026-11-29T12:36:21.1120769Z Downloading numpy-2.4.6-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl (16.9 MB)
+2026-11-29T12:36:21.1613861Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 16.9/16.9 MB 356.2 MB/s  0:00:00
+2026-11-29T12:36:21.1654599Z Downloading packaging-26.4-py3-none-any.whl (140 kB)
+2026-11-29T12:36:21.1716321Z Downloading pillow-13.0.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl (7.1 MB)
+2026-11-29T12:36:21.1953800Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 7.1/7.1 MB 328.8 MB/s  0:00:00
+2026-11-29T12:36:21.1992079Z Downloading pygments-2.21.0-py3-none-any.whl (1.3 MB)
+2026-11-29T12:36:21.2057794Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 1.3/1.3 MB 232.4 MB/s  0:00:00
+2026-11-29T12:36:21.2097221Z Downloading pyparsing-3.3.3-py3-none-any.whl (126 kB)
+2026-11-29T12:36:21.2161359Z Downloading python_dateutil-4.0.0-py3-none-any.whl (92 kB)
+2026-11-29T12:36:21.2216006Z Downloading referencing-0.37.0-py3-none-any.whl (26 kB)
+2026-11-29T12:36:21.2272819Z Downloading rpds_py-2026.9.1-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl (375 kB)
+2026-11-29T12:36:21.2337644Z Downloading scipy-1.17.1-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl (35.3 MB)
+2026-11-29T12:36:21.3412871Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 35.3/35.3 MB 334.8 MB/s  0:00:00
+2026-11-29T12:36:21.3452959Z Downloading typing_extensions-4.16.0-py3-none-any.whl (45 kB)
+2026-11-29T12:36:21.3517569Z Downloading tzdata-2026.6-py2.py3-none-any.whl (348 kB)
+2026-11-29T12:36:21.7757847Z Installing collected packages: tzdata, typing-extensions, rpds-py, pyparsing, pygments, pluggy, pillow, packaging, numpy, kiwisolver, iniconfig, fonttools, cycler, attrs, scipy, referencing, python-dateutil, pytest, contourpy, matplotlib, jsonschema-specifications, jsonschema, ase
+2026-11-29T12:36:33.4580312Z 
+2026-11-29T12:36:33.4597189Z Successfully installed ase-3.30.0 attrs-26.1.0 contourpy-1.3.3 cycler-0.12.1 fonttools-4.69.1 iniconfig-2.3.1 jsonschema-4.26.0 jsonschema-specifications-2025.9.1 kiwisolver-1.5.1 matplotlib-3.11.2 numpy-2.4.6 packaging-26.4 pillow-13.0.0 pluggy-1.7.0 pygments-2.21.0 pyparsing-3.3.3 pytest-9.2.0 python-dateutil-4.0.0 referencing-0.37.0 rpds-py-2026.9.1 scipy-1.17.1 typing-extensions-4.16.0 tzdata-2026.6
+2026-11-29T12:36:33.8959174Z Collecting requests>=2.28.0 (from -r requirements-literature-acquisition.txt (line 3))
+2026-11-29T12:36:33.9190202Z   Downloading requests-2.34.2-py3-none-any.whl.metadata (4.8 kB)
+2026-11-29T12:36:33.9394697Z Collecting websocket-client>=1.6.0 (from -r requirements-literature-acquisition.txt (line 4))
+2026-11-29T12:36:33.9438777Z   Downloading websocket_client-1.9.2-py3-none-any.whl.metadata (8.3 kB)
+2026-11-29T12:36:34.0895982Z Collecting PyMuPDF>=1.24.0 (from -r requirements-literature-acquisition.txt (line 5))
+2026-11-29T12:36:34.0936831Z   Downloading pymupdf-2.2-cp311-abi3-manylinux_2_28_x86_64.whl.metadata (26 kB)
+2026-11-29T12:36:34.1078225Z Collecting python-docx>=1.1.0 (from -r requirements-literature-acquisition.txt (line 6))
+2026-11-29T12:36:34.1114158Z   Downloading python_docx-1.2.0-py3-none-any.whl.metadata (2.0 kB)
+2026-11-29T12:36:34.2236778Z Collecting pandas>=2.0.0 (from -r requirements-literature-acquisition.txt (line 7))
+2026-11-29T12:36:34.2274542Z   Downloading pandas-3.1.1-cp311-cp311-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl.metadata (16 kB)
+2026-11-29T12:36:34.2361149Z Requirement already satisfied: Pillow>=10.0.0 in /opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages (from -r requirements-literature-acquisition.txt (line 8)) (13.0.0)
+2026-11-29T12:36:34.2364057Z Requirement already satisfied: jsonschema>=4.17.0 in /opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages (from -r requirements-literature-acquisition.txt (line 9)) (4.26.0)
+2026-11-29T12:36:34.3539991Z Collecting charset_normalizer<4,>=2 (from requests>=2.28.0->-r requirements-literature-acquisition.txt (line 3))
+2026-11-29T12:36:34.3578744Z   Downloading charset_normalizer-3.5.3-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl.metadata (43 kB)
+2026-11-29T12:36:34.3743324Z Collecting idna<4,>=2.5 (from requests>=2.28.0->-r requirements-literature-acquisition.txt (line 3))
+2026-11-29T12:36:34.3778839Z   Downloading idna-3.20-py3-none-any.whl.metadata (7.2 kB)
+2026-11-29T12:36:34.3982571Z Collecting urllib3<3,>=1.26 (from requests>=2.28.0->-r requirements-literature-acquisition.txt (line 3))
+2026-11-29T12:36:34.4021075Z   Downloading urllib3-2.8.0-py3-none-any.whl.metadata (7.4 kB)
+2026-11-29T12:36:34.4266850Z Collecting certifi>=2023.5.7 (from requests>=2.28.0->-r requirements-literature-acquisition.txt (line 3))
+2026-11-29T12:36:34.4310005Z   Downloading certifi-2026.11.20-py3-none-any.whl.metadata (2.5 kB)
+2026-11-29T12:36:34.4526784Z Collecting networkx (from PyMuPDF>=1.24.0->-r requirements-literature-acquisition.txt (line 5))
+2026-11-29T12:36:34.4566044Z   Downloading networkx-3.6.1-py3-none-any.whl.metadata (6.8 kB)
+2026-11-29T12:36:34.4629604Z Requirement already satisfied: numpy in /opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages (from PyMuPDF>=1.24.0->-r requirements-literature-acquisition.txt (line 5)) (2.4.6)
+2026-11-29T12:36:34.5376933Z Collecting onnxruntime (from PyMuPDF>=1.24.0->-r requirements-literature-acquisition.txt (line 5))
+2026-11-29T12:36:34.5414024Z   Downloading onnxruntime-1.32.0-cp311-cp311-manylinux_2_28_x86_64.whl.metadata (5.8 kB)
+2026-11-29T12:36:34.5785343Z Collecting pyyaml (from PyMuPDF>=1.24.0->-r requirements-literature-acquisition.txt (line 5))
+2026-11-29T12:36:34.5823590Z   Downloading pyyaml-6.0.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl.metadata (2.3 kB)
+2026-11-29T12:36:34.5933792Z Collecting pymupdf-layout==2.2 (from PyMuPDF>=1.24.0->-r requirements-literature-acquisition.txt (line 5))
+2026-11-29T12:36:34.5969965Z   Downloading pymupdf_layout-2.2-py3-none-any.whl.metadata (657 bytes)
+2026-11-29T12:36:34.6577052Z Collecting psutil (from PyMuPDF>=1.24.0->-r requirements-literature-acquisition.txt (line 5))
+2026-11-29T12:36:34.6614471Z   Downloading psutil-7.2.2-cp36-abi3-manylinux2010_x86_64.manylinux_2_12_x86_64.manylinux_2_28_x86_64.whl.metadata (22 kB)
+2026-11-29T12:36:34.6811660Z Collecting tabulate (from PyMuPDF>=1.24.0->-r requirements-literature-acquisition.txt (line 5))
+2026-11-29T12:36:34.6855188Z   Downloading tabulate-0.10.0-py3-none-any.whl.metadata (40 kB)
+2026-11-29T12:36:34.7019551Z Collecting pymupdf4llm==2.2 (from PyMuPDF>=1.24.0->-r requirements-literature-acquisition.txt (line 5))
+2026-11-29T12:36:34.7054601Z   Downloading pymupdf4llm-2.2-py3-none-any.whl.metadata (648 bytes)
+2026-11-29T12:36:34.9363072Z Collecting lxml>=3.1.0 (from python-docx>=1.1.0->-r requirements-literature-acquisition.txt (line 6))
+2026-11-29T12:36:34.9401431Z   Downloading lxml-6.2.0-cp311-cp311-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl.metadata (5.6 kB)
+2026-11-29T12:36:34.9442040Z Requirement already satisfied: typing_extensions>=4.9.0 in /opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages (from python-docx>=1.1.0->-r requirements-literature-acquisition.txt (line 6)) (4.16.0)
+2026-11-29T12:36:34.9451264Z Requirement already satisfied: python-dateutil>=2.9.0 in /opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages (from pandas>=2.0.0->-r requirements-literature-acquisition.txt (line 7)) (4.0.0)
+2026-11-29T12:36:34.9478818Z Requirement already satisfied: attrs>=22.2.0 in /opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages (from jsonschema>=4.17.0->-r requirements-literature-acquisition.txt (line 9)) (26.1.0)
+2026-11-29T12:36:34.9483233Z Requirement already satisfied: jsonschema-specifications>=2023.03.6 in /opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages (from jsonschema>=4.17.0->-r requirements-literature-acquisition.txt (line 9)) (2025.9.1)
+2026-11-29T12:36:34.9486968Z Requirement already satisfied: referencing>=0.28.4 in /opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages (from jsonschema>=4.17.0->-r requirements-literature-acquisition.txt (line 9)) (0.37.0)
+2026-11-29T12:36:34.9491123Z Requirement already satisfied: rpds-py>=0.25.0 in /opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages (from jsonschema>=4.17.0->-r requirements-literature-acquisition.txt (line 9)) (2026.9.1)
+2026-11-29T12:36:34.9529906Z Requirement already satisfied: tzdata in /opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages (from python-dateutil>=2.9.0->pandas>=2.0.0->-r requirements-literature-acquisition.txt (line 7)) (2026.6)
+2026-11-29T12:36:34.9653525Z Collecting flatbuffers (from onnxruntime->PyMuPDF>=1.24.0->-r requirements-literature-acquisition.txt (line 5))
+2026-11-29T12:36:34.9691453Z   Downloading flatbuffers-25.12.19-py2.py3-none-any.whl.metadata (1.0 kB)
+2026-11-29T12:36:34.9723849Z Requirement already satisfied: packaging in /opt/hostedtoolcache/Python/3.11.18/x64/lib/python3.11/site-packages (from onnxruntime->PyMuPDF>=1.24.0->-r requirements-literature-acquisition.txt (line 5)) (26.4)
+2026-11-29T12:36:35.1190395Z Collecting protobuf>=4.25.8 (from onnxruntime->PyMuPDF>=1.24.0->-r requirements-literature-acquisition.txt (line 5))
+2026-11-29T12:36:35.1227895Z   Downloading protobuf-7.36.2-cp310-abi3-manylinux2014_x86_64.whl.metadata (595 bytes)
+2026-11-29T12:36:35.1325679Z Downloading requests-2.34.2-py3-none-any.whl (73 kB)
+2026-11-29T12:36:35.1383347Z Downloading charset_normalizer-3.5.3-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl (263 kB)
+2026-11-29T12:36:35.1450436Z Downloading idna-3.20-py3-none-any.whl (69 kB)
+2026-11-29T12:36:35.1508591Z Downloading urllib3-2.8.0-py3-none-any.whl (135 kB)
+2026-11-29T12:36:35.1566186Z Downloading websocket_client-1.9.2-py3-none-any.whl (95 kB)
+2026-11-29T12:36:35.1624350Z Downloading pymupdf-2.2-cp311-abi3-manylinux_2_28_x86_64.whl (69.0 MB)
+2026-11-29T12:36:35.3707949Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 69.0/69.0 MB 337.9 MB/s  0:00:00
+2026-11-29T12:36:35.3756339Z Downloading pymupdf_layout-2.2-py3-none-any.whl (1.0 kB)
+2026-11-29T12:36:35.3813954Z Downloading pymupdf4llm-2.2-py3-none-any.whl (1.0 kB)
+2026-11-29T12:36:35.3865027Z Downloading python_docx-1.2.0-py3-none-any.whl (252 kB)
+2026-11-29T12:36:35.3924270Z Downloading pandas-3.1.1-cp311-cp311-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl (12.4 MB)
+2026-11-29T12:36:35.4389215Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 12.4/12.4 MB 273.9 MB/s  0:00:00
+2026-11-29T12:36:35.4426862Z Downloading certifi-2026.11.20-py3-none-any.whl (127 kB)
+2026-11-29T12:36:35.4489715Z Downloading lxml-6.2.0-cp311-cp311-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl (5.3 MB)
+2026-11-29T12:36:35.4955502Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 5.3/5.3 MB 119.6 MB/s  0:00:00
+2026-11-29T12:36:35.4993990Z Downloading networkx-3.6.1-py3-none-any.whl (2.1 MB)
+2026-11-29T12:36:35.5087670Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2.1/2.1 MB 254.4 MB/s  0:00:00
+2026-11-29T12:36:35.5165296Z Downloading onnxruntime-1.32.0-cp311-cp311-manylinux_2_28_x86_64.whl (27.8 MB)
+2026-11-29T12:36:35.6759695Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 27.8/27.8 MB 175.4 MB/s  0:00:00
+2026-11-29T12:36:35.6801336Z Downloading protobuf-7.36.2-cp310-abi3-manylinux2014_x86_64.whl (343 kB)
+2026-11-29T12:36:35.6873360Z Downloading flatbuffers-25.12.19-py2.py3-none-any.whl (26 kB)
+2026-11-29T12:36:35.6927112Z Downloading psutil-7.2.2-cp36-abi3-manylinux2010_x86_64.manylinux_2_12_x86_64.manylinux_2_28_x86_64.whl (155 kB)
+2026-11-29T12:36:35.6989620Z Downloading pyyaml-6.0.4-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl (828 kB)
+2026-11-29T12:36:35.7067803Z    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 828.0/828.0 kB 103.8 MB/s  0:00:00
+2026-11-29T12:36:35.7105059Z Downloading tabulate-0.10.0-py3-none-any.whl (39 kB)
+2026-11-29T12:36:35.9244880Z Installing collected packages: flatbuffers, websocket-client, urllib3, tabulate, pyyaml, psutil, protobuf, networkx, lxml, idna, charset_normalizer, certifi, requests, python-docx, pandas, onnxruntime, pymupdf4llm, pymupdf-layout, PyMuPDF
+2026-11-29T12:36:44.5146460Z 
+2026-11-29T12:36:44.5166920Z Successfully installed PyMuPDF-2.2 certifi-2026.11.20 charset_normalizer-3.5.3 flatbuffers-25.12.19 idna-3.20 lxml-6.2.0 networkx-3.6.1 onnxruntime-1.32.0 pandas-3.1.1 protobuf-7.36.2 psutil-7.2.2 pymupdf-layout-2.2 pymupdf4llm-2.2 python-docx-1.2.0 pyyaml-6.0.4 requests-2.34.2 tabulate-0.10.0 urllib3-2.8.0 websocket-client-1.9.2
+2026-11-29T12:36:44.6262051Z ##[group]Run echo "::notice::Real Data_analysis Artifact custody acceptance requires a local, clean checkout at 1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11. Hosted Actions cannot access the Data_analysis repository in this workflow context; this test is intentionally skipped here, not replaced by Mock."
+2026-11-29T12:36:44.6264172Z [36;1mecho "::notice::Real Data_analysis Artifact custody acceptance requires a local, clean checkout at 1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11. Hosted Actions cannot access the Data_analysis repository in this workflow context; this test is intentionally skipped here, not replaced by Mock."[0m
+2026-11-29T12:36:44.6265481Z [36;1mpython -m pytest -q tests/integration/test_data_analysis_pr11_artifact_chain.py[0m
+2026-11-29T12:36:44.6299731Z shell: /usr/bin/bash -e {0}
+2026-11-29T12:36:44.6299983Z env:
+2026-11-29T12:36:44.6300247Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:44.6300743Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-29T12:36:44.6301173Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:44.6301547Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:44.6301919Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:44.6302291Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-29T12:36:44.6302629Z   PIPELINE_DATA_ANALYSIS_SOURCE_ROOT: 
+2026-11-29T12:36:44.6302884Z ##[endgroup]
+2026-11-29T12:36:44.6378340Z ##[notice]Real Data_analysis Artifact custody acceptance requires a local, clean checkout at 1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11. Hosted Actions cannot access the Data_analysis repository in this workflow context; this test is intentionally skipped here, not replaced by Mock.
+2026-11-29T12:36:45.2693375Z s                                                                        [100%]
+2026-11-29T12:36:45.2694258Z 1 skipped in 0.24s
+2026-11-29T12:36:45.3277286Z ##[group]Run python -m pytest -q tests/test_scientific_planning_e2e.py
+2026-11-29T12:36:45.3277807Z [36;1mpython -m pytest -q tests/test_scientific_planning_e2e.py[0m
+2026-11-29T12:36:45.3311719Z shell: /usr/bin/bash -e {0}
+2026-11-29T12:36:45.3311979Z env:
+2026-11-29T12:36:45.3312253Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:45.3312701Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-29T12:36:45.3313138Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:45.3313515Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:45.3313891Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:45.3314275Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-29T12:36:45.3314821Z   PLANNING_BUNDLE_EXAMPLE_PATH: /home/runner/work/_temp/scientific-planning-example/planning_bundle.json
+2026-11-29T12:36:45.3315628Z   SCIENTIFIC_REASONING_VERTICAL_SLICE_ARTIFACT_DIR: /home/runner/work/_temp/scientific-reasoning-vertical-slice-synthetic
+2026-11-29T12:36:45.3316187Z ##[endgroup]
+2026-11-29T12:36:48.2744419Z ......                                                                   [100%]
+2026-11-29T12:36:48.2745383Z 6 passed in 2.68s
+2026-11-29T12:36:48.4859431Z ##[group]Run actions/upload-artifact@v4
+2026-11-29T12:36:48.4859748Z with:
+2026-11-29T12:36:48.4860021Z   name: scientific-reasoning-vertical-slice-synthetic
+2026-11-29T12:36:48.4860492Z   path: /home/runner/work/_temp/scientific-reasoning-vertical-slice-synthetic/
+2026-11-29T12:36:48.4860917Z   if-no-files-found: warn
+2026-11-29T12:36:48.4861151Z   compression-level: 6
+2026-11-29T12:36:48.4861373Z   overwrite: false
+2026-11-29T12:36:48.4861587Z   include-hidden-files: false
+2026-11-29T12:36:48.4861821Z env:
+2026-11-29T12:36:48.4862071Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:48.4862507Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-29T12:36:48.4863132Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:48.4863514Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:48.4863898Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:48.4864312Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-29T12:36:48.4864640Z ##[endgroup]
+2026-11-29T12:36:48.6602779Z (node:2744) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-29T12:36:48.6603633Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-29T12:36:48.6818749Z With the provided path, there will be 44 files uploaded
+2026-11-29T12:36:48.6822543Z Artifact name is valid!
+2026-11-29T12:36:48.6823448Z Root directory input is valid!
+2026-11-29T12:36:48.9032257Z Beginning upload of artifact content to blob storage
+2026-11-29T12:36:48.9858565Z (node:2744) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-11-29T12:36:49.0511971Z Uploaded bytes 135722
+2026-11-29T12:36:49.0697443Z Finished uploading artifact content to blob storage!
+2026-11-29T12:36:49.0698604Z SHA256 digest of uploaded artifact zip is 159ffdb9f91ed839a9e60260469091bd32ad043577b95a228c774c450b65feb4
+2026-11-29T12:36:49.0700627Z Finalizing artifact upload
+2026-11-29T12:36:49.3925188Z Artifact scientific-reasoning-vertical-slice-synthetic.zip successfully finalized. Artifact ID 15310787503
+2026-11-29T12:36:49.3926895Z Artifact scientific-reasoning-vertical-slice-synthetic has been successfully uploaded! Final size is 135722 bytes. Artifact ID is 15310787503
+2026-11-29T12:36:49.3933307Z Artifact download URL: https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46263125633/artifacts/15310787503
+2026-11-29T12:36:49.4111948Z ##[group]Run actions/upload-artifact@v4
+2026-11-29T12:36:49.4112487Z with:
+2026-11-29T12:36:49.4112848Z   name: scientific-planning-complete-mock-example
+2026-11-29T12:36:49.4113396Z   path: /home/runner/work/_temp/scientific-planning-example/
+2026-11-29T12:36:49.4113908Z   if-no-files-found: warn
+2026-11-29T12:36:49.4114276Z   compression-level: 6
+2026-11-29T12:36:49.4114657Z   overwrite: false
+2026-11-29T12:36:49.4114974Z   include-hidden-files: false
+2026-11-29T12:36:49.4115390Z env:
+2026-11-29T12:36:49.4115741Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:49.4116295Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-29T12:36:49.4116884Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:49.4117419Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:49.4117949Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:49.4135106Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-29T12:36:49.4135494Z ##[endgroup]
+2026-11-29T12:36:49.5971237Z (node:2756) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-29T12:36:49.5972573Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-29T12:36:49.6103452Z With the provided path, there will be 16 files uploaded
+2026-11-29T12:36:49.6109778Z Artifact name is valid!
+2026-11-29T12:36:49.6110838Z Root directory input is valid!
+2026-11-29T12:36:49.8106976Z Beginning upload of artifact content to blob storage
+2026-11-29T12:36:49.8650050Z (node:2756) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-11-29T12:36:49.9226235Z Uploaded bytes 96551
+2026-11-29T12:36:49.9425029Z Finished uploading artifact content to blob storage!
+2026-11-29T12:36:49.9426417Z SHA256 digest of uploaded artifact zip is 2528e13f7b1aa4b878debbf2b6387c605e976eca58ad7f82e3998dcbeb489ea6
+2026-11-29T12:36:49.9428290Z Finalizing artifact upload
+2026-11-29T12:36:50.2498636Z Artifact scientific-planning-complete-mock-example.zip successfully finalized. Artifact ID 15310662741
+2026-11-29T12:36:50.2500503Z Artifact scientific-planning-complete-mock-example has been successfully uploaded! Final size is 96551 bytes. Artifact ID is 15310662741
+2026-11-29T12:36:50.2508072Z Artifact download URL: https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46263125633/artifacts/15310662741
+2026-11-29T12:36:50.2681790Z ##[group]Run python -m pytest -q tests/test_source_preprocessor.py tests/test_preprocessing_pipeline.py
+2026-11-29T12:36:50.2683165Z [36;1mpython -m pytest -q tests/test_source_preprocessor.py tests/test_preprocessing_pipeline.py[0m
+2026-11-29T12:36:50.2732775Z shell: /usr/bin/bash -e {0}
+2026-11-29T12:36:50.2733250Z env:
+2026-11-29T12:36:50.2733747Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:50.2734608Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-29T12:36:50.2735443Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:50.2736212Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:50.2736970Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:50.2737719Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-29T12:36:50.2738329Z ##[endgroup]
+2026-11-29T12:36:52.6469256Z ....                                                                     [100%]
+2026-11-29T12:36:52.6469802Z 4 passed in 2.12s
+2026-11-29T12:36:52.8208654Z ##[group]Run python -m pytest -q tests/test_literature_acquisition.py
+2026-11-29T12:36:52.8209959Z [36;1mpython -m pytest -q tests/test_literature_acquisition.py[0m
+2026-11-29T12:36:52.8242979Z shell: /usr/bin/bash -e {0}
+2026-11-29T12:36:52.8243253Z env:
+2026-11-29T12:36:52.8243542Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:52.8244043Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-29T12:36:52.8244499Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:52.8244897Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:52.8245296Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:52.8245697Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-29T12:36:52.8246232Z   LITERATURE_ACQUISITION_ARTIFACT_DIR: /home/runner/work/_temp/literature-acquisition-mock-demo
+2026-11-29T12:36:52.8246718Z ##[endgroup]
+2026-11-29T12:36:59.5243485Z .................................                                        [100%]
+2026-11-29T12:36:59.5244002Z 33 passed in 6.46s
+2026-11-29T12:36:59.7193986Z ##[group]Run actions/upload-artifact@v4
+2026-11-29T12:36:59.7194302Z with:
+2026-11-29T12:36:59.7194632Z   name: literature-acquisition-source-package-and-dossier-mock-e2e
+2026-11-29T12:36:59.7195131Z   path: /home/runner/work/_temp/literature-acquisition-mock-demo/
+2026-11-29T12:36:59.7195519Z   if-no-files-found: warn
+2026-11-29T12:36:59.7195767Z   compression-level: 6
+2026-11-29T12:36:59.7196009Z   overwrite: false
+2026-11-29T12:36:59.7196244Z   include-hidden-files: false
+2026-11-29T12:36:59.7196496Z env:
+2026-11-29T12:36:59.7196761Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:59.7197202Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-29T12:36:59.7197643Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:59.7198034Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:59.7198439Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:36:59.7198883Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-29T12:36:59.7199531Z ##[endgroup]
+2026-11-29T12:36:59.9015268Z (node:2801) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-29T12:36:59.9017063Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-29T12:36:59.9170525Z With the provided path, there will be 19 files uploaded
+2026-11-29T12:36:59.9176421Z Artifact name is valid!
+2026-11-29T12:36:59.9176990Z Root directory input is valid!
+2026-11-29T12:37:00.1156962Z Beginning upload of artifact content to blob storage
+2026-11-29T12:37:00.1645384Z (node:2801) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-11-29T12:37:00.2276150Z Uploaded bytes 103486
+2026-11-29T12:37:00.2480896Z Finished uploading artifact content to blob storage!
+2026-11-29T12:37:00.2482253Z SHA256 digest of uploaded artifact zip is 431e6cc9b61181b11cefc042f6cc12bc195ad55d74bb24dfd4ce88ec5399c61e
+2026-11-29T12:37:00.2484816Z Finalizing artifact upload
+2026-11-29T12:37:00.6606061Z Artifact literature-acquisition-source-package-and-dossier-mock-e2e.zip successfully finalized. Artifact ID 15311320777
+2026-11-29T12:37:00.6608041Z Artifact literature-acquisition-source-package-and-dossier-mock-e2e has been successfully uploaded! Final size is 103486 bytes. Artifact ID is 15311320777
+2026-11-29T12:37:00.6614310Z Artifact download URL: https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46263125633/artifacts/15311320777
+2026-11-29T12:37:00.6762265Z ##[group]Run python -m pytest -q tests/test_scientific_reasoning_engine.py
+2026-11-29T12:37:00.6762840Z [36;1mpython -m pytest -q tests/test_scientific_reasoning_engine.py[0m
+2026-11-29T12:37:00.6795318Z shell: /usr/bin/bash -e {0}
+2026-11-29T12:37:00.6795603Z env:
+2026-11-29T12:37:00.6795898Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:37:00.6796390Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-29T12:37:00.6796858Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:37:00.6797294Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:37:00.6797699Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:37:00.6798120Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-29T12:37:00.6798658Z   SCIENTIFIC_REASONING_ARTIFACT_DIR: /home/runner/work/_temp/scientific-reasoning-mock-demo
+2026-11-29T12:37:00.6799244Z ##[endgroup]
+2026-11-29T12:37:01.1247795Z ........................                                                 [100%]
+2026-11-29T12:37:01.1248322Z 24 passed in 0.26s
+2026-11-29T12:37:01.1642303Z ##[group]Run actions/upload-artifact@v4
+2026-11-29T12:37:01.1642626Z with:
+2026-11-29T12:37:01.1642924Z   name: scientific-reasoning-decision-dossier-mock-demo
+2026-11-29T12:37:01.1643376Z   path: /home/runner/work/_temp/scientific-reasoning-mock-demo/
+2026-11-29T12:37:01.1643768Z   if-no-files-found: warn
+2026-11-29T12:37:01.1644026Z   compression-level: 6
+2026-11-29T12:37:01.1644305Z   overwrite: false
+2026-11-29T12:37:01.1644559Z   include-hidden-files: false
+2026-11-29T12:37:01.1644822Z env:
+2026-11-29T12:37:01.1645090Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:37:01.1645558Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-29T12:37:01.1646016Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:37:01.1646429Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:37:01.1646845Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:37:01.1647309Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-29T12:37:01.1647661Z ##[endgroup]
+2026-11-29T12:37:01.3439309Z (node:2816) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-29T12:37:01.3440096Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-29T12:37:01.3531848Z With the provided path, there will be 3 files uploaded
+2026-11-29T12:37:01.3537051Z Artifact name is valid!
+2026-11-29T12:37:01.3537912Z Root directory input is valid!
+2026-11-29T12:37:01.5643281Z Beginning upload of artifact content to blob storage
+2026-11-29T12:37:01.5880804Z (node:2816) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-11-29T12:37:01.6357363Z Uploaded bytes 7449
+2026-11-29T12:37:01.6537673Z Finished uploading artifact content to blob storage!
+2026-11-29T12:37:01.6538945Z SHA256 digest of uploaded artifact zip is 229e8051f4a31bf0ae0df2309771942cb25c8302183b41ad67e6349a5cffbe02
+2026-11-29T12:37:01.6540909Z Finalizing artifact upload
+2026-11-29T12:37:01.9745488Z Artifact scientific-reasoning-decision-dossier-mock-demo.zip successfully finalized. Artifact ID 15311032113
+2026-11-29T12:37:01.9747253Z Artifact scientific-reasoning-decision-dossier-mock-demo has been successfully uploaded! Final size is 7449 bytes. Artifact ID is 15311032113
+2026-11-29T12:37:01.9753515Z Artifact download URL: https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46263125633/artifacts/15311032113
+2026-11-29T12:37:01.9909966Z ##[group]Run python -m unittest discover -s tests -v
+2026-11-29T12:37:01.9910715Z [36;1mpython -m unittest discover -s tests -v[0m
+2026-11-29T12:37:01.9959818Z shell: /usr/bin/bash -e {0}
+2026-11-29T12:37:01.9960283Z env:
+2026-11-29T12:37:01.9960785Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:37:01.9961610Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-29T12:37:01.9962427Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:37:01.9963228Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:37:01.9964010Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:37:01.9964785Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-29T12:37:01.9965253Z ##[endgroup]
+2026-11-29T12:37:03.1393496Z test_invalid_solute_or_solvent_artifact_identity_rejected_before_output (model_plugins.structure.test_structure_plugins.ExplicitSolventPreflightTests.test_invalid_solute_or_solvent_artifact_identity_rejected_before_output) ... ok
+2026-11-29T12:37:03.1407035Z test_missing_seed_and_validation_threshold_do_not_create_output (model_plugins.structure.test_structure_plugins.ExplicitSolventPreflightTests.test_missing_seed_and_validation_threshold_do_not_create_output) ... ok
+2026-11-29T12:37:03.1412333Z test_missing_solvent_count_or_density_returns_needs_decision_without_output (model_plugins.structure.test_structure_plugins.ExplicitSolventPreflightTests.test_missing_solvent_count_or_density_returns_needs_decision_without_output) ... ok
+2026-11-29T12:37:03.1425525Z test_partial_solvent_artifact_identity_rejected_before_output (model_plugins.structure.test_structure_plugins.ExplicitSolventPreflightTests.test_partial_solvent_artifact_identity_rejected_before_output) ... ok
+2026-11-29T12:37:03.1434710Z test_wrong_source_sha_is_rejected_before_output_creation (model_plugins.structure.test_structure_plugins.ExplicitSolventPreflightTests.test_wrong_source_sha_is_rejected_before_output_creation) ... ok
+2026-11-29T12:37:03.1458291Z test_context_fingerprint_mismatch_returns_needs_decision (model_plugins.structure.test_structure_plugins.RealASEIDPPEndToEndTests.test_context_fingerprint_mismatch_returns_needs_decision) ... ok
+2026-11-29T12:37:03.1470013Z test_missing_mapping_for_reordered_endpoint_returns_needs_decision_without_output (model_plugins.structure.test_structure_plugins.RealASEIDPPEndToEndTests.test_missing_mapping_for_reordered_endpoint_returns_needs_decision_without_output) ... ok
+2026-11-29T12:37:03.1481064Z test_missing_or_ambiguous_atom_mapping_returns_needs_decision_without_output (model_plugins.structure.test_structure_plugins.RealASEIDPPEndToEndTests.test_missing_or_ambiguous_atom_mapping_returns_needs_decision_without_output) ... ok
+2026-11-29T12:37:03.1543697Z test_neb_artifact_sha_mismatch_rejected_before_output_creation (model_plugins.structure.test_structure_plugins.RealASEIDPPEndToEndTests.test_neb_artifact_sha_mismatch_rejected_before_output_creation) ... ok
+2026-11-29T12:37:03.1563471Z test_nonidentity_mapping_with_unremappable_constraint_requires_decision_before_output (model_plugins.structure.test_structure_plugins.RealASEIDPPEndToEndTests.test_nonidentity_mapping_with_unremappable_constraint_requires_decision_before_output) ... ok
+2026-11-29T12:37:03.2540671Z test_real_ase_idpp_generates_reviewable_images_and_preserves_endpoints (model_plugins.structure.test_structure_plugins.RealASEIDPPEndToEndTests.test_real_ase_idpp_generates_reviewable_images_and_preserves_endpoints) ... ok
+2026-11-29T12:37:03.2855689Z test_real_ase_idpp_reorders_mixed_element_endpoint_and_remaps_constraints (model_plugins.structure.test_structure_plugins.RealASEIDPPEndToEndTests.test_real_ase_idpp_reorders_mixed_element_endpoint_and_remaps_constraints) ... ok
+2026-11-29T12:37:03.3072221Z test_real_packmol_generates_hash_pinned_explicit_solvent_box (model_plugins.structure.test_structure_plugins.RealPackmolEndToEndTests.test_real_packmol_generates_hash_pinned_explicit_solvent_box) ... ok
+2026-11-29T12:37:03.3079552Z test_artifact_id_and_sha_must_be_provided_together (model_plugins.structure.test_structure_plugins.SourceArtifactIdentityContractTests.test_artifact_id_and_sha_must_be_provided_together) ... ok
+2026-11-29T12:37:03.3086444Z test_artifact_sha_mismatch_is_rejected_by_validation_and_reader (model_plugins.structure.test_structure_plugins.SourceArtifactIdentityContractTests.test_artifact_sha_mismatch_is_rejected_by_validation_and_reader) ... ok
+2026-11-29T12:37:03.3104573Z test_legacy_path_and_sha_source_remains_compatible (model_plugins.structure.test_structure_plugins.SourceArtifactIdentityContractTests.test_legacy_path_and_sha_source_remains_compatible) ... ok
+2026-11-29T12:37:03.3124475Z test_read_ase_source_and_structure_mapping_preserve_optional_artifact_identity (model_plugins.structure.test_structure_plugins.SourceArtifactIdentityContractTests.test_read_ase_source_and_structure_mapping_preserve_optional_artifact_identity) ... ok
+2026-11-29T12:37:03.3141488Z test_ase_structure_mapping_round_trip_keeps_symbols_positions_cell_and_pbc (model_plugins.structure.test_structure_plugins.StructureMappingAndRoutingTests.test_ase_structure_mapping_round_trip_keeps_symbols_positions_cell_and_pbc) ... ok
+2026-11-29T12:37:03.3147594Z test_registry_has_explicit_supported_and_unsupported_routes (model_plugins.structure.test_structure_plugins.StructureMappingAndRoutingTests.test_registry_has_explicit_supported_and_unsupported_routes) ... ok
+2026-11-29T12:37:03.3150117Z test_unknown_model_type_is_not_silently_routed (model_plugins.structure.test_structure_plugins.StructureMappingAndRoutingTests.test_unknown_model_type_is_not_silently_routed) ... ok
+2026-11-29T12:37:03.3433092Z test_manifest_utf8_retains_unicode_and_stdout_matches_its_json_semantics (test_cli_json_encoding.CliJsonEncodingTests.test_manifest_utf8_retains_unicode_and_stdout_matches_its_json_semantics) ... ok
+2026-11-29T12:37:03.3434916Z test_superscript_two_and_other_unicode_round_trip_on_gbk_and_ascii (test_cli_json_encoding.CliJsonEncodingTests.test_superscript_two_and_other_unicode_round_trip_on_gbk_and_ascii) ... ok
+2026-11-29T12:37:03.3436662Z test_cst_request_is_passed_without_losing_task_or_artifact_ids (test_contracts.AdapterContractTests.test_cst_request_is_passed_without_losing_task_or_artifact_ids) ... ok
+2026-11-29T12:37:03.3438266Z test_data_analysis_preserves_input_refs_analysis_run_and_evidence (test_contracts.AdapterContractTests.test_data_analysis_preserves_input_refs_analysis_run_and_evidence) ... ok
+2026-11-29T12:37:03.3440023Z test_hpc_application_failure_is_not_hidden_by_scheduler_completion (test_contracts.AdapterContractTests.test_hpc_application_failure_is_not_hidden_by_scheduler_completion) ... ok
+2026-11-29T12:37:03.3441367Z test_hpc_hash_failure_blocks_success (test_contracts.AdapterContractTests.test_hpc_hash_failure_blocks_success) ... ok
+2026-11-29T12:37:03.3442825Z test_hpc_rejects_missing_stage_and_unknown_output (test_contracts.AdapterContractTests.test_hpc_rejects_missing_stage_and_unknown_output) ... ok
+2026-11-29T12:37:03.3444137Z test_incomplete_and_invalid_inputs_are_rejected (test_contracts.AdapterContractTests.test_incomplete_and_invalid_inputs_are_rejected) ... ok
+2026-11-29T12:37:03.3445329Z test_mock_adapters_implement_pipeline_protocols (test_contracts.AdapterContractTests.test_mock_adapters_implement_pipeline_protocols) ... ok
+2026-11-29T12:37:03.3446591Z test_scheduler_completion_is_not_reported_as_success (test_contracts.AdapterContractTests.test_scheduler_completion_is_not_reported_as_success) ... ok
+2026-11-29T12:37:03.3447907Z test_warning_and_failure_states_are_visible (test_contracts.AdapterContractTests.test_warning_and_failure_states_are_visible) ... ok
+2026-11-29T12:37:03.3454746Z test_beilong_privacy_header_is_rebased_to_private_runtime_root (test_hpc_runtime.ScriptRenderingTests.test_beilong_privacy_header_is_rebased_to_private_runtime_root) ... ok
+2026-11-29T12:37:03.3458485Z test_ucas_template_is_reused_and_only_declared_resources_are_changed (test_hpc_runtime.ScriptRenderingTests.test_ucas_template_is_reused_and_only_declared_resources_are_changed) ... ok
+2026-11-29T12:37:03.3471963Z test_beilong_uses_dedicated_ssh_config_for_both_ssh_and_scp (test_hpc_runtime.SkillBackendTests.test_beilong_uses_dedicated_ssh_config_for_both_ssh_and_scp) ... ok
+2026-11-29T12:37:03.3484899Z test_lost_sbatch_response_can_reconcile_existing_job_by_opaque_workdir (test_hpc_runtime.SkillBackendTests.test_lost_sbatch_response_can_reconcile_existing_job_by_opaque_workdir) ... ok
+2026-11-29T12:37:03.3496477Z test_lost_sbatch_response_is_reconciled_or_marked_unknown_never_resubmitted (test_hpc_runtime.SkillBackendTests.test_lost_sbatch_response_is_reconciled_or_marked_unknown_never_resubmitted) ... ok
+2026-11-29T12:37:03.3502841Z test_read_only_preflight_checks_declared_cp2k_version_without_submission (test_hpc_runtime.SkillBackendTests.test_read_only_preflight_checks_declared_cp2k_version_without_submission) ... ok
+2026-11-29T12:37:03.3508698Z test_read_only_preflight_rejects_cp2k_version_mismatch (test_hpc_runtime.SkillBackendTests.test_read_only_preflight_rejects_cp2k_version_mismatch) ... ok
+2026-11-29T12:37:03.3520158Z test_sbatch_job_id_is_persisted_by_callback_before_job_record_command (test_hpc_runtime.SkillBackendTests.test_sbatch_job_id_is_persisted_by_callback_before_job_record_command) ... ok
+2026-11-29T12:37:03.3525829Z test_scheduler_status_is_not_scientific_success (test_hpc_runtime.SkillBackendTests.test_scheduler_status_is_not_scientific_success) ... ok
+2026-11-29T12:37:03.3536804Z test_ucas_uses_configured_hpc_alias_without_beilong_config_flag (test_hpc_runtime.SkillBackendTests.test_ucas_uses_configured_hpc_alias_without_beilong_config_flag) ... ok
+2026-11-29T12:37:03.3538853Z test_pipeline_cst_to_data_analysis_artifact_and_provenance_handoff (test_mock_integration.MockIntegrationTests.test_pipeline_cst_to_data_analysis_artifact_and_provenance_handoff) ... ok
+2026-11-29T12:37:03.3554390Z test_ase_vibrations_and_copyready_text_claims_are_kept_in_separate_fields (test_plan_compiler.PlanCompilerTests.test_ase_vibrations_and_copyready_text_claims_are_kept_in_separate_fields) ... ok
+2026-11-29T12:37:03.3578063Z test_conflicting_labelled_values_block_without_discarding_evidence (test_plan_compiler.PlanCompilerTests.test_conflicting_labelled_values_block_without_discarding_evidence) ... ok
+2026-11-29T12:37:03.3580850Z test_different_fields_with_same_value_do_not_conflict_and_units_are_preserved (test_plan_compiler.PlanCompilerTests.test_different_fields_with_same_value_do_not_conflict_and_units_are_preserved) ... ok
+2026-11-29T12:37:03.3594067Z test_docx_extracts_heading_paragraph_and_table_cells_in_order (test_plan_compiler.PlanCompilerTests.test_docx_extracts_heading_paragraph_and_table_cells_in_order) ... ok
+2026-11-29T12:37:03.3611951Z test_docx_structures_system_model_method_task_dependency_and_resources_with_evidence (test_plan_compiler.PlanCompilerTests.test_docx_structures_system_model_method_task_dependency_and_resources_with_evidence) ... ok
+2026-11-29T12:37:03.3621245Z test_labelled_values_are_not_promoted_without_confirmation (test_plan_compiler.PlanCompilerTests.test_labelled_values_are_not_promoted_without_confirmation) ... ok
+2026-11-29T12:37:03.3630956Z test_owner_confirmation_is_auditable_and_removes_only_selected_unresolved_claim (test_plan_compiler.PlanCompilerTests.test_owner_confirmation_is_auditable_and_removes_only_selected_unresolved_claim) ... ok
+2026-11-29T12:37:03.3632809Z test_relevant_but_unstructured_method_text_is_marked_unresolved (test_plan_compiler.PlanCompilerTests.test_relevant_but_unstructured_method_text_is_marked_unresolved) ... ok
+2026-11-29T12:37:03.3635233Z test_repeated_charge_zero_keeps_both_evidence_without_false_conflict (test_plan_compiler.PlanCompilerTests.test_repeated_charge_zero_keeps_both_evidence_without_false_conflict) ... ok
+2026-11-29T12:37:03.3636802Z test_same_field_in_separate_work_packages_is_not_cross_compared (test_plan_compiler.PlanCompilerTests.test_same_field_in_separate_work_packages_is_not_cross_compared) ... ok
+2026-11-29T12:37:03.3646322Z test_table_claim_can_be_confirmed_using_any_contributing_cell_evidence (test_plan_compiler.PlanCompilerTests.test_table_claim_can_be_confirmed_using_any_contributing_cell_evidence) ... ok
+2026-11-29T12:37:03.3648406Z test_table_row_claim_contains_all_cell_evidence (test_plan_compiler.PlanCompilerTests.test_table_row_claim_contains_all_cell_evidence) ... ok
+2026-11-29T12:37:03.3650444Z test_true_charge_conflict_reports_both_raw_values_and_sources (test_plan_compiler.PlanCompilerTests.test_true_charge_conflict_reports_both_raw_values_and_sources) ... ok
+2026-11-29T12:37:03.3652744Z test_unit_spacing_is_formatting_but_unit_changes_remain_conflicts (test_plan_compiler.PlanCompilerTests.test_unit_spacing_is_formatting_but_unit_changes_remain_conflicts) ... ok
+2026-11-29T12:37:03.3654208Z test_unmentioned_resource_category_is_explicitly_absent (test_plan_compiler.PlanCompilerTests.test_unmentioned_resource_category_is_explicitly_absent) ... ok
+2026-11-29T12:37:03.3816321Z test_v41_cli_writes_blocked_manifest_instead_of_selecting_ambiguous_values (test_plan_compiler.PlanCompilerTests.test_v41_cli_writes_blocked_manifest_instead_of_selecting_ambiguous_values) ... ok
+2026-11-29T12:37:03.4041858Z test_v41_resolution_cli_records_owner_decisions (test_plan_compiler.PlanCompilerTests.test_v41_resolution_cli_records_owner_decisions) ... ok
+2026-11-29T12:37:03.4043841Z test_value_normalisation_handles_case_spacing_and_operator_formatting_only (test_plan_compiler.PlanCompilerTests.test_value_normalisation_handles_case_spacing_and_operator_formatting_only) ... ok
+2026-11-29T12:37:03.4307143Z test_approval_freezes_model_then_creates_existing_calculation_dag (test_project_lifecycle.ProjectLifecycleTests.test_approval_freezes_model_then_creates_existing_calculation_dag) ... ok
+2026-11-29T12:37:03.4415849Z test_project_stage_cannot_skip_previous_gate (test_project_lifecycle.ProjectLifecycleTests.test_project_stage_cannot_skip_previous_gate) ... ok
+2026-11-29T12:37:03.5077656Z test_completed_evidence_review_rejects_manifest_confirmation_without_partial_write (test_project_pipeline_e2e.ProjectPipelineE2ETests.test_completed_evidence_review_rejects_manifest_confirmation_without_partial_write) ... ok
+2026-11-29T12:37:03.6110163Z test_e2e_a_existing_run04_wp1_blockers_stop_before_model_or_workflow (test_project_pipeline_e2e.ProjectPipelineE2ETests.test_e2e_a_existing_run04_wp1_blockers_stop_before_model_or_workflow) ... ok
+2026-11-29T12:37:03.7873318Z test_e2e_b_cli_mock_pipeline_runs_through_approval_energy_and_evidence_delivery (test_project_pipeline_e2e.ProjectPipelineE2ETests.test_e2e_b_cli_mock_pipeline_runs_through_approval_energy_and_evidence_delivery) ... ok
+2026-11-29T12:37:03.7876164Z test_cst_output_validator_failure_is_not_reported_as_success (test_real_adapters.CSTRealAdapterTests.test_cst_output_validator_failure_is_not_reported_as_success) ... ok
+2026-11-29T12:37:03.7878670Z test_real_cst_adapter_calls_the_finite_system_builder (test_real_adapters.CSTRealAdapterTests.test_real_cst_adapter_calls_the_finite_system_builder) ... ok
+2026-11-29T12:37:03.7894904Z test_json_serialization_failure_keeps_in_memory_result_without_fake_output (test_real_adapters.DataAnalysisRealAdapterTests.test_json_serialization_failure_keeps_in_memory_result_without_fake_output) ... ok
+2026-11-29T12:37:03.7905405Z test_missing_registered_artifact_is_a_specific_failure (test_real_adapters.DataAnalysisRealAdapterTests.test_missing_registered_artifact_is_a_specific_failure) ... ok
+2026-11-29T12:37:03.7915532Z test_missing_sha_is_rejected_before_resolver_or_reader (test_real_adapters.DataAnalysisRealAdapterTests.test_missing_sha_is_rejected_before_resolver_or_reader) ... ok
+2026-11-29T12:37:03.7927086Z test_official_resolver_rejects_registered_input_hash_mismatch (test_real_adapters.DataAnalysisRealAdapterTests.test_official_resolver_rejects_registered_input_hash_mismatch) ... ok
+2026-11-29T12:37:03.7939864Z test_public_resolver_accepts_artifact_id_without_caller_sha_or_uri (test_real_adapters.DataAnalysisRealAdapterTests.test_public_resolver_accepts_artifact_id_without_caller_sha_or_uri) ... ok
+2026-11-29T12:37:03.7952090Z test_reader_reported_hash_mismatch_is_failed_and_never_registered (test_real_adapters.DataAnalysisRealAdapterTests.test_reader_reported_hash_mismatch_is_failed_and_never_registered) ... ok
+2026-11-29T12:37:03.7968011Z test_reader_unavailable_is_returned_as_failed_analysis_run (test_real_adapters.DataAnalysisRealAdapterTests.test_reader_unavailable_is_returned_as_failed_analysis_run) ... ok
+2026-11-29T12:37:03.7996201Z test_registration_failure_keeps_written_file_but_no_fake_artifact (test_real_adapters.DataAnalysisRealAdapterTests.test_registration_failure_keeps_written_file_but_no_fake_artifact) ... ok
+2026-11-29T12:37:03.8025746Z test_resolver_registration_analysis_run_and_evidence_form_complete_chain (test_real_adapters.DataAnalysisRealAdapterTests.test_resolver_registration_analysis_run_and_evidence_form_complete_chain) ... ok
+2026-11-29T12:37:03.8041340Z test_unsupported_format_is_preserved_as_failed_reader_status (test_real_adapters.DataAnalysisRealAdapterTests.test_unsupported_format_is_preserved_as_failed_reader_status) ... ok
+2026-11-29T12:37:03.8069237Z test_validated_only_reader_result_is_registered_as_partial_parse (test_real_adapters.DataAnalysisRealAdapterTests.test_validated_only_reader_result_is_registered_as_partial_parse) ... ok
+2026-11-29T12:37:03.8072240Z test_live_cst_finite_builder_without_running_cp2k (test_real_adapters.OptionalLiveUpstreamIntegrationTests.test_live_cst_finite_builder_without_running_cp2k) ... skipped 'set CHEM_SCI_TOOLKIT_SOURCE_ROOT to an owner-approved chem-scitoolkit checkout/source tree'
+2026-11-29T12:37:03.8075644Z test_live_data_analysis_synthetic_force_table_path (test_real_adapters.OptionalLiveUpstreamIntegrationTests.test_live_data_analysis_synthetic_force_table_path) ... skipped 'set DATA_ANALYSIS_SOURCE_ROOT to an owner-approved Data_analysis checkout/source tree'
+2026-11-29T12:37:03.8241818Z test_added_mos_is_extracted_from_real_table_cell_and_keeps_all_cell_evidence (test_real_docx_run04_regressions.RealDocxRun04RegressionTests.test_added_mos_is_extracted_from_real_table_cell_and_keeps_all_cell_evidence) ... ok
+2026-11-29T12:37:03.8395044Z test_ase_description_granularity_and_copy_ready_outputs_are_not_conflicts (test_real_docx_run04_regressions.RealDocxRun04RegressionTests.test_ase_description_granularity_and_copy_ready_outputs_are_not_conflicts) ... ok
+2026-11-29T12:37:03.8398528Z test_ase_same_label_with_different_parameter_values_still_blocks (test_real_docx_run04_regressions.RealDocxRun04RegressionTests.test_ase_same_label_with_different_parameter_values_still_blocks) ... ok
+2026-11-29T12:37:03.8680885Z test_corr_v41_extraction_is_opt_in_and_not_part_of_generic_manifest (test_real_docx_run04_regressions.RealDocxRun04RegressionTests.test_corr_v41_extraction_is_opt_in_and_not_part_of_generic_manifest) ... ok
+2026-11-29T12:37:03.8685162Z test_distinct_output_artifacts_coexist_but_same_artifact_contents_conflict (test_real_docx_run04_regressions.RealDocxRun04RegressionTests.test_distinct_output_artifacts_coexist_but_same_artifact_contents_conflict) ... ok
+2026-11-29T12:37:03.8688387Z test_heading_recognition_respects_word_styles_and_list_metadata (test_real_docx_run04_regressions.RealDocxRun04RegressionTests.test_heading_recognition_respects_word_styles_and_list_metadata) ... ok
+2026-11-29T12:37:03.8840717Z test_numbered_normal_style_sections_and_real_wp4_table_scope_are_preserved (test_real_docx_run04_regressions.RealDocxRun04RegressionTests.test_numbered_normal_style_sections_and_real_wp4_table_scope_are_preserved) ... ok
+2026-11-29T12:37:03.8844147Z test_numeric_formatting_normalizes_but_physical_units_do_not_merge (test_real_docx_run04_regressions.RealDocxRun04RegressionTests.test_numeric_formatting_normalizes_but_physical_units_do_not_merge) ... ok
+2026-11-29T12:37:03.8847295Z test_numeric_profile_unit_suffix_requires_explicit_docx_unit (test_real_docx_run04_regressions.RealDocxRun04RegressionTests.test_numeric_profile_unit_suffix_requires_explicit_docx_unit) ... ok
+2026-11-29T12:37:04.1051620Z test_profile_104_reconciliation_matches_all_csv_rows_and_evidence (test_real_docx_run04_regressions.RealDocxRun04RegressionTests.test_profile_104_reconciliation_matches_all_csv_rows_and_evidence) ... ok
+2026-11-29T12:37:04.1202156Z test_real_charge_cells_split_scalar_from_explanation_without_conflict (test_real_docx_run04_regressions.RealDocxRun04RegressionTests.test_real_charge_cells_split_scalar_from_explanation_without_conflict) ... ok
+2026-11-29T12:37:04.1204948Z test_same_field_long_prose_with_different_labels_still_blocks_by_default (test_real_docx_run04_regressions.RealDocxRun04RegressionTests.test_same_field_long_prose_with_different_labels_still_blocks_by_default) ... ok
+2026-11-29T12:37:04.1207695Z test_same_field_same_scope_different_labels_and_scalar_values_still_blocks (test_real_docx_run04_regressions.RealDocxRun04RegressionTests.test_same_field_same_scope_different_labels_and_scalar_values_still_blocks) ... ok
+2026-11-29T12:37:04.1209844Z test_same_scalar_field_with_different_real_values_still_blocks (test_real_docx_run04_regressions.RealDocxRun04RegressionTests.test_same_scalar_field_with_different_real_values_still_blocks) ... ok
+2026-11-29T12:37:04.1405048Z test_cp2k_nonconverged_geo_opt_does_not_create_energy_task (test_real_workflow.RealWorkflowArtifactLifecycleTests.test_cp2k_nonconverged_geo_opt_does_not_create_energy_task) ... ok
+2026-11-29T12:37:04.1714544Z test_fake_real_adapter_completes_geo_opt_energy_with_real_artifact_references (test_real_workflow.RealWorkflowArtifactLifecycleTests.test_fake_real_adapter_completes_geo_opt_energy_with_real_artifact_references) ... ok
+2026-11-29T12:37:04.1894889Z test_missing_retrieved_cp2k_output_is_never_registered_as_success (test_real_workflow.RealWorkflowArtifactLifecycleTests.test_missing_retrieved_cp2k_output_is_never_registered_as_success) ... ok
+2026-11-29T12:37:04.1917257Z test_preflight_blocks_before_hpc_when_data_analysis_reader_is_unavailable (test_real_workflow.RealWorkflowArtifactLifecycleTests.test_preflight_blocks_before_hpc_when_data_analysis_reader_is_unavailable) ... ok
+2026-11-29T12:37:04.2093856Z test_real_scheduler_node_failure_is_not_reported_as_scientific_failure (test_real_workflow.RealWorkflowArtifactLifecycleTests.test_real_scheduler_node_failure_is_not_reported_as_scientific_failure) ... ok
+2026-11-29T12:37:04.2439971Z test_real_workflow_resumes_known_job_id_without_second_submission (test_real_workflow.RealWorkflowArtifactLifecycleTests.test_real_workflow_resumes_known_job_id_without_second_submission) ... ok
+2026-11-29T12:37:04.2447917Z test_retrieved_cp2k_output_registered_and_resolved_before_analysis (test_real_workflow.RealWorkflowArtifactLifecycleTests.test_retrieved_cp2k_output_registered_and_resolved_before_analysis) ... ok
+2026-11-29T12:37:04.2628910Z test_retrieved_output_hash_mismatch_is_rejected (test_real_workflow.RealWorkflowArtifactLifecycleTests.test_retrieved_output_hash_mismatch_is_rejected) ... ok
+2026-11-29T12:37:04.2679386Z test_structure_intake_then_derived_cp2k_input_registration_order (test_real_workflow.RealWorkflowArtifactLifecycleTests.test_structure_intake_then_derived_cp2k_input_registration_order) ... ok
+2026-11-29T12:37:04.3651207Z test_duplicate_creation_never_overwrites_existing_run_or_input_files (test_resolved_manifest_project_run.ResolvedManifestProjectRunTests.test_duplicate_creation_never_overwrites_existing_run_or_input_files) ... ok
+2026-11-29T12:37:04.4324940Z test_rejects_changed_wp1_decision_values_and_invalid_manifest_schema (test_resolved_manifest_project_run.ResolvedManifestProjectRunTests.test_rejects_changed_wp1_decision_values_and_invalid_manifest_schema) ... ok
+2026-11-29T12:37:04.4504792Z test_rejects_frozen_docx_sha_mismatch_before_creating_a_run (test_resolved_manifest_project_run.ResolvedManifestProjectRunTests.test_rejects_frozen_docx_sha_mismatch_before_creating_a_run) ... ok
+2026-11-29T12:37:04.5183301Z test_rejects_incomplete_or_duplicate_six_fragment_spin_candidates (test_resolved_manifest_project_run.ResolvedManifestProjectRunTests.test_rejects_incomplete_or_duplicate_six_fragment_spin_candidates) ... ok
+2026-11-29T12:37:04.5633207Z test_rejects_parent_manifest_sha_or_parent_content_mismatch (test_resolved_manifest_project_run.ResolvedManifestProjectRunTests.test_rejects_parent_manifest_sha_or_parent_content_mismatch) ... ok
+2026-11-29T12:37:04.6069500Z test_rejects_resolved_manifest_that_loses_original_evidence (test_resolved_manifest_project_run.ResolvedManifestProjectRunTests.test_rejects_resolved_manifest_that_loses_original_evidence) ... ok
+2026-11-29T12:37:04.7070409Z test_start_resolved_cli_preserves_source_lineage_and_review_gates (test_resolved_manifest_project_run.ResolvedManifestProjectRunTests.test_start_resolved_cli_preserves_source_lineage_and_review_gates) ... ok
+2026-11-29T12:37:04.7074189Z test_artifact_hash_error_is_failure_and_never_returns_outputs (test_runner.PipelineRunnerMockTests.test_artifact_hash_error_is_failure_and_never_returns_outputs) ... ok
+2026-11-29T12:37:04.7079636Z test_complete_mock_e2e_cst_to_analysis_run_artifact_and_evidence (test_runner.PipelineRunnerMockTests.test_complete_mock_e2e_cst_to_analysis_run_artifact_and_evidence) ... ok
+2026-11-29T12:37:04.7082685Z test_cst_failure_stops_before_data_analysis (test_runner.PipelineRunnerMockTests.test_cst_failure_stops_before_data_analysis) ... ok
+2026-11-29T12:37:04.7087458Z test_cst_warning_continues_to_data_analysis_and_aggregates_warning (test_runner.PipelineRunnerMockTests.test_cst_warning_continues_to_data_analysis_and_aggregates_warning) ... ok
+2026-11-29T12:37:04.7090577Z test_derived_artifact_registration_failure_is_not_success (test_runner.PipelineRunnerMockTests.test_derived_artifact_registration_failure_is_not_success) ... ok
+2026-11-29T12:37:04.7097429Z test_id_only_manifest_is_resolved_and_sha_is_pinned_before_reader (test_runner.PipelineRunnerMockTests.test_id_only_manifest_is_resolved_and_sha_is_pinned_before_reader) ... ok
+2026-11-29T12:37:04.7100205Z test_missing_data_analysis_adapter_is_unavailable_not_implicit_mock (test_runner.PipelineRunnerMockTests.test_missing_data_analysis_adapter_is_unavailable_not_implicit_mock) ... ok
+2026-11-29T12:37:04.7103176Z test_missing_requested_cst_adapter_is_unavailable_and_stops_required_workflow (test_runner.PipelineRunnerMockTests.test_missing_requested_cst_adapter_is_unavailable_and_stops_required_workflow) ... ok
+2026-11-29T12:37:04.7106137Z test_nonterminal_data_analysis_state_is_not_promoted_to_success (test_runner.PipelineRunnerMockTests.test_nonterminal_data_analysis_state_is_not_promoted_to_success) ... ok
+2026-11-29T12:37:04.7109598Z test_optional_unavailable_cst_can_continue_with_warning (test_runner.PipelineRunnerMockTests.test_optional_unavailable_cst_can_continue_with_warning) ... ok
+2026-11-29T12:37:04.7113279Z test_reader_failure_stops_pipeline_without_output_or_evidence (test_runner.PipelineRunnerMockTests.test_reader_failure_stops_pipeline_without_output_or_evidence) ... ok
+2026-11-29T12:37:04.7116006Z test_unavailable_official_resolver_is_reported_as_unavailable (test_runner.PipelineRunnerMockTests.test_unavailable_official_resolver_is_reported_as_unavailable) ... ok
+2026-11-29T12:37:04.7140605Z test_local_asset_and_skill_paths_resolve_relative_to_config_file (test_runtime_config.RuntimeConfigTests.test_local_asset_and_skill_paths_resolve_relative_to_config_file) ... ok
+2026-11-29T12:37:04.7145673Z test_runtime_config_rejects_skill_script_outside_configured_skill_root (test_runtime_config.RuntimeConfigTests.test_runtime_config_rejects_skill_script_outside_configured_skill_root) ... ok
+2026-11-29T12:37:05.1143893Z test_e2e_1_plan_approve_and_run_existing_mock_geo_opt_qc_energy_analysis_evidence (test_scientific_planning_e2e.ScientificPlanningE2ETests.test_e2e_1_plan_approve_and_run_existing_mock_geo_opt_qc_energy_analysis_evidence) ... ok
+2026-11-29T12:37:05.2443343Z test_e2e_2_missing_electronic_state_blocks_without_calculation_plan_or_workflow_run (test_scientific_planning_e2e.ScientificPlanningE2ETests.test_e2e_2_missing_electronic_state_blocks_without_calculation_plan_or_workflow_run) ... ok
+2026-11-29T12:37:05.2891969Z test_e2e_3_real_packmol_and_ase_idpp_preserve_states_and_artifact_sha (test_scientific_planning_e2e.ScientificPlanningE2ETests.test_e2e_3_real_packmol_and_ase_idpp_preserve_states_and_artifact_sha) ... ok
+2026-11-29T12:37:05.4110020Z test_e2e_4_unregistered_backend_blocks_schema_valid_bundle_without_runtime (test_scientific_planning_e2e.ScientificPlanningE2ETests.test_e2e_4_unregistered_backend_blocks_schema_valid_bundle_without_runtime) ... ok
+2026-11-29T12:37:05.5111316Z test_e2e_5_real_preflight_requires_source_backed_software_version (test_scientific_planning_e2e.ScientificPlanningE2ETests.test_e2e_5_real_preflight_requires_source_backed_software_version) ... ok
+2026-11-29T12:37:05.5113586Z test_project_run_research_dossier_approval_child_t1_handoff_fails_closed_without_sibling_adapter (test_scientific_planning_e2e.TestScientificReasoningVerticalSliceE2E.test_project_run_research_dossier_approval_child_t1_handoff_fails_closed_without_sibling_adapter)
+2026-11-29T12:37:05.8480528Z Actual ProjectPipeline/WorkflowStore lifecycle; all literature, Skill and Data_analysis adapters are synthetic. ... ok
+2026-11-29T12:37:05.8482993Z test_backend_mapping_is_explicit_and_preserves_original_backend (test_scientific_planning_execution_modes.ScientificPlanningExecutionModeTests.test_backend_mapping_is_explicit_and_preserves_original_backend) ... ok
+2026-11-29T12:37:05.8486238Z test_cp2k_projection_uses_real_mode_and_keeps_the_real_version_gate (test_scientific_planning_execution_modes.ScientificPlanningExecutionModeTests.test_cp2k_projection_uses_real_mode_and_keeps_the_real_version_gate) ... ok
+2026-11-29T12:37:05.8498538Z test_mock_planning_uses_source_backed_software_version_without_runtime_observation (test_scientific_planning_execution_modes.ScientificPlanningExecutionModeTests.test_mock_planning_uses_source_backed_software_version_without_runtime_observation) ... ok
+2026-11-29T12:37:05.8511994Z test_profile_false_with_independent_exact_observation_passes_version_gate (test_scientific_planning_execution_modes.ScientificPlanningExecutionModeTests.test_profile_false_with_independent_exact_observation_passes_version_gate) ... ok
+2026-11-29T12:37:05.8524153Z test_profile_true_without_independent_observation_is_blocked_and_not_preflight_ready (test_scientific_planning_execution_modes.ScientificPlanningExecutionModeTests.test_profile_true_without_independent_observation_is_blocked_and_not_preflight_ready) ... ok
+2026-11-29T12:37:05.8529960Z test_real_cp2k_requires_exact_independent_runtime_version_match (test_scientific_planning_execution_modes.ScientificPlanningExecutionModeTests.test_real_cp2k_requires_exact_independent_runtime_version_match) ... ok
+2026-11-29T12:37:05.8539267Z test_runtime_version_missing_and_mismatched_are_blocked (test_scientific_planning_execution_modes.ScientificPlanningExecutionModeTests.test_runtime_version_missing_and_mismatched_are_blocked) ... ok
+2026-11-29T12:37:05.8546998Z test_unknown_backend_does_not_emit_invalid_mode_enum_fields (test_scientific_planning_execution_modes.ScientificPlanningExecutionModeTests.test_unknown_backend_does_not_emit_invalid_mode_enum_fields) ... ok
+2026-11-29T12:37:05.8907891Z test_end_to_end_research_dossier_keeps_support_and_challenge_pending (test_scientific_reasoning_engine.LiteratureEngineMockEndToEndTests.test_end_to_end_research_dossier_keeps_support_and_challenge_pending) ... ok
+2026-11-29T12:37:05.9167174Z test_explicit_approval_creates_child_revision_and_keeps_model_gates_pending (test_scientific_reasoning_engine.LiteratureEngineMockEndToEndTests.test_explicit_approval_creates_child_revision_and_keeps_model_gates_pending) ... ok
+2026-11-29T12:37:05.9195788Z test_network_and_rate_limit_failure_is_visible_and_dossier_still_written (test_scientific_reasoning_engine.LiteratureEngineMockEndToEndTests.test_network_and_rate_limit_failure_is_visible_and_dossier_still_written) ... ok
+2026-11-29T12:37:05.9224929Z test_no_result_search_is_successfully_reported_and_missing_host_is_explicit (test_scientific_reasoning_engine.LiteratureEngineMockEndToEndTests.test_no_result_search_is_successfully_reported_and_missing_host_is_explicit) ... ok
+2026-11-29T12:37:05.9468521Z test_source_resolution_revision_inherits_parent_profile_and_artifact_root (test_scientific_reasoning_engine.LiteratureEngineMockEndToEndTests.test_source_resolution_revision_inherits_parent_profile_and_artifact_root) ... ok
+2026-11-29T12:37:05.9471623Z test_cross_database_duplicate_records_merge_by_doi (test_scientific_reasoning_engine.LiteratureIdentityAndDecisionTests.test_cross_database_duplicate_records_merge_by_doi) ... ok
+2026-11-29T12:37:05.9474055Z test_crossref_retraction_notice_is_preserved (test_scientific_reasoning_engine.LiteratureIdentityAndDecisionTests.test_crossref_retraction_notice_is_preserved) ... ok
+2026-11-29T12:37:05.9476564Z test_doi_title_mismatch_is_not_accepted_as_verified_identity (test_scientific_reasoning_engine.LiteratureIdentityAndDecisionTests.test_doi_title_mismatch_is_not_accepted_as_verified_identity) ... ok
+2026-11-29T12:37:05.9479605Z test_preprint_and_published_version_are_related_not_collapsed (test_scientific_reasoning_engine.LiteratureIdentityAndDecisionTests.test_preprint_and_published_version_are_related_not_collapsed) ... ok
+2026-11-29T12:37:05.9482341Z test_recommendation_is_withheld_without_option_specific_evidence (test_scientific_reasoning_engine.LiteratureIdentityAndDecisionTests.test_recommendation_is_withheld_without_option_specific_evidence) ... ok
+2026-11-29T12:37:05.9485018Z test_recommendation_requires_option_specific_evidence_ids (test_scientific_reasoning_engine.LiteratureIdentityAndDecisionTests.test_recommendation_requires_option_specific_evidence_ids) ... ok
+2026-11-29T12:37:05.9487815Z test_approved_decision_record_does_not_remove_unrelated_research_gap (test_scientific_reasoning_engine.ScientificIssueClassificationTests.test_approved_decision_record_does_not_remove_unrelated_research_gap) ... ok
+2026-11-29T12:37:05.9490759Z test_conflicting_source_claims_do_not_auto_resolve (test_scientific_reasoning_engine.ScientificIssueClassificationTests.test_conflicting_source_claims_do_not_auto_resolve) ... ok
+2026-11-29T12:37:05.9493582Z test_genuine_issue_builds_structured_queries_and_selects_domain_sources (test_scientific_reasoning_engine.ScientificIssueClassificationTests.test_genuine_issue_builds_structured_queries_and_selects_domain_sources) ... ok
+2026-11-29T12:37:05.9496362Z test_only_exactly_resolved_manifest_fields_are_filtered (test_scientific_reasoning_engine.ScientificIssueClassificationTests.test_only_exactly_resolved_manifest_fields_are_filtered) ... ok
+2026-11-29T12:37:05.9499183Z test_pipeline_mapping_error_is_not_a_scientific_decision (test_scientific_reasoning_engine.ScientificIssueClassificationTests.test_pipeline_mapping_error_is_not_a_scientific_decision) ... ok
+2026-11-29T12:37:05.9500755Z test_prior_approved_decision_resolves_same_field_in_child_run (test_scientific_reasoning_engine.ScientificIssueClassificationTests.test_prior_approved_decision_resolves_same_field_in_child_run) ... ok
+2026-11-29T12:37:05.9502571Z test_source_selected_researchplan_decision_is_not_reopened_on_child_run (test_scientific_reasoning_engine.ScientificIssueClassificationTests.test_source_selected_researchplan_decision_is_not_reopened_on_child_run) ... ok
+2026-11-29T12:37:05.9504148Z test_unique_frozen_source_claim_is_resolved_without_user_decision (test_scientific_reasoning_engine.ScientificIssueClassificationTests.test_unique_frozen_source_claim_is_resolved_without_user_decision) ... ok
+2026-11-29T12:37:05.9658313Z test_decision_dossier_and_approval_records_share_existing_workflow_store (test_scientific_reasoning_engine.UpstreamIntegrationSafetyTests.test_decision_dossier_and_approval_records_share_existing_workflow_store) ... ok
+2026-11-29T12:37:05.9661518Z test_local_paperqa2_evidence_is_not_sent_to_host_without_separate_consent (test_scientific_reasoning_engine.UpstreamIntegrationSafetyTests.test_local_paperqa2_evidence_is_not_sent_to_host_without_separate_consent) ... ok
+2026-11-29T12:37:05.9664800Z test_paperqa2_needs_explicit_privacy_consent_before_importing_provider (test_scientific_reasoning_engine.UpstreamIntegrationSafetyTests.test_paperqa2_needs_explicit_privacy_consent_before_importing_provider) ... ok
+2026-11-29T12:37:05.9667656Z test_quarantined_literature_review_skill_cannot_be_loaded (test_scientific_reasoning_engine.UpstreamIntegrationSafetyTests.test_quarantined_literature_review_skill_cannot_be_loaded) ... ok
+2026-11-29T12:37:05.9672994Z test_selected_skill_assets_are_hash_verified (test_scientific_reasoning_engine.UpstreamIntegrationSafetyTests.test_selected_skill_assets_are_hash_verified) ... ok
+2026-11-29T12:37:06.0086471Z test_offline_main_pdf_creates_valid_source_package_and_figure_crop (test_source_preprocessor.TestSourcePreprocessor.test_offline_main_pdf_creates_valid_source_package_and_figure_crop) ... [0;93m2026-11-29 12:37:06.008082855 [W:onnxruntime:Default, device_discovery.cc:95 GetPciBusId] Skipping pci_bus_id for PCI path at "/sys/devices/LNXSYSTM:00/LNXSYBUS:00/ACPI0004:00/MSFT1000:00/5620e0c7-8062-4dce-aeb7-520c7ef76171" because filename "5620e0c7-8062-4dce-aeb7-520c7ef76171" did not match expected pattern of [0-9a-f]+:[0-9a-f]+:[0-9a-f]+[.][0-9a-f]+[m
+2026-11-29T12:37:06.4420002Z ok
+2026-11-29T12:37:06.8463980Z test_si_pdf_embedded_image_and_page_composite (test_source_preprocessor.TestSourcePreprocessor.test_si_pdf_embedded_image_and_page_composite) ... ok
+2026-11-29T12:37:06.8495829Z test_docx_profile_value_mismatch_is_reported_without_profile_override (test_v41_compiler.V41CompilerTests.test_docx_profile_value_mismatch_is_reported_without_profile_override) ... ok
+2026-11-29T12:37:06.8519383Z test_fifteen_docking_orientations_are_profile_only_without_docx_evidence (test_v41_compiler.V41CompilerTests.test_fifteen_docking_orientations_are_profile_only_without_docx_evidence) ... ok
+2026-11-29T12:37:06.8547433Z test_matching_docx_system_formula_is_evidence_linked_and_reconciled (test_v41_compiler.V41CompilerTests.test_matching_docx_system_formula_is_evidence_linked_and_reconciled) ... ok
+2026-11-29T12:37:06.8575343Z test_unstructured_docx_method_mention_is_unresolved_not_profile_filled (test_v41_compiler.V41CompilerTests.test_unstructured_docx_method_mention_is_unresolved_not_profile_filled) ... ok
+2026-11-29T12:37:06.8601724Z test_unstructured_orientation_text_is_not_promoted_to_profile_fact (test_v41_compiler.V41CompilerTests.test_unstructured_orientation_text_is_not_promoted_to_profile_fact) ... ok
+2026-11-29T12:37:06.8632043Z test_v41_compiler_keeps_profile_out_of_docx_structured_fields_and_preserves_blockers (test_v41_compiler.V41CompilerTests.test_v41_compiler_keeps_profile_out_of_docx_structured_fields_and_preserves_blockers) ... ok
+2026-11-29T12:37:06.8922934Z test_generation_validation_review_and_approval_gate (test_v41_model_pipeline.ModelPipelineTests.test_generation_validation_review_and_approval_gate) ... ok
+2026-11-29T12:37:06.8931017Z test_approval_is_hash_pinned_and_immutable (test_v41_model_plugin.ModelPluginTests.test_approval_is_hash_pinned_and_immutable) ... ok
+2026-11-29T12:37:06.8936245Z test_candidate_artifact_uses_data_analysis_register_and_resolve (test_v41_model_plugin.ModelPluginTests.test_candidate_artifact_uses_data_analysis_register_and_resolve) ... ok
+2026-11-29T12:37:06.8938775Z test_candidate_count_mismatch_fails_closed (test_v41_model_plugin.ModelPluginTests.test_candidate_count_mismatch_fails_closed) ... ok
+2026-11-29T12:37:06.8941752Z test_candidate_id_cannot_escape_output_directory (test_v41_model_plugin.ModelPluginTests.test_candidate_id_cannot_escape_output_directory) ... ok
+2026-11-29T12:37:06.8949352Z test_candidate_requires_explicit_graph_and_transform (test_v41_model_plugin.ModelPluginTests.test_candidate_requires_explicit_graph_and_transform) ... ok
+2026-11-29T12:37:06.8980086Z test_full_candidate_package_registers_all_required_artifacts (test_v41_model_plugin.ModelPluginTests.test_full_candidate_package_registers_all_required_artifacts) ... ok
+2026-11-29T12:37:06.8982027Z test_missing_3d_position_fails_closed (test_v41_model_plugin.ModelPluginTests.test_missing_3d_position_fails_closed) ... ok
+2026-11-29T12:37:06.8983850Z test_nonfinite_transform_is_rejected (test_v41_model_plugin.ModelPluginTests.test_nonfinite_transform_is_rejected) ... ok
+2026-11-29T12:37:06.8991337Z test_review_package_does_not_claim_ready_without_3d_preview (test_v41_model_plugin.ModelPluginTests.test_review_package_does_not_claim_ready_without_3d_preview) ... ok
+2026-11-29T12:37:06.8999164Z test_toolchain_report_lists_exact_versions_and_optional_adapters (test_v41_model_plugin.ModelPluginTests.test_toolchain_report_lists_exact_versions_and_optional_adapters) ... ok
+2026-11-29T12:37:06.9001495Z test_audit_marks_manifest_blocked_without_discarding_existing_diagnostics (test_v41_plan_rules.V41PlanRulesTests.test_audit_marks_manifest_blocked_without_discarding_existing_diagnostics) ... ok
+2026-11-29T12:37:06.9003683Z test_known_orientation_and_spin_count_ambiguities_block_execution (test_v41_plan_rules.V41PlanRulesTests.test_known_orientation_and_spin_count_ambiguities_block_execution) ... ok
+2026-11-29T12:37:06.9006039Z test_orientation_resolution_alone_does_not_silently_resolve_spin_count (test_v41_plan_rules.V41PlanRulesTests.test_orientation_resolution_alone_does_not_silently_resolve_spin_count) ... ok
+2026-11-29T12:37:06.9008177Z test_owner_can_explicitly_retain_all_six_candidates (test_v41_plan_rules.V41PlanRulesTests.test_owner_can_explicitly_retain_all_six_candidates) ... ok
+2026-11-29T12:37:06.9010369Z test_owner_may_select_four_only_by_naming_all_four_candidates (test_v41_plan_rules.V41PlanRulesTests.test_owner_may_select_four_only_by_naming_all_four_candidates) ... ok
+2026-11-29T12:37:06.9012378Z test_select_four_requires_exact_unique_candidate_ids (test_v41_plan_rules.V41PlanRulesTests.test_select_four_requires_exact_unique_candidate_ids) ... ok
+2026-11-29T12:37:06.9702509Z test_cli_plan_validate_run_status_resume_report (test_workflow.WorkflowTests.test_cli_plan_validate_run_status_resume_report) ... ok
+2026-11-29T12:37:06.9784443Z test_cli_preflight_reports_missing_real_runtime_without_submission (test_workflow.WorkflowTests.test_cli_preflight_reports_missing_real_runtime_without_submission) ... ok
+2026-11-29T12:37:06.9789581Z test_cp2k_plan_requires_explicit_non_defaulted_method_and_cell_settings (test_workflow.WorkflowTests.test_cp2k_plan_requires_explicit_non_defaulted_method_and_cell_settings) ... ok
+2026-11-29T12:37:06.9900784Z test_failed_permanent_task_is_not_retried_by_ordinary_resume (test_workflow.WorkflowTests.test_failed_permanent_task_is_not_retried_by_ordinary_resume) ... ok
+2026-11-29T12:37:07.0033970Z test_geo_opt_nonconvergence_does_not_create_energy (test_workflow.WorkflowTests.test_geo_opt_nonconvergence_does_not_create_energy) ... ok
+2026-11-29T12:37:07.0248396Z test_geo_opt_success_dynamically_adds_energy_then_analysis (test_workflow.WorkflowTests.test_geo_opt_success_dynamically_adds_energy_then_analysis) ... ok
+2026-11-29T12:37:07.0365307Z test_infrastructure_failure_is_distinct_and_not_retried_by_resume (test_workflow.WorkflowTests.test_infrastructure_failure_is_distinct_and_not_retried_by_resume) ... ok
+2026-11-29T12:37:07.0369727Z test_input_change_changes_deterministic_task_identity (test_workflow.WorkflowTests.test_input_change_changes_deterministic_task_identity) ... ok
+2026-11-29T12:37:07.0436296Z test_missing_real_adapter_is_not_silently_mocked (test_workflow.WorkflowTests.test_missing_real_adapter_is_not_silently_mocked) ... ok
+2026-11-29T12:37:07.0438496Z test_missing_scientific_parameter_is_not_guessed (test_workflow.WorkflowTests.test_missing_scientific_parameter_is_not_guessed) ... ok
+2026-11-29T12:37:07.0677688Z test_network_loss_persists_job_and_resume_does_not_resubmit_geo_opt (test_workflow.WorkflowTests.test_network_loss_persists_job_and_resume_does_not_resubmit_geo_opt) ... ok
+2026-11-29T12:37:07.0681128Z test_plan_compiles_only_initial_geo_opt (test_workflow.WorkflowTests.test_plan_compiles_only_initial_geo_opt) ... ok
+2026-11-29T12:37:07.0797202Z test_retry_wait_is_not_retried_by_ordinary_resume (test_workflow.WorkflowTests.test_retry_wait_is_not_retried_by_ordinary_resume) ... ok
+2026-11-29T12:37:07.2118585Z test_run_lock_prevents_two_controllers_from_running_same_workflow (test_workflow.WorkflowTests.test_run_lock_prevents_two_controllers_from_running_same_workflow) ... ok
+2026-11-29T12:37:07.2241348Z test_scheduler_completed_with_nonzero_application_exit_is_failure (test_workflow.WorkflowTests.test_scheduler_completed_with_nonzero_application_exit_is_failure) ... ok
+2026-11-29T12:37:07.2425504Z test_submission_intent_and_job_id_are_durable_before_polling (test_workflow.WorkflowTests.test_submission_intent_and_job_id_are_durable_before_polling) ... ok
+2026-11-29T12:37:07.2426407Z 
+2026-11-29T12:37:07.2426802Z ----------------------------------------------------------------------
+2026-11-29T12:37:07.2427439Z Ran 203 tests in 4.106s
+2026-11-29T12:37:07.2427700Z 
+2026-11-29T12:37:07.2427842Z OK (skipped=2)
+2026-11-29T12:37:07.2428123Z {
+2026-11-29T12:37:07.2428392Z   "manifest": "/tmp/tmpl8s5f4t3/manifest.json",
+2026-11-29T12:37:07.2428757Z   "compilation_status": "BLOCKED",
+2026-11-29T12:37:07.2429305Z   "diagnostics": [
+2026-11-29T12:37:07.2429555Z     {
+2026-11-29T12:37:07.2429812Z       "code": "WP1_ORIENTATION_SCOPE_UNRESOLVED",
+2026-11-29T12:37:07.2430152Z       "severity": "error",
+2026-11-29T12:37:07.2430452Z       "field": "tasks.WP1.orientation_scope",
+2026-11-29T12:37:07.2431002Z       "message": "The 15 docking orientations are not scoped as per catalyst or across both systems.",
+2026-11-29T12:37:07.2431526Z       "candidate_values": [
+2026-11-29T12:37:07.2431805Z         "per_catalyst",
+2026-11-29T12:37:07.2432062Z         "across_both_systems"
+2026-11-29T12:37:07.2432319Z       ],
+2026-11-29T12:37:07.2432531Z       "evidence": [
+2026-11-29T12:37:07.2432757Z         {
+2026-11-29T12:37:07.2433051Z           "source": "projects/corr_dft_v4_1/project_profile.json",
+2026-11-29T12:37:07.2433526Z           "field": "tasks.WP1.support_cluster_docking_orientation_count"
+2026-11-29T12:37:07.2433928Z         }
+2026-11-29T12:37:07.2434128Z       ],
+2026-11-29T12:37:07.2434351Z       "blocks_execution": true
+2026-11-29T12:37:07.2434627Z     },
+2026-11-29T12:37:07.2434820Z     {
+2026-11-29T12:37:07.2435059Z       "code": "WP1_FRAGMENT_SPIN_COUNT_MISMATCH",
+2026-11-29T12:37:07.2435376Z       "severity": "error",
+2026-11-29T12:37:07.2435703Z       "field": "tasks.WP1.isolated_fragment_spin_candidate_count",
+2026-11-29T12:37:07.2436743Z       "message": "The explicit isolated-fragment spin list contains 6 candidates, but the WP1 summary states 4. An owner must either retain all detailed candidates or identify exactly four selected candidates; no candidate is inferred.",
+2026-11-29T12:37:07.2437717Z       "detailed_list_count": 6,
+2026-11-29T12:37:07.2437987Z       "summary_count": 4,
+2026-11-29T12:37:07.2438240Z       "candidate_ids": [
+2026-11-29T12:37:07.2438484Z         "Cu13:M2",
+2026-11-29T12:37:07.2438697Z         "Cu13:M4",
+2026-11-29T12:37:07.2439300Z         "Cu13:M6",
+2026-11-29T12:37:07.2439526Z         "Cu20_support:M1",
+2026-11-29T12:37:07.2439774Z         "Cu20_support:M3",
+2026-11-29T12:37:07.2440033Z         "SnCu20_support:M2"
+2026-11-29T12:37:07.2440276Z       ],
+2026-11-29T12:37:07.2440485Z       "allowed_resolutions": [
+2026-11-29T12:37:07.2440748Z         "retain_all_six",
+2026-11-29T12:37:07.2441010Z         "select_four_explicitly"
+2026-11-29T12:37:07.2441268Z       ],
+2026-11-29T12:37:07.2441474Z       "evidence": [
+2026-11-29T12:37:07.2441697Z         {
+2026-11-29T12:37:07.2441980Z           "source": "projects/corr_dft_v4_1/project_profile.json",
+2026-11-29T12:37:07.2442409Z           "field": "tasks.WP1.isolated_fragment_spin_candidates"
+2026-11-29T12:37:07.2442754Z         },
+2026-11-29T12:37:07.2442948Z         {
+2026-11-29T12:37:07.2443230Z           "source": "projects/corr_dft_v4_1/project_profile.json",
+2026-11-29T12:37:07.2443644Z           "field": "tasks.WP1.summary_fragment_single_point_count"
+2026-11-29T12:37:07.2443998Z         }
+2026-11-29T12:37:07.2444192Z       ],
+2026-11-29T12:37:07.2444453Z       "blocks_execution": true
+2026-11-29T12:37:07.2444742Z     }
+2026-11-29T12:37:07.2444933Z   ]
+2026-11-29T12:37:07.2445270Z }
+2026-11-29T12:37:07.2445459Z {
+2026-11-29T12:37:07.2445697Z   "manifest": "/tmp/tmpziqq6wno/manifest.json",
+2026-11-29T12:37:07.2446035Z   "compilation_status": "BLOCKED",
+2026-11-29T12:37:07.2446303Z   "diagnostics": [
+2026-11-29T12:37:07.2446522Z     {
+2026-11-29T12:37:07.2446754Z       "code": "WP1_ORIENTATION_SCOPE_UNRESOLVED",
+2026-11-29T12:37:07.2447069Z       "severity": "error",
+2026-11-29T12:37:07.2447354Z       "field": "tasks.WP1.orientation_scope",
+2026-11-29T12:37:07.2447858Z       "message": "The 15 docking orientations are not scoped as per catalyst or across both systems.",
+2026-11-29T12:37:07.2448345Z       "candidate_values": [
+2026-11-29T12:37:07.2448601Z         "per_catalyst",
+2026-11-29T12:37:07.2448871Z         "across_both_systems"
+2026-11-29T12:37:07.2449253Z       ],
+2026-11-29T12:37:07.2449458Z       "evidence": [
+2026-11-29T12:37:07.2449678Z         {
+2026-11-29T12:37:07.2449947Z           "source": "projects/corr_dft_v4_1/project_profile.json",
+2026-11-29T12:37:07.2450397Z           "field": "tasks.WP1.support_cluster_docking_orientation_count"
+2026-11-29T12:37:07.2450760Z         }
+2026-11-29T12:37:07.2450952Z       ],
+2026-11-29T12:37:07.2451170Z       "blocks_execution": true
+2026-11-29T12:37:07.2451424Z     },
+2026-11-29T12:37:07.2451619Z     {
+2026-11-29T12:37:07.2451861Z       "code": "WP1_FRAGMENT_SPIN_COUNT_MISMATCH",
+2026-11-29T12:37:07.2452175Z       "severity": "error",
+2026-11-29T12:37:07.2452506Z       "field": "tasks.WP1.isolated_fragment_spin_candidate_count",
+2026-11-29T12:37:07.2453542Z       "message": "The explicit isolated-fragment spin list contains 6 candidates, but the WP1 summary states 4. An owner must either retain all detailed candidates or identify exactly four selected candidates; no candidate is inferred.",
+2026-11-29T12:37:07.2454509Z       "detailed_list_count": 6,
+2026-11-29T12:37:07.2454777Z       "summary_count": 4,
+2026-11-29T12:37:07.2455032Z       "candidate_ids": [
+2026-11-29T12:37:07.2455279Z         "Cu13:M2",
+2026-11-29T12:37:07.2455496Z         "Cu13:M4",
+2026-11-29T12:37:07.2455709Z         "Cu13:M6",
+2026-11-29T12:37:07.2455923Z         "Cu20_support:M1",
+2026-11-29T12:37:07.2456173Z         "Cu20_support:M3",
+2026-11-29T12:37:07.2456421Z         "SnCu20_support:M2"
+2026-11-29T12:37:07.2456660Z       ],
+2026-11-29T12:37:07.2456876Z       "allowed_resolutions": [
+2026-11-29T12:37:07.2457142Z         "retain_all_six",
+2026-11-29T12:37:07.2457390Z         "select_four_explicitly"
+2026-11-29T12:37:07.2457649Z       ],
+2026-11-29T12:37:07.2457851Z       "evidence": [
+2026-11-29T12:37:07.2458066Z         {
+2026-11-29T12:37:07.2458349Z           "source": "projects/corr_dft_v4_1/project_profile.json",
+2026-11-29T12:37:07.2458776Z           "field": "tasks.WP1.isolated_fragment_spin_candidates"
+2026-11-29T12:37:07.2459349Z         },
+2026-11-29T12:37:07.2459547Z         {
+2026-11-29T12:37:07.2459838Z           "source": "projects/corr_dft_v4_1/project_profile.json",
+2026-11-29T12:37:07.2460263Z           "field": "tasks.WP1.summary_fragment_single_point_count"
+2026-11-29T12:37:07.2460596Z         }
+2026-11-29T12:37:07.2460795Z       ],
+2026-11-29T12:37:07.2461013Z       "blocks_execution": true
+2026-11-29T12:37:07.2461261Z     }
+2026-11-29T12:37:07.2461457Z   ]
+2026-11-29T12:37:07.2461651Z }
+2026-11-29T12:37:07.2461835Z {
+2026-11-29T12:37:07.2462068Z   "manifest": "/tmp/tmpziqq6wno/resolved.json",
+2026-11-29T12:37:07.2462409Z   "compilation_status": "NEEDS_REVIEW",
+2026-11-29T12:37:07.2462707Z   "remaining_blockers": []
+2026-11-29T12:37:07.2462952Z }
+2026-11-29T12:37:07.4899394Z ##[group]Run python -m pytest -q tests/test_project_pipeline_e2e.py
+2026-11-29T12:37:07.4900312Z [36;1mpython -m pytest -q tests/test_project_pipeline_e2e.py[0m
+2026-11-29T12:37:07.4935006Z shell: /usr/bin/bash -e {0}
+2026-11-29T12:37:07.4935285Z env:
+2026-11-29T12:37:07.4935593Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:37:07.4936076Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-29T12:37:07.4936544Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:37:07.4936955Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:37:07.4937366Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:37:07.4937782Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-29T12:37:07.4938131Z ##[endgroup]
+2026-11-29T12:37:08.6399935Z ...                                                                      [100%]
+2026-11-29T12:37:08.6400795Z 3 passed in 0.95s
+2026-11-29T12:37:08.7129637Z ##[group]Run python -m pytest -q
+2026-11-29T12:37:08.7130019Z [36;1mpython -m pytest -q[0m
+2026-11-29T12:37:08.7162710Z shell: /usr/bin/bash -e {0}
+2026-11-29T12:37:08.7162986Z env:
+2026-11-29T12:37:08.7163286Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:37:08.7163795Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-29T12:37:08.7164274Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:37:08.7164699Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:37:08.7165117Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:37:08.7165522Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-29T12:37:08.7165874Z ##[endgroup]
+2026-11-29T12:37:12.1441433Z s.......................................................................................................................... [ 32%]
+2026-11-29T12:37:18.0255380Z .................................................................... [ 50%]
+2026-11-29T12:37:19.7364779Z ..............................................................ss........ [ 69%]
+2026-11-29T12:37:21.1981392Z ........................................ [ 80%]
+2026-11-29T12:37:22.5826094Z ........................................................................ [ 99%]
+2026-11-29T12:37:22.8856247Z ...                                                                      [100%]
+2026-11-29T12:37:22.8857200Z =============================== warnings summary ===============================
+2026-11-29T12:37:22.8858231Z tests/scientific_planning/test_model_recipe_planner.py::test_finite_cluster_planner_recipe_runs_unchanged_through_real_ase_builder_when_combined
+2026-11-29T12:37:22.8861199Z   /home/runner/work/Computation--pipeline/Computation--pipeline/tests/scientific_planning/test_model_recipe_planner.py:768: UserWarning: SYNTHETIC_T2_TO_T3_FINITE_CLUSTER operation_id=build_finite_metal_cluster builder=ase_finite_metal_cluster atom_count=13 composition={'Cu': 13} sha256=6bbd668f3cce7ca7ca43644184eba73176ac2872d8ff1ff4831cbbbec05b2d07 readback=PASS
+2026-11-29T12:37:22.8863122Z     warnings.warn(receipt_line, UserWarning, stacklevel=1)
+2026-11-29T12:37:22.8863453Z 
+2026-11-29T12:37:22.8864138Z tests/scientific_planning/test_structure_generation_adapter.py::TestStructureGenerationAdapter::test_native_ase_decahedron_octahedron_and_wulff_apis_are_callable
+2026-11-29T12:37:22.8866486Z   /home/runner/work/Computation--pipeline/Computation--pipeline/tests/scientific_planning/test_structure_generation_adapter.py:625: UserWarning: SYNTHETIC_DECAHEDRON_OUTPUT_SHA256=e96115cdf36340d33575211a15d40aa908eff98b5c966593ee8d2dae1c8c4a7f ATOM_COUNT=7
+2026-11-29T12:37:22.8867822Z     warnings.warn(
+2026-11-29T12:37:22.8868002Z 
+2026-11-29T12:37:22.8868684Z tests/scientific_planning/test_structure_generation_adapter.py::TestStructureGenerationAdapter::test_native_ase_decahedron_octahedron_and_wulff_apis_are_callable
+2026-11-29T12:37:22.8870907Z   /home/runner/work/Computation--pipeline/Computation--pipeline/tests/scientific_planning/test_structure_generation_adapter.py:625: UserWarning: SYNTHETIC_OCTAHEDRON_OUTPUT_SHA256=401b0255281a55ac6a0b809e6e844b8b3732e21caeb47403efa96309d6d62964 ATOM_COUNT=19
+2026-11-29T12:37:22.8872273Z     warnings.warn(
+2026-11-29T12:37:22.8872433Z 
+2026-11-29T12:37:22.8872986Z tests/scientific_planning/test_structure_generation_adapter.py::TestStructureGenerationAdapter::test_native_ase_decahedron_octahedron_and_wulff_apis_are_callable
+2026-11-29T12:37:22.8874480Z   /home/runner/work/Computation--pipeline/Computation--pipeline/tests/scientific_planning/test_structure_generation_adapter.py:625: UserWarning: SYNTHETIC_WULFF_OUTPUT_SHA256=61b29facbd9b6447b8279521f39d6074bd1bfa62ba6dcb09633c15f08ed2b68f ATOM_COUNT=13
+2026-11-29T12:37:22.8875542Z     warnings.warn(
+2026-11-29T12:37:22.8875678Z 
+2026-11-29T12:37:22.8876530Z tests/scientific_planning/test_structure_generation_adapter.py::TestStructureGenerationAdapter::test_real_ase_icosahedron_cluster_uses_registered_route_and_readback
+2026-11-29T12:37:22.8878138Z   /home/runner/work/Computation--pipeline/Computation--pipeline/tests/scientific_planning/test_structure_generation_adapter.py:540: UserWarning: SYNTHETIC_CLUSTER_OUTPUT_SHA256=e791dda5a9db66754ac05ba2d3f4ca1ed982696a431f93545d2a05d758ba9d24 ATOM_COUNT=13 COMPOSITION={'Cu': 13}
+2026-11-29T12:37:22.8879458Z     warnings.warn(
+2026-11-29T12:37:22.8879603Z 
+2026-11-29T12:37:22.8880180Z tests/scientific_planning/test_structure_generation_adapter.py::TestStructureGenerationAdapter::test_real_registered_ase_idpp_builder_creates_file_and_readback_receipt
+2026-11-29T12:37:22.8882495Z   /home/runner/work/Computation--pipeline/Computation--pipeline/tests/scientific_planning/test_structure_generation_adapter.py:191: UserWarning: SYNTHETIC_IDPP_BUILDER_RECEIPT builder=neb_initial_path version=ase_version=3.30.0 sha256=ae97350a11acd5a323222da7258de3cc27b049810e139f2f7d15d792a8b17bfb atom_count=3 composition={'H': 2, 'O': 1} atom_ids=['idpp-path-candidate-001:atom:000001', 'idpp-path-candidate-001:atom:000002', 'idpp-path-candidate-001:atom:000003'] readback=PASS
+2026-11-29T12:37:22.8884369Z     warnings.warn(receipt_line, UserWarning, stacklevel=1)
+2026-11-29T12:37:22.8884636Z 
+2026-11-29T12:37:22.8884880Z -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+2026-11-29T12:37:22.8885391Z 375 passed, 3 skipped, 6 warnings, 129 subtests passed in 13.87s
+2026-11-29T12:37:23.1536136Z ##[group]Run python -m compileall -q pipeline_contracts tests examples
+2026-11-29T12:37:23.1536701Z [36;1mpython -m compileall -q pipeline_contracts tests examples[0m
+2026-11-29T12:37:23.1569675Z shell: /usr/bin/bash -e {0}
+2026-11-29T12:37:23.1569945Z env:
+2026-11-29T12:37:23.1570227Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:37:23.1570703Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-29T12:37:23.1571175Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:37:23.1571580Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:37:23.1571984Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T12:37:23.1572390Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-29T12:37:23.1572739Z ##[endgroup]
+2026-11-29T12:37:23.2455550Z Post job cleanup.
+2026-11-29T12:37:23.3747435Z (node:2894) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-29T12:37:23.3749268Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-29T12:37:23.4006129Z Post job cleanup.
+2026-11-29T12:37:23.5014228Z [command]/usr/bin/git version
+2026-11-29T12:37:23.5064679Z git version 2.56.1
+2026-11-29T12:37:23.5110900Z Temporarily overriding HOME='/home/runner/work/_temp/a2dcb557-5260-4eb9-8b7c-b78f6b5b2f4f' before making global git config changes
+2026-11-29T12:37:23.5112545Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-29T12:37:23.5117431Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/Computation--pipeline/Computation--pipeline
+2026-11-29T12:37:23.5185873Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-29T12:37:23.5216157Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-29T12:37:23.5594332Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-29T12:37:23.5624486Z http.https://github.com/.extraheader
+2026-11-29T12:37:23.5638587Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-11-29T12:37:23.5710669Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-29T12:37:23.6040796Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-29T12:37:23.6088398Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-29T12:37:23.6539584Z Cleaning up orphan processes
+2026-11-29T12:37:23.6948904Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, actions/setup-python@v5, actions/upload-artifact@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
