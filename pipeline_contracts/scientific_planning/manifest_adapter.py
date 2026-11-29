@@ -234,6 +234,7 @@ def _record(
         result["source_field"] = deepcopy(claim.get("field"))
         result["source_label"] = deepcopy(claim.get("label"))
         result["source_context"] = deepcopy(claim.get("context"))
+        result["raw_claim"] = deepcopy(dict(claim))
     return result
 
 
