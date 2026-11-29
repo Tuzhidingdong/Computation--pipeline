@@ -5,8 +5,9 @@ Governing objective: TASK_PLAN_v1.0.0.md remains unchanged and authoritative. Th
 ## Repository and branch protection
 
 - Repository: Tuzhidingdong/Computation--pipeline
-- Branch: agent-b/pipeline-mock-contracts-20261127
-- Existing PR #1: Open / Draft / unmerged.
+- Parent PR #1 branch: agent-b/pipeline-mock-contracts-20261127 (base SHA 5e6e26fdf94efbac54182f819f4879c1aafb1d4d)
+- This stacked MD integration branch: feat/pipeline-existing-md-postprocess-20261129
+- Parent PR #1: Open / Draft / unmerged; this branch does not alter it.
 - PR base and main are at the original base SHA cf5adb90cd2e1fc24da2d08fcff160d63cf3574a.
 - BeiLong_HPC, UCAS_hpc, Data_analysis and chem-scitoolkit are read-only dependencies in this phase.
 - No live cluster SSH/SCP, sbatch, production CP2K/DFT/AIMD, cancellation or real output retrieval was performed.
@@ -36,6 +37,23 @@ Governing objective: TASK_PLAN_v1.0.0.md remains unchanged and authoritative. Th
 | SQLite run lock | IMPLEMENTED — unit test | Prevents two processes/controllers from executing one Workflow Run concurrently |
 | Automatic retry loop | NOT IMPLEMENTED | No automatic retry; terminal failures are not restarted by ordinary resume |
 | Real cluster execution | NOT YET VERIFIED | Requires user local config, read-only preflight and separately approved run |
+
+## Existing registered CP2K MD output post-processing
+
+| Capability | Status | Evidence / boundary |
+|---|---|---|
+| Existing Artifact-ID entry point | IMPLEMENTED — synthetic tests | Requires explicit registered Artifact ID and Data_analysis format ID; does not infer a source from its filename |
+| Data_analysis MD dispatcher binding | IMPLEMENTED — contract adapter only | Binds list_md_operations(), md_capabilities(format_id=...) and run_md_operation(operation_id, **parameters); real dispatcher implementation is a separate Data_analysis child-branch dependency |
+| Source Artifact custody / SHA | IMPLEMENTED — injected API tests | Uses Data_analysis resolve_artifact_path(); hashes in 1 MiB chunks; rejects missing IDs, out-of-project paths and SHA mismatches |
+| PBC/cell/units/topology metadata gate | IMPLEMENTED — synthetic tests | Uses operation/capability required_metadata declarations; missing metadata blocks before dispatch; no values are inferred |
+| MD operation and reader execution | UPSTREAM DEPENDENCY — NOT YET LIVE-VERIFIED | Pipeline does not implement readers/RDF/MSD/diffusion or plotting; Data_analysis MD child branch must provide the dispatcher |
+| Output Artifact and Analysis Run lineage | IMPLEMENTED — synthetic contract tests | Requires output Artifact IDs/SHA, re-resolves output bytes, and checks Analysis Run source/output IDs/hashes, operation version and supplied parameters |
+| Evidence Package handoff | IMPLEMENTED — synthetic contract tests | Requires Data_analysis Evidence Package ID/record and exposes it in Pipeline Workflow Run/report |
+| Idempotent repeat | IMPLEMENTED — synthetic tests | Stable request identity reuses the existing Workflow Run and passes a deterministic idempotency key upstream |
+| Existing HPC job reference | IMPLEMENTED | Optional source reference, e.g. UCAS-C1:172158, is passed to the MD dispatcher and Data_analysis provenance |
+| Real UCAS-C1 / Job 172158 acceptance | NOT RUN | Runbook is documented; wait for a published Data_analysis MD child-branch SHA and perform a separate Local Agent acceptance using existing registered inputs only |
+
+The Data_analysis MD child branch currently starts from PR #11 HEAD 1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11; at this SHA the MD dispatcher is not yet present. The verified chem-scitoolkit baseline is main 87a061b309bbb9fdf4461d2d1d2873dbfd8681fb. See docs/MD_POSTPROCESSING_ADAPTER_CONTRACT.md for the exact API/result contract and pinned local acceptance dependencies.
 
 ## Data_analysis Artifact lookup boundary
 
