@@ -38,6 +38,16 @@ Copy .pipeline/runtime.local.example.json to .pipeline/runtime.local.json inside
 
 The CalculationPlan project_root must match data_analysis.project_root in the runtime config. The example plan contains illustrative settings only; replace them with the user's approved scientific method and resources.
 
+## Existing registered MD outputs
+
+Historical MD post-processing starts from registered Data_analysis Artifact IDs and delegates to the Data_analysis MD dispatcher. It does not create a CP2K calculation or submit an HPC job.
+
+    python -m pipeline_contracts.cli md-analyze --project-root PROJECT_ROOT --operation md.rdf --artifact ARTIFACT_ID=FORMAT_ID --parameters-json md-parameters.json --metadata-json md-source-metadata.json --upstream-job-reference UCAS-C1:172158
+
+Repeat --artifact for each registered source. Supply the exact format IDs returned by Data_analysis md_capabilities; Pipeline does not infer input identity or scientific metadata from filenames. See [docs/MD_POSTPROCESSING_ADAPTER_CONTRACT.md](docs/MD_POSTPROCESSING_ADAPTER_CONTRACT.md) for the dispatcher return contract, provenance gates and Windows acceptance runbook.
+
+The MD adapter reports missing dispatcher/library, unsupported inputs and missing PBC/cell/units/topology as explicit blockers. It preserves Analysis Run, registered output Artifact hashes and Evidence Package references. Parsing and packaging do not constitute scientific QC.
+
 ## Resume and reporting
 
     python -m pipeline_contracts.cli status WORKFLOW_RUN_ID --state-db STATE_DB_PATH
