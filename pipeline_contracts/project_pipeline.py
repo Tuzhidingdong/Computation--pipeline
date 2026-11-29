@@ -1581,6 +1581,10 @@ class ProjectPipeline:
 
         builder_class = chem_scitoolkit.get("builder_class")
         validator = chem_scitoolkit.get("validator")
+        expected_builder_commit = "fcdb0405b0336a50bab46947039a700505a2a00a"
+        if (chem_scitoolkit.get("status") != "AVAILABLE"
+                or str(chem_scitoolkit.get("api_commit") or "").lower() != expected_builder_commit):
+            raise ValueError("local input preparation requires the exact reviewed chem-scitoolkit PR #1 Builder commit")
         if not callable(builder_class) or not callable(validator):
             raise ValueError("pinned chem-scitoolkit Builder and parser/linter APIs are required")
         scf = method.get("scf")
@@ -1746,9 +1750,13 @@ class ProjectPipeline:
             })
             return {**record, "record_path": str(report_path)}
         except Exception as exc:
-            input_path.unlink(missing_ok=True)
-            if staged_path is not None:
-                staged_path.unlink(missing_ok=True)
+            # A failed parse/lint has no Artifact record, so remove both local
+            # copies. Once Data_analysis has accepted a registration, preserve
+            # its bytes so its immutable registry row is never left dangling.
+            if not registered_result:
+                input_path.unlink(missing_ok=True)
+                if staged_path is not None:
+                    staged_path.unlink(missing_ok=True)
             record = {
                 "status": "BLOCKED",
                 "project_run_id": run_id,
@@ -1756,6 +1764,13 @@ class ProjectPipeline:
                 "calculation_plan_id": plan.plan_id,
                 "calculation_plan_sha256": plan.sha256,
                 "input_artifact_registered": bool(registered_result),
+                "registered_input_artifact_id": (
+                    str(registered_result.get("artifact_id")) if isinstance(registered_result, Mapping) else None
+                ),
+                "registered_input_sha256": (
+                    str(registered_result.get("sha256")) if isinstance(registered_result, Mapping) else None
+                ),
+                "local_input_preserved_for_registry_custody": bool(registered_result),
                 "diagnostics": [{
                     "code": "CP2K_INPUT_PREPARATION_BLOCKED",
                     "message": f"{type(exc).__name__}: {exc}",
