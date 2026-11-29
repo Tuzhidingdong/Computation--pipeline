@@ -462,6 +462,9 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
             def preview(candidate, path):
                 Path(path).write_bytes(b"SYNTHETIC_TEST preview bytes")
 
+            def fail_preview(candidate, path):
+                raise RuntimeError("SYNTHETIC_TEST preview failure after Artifact registration")
+
             with patch(
                 "pipeline_contracts.scientific_planning.planning_orchestrator.prepare_manifest_model_planning",
                 return_value=planning,
@@ -469,6 +472,16 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
                 "pipeline_contracts.scientific_planning.planning_orchestrator._load_required_model_flow_function",
                 return_value=build,
             ):
+                with self.assertRaisesRegex(RuntimeError, "SYNTHETIC_TEST preview failure"):
+                    pipeline.generate_models(
+                        run_id, None, data_analysis_api=api,
+                        preview_renderer=fail_preview, data_analysis_project_root=da_root,
+                    )
+                # The candidate and source Artifacts are already registered, but
+                # review has not passed; the persisted handoff markers allow a retry.
+                self.assertEqual(len(api.registrations), 1)
+                self.assertEqual(len(api.intake_ids), 1)
+                self.assertEqual(pipeline.lifecycle.stage(run_id, "MODEL_APPROVAL")["status"], "PENDING")
                 result = pipeline.generate_models(
                     run_id, None, data_analysis_api=api,
                     preview_renderer=preview, data_analysis_project_root=da_root,
