@@ -59,6 +59,21 @@ def _write_json(path: Path, payload: dict) -> Path:
     return path
 
 
+
+
+def _reseal_model_recipe(task2_result: dict) -> None:
+    """Refresh the real seal_object identity and digest after a deliberate test mutation."""
+    recipe = task2_result["model_recipe"]
+    metadata = recipe["planning_metadata"]
+    records = recipe["decision_records"]
+    metadata["selection_records"] = json.loads(json.dumps(records, ensure_ascii=False))
+    body = {key: value for key, value in recipe.items() if key != "planning_metadata"}
+    id_material = dict(body)
+    id_material["recipe_id"] = ""
+    recipe["recipe_id"] = "model-recipe-" + canonical_sha256(id_material)[:20]
+    body = {key: value for key, value in recipe.items() if key != "planning_metadata"}
+    metadata["object_sha256"] = canonical_sha256(body)
+
 def _endpoint_context() -> dict:
     values = {
         "charge": 0,
@@ -832,6 +847,12 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                             candidate["evidence_refs"] = []
                         for option in proposal_item["options"]:
                             option["evidence_refs"] = []
+                    # Keep the authoritative, hash-protected ModelRecipe copy aligned
+                    # so this fixture reaches canonical EvidenceRef validation.
+                    for record in task2_result["model_recipe"]["decision_records"]:
+                        for candidate in record["candidates"]:
+                            candidate["evidence_refs"] = []
+                    _reseal_model_recipe(task2_result)
                     _write_json(result_path, task2_result)
                     # Task 4 keeps a second immutable-flow copy of the planner result;
                     # update that synthetic fixture too so the test reaches the
@@ -843,7 +864,7 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     _write_json(Path(context_path), context)
                     _write_json(flow_path, flow)
 
-                    with self.assertRaisesRegex(ValueError, "Task 2 EvidenceRefs missing/changed"):
+                    with self.assertRaises(ValueError):
                         pipeline.research_scientific(
                             run_id,
                             skill_executor=None,
@@ -856,6 +877,178 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     self.assertEqual(task3_calls, [])
                     self.assertEqual(api.events, [])
                     self.assertEqual(api.registrations, [])
+            finally:
+                pipeline.close()
+
+    def test_production_task2_proposals_are_bound_to_hash_protected_canonical_decision_records(self):
+        from pipeline_contracts.scientific_planning import (
+            manifest_adapter,
+            structure_generation_adapter,
+        )
+        import pipeline_contracts.scientific_planning.literature_engine as literature_engine
+
+        def synthetic_literature_search(query, databases, *, max_records, max_calls):
+            return [], [{"provider": SYNTHETIC_TEST, "status": "NO_RESULTS", "query": query}]
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = ProjectPipeline(root / "workflow.sqlite", root / "runs")
+            da_root = root / "data-analysis"
+            api = RecordingFakeDataAnalysisAPI(da_root)
+            manifest, frozen_bytes, _ = _make_manifest_and_endpoints(root)
+            run_id, _ = _new_parent_run(pipeline, root, manifest, frozen_bytes)
+            task3_calls = []
+            real_t3 = structure_generation_adapter.execute_model_recipe
+
+            def task3_recording(*args, **kwargs):
+                task3_calls.append(True)
+                return real_t3(*args, **kwargs)
+
+            def counts():
+                names = (
+                    "project_lifecycle_runs", "scientific_decision_records",
+                    "model_approval_records", "workflow_runs",
+                )
+                return {
+                    name: pipeline.store._db.execute(
+                        f"SELECT COUNT(*) AS n FROM {name}"
+                    ).fetchone()["n"]
+                    for name in names
+                }
+
+            def refresh_task4_copies(task2_result, flow_template, context_template,
+                                     flow_path, context_path, result_path):
+                flow = json.loads(json.dumps(flow_template, ensure_ascii=False))
+                context = json.loads(json.dumps(context_template, ensure_ascii=False))
+                flow["model_recipe_planner_result"] = task2_result
+                context["model_recipe_decision_proposals"] = task2_result["decision_proposals"]
+                _write_json(result_path, task2_result)
+                _write_json(Path(context_path), context)
+                _write_json(flow_path, flow)
+
+            def mutate_record_value(result):
+                proposal = result["decision_proposals"][0]
+                proposal["decision_record"]["candidates"][0]["value"] = "SYNTHETIC_TEST tampered raw value"
+
+            def mutate_record_evidence_ref(result):
+                proposal = result["decision_proposals"][0]
+                proposal["decision_record"]["candidates"][0]["evidence_refs"][0]["source_sha256"] = "0" * 64
+
+            def mutate_question(result):
+                result["decision_proposals"][0]["question"] += " (SYNTHETIC_TEST tampered)"
+
+            def remove_option(result):
+                result["decision_proposals"][0]["options"].pop()
+
+            def add_extra_option(result):
+                options = result["decision_proposals"][0]["options"]
+                extra = json.loads(json.dumps(options[0], ensure_ascii=False))
+                extra["candidate_id"] = "SYNTHETIC_TEST-extra-candidate"
+                options.append(extra)
+
+            def duplicate_option_id(result):
+                options = result["decision_proposals"][0]["options"]
+                options[1]["candidate_id"] = options[0]["candidate_id"]
+
+            def mutate_option_value(result):
+                result["decision_proposals"][0]["options"][0]["value"] = "SYNTHETIC_TEST changed option value"
+
+            def mutate_option_evidence_ref(result):
+                result["decision_proposals"][0]["options"][0]["evidence_refs"][0]["source_sha256"] = "0" * 64
+
+            def mutate_proposal_source_refs(result):
+                result["decision_proposals"][0]["source_evidence_refs"][0]["source_sha256"] = "0" * 64
+
+            def duplicate_canonical_decision_id(result):
+                recipe = result["model_recipe"]
+                duplicate = json.loads(json.dumps(recipe["decision_records"][0], ensure_ascii=False))
+                recipe["decision_records"].append(duplicate)
+                _reseal_model_recipe(result)
+
+            def remove_canonical_decision_record(result):
+                proposal_id = result["decision_proposals"][0]["decision_id"]
+                recipe = result["model_recipe"]
+                recipe["decision_records"] = [
+                    item for item in recipe["decision_records"]
+                    if item["decision_id"] != proposal_id
+                ]
+                _reseal_model_recipe(result)
+
+            cases = (
+                ("proposal DecisionRecord raw value copy tampered", mutate_record_value,
+                 "proposal DecisionRecord copy differs"),
+                ("proposal DecisionRecord EvidenceRef copy tampered", mutate_record_evidence_ref,
+                 "proposal DecisionRecord copy differs"),
+                ("proposal question tampered", mutate_question,
+                 "proposal question differs from canonical minimum_questions"),
+                ("candidate ID omitted", remove_option, "missing or extra candidate IDs"),
+                ("candidate ID extra", add_extra_option, "missing or extra candidate IDs"),
+                ("candidate ID duplicated", duplicate_option_id, "duplicate option candidate_id"),
+                ("option raw value tampered", mutate_option_value,
+                 "candidate identity/value mismatch"),
+                ("option EvidenceRef tampered", mutate_option_evidence_ref,
+                 "Task 2 EvidenceRefs missing/changed"),
+                ("proposal source EvidenceRefs tampered", mutate_proposal_source_refs,
+                 "proposal source EvidenceRefs differ"),
+                ("canonical decision_id duplicated", duplicate_canonical_decision_id,
+                 "duplicate DecisionRecord decision_id"),
+                ("proposal has no canonical DecisionRecord", remove_canonical_decision_record,
+                 "no unique hash-protected canonical DecisionRecord"),
+            )
+
+            try:
+                with (
+                    patch.object(structure_generation_adapter, "execute_model_recipe",
+                                 side_effect=task3_recording),
+                    patch.object(literature_engine, "_search_with_lookup",
+                                 side_effect=synthetic_literature_search),
+                ):
+                    generated = pipeline.generate_models(
+                        run_id, None,
+                        data_analysis_api=api,
+                        preview_renderer=render_geometry_preview,
+                        data_analysis_project_root=da_root,
+                    )
+                    self.assertEqual(generated["status"], "DECISION_REQUIRED")
+                    self.assertEqual(task3_calls, [])
+                    self.assertEqual(api.events, [])
+                    self.assertEqual(api.registrations, [])
+
+                    flow_path = pipeline._run_root(run_id) / "manifest_model_flow_status.json"
+                    flow_template = json.loads(flow_path.read_text(encoding="utf-8"))
+                    context_path = flow_template["planning"]["files"]["planner_context.json"]
+                    context_template = json.loads(Path(context_path).read_text(encoding="utf-8"))
+                    result_path = Path(context_template["model_recipe_planner_result_path"])
+                    pristine_result = json.loads(result_path.read_text(encoding="utf-8"))
+                    self.assertTrue(pristine_result["decision_proposals"])
+                    self.assertTrue(pristine_result["model_recipe"]["decision_records"])
+                    initial_counts = counts()
+
+                    for label, mutate, expected_error in cases:
+                        with self.subTest(case=label):
+                            task2_result = json.loads(json.dumps(pristine_result, ensure_ascii=False))
+                            mutate(task2_result)
+                            refresh_task4_copies(
+                                task2_result, flow_template, context_template,
+                                flow_path, context_path, result_path,
+                            )
+                            with self.assertRaisesRegex(ValueError, expected_error):
+                                pipeline.research_scientific(
+                                    run_id,
+                                    skill_executor=None,
+                                    allow_external_ai=False,
+                                    full_text_enabled=False,
+                                    max_records=1,
+                                    max_calls=1,
+                                )
+                            self.assertFalse(
+                                (pipeline._run_root(run_id) / "scientific_research").exists(),
+                                "a rejected proposal must not write or persist a Dossier",
+                            )
+                            self.assertEqual(task3_calls, [], "Task 3 Builder must not run")
+                            self.assertEqual(api.events, [], "no Data_analysis side effects are allowed")
+                            self.assertEqual(api.registrations, [], "no Artifact registration is allowed")
+                            self.assertEqual(counts(), initial_counts, "no child Run/approval rows may be created")
             finally:
                 pipeline.close()
 

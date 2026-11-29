@@ -411,75 +411,254 @@ def _task2_planning_result(pipeline, run_id, manifest, bundle):
     }
 
 def _task2_dossier_projection(task2, provenance):
-    if not isinstance(task2,Mapping): return [],[],[]
+    if not isinstance(task2, Mapping):
+        return [], [], []
+
+    proposals = task2.get("decision_proposals") or []
+    if not isinstance(proposals, list):
+        raise ValueError("Task 2 decision_proposals must be a list")
+    if not proposals:
+        return [], [], []
+
     from .contracts import validate_object
-    recipe=task2.get("model_recipe")
-    recs=(recipe.get("selection_records") or recipe.get("decision_records") or []) if isinstance(recipe,Mapping) else []
-    by_id={str(x.get("decision_id")):x for x in recs if isinstance(x,Mapping) and x.get("decision_id")}
-    issues=[]; decisions=[]; matrix={}
-    for proposal in task2.get("decision_proposals") or []:
-        if not isinstance(proposal,Mapping): raise ValueError("Task 2 proposal malformed")
-        did=str(proposal.get("decision_id") or ""); subject=str(proposal.get("subject") or "")
-        record=proposal.get("decision_record") or by_id.get(did)
-        if not did or not subject or not isinstance(record,Mapping): raise ValueError("Task 2 canonical DecisionRecord missing")
-        if (record.get("decision_id")!=did or record.get("subject")!=subject or record.get("status")!="AWAITING_USER_APPROVAL"
-            or record.get("selected_value") is not None or record.get("requires_user_approval") is not True):
+
+    recipe = task2.get("model_recipe")
+    if not isinstance(recipe, Mapping):
+        raise ValueError("Task 2 hash-protected ModelRecipe missing")
+    metadata = recipe.get("planning_metadata")
+    if not isinstance(metadata, Mapping):
+        raise ValueError("Task 2 ModelRecipe planning metadata missing")
+    declared_recipe_sha = str(metadata.get("object_sha256") or "").lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", declared_recipe_sha):
+        raise ValueError("Task 2 ModelRecipe canonical SHA-256 missing or malformed")
+    recipe_body = {key: value for key, value in recipe.items() if key != "planning_metadata"}
+    if canonical_sha256(recipe_body) != declared_recipe_sha:
+        raise ValueError("Task 2 ModelRecipe canonical SHA-256 does not match its payload")
+    if (provenance.get("model_recipe_sha256_status") != "VERIFIED"
+            or str(provenance.get("model_recipe_sha256") or "").lower() != declared_recipe_sha):
+        raise ValueError("Task 2 ModelRecipe canonical DecisionRecords are not hash-verified")
+    validate_object(recipe, "ModelRecipe")
+
+    # decision_records is part of the ModelRecipe body covered by object_sha256.
+    # planning_metadata.selection_records is a redundant index, not an independent
+    # authority; require it to be an exact mirror before using the hash-protected body.
+    canonical_records = recipe.get("decision_records")
+    selection_records = metadata.get("selection_records")
+    if (not isinstance(canonical_records, list) or not isinstance(selection_records, list)
+            or canonical_sha256(selection_records) != canonical_sha256(canonical_records)):
+        raise ValueError("Task 2 ModelRecipe selection_records differ from hash-protected decision_records")
+
+    by_id = {}
+    for record in canonical_records:
+        if not isinstance(record, Mapping):
+            raise ValueError("Task 2 ModelRecipe DecisionRecord is malformed")
+        decision_id = record.get("decision_id")
+        if (not isinstance(decision_id, str) or not decision_id.strip()
+                or decision_id != decision_id.strip()):
+            raise ValueError("Task 2 ModelRecipe DecisionRecord has an invalid decision_id")
+        if decision_id in by_id:
+            raise ValueError("Task 2 ModelRecipe contains duplicate DecisionRecord decision_id")
+        validate_object(record, "DecisionRecord")
+        by_id[decision_id] = record
+
+    issues = []
+    decisions = []
+    matrix = {}
+    seen_proposals = set()
+    for proposal in proposals:
+        if not isinstance(proposal, Mapping):
+            raise ValueError("Task 2 proposal malformed")
+        did = proposal.get("decision_id")
+        subject = proposal.get("subject")
+        if (not isinstance(did, str) or not did.strip() or did != did.strip()
+                or not isinstance(subject, str) or not subject.strip()):
+            raise ValueError("Task 2 proposal decision identity missing")
+        if did in seen_proposals:
+            raise ValueError("Task 2 contains duplicate proposal decision_id")
+        seen_proposals.add(did)
+
+        record = by_id.get(did)
+        if not isinstance(record, Mapping):
+            raise ValueError("Task 2 proposal has no unique hash-protected canonical DecisionRecord")
+        proposal_record = proposal.get("decision_record")
+        if (not isinstance(proposal_record, Mapping)
+                or canonical_sha256(proposal_record) != canonical_sha256(record)):
+            raise ValueError("Task 2 proposal DecisionRecord copy differs from canonical ModelRecipe record")
+
+        if (record.get("decision_id") != did or record.get("subject") != subject
+                or record.get("status") != "AWAITING_USER_APPROVAL"
+                or record.get("selected_value") is not None
+                or record.get("requires_user_approval") is not True):
             raise ValueError("Task 2 decision identity/approval status invalid")
-        candidates=record.get("candidates"); views=proposal.get("options")
-        if not isinstance(candidates,list) or not candidates or not isinstance(views,list): raise ValueError("Task 2 alternatives missing")
-        view_by_id={str(x.get("candidate_id")):x for x in views if isinstance(x,Mapping) and x.get("candidate_id")}
-        options=[]; refs_union={}
-        for cand in candidates:
-            cid=str(cand.get("candidate_id") or ""); view=view_by_id.get(cid)
-            if not cid or not view or canonical_sha256(cand.get("value"))!=canonical_sha256(view.get("value")):
+
+        minimum_questions = record.get("minimum_questions")
+        if not isinstance(minimum_questions, list):
+            raise ValueError("Task 2 canonical DecisionRecord minimum_questions missing")
+        matching_questions = [
+            item for item in minimum_questions
+            if isinstance(item, Mapping) and item.get("field_path") == subject
+        ]
+        if len(matching_questions) != 1:
+            raise ValueError("Task 2 canonical DecisionRecord question is missing or ambiguous")
+        canonical_question = matching_questions[0].get("question")
+        if (not isinstance(canonical_question, str) or not canonical_question.strip()
+                or proposal.get("question") != canonical_question):
+            raise ValueError("Task 2 proposal question differs from canonical minimum_questions")
+
+        record_source_refs = record.get("source_evidence_refs")
+        if not isinstance(record_source_refs, list):
+            raise ValueError("Task 2 canonical DecisionRecord source EvidenceRefs missing")
+        if ("source_evidence_refs" in proposal
+                and canonical_sha256(proposal.get("source_evidence_refs")) != canonical_sha256(record_source_refs)):
+            raise ValueError("Task 2 proposal source EvidenceRefs differ from canonical DecisionRecord")
+
+        candidates = record.get("candidates")
+        views = proposal.get("options")
+        if not isinstance(candidates, list) or not candidates or not isinstance(views, list):
+            raise ValueError("Task 2 alternatives missing")
+
+        candidate_by_id = {}
+        for candidate in candidates:
+            if not isinstance(candidate, Mapping):
+                raise ValueError("Task 2 canonical candidate malformed")
+            candidate_id = candidate.get("candidate_id")
+            if not isinstance(candidate_id, str) or not candidate_id.strip():
+                raise ValueError("Task 2 canonical candidate_id missing")
+            if candidate_id in candidate_by_id:
+                raise ValueError("Task 2 canonical DecisionRecord contains duplicate candidate_id")
+            candidate_by_id[candidate_id] = candidate
+
+        view_by_id = {}
+        for view in views:
+            if not isinstance(view, Mapping):
+                raise ValueError("Task 2 proposal option malformed")
+            candidate_id = view.get("candidate_id")
+            if not isinstance(candidate_id, str) or not candidate_id.strip():
+                raise ValueError("Task 2 proposal option candidate_id missing")
+            if candidate_id in view_by_id:
+                raise ValueError("Task 2 proposal contains duplicate option candidate_id")
+            view_by_id[candidate_id] = view
+
+        if set(view_by_id) != set(candidate_by_id):
+            raise ValueError("Task 2 proposal options have missing or extra candidate IDs")
+
+        options = []
+        refs_union = {}
+        for cid, candidate in candidate_by_id.items():
+            view = view_by_id[cid]
+            if ("value" not in candidate or "value" not in view
+                    or canonical_sha256(candidate.get("value")) != canonical_sha256(view.get("value"))):
                 raise ValueError("Task 2 candidate identity/value mismatch")
-            refs=cand.get("evidence_refs") or []
-            if not refs or canonical_sha256(refs)!=canonical_sha256(view.get("evidence_refs") or []): raise ValueError("Task 2 EvidenceRefs missing/changed")
-            clean_refs=[]; ids=[]
+
+            refs = candidate.get("evidence_refs")
+            view_refs = view.get("evidence_refs")
+            if (not isinstance(refs, list) or not refs
+                    or not isinstance(view_refs, list)
+                    or canonical_sha256(refs) != canonical_sha256(view_refs)):
+                raise ValueError("Task 2 EvidenceRefs missing/changed")
+
+            clean_refs = []
+            ids = []
             for ref in refs:
-                validate_object(ref,"EvidenceRef"); eid=str(ref.get("evidence_id") or ""); loc=ref.get("locator")
-                if not eid or not re.fullmatch(r"[0-9a-fA-F]{64}", str(ref.get("source_sha256") or "")) or not isinstance(loc,Mapping) or not loc.get("kind") or not loc.get("value"):
+                validate_object(ref, "EvidenceRef")
+                eid = str(ref.get("evidence_id") or "")
+                loc = ref.get("locator")
+                if (not eid or not re.fullmatch(r"[0-9a-fA-F]{64}", str(ref.get("source_sha256") or ""))
+                        or not isinstance(loc, Mapping) or not loc.get("kind") or not loc.get("value")):
                     raise ValueError("Task 2 EvidenceRef lacks source SHA/locator")
-                clean=json.loads(json.dumps(dict(ref),ensure_ascii=False))
-                if eid in refs_union and canonical_sha256(refs_union[eid])!=canonical_sha256(clean): raise ValueError("Conflicting reused Task 2 Evidence ID")
-                refs_union[eid]=clean; clean_refs.append(clean); ids.append(eid)
-            if len(ids)!=len(set(ids)): raise ValueError("Repeated Evidence ID in Task 2 candidate")
-            options.append({"option_id":cid,"candidate_id":cid,"label":cid,"value":cand["value"],
-                "declared_by":"Task 2 ModelRecipe Planner","proposal_origin":"TASK2_MODEL_RECIPE_PLANNER",
-                "supporting_evidence_ids":[],"challenging_evidence_ids":[],
-                "source_evidence_ids":sorted(set(ids)),"source_evidence_refs":clean_refs,"evidence_refs":clean_refs,
-                "evidence_relation":"CANDIDATE_SOURCE_PROVENANCE_ONLY","polarity":"UNASSESSED","assessment_status":"NOT_ASSESSED",
-                "advantages":view.get("advantages") or [],"disadvantages":view.get("disadvantages") or [],"impact":view.get("impact") or []})
-        if set(view_by_id)!={str(x.get("candidate_id")) for x in candidates}: raise ValueError("Unpaired Task 2 candidate view")
-        issue_id=_stable_id("task2-issue",{"run":provenance.get("project_run_id"),"decision":did,"subject":subject})
-        issues.append({"issue_id":issue_id,"source":{"source_type":"Task 2 ModelRecipe Planner","decision_id":did,
-            "model_recipe_sha256":provenance.get("model_recipe_sha256"),"planning_bundle_sha256":provenance.get("planning_bundle_sha256"),
-            "manifest_sha256":provenance.get("manifest_sha256")},"affected_fields":[subject],
-            "related_planning_objects":["ModelRecipe","PlanningBundle"],"description":str(proposal.get("question") or subject),
-            "classification":"GENUINE_SCIENTIFIC_DECISION","classification_basis":"Task 2 retained source-linked alternatives without selecting a winner.",
-            "current_status":"REQUIRES_SCIENTIFIC_DECISION","source_resolution":None,"evidence_ids":sorted(refs_union)})
-        decisions.append({"decision_id":did,"issue_id":issue_id,"subject":subject,"question":str(proposal.get("question") or subject),
-            "status":"PROPOSED","approval_status":"PENDING","options":options,"option_enumeration_status":"DECLARED",
-            "assessment":{"status":"NO_RECOMMENDATION_INSUFFICIENT_EVIDENCE","option_id":None,"confidence":"INSUFFICIENT",
-                "reason":"Candidate refs are source provenance only; no scientific support/challenge/reliability/applicability assessment was made.",
-                "evidence_ids":[],"uncertainties":["EvidenceRefs do not establish SUPPORTS/CHALLENGES polarity.","Publication reliability and method applicability remain UNASSESSED."]},
-            "requires_user_approval":True,"selected_option_id":None,"affected_planning_objects":["ModelRecipe","PlanningBundle"],
-            "source_evidence_refs":sorted(refs_union.values(),key=lambda x:x["evidence_id"]),"task2_decision_record":dict(record),
-            "planning_provenance":{k:provenance.get(k) for k in ("model_recipe_sha256","planning_bundle_sha256","manifest_sha256")}})
-        for eid,ref in refs_union.items():
-            matrix[eid]={"evidence_id":eid,"paper_record_id":"manifest-source-"+eid,"databases":["frozen_manifest"],
-                "publication_status":"NOT_APPLICABLE","retraction_status":"NOT_APPLICABLE","access_status":"FROZEN_DOCX_SOURCE_BYTES_HASH_PINNED",
-                "identity_verification":{"status":"SOURCE_DOCUMENT_SHA256_PINNED","source_sha256":ref["source_sha256"]},
-                "claim_assessments":[],
-                "record_content_sha256":None,"source_content_sha256":ref["source_sha256"],"full_text_sha256":ref["source_sha256"],
-                "full_text_sha256_scope":"Frozen DOCX bytes; not literature full-text acquisition","locator":dict(ref["locator"]),
-                "source_urls":[ref["source_uri"]] if ref.get("source_uri") else [],"source_evidence_ref":ref,
-                "polarity":"UNASSESSED","publication_reliability":"NOT_ASSESSED","study_design":"NOT_ASSESSED",
-                "method_applicability":"NOT_ASSESSED","direct_applicability":"NOT_ASSESSED","independence":"NOT_ASSESSED",
-                "limitations":["Manifest source bytes only; no journal full-text acquisition or scientific assessment is implied."]}
-    return issues,decisions,list(matrix.values())
+                clean = json.loads(json.dumps(dict(ref), ensure_ascii=False))
+                if eid in refs_union and canonical_sha256(refs_union[eid]) != canonical_sha256(clean):
+                    raise ValueError("Conflicting reused Task 2 Evidence ID")
+                refs_union[eid] = clean
+                clean_refs.append(clean)
+                ids.append(eid)
+            if len(ids) != len(set(ids)):
+                raise ValueError("Repeated Evidence ID in Task 2 candidate")
 
+            # The Dossier payload is built only from the canonical candidate. The
+            # proposal option is used above solely as a consistency witness.
+            options.append({
+                "option_id": cid, "candidate_id": cid, "label": cid, "value": candidate["value"],
+                "declared_by": "Task 2 ModelRecipe Planner", "proposal_origin": "TASK2_MODEL_RECIPE_PLANNER",
+                "supporting_evidence_ids": [], "challenging_evidence_ids": [],
+                "source_evidence_ids": sorted(set(ids)), "source_evidence_refs": clean_refs,
+                "evidence_refs": clean_refs,
+                "evidence_relation": "CANDIDATE_SOURCE_PROVENANCE_ONLY",
+                "polarity": "UNASSESSED", "assessment_status": "NOT_ASSESSED",
+                "advantages": candidate.get("advantages") or [],
+                "disadvantages": candidate.get("disadvantages") or [],
+                "impact": candidate.get("impact") or [],
+            })
 
+        if canonical_sha256(list(refs_union.values())) != canonical_sha256(record_source_refs):
+            raise ValueError("Task 2 canonical DecisionRecord source EvidenceRefs do not match its candidates")
+
+        issue_id = _stable_id("task2-issue", {
+            "run": provenance.get("project_run_id"), "decision": did, "subject": subject,
+        })
+        issues.append({
+            "issue_id": issue_id,
+            "source": {
+                "source_type": "Task 2 ModelRecipe Planner", "decision_id": did,
+                "model_recipe_sha256": provenance.get("model_recipe_sha256"),
+                "planning_bundle_sha256": provenance.get("planning_bundle_sha256"),
+                "manifest_sha256": provenance.get("manifest_sha256"),
+            },
+            "affected_fields": [subject],
+            "related_planning_objects": ["ModelRecipe", "PlanningBundle"],
+            "description": canonical_question,
+            "classification": "GENUINE_SCIENTIFIC_DECISION",
+            "classification_basis": "Task 2 retained source-linked alternatives without selecting a winner.",
+            "current_status": "REQUIRES_SCIENTIFIC_DECISION",
+            "source_resolution": None,
+            "evidence_ids": sorted(refs_union),
+        })
+        decisions.append({
+            "decision_id": did, "issue_id": issue_id, "subject": subject,
+            "question": canonical_question, "status": "PROPOSED", "approval_status": "PENDING",
+            "options": options, "option_enumeration_status": "DECLARED",
+            "assessment": {
+                "status": "NO_RECOMMENDATION_INSUFFICIENT_EVIDENCE", "option_id": None,
+                "confidence": "INSUFFICIENT",
+                "reason": "Candidate refs are source provenance only; no scientific support/challenge/reliability/applicability assessment was made.",
+                "evidence_ids": [],
+                "uncertainties": [
+                    "EvidenceRefs do not establish SUPPORTS/CHALLENGES polarity.",
+                    "Publication reliability and method applicability remain UNASSESSED.",
+                ],
+            },
+            "requires_user_approval": True, "selected_option_id": None,
+            "affected_planning_objects": ["ModelRecipe", "PlanningBundle"],
+            "source_evidence_refs": sorted(refs_union.values(), key=lambda item: item["evidence_id"]),
+            "task2_decision_record": json.loads(json.dumps(dict(record), ensure_ascii=False)),
+            "planning_provenance": {
+                key: provenance.get(key)
+                for key in ("model_recipe_sha256", "planning_bundle_sha256", "manifest_sha256")
+            },
+        })
+        for eid, ref in refs_union.items():
+            matrix[eid] = {
+                "evidence_id": eid, "paper_record_id": "manifest-source-" + eid,
+                "databases": ["frozen_manifest"], "publication_status": "NOT_APPLICABLE",
+                "retraction_status": "NOT_APPLICABLE",
+                "access_status": "FROZEN_DOCX_SOURCE_BYTES_HASH_PINNED",
+                "identity_verification": {
+                    "status": "SOURCE_DOCUMENT_SHA256_PINNED", "source_sha256": ref["source_sha256"],
+                },
+                "claim_assessments": [], "record_content_sha256": None,
+                "source_content_sha256": ref["source_sha256"], "full_text_sha256": ref["source_sha256"],
+                "full_text_sha256_scope": "Frozen DOCX bytes; not literature full-text acquisition",
+                "locator": dict(ref["locator"]),
+                "source_urls": [ref["source_uri"]] if ref.get("source_uri") else [],
+                "source_evidence_ref": ref, "polarity": "UNASSESSED",
+                "publication_reliability": "NOT_ASSESSED", "study_design": "NOT_ASSESSED",
+                "method_applicability": "NOT_ASSESSED", "direct_applicability": "NOT_ASSESSED",
+                "independence": "NOT_ASSESSED",
+                "limitations": [
+                    "Manifest source bytes only; no journal full-text acquisition or scientific assessment is implied.",
+                ],
+            }
+    return issues, decisions, list(matrix.values())
 
 def detect_scientific_issues(
     manifest: Mapping[str, Any],
