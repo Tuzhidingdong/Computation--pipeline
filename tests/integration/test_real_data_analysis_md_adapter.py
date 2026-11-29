@@ -506,12 +506,22 @@ def test_real_data_analysis_rdf_msd_pipeline_contract(
         "fixture_class": "SYNTHETIC_NOT_UCAS",
         "trajectory_role": "positions",
         "topology_mode": "xyz_atom_labels",
+        "topology": {"mode": "xyz_atom_labels", "atom_order": "explicit fixture order"},
         "position_unit": "angstrom",
+        "units": {"position": "angstrom", "time": "ps"},
         "cell_mode": "constant",
         "cell_dimensions_angstrom": [12.0, 12.0, 12.0, 90.0, 90.0, 90.0],
+        "cell": {
+            "mode": "constant",
+            "dimensions_angstrom": [12.0, 12.0, 12.0, 90.0, 90.0, 90.0],
+            "pbc": [True, True, True],
+        },
         "pbc": [True, True, True],
         "time_step_ps": 0.5,
         "coordinates_unwrapped": True,
+        "selection": "index 0:4",
+        "selection_a": "index 0:2",
+        "selection_b": "index 2:4",
         "selection_basis": "explicit ASE fixture atom indices",
     }
     rdf_parameters = {
@@ -562,6 +572,9 @@ def test_real_data_analysis_rdf_msd_pipeline_contract(
         before_blocked = _record_counts(da_project)
         incomplete_metadata = dict(source_metadata)
         incomplete_metadata.pop("pbc")
+        incomplete_cell = dict(incomplete_metadata["cell"])
+        incomplete_cell.pop("pbc")
+        incomplete_metadata["cell"] = incomplete_cell
         blocked = _run_operation(
             store, da_project, artifact_id, format_id,
             "md.rdf", rdf_parameters, incomplete_metadata,
