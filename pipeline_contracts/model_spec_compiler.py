@@ -18,7 +18,7 @@ REGISTERED_MODEL_PLUGINS = {
         "builder": "projects.corr_dft_v4_1.model_plugin.builder:build_candidates",
     }
 }
-GRAPH_FIELDS = ("atoms", "bonds", "fragments", "expected", "donor_atoms")
+GRAPH_FIELDS = ("atoms", "bonds", "fragments", "expected")
 
 
 @dataclass(frozen=True)
