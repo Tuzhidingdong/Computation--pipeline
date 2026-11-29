@@ -17,6 +17,10 @@ from .object_adapters import method_plan_object, build_qc_gates, build_resource_
 from .plugin_registry import engine_planning, MODEL_PLUGIN_REGISTRY, plugin_capability_status
 from .research_planner import build_research_plan
 from .execution_modes import agent_a_execution_mode, planning_mode_fields
+from .dft_config_library import (
+    infer_system_family,
+    resolve_dft_configuration,
+)
 
 
 def _sha(path: str | Path) -> str:
@@ -667,7 +671,9 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
             "files": {name: str(Path(planning_directory) / name) for name in (
                 "scientific_intent.json", "research_plan.json", "model_recipe.json",
                 "method_plan.json", "execution_plan.json", "qc_plan.json",
-                "planning_bundle.json", "planning_index.json", "planner_context.json")},
+                "planning_bundle.json", "planning_index.json", "planner_context.json",
+                "dft_method_selection_report.json",
+            ) if (Path(planning_directory) / name).is_file()},
             "missing_items": missing,
             "questions": [item["minimum_question"] for item in missing],
             "model_plugin_status": (existing_context.get("model_plugin_result") or {}).get("status"),
@@ -1006,8 +1012,136 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
     )
 
     method_config = dict(config.get("method") or {})
-    method_sources = _method_sources(method_config, manifest, profile_ref, structure_mapping)
     task_type = str(config.get("task_type") or "")
+    dft_profile_config = method_config.get("dft_profile", config.get("dft_profile", {}))
+    if not isinstance(dft_profile_config, Mapping):
+        raise ValueError("method.dft_profile must be an object")
+    declared_engine = str(
+        method_config.get("engine") or config.get("engine")
+        or ("cp2k" if dft_profile_config else "")
+    ).casefold()
+    # Reuse the existing Literature Decision Dossier approval path. The
+    # approved override already binds a persisted DecisionRecord ID/SHA; it
+    # must not be replaced by an ad-hoc profile approval channel.
+    def _dft_decision_field(item: Mapping[str, Any]) -> str:
+        field_path = str(item.get("subject") or "")
+        return field_path.removeprefix("scientific_planning.")
+    dft_profile_override = next((
+        item for item in approved_decision_objects
+        if _dft_decision_field(item) == "method.dft_profile"
+        and item.get("status") == "APPROVED_BY_USER"
+        and isinstance(item.get("selected_value"), Mapping)
+    ), None)
+    if dft_profile_override is not None:
+        dft_profile_config = {
+            **dict(dft_profile_config),
+            **deepcopy(dict(dft_profile_override["selected_value"])),
+        }
+    dft_project_override = next((
+        item for item in approved_decision_objects
+        if _dft_decision_field(item).startswith(
+            "method.dft_profile.project_overrides."
+        ) and item.get("status") == "APPROVED_BY_USER"
+    ), None)
+    explicit_family = str(dft_profile_config.get("system_family") or "").strip() or None
+    if explicit_family is None:
+        selected_families = dft_profile_config.get("system_families")
+        if isinstance(selected_families, list) and len(selected_families) == 1:
+            explicit_family = str(selected_families[0])
+    inferred_family = infer_system_family(config.get("model"), structure_mapping)
+    dft_system_family = explicit_family or inferred_family
+    profile_approval = (
+        dft_profile_config.get("profile_approval")
+        if isinstance(dft_profile_config.get("profile_approval"), Mapping) else None
+    )
+    if profile_approval is None and dft_profile_override is not None:
+        selected_profile = dft_profile_override["selected_value"]
+        profile_approval = {
+            "approved": True,
+            "profile_id": selected_profile.get("profile_id"),
+            "profile_sha256": selected_profile.get("profile_sha256"),
+            "decision_status": "APPROVED_BY_USER",
+            "approval_ref": deepcopy(dft_profile_override.get("approval_ref")),
+        }
+    override_approval = (
+        dft_profile_config.get("override_approval")
+        if isinstance(dft_profile_config.get("override_approval"), Mapping) else None
+    )
+    if override_approval is None and dft_project_override is not None:
+        override_approval = {
+            "approved": True,
+            "decision_status": "APPROVED_BY_USER",
+            "approval_ref": deepcopy(dft_project_override.get("approval_ref")),
+        }
+    dft_resolution = {
+        "status": "NOT_REQUESTED", "system_family": dft_system_family,
+        "calculation_task": None, "method_sources": [],
+        "source_evidence_refs": [], "decision_record": None,
+        "plan_metadata": None,
+        "report": {"status": "NOT_REQUESTED",
+                   "note": "DFT profile lookup is only active for CP2K method planning."},
+    }
+    if declared_engine == "cp2k":
+        dft_resolution = resolve_dft_configuration(
+            profile_id=(str(dft_profile_config.get("profile_id"))
+                        if dft_profile_config.get("profile_id") else None),
+            system_family=dft_system_family,
+            calculation_task=task_type,
+            project_overrides=(dft_profile_config.get("project_overrides")
+                               if isinstance(dft_profile_config.get("project_overrides"), Mapping) else {}),
+            override_approval=override_approval,
+            profile_approval=profile_approval,
+            available_evidence_ids=[str(item.get("evidence_id")) for item in all_refs
+                                    if isinstance(item, Mapping) and item.get("evidence_id")],
+        )
+        for reference in dft_resolution.get("source_evidence_refs", []):
+            if not isinstance(reference, Mapping):
+                raise TypeError("DFT profile resolver returned a malformed EvidenceRef")
+            validate_object(dict(reference), "EvidenceRef")
+            evidence_id = str(reference.get("evidence_id") or "")
+            if evidence_id and evidence_id not in {str(item.get("evidence_id")) for item in all_refs}:
+                all_refs.append(dict(reference))
+        decision = dft_resolution.get("decision_record")
+        if isinstance(decision, Mapping):
+            decision = deepcopy(dict(decision))
+            # Retain the exact source references supplied with the approved
+            # Dossier decision, in addition to the pinned upstream profile refs.
+            decision_refs = list(decision.get("source_evidence_refs") or [])
+            decision_ids = {str(item.get("evidence_id")) for item in decision_refs}
+            approval_evidence_refs = []
+            for approved_dft_decision in (dft_profile_override, dft_project_override):
+                if isinstance(approved_dft_decision, Mapping):
+                    approval_evidence_refs.extend(
+                        approved_dft_decision.get("source_evidence_refs", [])
+                    )
+            for reference in approval_evidence_refs:
+                if isinstance(reference, Mapping):
+                    evidence_id = str(reference.get("evidence_id") or "")
+                    if evidence_id and evidence_id not in decision_ids:
+                        decision_refs.append(dict(reference))
+                        decision_ids.add(evidence_id)
+            for reference in all_refs:
+                if str(reference.get("evidence_id") or "") in {
+                    str((dft_profile_config.get("profile_approval") or {}).get("evidence_id") or ""),
+                    str((dft_profile_config.get("override_approval") or {}).get("evidence_id") or ""),
+                } and str(reference.get("evidence_id")) not in decision_ids:
+                    decision_refs.append(dict(reference))
+                    decision_ids.add(str(reference.get("evidence_id")))
+            decision["source_evidence_refs"] = decision_refs
+            dft_resolution["source_evidence_refs"] = deepcopy(decision_refs)
+            if dft_resolution.get("plan_metadata"):
+                dft_resolution["plan_metadata"]["source_evidence_ids"] = [
+                    str(item.get("evidence_id")) for item in decision_refs
+                ]
+            if dft_resolution.get("plan_metadata") and isinstance(decision.get("selected_value"), Mapping):
+                decision["selected_value"] = {
+                    **dict(decision["selected_value"]),
+                    **deepcopy(dict(dft_resolution["plan_metadata"])),
+                }
+            validate_object(decision, "DecisionRecord")
+            dft_resolution["decision_record"] = decision
+    method_sources = _method_sources(method_config, manifest, profile_ref, structure_mapping)
+    method_sources.extend(deepcopy(dft_resolution.get("method_sources") or []))
     engine_request = _engine_request(
         config, structure_mapping, method_sources,
         runtime_verified_version=runtime_verified_version,
@@ -1071,6 +1205,38 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
     resource_raw = engine_result["resource_plan"]
     qc_raw = engine_result["qc_contract"]
     method_decisions, method_gaps = _method_decisions(method_raw, all_refs)
+    dft_decision = dft_resolution.get("decision_record")
+    if isinstance(dft_decision, Mapping):
+        method_decisions.append(dict(dft_decision))
+    if dft_resolution.get("status") in {
+        "NO_APPLICABLE_PROFILE", "PROFILE_NOT_FOUND", "PROFILE_FAMILY_MISMATCH",
+        "PROFILE_TASK_MISMATCH", "BLOCKED_PROFILE_LAYER_CONFLICT",
+        "SYSTEM_FAMILY_UNRESOLVED", "UNSUPPORTED_TASK",
+    } and (dft_system_family or dft_profile_config.get("profile_id")):
+        method_gaps.append(evidence_gap(
+            "DFT_PROFILE_RESOLUTION_BLOCKED",
+            "MethodPlan.parameters.dft_configuration_profile",
+            str((dft_resolution.get("report") or {}).get("missing_information")
+                or dft_resolution.get("status")),
+            "Resolve the DFT profile family, task, candidate selection or layer conflict through the existing Project Run decision process.",
+            all_refs,
+        ))
+    elif dft_resolution.get("status") == "PROFILE_REVIEW_REQUIRED":
+        method_gaps.append(evidence_gap(
+            "DFT_PROFILE_AWAITING_APPROVAL",
+            "MethodPlan.parameters.dft_configuration_profile",
+            "Applicable DFT profiles are reference/candidate data and are not owner-approved for this project.",
+            "Review the per-target DFT method-selection report and approve one exact profile through the existing Decision Dossier.",
+            all_refs,
+        ))
+    elif dft_resolution.get("status") == "PROFILE_APPROVED_FOR_PROJECT_NOT_RUNTIME_VALIDATED":
+        method_gaps.append(evidence_gap(
+            "DFT_PROFILE_RUNTIME_VALIDATION_REQUIRED",
+            "MethodPlan.parameters.dft_configuration_profile",
+            "The selected profile is owner-approved for this project, but this target family/task has no complete runtime, basis/potential/XC compatibility and convergence validation record.",
+            "Verify the exact CP2K executable, actual BASIS/POTENTIAL files and SHA-256 values, per-element KIND/basis/potential/XC compatibility, and scope-specific cutoff/basis convergence before promoting this profile to VALIDATED_FOR_SCOPE.",
+            all_refs,
+        ))
     # Existing CalculationPlan v1.0 requires these exact source-backed fields.
     # Check the runtime projection contract now, so a MethodPlan cannot be READY
     # while one of its required CP2K fields is absent or merely proposed.
@@ -1128,6 +1294,9 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
                 ))
     readiness_gaps.extend(method_gaps)
     method_source_refs = _source_refs_for_method(method_raw.get("fields") or {}, all_refs)
+    for reference in dft_resolution.get("source_evidence_refs", []):
+        if isinstance(reference, Mapping) and reference not in method_source_refs:
+            method_source_refs.append(dict(reference))
     mock_execution = str((config.get("execution") or {}).get("backend") or "").casefold() == "mock"
     method_fields_resolved = (
         not method_raw.get("missing_fields")
@@ -1424,6 +1593,20 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
         )
     out_dir = run_root / "scientific_planning" / bundle_id
     out_dir.mkdir(parents=True, exist_ok=True)
+    dft_report_path = out_dir / "dft_method_selection_report.json"
+    write_immutable_json(dft_report_path, {
+        "schema_version": "1.0.0",
+        "project_run_id": run_id,
+        "project_id": project_id,
+        "system_family": dft_resolution.get("system_family"),
+        "calculation_task": dft_resolution.get("calculation_task"),
+        "status": dft_resolution.get("status"),
+        "report": deepcopy(dft_resolution.get("report") or {}),
+        "decision_record": deepcopy(dft_resolution.get("decision_record")),
+        "plan_metadata": deepcopy(dft_resolution.get("plan_metadata")),
+        "source_evidence_refs": deepcopy(dft_resolution.get("source_evidence_refs") or []),
+        "method_sources": deepcopy(dft_resolution.get("method_sources") or []),
+    })
     write_immutable_json(out_dir / "scientific_intent.json", intent)
     write_immutable_json(out_dir / "research_plan.json", research)
     write_immutable_json(out_dir / "model_recipe.json", model_recipe)
@@ -1474,6 +1657,9 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
         ),
         "runtime_config": deepcopy(config.get("runtime") or {}),
         "runtime_execution": deepcopy(config.get("execution") or {}),
+        "dft_method_selection_report_path": str(dft_report_path),
+        "dft_profile_resolution_status": dft_resolution.get("status"),
+        "dft_profile_metadata": deepcopy(dft_resolution.get("plan_metadata")),
     }
     write_immutable_json(out_dir / "planner_context.json", context)
 
@@ -1551,7 +1737,8 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
         "files": {name: str(out_dir / name) for name in (
             "scientific_intent.json", "research_plan.json", "model_recipe.json",
             "method_plan.json", "execution_plan.json", "qc_plan.json",
-            "planning_bundle.json", "planning_index.json", "planner_context.json")},
+            "planning_bundle.json", "planning_index.json", "planner_context.json",
+            "dft_method_selection_report.json")},
         "missing_items": readiness_gaps,
         "questions": [item["minimum_question"] for item in readiness_gaps],
         "model_plugin_status": (model_plugin_result or {}).get("status"),

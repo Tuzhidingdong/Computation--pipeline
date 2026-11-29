@@ -13,6 +13,7 @@ import hashlib
 import importlib
 import inspect
 import json
+import re
 import shutil
 import subprocess
 import time
@@ -2771,6 +2772,24 @@ class ProjectPipeline:
         if not verify_approval_record_integrity(approval):
             raise ValueError("approved structure record failed integrity validation")
         plan = self._bind_approved_calculation_plan(run_id, raw_plan, approval)
+        # Preserve the already-approved profile decision in the existing
+        # CalculationPlan metadata; do not introduce a parallel Plan object.
+        generate_outputs = self.lifecycle.stage(run_id, "MODEL_GENERATE")["outputs"]
+        planning_bundle_path = generate_outputs.get("planning_bundle_path")
+        if planning_bundle_path and Path(planning_bundle_path).is_file():
+            planning_bundle = _load_json(planning_bundle_path)
+            method_plan_record = planning_bundle.get("method_plan") or {}
+            dft_decision = next((
+                item for item in method_plan_record.get("decision_records", [])
+                if isinstance(item, Mapping)
+                and item.get("subject") == "CP2K DFT configuration profile"
+            ), None)
+            if isinstance(dft_decision, Mapping) and dft_decision.get("status") == "APPROVED_BY_USER":
+                selected_profile = dft_decision.get("selected_value")
+                if isinstance(selected_profile, Mapping):
+                    metadata = dict(plan.metadata or {})
+                    metadata["dft_configuration_profile"] = deepcopy(dict(selected_profile))
+                    plan = CalculationPlan.from_mapping({**plan.as_dict(), "metadata": metadata})
         plan.require_valid()
         structure = dict(plan.structure)
         if (str(structure.get("artifact_id") or "") != str(approval.get("artifact_id") or "")
@@ -2841,6 +2860,32 @@ class ProjectPipeline:
             raise ValueError("on-disk CalculationPlan file SHA-256 differs from the frozen record")
         plan = CalculationPlan.from_mapping(_load_json(plan_path))
         plan.require_valid()
+        dft_profile_metadata = plan.metadata.get("dft_configuration_profile")
+        if dft_profile_metadata is not None:
+            if not isinstance(dft_profile_metadata, Mapping):
+                raise ValueError("CalculationPlan DFT profile provenance must be an object")
+            data_file_hashes = dft_profile_metadata.get("basis_potential_file_sha256")
+            hash_pattern = re.compile(r"^[0-9a-fA-F]{64}$")
+            if (
+                str(dft_profile_metadata.get("status") or "") != "VALIDATED_FOR_SCOPE"
+                or str(dft_profile_metadata.get("basis_potential_compatibility") or "") != "VERIFIED"
+                or not hash_pattern.fullmatch(
+                    str(dft_profile_metadata.get("basis_potential_compatibility_evidence_sha256") or "")
+                )
+                or str(dft_profile_metadata.get("runtime_validation_status") or "") != "PASS"
+                or not str(dft_profile_metadata.get("runtime_cp2k_version") or "").strip()
+                or not isinstance(data_file_hashes, Mapping)
+                or any(not hash_pattern.fullmatch(str(data_file_hashes.get(role) or ""))
+                       for role in ("basis", "potential"))
+                or not dft_profile_metadata.get("convergence_status")
+                or dft_profile_metadata.get("convergence_status") == "NOT_PERFORMED"
+            ):
+                raise RuntimeError(
+                    "CP2K input preparation is blocked: the approved DFT profile must be validated "
+                    "for this exact family/task, carry VERIFIED basis/potential-XC compatibility, "
+                    "an exact CP2K runtime version, BASIS/POTENTIAL file SHA-256 values, and "
+                    "scope-specific convergence evidence"
+                )
         if plan.plan_id != calculation_outputs.get("plan_id") or plan.sha256 != calculation_outputs.get("plan_sha256"):
             raise ValueError("on-disk CalculationPlan differs from the lifecycle-frozen Plan")
         approval, candidate, resolved_structure, artifact_root = self._approved_model_inputs(
@@ -3026,6 +3071,9 @@ class ProjectPipeline:
                     "input_parameters": builder_parameters,
                     "parser_linter_result": dict(linter_result),
                     "remote_basis_potential_module_check": "DEFERRED_TO_EXISTING_HPC_SKILL",
+                    "dft_configuration_profile": (
+                        deepcopy(dict(dft_profile_metadata)) if isinstance(dft_profile_metadata, Mapping) else None
+                    ),
                 },
                 parse_status="parsed",
                 parse_assurance="structurally_validated",
@@ -3075,6 +3123,9 @@ class ProjectPipeline:
                 "workflow_run_created": False,
                 "scheduler_submission": "NOT_REQUESTED",
                 "remote_basis_potential_module_check": "DEFERRED_TO_EXISTING_HPC_SKILL",
+                "dft_configuration_profile": (
+                    deepcopy(dict(dft_profile_metadata)) if isinstance(dft_profile_metadata, Mapping) else None
+                ),
                 "diagnostics": [],
             }
             report_path = run_root / "cp2k_input_preparation.json"
@@ -3286,6 +3337,23 @@ class ProjectPipeline:
                                         "structure_sha256": approval["structure_sha256"]},
                     approval_ref=approval_ref,
                 )
+                # The existing CalculationPlan metadata carries the approved
+                # profile identity into the immutable runtime projection.
+                dft_decision = next((
+                    item for item in (bundle.get("method_plan") or {}).get("decision_records", [])
+                    if isinstance(item, Mapping)
+                    and item.get("subject") == "CP2K DFT configuration profile"
+                ), None)
+                if isinstance(dft_decision, Mapping) and dft_decision.get("status") == "APPROVED_BY_USER":
+                    selected_profile = dft_decision.get("selected_value")
+                    if isinstance(selected_profile, Mapping):
+                        runtime_plan = CalculationPlan.from_mapping({
+                            **runtime_plan.as_dict(),
+                            "metadata": {
+                                **dict(runtime_plan.metadata or {}),
+                                "dft_configuration_profile": deepcopy(dict(selected_profile)),
+                            },
+                        })
                 runtime_plan.require_valid()
                 frozen_plan_object = build_frozen_calculation_plan_object(
                     bundle=bundle, runtime_plan=runtime_plan, approval_ref=approval_ref,
