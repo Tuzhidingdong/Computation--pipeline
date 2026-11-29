@@ -241,7 +241,9 @@ def test_complete_catalyst_cluster_and_support_are_distinct_roles():
     assert by_role["complete_supported_model"]["atom_count"] == 83
     assert by_role["isolated_fragment"]["composition"] == {"Cu": 13}
     assert by_role["isolated_fragment"]["spin_candidates"] == [2, 4, 6]
-    assert by_role["complete_supported_model"]["spin_candidates"] == [2, 4]
+    # The complete supported model has no explicit spin declaration in this
+    # fixture; never infer it from either the isolated cluster or support fragment.
+    assert by_role["complete_supported_model"]["spin_candidates"] is None
     assert by_role["support_fragment"]["composition"] == {
         "C": 28, "Cu": 2, "H": 20, "O": 20,
     }
