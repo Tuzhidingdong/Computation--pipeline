@@ -2099,9 +2099,11 @@ class ProjectPipeline:
                 profile_path = parent_context.get("project_profile_path")
             if data_analysis_project_root is None:
                 data_analysis_project_root = parent_context.get("data_analysis_project_root")
-        # Persist and attach the immutable approval before the child's first
-        # planning call. The child must enter through Task 1 -> Task 2, not the
-        # legacy planning path that freezes a different input fingerprint.
+        # Persist and attach the immutable approval before any child planning.
+        # ModelRecipe decisions enter through T1 -> T2; non-ModelRecipe decisions
+        # remain attached until the normal planning entry routes them into the
+        # existing ResearchPlan/MethodPlan boundary. Never freeze a competing
+        # legacy PlanningBundle before Task 4's Manifest-first entry.
         record = self.lifecycle.create_scientific_decision_record(
             project_run_id=run_id, decision_id=decision_id,
             issue_id=str(decision["issue_id"]), field_path=str(decision["subject"]),
@@ -2111,15 +2113,23 @@ class ProjectPipeline:
             evidence_ids=evidence_ids, decision_record_id=decision_record_id,
         )
         self.lifecycle.attach_decision_revision(decision_record_id, child_id)
-        from .scientific_planning.planning_orchestrator import prepare_manifest_model_planning
-        plan_result = prepare_manifest_model_planning(
-            self, child_id, profile_path=profile_path,
-            data_analysis_api=data_analysis_api,
-            data_analysis_project_root=data_analysis_project_root,
-        )
-        planning_status = str(
-            plan_result.get("status") or plan_result.get("planning_status") or "BLOCKED"
-        )
+        if str(decision.get("subject") or "").startswith("model_recipe."):
+            from .scientific_planning.planning_orchestrator import prepare_manifest_model_planning
+            plan_result = prepare_manifest_model_planning(
+                self, child_id, profile_path=profile_path,
+                data_analysis_api=data_analysis_api,
+                data_analysis_project_root=data_analysis_project_root,
+            )
+            planning_status = str(
+                plan_result.get("status") or plan_result.get("planning_status") or "BLOCKED"
+            )
+        else:
+            plan_result = {
+                "status": "APPROVAL_ATTACHED",
+                "stage": "CHILD_REVISION",
+                "message": "Non-ModelRecipe approval is attached and will be applied by the existing Planning Core during normal Task 4 planning.",
+            }
+            planning_status = "APPROVAL_ATTACHED"
         return {
             "project_run_id": run_id, "decision_record": record,
             "new_project_run_id": child_id, "parent_project_run_id": run_id,

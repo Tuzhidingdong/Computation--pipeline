@@ -1913,10 +1913,36 @@ def prepare_manifest_model_planning(
         }
     try:
         approval_rows = pipeline.lifecycle.approved_scientific_decisions_for_revision(run_id)
-        approved_decisions = [
+        canonical_approvals = [
             _lifecycle_decision_to_task2_record(pipeline, run_id, row)
             for row in approval_rows
         ]
+        # Task 2 owns only ModelRecipe subjects. Other scientific decisions are
+        # still validated here, then routed through the existing Planning Core
+        # decision_overrides boundary so they remain in ResearchPlan/MethodPlan.
+        approved_decisions = [
+            item for item in canonical_approvals
+            if str(item.get("subject") or "").startswith("model_recipe.")
+        ]
+        planning_decision_overrides = []
+        canonical_by_id = {
+            str(item.get("decision_id")): item for item in canonical_approvals
+        }
+        for row in approval_rows:
+            canonical = canonical_by_id[str(row.get("decision_id") or "")]
+            if canonical in approved_decisions:
+                continue
+            planning_decision_overrides.append({
+                "decision_record_id": str(row["decision_record_id"]),
+                "decision_id": str(row["decision_id"]),
+                "field_path": str(row["field_path"]),
+                "value": row.get("selected_value"),
+                "option_id": str(row["option_id"]),
+                "approved_by": str(row["approved_by"]),
+                "dossier_sha256": str(row["dossier_sha256"]),
+                "evidence_ids": list(row.get("evidence_ids") or []),
+                "source_evidence_refs": list(canonical.get("source_evidence_refs") or []),
+            })
     except (KeyError, OSError, TypeError, ValueError, RuntimeError) as exc:
         return {
             "status": "BLOCKED",
@@ -1985,6 +2011,7 @@ def prepare_manifest_model_planning(
         data_analysis_project_root=data_analysis_project_root,
         manifest_planning_input=planning_input,
         model_recipe_planner_result=planner_result,
+        decision_overrides=planning_decision_overrides,
         defer_model_generation=True,
     )
     planning_directory = Path(planning_result["planning_directory"])
