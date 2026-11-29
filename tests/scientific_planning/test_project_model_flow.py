@@ -433,6 +433,39 @@ class DossierRunOwnershipTests(unittest.TestCase):
             finally:
                 pipeline.close()
 
+    def test_empty_project_run_id_is_rejected_without_side_effects(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = ProjectPipeline(root / "workflow.sqlite", root / "runs")
+            manifest = {
+                "schema_version": "1.0.0",
+                "project": {"project_id": "SYNTHETIC_TEST_PROJECT"},
+                "source_document": {"file_name": "source.docx", "sha256": DOCX_SHA},
+            }
+            run_a = self._create_run(pipeline, manifest)
+            self._persist_dossier(pipeline, root, run_a, {
+                "schema_version": "1.0.0",
+                "dossier_id": "SYNTHETIC_TEST-empty-run-id",
+                "project_run_id": "",
+                "evidence_matrix": [],
+                "decisions": [],
+            })
+
+            before_files = self._run_tree_snapshot(pipeline.output_root)
+            before_runs = self._count(pipeline, "project_lifecycle_runs")
+            before_approvals = self._count(pipeline, "scientific_decision_records")
+            before_workflows = self._count(pipeline, "workflow_runs")
+            try:
+                with self.assertRaisesRegex(ValueError, "does not match requesting Project Run"):
+                    pipeline.scientific_decisions(run_a)
+
+                self.assertEqual(self._run_tree_snapshot(pipeline.output_root), before_files)
+                self.assertEqual(self._count(pipeline, "project_lifecycle_runs"), before_runs)
+                self.assertEqual(self._count(pipeline, "scientific_decision_records"), before_approvals)
+                self.assertEqual(self._count(pipeline, "workflow_runs"), before_workflows)
+            finally:
+                pipeline.close()
+
     def test_lifecycle_approval_with_foreign_dossier_blocks_before_task1_or_any_writes(self):
         from pipeline_contracts.scientific_planning.bundle import canonical_sha256
 
