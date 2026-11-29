@@ -270,82 +270,127 @@ class TestStructureGenerationAdapter(unittest.TestCase):
     def test_task2_planner_recipe_is_consumed_unchanged_and_runs_registered_builder_when_combined(self):
         try:
             from pipeline_contracts.scientific_planning.model_recipe_planner import plan_model_recipe_from_context
-            from pipeline_contracts.model_plugins.structure import plugin_routes
         except ImportError as exc:
             self.skipTest(f"combined Task 2 planner is not present in this checkout: {exc}")
-        if plugin_routes().get("molecule/conformer", {}).get("status") != "SUPPORTED":
-            self.skipTest("real RDKit + ASE conformer Builder dependencies are unavailable")
-
-        evidence = {
-            "evidence_id": "synthetic-model-evidence",
-            "source_type": "document",
-            "source_uri": "synthetic://planner-fixture",
-            "source_sha256": "3" * 64,
-            "locator": {"kind": "fixture", "value": "synthetic-planner-test"},
-            "scope": "SYNTHETIC TEST FIXTURE ONLY",
-            "notes": "No scientific claim; used only for adapter integration.",
-        }
-
-        def claim(field_path, value):
-            return {
-                "field_path": field_path,
-                "value": value,
-                "claim_id": "claim-" + field_path.replace(".", "-"),
-                "claim_status": "CONFIRMED",
-                "evidence_ids": [evidence["evidence_id"]],
-            }
-
-        planning_input = {
-            "schema_version": "manifest-planning-input/v1",
-            "project": {
-                "project_id": "synthetic-project",
-                "project_run_id": "synthetic-run-003a",
-                "manifest_sha256": "1" * 64,
-                "frozen_docx_sha256": "2" * 64,
-            },
-            "scientific_goals": [claim("scientific_goals.scientific_role", "Generate a test conformer.")],
-            "systems": [claim("systems.model_type", "MOLECULE")],
-            "task_intents": [claim("task_intents.task_family", "STRUCTURE")],
-            "model_requirements": [
-                claim("model_requirements.smiles", "CCO"),
-                claim("model_requirements.random_seed", 314159),
-            ],
-            "scientific_constraints": [],
-            "method_requirements": [],
-            "evidence_refs": [evidence],
-            "unresolved_or_unmapped": [],
-        }
-        result = plan_model_recipe_from_context(
-            planning_input,
-            capability_routes={
-                "MOLECULE": {
-                    "status": "SUPPORTED",
-                    "plugin_id": "rdkit_conformer",
-                    "provider": "RDKit ETKDG + ASE I/O",
-                    "entrypoint": "build_molecule_conformer_from_smiles",
-                }
-            },
-        )
-        self.assertEqual(result["status"], "READY")
-        recipe = result["model_recipe"]
-        validate_object(recipe, "ModelRecipe")
-        step = recipe["construction_steps"][0]
-        self.assertEqual(step["operation_id"], "build_molecule_conformer_from_smiles")
-        self.assertNotIn("operation", step)
-        self.assertNotIn("builder_id", step)
-        self.assertNotIn("capability", step)
-        self.assertEqual(step["parameters"], {"smiles": "CCO", "random_seed": 314159})
 
         with tempfile.TemporaryDirectory() as temp:
-            execution = execute_model_recipe(recipe, output_dir=Path(temp) / "planner-output")
+            root = Path(temp)
+            initial = Atoms("OH2", positions=[[0, 0, 0], [0.9572, 0, 0], [-0.239987, 0.927297, 0]],
+                            cell=[12, 12, 12], pbc=False)
+            angle = np.deg2rad(24)
+            rotation = np.array([[np.cos(angle), -np.sin(angle), 0],
+                                 [np.sin(angle), np.cos(angle), 0], [0, 0, 1]])
+            final = initial.copy()
+            final.positions = initial.positions @ rotation.T + np.array([0.12, 0, 0])
+            first = _source(root / "planner-initial.extxyz", initial, "SYNTHETIC-PLANNER-INITIAL")
+            last = _source(root / "planner-final.extxyz", final, "SYNTHETIC-PLANNER-FINAL")
+
+            evidence = {
+                "evidence_id": "synthetic-planner-evidence",
+                "source_type": "document",
+                "source_uri": "synthetic://planner-fixture",
+                "source_sha256": "3" * 64,
+                "locator": {"kind": "fixture", "value": "synthetic-planner-test"},
+                "scope": "SYNTHETIC TEST FIXTURE ONLY",
+                "notes": "No scientific claim; used only for Task 2 to Task 3 adapter integration.",
+            }
+
+            def claim(field_path, value):
+                return {
+                    "field_path": field_path,
+                    "value": value,
+                    "claim_id": "claim-" + field_path.replace(".", "-"),
+                    "claim_status": "CONFIRMED",
+                    "evidence_ids": [evidence["evidence_id"]],
+                }
+
+            input_refs = [
+                {"object_type": "DataAnalysisArtifact", "object_id": "SYNTHETIC-PLANNER-INITIAL",
+                 "schema_version": "1.0.0", "sha256": first["artifact_sha256"]},
+                {"object_type": "DataAnalysisArtifact", "object_id": "SYNTHETIC-PLANNER-FINAL",
+                 "schema_version": "1.0.0", "sha256": last["artifact_sha256"]},
+            ]
+            planning_input = {
+                "schema_version": "manifest-planning-input/v1",
+                "project": {
+                    "project_id": "synthetic-project",
+                    "project_run_id": "synthetic-run-task2-task3a",
+                    "manifest_sha256": "1" * 64,
+                    "frozen_docx_sha256": "2" * 64,
+                },
+                "scientific_goals": [claim("scientific_goals.scientific_role", "Generate a synthetic IDPP test path.")],
+                "systems": [claim("systems.model_type", "TRANSITION_STATE_PATH")],
+                "task_intents": [claim("task_intents.task_family", "STRUCTURE")],
+                "model_requirements": [
+                    claim("model_requirements.initial_artifact_ref", first),
+                    claim("model_requirements.final_artifact_ref", last),
+                    claim("model_requirements.atom_mapping_initial_to_final", [0, 1, 2]),
+                    claim("model_requirements.number_of_images", 5),
+                    claim("model_requirements.endpoint_context", _endpoint_context()),
+                    claim("model_requirements.idpp", {
+                        "steps": 60, "fmax_angstrom_per_step": 0.05, "mic": False,
+                    }),
+                    claim("model_requirements.validation", {
+                        "minimum_pair_distance_angstrom": 0.55,
+                    }),
+                ],
+                "scientific_constraints": [],
+                "method_requirements": [],
+                "evidence_refs": [evidence],
+                "input_artifact_refs": input_refs,
+                "source_artifact_refs": [],
+                "unresolved_or_unmapped": [],
+            }
+            result = plan_model_recipe_from_context(
+                planning_input,
+                capability_routes={
+                    "TRANSITION_STATE_PATH": {
+                        "status": "SUPPORTED",
+                        "plugin_id": "ase_neb_idpp",
+                        "provider": "ASE NEB + IDPP",
+                        "entrypoint": "build_neb_initial_path",
+                    }
+                },
+            )
+            self.assertEqual(result["status"], "READY", {
+                "evidence_gaps": result.get("evidence_gaps"),
+                "implementation_gaps": result.get("implementation_gaps"),
+                "decision_proposals": result.get("decision_proposals"),
+            })
+            recipe = result["model_recipe"]
+            validate_object(recipe, "ModelRecipe")
+            step = recipe["construction_steps"][0]
+            self.assertEqual(step["operation_id"], "build_neb_initial_path")
+            self.assertNotIn("operation", step)
+            self.assertNotIn("builder_id", step)
+            self.assertNotIn("capability", step)
+            self.assertEqual(step["inputs"], [
+                "confirmed_high_level_requirements", "source_artifacts_when_required",
+            ])
+            self.assertEqual(step["expected_artifacts"], [
+                "candidate_structure", "builder_provenance", "readback_validation",
+            ])
+            self.assertEqual(step["parameters"]["initial_artifact_ref"]["artifact_id"],
+                             "SYNTHETIC-PLANNER-INITIAL")
+            self.assertEqual(step["parameters"]["final_artifact_ref"]["artifact_id"],
+                             "SYNTHETIC-PLANNER-FINAL")
+
+            execution = execute_model_recipe(recipe, output_dir=root / "planner-output")
             self.assertEqual(execution["status"], "STRUCTURES_BUILT", execution["diagnostics"])
             candidate = execution["candidate_structures"][0]
             self.assertEqual(candidate["data_classification"], "UNSPECIFIED")
-            self.assertEqual(candidate["builder_id"], "rdkit_conformer")
+            self.assertEqual(candidate["builder_id"], "ase_neb_idpp")
             self.assertEqual(candidate["validation"]["readback"], "PASS")
             self.assertEqual(_sha(Path(candidate["path"])), candidate["sha256"])
-            self.assertGreater(candidate["atom_count"], 0)
-            self.assertIn("rdkit_version=", candidate["builder_version"])
+            self.assertEqual(candidate["atom_count"], 3)
+            self.assertEqual(candidate["composition"], {"H": 2, "O": 1})
+            self.assertEqual(len(candidate["atom_ids"]), 3)
+            self.assertEqual(candidate["validation"]["frame_count"], 5)
+            self.assertEqual(
+                {x["artifact_id"] for x in candidate["source_artifacts"]},
+                {"SYNTHETIC-PLANNER-INITIAL", "SYNTHETIC-PLANNER-FINAL"},
+            )
+            self.assertIn("ase_version=", candidate["builder_version"])
             self.assertEqual(execution["provenance"]["recipe_sha256"], candidate["recipe_sha256"])
 
     def test_standard_recipe_missing_capability_fails_without_side_effect(self):
