@@ -470,6 +470,7 @@ def _task2_dossier_projection(task2, provenance):
             matrix[eid]={"evidence_id":eid,"paper_record_id":"manifest-source-"+eid,"databases":["frozen_manifest"],
                 "publication_status":"NOT_APPLICABLE","retraction_status":"NOT_APPLICABLE","access_status":"FROZEN_DOCX_SOURCE_BYTES_HASH_PINNED",
                 "identity_verification":{"status":"SOURCE_DOCUMENT_SHA256_PINNED","source_sha256":ref["source_sha256"]},
+                "claim_assessments":[],
                 "record_content_sha256":None,"source_content_sha256":ref["source_sha256"],"full_text_sha256":ref["source_sha256"],
                 "full_text_sha256_scope":"Frozen DOCX bytes; not literature full-text acquisition","locator":dict(ref["locator"]),
                 "source_urls":[ref["source_uri"]] if ref.get("source_uri") else [],"source_evidence_ref":ref,
