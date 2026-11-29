@@ -1553,12 +1553,12 @@ class ProjectPipeline:
             raise RuntimeError("CP2K input preparation must occur before Workflow Execution")
         calculation_outputs = self.lifecycle.stage(run_id, "CALCULATION_PLAN")["outputs"]
         plan_path = Path(calculation_outputs.get("plan_path") or "").resolve(strict=True)
+        if _sha256(plan_path) != calculation_outputs.get("plan_file_sha256"):
+            raise ValueError("on-disk CalculationPlan file SHA-256 differs from the frozen record")
         plan = CalculationPlan.from_mapping(_load_json(plan_path))
         plan.require_valid()
         if plan.plan_id != calculation_outputs.get("plan_id") or plan.sha256 != calculation_outputs.get("plan_sha256"):
             raise ValueError("on-disk CalculationPlan differs from the lifecycle-frozen Plan")
-        if _sha256(plan_path) != calculation_outputs.get("plan_file_sha256"):
-            raise ValueError("on-disk CalculationPlan file SHA-256 differs from the frozen record")
         approval, candidate, resolved_structure, artifact_root = self._approved_model_inputs(
             run_id, data_analysis_api, data_analysis_project_root
         )
@@ -1570,10 +1570,9 @@ class ProjectPipeline:
         if len(stages) != 1:
             raise ValueError("local MVP input preparation requires exactly one declared initial cp2k.geo_opt stage")
         calculation = stages[0]
+        # CalculationPlan.from_mapping()/require_valid() already enforce its full schema,
+        # including method fields. Do not duplicate that schema in this integration layer.
         method = dict(plan.method)
-        missing_method = sorted(CalculationPlan.REQUIRED_METHOD.difference(method))
-        if missing_method:
-            raise ValueError("CalculationPlan method is missing explicit fields: " + ", ".join(missing_method))
         cell = plan.structure.get("cell")
         if not isinstance(cell, Mapping) or any(cell.get(key) is None for key in ("a", "b", "c", "alpha", "beta", "gamma")):
             raise ValueError("CalculationPlan structure.cell must explicitly contain all six cell values")
