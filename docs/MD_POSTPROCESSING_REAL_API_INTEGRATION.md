@@ -66,7 +66,7 @@ The first command must show the integration test executed (not skipped) when exa
 
 The test writes b3-real-da-md-integration-summary.json under PIPELINE_REAL_MD_EVIDENCE_DIR if that variable is configured. It contains only synthetic Artifact IDs/hashes, exact source SHAs, package versions, checkout-relative module paths and operation/evidence identifiers. It refuses to overwrite an existing report.
 
-For a Hosted CI run without private local checkouts, the integration test is explicitly skipped with REAL_API_INTEGRATION_NOT_CONFIGURED; that is not a pass. Run the Windows command above with PIPELINE_REAL_MD_INTEGRATION_REQUIRED=1 for an actual integration result. Do not count Hosted synthetic tests as real API integration.
+The current contract-tests.yml workflow runs unittest discovery and compileall; it does not install pytest or provision the private Data_analysis/CST checkouts, and this nested pytest integration module is therefore not executed by that workflow. The compileall step can establish syntax only. When the module is explicitly invoked with pytest on a Hosted environment without the four checkout variables, it reports REAL_API_INTEGRATION_NOT_CONFIGURED as a skip; that is not a pass. Run the Windows command above with PIPELINE_REAL_MD_INTEGRATION_REQUIRED=1 for an actual integration result. Do not count Hosted synthetic tests or compileall as real API integration.
 
 ## Expected status while B1/B2 are unfinished
 
