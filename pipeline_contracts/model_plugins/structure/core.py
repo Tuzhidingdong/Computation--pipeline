@@ -210,20 +210,25 @@ def atoms_from_mapping(mapping: Mapping[str, Any]):
         from ase import Atoms
     except ImportError as exc:
         raise RuntimeError("ASE is required; install the structure plugin requirements") from exc
+    import numpy as np
+
     species = mapping.get("species")
     positions = mapping.get("positions_angstrom")
     if not isinstance(species, list) or not species:
         raise ValueError("structure Mapping requires a non-empty species list")
     if not isinstance(positions, list) or len(positions) != len(species):
         raise ValueError("species and positions_angstrom must have equal lengths")
-    cell = mapping.get("cell_angstrom", [[0, 0, 0]] * 3)
-    pbc = mapping.get("periodic_boundary_conditions", [False, False, False])
-    atoms = Atoms(symbols=species, positions=positions, cell=cell, pbc=pbc)
+    # Structure Mapping is JSON-compatible, so vector data arrives as Python lists.
+    # Normalize it back to NumPy arrays before passing it into ASE's Atoms/Cell APIs.
+    position_array = np.asarray(positions, dtype=float)
+    cell = np.asarray(mapping.get("cell_angstrom", [[0, 0, 0]] * 3), dtype=float)
+    pbc = np.asarray(mapping.get("periodic_boundary_conditions", [False, False, False]), dtype=bool)
+    atoms = Atoms(symbols=species, positions=position_array, cell=cell, pbc=pbc)
     arrays = mapping.get("arrays", {})
     for name, values in arrays.items():
         if name in {"numbers", "positions"}:
             continue
-        atoms.new_array(str(name), values)
+        atoms.new_array(str(name), np.asarray(values))
     return atoms
 
 

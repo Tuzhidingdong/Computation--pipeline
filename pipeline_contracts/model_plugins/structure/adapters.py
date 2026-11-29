@@ -28,6 +28,13 @@ def plugin_routes() -> dict[str, dict[str, Any]]:
     rdkit_available = importlib.util.find_spec("rdkit") is not None
     pymatgen_available = importlib.util.find_spec("pymatgen") is not None
     return {
+        "finite metal cluster": {
+            "status": "SUPPORTED" if ase_available else "UNSUPPORTED",
+            "provider": "ASE native ase.cluster constructors (unary isolated clusters only)",
+            "entrypoint": "build_finite_metal_cluster",
+            "dependencies": ["ase>=3.23"],
+            "reason": None if ase_available else "ASE is not installed.",
+        },
         "molecule/conformer": {
             "status": "SUPPORTED" if rdkit_available and ase_available else "UNSUPPORTED",
             "provider": "RDKit ETKDG + ASE I/O",
@@ -453,6 +460,260 @@ def build_adsorbate_candidates(
             "status": "FAILED",
             "errors": [f"{type(exc).__name__}: {exc}"],
         }
+
+
+def build_finite_metal_cluster(
+    recipe: Mapping[str, Any],
+    *,
+    output_path: str | Path,
+) -> dict[str, Any]:
+    """Call ASE's native cluster constructors; no geometry algorithm is implemented here."""
+    plugin = "ase_finite_metal_cluster"
+    if not isinstance(recipe, Mapping):
+        return decision_result("finite-cluster parameters must be a Mapping", plugin=plugin)
+
+    values = dict(recipe)
+    shape = values.get("shape")
+    shape = shape.strip().lower() if isinstance(shape, str) else ""
+    element = values.get("element")
+    lattice = values.get("lattice_constant_angstrom")
+    vacuum = values.get("vacuum_angstrom")
+    if shape not in {"icosahedron", "decahedron", "octahedron", "wulff"}:
+        return decision_result("shape must explicitly be icosahedron, decahedron, octahedron, or wulff", plugin=plugin)
+    if not isinstance(element, str) or not element.strip():
+        return decision_result("one explicit chemical element symbol is required; alloy composition is not inferred", plugin=plugin)
+    if isinstance(lattice, bool) or not isinstance(lattice, (int, float)) or not math.isfinite(float(lattice)) or float(lattice) <= 0:
+        return decision_result("lattice_constant_angstrom must be an explicit positive finite number", plugin=plugin)
+    if isinstance(vacuum, bool) or not isinstance(vacuum, (int, float)) or not math.isfinite(float(vacuum)) or float(vacuum) < 0:
+        return decision_result("vacuum_angstrom must be an explicit finite non-negative number", plugin=plugin)
+
+    shape_fields = {
+        "icosahedron": {"number_of_shells"},
+        "decahedron": {"p", "q", "r"},
+        "octahedron": {"length", "cutoff"},
+        "wulff": {
+            "surfaces", "surface_energies_ev_angstrom2", "target_atom_count",
+            "lattice_structure", "rounding",
+        },
+    }
+    common_fields = {"shape", "element", "lattice_constant_angstrom", "vacuum_angstrom", "expected_composition"}
+    allowed = common_fields | shape_fields[shape]
+    unknown = sorted(set(values) - allowed)
+    missing = sorted(shape_fields[shape] - set(values))
+    if unknown:
+        return decision_result(f"unsupported {shape} parameters: {unknown}", plugin=plugin)
+    if missing:
+        return decision_result(f"{shape} requires explicit parameters: {missing}", plugin=plugin)
+
+    def positive_int(name: str, minimum: int = 1) -> bool:
+        value = values.get(name)
+        return isinstance(value, int) and not isinstance(value, bool) and value >= minimum
+
+    if shape == "icosahedron" and not positive_int("number_of_shells"):
+        return decision_result("number_of_shells must be an explicit positive integer", plugin=plugin)
+    if shape == "decahedron" and not (
+        positive_int("p") and positive_int("q") and positive_int("r", minimum=0)
+    ):
+        return decision_result("decahedron p/q must be positive integers and r a non-negative integer", plugin=plugin)
+    if shape == "octahedron" and not (
+        positive_int("length") and positive_int("cutoff", minimum=0)
+    ):
+        return decision_result("octahedron length must be positive and cutoff a non-negative integer", plugin=plugin)
+
+    surfaces = values.get("surfaces")
+    energies = values.get("surface_energies_ev_angstrom2")
+    if shape == "wulff":
+        if values.get("lattice_structure") not in {"fcc", "bcc", "sc"}:
+            return decision_result("Wulff lattice_structure must be explicitly fcc, bcc, or sc", plugin=plugin)
+        if values.get("rounding") not in {"closest", "above", "below"}:
+            return decision_result("Wulff rounding must be explicitly closest, above, or below", plugin=plugin)
+        if not positive_int("target_atom_count"):
+            return decision_result("target_atom_count must be an explicit positive integer", plugin=plugin)
+        if not isinstance(surfaces, list) or not surfaces or not isinstance(energies, list) or len(energies) != len(surfaces):
+            return decision_result("Wulff requires matching, explicit non-empty surfaces and surface energies", plugin=plugin)
+        for surface in surfaces:
+            if (
+                not isinstance(surface, (list, tuple)) or len(surface) != 3
+                or any(not isinstance(x, int) or isinstance(x, bool) for x in surface)
+                or all(x == 0 for x in surface)
+            ):
+                return decision_result("each Wulff surface must be an explicit non-zero integer Miller triplet", plugin=plugin)
+        if any(
+            isinstance(x, bool) or not isinstance(x, (int, float))
+            or not math.isfinite(float(x)) or float(x) <= 0
+            for x in energies
+        ):
+            return decision_result("Wulff surface energies must be positive finite eV/angstrom^2 values", plugin=plugin)
+
+    expected = values.get("expected_composition")
+    if expected is not None:
+        if not isinstance(expected, Mapping) or not expected:
+            return decision_result("expected_composition must be a non-empty element/count Mapping", plugin=plugin)
+        normalised = {}
+        for symbol, count in expected.items():
+            if not isinstance(symbol, str) or not isinstance(count, int) or isinstance(count, bool) or count < 1:
+                return decision_result("expected_composition requires element symbols and positive integer counts", plugin=plugin)
+            normalised[symbol] = count
+        if set(normalised) != {element}:
+            return decision_result(
+                "this ASE route currently builds unary clusters only; multi-element occupancy needs a separately approved ordering route",
+                plugin=plugin,
+            )
+        expected = normalised
+
+    target = Path(output_path).expanduser().resolve()
+    temporary = target.with_name(f".{target.name}.ase-building")
+    if target.exists() or temporary.exists():
+        return decision_result("Builder output path already exists; existing files are never overwritten", plugin=plugin)
+
+    try:
+        from ase.cluster import Decahedron, Icosahedron, Octahedron
+        from ase.cluster.wulff import wulff_construction
+        from ase.data import atomic_numbers
+        from ase.io import read, write
+
+        if element not in atomic_numbers or atomic_numbers[element] <= 0:
+            return decision_result(f"unknown ASE chemical symbol: {element!r}", plugin=plugin)
+
+        if shape == "icosahedron":
+            api = "ase.cluster.Icosahedron"
+            atoms = Icosahedron(element, int(values["number_of_shells"]), latticeconstant=float(lattice))
+        elif shape == "decahedron":
+            api = "ase.cluster.Decahedron"
+            atoms = Decahedron(
+                element, int(values["p"]), int(values["q"]), int(values["r"]),
+                latticeconstant=float(lattice),
+            )
+        elif shape == "octahedron":
+            api = "ase.cluster.Octahedron"
+            atoms = Octahedron(
+                element, int(values["length"]), cutoff=int(values["cutoff"]),
+                latticeconstant=float(lattice), alloy=False,
+            )
+        else:
+            api = "ase.cluster.wulff.wulff_construction"
+            atoms = wulff_construction(
+                element,
+                surfaces=[tuple(int(x) for x in surface) for surface in surfaces],
+                energies=[float(x) for x in energies],
+                size=int(values["target_atom_count"]),
+                structure=values["lattice_structure"],
+                rounding=values["rounding"],
+                latticeconstant=float(lattice),
+            )
+
+        if len(atoms) == 0:
+            return decision_result("ASE returned an empty cluster", plugin=plugin)
+        atoms.set_pbc(False)
+        atoms.center(vacuum=float(vacuum))
+        symbols = atoms.get_chemical_symbols()
+        composition = {symbol: symbols.count(symbol) for symbol in sorted(set(symbols))}
+        if set(composition) != {element}:
+            return decision_result("ASE returned a composition inconsistent with the explicit unary element request", plugin=plugin)
+        if expected is not None and composition != expected:
+            return decision_result(
+                f"ASE-generated composition {composition} does not match ModelRecipe expected_composition {expected}",
+                plugin=plugin,
+            )
+
+        positions = atoms.get_positions()
+        if not all(math.isfinite(float(x)) for row in positions for x in row):
+            return decision_result("ASE returned non-finite cluster coordinates", plugin=plugin)
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        write(str(temporary), atoms, format="extxyz")
+        readback = read(str(temporary), format="extxyz")
+        if (
+            len(readback) != len(atoms)
+            or readback.get_chemical_symbols() != symbols
+            or readback.pbc.tolist() != [False, False, False]
+            or not all(math.isfinite(float(x)) for row in readback.get_positions() for x in row)
+        ):
+            temporary.unlink(missing_ok=True)
+            return {
+                "schema_version": PLUGIN_SCHEMA_VERSION,
+                "plugin": plugin,
+                "status": "FAILED",
+                "errors": ["ASE extxyz read-back did not preserve atom count, elements, finite coordinates, or non-periodic boundary conditions"],
+                "artifacts": [],
+                "provenance": {"ase_version": dependency_version("ase", "ase"), "builder_api": api},
+            }
+        import numpy as np
+        # ASE extxyz serializes Cartesian coordinates to eight decimal places.
+        # Permit only that known text-format rounding; still reject larger changes.
+        coordinate_tolerance = 1e-8
+        coordinate_delta = np.abs(readback.get_positions() - positions)
+        max_coordinate_delta = float(np.max(coordinate_delta)) if coordinate_delta.size else 0.0
+        if max_coordinate_delta > coordinate_tolerance:
+            temporary.unlink(missing_ok=True)
+            return {
+                "schema_version": PLUGIN_SCHEMA_VERSION,
+                "plugin": plugin,
+                "status": "FAILED",
+                "errors": ["ASE extxyz read-back changed Cartesian coordinates"],
+                "artifacts": [],
+                "provenance": {"ase_version": dependency_version("ase", "ase"), "builder_api": api},
+            }
+        temporary.replace(target)
+        from .core import sha256_file
+        record = artifact_record(target, target.parent)
+        metadata = {
+            "builder_api": api,
+            "shape": shape,
+            "explicit_parameters": {key: value for key, value in values.items() if key != "expected_composition"},
+            "expected_composition": expected,
+            "topology_status": "NOT_EVALUATED_BY_BUILDER",
+            "relaxation_status": "NOT_PERFORMED",
+            "scientific_approval": False,
+            "atom_id_semantics": "The outer T3 adapter assigns builder-local deterministic indices; these are not source atom IDs.",
+            "readback_coordinate_tolerance_angstrom": 1e-8,
+        }
+        return {
+            "schema_version": PLUGIN_SCHEMA_VERSION,
+            "plugin": plugin,
+            "status": "STRUCTURE_BUILT_FOR_REVIEW",
+            "structure": ase_structure_mapping(
+                atoms,
+                structure_type="finite_metal_cluster",
+                metadata=metadata,
+            ),
+            "artifacts": [record],
+            "validation": {
+                "status": "PASS",
+                "readback": "PASS",
+                "cartesian_coordinate_tolerance_angstrom": coordinate_tolerance,
+                "max_cartesian_coordinate_delta_angstrom": max_coordinate_delta,
+                "atom_count_match": True,
+                "composition_match": True,
+                "pbc_match": True,
+                "finite_coordinates": True,
+            },
+            "provenance": {
+                "builder_api": api,
+                "ase_version": dependency_version("ase", "ase"),
+                "ase_license": "GNU Lesser General Public License (LGPL)",
+                "output_sha256": sha256_file(target),
+                "atom_count": len(atoms),
+                "composition": composition,
+                "cell_angstrom": atoms.cell.array.tolist(),
+                "pbc": atoms.pbc.tolist(),
+                "scientific_boundary": (
+                    "Synthetic/initial geometry only. No topology inference, alloy ordering, support placement, "
+                    "calculator, relaxation, DFT validation, or scientific approval is performed."
+                ),
+            },
+        }
+    except Exception as exc:
+        temporary.unlink(missing_ok=True)
+        return {
+            "schema_version": PLUGIN_SCHEMA_VERSION,
+            "plugin": plugin,
+            "status": "FAILED",
+            "errors": [f"{type(exc).__name__}: {exc}"],
+            "artifacts": [],
+            "provenance": {"ase_version": dependency_version("ase", "ase")},
+        }
+
 
 def build_molecule_conformer_from_smiles(
     smiles: str,
