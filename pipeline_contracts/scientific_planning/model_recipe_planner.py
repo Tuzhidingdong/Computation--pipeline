@@ -99,7 +99,11 @@ _CONTAINER_VALUE_FIELDS = {
 }
 _SCIENTIFIC_FIELD_ALIASES = {
     "model_type": {"model_type", "model_family", "model_class", "structure_type"},
-    "scientific_role": {"scientific_role", "model_role", "target_role", "purpose"},
+    "scientific_role": {
+        "scientific_role", "model_role", "target_role", "purpose",
+        "research_goal", "research_question", "scientific_goal",
+        "scientific_objective", "research_objective", "objective", "aim", "goal",
+    },
     "model_origin": {"model_origin", "origin"},
     "composition": {"composition", "chemical_composition", "formula"},
     "topology": {"topology", "connectivity", "bonding", "coordination_topology"},
@@ -123,7 +127,7 @@ def _value(record: Mapping[str, Any]) -> Any:
 
 
 def _record_path(record: Mapping[str, Any]) -> str:
-    return str(record.get("field_path") or record.get("field") or record.get("key") or "").strip()
+    return str(record.get("field_path") or record.get("field") or record.get("source_field") or record.get("key") or "").strip()
 
 
 def _all_records(planning_input: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
@@ -453,10 +457,17 @@ def plan_model_recipe_from_context(
         }
 
     project = planning_input.get("project") if isinstance(planning_input.get("project"), Mapping) else {}
+    input_provenance = planning_input.get("provenance") if isinstance(planning_input.get("provenance"), Mapping) else {}
     project_id = str(project.get("project_id") or planning_input.get("project_id") or "")
     project_run_id = str(project.get("project_run_id") or planning_input.get("project_run_id") or "")
-    manifest_sha256 = str(project.get("manifest_sha256") or planning_input.get("manifest_sha256") or "")
-    frozen_docx_sha256 = str(project.get("frozen_docx_sha256") or planning_input.get("frozen_docx_sha256") or "")
+    manifest_sha256 = str(
+        project.get("manifest_sha256") or planning_input.get("manifest_sha256")
+        or input_provenance.get("manifest_sha256") or ""
+    )
+    frozen_docx_sha256 = str(
+        project.get("frozen_docx_sha256") or planning_input.get("frozen_docx_sha256")
+        or input_provenance.get("frozen_docx_sha256") or ""
+    )
     if not project_id or not project_run_id or not _is_sha256(manifest_sha256) or not _is_sha256(frozen_docx_sha256):
         return {
             "status": "BLOCKED", "model_recipe": None, "decision_proposals": [],
