@@ -19,13 +19,24 @@
 - Restored legacy `plugin_config` ModelSpec compiler/build behavior by keeping the Inventory/Selection early gate only on the default Manifest-first ModelRecipe path.
 - Retained existing strict cross-Run Dossier ownership checks and early approval validation before Task 1 side effects.
 
-## Hosted CI
+## Hosted CI — exact code/test HEAD
 
-At the time of this initial report, these PR #37 runs had been created and were still in progress:
-- Contract tests: https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46325442397
-- DFT profile validation: https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46325442412
+Validated code/test SHA: `1152300b6f483a704fd8066cf97225e0bed4ed7c`
 
-The previous source-branch failures are not accepted as integrated-branch validation. The PR #37 result and exact final HEAD must be recorded after the runs finish.
+- Contract workflow: [run 46325915507](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46325915507) — **success** on the exact SHA above.
+  - Full suite: `430 passed, 3 skipped, 6 warnings, 140 subtests passed`.
+  - `python -m compileall -q pipeline_contracts tests examples` — success.
+  - Scientific Planning E2E, literature acquisition / decision Mock E2E, mock contracts, ProjectPipeline E2E, Task 4B E2E, ModelRecipe / Project Model Flow regressions — all success.
+  - Includes regression tests that prove local-only prepared-input preflight does not touch HPC and the execute CLI rejects calls without `--authorize-submit`.
+- DFT profile workflow: [run 46325915510](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46325915510) — **success** on the same SHA.
+  - DFT profile tests: `22 passed`.
+  - Scientific Planning integration E2E: `6 passed`.
+  - ProjectPipeline integration E2E: `3 passed`.
+  - Compile step — success.
+
+The three skips are explicit external-environment boundaries: the pinned real Data_analysis Artifact custody test, live chem-scitoolkit Builder test, and live Data_analysis upstream adapter test require the exact owner-approved local checkouts. They were not replaced by Mocks and remain part of Windows local acceptance. The six test warnings are retained in the test summary; they did not fail the run. Hosted workflow runner also emits an action Node.js deprecation notice, which is unrelated to test results.
+
+Earlier integration attempts failed and were corrected before the validated SHA: the DFT metadata scope error was fixed; DFT override fixtures now bind the exact canonical override-set SHA (without weakening approvals); and the final full test suite is green. Historical failed runs remain visible in Actions and are not represented as successful.
 
 ## Exact override approval contract
 
@@ -44,7 +55,7 @@ PR #32 ACAT multi-element ordering is deferred and untouched. Its head is not a 
 
 ## Remaining gates
 
-- PR #37 Hosted CI must pass on its final head.
+- PR #37 code/test HEAD `1152300b6f483a704fd8066cf97225e0bed4ed7c` passed both Hosted workflows. Later documentation-only updates, if any, are tracked separately from that validated code/test SHA.
 - The chem-scitoolkit adapter/interface contract still needs its parallel independent audit.
 - Then run the Windows local-only prepared-input preflight using a real Project Run, real Data_analysis artifact resolver and exact dependency files; do not edit source code during that acceptance.
 - Only after reviewing that report may the user separately authorize HPC execution.
