@@ -222,7 +222,7 @@ class ManifestPlanningAdapterTests(unittest.TestCase):
                 planning_orchestrator, "_load_required_model_flow_function",
                 side_effect=lambda module, function: resolver.get(module),
             ):
-                with self.assertRaisesRegex(ValueError, "identity"):
+                with self.assertRaisesRegex(ValueError, "does not match"):
                     planning_orchestrator.prepare_manifest_model_planning(
                         pipeline, pipeline.run_id,
                     )
