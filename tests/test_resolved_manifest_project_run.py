@@ -221,9 +221,9 @@ class ResolvedManifestProjectRunTests(unittest.TestCase):
             self.assertEqual(status["compilation_status"], "NEEDS_REVIEW")
             self.assertEqual(review["manifest"]["compilation_status"], "NEEDS_REVIEW")
             self.assertEqual(report["compilation_status"], "NEEDS_REVIEW")
-            self.assertEqual(status["source_lineage"]["resolved_manifest_sha256"], inputs["resolved_sha"])
-            self.assertEqual(review["source_lineage"]["parent_manifest_sha256"], inputs["parent_sha"])
-            self.assertEqual(report["source_lineage"]["frozen_docx_sha256"], inputs["docx_sha"])
+            self.assertEqual(status["source_lineage"]["created_from"]["resolved_manifest"]["sha256"], inputs["resolved_sha"])
+            self.assertEqual(review["source_lineage"]["created_from"]["parent_manifest"]["sha256"], inputs["parent_sha"])
+            self.assertEqual(report["source_lineage"]["created_from"]["frozen_docx"]["sha256"], inputs["docx_sha"])
             self.assertEqual(
                 review["profile_reconciliation"],
                 inputs["resolved"]["profile_reconciliation"],
