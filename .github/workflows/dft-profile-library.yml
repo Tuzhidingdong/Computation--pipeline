@@ -1,0 +1,41 @@
+name: CP2K DFT profile library validation
+
+on:
+  pull_request:
+    paths:
+      - "pipeline_contracts/scientific_planning/dft_config_library.py"
+      - "pipeline_contracts/scientific_planning/dft_profiles/**"
+      - "pipeline_contracts/scientific_planning/planning_orchestrator.py"
+      - "pipeline_contracts/project_pipeline.py"
+      - "tests/scientific_planning_engines/test_dft_config_library.py"
+      - ".github/workflows/dft-profile-library.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  dft-profile-validation:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out exact PR revision
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Packmol
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y packmol
+      - name: Install project test dependencies
+        run: |
+          python -m pip install pytest ase jsonschema
+          python -m pip install -r requirements-literature-acquisition.txt
+      - name: Run focused DFT profile library tests
+        run: python -m pytest -q tests/scientific_planning_engines/test_dft_config_library.py
+      - name: Run Scientific Planning integration E2E
+        run: python -m pytest -q tests/test_scientific_planning_e2e.py
+      - name: Run ProjectPipeline integration E2E
+        run: python -m pytest -q tests/test_project_pipeline_e2e.py
+      - name: Compile Pipeline, tests and examples
+        run: python -m compileall -q pipeline_contracts tests examples

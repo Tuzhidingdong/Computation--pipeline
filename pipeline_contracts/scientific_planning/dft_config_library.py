@@ -71,6 +71,16 @@ def validate_profile(profile: Mapping[str, Any]) -> None:
         if not isinstance(source, Mapping):
             raise ValueError(f"{profile_id}: source reference must be an object")
         _validate_source_ref(source, profile_id)
+    validation_refs = profile.get("validation_evidence_refs", [])
+    if not isinstance(validation_refs, list):
+        raise ValueError(f"{profile_id}: validation_evidence_refs must be a list")
+    for source in validation_refs:
+        if not isinstance(source, Mapping):
+            raise ValueError(f"{profile_id}: validation evidence reference must be an object")
+        _validate_source_ref(source, profile_id)
+    supported_versions = profile.get("supported_cp2k_versions", [])
+    if not isinstance(supported_versions, list) or any(not str(item).strip() for item in supported_versions):
+        raise ValueError(f"{profile_id}: supported_cp2k_versions must be a list of exact version strings")
     expected = str(profile["content_sha256"]).lower()
     actual = canonical_sha256(_profile_payload(profile))
     if not _SHA256.fullmatch(expected) or expected != actual:
@@ -170,7 +180,10 @@ def _evidence_refs(profiles: Sequence[Mapping[str, Any]]) -> list[dict]:
     refs: list[dict] = []
     seen: set[str] = set()
     for profile in profiles:
-        for raw in profile.get("source_refs", []):
+        for raw in (
+            list(profile.get("source_refs", []))
+            + list(profile.get("validation_evidence_refs", []))
+        ):
             item = deepcopy(dict(raw))
             evidence_id = str(item.get("evidence_id") or "")
             if evidence_id not in seen:
@@ -215,7 +228,10 @@ def _decision_record(*, profiles: Sequence[Mapping[str, Any]], evidence_refs: li
             "basis_potential_compatibility": item.get("basis_potential_compatibility", "UNRESOLVED"),
         },
         "evidence_refs": [ref for ref in evidence_refs if ref["evidence_id"] in {
-            source["evidence_id"] for source in item.get("source_refs", [])
+            source["evidence_id"] for source in (
+                list(item.get("source_refs", []))
+                + list(item.get("validation_evidence_refs", []))
+            )
         }],
         "compatibility_status": item["status"],
     } for item in profiles]
@@ -271,19 +287,38 @@ def _decision_record(*, profiles: Sequence[Mapping[str, Any]], evidence_refs: li
 def _profile_validated_for_scope(profile: Mapping[str, Any], family: str, task: str) -> bool:
     validation = profile.get("validation") or {}
     data_file_sha256 = validation.get("data_file_sha256") or {}
+    supported_versions = {
+        str(item).strip() for item in profile.get("supported_cp2k_versions", [])
+    }
+    actual_version = str(validation.get("runtime_cp2k_version") or "").strip()
+    evidence_by_id = {
+        str(item.get("evidence_id") or ""): str(item.get("source_sha256") or "").lower()
+        for item in profile.get("validation_evidence_refs", [])
+        if isinstance(item, Mapping)
+    }
+    compatibility_id = str(validation.get("compatibility_evidence_id") or "")
+    compatibility_sha = str(validation.get("compatibility_evidence_sha256") or "").lower()
+    runtime_id = str(validation.get("runtime_evidence_id") or "")
+    runtime_sha = str(validation.get("runtime_evidence_sha256") or "").lower()
+    convergence = validation.get("convergence_evidence")
+    convergence_id = str(convergence.get("evidence_id") or "") if isinstance(convergence, Mapping) else ""
+    convergence_sha = str(convergence.get("report_sha256") or "").lower() if isinstance(convergence, Mapping) else ""
     return bool(
         str(profile.get("status") or "") == "VALIDATED_FOR_SCOPE"
         and str(profile.get("basis_potential_compatibility") or "") == "VERIFIED"
         and str(validation.get("status") or "") == "PASS"
         and str(validation.get("runtime_validation_status") or "") == "PASS"
-        and _SHA256.fullmatch(str(validation.get("compatibility_evidence_sha256") or ""))
-        and str(validation.get("runtime_cp2k_version") or "").strip()
+        and actual_version in supported_versions
+        and _SHA256.fullmatch(compatibility_sha)
+        and compatibility_id and evidence_by_id.get(compatibility_id) == compatibility_sha
+        and _SHA256.fullmatch(runtime_sha)
+        and runtime_id and evidence_by_id.get(runtime_id) == runtime_sha
         and isinstance(data_file_sha256, Mapping)
         and all(_SHA256.fullmatch(str(data_file_sha256.get(role) or "")) for role in ("basis", "potential"))
         and family in (validation.get("validated_systems") or [])
         and task in (validation.get("validated_tasks") or [])
-        and bool(validation.get("convergence_evidence"))
-        and str(validation.get("convergence_evidence")) != "NOT_PERFORMED"
+        and _SHA256.fullmatch(convergence_sha)
+        and convergence_id and evidence_by_id.get(convergence_id) == convergence_sha
     )
 
 
@@ -560,20 +595,23 @@ def resolve_dft_configuration(*, library: Mapping[str, Any] | None = None,
                 else None
             ),
             "basis_potential_compatibility": profile_for_metadata.get("basis_potential_compatibility", "UNRESOLVED"),
+            "basis_potential_compatibility_evidence_id": (
+                str(validation.get("compatibility_evidence_id")) if validated_for_scope else None
+            ),
             "basis_potential_compatibility_evidence_sha256": (
                 str(validation.get("compatibility_evidence_sha256")).lower()
                 if validated_for_scope else None
             ),
             "runtime_validation_status": "PASS" if validated_for_scope else "NOT_CHECKED",
-            "runtime_cp2k_version": (
-                str(validation.get("runtime_cp2k_version"))
-                if validated_for_scope else None
-            ),
+            "runtime_evidence_id": str(validation.get("runtime_evidence_id")) if validated_for_scope else None,
+            "runtime_evidence_sha256": str(validation.get("runtime_evidence_sha256")).lower() if validated_for_scope else None,
+            "runtime_cp2k_version": actual_version if validated_for_scope else None,
+            "supported_cp2k_versions": sorted(supported_versions),
             "basis_potential_file_sha256": (
                 {role: str(data_file_sha256[role]).lower() for role in required_hashes}
                 if validated_for_scope else {}
             ),
-            "convergence_status": validation.get("convergence_evidence", "NOT_PERFORMED"),
+            "convergence_status": deepcopy(validation.get("convergence_evidence", "NOT_PERFORMED")),
             "source_evidence_ids": [item["evidence_id"] for item in refs],
         }
 

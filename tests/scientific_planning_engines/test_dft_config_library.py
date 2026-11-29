@@ -326,15 +326,48 @@ def test_validated_profile_requires_exact_runtime_hashes_and_scope_validation():
     profile.update({
         "status": "VALIDATED_FOR_SCOPE",
         "basis_potential_compatibility": "VERIFIED",
+        "supported_cp2k_versions": ["2026.1"],
+        "validation_evidence_refs": [
+            {
+                "evidence_id": "compatibility-check",
+                "source_type": "validated_compatibility_record",
+                "source_uri": "https://example.invalid/compatibility.json",
+                "source_sha256": "e" * 64,
+                "locator": {"kind": "record", "value": "Cu,O:PBE:BASIS_MOLOPT:POTENTIAL"},
+                "scope": "Per-KIND XC/BASIS/POTENTIAL compatibility validation",
+            },
+            {
+                "evidence_id": "runtime-preflight",
+                "source_type": "runtime_preflight",
+                "source_uri": "https://example.invalid/runtime.json",
+                "source_sha256": "f" * 64,
+                "locator": {"kind": "record", "value": "CP2K 2026.1;BASIS/POTENTIAL SHA-256"},
+                "scope": "Exact executable and data-file validation",
+            },
+            {
+                "evidence_id": "cutoff-convergence",
+                "source_type": "convergence_study",
+                "source_uri": "https://example.invalid/convergence.json",
+                "source_sha256": "c" * 64,
+                "locator": {"kind": "report", "value": "cutoff-basis-convergence#periodic_bulk/cp2k.geo_opt"},
+                "scope": "Scope-specific cutoff and basis convergence evidence",
+            },
+        ],
         "validation": {
             "status": "PASS",
             "runtime_validation_status": "PASS",
+            "compatibility_evidence_id": "compatibility-check",
             "compatibility_evidence_sha256": "e" * 64,
+            "runtime_evidence_id": "runtime-preflight",
+            "runtime_evidence_sha256": "f" * 64,
             "runtime_cp2k_version": "2026.1",
             "data_file_sha256": {"basis": "a" * 64, "potential": "b" * 64},
             "validated_systems": ["periodic_bulk"],
             "validated_tasks": ["cp2k.geo_opt"],
-            "convergence_evidence": {"report_sha256": "c" * 64},
+            "convergence_evidence": {
+                "evidence_id": "cutoff-convergence",
+                "report_sha256": "c" * 64,
+            },
         },
     })
     profile["content_sha256"] = canonical_sha256({
@@ -357,7 +390,61 @@ def test_validated_profile_requires_exact_runtime_hashes_and_scope_validation():
     assert result["plan_metadata"]["status"] == "VALIDATED_FOR_SCOPE"
     assert result["plan_metadata"]["runtime_validation_status"] == "PASS"
     assert result["plan_metadata"]["runtime_cp2k_version"] == "2026.1"
+    assert result["plan_metadata"]["runtime_evidence_id"] == "runtime-preflight"
+    assert result["plan_metadata"]["basis_potential_compatibility_evidence_id"] == "compatibility-check"
+    assert result["plan_metadata"]["convergence_status"]["evidence_id"] == "cutoff-convergence"
     assert set(result["plan_metadata"]["basis_potential_file_sha256"]) == {"basis", "potential"}
+    assert {"compatibility-check", "runtime-preflight", "cutoff-convergence"}.issubset(
+        set(result["plan_metadata"]["source_evidence_ids"])
+    )
+
+
+def test_validated_profile_cp2k_version_must_match_an_explicit_supported_version():
+    library, profile = _approved_periodic_library()
+    profile.update({
+        "status": "VALIDATED_FOR_SCOPE",
+        "basis_potential_compatibility": "VERIFIED",
+        "supported_cp2k_versions": ["2026.1"],
+        "validation": {
+            "status": "PASS", "runtime_validation_status": "PASS",
+            "runtime_cp2k_version": "2026.2",
+            "compatibility_evidence_id": "compat",
+            "compatibility_evidence_sha256": "e" * 64,
+            "runtime_evidence_id": "runtime", "runtime_evidence_sha256": "f" * 64,
+            "data_file_sha256": {"basis": "a" * 64, "potential": "b" * 64},
+            "validated_systems": ["periodic_bulk"],
+            "validated_tasks": ["cp2k.geo_opt"],
+            "convergence_evidence": {"evidence_id": "conv", "report_sha256": "c" * 64},
+        },
+        "validation_evidence_refs": [
+            {
+                "evidence_id": key, "source_type": "validation_record",
+                "source_uri": f"https://example.invalid/{key}.json",
+                "source_sha256": digest,
+                "locator": {"kind": "record", "value": key},
+                "scope": "Test-only validation reference",
+            }
+            for key, digest in [("compat", "e" * 64), ("runtime", "f" * 64), ("conv", "c" * 64)]
+        ],
+    })
+    profile["content_sha256"] = canonical_sha256({
+        key: value for key, value in profile.items() if key != "content_sha256"
+    })
+    result = resolve_dft_configuration(
+        library=library, system_family="periodic_bulk",
+        calculation_task="cp2k.geo_opt",
+        profile_approval={
+            "approved": True, "profile_id": profile["profile_id"],
+            "profile_sha256": profile["content_sha256"],
+            "decision_status": "APPROVED_BY_USER",
+            "approval_ref": {
+                "object_type": "DecisionRecord", "object_id": "validated-profile",
+                "schema_version": "1.0", "sha256": "d" * 64,
+            },
+        },
+    )
+    assert result["status"] == "PROFILE_APPROVED_FOR_PROJECT_NOT_RUNTIME_VALIDATED"
+    assert result["plan_metadata"]["status"] == "APPROVED_FOR_PROJECT_NOT_RUNTIME_VALIDATED"
 
 
 def test_cp2k_version_mismatch_is_never_production_ready():

@@ -2869,16 +2869,25 @@ class ProjectPipeline:
             if (
                 str(dft_profile_metadata.get("status") or "") != "VALIDATED_FOR_SCOPE"
                 or str(dft_profile_metadata.get("basis_potential_compatibility") or "") != "VERIFIED"
+                or not dft_profile_metadata.get("basis_potential_compatibility_evidence_id")
                 or not hash_pattern.fullmatch(
                     str(dft_profile_metadata.get("basis_potential_compatibility_evidence_sha256") or "")
                 )
                 or str(dft_profile_metadata.get("runtime_validation_status") or "") != "PASS"
+                or not dft_profile_metadata.get("runtime_evidence_id")
+                or not hash_pattern.fullmatch(str(dft_profile_metadata.get("runtime_evidence_sha256") or ""))
                 or not str(dft_profile_metadata.get("runtime_cp2k_version") or "").strip()
+                or dft_profile_metadata.get("runtime_cp2k_version") not in (
+                    dft_profile_metadata.get("supported_cp2k_versions") or []
+                )
                 or not isinstance(data_file_hashes, Mapping)
                 or any(not hash_pattern.fullmatch(str(data_file_hashes.get(role) or ""))
                        for role in ("basis", "potential"))
-                or not dft_profile_metadata.get("convergence_status")
-                or dft_profile_metadata.get("convergence_status") == "NOT_PERFORMED"
+                or not isinstance(dft_profile_metadata.get("convergence_status"), Mapping)
+                or not dft_profile_metadata["convergence_status"].get("evidence_id")
+                or not hash_pattern.fullmatch(
+                    str(dft_profile_metadata["convergence_status"].get("report_sha256") or "")
+                )
             ):
                 raise RuntimeError(
                     "CP2K input preparation is blocked: the approved DFT profile must be validated "
