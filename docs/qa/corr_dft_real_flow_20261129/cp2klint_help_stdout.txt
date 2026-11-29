@@ -1,0 +1,20 @@
+﻿cp2klint.exe : <WORKSPACE>\Computation--pipeline\.pipeline\local_preflight\pint0262_candidate_20261127\site\pint\
+compat.py:244: UserWarning: A NumPy version >=1.22.4 and <2.3.0 is required for this version of SciPy (detected version
+ 2.5.5)
+所在位置 行:1 字符: 312
++ ... date_20261127\site'; $env:PYTHONPATH=$site; & $cl --help 2>&1 | Out-F ...
++                                                 ~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (<WORKSPACE>... version 2.5.5):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  import scipy  # noqa: F401
+Usage: cp2klint [OPTIONS] [<file>]
+
+  Check the passed CP2K file for syntax errors
+
+Options:
+  -E, --set key=value       preset the value for a CP2K preprocessor variable
+  -b, --base-dir DIRECTORY  search path used for relative @include's
+                            [default: .]
+  --help                    Show this message and exit.
+

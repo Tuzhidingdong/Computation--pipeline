@@ -1,0 +1,37 @@
+{
+  "baseline": {
+    "pipeline_head": "5e6e26fdf94efbac54182f819f4879c1aafb1d4d",
+    "pipeline_status": "",
+    "docx_sha256": "eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6",
+    "manifest_sha256": "89cc15f4e1dcebc5bb336073b509d0fb0cd1eecb91368b2089d956c472d896fa",
+    "resolved_manifest_sha256": "b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c",
+    "profile_sha256": "c4f069ba50d1629d16da8322f976347fd46c154bc3fca541471994b509e6cd96"
+  },
+  "toolchain": {
+    "chem_scitoolkit": {
+      "path": "<WORKSPACE>\\Computation--pipeline\\.pipeline\\local_preflight\\upstream_sources\\chem-scitoolkit",
+      "head": "dc1290a6c58aa9291b1b5d28503ac9a95ffbc4ba",
+      "branch": "dft-finite-cluster-production-interfaces",
+      "status": "",
+      "build_finite_system_signature": "(self, atoms: List[Tuple[str, float, float, float]], cell: Dict[str, float], *, kind_definitions: Dict[str, Dict[str, Any]], total_charge: Optional[int] = None, multiplicity: Optional[int] = None, uks: Optional[bool] = None, cell_periodicity: str = 'NONE', poisson_periodicity: str = 'NONE', poisson_solver: str = 'MT', center_coordinates: bool = False, basis_file_name: str = 'BASIS_MOLOPT', potential_file_name: str = 'GTH_POTENTIALS', xc_functional: Optional[str] = None, dispersion_model: Optional[str] = None, dispersion_reference_functional: Optional[str] = None, dispersion_parameter_file: Optional[str] = None, cutoff_ry: Optional[float] = None, rel_cutoff_ry: Optional[float] = None, run_type: Optional[str] = None, scf_method: str = 'OT', eps_scf: float = 1e-06, max_scf: int = 100, smearing: Optional[Dict[str, Any]] = None, added_mos: Optional[int] = None, mixing: Optional[Dict[str, Any]] = None, print_sections: Optional[List[str]] = None) -> str",
+      "import": "my_sci_toolkit.simulation.cp2k.builder.CP2KInputBuilder.build_finite_system",
+      "import_status": "PASS"
+    },
+    "ase": "3.29.0",
+    "pymatgen": "NOT_AVAILABLE: ModuleNotFoundError: No module named 'pymatgen'",
+    "cp2k_input_tools": "NOT_AVAILABLE: ModuleNotFoundError: No module named 'cp2k_input_tools'"
+  },
+  "structure_search": {
+    "structure_files": [
+      "<WORKSPACE>\\Computation--pipeline\\.pipeline\\local_preflight\\pint0262_candidate_20261127\\cp2k-output-tools\\tests\\outputs\\minimal.xyz",
+      "<WORKSPACE>\\Computation--pipeline\\.pipeline\\local_preflight\\pint0262_candidate_20261127\\cp2k-output-tools\\tests\\outputs\\one_restart.xyz",
+      "<WORKSPACE>\\Computation--pipeline\\.pipeline\\local_preflight\\pint0262_candidate_20261127\\cp2k-output-tools\\tests\\outputs\\restart_before_first.xyz",
+      "<WORKSPACE>\\Computation--pipeline\\.pipeline\\local_preflight\\upstream_sources\\cp2k-output-tools_403cc709\\tests\\outputs\\minimal.xyz",
+      "<WORKSPACE>\\Computation--pipeline\\.pipeline\\local_preflight\\upstream_sources\\cp2k-output-tools_403cc709\\tests\\outputs\\one_restart.xyz",
+      "<WORKSPACE>\\Computation--pipeline\\.pipeline\\local_preflight\\upstream_sources\\cp2k-output-tools_403cc709\\tests\\outputs\\restart_before_first.xyz"
+    ],
+    "structure_file_count": 6,
+    "cu_sn_named_files": []
+  }
+}
+
