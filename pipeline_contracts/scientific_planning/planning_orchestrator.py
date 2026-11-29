@@ -1548,6 +1548,283 @@ def _load_required_model_flow_function(module_name: str, function_name: str):
     return function
 
 
+def _decision_evidence_refs(dossier: Mapping[str, Any], evidence_ids: list[str],
+                            *, subject: str) -> list[dict]:
+    """Resolve dossier evidence IDs into the existing, schema-validated EvidenceRefs."""
+    import hashlib
+
+    matrix = dossier.get("evidence_matrix")
+    if not isinstance(matrix, list):
+        raise ValueError("Decision Dossier has no evidence_matrix")
+    index = {
+        str(item.get("evidence_id")): item
+        for item in matrix if isinstance(item, Mapping) and item.get("evidence_id")
+    }
+    refs = []
+    allowed_locator_kinds = {
+        "page", "section", "paragraph", "table", "figure", "record",
+        "file", "uri", "fixture", "other",
+    }
+    for evidence_id in evidence_ids:
+        item = index.get(str(evidence_id))
+        if not isinstance(item, Mapping):
+            raise ValueError(f"Decision Dossier EvidenceRef {evidence_id!r} is missing")
+        excerpt = str(item.get("excerpt") or "")
+        source_sha = str(item.get("full_text_sha256") or "")
+        if not source_sha and excerpt:
+            source_sha = hashlib.sha256(excerpt.encode("utf-8")).hexdigest()
+        if len(source_sha) != 64 or any(ch not in "0123456789abcdefABCDEF" for ch in source_sha):
+            raise ValueError(f"Decision Dossier EvidenceRef {evidence_id!r} has no verifiable source SHA-256")
+        locator = item.get("locator")
+        if not isinstance(locator, Mapping):
+            raise ValueError(f"Decision Dossier EvidenceRef {evidence_id!r} has no source locator")
+        locator_kind = locator.get("kind")
+        locator_value = locator.get("value")
+        if locator_kind not in allowed_locator_kinds or not isinstance(locator_value, str) or not locator_value.strip():
+            raise ValueError(f"Decision Dossier EvidenceRef {evidence_id!r} has an invalid source locator")
+        ref = {
+            "evidence_id": str(evidence_id),
+            "source_type": "literature",
+            "source_sha256": source_sha.lower(),
+            "locator": {"kind": locator_kind, "value": locator_value},
+            "scope": subject,
+        }
+        urls = item.get("source_urls")
+        if isinstance(urls, list) and urls and isinstance(urls[0], str) and urls[0].strip():
+            ref["source_uri"] = urls[0].strip()
+        created_at = dossier.get("created_at")
+        if isinstance(created_at, str) and created_at.strip():
+            ref["captured_at"] = created_at
+        polarity = item.get("polarity")
+        if isinstance(polarity, str) and polarity.strip():
+            ref["notes"] = polarity.strip()
+        validate_object(ref, "EvidenceRef")
+        refs.append(ref)
+    return refs
+
+
+def _lifecycle_decision_to_task2_record(pipeline, run_id: str, row: Mapping[str, Any]) -> dict:
+    """Bridge one attached Lifecycle approval into the existing Task 2 DecisionRecord."""
+    from .bundle import canonical_sha256
+
+    if str(row.get("status") or "") != "APPROVED":
+        raise ValueError("Lifecycle scientific decision is not APPROVED")
+    if str(row.get("new_project_run_id") or "") != run_id:
+        raise ValueError("Lifecycle scientific decision is not attached to this exact child revision")
+    parent_run_id = str(row.get("project_run_id") or "")
+    if not parent_run_id or parent_run_id == run_id:
+        raise ValueError("attached scientific decision has no distinct parent Project Run")
+
+    parent = pipeline.lifecycle.run_info(parent_run_id)
+    child = pipeline.lifecycle.run_info(run_id)
+    if str(parent["project_id"]) != str(child["project_id"]):
+        raise ValueError("scientific decision parent/child Project IDs differ")
+    child_stage = pipeline.lifecycle.stage(run_id, "DOCX_INGEST")
+    child_outputs = child_stage.get("outputs") or {}
+    if str(child_outputs.get("parent_project_run_id") or "") != parent_run_id:
+        raise ValueError("child Project Run does not declare this decision's parent lineage")
+    expected_docx_sha = str((parent.get("manifest") or {}).get("source_document", {}).get("sha256") or "").lower()
+    child_docx_path = child_outputs.get("source_docx")
+    if not child_docx_path or not Path(child_docx_path).is_file() or _sha(child_docx_path).lower() != expected_docx_sha:
+        raise ValueError("child Frozen DOCX does not match the parent source SHA-256")
+
+    revision_path = pipeline._run_root(run_id) / "revision.json"
+    if not revision_path.is_file():
+        raise ValueError("child revision.json is missing")
+    revision = json.loads(revision_path.read_text(encoding="utf-8"))
+    if (
+        str(revision.get("project_run_id") or "") != run_id
+        or str(revision.get("parent_project_run_id") or "") != parent_run_id
+        or str(revision.get("decision_record_id") or "") != str(row.get("decision_record_id") or "")
+        or str(revision.get("dossier_id") or "") != str(row.get("dossier_id") or "")
+        or str(revision.get("dossier_sha256") or "").lower() != str(row.get("dossier_sha256") or "").lower()
+        or str(revision.get("frozen_source_sha256") or "").lower() != expected_docx_sha
+    ):
+        raise ValueError("child revision.json does not match the attached approval/Dossier/source lineage")
+
+    dossier_ref = next((
+        item for item in pipeline.lifecycle.research_dossiers(parent_run_id)
+        if str(item.get("dossier_id") or "") == str(row.get("dossier_id") or "")
+    ), None)
+    if dossier_ref is None:
+        raise ValueError("the approved Decision Dossier is not registered against the parent Project Run")
+    dossier_path = Path(str(dossier_ref.get("json_path") or ""))
+    if not dossier_path.is_file():
+        raise ValueError("the immutable approved Decision Dossier file is missing")
+    dossier = json.loads(dossier_path.read_text(encoding="utf-8"))
+    dossier_sha = str(dossier.get("dossier_sha256") or "").lower()
+    calculated_dossier_sha = canonical_sha256({k: v for k, v in dossier.items() if k != "dossier_sha256"})
+    if (
+        dossier_sha != calculated_dossier_sha
+        or dossier_sha != str(row.get("dossier_sha256") or "").lower()
+        or dossier_sha != str(dossier_ref.get("dossier_sha256") or "").lower()
+        or str(dossier.get("dossier_id") or "") != str(row.get("dossier_id") or "")
+    ):
+        raise ValueError("approved Decision Dossier SHA-256 or identity is stale")
+
+    decisions = dossier.get("decisions")
+    if not isinstance(decisions, list):
+        raise ValueError("approved Decision Dossier has no decision list")
+    decision = next((
+        item for item in decisions
+        if isinstance(item, Mapping) and str(item.get("decision_id") or "") == str(row.get("decision_id") or "")
+    ), None)
+    if decision is None:
+        raise ValueError("approved decision_id is not present in its immutable Dossier")
+    subject = str(row.get("field_path") or "")
+    if not subject or subject != str(decision.get("subject") or ""):
+        raise ValueError("approved Lifecycle field_path does not match the Dossier decision subject")
+    if str(row.get("issue_id") or "") != str(decision.get("issue_id") or ""):
+        raise ValueError("approved Lifecycle issue_id does not match the Dossier decision")
+    option_id = str(row.get("option_id") or "")
+    options = decision.get("options")
+    if not isinstance(options, list):
+        raise ValueError("approved Dossier decision has no declared alternatives")
+    option = next((
+        item for item in options
+        if isinstance(item, Mapping) and str(item.get("option_id") or "") == option_id
+    ), None)
+    if option is None or option.get("value") is None:
+        raise ValueError("approved option_id is no longer present in the Dossier alternatives")
+    if canonical_sha256(option.get("value")) != canonical_sha256(row.get("selected_value")):
+        raise ValueError("approved selected_value differs from the immutable Dossier option value")
+
+    assessment = decision.get("assessment") if isinstance(decision.get("assessment"), Mapping) else {}
+    selected_evidence_ids = sorted(set(
+        list(option.get("supporting_evidence_ids") or [])
+        + list(option.get("challenging_evidence_ids") or [])
+        + list(assessment.get("evidence_ids") or [])
+    ))
+    if selected_evidence_ids != sorted(set(row.get("evidence_ids") or [])):
+        raise ValueError("Lifecycle approval Evidence IDs differ from the selected Dossier alternative")
+    if not selected_evidence_ids:
+        raise ValueError("approved Dossier alternative has no source EvidenceRefs")
+
+    all_evidence_ids = set(selected_evidence_ids)
+    for candidate in options:
+        if not isinstance(candidate, Mapping):
+            raise ValueError("Dossier alternative list contains a malformed option")
+        all_evidence_ids.update(candidate.get("supporting_evidence_ids") or [])
+        all_evidence_ids.update(candidate.get("challenging_evidence_ids") or [])
+    all_evidence_ids.update(assessment.get("evidence_ids") or [])
+    evidence_refs = _decision_evidence_refs(
+        dossier, sorted(str(item) for item in all_evidence_ids), subject=subject,
+    )
+    refs_by_id = {item["evidence_id"]: item for item in evidence_refs}
+
+    candidates = []
+    for candidate in options:
+        ids = sorted(set(
+            list(candidate.get("supporting_evidence_ids") or [])
+            + list(candidate.get("challenging_evidence_ids") or [])
+        ))
+        candidate_refs = [refs_by_id[item] for item in ids if item in refs_by_id]
+        candidates.append({
+            "candidate_id": str(candidate["option_id"]),
+            "value": candidate.get("value"),
+            "evidence_refs": candidate_refs,
+            "compatibility_status": "NOT_ASSESSED",
+        })
+    selected_refs = [
+        refs_by_id[item] for item in selected_evidence_ids if item in refs_by_id
+    ]
+    if not selected_refs:
+        raise ValueError("approved option has no resolvable source EvidenceRefs")
+
+    approval_payload = {
+        "decision_record_id": str(row.get("decision_record_id") or ""),
+        "project_run_id": parent_run_id,
+        "new_project_run_id": run_id,
+        "decision_id": str(row.get("decision_id") or ""),
+        "issue_id": str(row.get("issue_id") or ""),
+        "field_path": subject,
+        "option_id": option_id,
+        "selected_value": row.get("selected_value"),
+        "approved_by": str(row.get("approved_by") or ""),
+        "approved_at": row.get("approved_at"),
+        "rationale": str(row.get("rationale") or ""),
+        "dossier_id": str(row.get("dossier_id") or ""),
+        "dossier_sha256": dossier_sha,
+        "evidence_ids": selected_evidence_ids,
+    }
+    if not all(approval_payload[key] for key in (
+        "decision_record_id", "approved_by", "rationale", "dossier_id", "dossier_sha256"
+    )):
+        raise ValueError("Lifecycle approval is missing immutable identity or approver metadata")
+    approval_ref = {
+        "object_type": "LifecycleScientificDecisionRecord",
+        "object_id": approval_payload["decision_record_id"],
+        "schema_version": "1.0.0",
+        "sha256": canonical_sha256(approval_payload),
+    }
+    record = {
+        "decision_id": str(row["decision_id"]),
+        "subject": subject,
+        "selection_mode": "C_MISSING_DECISIVE_INFORMATION",
+        "status": "APPROVED_BY_USER",
+        "selected_value": row["selected_value"],
+        "source_evidence_refs": selected_refs,
+        "applicable_scope": (
+            f"Project {child['project_id']}; parent Run {parent_run_id}; "
+            f"child revision {run_id}; Dossier {row['dossier_id']}@{dossier_sha}"
+        ),
+        "candidates": candidates,
+        "excluded_candidates": [],
+        "assumptions": [],
+        "uncertainties": [],
+        "requires_user_approval": False,
+        "approval_ref": approval_ref,
+        "missing_information": [],
+        "minimum_questions": [],
+    }
+    validate_object(record, "DecisionRecord")
+    return record
+
+
+def _approved_decision_consumption_error(planner_result: Mapping[str, Any],
+                                         records: list[Mapping[str, Any]]) -> str | None:
+    recipe = planner_result.get("model_recipe")
+    proposals = planner_result.get("decision_proposals")
+    proposals = proposals if isinstance(proposals, list) else []
+    for decision in records:
+        subject = str(decision.get("subject") or "")
+        if any(isinstance(item, Mapping) and str(item.get("subject") or "") == subject for item in proposals):
+            return f"Task 2 proposed the already-approved subject again: {subject}"
+        if not isinstance(recipe, Mapping):
+            return f"Task 2 returned no ModelRecipe after receiving attached approval for {subject}"
+        retained = [
+            item for item in recipe.get("decision_records", [])
+            if isinstance(item, Mapping)
+            and item.get("decision_id") == decision.get("decision_id")
+            and item.get("approval_ref") == decision.get("approval_ref")
+            and item.get("status") == "APPROVED_BY_USER"
+        ]
+        if len(retained) != 1:
+            return f"Task 2 did not retain exactly one canonical approved DecisionRecord for {subject}"
+        target = {
+            "model_recipe.model_type": ("model_type",),
+            "model_recipe.composition": ("composition",),
+            "model_recipe.topology": ("topology",),
+            "model_recipe.electronic_state.charge": ("electronic_state", "charge"),
+            "model_recipe.electronic_state.multiplicity": ("electronic_state", "multiplicity"),
+            "model_recipe.electronic_state.spin_label": ("electronic_state", "spin_label"),
+        }.get(subject)
+        if target is None:
+            return f"Task 2 does not expose a canonical ModelRecipe field for approved subject {subject}"
+        value: Any = recipe
+        for part in target:
+            value = value.get(part) if isinstance(value, Mapping) else None
+        selected = decision.get("selected_value")
+        if subject == "model_recipe.model_type":
+            planner_module = importlib.import_module(
+                "pipeline_contracts.scientific_planning.model_recipe_planner"
+            )
+            selected = planner_module._normalise_model_type(selected)
+        if canonical_sha256(value) != canonical_sha256(selected):
+            return f"Task 2 did not apply the approved selected_value to the current field {subject}"
+    return None
+
+
 def prepare_manifest_model_planning(
     pipeline, run_id: str, *, profile_path: str | Path | None = None,
     data_analysis_api=None, data_analysis_project_root: str | Path | None = None,
@@ -1621,13 +1898,54 @@ def prepare_manifest_model_planning(
             "planning_input_sha256": canonical_sha256(planning_input),
             "manifest_sha256": manifest_sha,
         }
-    approved_decisions = pipeline.lifecycle.approved_scientific_decisions(run_id)
+    try:
+        approval_rows = pipeline.lifecycle.approved_scientific_decisions_for_revision(run_id)
+        approved_decisions = [
+            _lifecycle_decision_to_task2_record(pipeline, run_id, row)
+            for row in approval_rows
+        ]
+    except (KeyError, OSError, TypeError, ValueError, RuntimeError) as exc:
+        return {
+            "status": "BLOCKED",
+            "stage": "APPROVED_DECISION_VALIDATION",
+            "diagnostics": [{
+                "code": "INVALID_APPROVAL",
+                "error_type": type(exc).__name__,
+                "message": str(exc),
+            }],
+            "planning_input": planning_input,
+            "planning_input_path": str(run_root / "manifest_planning_input.json"),
+            "planning_input_sha256": canonical_sha256(planning_input),
+            "manifest_sha256": manifest_sha,
+            "no_builder_invoked": True,
+            "no_artifact_registered": True,
+            "workflow_created": False,
+        }
     planner_result = recipe_planner(
         planning_input, capability_routes=capability_routes, approved_decisions=approved_decisions,
     )
     if not isinstance(planner_result, Mapping):
         raise TypeError("Task 2 ModelRecipe planner must return a Mapping")
     planner_result = dict(planner_result)
+    if approved_decisions:
+        application_error = _approved_decision_consumption_error(planner_result, approved_decisions)
+        if application_error:
+            return {
+                "status": "BLOCKED",
+                "stage": "APPROVED_DECISION_APPLICATION",
+                "diagnostics": [{
+                    "code": "INVALID_APPROVAL",
+                    "message": application_error,
+                }],
+                "planning_input": planning_input,
+                "planning_input_path": str(run_root / "manifest_planning_input.json"),
+                "planning_input_sha256": canonical_sha256(planning_input),
+                "model_recipe_planner_result": planner_result,
+                "manifest_sha256": manifest_sha,
+                "no_builder_invoked": True,
+                "no_artifact_registered": True,
+                "workflow_created": False,
+            }
     planner_status = str(planner_result.get("status") or "").upper()
     if planner_status not in {"READY", "DECISION_REQUIRED", "IMPLEMENTATION_GAP", "TOOL_UNAVAILABLE", "BLOCKED"}:
         raise ValueError(f"Task 2 returned an unknown planning status: {planner_status!r}")

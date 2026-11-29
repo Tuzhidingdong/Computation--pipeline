@@ -2121,12 +2121,8 @@ class ProjectPipeline:
             "dossier_sha256": dossier_sha, "evidence_ids": evidence_ids,
             "source_evidence_refs": source_evidence_refs,
         }]
-        plan_result = self.plan_scientific(
-            child_id, profile_path=profile_path,
-            data_analysis_api=data_analysis_api,
-            data_analysis_project_root=data_analysis_project_root,
-            decision_overrides=approved_overrides,
-        )
+        # Persist and attach the immutable approval before any child planning call.
+        # The child's later Task 1 -> Task 2 entry point must be able to resolve it.
         record = self.lifecycle.create_scientific_decision_record(
             project_run_id=run_id, decision_id=decision_id,
             issue_id=str(decision["issue_id"]), field_path=str(decision["subject"]),
@@ -2136,6 +2132,12 @@ class ProjectPipeline:
             evidence_ids=evidence_ids, decision_record_id=decision_record_id,
         )
         self.lifecycle.attach_decision_revision(decision_record_id, child_id)
+        plan_result = self.plan_scientific(
+            child_id, profile_path=profile_path,
+            data_analysis_api=data_analysis_api,
+            data_analysis_project_root=data_analysis_project_root,
+            decision_overrides=approved_overrides,
+        )
         return {
             "project_run_id": run_id, "decision_record": record,
             "new_project_run_id": child_id, "parent_project_run_id": run_id,

@@ -107,6 +107,44 @@ class _PlanningPipeline:
         return self.root / run_id
 
 
+class DecisionRevisionLineageTests(unittest.TestCase):
+    def test_only_explicitly_attached_approval_is_visible_to_exact_child_revision(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline = ProjectPipeline(root / "workflow.sqlite", root / "runs")
+            manifest = {"schema_version": "1.0.0", "project": {"project_id": "SYNTHETIC_TEST"}}
+            parent = pipeline.lifecycle.create("SYNTHETIC_TEST", manifest)
+            child_a = pipeline.lifecycle.create("SYNTHETIC_TEST", manifest)
+            child_b = pipeline.lifecycle.create("SYNTHETIC_TEST", manifest)
+            for child, parent_id in ((child_a, parent), (child_b, parent)):
+                pipeline.lifecycle.transition(
+                    child, "DOCX_INGEST", "COMPLETED",
+                    outputs={"parent_project_run_id": parent_id},
+                )
+            approval = pipeline.lifecycle.create_scientific_decision_record(
+                project_run_id=parent,
+                decision_id="SYNTHETIC_TEST-decision",
+                issue_id="SYNTHETIC_TEST-issue",
+                field_path="model_recipe.model_type",
+                option_id="SYNTHETIC_TEST-option",
+                selected_value="MOLECULE",
+                approved_by="SYNTHETIC_TEST-reviewer",
+                rationale="SYNTHETIC_TEST rationale",
+                dossier_id="SYNTHETIC_TEST-dossier",
+                dossier_sha256="a" * 64,
+                evidence_ids=["SYNTHETIC_TEST-evidence"],
+            )
+            record_id = approval["decision_record_id"]
+            self.assertEqual(pipeline.lifecycle.approved_scientific_decisions_for_revision(child_a), [])
+            pipeline.lifecycle.attach_decision_revision(record_id, child_a)
+            attached = pipeline.lifecycle.approved_scientific_decisions_for_revision(child_a)
+            self.assertEqual([item["decision_record_id"] for item in attached], [record_id])
+            self.assertEqual(pipeline.lifecycle.approved_scientific_decisions_for_revision(child_b), [])
+            with self.assertRaisesRegex(RuntimeError, "different child revision"):
+                pipeline.lifecycle.attach_decision_revision(record_id, child_b)
+            pipeline.close()
+
+
 class ManifestPlanningAdapterTests(unittest.TestCase):
     def test_task1_then_task2_decision_required_uses_existing_planner_without_inventing_model(self):
         with tempfile.TemporaryDirectory() as temp:

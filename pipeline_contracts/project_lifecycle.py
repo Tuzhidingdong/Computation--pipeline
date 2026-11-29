@@ -293,11 +293,56 @@ class ProjectLifecycle:
                           "dossier_sha256": dossier_sha256, "evidence_ids": sorted(set(evidence_ids))})
         return {"decision_record_id": record_id, "approved_at": now, "status": "APPROVED"}
 
+    def approved_scientific_decisions_for_revision(self, run_id: str) -> list[dict]:
+        """Return only approvals explicitly attached to this exact child revision."""
+        rows = self.db.execute(
+            "SELECT * FROM scientific_decision_records "
+            "WHERE new_project_run_id=? AND status='APPROVED' ORDER BY approved_at",
+            (run_id,),
+        ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["selected_value"] = json.loads(item.pop("selected_value_json"))
+            item["evidence_ids"] = json.loads(item.pop("evidence_ids_json") or "[]")
+            result.append(item)
+        return result
+
     def attach_decision_revision(self, decision_record_id: str, new_project_run_id: str) -> None:
+        row = self.db.execute(
+            "SELECT project_run_id, new_project_run_id, status FROM scientific_decision_records "
+            "WHERE decision_record_id=?",
+            (decision_record_id,),
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"unknown scientific decision record: {decision_record_id}")
+        parent_run_id = str(row["project_run_id"])
+        if row["status"] != "APPROVED":
+            raise RuntimeError("only an approved scientific decision can be attached to a revision")
+        existing_child = row["new_project_run_id"]
+        if existing_child and str(existing_child) != new_project_run_id:
+            raise RuntimeError("scientific decision is already attached to a different child revision")
+        parent = self.run_info(parent_run_id)
+        child = self.run_info(new_project_run_id)
+        if str(parent["project_id"]) != str(child["project_id"]):
+            raise ValueError("scientific decision cannot be attached across projects")
+        child_docx_stage = self.stage(new_project_run_id, "DOCX_INGEST")
+        declared_parent = str((child_docx_stage.get("outputs") or {}).get("parent_project_run_id") or "")
+        if declared_parent != parent_run_id:
+            raise ValueError("scientific decision can only be attached to a direct child of its parent Project Run")
+        if existing_child == new_project_run_id:
+            return
         self.db.execute(
-            "UPDATE scientific_decision_records SET new_project_run_id=? WHERE decision_record_id=?",
+            "UPDATE scientific_decision_records SET new_project_run_id=? "
+            "WHERE decision_record_id=? AND new_project_run_id IS NULL",
             (new_project_run_id, decision_record_id),
         )
+        updated = self.db.execute(
+            "SELECT new_project_run_id FROM scientific_decision_records WHERE decision_record_id=?",
+            (decision_record_id,),
+        ).fetchone()
+        if updated is None or str(updated["new_project_run_id"] or "") != new_project_run_id:
+            raise RuntimeError("scientific decision revision attachment did not persist")
 
     def create_calculation_run(self, run_id: str, candidate_id: str, structure_path: str | Path,
                                plan: CalculationPlan, controller) -> str:
