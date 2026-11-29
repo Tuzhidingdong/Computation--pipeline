@@ -55,6 +55,14 @@ class WorkflowStore:
         rid="wf-"+uuid.uuid4().hex[:16]; now=time.time()
         self._db.execute("INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,?,?)",(rid,plan.plan_id,plan.sha256,json.dumps(plan.as_dict(),sort_keys=True,ensure_ascii=False),"PENDING",mode,now,now))
         return rid
+    def find_run_by_plan_hash(self, plan_hash):
+        """Return the newest Workflow Run for an idempotency/plan hash, if present."""
+        row = self._db.execute(
+            "SELECT * FROM workflow_runs WHERE plan_hash=? ORDER BY created_at DESC LIMIT 1",
+            (plan_hash,),
+        ).fetchone()
+        return dict(row) if row is not None else None
+
     def add_task(self,rid,task):
         self._db.execute("INSERT OR IGNORE INTO workflow_tasks VALUES(?,?,?,?,?,?,?,?,?,?,?)",(rid,task["task_id"],task["stage_id"],task["operation"],json.dumps(task.get("dependencies",[])),json.dumps(dict(task),sort_keys=True,ensure_ascii=False),task.get("status","PENDING"),None,None,None,time.time()))
     def task(self,rid,tid):
