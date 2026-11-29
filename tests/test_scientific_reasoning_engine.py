@@ -20,6 +20,8 @@ from pipeline_contracts.scientific_planning.literature_engine import (
     _reconcile_identifiers,
     _crossref_retraction_state,
     _external_evidence_matrix,
+    _task2_dossier_projection,
+    _validate_decision_dossier_schema,
     build_scientific_context,
     build_search_queries,
     detect_scientific_issues,
@@ -146,7 +148,7 @@ class _PipelineStub:
 
 
 class ScientificIssueClassificationTests(unittest.TestCase):
-    def test_unique_frozen_source_claim_is_resolved_without_user_decision(self):
+    def test_unconfirmed_frozen_source_claim_does_not_auto_resolve(self):
         manifest = _manifest()
         manifest["evidence"] = [{
             "evidence_id": "ev-source-1",
@@ -163,8 +165,35 @@ class ScientificIssueClassificationTests(unittest.TestCase):
             "description": "An extracted field appears unresolved.",
             "evidence_ids": ["ev-source-1"],
         }]
-        issues = detect_scientific_issues(manifest, _profile())
-        issue = next(x for x in issues if x["affected_fields"] == ["scientific_intent.research_goal.research_object"])
+        issue = next(x for x in detect_scientific_issues(manifest, _profile())
+                     if x["affected_fields"] == ["scientific_intent.research_goal.research_object"])
+        self.assertIsNone(issue["source_resolution"])
+        self.assertEqual(issue["classification"], "GENUINE_SCIENTIFIC_DECISION")
+
+    def test_explicit_manifest_owner_confirmation_resolves_unique_frozen_source_claim(self):
+        manifest = _manifest()
+        manifest["evidence"] = [{
+            "evidence_id": "ev-source-1",
+            "source": {"part": "word/document.xml", "paragraph": 14},
+        }]
+        manifest["claims"] = [{
+            "field_path": "scientific_intent.research_goal.research_object",
+            "value": "the declared source system",
+            "status": "USER_CONFIRMED",
+            "evidence_ids": ["ev-source-1"],
+        }]
+        manifest["confirmations"] = [{
+            "evidence_ids": ["ev-source-1"], "confirmed_by": "SYNTHETIC_TEST owner",
+            "rationale": "SYNTHETIC_TEST explicit confirmation of the frozen source statement.",
+        }]
+        manifest["unresolved_definitions"] = [{
+            "code": "SCIENTIFIC_SCOPE_UNDEFINED",
+            "field_path": "scientific_intent.research_goal.research_object",
+            "description": "An extracted field appears unresolved.",
+            "evidence_ids": ["ev-source-1"],
+        }]
+        issue = next(x for x in detect_scientific_issues(manifest, _profile())
+                     if x["affected_fields"] == ["scientific_intent.research_goal.research_object"])
         self.assertEqual(issue["classification"], "SOURCE_RESOLVED")
         self.assertEqual(issue["current_status"], "RESOLVED_AUTOMATICALLY")
         self.assertEqual(issue["source_resolution"]["resolved_value"], "the declared source system")
@@ -177,9 +206,15 @@ class ScientificIssueClassificationTests(unittest.TestCase):
             {"evidence_id": "ev-2", "source": {"paragraph": 21}},
         ]
         manifest["claims"] = [
-            {"field_path": "scientific_intent.research_goal.comparison", "value": "A vs B", "evidence_ids": ["ev-1"]},
-            {"field_path": "scientific_intent.research_goal.comparison", "value": "A vs C", "evidence_ids": ["ev-2"]},
+            {"field_path": "scientific_intent.research_goal.comparison", "value": "A vs B",
+             "status": "USER_CONFIRMED", "evidence_ids": ["ev-1"]},
+            {"field_path": "scientific_intent.research_goal.comparison", "value": "A vs C",
+             "evidence_ids": ["ev-2"]},
         ]
+        manifest["confirmations"] = [{
+            "evidence_ids": ["ev-1"], "confirmed_by": "SYNTHETIC_TEST owner",
+            "rationale": "Only one of two conflicting claims was explicitly confirmed.",
+        }]
         manifest["unresolved_definitions"] = [{
             "code": "SCIENTIFIC_SCOPE_UNDEFINED",
             "field_path": "scientific_intent.research_goal.comparison",
@@ -204,7 +239,7 @@ class ScientificIssueClassificationTests(unittest.TestCase):
         self.assertEqual(issue["classification"], "PIPELINE_INTERPRETATION_ISSUE")
         self.assertEqual(issue["current_status"], "REQUIRES_PIPELINE_REPAIR")
 
-    def test_prior_approved_decision_resolves_same_field_in_child_run(self):
+    def test_exact_user_approved_decision_record_resolves_same_field_in_child_run(self):
         manifest = _manifest()
         manifest["unresolved_definitions"] = [{
             "code": "METHOD_PARAMETER_MISSING",
@@ -212,24 +247,26 @@ class ScientificIssueClassificationTests(unittest.TestCase):
             "description": "This choice was approved in the parent revision.",
             "evidence_ids": [],
         }]
-        bundle = {
-            "research_plan": {
-                "decision_records": [{
-                    "decision_id": "decision-1",
-                    "subject": "method.spin_resolution",
-                    "status": "APPROVED_BY_USER",
-                    "selected_value": "A",
-                    "approval_ref": {"object_id": "decision-record-1", "sha256": "b" * 64},
-                }]
-            }
-        }
-        issue = next(x for x in detect_scientific_issues(manifest, _profile(), bundle)
+        prior = [{
+            "decision_id": "decision-1", "decision_record_id": "decision-record-1",
+            "issue_id": "issue-1", "field_path": "method.spin_resolution",
+            "status": "APPROVED", "approved_by": "SYNTHETIC_TEST reviewer",
+            "rationale": "SYNTHETIC_TEST reviewed and explicitly selected option A.",
+            "selected_value": "A", "dossier_sha256": "b" * 64,
+            "evidence_ids": ["ev-approved-1"],
+            "source_evidence_refs": [{
+                "evidence_id": "ev-approved-1", "source_type": "document",
+                "source_sha256": "a" * 64,
+                "locator": {"kind": "paragraph", "value": "word/document.xml#paragraph=42"},
+            }],
+        }]
+        issue = next(x for x in detect_scientific_issues(manifest, _profile(), prior_decisions=prior)
                      if x["affected_fields"] == ["method.spin_resolution"])
         self.assertEqual(issue["classification"], "SOURCE_RESOLVED")
         self.assertEqual(issue["source_resolution"]["resolved_value"], "A")
         self.assertEqual(issue["source_resolution"]["decision_record_id"], "decision-record-1")
 
-    def test_source_selected_researchplan_decision_is_not_reopened_on_child_run(self):
+    def test_bundle_selected_from_evidence_hint_does_not_resolve_child_run(self):
         manifest = _manifest()
         manifest["unresolved_definitions"] = [{
             "code": "SCIENTIFIC_SCOPE_UNDEFINED",
@@ -254,9 +291,8 @@ class ScientificIssueClassificationTests(unittest.TestCase):
         }
         issue = next(x for x in detect_scientific_issues(manifest, _profile(), bundle)
                      if x["affected_fields"] == ["scientific_intent.research_goal.research_object"])
-        self.assertEqual(issue["classification"], "SOURCE_RESOLVED")
-        self.assertEqual(issue["current_status"], "RESOLVED_IN_PRIOR_REVISION")
-        self.assertEqual(issue["source_resolution"]["resolved_value"], "resolved object")
+        self.assertIsNone(issue["source_resolution"])
+        self.assertEqual(issue["classification"], "GENUINE_SCIENTIFIC_DECISION")
 
     def test_genuine_issue_builds_structured_queries_and_selects_domain_sources(self):
         issues = detect_scientific_issues(_manifest(), _profile())
@@ -339,6 +375,97 @@ class ScientificIssueClassificationTests(unittest.TestCase):
         self.assertEqual(plan["evidence_gaps"], [unrelated])
         self.assertIn(approved, plan["decision_records"])
         self.assertTrue(any(x["code"] == "UNRELATED_METHOD_GAP" for x in plan["evidence_gaps"]))
+
+class Task2DecisionDossierBridgeTests(unittest.TestCase):
+    def _task2_fixture(self):
+        ref_a = {
+            "evidence_id": "manifest-ev-a", "source_type": "document",
+            "source_sha256": "a" * 64,
+            "locator": {"kind": "paragraph", "value": "word/document.xml#paragraph=10"},
+            "scope": "model_recipe.model_type",
+        }
+        ref_b = {
+            "evidence_id": "manifest-ev-b", "source_type": "document",
+            "source_sha256": "b" * 64,
+            "locator": {"kind": "table", "value": "word/document.xml#table=2;row=4;column=1"},
+            "scope": "model_recipe.model_type",
+        }
+        candidates = [
+            {"candidate_id": "candidate-a", "value": "FINITE_CLUSTER", "evidence_refs": [ref_a],
+             "compatibility_status": "NOT_ASSESSED"},
+            {"candidate_id": "candidate-b", "value": "CRYSTAL", "evidence_refs": [ref_b],
+             "compatibility_status": "NOT_ASSESSED"},
+        ]
+        record = {
+            "decision_id": "model-recipe-choice-synthetic",
+            "subject": "model_recipe.model_type",
+            "status": "AWAITING_USER_APPROVAL",
+            "selected_value": None,
+            "candidates": candidates,
+            "requires_user_approval": True,
+        }
+        proposal = {
+            "decision_id": record["decision_id"], "subject": record["subject"],
+            "question": "Which model family is intended?",
+            "decision_record": record,
+            "options": [
+                {"candidate_id": "candidate-a", "value": "FINITE_CLUSTER", "evidence_refs": [ref_a],
+                 "advantages": ["SYNTHETIC_TEST advantage"], "disadvantages": [], "impact": ["SYNTHETIC_TEST impact"]},
+                {"candidate_id": "candidate-b", "value": "CRYSTAL", "evidence_refs": [ref_b],
+                 "advantages": [], "disadvantages": ["SYNTHETIC_TEST limitation"], "impact": ["SYNTHETIC_TEST impact"]},
+            ],
+        }
+        return {
+            "status": "DECISION_REQUIRED",
+            "model_recipe": {"decision_records": [record]},
+            "decision_proposals": [proposal],
+        }, {"project_run_id": "synthetic-run", "manifest_sha256": "c" * 64,
+            "frozen_docx_sha256": "d" * 64, "planning_bundle_sha256": "e" * 64,
+            "model_recipe_sha256": None}
+
+    def test_task2_candidates_keep_exact_ids_values_refs_and_no_fabricated_assessment(self):
+        task2, provenance = self._task2_fixture()
+        issues, decisions, matrix = _task2_dossier_projection(task2, provenance)
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(len(decisions), 1)
+        decision = decisions[0]
+        self.assertEqual(decision["status"], "PROPOSED")
+        self.assertEqual(decision["approval_status"], "PENDING")
+        self.assertIsNone(decision["selected_option_id"])
+        self.assertEqual([x["option_id"] for x in decision["options"]], ["candidate-a", "candidate-b"])
+        self.assertEqual([x["value"] for x in decision["options"]], ["FINITE_CLUSTER", "CRYSTAL"])
+        self.assertEqual(decision["options"][0]["source_evidence_refs"][0]["evidence_id"], "manifest-ev-a")
+        self.assertEqual(decision["options"][1]["source_evidence_refs"][0]["evidence_id"], "manifest-ev-b")
+        self.assertEqual(decision["options"][0]["polarity"], "UNASSESSED")
+        self.assertEqual(decision["assessment"]["status"], "NO_RECOMMENDATION_INSUFFICIENT_EVIDENCE")
+        self.assertEqual(decision["assessment"]["evidence_ids"], [])
+        self.assertTrue(all(item["polarity"] == "UNASSESSED" for item in matrix))
+        self.assertTrue(all(item["publication_reliability"] == "NOT_ASSESSED" for item in matrix))
+
+    def test_task2_evidence_reference_mismatch_fails_closed(self):
+        task2, provenance = self._task2_fixture()
+        task2["decision_proposals"][0]["options"][0]["evidence_refs"][0]["source_sha256"] = "f" * 64
+        with self.assertRaises(ValueError):
+            _task2_dossier_projection(task2, provenance)
+
+    def test_projected_task2_dossier_passes_existing_dossier_schema(self):
+        task2, provenance = self._task2_fixture()
+        issues, decisions, matrix = _task2_dossier_projection(task2, provenance)
+        dossier = {
+            "schema_version": "1.0", "project_run_id": "synthetic-run",
+            "created_at": "2026-11-29T10:00:00+00:00",
+            "status": "PROPOSED", "issues": issues, "scientific_context": {},
+            "model_recipe_planning_provenance": provenance,
+            "search": {"queries": [], "databases_selected": [], "retrieval_log": [],
+                       "raw_record_count": 0, "unique_record_count": 0},
+            "paper_records": [], "evidence_matrix": matrix, "decisions": decisions,
+            "approval_state": "PENDING",
+            "execution_authority": {"models_approved": False, "scientific_decisions_approved": False,
+                                    "blockers_cleared": False, "calculations_started": False},
+            "limitations": ["SYNTHETIC_TEST only."],
+            "dossier_id": "synthetic-dossier", "dossier_sha256": "a" * 64,
+        }
+        _validate_decision_dossier_schema(dossier)
 
 class LiteratureIdentityAndDecisionTests(unittest.TestCase):
     def test_cross_database_duplicate_records_merge_by_doi(self):
