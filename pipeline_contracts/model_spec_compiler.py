@@ -281,6 +281,7 @@ def compile_project_model_specs(
         transform_map, seeds, donors = {}, {}, {}
 
     seen_models = set()
+    seen_candidate_ids: set[str] = set()
     for index, definition in enumerate(definitions):
         field_prefix = f"models[{index}]"
         if not isinstance(definition, Mapping):
@@ -337,6 +338,18 @@ def compile_project_model_specs(
                     "each fragment must contain a non-empty, unique list of known atom IDs",
                 ))
         transforms = transform_map.get(model_id)
+        if isinstance(transforms, list):
+            for transform in transforms:
+                if not isinstance(transform, Mapping):
+                    continue
+                candidate_id = str(transform.get("candidate_id") or "")
+                if candidate_id in seen_candidate_ids:
+                    blockers.append(_block(
+                        "NEEDS_MODEL_SPECIFICATION", f"{field_prefix}.candidate_transforms",
+                        f"candidate_id is duplicated across ModelSpecs: {candidate_id}",
+                    ))
+                if candidate_id:
+                    seen_candidate_ids.add(candidate_id)
         lineage.append({
             "field_path": f"{field_prefix}.candidate_transforms",
             "source_kind": "approved_model_generation_plugin_config",
