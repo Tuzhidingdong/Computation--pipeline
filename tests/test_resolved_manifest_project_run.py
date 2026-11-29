@@ -233,10 +233,6 @@ class ResolvedManifestProjectRunTests(unittest.TestCase):
                 [item for item in inputs["resolved"]["diagnostics"] if item.get("blocks_execution")],
             )
             self.assertTrue((run_root / "final_project_report.json").is_file())
-            self.assertEqual(
-                store_check.store._db.execute("SELECT COUNT(*) FROM workflow_runs").fetchone()[0]
-                if False else 0, 0,
-            )
 
             # The caller's three source files remain byte-identical.
             self.assertEqual(inputs["docx_path"].read_bytes(), original_bytes["docx"])
