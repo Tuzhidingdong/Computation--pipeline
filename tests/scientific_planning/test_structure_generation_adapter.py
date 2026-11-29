@@ -79,9 +79,10 @@ def _schema_recipe(step: dict, *, model_type: str, plugin_id: str) -> dict:
 
 
 def _finite_cluster_recipe(parameters: dict, expected_composition: dict | None = None) -> dict:
-    target = {"structure_type": "FINITE_CLUSTER"}
-    if expected_composition is not None:
-        target["expected_composition"] = expected_composition
+    target = {
+        "scientific_role": "synthetic isolated unary metal-cluster API fixture",
+        "model_origin": "GENERATED",
+    }
     return {
         "schema_version": "1.0.0",
         "recipe_id": "synthetic-finite-cluster-recipe",
@@ -110,7 +111,7 @@ def _finite_cluster_recipe(parameters: dict, expected_composition: dict | None =
             "geometry_status": "NOT_GENERATED",
             "data_classification": "SYNTHETIC",
             "required_capabilities": [{
-                "capability_id": "structure_builder.finite_metal_cluster",
+                "capability_id": "structure_builder.finite_cluster",
                 "model_type": "FINITE_CLUSTER",
                 "entrypoint": "build_finite_metal_cluster",
             }],
@@ -618,6 +619,37 @@ class TestStructureGenerationAdapter(unittest.TestCase):
                         f"ATOM_COUNT={result['provenance']['atom_count']}",
                         UserWarning,
                     )
+
+
+    def test_unapproved_draft_finite_cluster_recipe_is_blocked_without_output(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "cluster-output"
+            recipe = _finite_cluster_recipe({
+                "shape": "icosahedron",
+                "element": "Cu",
+                "lattice_constant_angstrom": 3.615,
+                "vacuum_angstrom": 5.0,
+                "number_of_shells": 2,
+            }, expected_composition={"Cu": 13})
+            recipe["status"] = "DRAFT"
+            result = execute_model_recipe(recipe, output_dir=root)
+            self.assertEqual(result["status"], "IMPLEMENTATION_GAP")
+            self.assertFalse(root.exists())
+            self.assertEqual(result["diagnostics"][0]["code"], "RECIPE_NOT_EXECUTABLE")
+
+    def test_finite_cluster_missing_shape_parameter_is_blocked_before_output(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "cluster-output"
+            recipe = _finite_cluster_recipe({
+                "shape": "icosahedron",
+                "element": "Cu",
+                "lattice_constant_angstrom": 3.615,
+                "vacuum_angstrom": 5.0,
+            }, expected_composition={"Cu": 13})
+            result = execute_model_recipe(recipe, output_dir=root)
+            self.assertEqual(result["status"], "IMPLEMENTATION_GAP", result["diagnostics"])
+            self.assertFalse(root.exists())
+            self.assertEqual(result["diagnostics"][0]["code"], "FINITE_CLUSTER_INPUTS_INVALID")
 
 if __name__ == "__main__":
     unittest.main()

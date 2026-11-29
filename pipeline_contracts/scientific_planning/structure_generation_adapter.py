@@ -714,7 +714,19 @@ def _expected_composition(recipe: Mapping[str, Any]) -> Mapping[str, Any] | None
     if isinstance(target, Mapping) and isinstance(target.get("expected_composition"), Mapping):
         return target["expected_composition"]
     value = recipe.get("expected_composition")
-    return value if isinstance(value, Mapping) else None
+    if isinstance(value, Mapping):
+        return value
+    # ModelRecipe's standard field is top-level composition. Interpret it as
+    # exact counts only when it is already a normalized element -> positive-int map.
+    # Descriptive formula text or a non-normalized declaration is never guessed.
+    composition = recipe.get("composition")
+    if isinstance(composition, Mapping) and composition and all(
+        isinstance(symbol, str)
+        and isinstance(count, int) and not isinstance(count, bool) and count > 0
+        for symbol, count in composition.items()
+    ):
+        return composition
+    return None
 
 
 def _make_candidate(

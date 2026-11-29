@@ -28,15 +28,18 @@ surface-energy value per Miller surface, and makes the rounding behavior
 (closest, above, or below) explicit. The requested Wulff atom count is
 approximate by ASE design; the receipt records the actual count.
 
-The standard T3 call shape is the existing ModelRecipe contract:
+The call uses the existing ModelRecipe fields; the following is the
+construction-relevant excerpt, not a second or standalone Recipe schema:
 
 ~~~json
 {
   "model_type": "FINITE_CLUSTER",
+  "plugin_id": "ase_finite_metal_cluster",
   "target_definition": {
-    "structure_type": "FINITE_CLUSTER",
-    "expected_composition": {"Cu": 13}
+    "scientific_role": "synthetic isolated metal-cluster API smoke test",
+    "model_origin": "GENERATED"
   },
+  "composition": {"Cu": 13},
   "construction_steps": [{
     "step_id": "cluster-candidate",
     "operation_id": "build_finite_metal_cluster",
@@ -56,11 +59,14 @@ The standard T3 call shape is the existing ModelRecipe contract:
 ~~~
 
 This is a **SYNTHETIC API smoke-test example only**. It is not a recommendation
-that Cu-20 is icosahedral. For the fixed-size constructors, the expected
-composition is checked against the actual ASE result before the Builder writes
-its structure file. The Wulff route can accept an expected composition where an
-exact resulting count is known; if the rounding result does not match it, the
-route fails closed.
+that Cu-20 is icosahedral. For fixed-size constructors, a normalized top-level
+ModelRecipe composition map (element symbol -> exact positive integer count) is
+checked against the actual ASE result before the Builder writes its structure
+file. A descriptive or non-normalized formula is not converted or guessed.
+The Wulff route can accept an exact normalized composition where the rounded
+resulting count is known; if the count does not match, the route fails closed.
+Recipes in DRAFT/BLOCKED/DECISION_REQUIRED/TOOL_UNAVAILABLE states are not
+executable, so pending scientific choices do not reach this Builder.
 
 Unsupported input—including missing shape parameters, a missing lattice
 constant, malformed Miller indices, missing Wulff surface energies, non-positive
@@ -110,15 +116,23 @@ report TOOL_UNAVAILABLE when ASE is absent.
 
 ## Task 2 / Planner boundary
 
-The independent Task 2 PR #25 at its inspected head
-9beca7dce5e44a5e4f86c36d35947a05f0748765 does not yet support this route:
-its planner model-type allow-list omits FINITE_CLUSTER and its unsupported
-model-family set includes FINITE_CLUSTER. Therefore a schema-valid Planner
-recipe cannot yet be produced by that PR for this route. This PR does not modify
-PR #25, add a private Recipe format, or claim a combined Planner-to-Builder
-integration. The upstream Task 2 change must add an evidence-backed finite
-cluster proposal/route using the existing ModelRecipe schema before the
-combined integration test can be completed.
+The independent Task 2 PR #25 was rechecked at HEAD
+6e34d84d31133efa5e1b953956eeb5d95698ac33. It now adds FINITE_CLUSTER to the
+formal ModelRecipe model_type enum and normalizes cluster aliases. However its
+_ROUTE_LABELS, _PLUGIN_IDS, and _OPERATION_IDS tables still have no finite
+cluster mapping. The Planner regression test therefore correctly returns
+TOOL_UNAVAILABLE / FINITE_CLUSTER_BUILDER_UNAVAILABLE with an empty
+construction_steps list; it does not emit this T3 operation or plugin_id.
+
+This PR does not modify PR #25 or claim a combined Planner-to-Builder success.
+Task 2 must map FINITE_CLUSTER to the verified capability key "finite metal
+cluster", plugin id "ase_finite_metal_cluster", and operation id
+"build_finite_metal_cluster", while preserving its evidence/DecisionRecord
+gates and the standard top-level composition contract. The two PRs are on
+separate branches and this test run cannot import PR #25's unmerged Planner
+source as if it were already in the PR #23 checkout. After the T2 mapping lands,
+the original Planner function and its schema-valid Recipe still need a real
+combined-checkout integration run.
 
 ## CORR scientific boundary
 
