@@ -245,7 +245,8 @@ def _task2_planning_result(pipeline, run_id, manifest, bundle):
 def _task2_dossier_projection(task2, provenance):
     if not isinstance(task2,Mapping): return [],[],[]
     from .contracts import validate_object
-    recipe=task2.get("model_recipe"); recs=recipe.get("decision_records",[]) if isinstance(recipe,Mapping) else []
+    recipe=task2.get("model_recipe")
+    recs=(recipe.get("selection_records") or recipe.get("decision_records") or []) if isinstance(recipe,Mapping) else []
     by_id={str(x.get("decision_id")):x for x in recs if isinstance(x,Mapping) and x.get("decision_id")}
     issues=[]; decisions=[]; matrix={}
     for proposal in task2.get("decision_proposals") or []:
@@ -1840,6 +1841,14 @@ class ScientificResearchEngine:
             if paper_package_refs:
                 paper["literature_evidence_packages"] = paper_package_refs
 
+        task2_recipe = task2_result.get("model_recipe") if isinstance(task2_result, Mapping) else {}
+        task2_selection_records = (
+            task2_recipe.get("selection_records") or task2_recipe.get("decision_records") or []
+            if isinstance(task2_recipe, Mapping) else []
+        )
+        if not isinstance(task2_selection_records, list):
+            raise ValueError("Task 2 ModelRecipe selection_records must be a list")
+
         dossier_body = {
             "schema_version": "1.0",
             "project_run_id": run_id,
@@ -1847,7 +1856,12 @@ class ScientificResearchEngine:
             "status": "PROPOSED" if proposals else "RESEARCH_COMPLETE_NO_PENDING_SCIENTIFIC_DECISION",
             "issues": issues,
             "scientific_context": context,
-            "model_recipe_planning_provenance": task2_provenance,
+            "model_recipe_planning_provenance": {
+                **task2_provenance,
+                "selection_records_sha256": canonical_sha256(task2_selection_records)
+                if task2_selection_records else None,
+            },
+            "model_recipe_selection_records": task2_selection_records,
             "search": {
                 "queries": queries, "databases_selected": databases,
                 "started_at": _now(), "retrieval_log": retrieval_log,
