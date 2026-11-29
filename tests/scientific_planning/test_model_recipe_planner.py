@@ -528,6 +528,15 @@ def test_finite_cluster_planner_emits_exact_registered_ase_contract_from_confirm
     assert recipe["composition"] == {"Cu": 13}
     assert recipe["validation_contract"]["construction_scope"] == "ISOLATED_FINITE_METAL_CLUSTER_INTERMEDIATE_ONLY"
     assert recipe["validation_contract"]["support_assembly_status"] == "NOT_PROVIDED_BY_FINITE_CLUSTER_BUILDER"
+    parameter_evidence = recipe["validation_contract"]["builder_parameter_evidence_refs"]
+    assert set(parameter_evidence) == {
+        "shape", "lattice_constant_angstrom", "vacuum_angstrom",
+        "number_of_shells", "element",
+    }
+    assert all(
+        [item["evidence_id"] for item in refs] == ["ev-model"]
+        for refs in parameter_evidence.values()
+    )
     assert len(recipe["construction_steps"]) == 1
     step = recipe["construction_steps"][0]
     assert step["operation_id"] == "build_finite_metal_cluster"
