@@ -218,7 +218,46 @@ class DecisionRecordBridgeTests(unittest.TestCase):
                 record["source_evidence_refs"][0]["notes"],
             )
             self.assertEqual(record["candidates"][0]["candidate_id"], "SYNTHETIC_TEST-option")
+
+            with self.assertRaisesRegex(ValueError, "does not match the Dossier decision subject"):
+                _lifecycle_decision_to_task2_record(
+                    pipeline, child, {**row, "field_path": "model_recipe.composition"}
+                )
+            with self.assertRaisesRegex(ValueError, "selected_value differs"):
+                _lifecycle_decision_to_task2_record(
+                    pipeline, child, {**row, "selected_value": "CRYSTAL"}
+                )
+            with self.assertRaisesRegex(ValueError, "Evidence IDs differ"):
+                _lifecycle_decision_to_task2_record(
+                    pipeline, child, {**row, "evidence_ids": []}
+                )
+            with self.assertRaisesRegex(ValueError, "revision.json"):
+                _lifecycle_decision_to_task2_record(
+                    pipeline, child, {**row, "decision_record_id": ""}
+                )
             pipeline.close()
+
+    def test_missing_or_unverifiable_dossier_evidence_ref_fails_closed(self):
+        from pipeline_contracts.scientific_planning.planning_orchestrator import (
+            _decision_evidence_refs,
+        )
+
+        with self.assertRaisesRegex(ValueError, "is missing"):
+            _decision_evidence_refs(
+                {"evidence_matrix": []},
+                ["SYNTHETIC_TEST-missing-evidence"],
+                subject="model_recipe.model_type",
+            )
+        with self.assertRaisesRegex(ValueError, "no verifiable source SHA-256"):
+            _decision_evidence_refs(
+                {"evidence_matrix": [{
+                    "evidence_id": "SYNTHETIC_TEST-empty-evidence",
+                    "excerpt": "",
+                    "locator": {"kind": "page", "value": "1"},
+                }]},
+                ["SYNTHETIC_TEST-empty-evidence"],
+                subject="model_recipe.model_type",
+            )
 
     def test_stale_dossier_digest_blocks_conversion(self):
         from pipeline_contracts.scientific_planning.planning_orchestrator import (
