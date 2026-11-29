@@ -641,7 +641,15 @@ class TestTask4BActualJointE2E(unittest.TestCase):
 
                     decisions = {item["decision_id"]: item for item in dossier["decisions"]}
                     evidence_by_id = {item["evidence_id"]: item for item in dossier["evidence_matrix"]}
-                    self.assertEqual(len(decisions), len(task2_proposals))
+                    projected_task2_ids = {
+                        str(item.get("decision_id"))
+                        for item in dossier["decisions"]
+                        if isinstance(item.get("task2_decision_record"), dict)
+                    }
+                    self.assertEqual(
+                        projected_task2_ids,
+                        {str(item["decision_id"]) for item in task2_proposals},
+                    )
                     for proposal in task2_proposals:
                         decision = decisions[proposal["decision_id"]]
                         record = proposal["decision_record"]
@@ -831,6 +839,8 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     flow_path = pipeline._run_root(run_id) / "manifest_model_flow_status.json"
                     flow = json.loads(flow_path.read_text(encoding="utf-8"))
                     flow["model_recipe_planner_result"] = task2_result
+                    context["model_recipe_decision_proposals"] = task2_result["decision_proposals"]
+                    _write_json(Path(context_path), context)
                     _write_json(flow_path, flow)
 
                     with self.assertRaisesRegex(ValueError, "Task 2 EvidenceRefs missing/changed"):
