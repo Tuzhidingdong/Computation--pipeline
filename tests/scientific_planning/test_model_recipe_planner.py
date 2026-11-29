@@ -379,3 +379,80 @@ def test_unmapped_adapter_context_is_retained_without_being_promoted_to_fact():
     assert result["status"] == "READY"
     assert unresolved in result["model_recipe"]["validation_contract"]["unresolved_or_unmapped"]
     assert "SYNTHETIC-UNMAPPED" not in str(result["model_recipe"]["composition"])
+
+
+def test_accepts_actual_manifest_adapter_record_shape_and_provenance_layout():
+    planning_input = _planning_input()
+    planning_input["project"] = {
+        "project_id": "synthetic-project",
+        "project_run_id": "synthetic-run-001",
+        "manifest_project_id": "synthetic-project",
+    }
+    planning_input["provenance"] = {
+        "manifest_sha256": MANIFEST_SHA,
+        "frozen_docx_sha256": DOCX_SHA,
+    }
+    planning_input["scientific_goals"] = [{
+        "record_kind": "field_claim",
+        "source_manifest_path": "claims[0]",
+        "source_field": "purpose",
+        "raw_value": "Generate a molecular conformer for review.",
+        "claim_id": "claim-purpose",
+        "claim_status": "USER_CONFIRMED",
+        "evidence_ids": ["ev-model"],
+        "docx_locators": [{"evidence_id": "ev-model", "locator": _evidence()["locator"]}],
+    }]
+    planning_input["systems"] = []
+    planning_input["model_requirements"] = []
+    planning_input["unresolved_or_unmapped"] = [
+        {
+            "source_manifest_path": "claims[1]",
+            "raw_value": {
+                "field": "structure",
+                "value": "MOLECULE",
+                "claim_id": "claim-structure",
+                "status": "USER_CONFIRMED",
+                "evidence_ids": ["ev-model"],
+            },
+            "reason": "The upstream adapter preserves this exact field for downstream mapping.",
+            "evidence_ids": ["ev-model"],
+        },
+        {
+            "source_manifest_path": "claims[2]",
+            "raw_value": {
+                "field": "smiles",
+                "value": "CCO",
+                "claim_id": "claim-smiles",
+                "status": "USER_CONFIRMED",
+                "evidence_ids": ["ev-model"],
+            },
+            "reason": "The upstream adapter preserves this exact field for downstream mapping.",
+            "evidence_ids": ["ev-model"],
+        },
+        {
+            "source_manifest_path": "claims[3]",
+            "raw_value": {
+                "field": "random_seed",
+                "value": 314159,
+                "claim_id": "claim-seed",
+                "status": "USER_CONFIRMED",
+                "evidence_ids": ["ev-model"],
+            },
+            "reason": "The upstream adapter preserves this exact field for downstream mapping.",
+            "evidence_ids": ["ev-model"],
+        },
+    ]
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+    )
+
+    assert result["status"] == "READY"
+    recipe = result["model_recipe"]
+    assert recipe["model_type"] == "MOLECULE"
+    assert recipe["construction_steps"][0]["parameters"] == {
+        "smiles": "CCO",
+        "random_seed": 314159,
+    }
+    assert recipe["validation_contract"]["unresolved_or_unmapped"] == planning_input["unresolved_or_unmapped"]
