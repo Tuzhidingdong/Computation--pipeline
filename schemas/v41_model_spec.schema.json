@@ -24,7 +24,7 @@
     },
     "model_id": {
       "type": "string",
-      "minLength": 1
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$"
     },
     "atoms": {
       "type": "array",
@@ -148,8 +148,18 @@
         "atom_count",
         "charge",
         "multiplicity",
-        "candidate_count"
-      ]
+        "candidate_count",
+        "formula",
+        "composition"
+      ],
+      "properties": {
+        "formula": {"type": "string", "minLength": 1},
+        "composition": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {"type": "integer", "minimum": 1}
+        }
+      }
     },
     "build_constraints": {
       "type": "object",

@@ -13,6 +13,7 @@ from pipeline_contracts.model_spec_compiler import (
     compile_project_model_specs,
 )
 from pipeline_contracts.project_pipeline import ProjectPipeline
+from pipeline_contracts.cli import _project_result_exit_code
 
 DATA_ANALYSIS_COMMIT = "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11"
 CHEM_SCI_TOOLKIT_COMMIT = "fcdb0405b0336a50bab46947039a700505a2a00a"
@@ -131,6 +132,23 @@ class FakeCP2KInputBuilder:
         return "\n".join(lines) + "\n"
 
 
+def _leaf_paths(value: Any, prefix: str):
+    if isinstance(value, Mapping):
+        if not value:
+            yield prefix
+        else:
+            for key, child in value.items():
+                yield from _leaf_paths(child, f"{prefix}.{key}")
+    elif isinstance(value, list):
+        if not value:
+            yield prefix
+        else:
+            for index, child in enumerate(value):
+                yield from _leaf_paths(child, f"{prefix}[{index}]")
+    else:
+        yield prefix
+
+
 def _manifest(*, include_model_specifications: bool = True) -> dict[str, Any]:
     evidence = {
         "evidence_id": "EV-STRUCTURE-001",
@@ -142,7 +160,10 @@ def _manifest(*, include_model_specifications: bool = True) -> dict[str, Any]:
         field: {
             "evidence_ids": [evidence["evidence_id"]],
             "claim_ids": ["CL-STRUCTURE-001"],
-            "source_locations": [{"paragraph": 12, "block_id": "paragraph-12"}],
+            "source_locations": [{
+                "evidence_id": evidence["evidence_id"],
+                "paragraph": 12, "block_id": "paragraph-12",
+            }],
         }
         for field in ("atoms", "bonds", "fragments", "expected", "donor_atoms")
     }
@@ -173,6 +194,17 @@ def _manifest(*, include_model_specifications: bool = True) -> dict[str, Any]:
         "build_constraints": {"center_coordinates": False},
         "field_provenance": field_sources,
     }
+    for collection_name in ("atoms", "bonds"):
+        for record_index, record in enumerate(spec[collection_name]):
+            for leaf_path in _leaf_paths(record, f"{collection_name}[{record_index}]"):
+                field_sources[leaf_path] = {
+                    "evidence_ids": [evidence["evidence_id"]],
+                    "claim_ids": ["CL-STRUCTURE-001"],
+                    "source_locations": [{
+                        "evidence_id": evidence["evidence_id"],
+                        "paragraph": 12, "block_id": "paragraph-12",
+                    }],
+                }
     manifest = {
         "schema_version": "1.0.0",
         "project": {"project_id": "corr_dft_v4_1", "source_format": "docx"},
@@ -180,7 +212,11 @@ def _manifest(*, include_model_specifications: bool = True) -> dict[str, Any]:
         "models": [],
         "method": {},
         "tasks": [],
-        "claims": [{"claim_id": "CL-STRUCTURE-001", "text": "Explicit structure fixture"}],
+        "claims": [{
+            "claim_id": "CL-STRUCTURE-001",
+            "text": "Explicit structure fixture",
+            "evidence_ids": [evidence["evidence_id"]],
+        }],
         "evidence": [evidence],
         "confirmations": [{
             "evidence_ids": [evidence["evidence_id"]],
@@ -420,6 +456,17 @@ def test_manifest_model_specs_generate_real_ase_structure_and_preserve_field_pro
             assert entry["config_id"] == "owner-approved-transforms-v1"
         assert entry["profile_version"] == "1.0.0"
         assert entry["profile_sha256"]
+    leaf_paths = [
+        path
+        for collection_name in ("atoms", "bonds")
+        for record_index, record in enumerate(_manifest()["model_specifications"][0][collection_name])
+        for path in _leaf_paths(record, f"{collection_name}[{record_index}]")
+    ]
+    for leaf_path in leaf_paths:
+        entry = next(item for item in lineages if item["field_path"].endswith("." + leaf_path))
+        assert entry["evidence_ids"] == ["EV-STRUCTURE-001"]
+        assert entry["claim_ids"] == ["CL-STRUCTURE-001"]
+        assert entry["source_locations"][0]["evidence_id"] == "EV-STRUCTURE-001"
     assert all("EV-STRUCTURE-001" in item.get("evidence_ids", []) for item in lineages if item["source_kind"] == "confirmed_manifest_evidence")
     pipeline.close()
 
@@ -444,6 +491,90 @@ def test_missing_topology_or_unconfirmed_coordinates_blocks_before_output_or_art
     assert not api.calls
     assert pipeline.lifecycle.stage(run_id, "MODEL_GENERATE")["status"] == "BLOCKED"
     pipeline.close()
+
+
+@pytest.mark.parametrize("mutation", [
+    "empty_claim_ids", "unknown_claim_id", "unrelated_claim_id",
+    "malformed_locator", "mismatched_locator",
+])
+def test_field_lineage_rejects_missing_or_unrelated_claims_and_invalid_locators(mutation: str):
+    manifest = _manifest()
+    source = manifest["model_specifications"][0]["field_provenance"]["atoms[0].element"]
+    if mutation == "empty_claim_ids":
+        source["claim_ids"] = []
+    elif mutation == "unknown_claim_id":
+        source["claim_ids"] = ["CL-DOES-NOT-EXIST"]
+    elif mutation == "unrelated_claim_id":
+        manifest["claims"].append({
+            "claim_id": "CL-OTHER", "evidence_ids": ["EV-OTHER"], "text": "Unrelated claim"
+        })
+        source["claim_ids"] = ["CL-OTHER"]
+    elif mutation == "malformed_locator":
+        source["source_locations"] = [{}]
+    elif mutation == "mismatched_locator":
+        source["source_locations"] = [{
+            "evidence_id": "EV-STRUCTURE-001", "paragraph": 99, "block_id": "paragraph-99"
+        }]
+    result = compile_project_model_specs(
+        manifest, _profile(), _plugin_config(),
+        manifest_sha256="c" * 64, profile_origin="synthetic-profile.json",
+        profile_sha256="d" * 64,
+    )
+    assert result.status == "BLOCKED"
+    assert any(item["field"] == "models[0].atoms[0].element" for item in result.blockers)
+
+
+@pytest.mark.parametrize("model_id", ["../escape", "/tmp/outside", r"C:\\outside", ".", ".."])
+def test_model_id_must_be_a_safe_single_path_component(model_id: str):
+    manifest = _manifest()
+    manifest["model_specifications"][0]["model_id"] = model_id
+    result = compile_project_model_specs(
+        manifest, _profile(), _plugin_config(),
+        manifest_sha256="c" * 64, profile_origin="synthetic-profile.json",
+        profile_sha256="d" * 64,
+    )
+    assert result.status == "BLOCKED"
+    assert any(item["field"] == "models[0].model_id" for item in result.blockers)
+
+
+@pytest.mark.parametrize("expected_field", ["formula", "composition"])
+def test_expected_formula_and_composition_cannot_be_omitted(expected_field: str):
+    manifest = _manifest()
+    manifest["model_specifications"][0]["expected"].pop(expected_field)
+    result = compile_project_model_specs(
+        manifest, _profile(), _plugin_config(),
+        manifest_sha256="c" * 64, profile_origin="synthetic-profile.json",
+        profile_sha256="d" * 64,
+    )
+    assert result.status == "BLOCKED"
+    assert result.model_specs == ()
+
+
+def test_unsafe_candidate_id_blocks_before_candidate_output_or_artifact_side_effects(tmp_path: Path):
+    config = _plugin_config()
+    config["transformation_config"]["candidate_transforms_by_model"]["surface-model-001"][0]["candidate_id"] = "../escape"
+    pipeline, run_id, run_root = _prepare_pipeline(tmp_path)
+    artifact_root = tmp_path / "data-analysis-project"
+    artifact_root.mkdir()
+    api = FakeDataAnalysisAPI()
+    api.add_source(artifact_root)
+    result = pipeline.generate_models(
+        run_id, {"plugin_config": config},
+        data_analysis_api=api, preview_renderer=_preview_renderer,
+        validator=_candidate_validator, project_profile=_profile(),
+        data_analysis_project_root=artifact_root,
+    )
+    assert result["status"] == "BLOCKED"
+    assert not (run_root / "model_candidates").exists()
+    assert not api.calls
+    pipeline.close()
+
+
+def test_cli_exit_code_reads_nested_pipeline_blocked_and_fail_statuses():
+    assert _project_result_exit_code({"pipeline_result": {"status": "BLOCKED"}}) == 2
+    assert _project_result_exit_code({"pipeline_result": {"status": "FAIL"}}) == 1
+    assert _project_result_exit_code({"status": "AWAITING_APPROVAL",
+                                      "pipeline_result": {"status": "AWAITING_APPROVAL"}}) == 0
 
 
 @pytest.mark.parametrize("mutation,expected_code", [

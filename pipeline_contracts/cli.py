@@ -16,6 +16,23 @@ def _emit_json(payload, *, indent=2):
     sys.stdout.write(json.dumps(payload, ensure_ascii=True, indent=indent, default=str) + "\n")
 
 
+def _project_result_exit_code(result) -> int:
+    """Return non-zero when either the Project result or nested pipeline result failed."""
+    nested = result.get("pipeline_result") if isinstance(result, dict) else None
+    statuses = []
+    for item in (result, nested):
+        if isinstance(item, dict):
+            statuses.extend([item.get("status"), item.get("project_status")])
+    if "BLOCKED" in statuses or (
+        isinstance(result, dict)
+        and result.get("planning_status") in {"BLOCKED", "NEEDS_DECISION", "UNSUPPORTED"}
+    ):
+        return 2
+    if any(status in {"FAIL", "FAILED", "FAILED_INFRASTRUCTURE"} for status in statuses):
+        return 1
+    return 0
+
+
 def _state_path(plan):
     return Path(plan.project_root).expanduser().resolve() / ".pipeline" / "workflow.sqlite"
 
@@ -210,12 +227,7 @@ def _project_cli(args) -> int:
         else:
             raise ValueError(f"unsupported project action: {args.project_action}")
         _emit_json(result)
-        status = result.get("status") or result.get("project_status")
-        if status == "BLOCKED" or result.get("planning_status") in {"BLOCKED", "NEEDS_DECISION", "UNSUPPORTED"}:
-            return 2
-        if status in {"FAILED", "FAILED_INFRASTRUCTURE"}:
-            return 1
-        return 0
+        return _project_result_exit_code(result)
     finally:
         pipeline.close()
 
