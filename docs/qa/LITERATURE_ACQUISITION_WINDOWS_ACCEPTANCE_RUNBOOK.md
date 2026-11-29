@@ -30,15 +30,15 @@ PowerShell window:
 Set-Location <WORKSPACE>
 git clone https://github.com/Tuzhidingdong/Data_analysis.git Data_analysis_PR11
 Set-Location Data_analysis_PR11
-git fetch origin 489ac0da2999e002add50d8181d8cb92274c7d05
-git checkout --detach 489ac0da2999e002add50d8181d8cb92274c7d05
+git fetch origin 1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11
+git checkout --detach 1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11
 git rev-parse HEAD
 git status --porcelain
 Set-Location ..\Computation--pipeline
 ~~~
 
 The output of `git rev-parse HEAD` must be exactly
-`489ac0da2999e002add50d8181d8cb92274c7d05`, and `git status --porcelain`
+`1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11`, and `git status --porcelain`
 must be empty. Do not use the default
 Data_analysis checkout or assume the main branch includes the three PR #11
 functions. Keep this checkout separate from the existing Data_analysis
