@@ -328,3 +328,40 @@ def test_workflow_controller_dispatches_persisted_handoff_to_execute_prepared():
     assert len(calls) == 1
     assert calls[0][0] == task
     assert calls[0][1] == handoff
+def test_local_preflight_is_read_only_and_never_touches_hpc(tmp_path):
+    adapter, task, handoff, _ = _prepared_context(tmp_path)
+
+    class ForbiddenHpc:
+        def preflight(self, *args, **kwargs):
+            raise AssertionError("local prepared-input preflight must not contact HPC")
+
+        def stage(self, *args, **kwargs):
+            raise AssertionError("local prepared-input preflight must not stage files")
+
+        def submit(self, *args, **kwargs):
+            raise AssertionError("local prepared-input preflight must not submit a job")
+
+    adapter.hpc = ForbiddenHpc()
+    result = adapter.preflight_prepared(task, handoff, hpc_preflight=False)
+
+    assert result["ready"] is True
+    assert result["status"] == "LOCAL_PREPARED_INPUT_VERIFIED"
+    assert result["ssh_or_scp_opened"] is False
+    assert result["scheduler_submission"] == "NOT_REQUESTED"
+    assert adapter._prepared == {}
+
+
+def test_execute_prepared_cli_requires_explicit_authorization_flag():
+    from pipeline_contracts.cli import main
+
+    with pytest.raises(SystemExit) as exc:
+        main([
+            "project", "execute-prepared-inputs", "project-run-001",
+            "--state-db", "state.sqlite",
+            "--output-root", "run-root",
+            "--runtime-config", "runtime.json",
+            "--integration-factory", "example:factory",
+            "--data-analysis-source-root", "data-analysis-source",
+        ])
+
+    assert exc.value.code == 2
