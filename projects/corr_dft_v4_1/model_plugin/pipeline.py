@@ -18,7 +18,7 @@ def generate_validate_review(
     format_ids: Mapping[str, str], parent_artifact_ids: list[str],
     pseudopotential_valence_by_model: Mapping[str, Mapping[str, int]],
     structure_writer=None, validator: Callable = validate_candidate,
-    preview_renderer=None,
+    preview_renderer=None, data_analysis_project_root: str | Path | None = None,
 ) -> dict:
     """Run candidate generation through review and stop at the user approval gate.
 
@@ -64,8 +64,9 @@ def generate_validate_review(
                                      error="candidate validation failed")
                 return {"status": "BLOCKED", "candidate_results": review_entries}
             package = register_candidate_package(
-                candidate, report, project_root=root, data_analysis_api=data_analysis_api,
-                format_ids=format_ids, parent_artifact_ids=parent_artifact_ids,
+                candidate, report, project_root=root, artifact_project_root=data_analysis_project_root or root,
+                data_analysis_api=data_analysis_api, format_ids=format_ids,
+                parent_artifact_ids=parent_artifact_ids, project_run_id=project_run_id,
             )
             registrations[candidate.candidate_id] = package
             coordination = [dict(bond) for bond in spec.bonds if bond.get("kind") == "coordination"]
