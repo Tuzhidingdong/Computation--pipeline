@@ -639,7 +639,9 @@ def build_finite_metal_cluster(
                 "provenance": {"ase_version": dependency_version("ase", "ase"), "builder_api": api},
             }
         import numpy as np
-        if not np.allclose(readback.get_positions(), positions, rtol=0.0, atol=1e-10):
+        # ASE extxyz serializes Cartesian coordinates to eight decimal places.
+        # Permit only that known text-format rounding; still reject larger changes.
+        if not np.allclose(readback.get_positions(), positions, rtol=0.0, atol=1e-8):
             temporary.unlink(missing_ok=True)
             return {
                 "schema_version": PLUGIN_SCHEMA_VERSION,
@@ -661,6 +663,7 @@ def build_finite_metal_cluster(
             "relaxation_status": "NOT_PERFORMED",
             "scientific_approval": False,
             "atom_id_semantics": "The outer T3 adapter assigns builder-local deterministic indices; these are not source atom IDs.",
+            "readback_coordinate_tolerance_angstrom": 1e-8,
         }
         return {
             "schema_version": PLUGIN_SCHEMA_VERSION,

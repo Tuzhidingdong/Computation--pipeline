@@ -72,8 +72,9 @@ Unsupported input—including missing shape parameters, a missing lattice
 constant, malformed Miller indices, missing Wulff surface energies, non-positive
 energies, unknown shapes, or multi-element expected composition—returns before
 candidate-file creation. A generated candidate is re-read by ASE and checked
-for atom count, element order, finite Cartesian coordinates, exact coordinates
-within read/write tolerance, and non-periodic PBC.
+for atom count, element order, finite Cartesian coordinates, Cartesian
+coordinates within the ASE extxyz eight-decimal serialization tolerance
+(1e-8 Å), and non-periodic PBC.
 
 The T3 outer adapter records the output SHA-256, actual atom count and
 composition, ASE version, exact constructor API and parameters, cell/PBC, and

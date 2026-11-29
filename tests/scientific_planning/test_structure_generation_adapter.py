@@ -523,6 +523,10 @@ class TestStructureGenerationAdapter(unittest.TestCase):
             self.assertEqual(candidate["composition"], {"Cu": 13})
             self.assertEqual(candidate["validation"]["readback"], "PASS")
             self.assertEqual(candidate["validation"]["pbc"], [False, False, False])
+            self.assertEqual(
+                candidate["validation"]["builder_validation"]["structure"]["metadata"]["readback_coordinate_tolerance_angstrom"],
+                1e-8,
+            )
             self.assertEqual(len(candidate["atom_ids"]), 13)
             self.assertTrue(all(value.startswith(candidate["candidate_id"] + ":atom:") for value in candidate["atom_ids"]))
             self.assertEqual(_sha(Path(candidate["path"])), candidate["sha256"])

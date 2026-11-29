@@ -483,7 +483,9 @@ def _preflight(recipe: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | N
                 continue
 
         expected_model_capability = _MODEL_TYPE_CAPABILITY.get(model_type.upper())
-        if expected_model_capability and expected_model_capability != capability:
+        # Preserve the legacy v4.1 explicit-atom-graph route as a separately
+        # gated backend; the new high-level finite-cluster route is not a substitute.
+        if operation != _V41_OPERATION and expected_model_capability and expected_model_capability != capability:
             diagnostics.append({"code": "STRUCTURE_ROUTE_MISMATCH", "message": f"{step_id}: model_type {model_type!r} is incompatible with Builder capability {capability!r}."})
             continue
         if operation == "generate_slabs" and model_type in {"finite_cluster", "finite cluster", "molecule/cluster"}:
