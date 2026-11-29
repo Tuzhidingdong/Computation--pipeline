@@ -1,0 +1,46 @@
+GitHub Actions run: 46256125179 (run 870)
+Tested code HEAD: b2efe62f658dc46f82274f1c8cb74b7eb8631c93
+Workflow job conclusion: success
+
+2026-11-29T11:13:40.6763729Z ##[group]Run python -m pytest -q tests/test_project_pipeline_e2e.py
+2026-11-29T11:13:40.6764052Z [36;1mpython -m pytest -q tests/test_project_pipeline_e2e.py[0m
+2026-11-29T11:13:40.6790980Z shell: /usr/bin/bash -e {0}
+2026-11-29T11:13:40.6791146Z env:
+2026-11-29T11:13:40.6791317Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T11:13:40.6791578Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-29T11:13:40.6791836Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T11:13:40.6792066Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T11:13:40.6792299Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T11:13:40.6792532Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-29T11:13:40.6792881Z ##[endgroup]
+2026-11-29T11:13:41.4074011Z ...                                                                      [100%]
+2026-11-29T11:13:41.4074511Z 3 passed in 0.61s
+2026-11-29T11:13:41.4606702Z ##[group]Run python -m pytest -q
+2026-11-29T11:13:41.4607037Z [36;1mpython -m pytest -q[0m
+2026-11-29T11:13:41.4644188Z shell: /usr/bin/bash -e {0}
+2026-11-29T11:13:41.4644445Z env:
+2026-11-29T11:13:41.4644722Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T11:13:41.4645163Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-29T11:13:41.4645567Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T11:13:41.4645940Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T11:13:41.4646314Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T11:13:41.4646688Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-29T11:13:41.4647012Z ##[endgroup]
+2026-11-29T11:13:44.9814078Z s...................................sss............................. [ 20%]
+2026-11-29T11:13:49.0884931Z .................................................................... [ 41%]
+2026-11-29T11:13:50.9303743Z ...................................................................ss... [ 63%]
+2026-11-29T11:13:51.5147771Z ........................................ [ 75%]
+2026-11-29T11:13:52.6955509Z ........................................................................ [ 97%]
+2026-11-29T11:13:52.9541080Z ........                                                                 [100%]
+2026-11-29T11:13:52.9541446Z 322 passed, 6 skipped, 112 subtests passed in 11.30s
+2026-11-29T11:13:53.2397928Z ##[group]Run python -m compileall -q pipeline_contracts tests examples
+2026-11-29T11:13:53.2398243Z [36;1mpython -m compileall -q pipeline_contracts tests examples[0m
+2026-11-29T11:13:53.2424340Z shell: /usr/bin/bash -e {0}
+2026-11-29T11:13:53.2424516Z env:
+2026-11-29T11:13:53.2424675Z   pythonLocation: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T11:13:53.2424932Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib/pkgconfig
+2026-11-29T11:13:53.2425180Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T11:13:53.2425404Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T11:13:53.2425633Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.11.18/x64
+2026-11-29T11:13:53.2425866Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.11.18/x64/lib
+2026-11-29T11:13:53.2426181Z ##[endgroup]
