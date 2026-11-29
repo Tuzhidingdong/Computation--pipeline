@@ -177,10 +177,10 @@ The following is the thin translation layer. It does not prescribe a new interfa
 | `preflight()` | Selected backend ID and local runtime configuration reference | `HpcPreflight{backend_id, ready, capabilities[], diagnostics[]}` |
 | `stage_inputs(task_manifest)` | Pipeline task ID; explicit input ArtifactRefs and local staging-file references; execution payload with approved script/output roles | `HpcStageResult{task_id, staged_inputs[], opaque_staging_reference}`; each staged input retains its known SHA-256 and verification state |
 | `submit(task_manifest)` | Successfully staged task manifest and explicit submission authorization | `JobReference{task_id, backend_id, job_id}`; no reference is created without a parsed Job ID |
-| `get_status(job_reference)` | Opaque JobReference | `HpcStatus{state, scheduler_state, application_state, exit_code?, hashes_verified}` |
-| `get_record(job_reference)` | Opaque JobReference | `HpcJobRecord{scheduler_state, application_state, application_exit_code?, completion_evidence?, output_references[]}` plus the Skill record's preserved source metadata |
+| `get_status(job_reference)` | Opaque JobReference | `HpcStatus{state, scheduler_state, application_state, hashes_verified, diagnostics[]}` |
+| `get_record(job_reference)` | Opaque JobReference | `HpcJobRecord{scheduler_state, application_state, application_exit_code?, completion_evidence?, output_artifacts[]}` plus the Skill record's preserved source metadata |
 | `retrieve_selected_outputs(job_reference, selection)` | JobReference and allow-listed output roles | Only selected, SHA-256-verified ArtifactRefs |
-| `verify_hashes(manifest)` | Explicit Artifact/output manifest with expected digests | `HashVerification{verified, checked[], failures[]}`; unknown or unchecked files remain unverified |
+| `verify_hashes(manifest)` | Explicit Artifact/output manifest with expected digests | `HashVerification{verified, checked_artifact_ids[], failures[], verification_mode}`; unknown or unchecked files remain unverified |
 
 Contract invariants:
 
