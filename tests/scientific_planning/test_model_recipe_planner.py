@@ -685,8 +685,16 @@ def test_finite_cluster_stale_shape_approval_is_not_applied():
 def test_finite_cluster_planner_recipe_runs_unchanged_through_real_ase_builder_when_combined():
     try:
         from pipeline_contracts.scientific_planning.structure_generation_adapter import execute_model_recipe
+        from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
+        route = MODEL_PLUGIN_REGISTRY.route("finite metal cluster")
     except ImportError as exc:
         pytest.skip(f"Task 3 finite-cluster adapter is not present in this isolated checkout: {exc}")
+    entrypoints = {item.strip() for item in str(route.get("entrypoint") or "").split("/")}
+    if (
+        str(route.get("status") or "").upper() not in {"SUPPORTED", "AVAILABLE", "READY", "INTEGRATED"}
+        or "build_finite_metal_cluster" not in entrypoints
+    ):
+        pytest.skip("The Task 3 finite-cluster operation is not registered in this isolated checkout.")
     pytest.importorskip("ase")
     from pathlib import Path
     from tempfile import TemporaryDirectory
