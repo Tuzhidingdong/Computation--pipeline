@@ -1011,6 +1011,7 @@ def plan_model_recipe_from_context(
                     "construction_scope": "ISOLATED_FINITE_METAL_CLUSTER_INTERMEDIATE_ONLY",
                     "support_assembly_status": "NOT_PROVIDED_BY_FINITE_CLUSTER_BUILDER",
                     "topology_status": "NOT_EVALUATED_BY_FINITE_CLUSTER_BUILDER",
+                    "builder_parameter_evidence_refs": deepcopy(parameter_sources),
                 } if model_type == "FINITE_CLUSTER" else {}),
             },
             "source_evidence_refs": evidence_refs,
