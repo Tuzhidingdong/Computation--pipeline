@@ -104,3 +104,10 @@ This closes the hosted Phase-B exact-HEAD CI gate. The three environment-only li
 - Compileall: `python -m compileall -q pipeline_contracts tests examples`, success.
 - Raw job log: `docs/qa/ci_logs/CONTRACT_TESTS_RUN_46263125633_JOB_141347041033.log`.
 - The PR remains Draft/open/unmerged. Independent Agent C Phase-B review is now requested against this exact SHA; Phase C/D are not started.
+
+
+## 9. Independent Phase-B review handoff
+
+A read-only Agent C review has been requested against the exact CI-tested Phase-B HEAD `3cbc9e5b5a6690b8c3b44daa9352f3391f67211f` in [PR #31 comment 7255968318](https://github.com/Tuzhidingdong/Computation--pipeline/pull/31#issuecomment-7255968318). It specifically covers production Research/Dossier consumption, exact candidate EvidenceRefs, no fabricated assessment, Manifest/DOCX/Task4 SHA lineage, public approval to child Task2 round trip, and re-validation of Stage-0 F1/F2 Run-ownership guards after Phase-B additions.
+
+The Phase-2 report has been posted back on the original Task 4 PR #24 in [comment 7255970495](https://github.com/Tuzhidingdong/Computation--pipeline/pull/24#issuecomment-7255970495). **Execution is stopped after Phase B pending Agent C's verdict.** No Phase C/D changes are authorized or present in the integration snapshot.
