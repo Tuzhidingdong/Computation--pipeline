@@ -352,7 +352,7 @@ def _generate_approved_model(tmp_path: Path):
         run_id,
         {"plugin_config": _plugin_config()},
         data_analysis_api=api,
-        preview_renderer=_preview_renderer,
+        preview_renderer=None,
         validator=_candidate_validator,
         project_profile=_profile(),
         data_analysis_project_root=artifact_root,
@@ -404,6 +404,10 @@ def test_manifest_model_specs_generate_real_ase_structure_and_preserve_field_pro
 
     stored_metadata = json.loads(metadata.read_text(encoding="utf-8"))
     lineages = stored_metadata["source_evidence"]
+    review_package = json.loads(Path(result["pipeline_result"]["review_package"]).read_text(encoding="utf-8"))
+    assert review_package["review_status"] == "AWAITING_USER_REVIEW"
+    preview_path = Path(result["pipeline_result"]["review_package"]).parent / review_package["candidates"][0]["preview"]
+    assert preview_path.is_file() and preview_path.read_bytes().startswith(b"\\x89PNG")
     for field in ("atoms", "bonds", "fragments", "expected", "donor_atoms", "candidate_transforms", "random_seed"):
         entry = next(item for item in lineages if item["field_path"].endswith("." + field))
         if field in {"atoms", "bonds", "fragments", "expected", "donor_atoms"}:
