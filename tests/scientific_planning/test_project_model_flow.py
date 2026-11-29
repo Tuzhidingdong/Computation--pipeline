@@ -287,6 +287,7 @@ class DecisionRecordBridgeTests(unittest.TestCase):
             )
             dossier = {
                 "dossier_id": "SYNTHETIC_TEST-dossier",
+                "project_run_id": parent,
                 "evidence_matrix": [],
                 "decisions": [{
                     "decision_id": "SYNTHETIC_TEST-decision",
