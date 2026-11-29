@@ -364,6 +364,7 @@ class PipelineRunner:
             },
             parameters=dict(task_manifest.parameters),
             structure_metadata=dict(task_manifest.structure_metadata),
+            upstream_job_reference=task_manifest.metadata.get("upstream_job_reference"),
             metadata={
                 **dict(task_manifest.metadata),
                 "pipeline_task_id": task_manifest.task_id,
