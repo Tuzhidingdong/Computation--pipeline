@@ -1,0 +1,5 @@
+# Optional multi-element nanoparticle chemical ordering adapter.
+# Install only to enable the registered ACAT route; the unary ASE Builder does not need ACAT.
+acat==2.0.3
+# ACAT 2.0.3 uses numpy.NINF in symmetry-group construction; NumPy 2 removed it.
+numpy<2

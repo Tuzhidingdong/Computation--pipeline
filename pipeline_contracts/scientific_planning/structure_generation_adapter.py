@@ -40,6 +40,7 @@ _MODEL_TYPE_CAPABILITY = {
     "TRANSITION_STATE_PATH": "transition-state initial path",
 }
 _V41_OPERATION = "build_v41_explicit_atom_graph"
+_ACAT_OPERATION = "build_multielement_cluster_orderings"
 _BUILDER_ALIASES = {
     "ase_finite_metal_cluster": "build_finite_metal_cluster",
     "rdkit_conformer": "build_molecule_conformer_from_smiles",
@@ -61,6 +62,7 @@ _REQUIRED_ARGUMENTS = {
     "build_explicit_solvent_box": ("recipe",),
     "build_neb_initial_path": ("initial_structure", "final_structure", "recipe"),
     "build_finite_metal_cluster": ("shape", "element", "lattice_constant_angstrom", "vacuum_angstrom"),
+    _ACAT_OPERATION: ("seed_template", "eligible_site_indices", "symmetry", "cutoff", "run_mode", "max_candidates"),
 }
 _VALID_PLUGIN_STATUSES = {
     "STRUCTURE_BUILT_FOR_REVIEW",
@@ -456,6 +458,18 @@ def _preflight(recipe: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | N
             diagnostics.append({"code": "BUILDER_ARGUMENTS_INVALID", "message": f"{step_id}: {mapping_error or 'Builder arguments could not be mapped'}."})
             continue
 
+        if operation == _ACAT_OPERATION:
+            expected_composition = _expected_composition(recipe)
+            supplied_composition = args.get("composition")
+            if supplied_composition is not None and supplied_composition != expected_composition:
+                diagnostics.append({"code": "ACAT_COMPOSITION_SOURCE_CONFLICT", "message": f"{step_id}: Builder parameters cannot override the canonical ModelRecipe composition."})
+                continue
+            if not isinstance(expected_composition, Mapping) or len(expected_composition) < 2:
+                diagnostics.append({"code": "ACAT_MULTI_ELEMENT_COMPOSITION_REQUIRED", "message": f"{step_id}: ACAT ordering requires the canonical ModelRecipe composition to be an exact multi-element map."})
+                continue
+            args = dict(args)
+            args["composition"] = dict(expected_composition)
+
         declarations = _capability_declarations(recipe, raw_step, raw_parameters)
         if operation == _V41_OPERATION:
             capability = next((
@@ -482,7 +496,11 @@ def _preflight(recipe: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | N
                 diagnostics.append({"code": "CAPABILITY_ROUTE_MISMATCH", "message": f"{step_id}: declared capability does not match registered route {capability!r} for {operation!r}."})
                 continue
 
-        expected_model_capability = _MODEL_TYPE_CAPABILITY.get(model_type.upper())
+        expected_model_capability = (
+            "multi-element cluster ordering"
+            if operation == _ACAT_OPERATION
+            else _MODEL_TYPE_CAPABILITY.get(model_type.upper())
+        )
         # Preserve the legacy v4.1 explicit-atom-graph route as a separately
         # gated backend; the new high-level finite-cluster route is not a substitute.
         if operation != _V41_OPERATION and expected_model_capability and expected_model_capability != capability:
@@ -536,6 +554,17 @@ def _preflight(recipe: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | N
                 diagnostics.append({"code": "FINITE_CLUSTER_INPUTS_INVALID", "message": f"{step_id}: {issue}."})
                 continue
         unresolved = []
+        if operation == _ACAT_OPERATION:
+            seed_template = args.get("seed_template")
+            if (
+                not _is_resolved_source(seed_template)
+                or not isinstance(seed_template.get("artifact_id"), str)
+                or not seed_template.get("artifact_id").strip()
+                or not isinstance(seed_template.get("artifact_sha256"), str)
+                or seed_template.get("sha256", "").lower() != seed_template.get("artifact_sha256", "").lower()
+            ):
+                diagnostics.append({"code": "ACAT_SEED_TEMPLATE_IDENTITY_INVALID", "message": f"{step_id}: ACAT requires a path/SHA-verified seed_template with paired Artifact ID and matching Artifact SHA-256."})
+                continue
         if operation in {"build_supercell", "generate_slabs"} and not _is_resolved_source(args.get("source")):
             unresolved.append("source_artifact_ref")
         elif operation == "build_adsorbate_candidates" and not _is_resolved_source(args.get("slab_source")):
@@ -879,9 +908,39 @@ def execute_model_recipe(model_recipe: Mapping[str, Any], *, output_dir: str | P
 
     root = Path(output_dir).expanduser().resolve()
     if root.exists() and (not root.is_dir() or any(root.iterdir())):
+        steps = model_recipe.get("construction_steps")
+        is_acat_only = (
+            isinstance(steps, list)
+            and len(steps) == 1
+            and isinstance(steps[0], Mapping)
+            and (steps[0].get("operation_id") or steps[0].get("operation")) == _ACAT_OPERATION
+        )
+        receipt = root / "structure_generation_receipt.json"
+        if is_acat_only and receipt.is_file():
+            try:
+                saved = json.loads(receipt.read_text(encoding="utf-8"))
+                saved_sha = (saved.get("provenance") or {}).get("recipe_sha256")
+                valid_saved = saved.get("status") == STRUCTURES_BUILT and saved_sha == recipe_sha256
+                for candidate in saved.get("candidate_structures") or []:
+                    candidate_path = Path(candidate.get("path") or "").expanduser().resolve()
+                    if (
+                        not valid_saved
+                        or root not in candidate_path.parents
+                        or not candidate_path.is_file()
+                        or hashlib.sha256(candidate_path.read_bytes()).hexdigest() != candidate.get("sha256")
+                    ):
+                        valid_saved = False
+                        break
+                if valid_saved and saved.get("candidate_structures"):
+                    saved.setdefault("provenance", {})["idempotent_reuse"] = True
+                    saved["provenance"]["receipt_path"] = str(receipt)
+                    saved["provenance"]["receipt_sha256"] = hashlib.sha256(receipt.read_bytes()).hexdigest()
+                    return saved
+            except Exception:
+                pass
         return {"status": FAILED_VALIDATION, "candidate_structures": [],
                 "provenance": {"recipe_id": model_recipe.get("recipe_id")},
-                "diagnostics": [{"code": "OUTPUT_DIRECTORY_NOT_EMPTY", "message": "output_dir must be absent or empty; existing files are never overwritten."}]}
+                "diagnostics": [{"code": "OUTPUT_DIRECTORY_NOT_EMPTY", "message": "output_dir is non-empty and does not contain a verifiable receipt for this exact ACAT recipe; existing files are never overwritten."}]}
 
     root.mkdir(parents=True, exist_ok=True)
     records, executions, failures = [], [], []
