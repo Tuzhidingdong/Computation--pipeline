@@ -792,6 +792,32 @@ class RealCP2KWorkflowAdapter:
         self._prepared[str(task["task_id"])] = data
         return data
 
+    def execute_prepared(
+        self,
+        task: Mapping[str, Any],
+        prepared_input_handoff: Mapping[str, Any],
+        existing_job_id: str | None = None,
+        *,
+        runtime_state: Mapping[str, Any] | None = None,
+        on_submission_intent: Callable[[Mapping[str, Any]], None] | None = None,
+        on_job_submitted: Callable[[str, Mapping[str, Any]], None] | None = None,
+    ) -> ExecutionResult:
+        """Public additive entry point for a pre-registered CP2K input Artifact."""
+        state = dict(runtime_state or {})
+        persisted = state.get("prepared_input_handoff")
+        if persisted is not None and dict(persisted) != dict(prepared_input_handoff):
+            return ExecutionResult(
+                status="FAILED_PERMANENT",
+                diagnostics=("persisted Prepared Input handoff differs from the explicit execution argument",),
+                execution_mode="real",
+            )
+        state["prepared_input_handoff"] = dict(prepared_input_handoff)
+        return self.execute(
+            task, existing_job_id=existing_job_id, runtime_state=state,
+            on_submission_intent=on_submission_intent,
+            on_job_submitted=on_job_submitted,
+        )
+
     def _rehydrate_job_context(self, task, runtime_state, job_id):
         prepared = self._prepare_task(task, runtime_state)
         manifest = self._hpc_manifest(task, prepared)

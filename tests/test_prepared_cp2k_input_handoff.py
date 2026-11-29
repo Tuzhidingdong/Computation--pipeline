@@ -216,8 +216,9 @@ def test_real_execute_stages_and_submits_the_registered_input_exactly_once(tmp_p
     adapter.da_api = None
     adapter.register_inputs = None
     intents, submitted = [], []
-    result = adapter.execute(
+    result = adapter.execute_prepared(
         task,
+        handoff,
         runtime_state={"prepared_input_handoff": handoff},
         on_submission_intent=lambda details: intents.append(dict(details)),
         on_job_submitted=lambda job_id, details: submitted.append((job_id, dict(details))),
@@ -256,7 +257,9 @@ def test_real_execute_rejects_tampered_registered_input_before_stage_or_submit(t
     adapter.da_api = None
     adapter.register_inputs = None
     cp2k_input.write_text("&GLOBAL\\n  RUN_TYPE ENERGY\\n&END GLOBAL\\n", encoding="utf-8")
-    result = adapter.execute(task, runtime_state={"prepared_input_handoff": handoff})
+    result = adapter.execute_prepared(
+        task, handoff, runtime_state={"prepared_input_handoff": handoff}
+    )
     assert result.status == "FAILED_PERMANENT"
     assert "SHA verification" in " ".join(result.diagnostics)
     assert hpc.stage_calls == 0

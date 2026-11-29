@@ -144,7 +144,15 @@ class WorkflowController:
         except (TypeError,json.JSONDecodeError): return {}
     @staticmethod
     def _execute(adapter,task,job,runtime,on_intent,on_job):
-        method=adapter.execute
+        handoff = runtime.get("prepared_input_handoff")
+        if handoff is not None:
+            method = getattr(adapter, "execute_prepared", None)
+            if not callable(method):
+                raise RuntimeError("adapter cannot execute a persisted Prepared Input handoff")
+            positional = (task, handoff)
+        else:
+            method = adapter.execute
+            positional = (task,)
         try:
             params=inspect.signature(method).parameters
             accepts_kwargs=any(p.kind==inspect.Parameter.VAR_KEYWORD for p in params.values())
@@ -152,7 +160,7 @@ class WorkflowController:
         kwargs={}
         for key,val in (("runtime_state",runtime),("on_submission_intent",on_intent),("on_job_submitted",on_job)):
             if accepts_kwargs or key in params: kwargs[key]=val
-        return method(task,existing_job_id=job,**kwargs)
+        return method(*positional,existing_job_id=job,**kwargs)
     def run(self,rid,plan):
         if self.store.run_info(rid)["status"]=="UNAVAILABLE":
             return "UNAVAILABLE"
