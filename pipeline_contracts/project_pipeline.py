@@ -809,7 +809,8 @@ class ProjectPipeline:
     def generate_models(self, run_id: str, model_config: Mapping[str, Any] | None = None, *,
                         data_analysis_api, preview_renderer, structure_writer=None,
                         validator=None, project_profile: Mapping[str, Any] | None = None,
-                        project_profile_path: str | Path | None = None) -> dict:
+                        project_profile_path: str | Path | None = None,
+                        data_analysis_project_root: str | Path | None = None) -> dict:
         """Build/register/review candidates from confirmed Manifest data or explicit legacy specs.
 
         The normal path compiles typed ModelSpecs from Run Manifest, Project Profile
@@ -937,10 +938,14 @@ class ProjectPipeline:
         for raw_spec in specs:
             ModelSpec.from_mapping(raw_spec)
         root = self._run_root(run_id)
+        artifact_root = Path(data_analysis_project_root).expanduser().resolve() if data_analysis_project_root else (
+            root / "model_candidates"
+        )
         try:
             kwargs = {
                 "lifecycle": self.lifecycle, "project_run_id": run_id,
                 "data_analysis_api": data_analysis_api,
+                "data_analysis_project_root": str(artifact_root),
                 "format_ids": dict(config.get("format_ids") or {}),
                 "parent_artifact_ids": parent_artifact_ids,
                 "pseudopotential_valence_by_model": dict(config.get("pseudopotential_valence_by_model") or {}),
@@ -963,12 +968,14 @@ class ProjectPipeline:
                              "candidate_ids": [x["candidate_id"] for x in result["candidate_results"]],
                              "review_package": result["review_package"],
                              "planning_mode": "manifest_model_spec_compiler" if automatic else "explicit_model_specs_override",
-                             "model_spec_compilation_provenance": compilation_provenance})
+                             "model_spec_compilation_provenance": compilation_provenance,
+                             "data_analysis_project_root": str(artifact_root)})
             self.store.event(run_id, None, "MODEL_SPECS_COMPILED_AND_BUILT", {
                 "mode": "manifest_model_spec_compiler" if automatic else "explicit_model_specs_override",
                 "model_count": len(specs),
                 "candidate_ids": [x["candidate_id"] for x in result.get("candidate_results", [])],
                 "parent_artifact_ids": parent_artifact_ids,
+                "data_analysis_project_root": str(artifact_root),
                 "manifest_sha256": (compilation_provenance or {}).get("manifest_sha256"),
                 "project_profile_sha256": (compilation_provenance or {}).get("profile_sha256"),
             })
