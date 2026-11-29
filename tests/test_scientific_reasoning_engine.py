@@ -854,28 +854,13 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                     str(dossier_path), str(markdown_path), {"decision_count": 1, "evidence_count": 1},
                 )
 
-                from pipeline_contracts.scientific_planning import planning_orchestrator
-
-                captured = {}
-                def record_child_planning(pipeline_instance, project_run_id, **kwargs):
-                    captured["project_run_id"] = project_run_id
-                    captured["attached_approvals"] = (
-                        pipeline_instance.lifecycle.approved_scientific_decisions_for_revision(project_run_id)
-                    )
-                    captured["kwargs"] = kwargs
-                    return {"status": "IMPLEMENTATION_GAP", "stage": "SYNTHETIC_TEST_ADAPTERS_ABSENT"}
-
-                with patch.object(
-                    planning_orchestrator, "prepare_manifest_model_planning",
-                    side_effect=record_child_planning,
-                ):
-                    result = pipeline.approve_scientific_decision(
+                result = pipeline.approve_scientific_decision(
                     parent_id,
                     decision_id="decision-approval-1",
                     option_id="option-a",
                     approved_by="Synthetic Reviewer",
-                        rationale="Explicitly selected for the approval lifecycle test.",
-                    )
+                    rationale="Explicitly selected for the approval lifecycle test.",
+                )
                 child_id = result["new_project_run_id"]
                 self.assertNotEqual(child_id, parent_id)
                 self.assertEqual(result["decision_status"], "APPROVED")
@@ -886,13 +871,13 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                 self.assertEqual(approved["option_id"], "option-a")
                 self.assertEqual(approved["evidence_ids"], ["ev-approval-1"])
                 self.assertEqual(approved["new_project_run_id"], child_id)
-                self.assertEqual(captured["project_run_id"], child_id)
-                self.assertEqual(len(captured["attached_approvals"]), 1)
+                attached = pipeline.lifecycle.approved_scientific_decisions_for_revision(child_id)
+                self.assertEqual(len(attached), 1)
                 self.assertEqual(
-                    captured["attached_approvals"][0]["decision_record_id"],
+                    attached[0]["decision_record_id"],
                     result["decision_record"]["decision_record_id"],
                 )
-                self.assertEqual(result["planning_status"], "IMPLEMENTATION_GAP")
+                self.assertEqual(result["planning_status"], "APPROVAL_ATTACHED")
                 self.assertEqual(pipeline.lifecycle.manifest(parent_id), manifest)
                 self.assertEqual(pipeline.lifecycle.manifest(child_id), manifest)
                 child_stages = {x["stage"]: x for x in pipeline.lifecycle.stages(child_id)}

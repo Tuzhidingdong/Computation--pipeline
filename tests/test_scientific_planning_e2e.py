@@ -1430,18 +1430,11 @@ class TestScientificReasoningVerticalSliceE2E(unittest.TestCase):
                 self.assertEqual(revision["decision_record_id"],
                                  approved["decision_record"]["decision_record_id"])
 
-                # This PR branch deliberately does not copy sibling T1/T2 modules.
-                # The child must therefore stop at the Task 1 IMPLEMENTATION_GAP;
-                # it must not fall back to the legacy Planning Core or create a
-                # different immutable Bundle/fingerprint.
-                self.assertEqual(approved["planning_status"], "IMPLEMENTATION_GAP")
-                self.assertEqual(
-                    approved["planning_revision"]["stage"], "MANIFEST_ADAPTER"
-                )
-                self.assertEqual(
-                    approved["planning_revision"]["diagnostics"][0]["code"],
-                    "MANIFEST_PLANNING_ADAPTER_UNAVAILABLE",
-                )
+                # method.spin_resolution is a ResearchPlan/MethodPlan decision,
+                # not a ModelRecipe decision for Task2. Keep it attached to the
+                # exact child revision; normal Task4 planning will route it through
+                # the existing Planning Core decision_overrides boundary.
+                self.assertEqual(approved["planning_status"], "APPROVAL_ATTACHED")
                 child_model_generate = pipeline.lifecycle.stage(child_id, "MODEL_GENERATE")
                 self.assertEqual(child_model_generate["status"], "PENDING")
                 self.assertNotIn("planning_bundle_path", child_model_generate["outputs"])
@@ -1532,10 +1525,10 @@ class TestScientificReasoningVerticalSliceE2E(unittest.TestCase):
                         "test fixtures. They are not real publications, real Data_analysis Artifacts, "
                         "or scientific conclusions. The archive exists only to inspect the tested "
                         "WorkflowStore lineage, Dossier JSON/Markdown and explicit DecisionRecord. "
-                        "The isolated Task 4 branch intentionally has no sibling Task 1 adapter, so "
-                        "the child planning handoff is recorded as IMPLEMENTATION_GAP and no fallback "
-                        "Planning Bundle is generated. The unskipped combined T1-to-T4 acceptance is "
-                        "maintained in tests/scientific_planning/test_task4b_joint_e2e.py.\n",
+                        "The approved method.spin_resolution is attached to the child revision and "
+                        "will be routed through the existing Planning Core during normal Task 4 planning. "
+                        "The unskipped combined T1-to-T4 acceptance is maintained in "
+                        "tests/scientific_planning/test_task4b_joint_e2e.py.\n",
                         encoding="utf-8",
                     )
             finally:
