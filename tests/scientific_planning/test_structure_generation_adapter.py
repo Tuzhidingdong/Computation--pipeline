@@ -122,6 +122,16 @@ class StructureGenerationAdapterTests(unittest.TestCase):
             self.assertEqual(len(set(candidate["atom_ids"])), 3)
             self.assertEqual(candidate["validation"]["status"], "PASS")
             self.assertEqual(candidate["validation"]["readback"], "PASS")
+            print(
+                "SYNTHETIC_IDPP_BUILDER_RECEIPT "
+                f"builder={candidate['builder_id']} "
+                f"version={candidate['builder_version']} "
+                f"sha256={candidate['sha256']} "
+                f"atom_count={candidate['atom_count']} "
+                f"composition={candidate['composition']} "
+                f"atom_ids={candidate['atom_ids']} "
+                f"readback={candidate['validation']['readback']}"
+            )
             self.assertEqual(candidate["data_classification"], "SYNTHETIC")
             self.assertEqual(candidate["step_id"], "idpp-path")
             self.assertEqual(candidate["inputs"], ["SYNTHETIC-INITIAL", "SYNTHETIC-FINAL"])
