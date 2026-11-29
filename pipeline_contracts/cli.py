@@ -45,6 +45,60 @@ def _project_cli(args) -> int:
                 expected_parent_manifest_sha256=args.expected_parent_manifest_sha256,
                 expected_frozen_docx_sha256=args.expected_frozen_docx_sha256,
             )
+        elif args.project_action == "generate-models":
+            run_root = pipeline._run_root(args.project_run_id)
+            integrations = load_integration_factory(
+                args.integration_factory,
+                project_root=run_root, run_root=run_root,
+                factory_options={
+                    "source_root": args.data_analysis_source_root,
+                    "data_analysis_project_root": args.data_analysis_project_root,
+                },
+            )
+            model_config = json.loads(Path(args.model_generation_config).read_text(encoding="utf-8"))
+            if not isinstance(model_config, dict):
+                raise ValueError("--model-generation-config must contain a JSON object")
+            result = pipeline.generate_models(
+                args.project_run_id, model_config,
+                data_analysis_api=integrations["data_analysis_api"],
+                preview_renderer=integrations.get("preview_renderer"),
+                structure_writer=integrations.get("structure_writer"),
+                validator=integrations.get("validator"),
+                project_profile_path=args.project_profile,
+                data_analysis_project_root=integrations.get(
+                    "data_analysis_project_root", args.data_analysis_project_root
+                ),
+            )
+        elif args.project_action == "freeze-plan":
+            plan_data = json.loads(Path(args.calculation_plan_file).read_text(encoding="utf-8"))
+            if not isinstance(plan_data, dict):
+                raise ValueError("CalculationPlan file must contain a JSON object")
+            result = pipeline.freeze_calculation_plan(args.project_run_id, plan_data)
+        elif args.project_action == "prepare-inputs":
+            run_root = pipeline._run_root(args.project_run_id)
+            approval_stage = pipeline.lifecycle.stage(args.project_run_id, "MODEL_APPROVAL")
+            bound_artifact_root = (
+                approval_stage["outputs"].get("data_analysis_project_root")
+                or args.data_analysis_project_root
+            )
+            integrations = load_integration_factory(
+                args.integration_factory,
+                project_root=run_root, run_root=run_root,
+                factory_options={
+                    "source_root": args.data_analysis_source_root,
+                    "data_analysis_project_root": bound_artifact_root,
+                },
+            )
+            from .integrations.chem_scitoolkit import build_chem_scitoolkit_integration
+            chem_integration = build_chem_scitoolkit_integration(args.chem_scitoolkit_source_root)
+            result = pipeline.prepare_cp2k_inputs(
+                args.project_run_id,
+                data_analysis_api=integrations["data_analysis_api"],
+                chem_scitoolkit=chem_integration,
+                data_analysis_project_root=integrations.get(
+                    "data_analysis_project_root", bound_artifact_root
+                ),
+            )
         elif args.project_action == "status":
             result = pipeline.status(args.project_run_id)
         elif args.project_action == "review":
@@ -191,6 +245,45 @@ def main(argv=None):
     p.add_argument("--expected-resolved-manifest-sha256")
     p.add_argument("--expected-parent-manifest-sha256")
     p.add_argument("--expected-frozen-docx-sha256")
+    p=project_sub.add_parser(
+        "generate-models",
+        help="compile confirmed Manifest structure data into ModelSpecs and create new ASE candidate structure files",
+    )
+    p.add_argument("project_run_id")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+    p.add_argument("--project-profile", help="versioned Project Profile; defaults to the retained Run copy")
+    p.add_argument("--model-generation-config", required=True,
+                   help="approved plugin/transform configuration JSON; not a hand-authored ModelSpec bundle")
+    p.add_argument("--integration-factory", required=True,
+                   help="module:function returning the existing Data_analysis API and registered 3D preview renderer")
+    p.add_argument("--data-analysis-source-root", required=True,
+                   help="exact reviewed Data_analysis PR #11 checkout")
+    p.add_argument("--data-analysis-project-root", required=True,
+                   help="existing Data_analysis project registry holding source Artifact parents")
+    p=project_sub.add_parser(
+        "freeze-plan",
+        help="validate and freeze a CalculationPlan after explicit model approval; creates no Workflow Run",
+    )
+    p.add_argument("project_run_id")
+    p.add_argument("calculation_plan_file")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+    p=project_sub.add_parser(
+        "prepare-inputs",
+        help="prepare and register local CP2K input files from the approved structure Artifact and frozen Plan; never executes",
+    )
+    p.add_argument("project_run_id")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+    p.add_argument("--integration-factory", required=True,
+                   help="Data_analysis module:function factory for the exact PR #11 Artifact API")
+    p.add_argument("--data-analysis-source-root", required=True,
+                   help="exact reviewed Data_analysis PR #11 checkout")
+    p.add_argument("--data-analysis-project-root",
+                   help="existing Data_analysis project workspace; defaults to the root recorded at candidate approval")
+    p.add_argument("--chem-scitoolkit-source-root", required=True,
+                   help="clean chem-scitoolkit PR #1 checkout at the reviewed pinned commit")
     for name in ("status","review","report"):
         p=project_sub.add_parser(name)
         p.add_argument("project_run_id"); p.add_argument("--state-db",required=True)
