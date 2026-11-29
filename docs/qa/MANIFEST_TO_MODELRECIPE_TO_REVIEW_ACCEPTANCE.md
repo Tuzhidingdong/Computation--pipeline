@@ -14,7 +14,7 @@ This document describes the integration boundary. The three parallel adapter mod
 ## Call chain
 
 1. `project generate-models <PROJECT_RUN_ID>` loads the existing Data_analysis integration and Project Run.
-2. `ProjectPipeline.generate_models()` uses the Manifest-first path when `model_specs[]` is absent. The old explicit ModelSpec route remains only as a compatibility override.
+2. `ProjectPipeline.generate_models()` uses the Manifest-first ModelRecipe path by default. Existing calls that supply the legacy `plugin_config` retain the published Manifest ModelSpec compiler/build route; an explicit `model_specs[]` list remains a direct compatibility override.
 3. Task 1: `adapt_manifest_for_scientific_planning(manifest, project_id, project_run_id, manifest_sha256)` produces `manifest-planning-input/v1`. Project identity, Run identity and the exact retained Manifest SHA are checked before the result is persisted.
 4. Task 2: `plan_model_recipe_from_context(planning_input, capability_routes, approved_decisions)` produces an existing-schema ModelRecipe, Decision Proposals, gaps and required capabilities. The existing seven-object Planning Core persists the input/result as part of its normal immutable PlanningBundle.
 5. Only Task 2 `READY` with a schema-valid `READY_FOR_REVIEW` ModelRecipe may proceed to Task 3. `DECISION_REQUIRED`, `IMPLEMENTATION_GAP`, `TOOL_UNAVAILABLE` and `BLOCKED` are returned without invoking the structure Builder.
