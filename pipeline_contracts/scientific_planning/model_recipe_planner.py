@@ -91,6 +91,12 @@ _REQUIRED_PARAMETERS = {
         "idpp", "validation",
     ),
 }
+_CONTAINER_VALUE_FIELDS = {
+    "composition", "chemical_composition", "formula", "topology", "connectivity",
+    "bonding", "coordination_topology", "box", "endpoint_context", "idpp",
+    "validation", "source_artifact_ref", "slab_artifact_ref", "solute_artifact_ref",
+    "initial_artifact_ref", "final_artifact_ref", "adsorbate", "solvents",
+}
 _SCIENTIFIC_FIELD_ALIASES = {
     "model_type": {"model_type", "model_family", "model_class", "structure_type"},
     "scientific_role": {"scientific_role", "model_role", "target_role", "purpose"},
@@ -143,6 +149,10 @@ def _flatten_record(record: Mapping[str, Any], group: str) -> list[tuple[str, An
         path = str(record.get("requirement_type") or record.get("kind") or group).strip()
     leaves: list[tuple[str, Any, Mapping[str, Any]]] = []
     if isinstance(raw_value, Mapping):
+        if _field_token(path) in _CONTAINER_VALUE_FIELDS:
+            leaves.append((path, raw_value, record))
+            return leaves
+
         def walk(value: Mapping[str, Any], prefix: str) -> None:
             for key, child in value.items():
                 token = str(key)
@@ -190,7 +200,26 @@ def _matching_refs(record: Mapping[str, Any], evidence_by_id: Mapping[str, dict]
 def _confirmed_value(record: Mapping[str, Any], evidence_by_id: Mapping[str, dict]) -> bool:
     if _status(record) not in _CONFIRMED:
         return False
+    raw_ids = record.get("evidence_ids")
+    if not isinstance(raw_ids, list):
+        one = record.get("evidence_id")
+        direct = record.get("evidence_refs")
+        if one:
+            raw_ids = [one]
+        elif isinstance(direct, list):
+            raw_ids = [item.get("evidence_id") for item in direct if isinstance(item, Mapping)]
+        else:
+            raw_ids = []
+    if not raw_ids or any(not isinstance(item, str) or item not in evidence_by_id for item in raw_ids):
+        return False
+    direct_refs = record.get("evidence_refs")
+    if isinstance(direct_refs, list):
+        direct_ids = [item.get("evidence_id") for item in direct_refs if isinstance(item, Mapping)]
+        if set(direct_ids) != set(raw_ids):
+            return False
     refs = _matching_refs(record, evidence_by_id)
+    if len({item["evidence_id"] for item in refs}) != len(set(raw_ids)):
+        return False
     return bool(refs) and all(
         isinstance(ref.get("source_sha256"), str)
         and len(ref["source_sha256"]) == 64
