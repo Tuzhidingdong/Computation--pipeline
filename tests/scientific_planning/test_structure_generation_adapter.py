@@ -379,7 +379,7 @@ class TestStructureGenerationAdapter(unittest.TestCase):
             self.assertEqual(execution["status"], "STRUCTURES_BUILT", execution["diagnostics"])
             candidate = execution["candidate_structures"][0]
             self.assertEqual(candidate["data_classification"], "UNSPECIFIED")
-            self.assertEqual(candidate["builder_id"], "ase_neb_idpp")
+            self.assertEqual(candidate["builder_id"], "neb_initial_path")
             self.assertEqual(candidate["validation"]["readback"], "PASS")
             self.assertEqual(_sha(Path(candidate["path"])), candidate["sha256"])
             self.assertEqual(candidate["atom_count"], 3)
