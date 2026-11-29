@@ -182,17 +182,38 @@ def test_approved_existing_decision_record_resolves_matching_candidate():
     assert result["provenance"]["pipeline_decision_ids"] == ["approved-model-type"]
 
 
-def test_finite_cluster_without_registered_builder_is_tool_unavailable_not_user_decision():
+def test_finite_cluster_without_registered_builder_is_typed_and_tool_unavailable_not_user_decision():
     planning_input = _planning_input()
     planning_input["systems"] = [_claim("systems.model_type", "FINITE_CLUSTER")]
 
     result = plan_model_recipe_from_context(planning_input)
 
     assert result["status"] == "TOOL_UNAVAILABLE"
-    assert result["model_recipe"] is None
     assert result["decision_proposals"] == []
     assert result["implementation_gaps"][0]["code"] == "FINITE_CLUSTER_BUILDER_UNAVAILABLE"
     assert result["required_capabilities"][0]["capability_id"] == "structure_builder.finite_cluster"
+    recipe = result["model_recipe"]
+    validate_object(recipe, "ModelRecipe")
+    assert recipe["model_type"] == "FINITE_CLUSTER"
+    assert recipe["status"] == "BLOCKED"
+    assert recipe["construction_steps"] == []
+    assert recipe["composition"] is None
+    assert recipe["topology"] is None
+    assert recipe["validation_contract"]["geometry_status"] == "NOT_GENERATED"
+    assert "coordinates" not in str(recipe).casefold()
+    assert "atom_graph" not in str(recipe).casefold()
+    assert "ModelSpec" not in str(recipe)
+
+
+def test_finite_metal_cluster_alias_is_normalized_without_guessing_a_builder():
+    planning_input = _planning_input()
+    planning_input["systems"] = [_claim("systems.model_type", "FINITE_METAL_CLUSTER")]
+
+    result = plan_model_recipe_from_context(planning_input)
+
+    assert result["status"] == "TOOL_UNAVAILABLE"
+    assert result["model_recipe"]["model_type"] == "FINITE_CLUSTER"
+    assert result["model_recipe"]["construction_steps"] == []
 
 
 @pytest.mark.parametrize("route_status,expected_status", [
