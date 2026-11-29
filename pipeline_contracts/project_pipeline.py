@@ -811,11 +811,12 @@ class ProjectPipeline:
                         validator=None, project_profile: Mapping[str, Any] | None = None,
                         project_profile_path: str | Path | None = None,
                         data_analysis_project_root: str | Path | None = None) -> dict:
-        """Build/register/review candidates from confirmed Manifest data or explicit legacy specs.
+        """Build/register/review candidates from a Project Run.
 
-        The normal path compiles typed ModelSpecs from Run Manifest, Project Profile
-        and a registered/approved transform plugin configuration. Explicit model_specs
-        remains a backward-compatible override for existing tests and controlled callers.
+        The default path is Manifest-first ModelRecipe planning. Existing callers that
+        supply the legacy plugin_config retain the published Manifest ModelSpec
+        compiler/build contract; an explicit model_specs list remains a direct
+        compatibility override.
         """
         if _stage_status(self.lifecycle, run_id, "EVIDENCE_REVIEW") != "COMPLETED":
             raise RuntimeError("model generation requires completed evidence review")
@@ -824,18 +825,23 @@ class ProjectPipeline:
         config = dict(model_config or {})
         specs = config.get("model_specs")
         legacy_override = isinstance(specs, list) and bool(specs)
+        # plugin_config is the pre-existing public route used by callers that
+        # compile Manifest model_specifications into typed ModelSpecs. Keep it on
+        # that route; only a normal call without either legacy input enters the new
+        # Manifest -> ModelRecipe -> Builder flow by default.
+        legacy_manifest_compilation = "plugin_config" in config
         if blocking:
             raise RuntimeError("model generation blocked by Manifest diagnostics that explicitly block execution")
         if manifest.get("unresolved_definitions") and legacy_override:
             raise RuntimeError("legacy explicit ModelSpec override remains blocked by unresolved Manifest definitions")
-        if not legacy_override:
+        if not legacy_override and not legacy_manifest_compilation:
             return self._generate_models_from_manifest_planning(
                 run_id, model_config=config, data_analysis_api=data_analysis_api,
                 preview_renderer=preview_renderer, project_profile=project_profile,
                 project_profile_path=project_profile_path,
                 data_analysis_project_root=data_analysis_project_root,
             )
-        automatic = False
+        automatic = not legacy_override
         compilation_provenance = None
         parent_artifact_ids = list(config.get("parent_artifact_ids") or [])
         if automatic:
