@@ -4,6 +4,8 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
+import os
+import warnings
 
 import numpy as np
 from ase import Atoms
@@ -122,7 +124,7 @@ class TestStructureGenerationAdapter(unittest.TestCase):
             self.assertEqual(len(set(candidate["atom_ids"])), 3)
             self.assertEqual(candidate["validation"]["status"], "PASS")
             self.assertEqual(candidate["validation"]["readback"], "PASS")
-            print(
+            receipt_line = (
                 "SYNTHETIC_IDPP_BUILDER_RECEIPT "
                 f"builder={candidate['builder_id']} "
                 f"version={candidate['builder_version']} "
@@ -132,6 +134,11 @@ class TestStructureGenerationAdapter(unittest.TestCase):
                 f"atom_ids={candidate['atom_ids']} "
                 f"readback={candidate['validation']['readback']}"
             )
+            summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+            if summary_path:
+                with Path(summary_path).open("a", encoding="utf-8") as summary:
+                    summary.write("### Synthetic IDPP Builder regression\n\n" + receipt_line + "\n")
+            warnings.warn(receipt_line, UserWarning, stacklevel=1)
             self.assertEqual(candidate["data_classification"], "SYNTHETIC")
             self.assertEqual(candidate["step_id"], "idpp-path")
             self.assertEqual(candidate["inputs"], ["SYNTHETIC-INITIAL", "SYNTHETIC-FINAL"])
