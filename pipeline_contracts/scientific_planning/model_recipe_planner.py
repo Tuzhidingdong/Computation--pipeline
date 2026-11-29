@@ -97,8 +97,21 @@ _CONTAINER_VALUE_FIELDS = {
     "validation", "source_artifact_ref", "slab_artifact_ref", "solute_artifact_ref",
     "initial_artifact_ref", "final_artifact_ref", "adsorbate", "solvents",
 }
+_BUILDER_PARAMETER_FIELDS = {
+    "smiles", "random_seed", "source_artifact_ref", "supercell_matrix",
+    "miller_index", "min_slab_size_angstrom", "min_vacuum_size_angstrom",
+    "center_slab", "primitive", "lll_reduce", "reorient_lattice",
+    "symmetrically_distinct", "slab_artifact_ref", "adsorbate",
+    "height_angstrom", "distance_angstrom", "positions", "symm_reduce",
+    "near_reduce", "solute_artifact_ref", "solvents", "box",
+    "distance_tolerance_angstrom", "initial_artifact_ref",
+    "final_artifact_ref", "atom_mapping_initial_to_final",
+    "number_of_images", "endpoint_context", "idpp", "validation",
+    "optimize", "force_field", "target_site", "phase_or_termination",
+    "coverage_or_composition",
+}
 _SCIENTIFIC_FIELD_ALIASES = {
-    "model_type": {"model_type", "model_family", "model_class", "structure_type"},
+    "model_type": {"model_type", "model_family", "model_class", "structure_type", "structure"},
     "scientific_role": {
         "scientific_role", "model_role", "target_role", "purpose",
         "research_goal", "research_question", "scientific_goal",
@@ -142,6 +155,35 @@ def _all_records(planning_input: Mapping[str, Any]) -> list[tuple[str, Mapping[s
         for item in raw:
             if isinstance(item, Mapping):
                 result.append((group, item))
+
+    # The upstream Manifest adapter intentionally preserves fields it cannot
+    # losslessly categorize. A narrowly allow-listed exact field name may still
+    # be consumed here as a known ModelRecipe field/Builder parameter, but its
+    # original unresolved record remains in the input and recipe validation context.
+    unmapped = planning_input.get("unresolved_or_unmapped", [])
+    if isinstance(unmapped, Sequence) and not isinstance(unmapped, (str, bytes)):
+        recognized = set(_BUILDER_PARAMETER_FIELDS)
+        recognized.update(alias for aliases in _SCIENTIFIC_FIELD_ALIASES.values() for alias in aliases)
+        for item in unmapped:
+            if not isinstance(item, Mapping):
+                continue
+            raw_claim = item.get("raw_value")
+            if not isinstance(raw_claim, Mapping) or "field" not in raw_claim or "value" not in raw_claim:
+                continue
+            field_name = str(raw_claim.get("field") or "").rsplit(".", 1)[-1].strip()
+            token = _field_token(field_name)
+            if token not in recognized:
+                continue
+            ids = item.get("evidence_ids")
+            if not isinstance(ids, list):
+                ids = raw_claim.get("evidence_ids") if isinstance(raw_claim.get("evidence_ids"), list) else []
+            result.append(("model_requirements", {
+                "field_path": field_name,
+                "value": deepcopy(raw_claim.get("value")),
+                "claim_id": raw_claim.get("claim_id"),
+                "claim_status": raw_claim.get("status"),
+                "evidence_ids": deepcopy(ids),
+            }))
     return result
 
 
@@ -664,19 +706,7 @@ def plan_model_recipe_from_context(
                 continue
             if value is None or name in {"model_type", "model_family", "model_class", "structure_type"}:
                 continue
-            if name in {
-                "smiles", "random_seed", "source_artifact_ref", "supercell_matrix",
-                "miller_index", "min_slab_size_angstrom", "min_vacuum_size_angstrom",
-                "center_slab", "primitive", "lll_reduce", "reorient_lattice",
-                "symmetrically_distinct", "slab_artifact_ref", "adsorbate",
-                "height_angstrom", "distance_angstrom", "positions", "symm_reduce",
-                "near_reduce", "solute_artifact_ref", "solvents", "box",
-                "distance_tolerance_angstrom", "initial_artifact_ref",
-                "final_artifact_ref", "atom_mapping_initial_to_final",
-                "number_of_images", "endpoint_context", "idpp", "validation",
-                "optimize", "force_field", "target_site", "phase_or_termination",
-                "coverage_or_composition",
-            }:
+            if name in _BUILDER_PARAMETER_FIELDS:
                 previous = params.get(name)
                 if previous is None:
                     params[name] = deepcopy(value)
