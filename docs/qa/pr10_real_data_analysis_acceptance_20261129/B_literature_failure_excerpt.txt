@@ -1,0 +1,24 @@
+encedirect.com/science/article/example", "sha256": "95464a89b982cb140adb7f9dc03ef91b2967f7aee29b6c659bbec4c541c93043", "raw_file_sha256": "95464a89b982cb140adb7f9dc03ef91b2967f7aee29b6c659bbec4c541c93043", "received_from": "DOI=10.1016/j.mock.2026.1; role=MAIN; title=Synthetic publisher paper; year=None; version=not-reported; source_url=https://www.sciencedirect.com/science/article/example; publisher=unknown", "publisher": null, "status": "REGISTERED", "artifact_id": "mock-literature-original-0001", "resolved_path": "<SHORT_TEMP>\\da-literature\\test_source_package_registrati0\\data-analysis-project\\artifacts\\mock-literature-original-0001.pdf", "verified": true, "mock": true, "artifact_ref": {"artifact_id": "mock-literature-original-0001", "sha256": "95464a89b982cb140adb7f9dc03ef91b2967f7aee29b6c659bbec4c541c93043", "format_id": "mock/pdf", "media_type": "application/pdf", "uri": "mock://data-analysis/mock-literature-original-0001", "storage_mode": "mock", "source_system": "Mock:Data_analysis", "mock": true}}, {"role": "SI", "doi": "10.1016/j.mock.2026.1", "paper_title": "Synthetic publisher paper", "publication_year": null, "publication_version": null, "original_name": "support.pdf", "file_extension": ".pdf", "mime_type": "application/pdf", "format_id": "mock/pdf", "source_url": "https://www.sciencedirect.com/science/article/example", "sha256": "e0df7c27d53592a28e346a1fceccbfa9861f0a98da5eaa09253466f43478bb4b", "raw_file_sha256": "e0df7c27d53592a28e346a1fceccbfa9861f0a98da5eaa09253466f43478bb4b", "received_from": "DOI=10.1016/j.mock.2026.1; role=SI; title=Synthetic publisher paper; year=None; version=not-reported; source_url=https://www.sciencedirect.com/science/article/example; publisher=unknown", "publisher": null, "status": "REGISTERED", "artifact_id": "mock-literature-original-0002", "resolved_path": "<SHORT_TEMP>\\da-literature\\test_source_package_registrati0\\data-analysis-project\\artifacts\\mock-literature-original-0002.pdf", "verified": true, "mock": true, "artifact_ref": {"artifact_id": "mock-literature-original-0002", "sha256": "e0df7c27d53592a28e346a1fceccbfa9861f0a98da5eaa09253466f43478bb4b", "format_id": "mock/pdf", "media_type": "application/pdf", "uri": "mock://data-analysis/mock-literature-original-0002", "storage_mode": "mock", "source_system": "Mock:Data_analysis", "mock": true}}], "artifacts": [], "by_relative_path": {}, "mock_only": true}, "artifact_registration_status": "LOCAL_UNREGISTERED", "source_package_status": "FAILED", "source_package_id": "10.1016_j.mock.2026.1-879969a25748", "source_package_path": "<SHORT_TEMP>\\da-literature\\test_source_package_registrati0\\acquisition\\source_packages\\10.1016_j.mock.2026.1-879969a25748\\failed_attempts\\attempt-4aa8575c4a8b423f8b5312738dadc99f\\01_preprocessing", "source_package_sha256": "914c82e595a92530a903de42c88e2164319ff352aeeff711a59c54d19472afca", "account_id": "account-01"}], "summary": {"processed": 1, "by_status": {"PARTIAL": 1}, "local_unregistered": 1, "registered_artifact_count": 0}, "security": {"cookie_contents_logged": false, "cookie_contents_artifacted": false, "daily_browser_profile_used": false, "open_access_fallback_claimed": false, "publisher_access_blocked": false}, "authorized_cookie_account_count": 1, "status": "PARTIAL", "report_path": "<SHORT_TEMP>\\da-literature\\test_source_package_registrati0\\acquisition\\acquisition_report.json", "report_sha256": "0593a73972759b9c13c60a4057f59f6b05b82e39fb646970abb278dff85077e6"}
+E       assert 'PARTIAL' == 'COMPLETE'
+E         
+E         - COMPLETE
+E         + PARTIAL
+
+tests\test_literature_acquisition.py:970: AssertionError
+============================== warnings summary ===============================
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type swigvarlink has no __module__ attribute
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/test_literature_acquisition.py::test_source_package_registration_e2e_marks_mock_artifacts_and_links_evidence
+1 failed, 32 passed, 5 warnings in 5.07s
+

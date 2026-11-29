@@ -1,0 +1,260 @@
+{
+  "round": "pr10-real-data-analysis-acceptance-20261129",
+  "decision": "FAIL",
+  "decision_reason": "PR #10 fixes the PR #9 package_id defect, but the full real-API test file still fails at a later negative assertion because the API rejects an out-of-project path with 'path escapes project root' instead of the expected 'data/derived'. package_id, Artifact/SHA, dossier and WorkflowStore assertions all passed.",
+  "checkouts": {
+    "pipeline_pr10": {
+      "head": "097dedba00f3f6c562ca8df57ca06ff639a3794f",
+      "branch_requested": "agent-b/scientific-reasoning-vertical-slice-20261129",
+      "status": "",
+      "clean": true
+    },
+    "data_analysis": {
+      "head": "489ac0da2999e002add50d8181d8cb92274c7d05",
+      "status": "",
+      "clean": true
+    },
+    "pipeline_pr9_compare": {
+      "head": "885df9eee2d3233b99de807474bdf190afafd05c",
+      "status": "",
+      "clean": true
+    }
+  },
+  "environment": {
+    "short_temp": "<SHORT_TEMP>",
+    "basetemps": [
+      "<SHORT_TEMP>\\da-api",
+      "<SHORT_TEMP>\\da-factory",
+      "<SHORT_TEMP>\\da-literature",
+      "<SHORT_TEMP>\\da-preprocessor",
+      "<SHORT_TEMP>\\da-pipeline"
+    ],
+    "env_restored_after_runs": true,
+    "cookie_read_or_exported": false,
+    "browser_started": false,
+    "publisher_accessed": false,
+    "production_code_modified": false
+  },
+  "tests": [
+    {
+      "label": "A_real_api",
+      "command": "python -m pytest -q --basetemp <SHORT_TEMP>\\da-api tests/integration/test_data_analysis_pr11_artifact_chain.py",
+      "exit_code": 1
+    },
+    {
+      "label": "B_factory",
+      "command": "python -m pytest -q --basetemp <SHORT_TEMP>\\da-factory tests/test_data_analysis_factory.py",
+      "exit_code": 0
+    },
+    {
+      "label": "B_literature",
+      "command": "python -m pytest -q --basetemp <SHORT_TEMP>\\da-literature tests/test_literature_acquisition.py",
+      "exit_code": 1
+    },
+    {
+      "label": "B_preprocessor",
+      "command": "python -m pytest -q --basetemp <SHORT_TEMP>\\da-preprocessor tests/test_source_preprocessor.py",
+      "exit_code": 0
+    },
+    {
+      "label": "B_pipeline",
+      "command": "python -m pytest -q --basetemp <SHORT_TEMP>\\da-pipeline tests/test_preprocessing_pipeline.py",
+      "exit_code": 0
+    }
+  ],
+  "phase_a_assertions": {
+    "data_analysis_api_commit_verified": "PASS",
+    "api_module_origin_in_pinned_checkout": "PASS",
+    "original_artifact_registered_real_api": "PASS",
+    "derived_artifact_registered_real_api": "PASS",
+    "literature_evidence_package_registered_real_api": "PASS",
+    "package_ref_status_REGISTERED": "PASS",
+    "package_ref_package_id_equals_package": "PASS",
+    "package_ref_sha256_equals_resolved_file_sha256": "PASS",
+    "package_parent_artifact_ids_complete": "PASS",
+    "dossier_artifact_registered_real_api": "PASS",
+    "workflowstore_persisted_artifact_custody": "PASS",
+    "negative_outside_data_derived_rejected": "REJECTED_BUT_ASSERTION_FAILED: ValueError raised with message 'path escapes project root: ...' instead of expected regex 'data/derived'",
+    "negative_unregistered_parent": "NOT_RUN (test aborted at previous assertion)",
+    "resolver_tamper_detection": "NOT_RUN (test aborted at previous assertion)",
+    "exact_duplicate_inputs": "NOT_RUN (test aborted at previous assertion)"
+  },
+  "artifacts": [
+    {
+      "artifact_id": "ART-6B4A1C42A6FA4480",
+      "sha256": "ab4100c05288f2671df8ad251b11a8d36096aa78713c18de1aedbd1dc7c8f8d8",
+      "source_class": "literature_document",
+      "format_id": "zip_archive",
+      "parent_artifact_ids": null,
+      "received_from": "DOI=10.1000/synthetic-literature-e2e; role=SI_ARCHIVE; source_url=https://doi.org/10.1000/synthetic-literature-e2e",
+      "provenance": null
+    },
+    {
+      "artifact_id": "ART-71158CAE0B404BA5",
+      "sha256": "daba166df016e084f22caaadc7fb3b58e4b22062c97b05e5a8ecb8fb68452a7d",
+      "source_class": "literature_document",
+      "format_id": "pdf_document",
+      "parent_artifact_ids": null,
+      "received_from": "DOI=10.1000/synthetic-literature-e2e; role=MAIN; source_url=https://doi.org/10.1000/synthetic-literature-e2e",
+      "provenance": null
+    },
+    {
+      "artifact_id": "ART-CA2013C790E541B6",
+      "sha256": "c621cabe3954370d531a558acb17dfa435c54b36572cc110f5aeb24ac126b6ee",
+      "source_class": "other",
+      "format_id": "pdf_document",
+      "parent_artifact_ids": [
+        "ART-6B4A1C42A6FA4480"
+      ],
+      "received_from": "Data_analysis derived output registration",
+      "provenance": {
+        "archive_artifact_id": "ART-6B4A1C42A6FA4480",
+        "doi": "10.1000/synthetic-literature-e2e",
+        "role": "SI_ARCHIVE_MEMBER"
+      }
+    },
+    {
+      "artifact_id": "ART-D36BEAC85190418E",
+      "sha256": "c986e71f7e942631aa3abc3b9cf73a7bf0b0733f243b4a46db06f89d9e83b927",
+      "source_class": "other",
+      "format_id": "json",
+      "parent_artifact_ids": [
+        "ART-6B4A1C42A6FA4480",
+        "ART-71158CAE0B404BA5",
+        "ART-DF34BB60153D4F8E"
+      ],
+      "received_from": "Data_analysis derived output registration",
+      "provenance": {
+        "artifact_role": "SCIENTIFIC_DECISION_DOSSIER",
+        "component": "Computation--pipeline",
+        "dossier_canonical_sha256": "4e091ed327d23879477b3c7bbe402f3c8c42904b81641a00dc65b2d2cf303039",
+        "dossier_id": "synthetic-dossier",
+        "literature_evidence_package_artifact_ids": [
+          "ART-DF34BB60153D4F8E"
+        ],
+        "parent_artifact_ids": [
+          "ART-6B4A1C42A6FA4480",
+          "ART-71158CAE0B404BA5",
+          "ART-DF34BB60153D4F8E"
+        ],
+        "project_run_id": "synthetic-project-run"
+      }
+    },
+    {
+      "artifact_id": "ART-DF34BB60153D4F8E",
+      "sha256": "6f0aebb7f7e7f3bb9fe2ba7d353df9a32c7b15df6d01f51df89c24bf410ec1b4",
+      "source_class": "other",
+      "format_id": "json_records",
+      "parent_artifact_ids": [
+        "ART-6B4A1C42A6FA4480",
+        "ART-71158CAE0B404BA5",
+        "ART-CA2013C790E541B6",
+        "ART-F92C7D261ECF448E"
+      ],
+      "received_from": "Data_analysis derived output registration",
+      "provenance": {
+        "artifact_role": "LITERATURE_EVIDENCE_PACKAGE",
+        "component": "Computation--pipeline",
+        "package_id": "LIT-EV-7a58cb62b459d1f911e4",
+        "package_schema_version": "1.0.0",
+        "project_run_id": "synthetic-project-run",
+        "source_artifact_ids": [
+          "ART-6B4A1C42A6FA4480",
+          "ART-71158CAE0B404BA5",
+          "ART-CA2013C790E541B6",
+          "ART-F92C7D261ECF448E"
+        ]
+      }
+    },
+    {
+      "artifact_id": "ART-F92C7D261ECF448E",
+      "sha256": "c15dc28ee5abfb842cc888a53a3cd3d616239935c4206faade903b3271c249f3",
+      "source_class": "other",
+      "format_id": "markdown",
+      "parent_artifact_ids": [
+        "ART-71158CAE0B404BA5"
+      ],
+      "received_from": "Data_analysis derived output registration",
+      "provenance": {
+        "doi": "10.1000/synthetic-literature-e2e",
+        "operation_version": "test-v1",
+        "role": "MAIN_ANALYSIS"
+      }
+    }
+  ],
+  "evidence_package": {
+    "package_id": "LIT-EV-7a58cb62b459d1f911e4",
+    "artifact_id": "ART-DF34BB60153D4F8E",
+    "sha256": "6f0aebb7f7e7f3bb9fe2ba7d353df9a32c7b15df6d01f51df89c24bf410ec1b4",
+    "canonical_sha256": "17a6eb242642de7f33af1834772734921a839003c607412bc42f9431b786364c",
+    "resolved_file_sha256": "6f0aebb7f7e7f3bb9fe2ba7d353df9a32c7b15df6d01f51df89c24bf410ec1b4"
+  },
+  "dossier_artifact": {
+    "artifact_id": "ART-D36BEAC85190418E",
+    "sha256": "c986e71f7e942631aa3abc3b9cf73a7bf0b0733f243b4a46db06f89d9e83b927",
+    "dossier_canonical_sha256": "4e091ed327d23879477b3c7bbe402f3c8c42904b81641a00dc65b2d2cf303039"
+  },
+  "workflow_store": {
+    "database": "phase_a_workflow.sqlite (copy of generated <SHORT_TEMP>\\da-api\\...\\.pipeline\\workflow.sqlite)",
+    "project_run_id": "project-fc5bff4998b84390",
+    "dossier_id": "synthetic-dossier",
+    "dossier_sha256": "4e091ed327d23879477b3c7bbe402f3c8c42904b81641a00dc65b2d2cf303039",
+    "metadata_links": {
+      "dossier_artifact.artifact_id": "ART-D36BEAC85190418E",
+      "dossier_artifact.sha256": "c986e71f7e942631aa3abc3b9cf73a7bf0b0733f243b4a46db06f89d9e83b927",
+      "literature_evidence_packages[0].artifact_id": "ART-DF34BB60153D4F8E",
+      "literature_evidence_packages[0].package_id": "LIT-EV-7a58cb62b459d1f911e4",
+      "raw_source_artifact_ids": [
+        "ART-71158CAE0B404BA5",
+        "ART-6B4A1C42A6FA4480"
+      ]
+    }
+  },
+  "version_comparison": {
+    "pr9_head": "885df9eee2d3233b99de807474bdf190afafd05c",
+    "pr9_return_keys": [
+      "status",
+      "artifact_id",
+      "sha256",
+      "canonical_sha256",
+      "path",
+      "resolved_path",
+      "parent_artifact_ids",
+      "source_system",
+      "mock"
+    ],
+    "pr10_head": "097dedba00f3f6c562ca8df57ca06ff639a3794f",
+    "pr10_return_keys": [
+      "status",
+      "package_id",
+      "artifact_id",
+      "sha256",
+      "canonical_sha256",
+      "path",
+      "resolved_path",
+      "parent_artifact_ids",
+      "source_system",
+      "mock"
+    ],
+    "package_id_added_by_commit": "c83e70596df11cb1865876741c730d29959fc320",
+    "package_id_added_by_subject": "fix(literature): return registered evidence package identity",
+    "commit_in_pr10": true,
+    "commit_in_pr9": false,
+    "old_package_id_failure_is_not_a_pr10_defect": true
+  },
+  "failure_classification": [
+    {
+      "test": "tests/integration/test_data_analysis_pr11_artifact_chain.py",
+      "classification": "test expectation mismatch (negative assertion message)",
+      "detail": "PR #10 added a negative check expecting regex 'data/derived'. The pinned Data_analysis artifact_store._project_file checks project-root containment first and raises 'path escapes project root'. Unauthorized registration is still prevented; the assertion is too specific about the message.",
+      "production_defect": false
+    },
+    {
+      "test": "tests/test_literature_acquisition.py::test_source_package_registration_e2e_marks_mock_artifacts_and_links_evidence",
+      "classification": "test temporary directory too long (Windows MAX_PATH)",
+      "detail": "Runtime traceback: os.mkdir fails with WinError 3/206 on ...\\01_preprocessing\\supplementary\\mock-literature-original-0002\\figures\\embedded_images; generated path is 258-261 characters. Reproduced with basetemp <SHORT_TEMP>\\da-literature, <SHORT_TEMP>\\q2 and <SHORT_TEMP>. No Cookie or publisher involved.",
+      "production_defect": false
+    }
+  ]
+}
+

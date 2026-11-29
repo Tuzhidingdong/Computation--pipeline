@@ -1,0 +1,133 @@
+{
+  "basetemp": "<SHORT_TEMP>\\da-api",
+  "artifacts": [
+    {
+      "artifact_id": "ART-6B4A1C42A6FA4480",
+      "sha256": "ab4100c05288f2671df8ad251b11a8d36096aa78713c18de1aedbd1dc7c8f8d8",
+      "source_class": "literature_document",
+      "format_id": "zip_archive",
+      "parent_artifact_ids": null,
+      "received_from": "DOI=10.1000/synthetic-literature-e2e; role=SI_ARCHIVE; source_url=https://doi.org/10.1000/synthetic-literature-e2e",
+      "provenance": null
+    },
+    {
+      "artifact_id": "ART-71158CAE0B404BA5",
+      "sha256": "daba166df016e084f22caaadc7fb3b58e4b22062c97b05e5a8ecb8fb68452a7d",
+      "source_class": "literature_document",
+      "format_id": "pdf_document",
+      "parent_artifact_ids": null,
+      "received_from": "DOI=10.1000/synthetic-literature-e2e; role=MAIN; source_url=https://doi.org/10.1000/synthetic-literature-e2e",
+      "provenance": null
+    },
+    {
+      "artifact_id": "ART-CA2013C790E541B6",
+      "sha256": "c621cabe3954370d531a558acb17dfa435c54b36572cc110f5aeb24ac126b6ee",
+      "source_class": "other",
+      "format_id": "pdf_document",
+      "parent_artifact_ids": [
+        "ART-6B4A1C42A6FA4480"
+      ],
+      "received_from": "Data_analysis derived output registration",
+      "provenance": {
+        "archive_artifact_id": "ART-6B4A1C42A6FA4480",
+        "doi": "10.1000/synthetic-literature-e2e",
+        "role": "SI_ARCHIVE_MEMBER"
+      }
+    },
+    {
+      "artifact_id": "ART-D36BEAC85190418E",
+      "sha256": "c986e71f7e942631aa3abc3b9cf73a7bf0b0733f243b4a46db06f89d9e83b927",
+      "source_class": "other",
+      "format_id": "json",
+      "parent_artifact_ids": [
+        "ART-6B4A1C42A6FA4480",
+        "ART-71158CAE0B404BA5",
+        "ART-DF34BB60153D4F8E"
+      ],
+      "received_from": "Data_analysis derived output registration",
+      "provenance": {
+        "artifact_role": "SCIENTIFIC_DECISION_DOSSIER",
+        "component": "Computation--pipeline",
+        "dossier_canonical_sha256": "4e091ed327d23879477b3c7bbe402f3c8c42904b81641a00dc65b2d2cf303039",
+        "dossier_id": "synthetic-dossier",
+        "literature_evidence_package_artifact_ids": [
+          "ART-DF34BB60153D4F8E"
+        ],
+        "parent_artifact_ids": [
+          "ART-6B4A1C42A6FA4480",
+          "ART-71158CAE0B404BA5",
+          "ART-DF34BB60153D4F8E"
+        ],
+        "project_run_id": "synthetic-project-run"
+      }
+    },
+    {
+      "artifact_id": "ART-DF34BB60153D4F8E",
+      "sha256": "6f0aebb7f7e7f3bb9fe2ba7d353df9a32c7b15df6d01f51df89c24bf410ec1b4",
+      "source_class": "other",
+      "format_id": "json_records",
+      "parent_artifact_ids": [
+        "ART-6B4A1C42A6FA4480",
+        "ART-71158CAE0B404BA5",
+        "ART-CA2013C790E541B6",
+        "ART-F92C7D261ECF448E"
+      ],
+      "received_from": "Data_analysis derived output registration",
+      "provenance": {
+        "artifact_role": "LITERATURE_EVIDENCE_PACKAGE",
+        "component": "Computation--pipeline",
+        "package_id": "LIT-EV-7a58cb62b459d1f911e4",
+        "package_schema_version": "1.0.0",
+        "project_run_id": "synthetic-project-run",
+        "source_artifact_ids": [
+          "ART-6B4A1C42A6FA4480",
+          "ART-71158CAE0B404BA5",
+          "ART-CA2013C790E541B6",
+          "ART-F92C7D261ECF448E"
+        ]
+      }
+    },
+    {
+      "artifact_id": "ART-F92C7D261ECF448E",
+      "sha256": "c15dc28ee5abfb842cc888a53a3cd3d616239935c4206faade903b3271c249f3",
+      "source_class": "other",
+      "format_id": "markdown",
+      "parent_artifact_ids": [
+        "ART-71158CAE0B404BA5"
+      ],
+      "received_from": "Data_analysis derived output registration",
+      "provenance": {
+        "doi": "10.1000/synthetic-literature-e2e",
+        "operation_version": "test-v1",
+        "role": "MAIN_ANALYSIS"
+      }
+    }
+  ],
+  "workflow": {
+    "tables": [
+      "model_approval_records",
+      "project_lifecycle_runs",
+      "project_lifecycle_tasks",
+      "scientific_decision_records",
+      "scientific_research_dossiers",
+      "sqlite_sequence",
+      "workflow_attempts",
+      "workflow_events",
+      "workflow_locks",
+      "workflow_runs",
+      "workflow_tasks"
+    ],
+    "project_runs": [],
+    "research_dossier_rows": []
+  },
+  "registry_dirs": [
+    "<SHORT_TEMP>\\da-api\\test_pr11_real_data_analysis_a0\\data-analysis-project\\registry\\artifacts"
+  ],
+  "derived_files": [
+    {
+      "path": "<SHORT_TEMP>\\da-api\\test_pr11_real_data_analysis_a0\\data-analysis-project\\data\\derived\\pipeline_literature\\evidence_packages\\LIT-EV-7a58cb62b459d1f911e4.json",
+      "sha256": "6f0aebb7f7e7f3bb9fe2ba7d353df9a32c7b15df6d01f51df89c24bf410ec1b4"
+    }
+  ]
+}
+

@@ -1,0 +1,23 @@
+INNER TRACEBACK (runtime diagnostic, no production file changed)
+Traceback (most recent call last):
+  File "<PYTHON>\Lib\pathlib.py", line 1311, in mkdir
+    os.mkdir(self, mode)
+FileNotFoundError: [WinError 206] 文件名或扩展名太长。: '<SHORT_TEMP>\\test_source_package_registrati0\\acquisition\\source_packages\\.10.1016_j.mock.2026.1-879969a25748.74074ee8b42b497c968960a650284111.staging\\processed\\10.1016_j.mock.2026.1\\01_preprocessing\\supplementary\\mock-literature-original-0002\\figures\\embedded_images'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "<WORKSPACE>\outputs\pr10_real_da_acceptance_20261129\reports\diagnose_literature_failure.py", line 29, in wrapped
+    return original(self, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<WORKSPACE>\outputs\pr10_real_da_acceptance_20261129\pipeline_pr10\pipeline_contracts\literature_acquisition\source_preprocessor.py", line 152, in process
+    si_meta.update(self._extract_si_pdf(si, stem, si_root))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<WORKSPACE>\outputs\pr10_real_da_acceptance_20261129\pipeline_pr10\pipeline_contracts\literature_acquisition\source_preprocessor.py", line 513, in _extract_si_pdf
+    embedded_dir.mkdir(parents=True, exist_ok=True)
+  File "<PYTHON>\Lib\pathlib.py", line 1316, in mkdir
+    self.mkdir(mode, parents=False, exist_ok=exist_ok)
+  File "<PYTHON>\Lib\pathlib.py", line 1311, in mkdir
+    os.mkdir(self, mode)
+FileNotFoundError: [WinError 206] 文件名或扩展名太长。: '<SHORT_TEMP>\\test_source_package_registrati0\\acquisition\\source_packages\\.10.1016_j.mock.2026.1-879969a25748.74074ee8b42b497c968960a650284111.staging\\processed\\10.1016_j.mock.2026.1\\01_preprocessing\\supplementary\\mock-literature-original-0002\\figures\\embedded_images'
+
