@@ -1172,8 +1172,10 @@ class ProjectPipeline:
             raise ValueError("latest Structure Selection pointer does not match the newest append-only Selection Record")
         return {"inventory": inventory, "selection": selection}
 
-    def _single_target_structure_selection_gate(self, run_id: str) -> dict:
-        """Permit the current single-target Builder route only for one READY selected target."""
+    def _single_target_structure_selection_gate(
+        self, run_id: str, *, expected_model_family: str | None = None,
+    ) -> dict:
+        """Permit a READY one-target selection only when it matches the planned Builder family."""
         try:
             scope = self.validate_structure_selection(run_id)
         except (FileNotFoundError, KeyError, OSError, TypeError, ValueError, RuntimeError) as exc:
@@ -1213,6 +1215,41 @@ class ProjectPipeline:
                 "calculation_plan_created": False,
             }
         target = targets[0]
+        if expected_model_family:
+            target_family = str(target.get("model_family") or "").upper().replace("-", "_").replace(" ", "_")
+            expected_family = str(expected_model_family).upper().replace("-", "_").replace(" ", "_")
+            if target_family != expected_family:
+                return {
+                    "status": "BLOCKED",
+                    "stage": "TARGET_SCOPED_EXECUTOR",
+                    "structure_inventory_sha256": scope["inventory"].get("inventory_sha256"),
+                    "structure_selection_sha256": scope["selection"].get("selection_sha256"),
+                    "diagnostics": [{
+                        "code": "SELECTED_TARGET_MODEL_FAMILY_MISMATCH",
+                        "target_id": target.get("target_id"),
+                        "inventory_model_family": target_family or None,
+                        "planned_model_family": expected_family,
+                    }],
+                    "no_builder_invoked": True,
+                    "no_artifact_registered": True,
+                    "workflow_created": False,
+                    "calculation_plan_created": False,
+                }
+        else:
+            return {
+                "status": "BLOCKED",
+                "stage": "TARGET_SCOPED_EXECUTOR",
+                "structure_inventory_sha256": scope["inventory"].get("inventory_sha256"),
+                "structure_selection_sha256": scope["selection"].get("selection_sha256"),
+                "diagnostics": [{
+                    "code": "PLANNED_MODEL_FAMILY_NOT_BOUND_TO_SELECTED_TARGET",
+                    "message": "The Task 2 READY ModelRecipe has no model family that can be matched to the selected target.",
+                }],
+                "no_builder_invoked": True,
+                "no_artifact_registered": True,
+                "workflow_created": False,
+                "calculation_plan_created": False,
+            }
         if target.get("status") != "READY":
             return {
                 "status": "BLOCKED",
@@ -1619,7 +1656,14 @@ class ProjectPipeline:
 
         # Do not let the legacy single-target implementation execute a whole
         # multi-target Manifest under a subset selection.
-        scope_gate = self._single_target_structure_selection_gate(run_id)
+        planned_recipe = planning_flow.get("model_recipe")
+        expected_model_family = (
+            str(planned_recipe.get("model_type") or "")
+            if isinstance(planned_recipe, Mapping) else None
+        )
+        scope_gate = self._single_target_structure_selection_gate(
+            run_id, expected_model_family=expected_model_family,
+        )
         if scope_gate.get("status") != "READY":
             return persist_status(
                 scope_gate.get("status") or "BLOCKED",

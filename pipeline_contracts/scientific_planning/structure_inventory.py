@@ -692,26 +692,32 @@ def build_structure_inventory(
             for evidence_id in source["evidence_ids"]:
                 if evidence_id not in target["source_evidence_ids"]:
                     target["source_evidence_ids"].append(evidence_id)
-        target["source_evidence_refs"] = [
-            deepcopy(refs_by_id[x]) for x in target["source_evidence_ids"] if x in refs_by_id
-        ]
-        target["source_evidence_ids"].sort()
         for group, record in task1_records:
             path = str(record.get("source_manifest_path") or "")
             record_ids = record.get("evidence_ids") if isinstance(record.get("evidence_ids"), list) else []
             path_related = any(
                 source["source_type"] == "manifest"
-                and (path == source["source_path"] or path.startswith(source["source_path"] + "."))
+                and path == source["source_path"]
                 for source in target["source_records"]
             )
             if path_related:
+                for evidence_id in record_ids:
+                    if isinstance(evidence_id, str) and evidence_id not in target["source_evidence_ids"]:
+                        target["source_evidence_ids"].append(evidence_id)
                 target["source_records"].append({
                     "source_type": "task1_planning_input",
                     "source_path": f"{group}:{path}",
                     "source_sha256": canonical_sha256(dict(record)),
-                    "evidence_ids": sorted(set(record_ids)),
+                    "evidence_ids": sorted({
+                        evidence_id for evidence_id in record_ids
+                        if isinstance(evidence_id, str) and evidence_id
+                    }),
                     "raw_record": deepcopy(dict(record)),
                 })
+        target["source_evidence_ids"].sort()
+        target["source_evidence_refs"] = [
+            deepcopy(refs_by_id[x]) for x in target["source_evidence_ids"] if x in refs_by_id
+        ]
         family = target.get("model_family")
         route = _route_for(family, builder_routes)
         status, missing, reasons = _target_status(

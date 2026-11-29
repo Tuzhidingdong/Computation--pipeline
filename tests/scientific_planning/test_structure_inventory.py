@@ -140,6 +140,21 @@ def test_human_inventory_markdown_is_multiline_and_lists_every_target_and_blocke
     assert "Blockers:" in rendered
 
 
+def test_task1_projection_evidence_refs_attach_to_exact_manifest_target_path():
+    manifest, profile, task1 = _inputs()
+    for target in manifest["systems"]:
+        target.pop("evidence_ids", None)
+    inventory = _inventory(manifest, profile, task1)
+    by_name = {item["name"]: item for item in inventory["targets"]}
+    cu = by_name["Cu isolated fragment"]
+    sn = by_name["Sn isolated fragment"]
+    assert cu["source_evidence_ids"] == ["ev-cu"]
+    assert sn["source_evidence_ids"] == ["ev-sn"]
+    assert cu["source_evidence_refs"][0]["locator"]["value"] == "paragraph=2"
+    assert sn["source_evidence_refs"][0]["locator"]["value"] == "paragraph=3"
+    assert all(item["evidence_status"] == "VERIFIED" for item in inventory["targets"])
+
+
 def test_repeated_same_name_nested_clusters_remain_distinct_without_explicit_ids():
     manifest = {
         "project": {"project_id": PROJECT_ID},

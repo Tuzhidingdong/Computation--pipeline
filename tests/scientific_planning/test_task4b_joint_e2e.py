@@ -193,6 +193,28 @@ def _new_parent_run(pipeline: ProjectPipeline, root: Path, manifest: dict, froze
     return run_id, frozen_path
 
 
+def _confirm_synthetic_target_scope(pipeline: ProjectPipeline, run_id: str):
+    """SYNTHETIC_TEST only: record explicit scope before the target-matched Task 3 run."""
+    inventory_result = pipeline.build_structure_inventory(run_id)
+    inventory = inventory_result["inventory"]
+    if inventory["target_count"] != 1:
+        raise AssertionError(f"SYNTHETIC_TEST expected one target, got {inventory['target_count']}")
+    target = inventory["targets"][0]
+    if target["status"] != "READY" or target.get("model_family") != "TRANSITION_STATE_PATH":
+        raise AssertionError(f"SYNTHETIC_TEST target is not READY/TRANSITION_STATE_PATH: {target}")
+    selection_result = pipeline.select_structure_targets(
+        run_id, mode="ALL", selected_by="SYNTHETIC_TEST reviewer",
+        rationale="SYNTHETIC_TEST explicitly selects the only target after reviewing the complete Inventory.",
+        expected_inventory_sha256=inventory_result["inventory_sha256"],
+    )
+    if selection_result["builder_invoked"] or selection_result["artifact_registered"]:
+        raise AssertionError("SYNTHETIC_TEST scope selection must not invoke a Builder or register an Artifact")
+    validated = pipeline.validate_structure_selection(run_id)
+    if validated["selection"]["selection_sha256"] != selection_result["selection"]["selection_sha256"]:
+        raise AssertionError("SYNTHETIC_TEST Selection Record did not survive validation")
+    return inventory_result, selection_result
+
+
 def _make_manifest_and_endpoints(root: Path):
     frozen_bytes = b"SYNTHETIC_TEST Frozen DOCX source bytes for Task 4B joint E2E\n"
     frozen_sha = hashlib.sha256(frozen_bytes).hexdigest()
@@ -301,6 +323,27 @@ def _make_manifest_and_endpoints(root: Path):
         "unresolved_structured_fields": [],
         "claims": claims,
         "evidence": evidence,
+        "model_targets": [{
+            "target_id": "SYNTHETIC_TEST-water-transition-path",
+            "name": "SYNTHETIC_TEST water transition path",
+            "role": "transition_state_path",
+            "model_type": "TRANSITION_STATE_PATH",
+            "elements": ["O", "H", "H"],
+            "atom_count": 3,
+            "charge": 0,
+            "multiplicities": [1],
+            "initial_artifact_ref": initial_ref,
+            "final_artifact_ref": final_ref,
+            "atom_mapping_initial_to_final": [0, 1, 2],
+            "number_of_images": 5,
+            "evidence_ids": [
+                "ev-model-neb", "ev-initial", "ev-final", "ev-atom-map",
+                "ev-image-count", "ev-context", "ev-idpp", "ev-validation", "ev-topology",
+            ],
+        }],
+        "profile_overlay": {
+            "values": {"project_id": _PROJECT_ID, "systems": {}},
+        },
         "confirmations": [],
     }
     return manifest, frozen_bytes, evidence_text
@@ -458,8 +501,29 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     self.assertEqual(attached[0]["new_project_run_id"], child_run_id)
                     self.assertEqual(approval_result["planning_status"], "READY")
 
+                    # A scientific Decision approval is not a structure-scope approval.
+                    # Record the one exact SYNTHETIC_TEST target selection before Task 3.
+                    self.assertEqual(task3_results, [])
+                    inventory_result, selection_result = _confirm_synthetic_target_scope(
+                        pipeline, child_run_id,
+                    )
+                    self.assertEqual(inventory_result["inventory"]["targets"][0]["target_id"],
+                                     "SYNTHETIC_TEST-water-transition-path")
+                    self.assertEqual(selection_result["selection"]["mode"], "ALL")
+                    self.assertEqual(task3_results, [])
+
                     # The normal Task 4 entry re-runs the actual adapters and actual ASE
-                    # IDPP Builder; only the external Data_analysis custody API is faked.
+                    # IDPP Builder only after the explicit scope Selection Record exists.
+                    # The Dossier approval created a scientific revision but did not
+                    # authorize structure generation; the separate explicit scope choice
+                    # is recorded against this child Run before Task 3.
+                    self.assertEqual(task3_results, [])
+                    inventory_result, selection_result = _confirm_synthetic_target_scope(
+                        pipeline, child_run_id,
+                    )
+                    self.assertEqual(inventory_result["inventory"]["target_count"], 1)
+                    self.assertEqual(selection_result["selection"]["scientific_approval"],
+                                     "NOT_GRANTED_BY_SCOPE_SELECTION")
                     final_result = pipeline.generate_models(
                         child_run_id, None,
                         data_analysis_api=api,
