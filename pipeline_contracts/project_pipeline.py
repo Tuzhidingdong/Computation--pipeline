@@ -18,7 +18,7 @@ import shutil
 import subprocess
 import time
 
-from .calculation_plan import CalculationPlan
+from .calculation_plan import CalculationPlan, compile_initial_tasks
 from .plan_compiler.compiler import (
     CompilationResult, compile_confirmed_manifest, confirm_manifest_claims, write_manifest,
 )
@@ -3100,6 +3100,9 @@ class ProjectPipeline:
             artifact_record = registered_result.get("artifact")
             if not isinstance(artifact_record, Mapping) or [str(x) for x in artifact_record.get("parent_artifact_ids", [])] != [str(approval["artifact_id"])]:
                 raise ValueError("registered CP2K input Artifact must name the exact approved structure Artifact as its sole parent")
+            from .prepared_input import canonical_json_sha256
+            input_artifact_record = dict(artifact_record)
+            input_artifact_record_sha256 = canonical_json_sha256(input_artifact_record)
             resolved_input = Path(data_analysis_api.resolve_artifact_path(
                 str(artifact_root), artifact_id
             )).resolve(strict=True)
@@ -3121,6 +3124,8 @@ class ProjectPipeline:
                 "input_artifact_id": artifact_id,
                 "input_sha256": input_sha,
                 "input_parent_artifact_ids": [str(approval["artifact_id"])],
+                "input_artifact_record": input_artifact_record,
+                "input_artifact_record_sha256": input_artifact_record_sha256,
                 "resolved_path": str(resolved_input),
                 "parser_linter_result": dict(linter_result),
                 "builder_parameters": builder_parameters,
@@ -3142,6 +3147,9 @@ class ProjectPipeline:
                 "source_structure_sha256": approval["structure_sha256"],
                 "input_artifact_id": artifact_id,
                 "input_sha256": input_sha,
+                "input_parent_artifact_ids": [str(approval["artifact_id"])],
+                "input_artifact_record_sha256": input_artifact_record_sha256,
+                "preparation_report_sha256": _sha256(report_path),
                 "input_path": str(input_path),
                 "parser_linter_result": dict(linter_result),
                 "execution_started": False,
@@ -3180,6 +3188,280 @@ class ProjectPipeline:
             _write_json(report_path, record)
             self.store.event(run_id, None, "CP2K_INPUT_PREPARATION_BLOCKED", record)
             raise
+
+    def execute_prepared_cp2k_inputs(
+        self,
+        run_id: str,
+        *,
+        data_analysis_api,
+        data_analysis_project_root: str | Path,
+        runtime_config: str | Path,
+        authorize_submission: bool = False,
+    ) -> dict:
+        """Preflight or execute the already registered CP2K input without rebuilding it.
+
+        The submission path is entered only when authorize_submission=True. The
+        preflight-only path creates no Workflow Run and never stages or submits.
+        """
+        from .prepared_input import canonical_json_sha256
+        from .runtime_config import load_runtime_config, validate_runtime_for_backend
+        from .real_workflow import build_real_workflow_adapter, UnavailableWorkflowAdapter
+        from .workflow import WorkflowController
+
+        for stage_name in ("MODEL_APPROVAL", "MODEL_ARTIFACT_FREEZE", "CALCULATION_PLAN"):
+            if _stage_status(self.lifecycle, run_id, stage_name) != "COMPLETED":
+                raise RuntimeError(f"prepared execution requires completed {stage_name}")
+        workflow_stage = self.lifecycle.stage(run_id, "WORKFLOW_EXECUTION")
+        if workflow_stage["status"] not in {"PENDING", "RUNNING"}:
+            raise RuntimeError(f"prepared execution cannot continue from WORKFLOW_EXECUTION={workflow_stage['status']}")
+
+        calculation_outputs = self.lifecycle.stage(run_id, "CALCULATION_PLAN")["outputs"]
+        plan_path = Path(calculation_outputs.get("plan_path") or "").resolve(strict=True)
+        if _sha256(plan_path).lower() != str(calculation_outputs.get("plan_file_sha256") or "").lower():
+            raise ValueError("on-disk CalculationPlan file SHA-256 differs from its frozen lifecycle record")
+        plan = CalculationPlan.from_mapping(_load_json(plan_path))
+        plan.require_valid()
+        if plan.plan_id != calculation_outputs.get("plan_id") or plan.sha256 != calculation_outputs.get("plan_sha256"):
+            raise ValueError("on-disk CalculationPlan differs from the frozen lifecycle Plan")
+        run_root = self._run_root(run_id)
+        report_path = run_root / "cp2k_input_preparation.json"
+        if not report_path.is_file() or report_path.is_symlink():
+            raise FileNotFoundError("the immutable CP2K input preparation report is unavailable")
+        report = _load_json(report_path)
+        report_sha = _sha256(report_path)
+        if report.get("status") != "PREPARED_AND_REGISTERED" or report.get("execution_status") != "NOT_STARTED":
+            raise RuntimeError("only a newly prepared, registered CP2K input can enter prepared execution")
+        if (
+            report.get("project_run_id") != run_id
+            or report.get("calculation_plan_id") != plan.plan_id
+            or report.get("calculation_plan_sha256") != plan.sha256
+        ):
+            raise ValueError("prepared input report is not bound to this Project Run's frozen CalculationPlan")
+
+        approval_stage = self.lifecycle.stage(run_id, "MODEL_APPROVAL")
+        approval = self.lifecycle.approval(run_id, str(approval_stage["outputs"].get("candidate_id") or ""))
+        structure_id = str(approval.get("artifact_id") or "")
+        structure_sha = str(approval.get("structure_sha256") or "").lower()
+        if (
+            report.get("approved_structure_artifact_id") != structure_id
+            or str(report.get("approved_structure_sha256") or "").lower() != structure_sha
+            or plan.structure.get("artifact_id") != structure_id
+            or str(plan.structure.get("sha256") or "").lower() != structure_sha
+        ):
+            raise ValueError("prepared input, frozen Plan and approved structure Artifact identities differ")
+
+        artifact_root = Path(data_analysis_project_root).expanduser().resolve(strict=True)
+        recorded_root = Path(
+            approval_stage["outputs"].get("data_analysis_project_root") or artifact_root
+        ).expanduser().resolve(strict=True)
+        if artifact_root != recorded_root or Path(plan.project_root).expanduser().resolve(strict=True) != artifact_root:
+            raise ValueError("prepared execution must use the same Data_analysis project root bound at model approval and in the Plan")
+        if not callable(getattr(data_analysis_api, "resolve_artifact_path", None)):
+            raise ValueError("Data_analysis official resolve_artifact_path API is required")
+
+        record = report.get("input_artifact_record")
+        record_sha = str(report.get("input_artifact_record_sha256") or "").lower()
+        if not isinstance(record, Mapping) or canonical_json_sha256(dict(record)) != record_sha:
+            raise ValueError("persisted Data_analysis Artifact registration receipt is missing or has changed")
+        input_id = str(report.get("input_artifact_id") or "")
+        input_sha = str(report.get("input_sha256") or "").lower()
+        if (
+            record.get("artifact_id") != input_id
+            or str(record.get("sha256") or "").lower() != input_sha
+            or record.get("format_id") != "cp2k_input"
+            or record.get("parent_artifact_ids") != [structure_id]
+            or report.get("input_parent_artifact_ids") != [structure_id]
+        ):
+            raise ValueError("registered CP2K input Artifact ID/SHA/format/parent relation is inconsistent")
+        events = self.store.events(run_id)
+        receipt_event = None
+        for event in events:
+            if event.get("event") != "CP2K_INPUTS_PREPARED":
+                continue
+            try:
+                payload = json.loads(event.get("payload_json") or "{}")
+            except json.JSONDecodeError:
+                continue
+            if payload.get("preparation_report_sha256") == report_sha:
+                receipt_event = payload
+        if not isinstance(receipt_event, Mapping) or (
+            receipt_event.get("input_artifact_id") != input_id
+            or str(receipt_event.get("input_sha256") or "").lower() != input_sha
+            or receipt_event.get("input_parent_artifact_ids") != [structure_id]
+            or receipt_event.get("input_artifact_record_sha256") != record_sha
+        ):
+            raise ValueError("WorkflowStore has no matching durable CP2K registration/parent-lineage receipt")
+
+        resolved_input = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), input_id)).resolve(strict=True)
+        resolved_structure = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), structure_id)).resolve(strict=True)
+        if (
+            not resolved_input.is_file() or _sha256(resolved_input).lower() != input_sha
+            or not resolved_structure.is_file() or _sha256(resolved_structure).lower() != structure_sha
+        ):
+            raise ValueError("Data_analysis official resolver did not return the exact prepared input and approved structure bytes")
+        if Path(report.get("resolved_path") or "").expanduser().resolve(strict=True) != resolved_input:
+            raise ValueError("Data_analysis resolver path differs from the path recorded at input preparation")
+        if not isinstance(report.get("parser_linter_result"), Mapping) or report["parser_linter_result"].get("status") != "passed":
+            raise ValueError("prepared CP2K input has no passing pinned chem-scitoolkit parser/linter result")
+
+        runtime = load_runtime_config(runtime_config)
+        backend_id = str(plan.execution.get("backend") or "")
+        resources_ref = str(plan.execution.get("resources", {}).get("profile") or "")
+        _backend_config, resources = validate_runtime_for_backend(runtime, backend_id, resources_ref)
+        dependencies = []
+        runtime_files = dict(runtime.get("input_files") or {})
+        for role, name_key in (("basis", "basis_file_name"), ("potential", "potential_file_name")):
+            supplied = runtime_files.get(role)
+            if not supplied:
+                raise ValueError(f"runtime input_files.{role} is required")
+            supplied_path = Path(str(supplied)).expanduser()
+            if supplied_path.is_symlink():
+                raise ValueError(f"{role} dependency must not be a symlink")
+            dependency_path = supplied_path.resolve(strict=True)
+            if not dependency_path.is_file() or dependency_path.name != str(plan.method[name_key]):
+                raise ValueError(f"{role} dependency is not a regular file with the exact CalculationPlan basename")
+            dependencies.append({
+                "role": role, "path": str(dependency_path), "basename": dependency_path.name,
+                "size_bytes": dependency_path.stat().st_size, "sha256": _sha256(dependency_path),
+            })
+
+        stages = [item for item in plan.calculations if item.get("operation") == "cp2k.geo_opt"]
+        if len(stages) != 1:
+            raise ValueError("prepared real execution currently requires exactly one initial cp2k.geo_opt stage")
+        task = compile_initial_tasks(plan)[0]
+        handoff = {
+            "schema_version": "1.0.0",
+            "project_run_id": run_id,
+            "workflow_run_id": workflow_stage["outputs"].get("workflow_run_id"),
+            "task_id": str(task["task_id"]),
+            "stage_id": str(task["stage_id"]),
+            "plan_id": plan.plan_id,
+            "plan_sha256": plan.sha256,
+            "plan_path": str(plan_path),
+            "plan_file_sha256": _sha256(plan_path),
+            "structure_artifact_id": structure_id,
+            "structure_sha256": structure_sha,
+            "input_artifact_id": input_id,
+            "input_sha256": input_sha,
+            "input_format_id": "cp2k_input",
+            "input_parent_artifact_ids": [structure_id],
+            "input_resolved_path": str(resolved_input),
+            "input_artifact_record": dict(record),
+            "input_artifact_record_sha256": record_sha,
+            "preparation_report_sha256": report_sha,
+            "input_linter_result": dict(report["parser_linter_result"]),
+            "data_analysis_project_root": str(artifact_root),
+            "backend_id": backend_id,
+            "resource_profile": resources_ref,
+            "resource_profile_sha256": canonical_json_sha256(resources),
+            "dependencies": dependencies,
+        }
+        from .prepared_input import validate_prepared_input_handoff
+        handoff = validate_prepared_input_handoff(handoff)
+        adapter = build_real_workflow_adapter(plan, plan.project_root, runtime_config)
+        if isinstance(adapter, UnavailableWorkflowAdapter):
+            return {"status": "UNAVAILABLE", "reason": adapter.reason, "workflow_run_created": False}
+        preflight = adapter.preflight_prepared(task, handoff, hpc_preflight=False)
+        if not preflight.get("ready"):
+            return {
+                "status": "BLOCKED", "preflight": dict(preflight),
+                "workflow_run_created": False, "submission_authorized": False,
+            }
+        if not authorize_submission:
+            return {
+                "status": "PREFLIGHT_READY", "preflight": dict(preflight),
+                "workflow_run_created": False, "submission_authorized": False,
+                "input_artifact_id": input_id, "input_sha256": input_sha,
+                "backend": backend_id, "resource_profile": resources_ref,
+            }
+
+        controller = WorkflowController(self.store, adapter)
+        existing_workflow = None
+        self.store._db.execute("BEGIN IMMEDIATE")
+        try:
+            # Serialize first-time Workflow Run creation for this Project Run. A
+            # concurrent CLI invocation must reuse the same durable Workflow Run,
+            # never create a second run that could independently submit the task.
+            latest_workflow_stage = self.lifecycle.stage(run_id, "WORKFLOW_EXECUTION")
+            latest_stage_status = latest_workflow_stage["status"]
+            existing_workflow = latest_workflow_stage["outputs"].get("workflow_run_id")
+            if latest_stage_status not in {"PENDING", "RUNNING"}:
+                raise RuntimeError(
+                    f"WORKFLOW_EXECUTION changed to {latest_stage_status} during prepared execution"
+                )
+            if existing_workflow:
+                if latest_stage_status != "RUNNING":
+                    raise RuntimeError("persisted Workflow Run ID is inconsistent with Project lifecycle state")
+                workflow_run_id = str(existing_workflow)
+                workflow_info = self.store.run_info(workflow_run_id)
+                if (
+                    workflow_info.get("execution_mode") != "real"
+                    or workflow_info.get("plan_id") != plan.plan_id
+                    or workflow_info.get("plan_hash") != plan.sha256
+                ):
+                    raise ValueError("existing Workflow Run is not the exact real-mode frozen CalculationPlan")
+            else:
+                if latest_stage_status != "PENDING":
+                    raise RuntimeError(
+                        "WORKFLOW_EXECUTION is RUNNING without a durable Workflow Run ID; refusing duplicate creation"
+                    )
+                workflow_run_id = controller.create(plan)
+
+            handoff["workflow_run_id"] = workflow_run_id
+            task_row = self.store.task(workflow_run_id, str(task["task_id"]))
+            try:
+                runtime_state = json.loads(task_row.get("result_json") or "{}")
+            except (TypeError, json.JSONDecodeError):
+                runtime_state = {}
+            if not isinstance(runtime_state, dict):
+                runtime_state = {}
+            runtime_state["prepared_input_handoff"] = handoff
+            self.store.update_task(
+                workflow_run_id, str(task["task_id"]), str(task_row["status"]),
+                result=runtime_state, merge_result=False,
+            )
+            plan_outputs = dict(calculation_outputs)
+            plan_outputs.update({"workflow_run_id": workflow_run_id, "workflow_run_created": not bool(existing_workflow)})
+            self.lifecycle.transition(run_id, "CALCULATION_PLAN", "COMPLETED", outputs=plan_outputs)
+            self.lifecycle.transition(run_id, "WORKFLOW_EXECUTION", "RUNNING", outputs={
+                "workflow_run_id": workflow_run_id, "execution_mode": "real",
+                "calculation_plan_id": plan.plan_id, "calculation_plan_sha256": plan.sha256,
+                "input_artifact_id": input_id, "input_sha256": input_sha,
+                "prepared_input_handoff_schema": "1.0.0", "submission_authorized": True,
+            })
+            self.store._db.execute("COMMIT")
+        except Exception:
+            if self.store._db.in_transaction:
+                self.store._db.execute("ROLLBACK")
+            raise
+        workflow_status = controller.resume(workflow_run_id, plan) if existing_workflow else controller.run(workflow_run_id, plan)
+        workflow_report = controller.report(workflow_run_id)
+        workflow_report_path = _write_json(run_root / "workflow_report.json", workflow_report)
+        terminal = (
+            "COMPLETED" if workflow_status == "COMPLETED"
+            else "RUNNING" if workflow_status in {
+                "SUBMITTED", "QUEUED", "RUNNING", "SUBMISSION_UNKNOWN", "INTERRUPTED_RECOVERY",
+            }
+            else "BLOCKED" if workflow_status in {"BLOCKED", "UNAVAILABLE", "LOCKED"}
+            else "FAILED"
+        )
+        self.lifecycle.transition(run_id, "WORKFLOW_EXECUTION", terminal, outputs={
+            "workflow_run_id": workflow_run_id, "execution_mode": "real",
+            "workflow_status": workflow_status, "workflow_report": str(workflow_report_path),
+            "input_artifact_id": input_id, "input_sha256": input_sha,
+            "submission_authorized": True,
+        }, error=None if terminal in {"COMPLETED", "RUNNING"} else f"Real Workflow ended as {workflow_status}")
+        execution_record = {
+            "status": workflow_status, "project_run_id": run_id,
+            "workflow_run_id": workflow_run_id, "input_artifact_id": input_id,
+            "input_sha256": input_sha, "backend": backend_id,
+            "resource_profile": resources_ref, "submission_authorized": True,
+            "workflow_report": str(workflow_report_path),
+            "workflow_report_sha256": _sha256(workflow_report_path),
+        }
+        execution_path = _write_json(run_root / "cp2k_execution_status.json", execution_record)
+        execution_record["record_path"] = str(execution_path)
+        return execution_record
 
     @staticmethod
     def _require_same_calculation_plan(candidate: CalculationPlan, frozen: CalculationPlan,
