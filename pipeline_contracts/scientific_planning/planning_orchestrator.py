@@ -1141,7 +1141,60 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
             validate_object(decision, "DecisionRecord")
             dft_resolution["decision_record"] = decision
     method_sources = _method_sources(method_config, manifest, profile_ref, structure_mapping)
-    method_sources.extend(deepcopy(dft_resolution.get("method_sources") or []))
+    explicit_dft_profile_request = bool(
+        dft_profile_config.get("profile_id")
+        or dft_profile_config.get("request_selection")
+        or dft_profile_override is not None
+    )
+    candidate_method_sources = deepcopy(dft_resolution.get("method_sources") or [])
+    candidate_field_paths: set[str] = set()
+
+    def _collect_candidate_paths(value: Mapping[str, Any], prefix: str = "") -> None:
+        for key, child in value.items():
+            path = f"{prefix}.{key}" if prefix else str(key)
+            if isinstance(child, Mapping) and path not in {"kpoints", "smearing", "solvation", "dispersion"}:
+                _collect_candidate_paths(child, path)
+            else:
+                candidate_field_paths.add(path)
+
+    for source in candidate_method_sources:
+        fields = source.get("fields")
+        if isinstance(fields, Mapping):
+            _collect_candidate_paths(fields)
+    profile_is_method_relevant = explicit_dft_profile_request
+    baseline_method_plan = None
+    # The profile catalog is advisory. Only offer an automatic candidate when
+    # it can address a field the existing MethodPlanner has not resolved.
+    if declared_engine == "cp2k" and candidate_field_paths and not explicit_dft_profile_request:
+        baseline_request = _engine_request(
+            config, structure_mapping, method_sources,
+            runtime_verified_version=runtime_verified_version,
+        )
+        if baseline_request.get("execution_backend_registered") and baseline_request.get("engine") and task_type:
+            baseline_result = engine_planning(baseline_request)
+            baseline_method_plan = baseline_result.get("method_plan") or {}
+            unresolved_fields = {
+                str(item) for item in baseline_method_plan.get("missing_fields", [])
+            }
+            profile_is_method_relevant = bool(candidate_field_paths & unresolved_fields)
+    if candidate_method_sources and profile_is_method_relevant:
+        method_sources.extend(candidate_method_sources)
+    elif dft_resolution.get("status") == "PROFILE_REVIEW_REQUIRED":
+        dft_resolution = {
+            **dft_resolution,
+            "status": "PROFILE_AVAILABLE_NOT_REQUIRED",
+            "decision_record": None,
+            "method_sources": [],
+            "plan_metadata": None,
+            "report": {
+                **dict(dft_resolution.get("report") or {}),
+                "selection_required": False,
+                "selection_reason": (
+                    "The existing source-backed MethodPlanner inputs already cover the "
+                    "candidate profile fields; no extra DFT profile approval gate was added."
+                ),
+            },
+        }
     engine_request = _engine_request(
         config, structure_mapping, method_sources,
         runtime_verified_version=runtime_verified_version,
@@ -1210,9 +1263,10 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
         method_decisions.append(dict(dft_decision))
     if dft_resolution.get("status") in {
         "NO_APPLICABLE_PROFILE", "PROFILE_NOT_FOUND", "PROFILE_FAMILY_MISMATCH",
-        "PROFILE_TASK_MISMATCH", "BLOCKED_PROFILE_LAYER_CONFLICT",
+        "PROFILE_TASK_MISMATCH", "PROFILE_HAS_NO_METHOD_VALUES",
+        "BLOCKED_PROFILE_LAYER_CONFLICT",
         "SYSTEM_FAMILY_UNRESOLVED", "UNSUPPORTED_TASK",
-    } and (dft_system_family or dft_profile_config.get("profile_id")):
+    } and explicit_dft_profile_request:
         method_gaps.append(evidence_gap(
             "DFT_PROFILE_RESOLUTION_BLOCKED",
             "MethodPlan.parameters.dft_configuration_profile",

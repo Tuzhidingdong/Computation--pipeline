@@ -359,10 +359,7 @@ def resolve_dft_configuration(*, library: Mapping[str, Any] | None = None,
         return {
             "status": "NO_APPLICABLE_PROFILE", "system_family": family,
             "calculation_task": task, "method_sources": [], "source_evidence_refs": [],
-            "decision_record": _decision_record(
-                profiles=[], evidence_refs=[], family=family, task=task,
-                approved_profile=None, blocker=blocker,
-            ),
+            "decision_record": None,
             "plan_metadata": None,
             "report": {
                 "status": "NO_APPLICABLE_PROFILE", "system_family": family,
@@ -371,6 +368,34 @@ def resolve_dft_configuration(*, library: Mapping[str, Any] | None = None,
             },
         }
 
+    # A generator accepting Molecule objects is a capability, not a scientific
+    # DFT method profile. It must not create a profile-approval gate without
+    # reusable numerical method values.
+    if not any(isinstance(item.get("method_values"), Mapping) and item.get("method_values")
+               for item in matching):
+        status = "PROFILE_HAS_NO_METHOD_VALUES" if profile_id else "CAPABILITY_REFERENCE_ONLY"
+        return {
+            "status": status, "system_family": family,
+            "calculation_task": task, "method_sources": [],
+            "source_evidence_refs": _evidence_refs(matching),
+            "decision_record": None, "plan_metadata": None,
+            "report": {
+                "status": status, "system_family": family,
+                "calculation_task": task,
+                "profile_candidates": [{
+                    "profile_id": item["profile_id"],
+                    "profile_version": item["profile_version"],
+                    "profile_sha256": item["content_sha256"],
+                    "status": item["status"],
+                    "method_values": deepcopy(item.get("method_values") or {}),
+                    "limitations": list(item.get("limitations") or []),
+                } for item in matching],
+                "profile_selection_required": bool(profile_id),
+                "missing_information": ([
+                    "The explicitly requested profile is a generator capability reference and contains no reusable numerical method values."
+                ] if profile_id else []),
+            },
+        }
     approved_profiles = [
         item for item in matching
         if _approval_matches(profile_approval, item, evidence_ids)

@@ -169,16 +169,29 @@ def test_finite_supported_cluster_reports_missing_profile_not_fake_defaults():
     )
     assert result["status"] == "NO_APPLICABLE_PROFILE"
     assert result["method_sources"] == []
+    assert result["decision_record"] is None
     assert result["report"]["family_contract"]["status"] == "NO_VALIDATED_PROFILE"
 
 
-def test_molecule_generator_capability_reference_does_not_provide_method_values():
+def test_molecule_generator_capability_reference_does_not_create_method_approval_gate():
     result = resolve_dft_configuration(
         system_family="isolated_molecule", calculation_task="cp2k.energy",
     )
-    assert result["status"] == "PROFILE_REVIEW_REQUIRED"
+    assert result["status"] == "CAPABILITY_REFERENCE_ONLY"
     assert result["method_sources"] == []
+    assert result["decision_record"] is None
+    assert result["plan_metadata"] is None
     assert result["report"]["profile_candidates"][0]["method_values"] == {}
+
+
+def test_explicitly_requested_capability_only_profile_is_reported_as_unusable():
+    result = resolve_dft_configuration(
+        system_family="isolated_molecule", calculation_task="cp2k.energy",
+        profile_id="cp2k-molecule-input-generator-capability-reference",
+    )
+    assert result["status"] == "PROFILE_HAS_NO_METHOD_VALUES"
+    assert result["decision_record"] is None
+    assert result["report"]["profile_selection_required"] is True
 
 
 def test_task_overlay_conflicts_are_not_silently_resolved():
