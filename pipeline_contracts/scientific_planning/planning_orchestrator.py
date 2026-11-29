@@ -1569,6 +1569,23 @@ def _decision_evidence_refs(dossier: Mapping[str, Any], evidence_ids: list[str],
         item = index.get(str(evidence_id))
         if not isinstance(item, Mapping):
             raise ValueError(f"Decision Dossier EvidenceRef {evidence_id!r} is missing")
+        exact_source_ref = item.get("source_evidence_ref")
+        if exact_source_ref is not None:
+            if not isinstance(exact_source_ref, Mapping):
+                raise ValueError(f"Decision Dossier EvidenceRef {evidence_id!r} is malformed")
+            exact_ref = dict(exact_source_ref)
+            validate_object(exact_ref, "EvidenceRef")
+            if str(exact_ref.get("evidence_id") or "") != str(evidence_id):
+                raise ValueError(f"Decision Dossier EvidenceRef {evidence_id!r} has a mismatched identity")
+            matrix_sha = str(item.get("full_text_sha256") or item.get("source_content_sha256") or "").lower()
+            ref_sha = str(exact_ref.get("source_sha256") or "").lower()
+            if matrix_sha and matrix_sha != ref_sha:
+                raise ValueError(f"Decision Dossier EvidenceRef {evidence_id!r} source SHA-256 differs from its exact reference")
+            matrix_locator = item.get("locator")
+            if isinstance(matrix_locator, Mapping) and canonical_sha256(dict(matrix_locator)) != canonical_sha256(dict(exact_ref.get("locator") or {})):
+                raise ValueError(f"Decision Dossier EvidenceRef {evidence_id!r} locator differs from its exact reference")
+            refs.append(exact_ref)
+            continue
         excerpt = str(item.get("excerpt") or "")
         source_sha = str(item.get("full_text_sha256") or "")
         if not source_sha and excerpt:
@@ -1716,7 +1733,8 @@ def _lifecycle_decision_to_task2_record(pipeline, run_id: str, row: Mapping[str,
 
     assessment = decision.get("assessment") if isinstance(decision.get("assessment"), Mapping) else {}
     selected_evidence_ids = sorted(set(
-        list(option.get("supporting_evidence_ids") or [])
+        list(option.get("source_evidence_ids") or [])
+        + list(option.get("supporting_evidence_ids") or [])
         + list(option.get("challenging_evidence_ids") or [])
         + list(assessment.get("evidence_ids") or [])
     ))
@@ -1729,6 +1747,7 @@ def _lifecycle_decision_to_task2_record(pipeline, run_id: str, row: Mapping[str,
     for candidate in options:
         if not isinstance(candidate, Mapping):
             raise ValueError("Dossier alternative list contains a malformed option")
+        all_evidence_ids.update(candidate.get("source_evidence_ids") or [])
         all_evidence_ids.update(candidate.get("supporting_evidence_ids") or [])
         all_evidence_ids.update(candidate.get("challenging_evidence_ids") or [])
     all_evidence_ids.update(assessment.get("evidence_ids") or [])
@@ -1740,7 +1759,8 @@ def _lifecycle_decision_to_task2_record(pipeline, run_id: str, row: Mapping[str,
     candidates = []
     for candidate in options:
         ids = sorted(set(
-            list(candidate.get("supporting_evidence_ids") or [])
+            list(candidate.get("source_evidence_ids") or [])
+            + list(candidate.get("supporting_evidence_ids") or [])
             + list(candidate.get("challenging_evidence_ids") or [])
         ))
         candidate_refs = [refs_by_id[item] for item in ids if item in refs_by_id]
