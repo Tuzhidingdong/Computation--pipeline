@@ -1537,6 +1537,7 @@ def _load_required_model_flow_function(module_name: str, function_name: str):
 def prepare_manifest_model_planning(
     pipeline, run_id: str, *, profile_path: str | Path | None = None,
     data_analysis_api=None, data_analysis_project_root: str | Path | None = None,
+    capability_routes: Mapping[str, Any] | None = None,
 ) -> dict:
     """Run Task 1 -> Task 2 and persist the existing seven-object PlanningBundle.
 
@@ -1608,7 +1609,7 @@ def prepare_manifest_model_planning(
         }
     approved_decisions = pipeline.lifecycle.approved_scientific_decisions(run_id)
     planner_result = recipe_planner(
-        planning_input, capability_routes=None, approved_decisions=approved_decisions,
+        planning_input, capability_routes=capability_routes, approved_decisions=approved_decisions,
     )
     if not isinstance(planner_result, Mapping):
         raise TypeError("Task 2 ModelRecipe planner must return a Mapping")
