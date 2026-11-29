@@ -177,7 +177,7 @@ class MDPostProcessingTests(unittest.TestCase):
         report = self._run()
         self.assertEqual(report["status"], "FAILED")
         self.assertFalse(any(call[0] == "run_md_operation" for call in self.api.calls))
-        self.assertIn("MD_SOURCE_ARTIFACT_NOT_REGISTERED", str(report["tasks"][0]["result_json"]))
+        self.assertIn("registered Artifact record not found", str(report["tasks"][0]["result_json"]))
 
     def test_sha_mismatch_blocks_before_dispatch(self):
         manifest = PipelineTaskManifest(
