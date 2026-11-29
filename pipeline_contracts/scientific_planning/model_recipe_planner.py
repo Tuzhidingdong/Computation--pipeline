@@ -832,7 +832,7 @@ def plan_model_recipe_from_context(
                     continue
                 if value is None or name in {"model_type", "model_family", "model_class", "structure_type"}:
                     continue
-                if name in _BUILDER_PARAMETER_FIELDS:
+                if name in _BUILDER_PARAMETER_FIELDS and name not in _CLUSTER_BUILDER_PARAMETERS:
                     previous = params.get(name)
                     if previous is None:
                         params[name] = deepcopy(value)
@@ -997,6 +997,7 @@ def plan_model_recipe_from_context(
                 "declared_systems": deepcopy(planning_input.get("systems") or []),
                 "unresolved_or_unmapped": deepcopy(planning_input.get("unresolved_or_unmapped") or []),
                 "method_requirements_not_interpreted": deepcopy(planning_input.get("method_requirements") or []),
+                "data_classification": str(planning_input.get("data_classification") or "UNSPECIFIED"),
                 **({
                     "construction_scope": "ISOLATED_FINITE_METAL_CLUSTER_INTERMEDIATE_ONLY",
                     "support_assembly_status": "NOT_PROVIDED_BY_FINITE_CLUSTER_BUILDER",
