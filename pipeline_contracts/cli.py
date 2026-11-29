@@ -43,6 +43,7 @@ def main(argv=None):
     md.add_argument("--parameters-json", help="JSON file containing operation parameters")
     md.add_argument("--metadata-json", help="JSON file containing explicit source metadata (units/PBC/cell/topology)")
     md.add_argument("--roles-json", help="JSON file mapping Artifact IDs to semantic input roles")
+    md.add_argument("--upstream-job-reference", help="existing HPC job reference associated with the source Artifacts")
     md.add_argument("--state-db", help="WorkflowStore SQLite path (default: PROJECT_ROOT/.pipeline/workflow.sqlite)")
     md.add_argument("--output", help="optional path for the resulting Workflow Run report")
 
@@ -79,6 +80,7 @@ def main(argv=None):
                 parameters=read_mapping(args.parameters_json, "--parameters-json"),
                 metadata=read_mapping(args.metadata_json, "--metadata-json"),
                 artifact_roles=read_mapping(args.roles_json, "--roles-json"),
+                upstream_job_reference=args.upstream_job_reference,
             )
             report["state_db"] = str(store.path)
             if args.output:
