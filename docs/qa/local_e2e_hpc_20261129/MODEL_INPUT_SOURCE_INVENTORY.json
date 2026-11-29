@@ -1,0 +1,1053 @@
+{
+  "baseline": {
+    "resolved_manifest": {
+      "path": "<WORKSPACE>\\outputs\\wp1_resolution_20261128\\manifest_wp1_resolved.json",
+      "sha256": "b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c"
+    },
+    "original_manifest": {
+      "path": "<WORKSPACE>\\hyy\\real_docx_data_analysis_acceptance_20261128\\outputs\\project-1020e2056fa24f06\\manifest.json",
+      "sha256": "89cc15f4e1dcebc5bb336073b509d0fb0cd1eecb91368b2089d956c472d896fa"
+    },
+    "frozen_docx": {
+      "path": "<WORKSPACE>\\hyy\\CORR_DFT_Computational_Plan_v4.1_Frozen.docx",
+      "sha256": "eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6"
+    }
+  },
+  "commands": [],
+  "structure_files": [
+    {
+      "path": "<WORKSPACE>\\outputs\\pr15_phase2_acceptance_20261129\\reports\\section_c\\da_project\\data\\derived\\structures\\cu2-c1\\structure.extxyz",
+      "sha256": "39a210554555600d636668002fa18396f25799782e2fae4f9470cf43b66a9912",
+      "size_bytes": 175,
+      "format": ".extxyz",
+      "classification": "CANDIDATE_REVIEW_REQUIRED"
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\pr15_phase2_acceptance_20261129\\reports\\section_c\\structures\\cu2-c1\\structure.extxyz",
+      "sha256": "39a210554555600d636668002fa18396f25799782e2fae4f9470cf43b66a9912",
+      "size_bytes": 175,
+      "format": ".extxyz",
+      "classification": "CANDIDATE_REVIEW_REQUIRED"
+    },
+    {
+      "path": "<WORKSPACE>\\Computation--pipeline\\.pipeline\\local_preflight\\pint0262_candidate_20261127\\cp2k-output-tools\\tests\\outputs\\minimal.xyz",
+      "sha256": "ad2922aba3a40ccc97a701e1e5b674b29a2c216e087309ae99edbb0b492441a2",
+      "size_bytes": 1020,
+      "format": ".xyz",
+      "classification": "TEST_OR_SYNTHETIC_FIXTURE"
+    },
+    {
+      "path": "<WORKSPACE>\\Computation--pipeline\\.pipeline\\local_preflight\\pint0262_candidate_20261127\\cp2k-output-tools\\tests\\outputs\\one_restart.xyz",
+      "sha256": "659090892ebc7f61ca0d269f5868d6044887344aaa8692b1b10df43b0fd54145",
+      "size_bytes": 1411,
+      "format": ".xyz",
+      "classification": "TEST_OR_SYNTHETIC_FIXTURE"
+    },
+    {
+      "path": "<WORKSPACE>\\Computation--pipeline\\.pipeline\\local_preflight\\pint0262_candidate_20261127\\cp2k-output-tools\\tests\\outputs\\restart_before_first.xyz",
+      "sha256": "f1030f66bfd533c0655bdd41f18a48d6266dbb7f50ba227969b053a601fcd101",
+      "size_bytes": 1059,
+      "format": ".xyz",
+      "classification": "TEST_OR_SYNTHETIC_FIXTURE"
+    },
+    {
+      "path": "<WORKSPACE>\\Computation--pipeline\\.pipeline\\local_preflight\\upstream_sources\\cp2k-output-tools_403cc709\\tests\\outputs\\minimal.xyz",
+      "sha256": "ad2922aba3a40ccc97a701e1e5b674b29a2c216e087309ae99edbb0b492441a2",
+      "size_bytes": 1020,
+      "format": ".xyz",
+      "classification": "TEST_OR_SYNTHETIC_FIXTURE"
+    },
+    {
+      "path": "<WORKSPACE>\\Computation--pipeline\\.pipeline\\local_preflight\\upstream_sources\\cp2k-output-tools_403cc709\\tests\\outputs\\one_restart.xyz",
+      "sha256": "659090892ebc7f61ca0d269f5868d6044887344aaa8692b1b10df43b0fd54145",
+      "size_bytes": 1411,
+      "format": ".xyz",
+      "classification": "TEST_OR_SYNTHETIC_FIXTURE"
+    },
+    {
+      "path": "<WORKSPACE>\\Computation--pipeline\\.pipeline\\local_preflight\\upstream_sources\\cp2k-output-tools_403cc709\\tests\\outputs\\restart_before_first.xyz",
+      "sha256": "f1030f66bfd533c0655bdd41f18a48d6266dbb7f50ba227969b053a601fcd101",
+      "size_bytes": 1059,
+      "format": ".xyz",
+      "classification": "TEST_OR_SYNTHETIC_FIXTURE"
+    }
+  ],
+  "structure_file_count": 8,
+  "artifact_registry_dirs": [
+    "<WORKSPACE>\\outputs\\corr_real_flow_20261128\\tmp\\pytest-of-<USER>\\pytest-0\\test_pr11_real_data_analysis_a0\\data-analysis-project\\registry",
+    "<WORKSPACE>\\outputs\\data_analysis_api_e2e_20261128\\projects\\format_project\\registry",
+    "<WORKSPACE>\\outputs\\data_analysis_api_e2e_20261128\\projects\\synthetic_project_01\\registry",
+    "<WORKSPACE>\\outputs\\pipeline_pr9_artifact_chain_20261128\\tmp\\pytest-of-<USER>\\pytest-0\\test_pr11_real_data_analysis_a0\\data-analysis-project\\registry",
+    "<WORKSPACE>\\outputs\\pr15_p0_e2e_20261129\\reports\\real_api_project\\registry",
+    "<WORKSPACE>\\outputs\\pr15_phase2_acceptance_20261129\\reports\\section_b_api\\project\\registry",
+    "<WORKSPACE>\\outputs\\pr15_phase2_acceptance_20261129\\reports\\section_c\\da_project\\registry"
+  ],
+  "artifact_records": [
+    {
+      "path": "<WORKSPACE>\\outputs\\corr_real_flow_20261128\\tmp\\pytest-of-<USER>\\pytest-0\\test_pr11_real_data_analysis_a0\\data-analysis-project\\registry\\artifacts\\ART-8C08BAFF5ACF4B69.json",
+      "artifact_id": "ART-8C08BAFF5ACF4B69",
+      "sha256": "e98752b1c3a80fa48a68d9eb992a00d4384de958d8b3ed7e1452b3be54034c14",
+      "source_class": "other",
+      "format_id": "json_records",
+      "received_from": "Data_analysis derived output registration",
+      "provenance": {
+        "artifact_role": "LITERATURE_EVIDENCE_PACKAGE",
+        "component": "Computation--pipeline",
+        "package_id": "LIT-EV-c3e141c5e89b843c46c2",
+        "package_schema_version": "1.0.0",
+        "project_run_id": "synthetic-project-run",
+        "source_artifact_ids": [
+          "ART-9E663F80F19B4E8C",
+          "ART-C9C361DD73A14264",
+          "ART-E166DDEC8FA44FED",
+          "ART-EAE3D852622E455D"
+        ]
+      },
+      "parent_artifact_ids": [
+        "ART-9E663F80F19B4E8C",
+        "ART-C9C361DD73A14264",
+        "ART-E166DDEC8FA44FED",
+        "ART-EAE3D852622E455D"
+      ]
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\corr_real_flow_20261128\\tmp\\pytest-of-<USER>\\pytest-0\\test_pr11_real_data_analysis_a0\\data-analysis-project\\registry\\artifacts\\ART-9E663F80F19B4E8C.json",
+      "artifact_id": "ART-9E663F80F19B4E8C",
+      "sha256": "b37d5fbc215a6e6402a234bf54ab612c0d8a91c2320431b3511f4ce8efbe9176",
+      "source_class": "literature_document",
+      "format_id": "pdf_document",
+      "received_from": "DOI=10.1000/synthetic-literature-e2e; role=MAIN; source_url=https://doi.org/10.1000/synthetic-literature-e2e",
+      "provenance": null,
+      "parent_artifact_ids": null
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\corr_real_flow_20261128\\tmp\\pytest-of-<USER>\\pytest-0\\test_pr11_real_data_analysis_a0\\data-analysis-project\\registry\\artifacts\\ART-C9C361DD73A14264.json",
+      "artifact_id": "ART-C9C361DD73A14264",
+      "sha256": "a5c9e92e87093154a710dc7af28a5aa8de386b706811123cf614a630001c5eb0",
+      "source_class": "other",
+      "format_id": "pdf_document",
+      "received_from": "Data_analysis derived output registration",
+      "provenance": {
+        "archive_artifact_id": "ART-EAE3D852622E455D",
+        "doi": "10.1000/synthetic-literature-e2e",
+        "role": "SI_ARCHIVE_MEMBER"
+      },
+      "parent_artifact_ids": [
+        "ART-EAE3D852622E455D"
+      ]
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\corr_real_flow_20261128\\tmp\\pytest-of-<USER>\\pytest-0\\test_pr11_real_data_analysis_a0\\data-analysis-project\\registry\\artifacts\\ART-E166DDEC8FA44FED.json",
+      "artifact_id": "ART-E166DDEC8FA44FED",
+      "sha256": "c15dc28ee5abfb842cc888a53a3cd3d616239935c4206faade903b3271c249f3",
+      "source_class": "other",
+      "format_id": "markdown",
+      "received_from": "Data_analysis derived output registration",
+      "provenance": {
+        "doi": "10.1000/synthetic-literature-e2e",
+        "operation_version": "test-v1",
+        "role": "MAIN_ANALYSIS"
+      },
+      "parent_artifact_ids": [
+        "ART-9E663F80F19B4E8C"
+      ]
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\corr_real_flow_20261128\\tmp\\pytest-of-<USER>\\pytest-0\\test_pr11_real_data_analysis_a0\\data-analysis-project\\registry\\artifacts\\ART-EAE3D852622E455D.json",
+      "artifact_id": "ART-EAE3D852622E455D",
+      "sha256": "b9454a6c3f145b761f63dfda22d32e7f95d9a3f422a0e899db5625cdd0e21e4a",
+      "source_class": "literature_document",
+      "format_id": "zip_archive",
+      "received_from": "DOI=10.1000/synthetic-literature-e2e; role=SI_ARCHIVE; source_url=https://doi.org/10.1000/synthetic-literature-e2e",
+      "provenance": null,
+      "parent_artifact_ids": null
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\data_analysis_api_e2e_20261128\\projects\\format_project\\registry\\artifacts\\ART-2B9BC4C40B8844F8.json",
+      "artifact_id": "ART-2B9BC4C40B8844F8",
+      "sha256": "11b03298cce651218ae25c51828455c84b5dc9cf6c6125f0f2cf85070274f4ed",
+      "source_class": "literature_document",
+      "format_id": "unknown",
+      "received_from": "QA format follow-up",
+      "provenance": null,
+      "parent_artifact_ids": null
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\data_analysis_api_e2e_20261128\\projects\\format_project\\registry\\artifacts\\ART-34C6ADF0F4FB4B51.json",
+      "artifact_id": "ART-34C6ADF0F4FB4B51",
+      "sha256": "b890aea156d53aa9b3faf8cd4d0f000c41a86efdfced5d81136319cfc6185fad",
+      "source_class": "literature_document",
+      "format_id": "unknown",
+      "received_from": "QA format test",
+      "provenance": null,
+      "parent_artifact_ids": null
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\data_analysis_api_e2e_20261128\\projects\\format_project\\registry\\artifacts\\ART-4143F604538B40A0.json",
+      "artifact_id": "ART-4143F604538B40A0",
+      "sha256": "45cfee3212cd33c8e7d0041d19d45257b40e8b2d356246fafd7a254ed3a4e9cf",
+      "source_class": "literature_document",
+      "format_id": "pdf_document",
+      "received_from": "QA format test",
+      "provenance": null,
+      "parent_artifact_ids": null
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\data_analysis_api_e2e_20261128\\projects\\format_project\\registry\\artifacts\\ART-42F31EB9264848EB.json",
+      "artifact_id": "ART-42F31EB9264848EB",
+      "sha256": "2dcc637f51c049aa6e4453da5907ec5caa276ef26816652339aecbdcad2a8aad",
+      "source_class": "literature_document",
+      "format_id": "unknown",
+      "received_from": "QA format follow-up",
+      "provenance": null,
+      "parent_artifact_ids": null
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\data_analysis_api_e2e_20261128\\projects\\format_project\\registry\\artifacts\\ART-90215C8E8D204F6C.json",
+      "artifact_id": "ART-90215C8E8D204F6C",
+      "sha256": "3cf28e5d1960376daf4a29dc91bc390ec056bb25f4708f92974ba057d315aec8",
+      "source_class": "literature_document",
+      "format_id": "cp2k_output",
+      "received_from": "QA format test",
+      "provenance": null,
+      "parent_artifact_ids": null
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\data_analysis_api_e2e_20261128\\projects\\format_project\\registry\\artifacts\\ART-DB4A549C58294C10.json",
+      "artifact_id": "ART-DB4A549C58294C10",
+      "sha256": "8b600e91b4159bdd4194e6ebb9342d26ec015552aad05d6499a551cba9fdbab1",
+      "source_class": "literature_document",
+      "format_id": "pdf_document",
+      "received_from": "QA format test",
+      "provenance": null,
+      "parent_artifact_ids": null
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\data_analysis_api_e2e_20261128\\projects\\format_project\\registry\\artifacts\\ART-F147C1ED05E24556.json",
+      "artifact_id": "ART-F147C1ED05E24556",
+      "sha256": "b35bad3d8bd085c4505e44cb5a764fdd440c2877cad9d7b527a7cd95b078114a",
+      "source_class": "literature_document",
+      "format_id": "zip_archive",
+      "received_from": "QA format test",
+      "provenance": null,
+      "parent_artifact_ids": null
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\data_analysis_api_e2e_20261128\\projects\\synthetic_project_01\\registry\\artifacts\\ART-07A07EED2AC040BA.json",
+      "artifact_id": "ART-07A07EED2AC040BA",
+      "sha256": "39306eb2021a98042d03969943eba544ddd20fa0d2ffb0ca9c534cdee64e0666",
+      "source_class": "computational_output",
+      "format_id": "json_records",
+      "received_from": "Data_analysis derived output registration",
+      "provenance": {
+        "test": "evidence-persistence"
+      },
+      "parent_artifact_ids": [
+        "ART-BC6FABC3D3034769",
+        "ART-7840EDD9707E4D7F"
+      ]
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\data_analysis_api_e2e_20261128\\projects\\synthetic_project_01\\registry\\artifacts\\ART-7840EDD9707E4D7F.json",
+      "artifact_id": "ART-7840EDD9707E4D7F",
+      "sha256": "7269524108f6857f7ddb2eb6d630b64a4edbcbc7dc5255778eb82b6b37d7e77d",
+      "source_class": "computational_output",
+      "format_id": "json_records",
+      "received_from": "Data_analysis derived output registration",
+      "provenance": {
+        "test": "real-api-e2e"
+      },
+      "parent_artifact_ids": [
+        "ART-BC6FABC3D3034769"
+      ]
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\data_analysis_api_e2e_20261128\\projects\\synthetic_project_01\\registry\\artifacts\\ART-7A2D99B3B02F4DD0.json",
+      "artifact_id": "ART-7A2D99B3B02F4DD0",
+      "sha256": "4e42ba673675250d3ec5969025f7240f5dc95bb9e9421cf5fdd182ae899e4413",
+      "source_class": "computational_output",
+      "format_id": "json_records",
+      "received_from": "Data_analysis derived output registration",
+      "provenance": {},
+      "parent_artifact_ids": [
+        "ART-BC6FABC3D3034769"
+      ]
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\data_analysis_api_e2e_20261128\\projects\\synthetic_project_01\\registry\\artifacts\\ART-BC6FABC3D3034769.json",
+      "artifact_id": "ART-BC6FABC3D3034769",
+      "sha256": "7483f7dc0f2fed564e95b77fde18a9d1a47f83aec19f5be586e4120e36e05e24",
+      "source_class": "literature_document",
+      "format_id": "pdf_document",
+      "received_from": "QA synthetic real-API E2E",
+      "provenance": null,
+      "parent_artifact_ids": null
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\pipeline_pr9_artifact_chain_20261128\\tmp\\pytest-of-<USER>\\pytest-0\\test_pr11_real_data_analysis_a0\\data-analysis-project\\registry\\artifacts\\ART-315AF8FBE612463F.json",
+      "artifact_id": "ART-315AF8FBE612463F",
+      "sha256": "c15dc28ee5abfb842cc888a53a3cd3d616239935c4206faade903b3271c249f3",
+      "source_class": "other",
+      "format_id": "markdown",
+      "received_from": "Data_analysis derived output registration",
+      "provenance": {
+        "doi": "10.1000/synthetic-literature-e2e",
+        "operation_version": "test-v1",
+        "role": "MAIN_ANALYSIS"
+      },
+      "parent_artifact_ids": [
+        "ART-4523A79DAE14439C"
+      ]
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\pipeline_pr9_artifact_chain_20261128\\tmp\\pytest-of-<USER>\\pytest-0\\test_pr11_real_data_analysis_a0\\data-analysis-project\\registry\\artifacts\\ART-4523A79DAE14439C.json",
+      "artifact_id": "ART-4523A79DAE14439C",
+      "sha256": "eb27fdd51cc748958d33a06d3130fca140c86e40cafdaf480f163b7709701725",
+      "source_class": "literature_document",
+      "format_id": "pdf_document",
+      "received_from": "DOI=10.1000/synthetic-literature-e2e; role=MAIN; source_url=https://doi.org/10.1000/synthetic-literature-e2e",
+      "provenance": null,
+      "parent_artifact_ids": null
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\pipeline_pr9_artifact_chain_20261128\\tmp\\pytest-of-<USER>\\pytest-0\\test_pr11_real_data_analysis_a0\\data-analysis-project\\registry\\artifacts\\ART-461A7EF7A7C64123.json",
+      "artifact_id": "ART-461A7EF7A7C64123",
+      "sha256": "c181f1c0c2b84609d57b492a334b2d02005b00ece64730f31c4786c9bfddccab",
+      "source_class": "other",
+      "format_id": "json_records",
+      "received_from": "Data_analysis derived output registration",
+      "provenance": {
+        "artifact_role": "LITERATURE_EVIDENCE_PACKAGE",
+        "component": "Computation--pipeline",
+        "package_id": "LIT-EV-739fff523b1a1fcd2203",
+        "package_schema_version": "1.0.0",
+        "project_run_id": "synthetic-project-run",
+        "source_artifact_ids": [
+          "ART-315AF8FBE612463F",
+          "ART-4523A79DAE14439C",
+          "ART-E178ACAA6D754F90",
+          "ART-E78D51C3BB654AFB"
+        ]
+      },
+      "parent_artifact_ids": [
+        "ART-315AF8FBE612463F",
+        "ART-4523A79DAE14439C",
+        "ART-E178ACAA6D754F90",
+        "ART-E78D51C3BB654AFB"
+      ]
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\pipeline_pr9_artifact_chain_20261128\\tmp\\pytest-of-<USER>\\pytest-0\\test_pr11_real_data_analysis_a0\\data-analysis-project\\registry\\artifacts\\ART-E178ACAA6D754F90.json",
+      "artifact_id": "ART-E178ACAA6D754F90",
+      "sha256": "8dd947760c9fa9451c13c91822b14b20ad80651f6964c8e644d10dd317d3f9c5",
+      "source_class": "literature_document",
+      "format_id": "zip_archive",
+      "received_from": "DOI=10.1000/synthetic-literature-e2e; role=SI_ARCHIVE; source_url=https://doi.org/10.1000/synthetic-literature-e2e",
+      "provenance": null,
+      "parent_artifact_ids": null
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\pipeline_pr9_artifact_chain_20261128\\tmp\\pytest-of-<USER>\\pytest-0\\test_pr11_real_data_analysis_a0\\data-analysis-project\\registry\\artifacts\\ART-E78D51C3BB654AFB.json",
+      "artifact_id": "ART-E78D51C3BB654AFB",
+      "sha256": "30a80df64143d701f21928064c1abb3d023b6f199c21aae86ea51c86f88d5346",
+      "source_class": "other",
+      "format_id": "pdf_document",
+      "received_from": "Data_analysis derived output registration",
+      "provenance": {
+        "archive_artifact_id": "ART-E178ACAA6D754F90",
+        "doi": "10.1000/synthetic-literature-e2e",
+        "role": "SI_ARCHIVE_MEMBER"
+      },
+      "parent_artifact_ids": [
+        "ART-E178ACAA6D754F90"
+      ]
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\pr15_p0_e2e_20261129\\reports\\real_api_project\\registry\\artifacts\\ART-6E669EBCA02D43C7.json",
+      "artifact_id": "ART-6E669EBCA02D43C7",
+      "sha256": "8018a46720807dfcaf90c9c429a55a77d56413dc1929658797177830125051b9",
+      "source_class": "computational_output",
+      "format_id": "json_records",
+      "received_from": "Data_analysis derived output registration",
+      "provenance": {},
+      "parent_artifact_ids": [
+        "ART-B9E3097DB09D468B"
+      ]
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\pr15_p0_e2e_20261129\\reports\\real_api_project\\registry\\artifacts\\ART-B9E3097DB09D468B.json",
+      "artifact_id": "ART-B9E3097DB09D468B",
+      "sha256": "c6517978fdfdb58d5323f1d87e1e258683aba673292aec6c7002a227a5fcb883",
+      "source_class": "computational_output",
+      "format_id": "delimited_text",
+      "received_from": "test://p0-probe",
+      "provenance": null,
+      "parent_artifact_ids": null
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\pr15_phase2_acceptance_20261129\\reports\\section_b_api\\project\\registry\\artifacts\\ART-06EF9A30C49F4555.json",
+      "artifact_id": "ART-06EF9A30C49F4555",
+      "sha256": "37ba342946ff89ac81fd020b18d404844b9717175c56c4b46440abbffca2f9e0",
+      "source_class": "computational_output",
+      "format_id": "unknown",
+      "received_from": "DOI=local-api-probe; role=ORIGINAL",
+      "provenance": null,
+      "parent_artifact_ids": null
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\pr15_phase2_acceptance_20261129\\reports\\section_b_api\\project\\registry\\artifacts\\ART-9657FF180DC74146.json",
+      "artifact_id": "ART-9657FF180DC74146",
+      "sha256": "476a89bfdb6c27b493a06080dacabf51fc916f29b9d56b26d85231998c3c893a",
+      "source_class": "computational_output",
+      "format_id": "cp2k_input",
+      "received_from": "Data_analysis derived output registration",
+      "provenance": {
+        "probe": "section-b"
+      },
+      "parent_artifact_ids": [
+        "ART-06EF9A30C49F4555"
+      ]
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\pr15_phase2_acceptance_20261129\\reports\\section_c\\da_project\\registry\\artifacts\\ART-79EDC0EAAE1E4A9F.json",
+      "artifact_id": "ART-79EDC0EAAE1E4A9F",
+      "sha256": "b9d375787a67f30e8495acadf8f39ec3545fba80cee50afbf115970d3b2195a1",
+      "source_class": "computational_output",
+      "format_id": "cp2k_input",
+      "received_from": "Data_analysis derived output registration",
+      "provenance": {
+        "builder_api_commit": "fcdb0405b0336a50bab46947039a700505a2a00a"
+      },
+      "parent_artifact_ids": [
+        "ART-E35BA7A3120A452F"
+      ]
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\pr15_phase2_acceptance_20261129\\reports\\section_c\\da_project\\registry\\artifacts\\ART-ABC95DFE45584D44.json",
+      "artifact_id": "ART-ABC95DFE45584D44",
+      "sha256": "49ff4f39b3f813bd83793b4e7b8daaec532513ec19947e546ea304ceadf69aec",
+      "source_class": "computational_output",
+      "format_id": "delimited_text",
+      "received_from": "test://source",
+      "provenance": null,
+      "parent_artifact_ids": null
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\pr15_phase2_acceptance_20261129\\reports\\section_c\\da_project\\registry\\artifacts\\ART-E35BA7A3120A452F.json",
+      "artifact_id": "ART-E35BA7A3120A452F",
+      "sha256": "39a210554555600d636668002fa18396f25799782e2fae4f9470cf43b66a9912",
+      "source_class": "computational_output",
+      "format_id": "extxyz",
+      "received_from": "Data_analysis derived output registration",
+      "provenance": {
+        "candidate_id": "cu2-c1"
+      },
+      "parent_artifact_ids": [
+        "ART-ABC95DFE45584D44"
+      ]
+    }
+  ],
+  "artifact_record_count": 28,
+  "structure_like_artifacts": [
+    {
+      "path": "<WORKSPACE>\\outputs\\pr15_phase2_acceptance_20261129\\reports\\section_c\\da_project\\registry\\artifacts\\ART-E35BA7A3120A452F.json",
+      "artifact_id": "ART-E35BA7A3120A452F",
+      "sha256": "39a210554555600d636668002fa18396f25799782e2fae4f9470cf43b66a9912",
+      "source_class": "computational_output",
+      "format_id": "extxyz",
+      "received_from": "Data_analysis derived output registration",
+      "provenance": {
+        "candidate_id": "cu2-c1"
+      },
+      "parent_artifact_ids": [
+        "ART-ABC95DFE45584D44"
+      ]
+    }
+  ],
+  "resolved_manifest": {
+    "model_specifications_count": 0,
+    "evidence_count": 160,
+    "claims_count": 205,
+    "confirmations_count": 0,
+    "confirmed_evidence_ids": [],
+    "evidence_with_structure_keywords": [
+      {
+        "evidence_id": "docx-block-000006",
+        "source": {
+          "part": "word/document.xml",
+          "paragraph": 5
+        },
+        "text_head": "在理论建模中，鉴于天然单宁酸为多没食子酰基与多元醇核心构成的异质性酯类大分子网络，直接构建完整大分子网架既超出局部反应中心尺度又易引入构象噪音。本方案采用“四没食子酸双核配位局域结构（Four-gallate dinuclear coordination motif）”（70–71 个基底原子，负载 Cu13 团簇后总"
+      },
+      {
+        "evidence_id": "docx-block-000018",
+        "source": {
+          "part": "word/document.xml",
+          "table": 3,
+          "row": 3,
+          "column": 3
+        },
+        "text_head": "实验材料背景仍可称 SnOx 修饰，但理论模型全文统一严格表述为“含 Sn(IV) 的多酚含氧配位环境（Sn(IV)-containing oxygen-coordinated polyphenol environment）”。"
+      },
+      {
+        "evidence_id": "docx-block-000068",
+        "source": {
+          "part": "word/document.xml",
+          "table": 5,
+          "row": 2,
+          "column": 3
+        },
+        "text_head": "含 Sn(IV) 的多酚含氧配位环境（Sn(IV)-containing oxygen-coordinated polyphenol environment）：\n2 个单去质子化（C7H5O5⁻）与 2 个双去质子化没食子酸（C7H4O5²⁻）桥联 1 个 Cu²⁺ 与 1 个 Sn⁴⁺（辅以 1 个配位 H2O 饱和"
+      },
+      {
+        "evidence_id": "docx-block-000087",
+        "source": {
+          "part": "word/document.xml",
+          "paragraph": 22
+        },
+        "text_head": "30.0 Å vs. 34.0 Å 双盒子静态单点校验：选取优化后的代表性完整催化剂模型（SnCu-20，84 原子），分别在 30.0³ Å³ 与 34.0³ Å³ 立方盒子（均开启 &CENTER_COORDINATES 与双重 PERIODIC NONE）下运行静态单点计算，检查电子密度在盒子边界处是否衰减至 <"
+      },
+      {
+        "evidence_id": "docx-block-000095",
+        "source": {
+          "part": "word/document.xml",
+          "table": 6,
+          "row": 2,
+          "column": 3
+        },
+        "text_head": "CELL 与 POISSON 均显式声明 PERIODIC NONE，配合 &CENTER_COORDINATES 使体系质心位于盒子几何中心。"
+      },
+      {
+        "evidence_id": "docx-block-000155",
+        "source": {
+          "part": "word/document.xml",
+          "table": 9,
+          "row": 2,
+          "column": 1
+        },
+        "text_head": "Computational Details:\nAll spin-polarized density functional theory (DFT) calculations were performed using the Quickstep module of the CP2K package within the "
+      },
+      {
+        "evidence_id": "docx-block-000159",
+        "source": {
+          "part": "word/document.xml",
+          "table": 10,
+          "row": 2,
+          "column": 1
+        },
+        "text_head": "Theoretical Analysis of Thermodynamic Selectivity Bifurcation:\nTo investigate the electronic and thermodynamic effects of the Sn(IV)-containing oxygen-coordinat"
+      }
+    ],
+    "coordinate_like_evidence_count": 44
+  },
+  "original_manifest": {
+    "model_specifications_count": 0,
+    "evidence_count": 160,
+    "claims_count": 205,
+    "confirmations_count": 0,
+    "confirmed_evidence_ids": [],
+    "evidence_with_structure_keywords": [
+      {
+        "evidence_id": "docx-block-000006",
+        "source": {
+          "part": "word/document.xml",
+          "paragraph": 5
+        },
+        "text_head": "在理论建模中，鉴于天然单宁酸为多没食子酰基与多元醇核心构成的异质性酯类大分子网络，直接构建完整大分子网架既超出局部反应中心尺度又易引入构象噪音。本方案采用“四没食子酸双核配位局域结构（Four-gallate dinuclear coordination motif）”（70–71 个基底原子，负载 Cu13 团簇后总"
+      },
+      {
+        "evidence_id": "docx-block-000018",
+        "source": {
+          "part": "word/document.xml",
+          "table": 3,
+          "row": 3,
+          "column": 3
+        },
+        "text_head": "实验材料背景仍可称 SnOx 修饰，但理论模型全文统一严格表述为“含 Sn(IV) 的多酚含氧配位环境（Sn(IV)-containing oxygen-coordinated polyphenol environment）”。"
+      },
+      {
+        "evidence_id": "docx-block-000068",
+        "source": {
+          "part": "word/document.xml",
+          "table": 5,
+          "row": 2,
+          "column": 3
+        },
+        "text_head": "含 Sn(IV) 的多酚含氧配位环境（Sn(IV)-containing oxygen-coordinated polyphenol environment）：\n2 个单去质子化（C7H5O5⁻）与 2 个双去质子化没食子酸（C7H4O5²⁻）桥联 1 个 Cu²⁺ 与 1 个 Sn⁴⁺（辅以 1 个配位 H2O 饱和"
+      },
+      {
+        "evidence_id": "docx-block-000087",
+        "source": {
+          "part": "word/document.xml",
+          "paragraph": 22
+        },
+        "text_head": "30.0 Å vs. 34.0 Å 双盒子静态单点校验：选取优化后的代表性完整催化剂模型（SnCu-20，84 原子），分别在 30.0³ Å³ 与 34.0³ Å³ 立方盒子（均开启 &CENTER_COORDINATES 与双重 PERIODIC NONE）下运行静态单点计算，检查电子密度在盒子边界处是否衰减至 <"
+      },
+      {
+        "evidence_id": "docx-block-000095",
+        "source": {
+          "part": "word/document.xml",
+          "table": 6,
+          "row": 2,
+          "column": 3
+        },
+        "text_head": "CELL 与 POISSON 均显式声明 PERIODIC NONE，配合 &CENTER_COORDINATES 使体系质心位于盒子几何中心。"
+      },
+      {
+        "evidence_id": "docx-block-000155",
+        "source": {
+          "part": "word/document.xml",
+          "table": 9,
+          "row": 2,
+          "column": 1
+        },
+        "text_head": "Computational Details:\nAll spin-polarized density functional theory (DFT) calculations were performed using the Quickstep module of the CP2K package within the "
+      },
+      {
+        "evidence_id": "docx-block-000159",
+        "source": {
+          "part": "word/document.xml",
+          "table": 10,
+          "row": 2,
+          "column": 1
+        },
+        "text_head": "Theoretical Analysis of Thermodynamic Selectivity Bifurcation:\nTo investigate the electronic and thermodynamic effects of the Sn(IV)-containing oxygen-coordinat"
+      }
+    ],
+    "coordinate_like_evidence_count": 44
+  },
+  "docx_scan": {
+    "paragraph_count": 45,
+    "table_count": 10,
+    "structure_keyword_paragraphs": [
+      {
+        "kind": "paragraph",
+        "locator": "paragraph#5",
+        "text_head": "在理论建模中，鉴于天然单宁酸为多没食子酰基与多元醇核心构成的异质性酯类大分子网络，直接构建完整大分子网架既超出局部反应中心尺度又易引入构象噪音。本方案采用“四没食子酸双核配位局域结构（Four-gallate dinuclear coordination motif）”（70–71 个基底原子，负载 Cu13 团簇后总计 83–84 个原子）作为单宁酸金属配位环境的代表性局部简化模型；其中 SnC"
+      },
+      {
+        "kind": "paragraph",
+        "locator": "paragraph#22",
+        "text_head": "30.0 Å vs. 34.0 Å 双盒子静态单点校验：选取优化后的代表性完整催化剂模型（SnCu-20，84 原子），分别在 30.0³ Å³ 与 34.0³ Å³ 立方盒子（均开启 &CENTER_COORDINATES 与双重 PERIODIC NONE）下运行静态单点计算，检查电子密度在盒子边界处是否衰减至 < 10⁻⁶ e/Bohr³，且两盒子总能差 < 1–2 meV。"
+      }
+    ],
+    "structure_keyword_table_rows": [
+      {
+        "kind": "table_cell",
+        "locator": "table#1/row#1",
+        "text_head": "电催化 CO 还原制乙烯酮（H2CCO）热力学选择性调控机理\n计算方案基线冻结定稿版（v4.1 Frozen Baseline）：四没食子酸双核配位局域模型与两阶段执行规范\n基线状态：FROZEN（科学问题、83/84 原子模型规模、电子数、计算路线与预算已锁定） | 仅允许门控试算中修正实际数值/结构问题"
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#2/row#1",
+        "text_head": "三大核心科学问题（Core Scientific Questions — v4.1 Frozen）\nQ1（界面电子调控机制）：在无 Cu–Sn 合金化的条件下，由含 Sn(IV) 的多酚含氧配位环境及其局部电荷补偿所形成的配位微环境（71 原子基底）如何通过金属-载体相互作用改变上方 Cu13 团簇的电荷分布与电子结构？\nQ2（吸附态热力学选择性分叉）：上述界面电子调控如何差异化影响公共中间体 *HCCO 两条竞争单电子-质子转移（PCET）吸附态分支——末端 C 质子化生成"
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#3/row#3",
+        "text_head": "2. Sn(IV) 配位环境与\n实验 SnOx 表述区分 | 模型 [CuSn(C7H5O5)2(C7H4O5)2(H2O)]^0 无独立 SnO₂/SnO 氧化物离子单元。 | 实验材料背景仍可称 SnOx 修饰，但理论模型全文统一严格表述为“含 Sn(IV) 的多酚含氧配位环境（Sn(IV)-containing oxygen-coordinated polyphenol environment）”。"
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#4/row#2",
+        "text_head": "ASE + MACE-MP-0 | 初始构型预弛豫与\n候选结构生成 | 仅用于快速消除空间位阻并生成预优化结构（fmax < 0.05 eV/Å）。明确规定：不直接采信 MACE 能量排序，且 MACE 不得单独作为淘汰某种配位拓扑或吸附位点的依据；须按化学合理性保留代表性差异（如顶部位点与团簇边缘位点）送入 DFT 判断。"
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#4/row#3",
+        "text_head": "CP2K 2024+\n(Quickstep GPW) | DFT 结构优化、静态单点、\n30 vs 34 Å MT 校验与 SCCS | 采用 PBE-D3(BJ) + MOLOPT-SR-GTH 基组。SCF 收敛优先测试“对角化 + Fermi–Dirac 展宽 + Broyden mixing + ADDED_MOS”标准金属路线（直接有限温度 OT 仅作备选，不混写）；在 30.0³ Å³ 盒子中开启双重 PERIODIC NONE + MT 非周期泊松求解器。"
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#4/row#4",
+        "text_head": "ASE Vibrations\n+ CP2K 力接口 | 冻结基底与 Cu13 的\n局部 Sub-Hessian 计算 | 由 ASE Vibrations 仅对吸附质原子（4–5 原子）施加 ±0.01 Å 有限位移，调用 CP2K RUN_TYPE ENERGY_FORCE（复用基态 .wfn，EPS_SCF 1.0E-8 Ha）并在 Python 中组装子空间 Hessian。"
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#4/row#5",
+        "text_head": "Multiwfn 3.8\n+ Python 脚本 | 严格同网格 Δρ、Bader 电荷\n与真空能级对齐 PDOS | 处理 CP2K 输出的 .cube 与 .pdos 文件，确保三片段单点网格完全一致，以真空能级为统一零点对齐有限团簇 PDOS。"
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#5/row#2",
+        "text_head": "理论模型名称与\n局域配位化学组成 | Cu 四没食子酸双核配位局域结构：\n4 个单去质子化没食子酸（C7H5O5⁻）螯合 2 个 Cu²⁺ 中心构成中性基底 [Cu2(C7H5O5)4]⁰，上方负载二十面体 Cu13 团簇。 | 含 Sn(IV) 的多酚含氧配位环境（Sn(IV)-containing oxygen-coordinated polyphenol environment）：\n2 个单去质子化（C7H5O5⁻）与 2 个双去质子化没食子酸（C7H4O5²⁻）桥联 "
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#5/row#4",
+        "text_head": "研究变量定位 | 基准对照多酚-Cu 双核配位微环境。 | 唯一对比变量：含 Sn(IV) 多酚含氧配位环境及其局部电荷补偿所形成的局域结构（无独立 SnOx 氧化物体相，无 Cu–Sn 合金）。"
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#5/row#7",
+        "text_head": "与 EXAFS 的合理对照 | 基底初始 Cu–O 配位数为 4、键长 1.92 Å（对照 EXAFS CN = 3.5 ± 0.9, R = 1.92 ± 0.08 Å）。 | 基底初始 Cu–O 键长 1.93 Å（对照 EXAFS R = 1.93 ± 0.02 Å）；团簇内部 Cu–Cu 键长作半定量趋势对比，不直接等同 EXAFS 配位数。"
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#6/row#2",
+        "text_head": "双非周期边界与\nMT 泊松求解器 | &SUBSYS / &CELL\n  ABC 30.0 30.0 30.0  (经 34 Å 校验)\n  PERIODIC NONE\n&DFT / &POISSON\n  PERIODIC NONE\n  POISSON_SOLVER MT | CELL 与 POISSON 均显式声明 PERIODIC NONE，配合 &CENTER_COORDINATES 使体系质心位于盒子几何中心。"
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#6/row#3",
+        "text_head": "泛函与色散校正 | XC_FUNCTIONAL PBE\nVDW_POTENTIAL PAIR_POTENTIAL\n  TYPE DFTD3(BJ) | PBE-D3(BJ) 准确描述多酚芳环 π-π 堆积、金属团簇键合及乙烯酮弱吸附相互作用。"
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#6/row#4",
+        "text_head": "锁定赝势与\n匹配基组 | Cu: GTH-PBE-q11 + DZVP-MOLOPT-SR-GTH-q11\nSn: GTH-PBE-q14 + DZVP-MOLOPT-SR-GTH-q14\nC/O/H: GTH-PBE-q4/q6/q1 + DZVP-MOLOPT-GTH | 全程锁定 Sn-q14（14 个价电子，含 4d 半芯层），确保所有优化、单点、频率与差分电荷计算使用完全一致的赝势与基组。"
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#6/row#5",
+        "text_head": "SCF 收敛策略\n（明确区分路线） | 【优先测试主路线（标准金属对角化）】：\n  UKS .TRUE.\n  &DIAGONALIZATION (STANDARD)\n  &SMEAR / METHOD FERMI_DIRAC / ELECTRONIC_TEMP 300\n  &MIXING / METHOD BROYDEN_MIXING / ALPHA 0.2\n  ADDED_MOS 80\n  EPS_SCF 1.0E-6 (优化/静态) | 1.0E-8 (力计算) | 纠偏"
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#6/row#6",
+        "text_head": "平面波截断能与\n几何优化收敛 | CUTOFF 500 Ry / REL_CUTOFF 60 Ry\nOPTIMIZER BFGS\nMAX_FORCE 2.0E-4 Ha/Bohr (~0.01 eV/Å) | 所有原子在几何优化阶段全弛豫；0.01 eV/Å 力收敛为后续有限位移频率提供高平坦度势能面极小点。"
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#6/row#7",
+        "text_head": "差分电荷与\nPDOS 规范 | &PRINT / &E_DENSITY_CUBE\n&PRINT / &PDOS (NLUMO -1)\n&PRINT / &V_HARTREE_CUBE | Δρ 三单点锁定 30 Å 晶胞、500 Ry 网格、同基组及中性碎片电荷（Cu13 设为中性基态自旋）；输出 Hartree 静电势获取盒子边缘真空能级以对齐 PDOS。"
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#7/row#2",
+        "text_head": "【第一阶段：试算与门控】\nWP1\n70–71 原子基底构建\n与奇偶自旋校验 | 1. 搭建电中性 Cu-20（70+13=83 原子, 417 e⁻）与 SnCu-20（71+13=84 原子, 426 e⁻），锁定 Cu-q11 与 Sn-q14；\n2. 校验孤立 Cu13 与中性双核基底自旋初态；\n3. ASE+MACE 预筛多种停靠方位（不单凭 MACE 淘汰拓扑），按化学合理性保留 3–4 个差异化候选送 CP2K（对角化+FD+Broyden）全弛豫，对比 Cu-2"
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#7/row#3",
+        "text_head": "【第一阶段：试算与门控】\nWP2\n30 vs 34 Å MT 校验\n与基态电子结构 | 1. 选取 SnCu-20（84 原子）基态运行 30.0 Å vs. 34.0 Å 静态单点对比，验证 MT 泊松边界收敛与密度尾部衰减；\n2. 在锁定晶胞下运行基态高精度静态单点（输出密度与 Hartree 势 cube、PDOS）；\n3. 保持原坐标拆分中性 Cu13 与中性 70/71 原子基底跑同网格单点，Multiwfn 计算 Δρ 与 Bader 电荷。 | 1 次 34 Å"
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#7/row#4",
+        "text_head": "【第二阶段：批量生产】\nWP3\n*HCCO 代表性位点\n与分叉路径优化 | 1. 候选筛选不单凭 MACE 淘汰位点，须在 Cu13 上保留至少一个顶部位点（Top）与一个团簇边缘位点（Edge）的代表性比较，送 CP2K 精修（MAX_FORCE 0.01 eV/Å）锁定公共初态；\n2. 构建 *H2CCO（C 端质子化）与 *HCCOH（O 端质子化）构型并全弛豫优化（总计 87–89 原子）；\n3. 计算气相 H2 与游离 H2CCO(g) 基准能量。 | 2 × (3"
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#7/row#5",
+        "text_head": "【第二阶段：批量生产】\nWP4\nASE 有限位移\nSub-Hessian 与 CHE | 1. 在代表性吸附态上对比 EPS_SCF = 1.0E-7 与 1.0E-8 Ha 的频率收敛性；\n2. 运行 ASE Vibrations + CP2K ENERGY_FORCE（冻结 70/71 原子基底与 Cu13，仅位移吸附质），提取 ZPE 与 TS_vib；\n3. 严格按公式计算 ΔG1、ΔG2、ΔΔG 与忽略基底振动变化的 ΔG_des。 | 6 个吸附态有限位移局部频率"
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#7/row#6",
+        "text_head": "【第二阶段：低成本校验】\nWP5\n静电溶剂化与\n基组敏感性测试 | 1. 对关键态运行仅设置介电常数 ε = 78.4 的 CP2K SCCS 静态单点（静电隐式溶剂化敏感性测试）；\n2. 采用 TZV2P-MOLOPT-GTH 基组对关键态跑静态单点（基组敏感性测试）；\n3. 按需保留 1 个替代 Sn(IV) 局部配位构型作结构敏感性对照。 | 6 个静电 SCCS 单点 +\n4 个 TZV2P 单点（均为单点计算）。 | 验证静电溶剂化效应与基组完备性提升后，ΔΔG 的"
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#8/row#1",
+        "text_head": "v4.1 基线冻结声明（Frozen Baseline Governance）\n• 冻结范围：科学问题（Q1–Q3）、83/84 原子模型规模（70/71 原子四没食子酸双核配位基底 + Cu13）、奇偶电子数（417 vs. 426 e⁻）、锁定赝势（Cu-q11 / Sn-q14）、30/34 Å 非周期盒子、CHE 两分支热力学比较及计算资源预算正式冻结。\n• 变更管控：后续仅允许在 Stage 1 门控试算或 Stage 2 生产中修正实际暴露出的局域结构收敛或数值参"
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#9/row#1",
+        "text_head": "Copy-Ready English Text: Computational Details (Frozen Baseline v4.1)"
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#9/row#2",
+        "text_head": "Computational Details:\nAll spin-polarized density functional theory (DFT) calculations were performed using the Quickstep module of the CP2K package within the Gaussian and plane waves (GPW) framework. The Perdew-Burke-Ernzerhof (PBE) funct"
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#10/row#1",
+        "text_head": "Copy-Ready English Text: Neutral & Scope-Bounded Results Report Template (Frozen v4.1)"
+      },
+      {
+        "kind": "table_cell",
+        "locator": "table#10/row#2",
+        "text_head": "Theoretical Analysis of Thermodynamic Selectivity Bifurcation:\nTo investigate the electronic and thermodynamic effects of the Sn(IV)-containing oxygen-coordinated polyphenol environment on CO reduction selectivity, spin-polarized DFT calcul"
+      }
+    ],
+    "full_atom_graph_table_found": false
+  },
+  "config_candidates": [
+    {
+      "path": "<WORKSPACE>\\outputs\\local_e2e_hpc_20261129\\reports\\model_generation_config.diagnostic.json",
+      "sha256": "59ec4149f0e5f589ddcfd16f8e8c9badbcb7f1a82f1cbbfae9822927faa2a350",
+      "classification": "GENERATED_QA_OR_SYNTHETIC",
+      "keys_found": [
+        "transformation_config",
+        "candidate_transforms_by_model"
+      ]
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\local_e2e_hpc_20261129\\reports\\section_b_compiler_blockers.json",
+      "sha256": "1f5193abacf0e60d066e9f0f970bb5565f6e1eaa145dcb1ec86ced4f15637fde",
+      "classification": "GENERATED_QA_OR_SYNTHETIC",
+      "keys_found": [
+        "transformation_config",
+        "model_generation_plugin",
+        "config_id"
+      ]
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\local_e2e_hpc_20261129\\publish_repo\\docs\\qa\\local_e2e_hpc_20261129\\model_generation_config.diagnostic.json",
+      "sha256": "59ec4149f0e5f589ddcfd16f8e8c9badbcb7f1a82f1cbbfae9822927faa2a350",
+      "classification": "GENERATED_QA_OR_SYNTHETIC",
+      "keys_found": [
+        "transformation_config",
+        "candidate_transforms_by_model"
+      ]
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\local_e2e_hpc_20261129\\publish_repo\\docs\\qa\\local_e2e_hpc_20261129\\section_b_compiler_blockers.json",
+      "sha256": "1f5193abacf0e60d066e9f0f970bb5565f6e1eaa145dcb1ec86ced4f15637fde",
+      "classification": "GENERATED_QA_OR_SYNTHETIC",
+      "keys_found": [
+        "transformation_config",
+        "model_generation_plugin",
+        "config_id"
+      ]
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\pr15_p0_e2e_20261129\\publish_sanitized\\manifest_field_audit.json",
+      "sha256": "0a1c3fdf299d0910edc062eef2b1e1f66a58a389a9debc08929c33b6f61b011c",
+      "classification": "GENERATED_QA_OR_SYNTHETIC",
+      "keys_found": [
+        "model_generation_plugin"
+      ]
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\pr15_p0_e2e_20261129\\publish_sanitized\\p0_results.json",
+      "sha256": "9442b4ad80ad11645fd7701b566931408d556b52b9ad1f9147f4cb8e5239ea8d",
+      "classification": "GENERATED_QA_OR_SYNTHETIC",
+      "keys_found": [
+        "model_generation_plugin"
+      ]
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\pr15_p0_e2e_20261129\\reports\\manifest_field_audit.json",
+      "sha256": "b10639356407651b35878188f64a46ac6fdfb48b2f165656ce022b672e83ffc2",
+      "classification": "GENERATED_QA_OR_SYNTHETIC",
+      "keys_found": [
+        "model_generation_plugin"
+      ]
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\pr15_p0_e2e_20261129\\reports\\p0_results.json",
+      "sha256": "331246ba8a0c491f21915654e0b5c6ef4ba8c3bdbadada0aa16782611d7e13ee",
+      "classification": "GENERATED_QA_OR_SYNTHETIC",
+      "keys_found": [
+        "model_generation_plugin"
+      ]
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\pr15_p0_e2e_20261129\\publish_repo\\docs\\diagnostics\\pr15_p0_real_e2e_20261129\\manifest_field_audit.json",
+      "sha256": "0a1c3fdf299d0910edc062eef2b1e1f66a58a389a9debc08929c33b6f61b011c",
+      "classification": "GENERATED_QA_OR_SYNTHETIC",
+      "keys_found": [
+        "model_generation_plugin"
+      ]
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\pr15_p0_e2e_20261129\\publish_repo\\docs\\diagnostics\\pr15_p0_real_e2e_20261129\\p0_results.json",
+      "sha256": "9442b4ad80ad11645fd7701b566931408d556b52b9ad1f9147f4cb8e5239ea8d",
+      "classification": "GENERATED_QA_OR_SYNTHETIC",
+      "keys_found": [
+        "model_generation_plugin"
+      ]
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\pr15_phase2_acceptance_20261129\\reports\\section_c\\structures\\cu2-c1\\metadata.json",
+      "sha256": "400d424727a1c4f2d1f718da47db46ae3a0d06d94cd8d19e1c3ed974d977c21a",
+      "classification": "GENERATED_QA_OR_SYNTHETIC",
+      "keys_found": [
+        "model_generation_plugin",
+        "config_id",
+        "approved_by"
+      ]
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\pr20_model_input_inventory_20261129\\publish_repo\\docs\\qa\\local_e2e_hpc_20261129\\model_generation_config.diagnostic.json",
+      "sha256": "48c0df07d16bcefc19eabb90b1425bda39b897143bf4d066d50e68c2282af662",
+      "classification": "GENERATED_QA_OR_SYNTHETIC",
+      "keys_found": [
+        "transformation_config",
+        "candidate_transforms_by_model"
+      ]
+    },
+    {
+      "path": "<WORKSPACE>\\outputs\\pr20_model_input_inventory_20261129\\publish_repo\\docs\\qa\\local_e2e_hpc_20261129\\section_b_compiler_blockers.json",
+      "sha256": "1f5193abacf0e60d066e9f0f970bb5565f6e1eaa145dcb1ec86ced4f15637fde",
+      "classification": "GENERATED_QA_OR_SYNTHETIC",
+      "keys_found": [
+        "transformation_config",
+        "model_generation_plugin",
+        "config_id"
+      ]
+    }
+  ],
+  "workflow_store": {
+    "path": "<WORKSPACE>\\outputs\\pr15_p0_e2e_20261129\\reports\\section_a\\workflow.sqlite",
+    "stages": {
+      "DOCX_INGEST": "COMPLETED",
+      "PLAN_COMPILE": "COMPLETED",
+      "EVIDENCE_REVIEW": "RUNNING",
+      "MODEL_GENERATE": "PENDING",
+      "MODEL_VALIDATE": "PENDING",
+      "MODEL_REVIEW": "PENDING",
+      "MODEL_APPROVAL": "PENDING",
+      "MODEL_ARTIFACT_FREEZE": "PENDING",
+      "CALCULATION_PLAN": "PENDING",
+      "WORKFLOW_EXECUTION": "PENDING",
+      "RESULT_DELIVERY": "PENDING"
+    },
+    "counts": {
+      "model_approval_records": 0,
+      "workflow_runs": 0,
+      "scientific_research_dossiers": 0,
+      "scientific_decision_records": 0
+    }
+  },
+  "decision": "NO_AUTHORITATIVE_MODEL_INPUT_FOUND",
+  "docx_derived_partial_fields": {
+    "models.Cu-20.support_motif": {
+      "status": "docx_evidence",
+      "evidence_ids": [
+        "docx-block-000155"
+      ],
+      "raw_values": [
+        "[Cu2(C7H5O5)4]0"
+      ]
+    },
+    "models.Cu-20.cluster_formula": {
+      "status": "docx_evidence",
+      "evidence_ids": [
+        "docx-block-000155"
+      ],
+      "raw_values": [
+        "Cu13"
+      ]
+    },
+    "models.Cu-20.support_atom_count": {
+      "status": "docx_evidence",
+      "evidence_ids": [
+        "docx-block-000155"
+      ],
+      "raw_values": [
+        "70"
+      ]
+    },
+    "models.Cu-20.cluster_atom_count": {
+      "status": "docx_evidence",
+      "evidence_ids": [
+        "docx-block-000155"
+      ],
+      "raw_values": [
+        "13"
+      ]
+    },
+    "models.Cu-20.complete_atom_count": {
+      "status": "docx_evidence",
+      "evidence_ids": [
+        "docx-block-000155"
+      ],
+      "raw_values": [
+        "83"
+      ]
+    },
+    "models.Cu-20.explicit_valence_electrons": {
+      "status": "docx_evidence",
+      "evidence_ids": [
+        "docx-block-000155"
+      ],
+      "raw_values": [
+        "417"
+      ]
+    },
+    "models.Cu-20.charge": {
+      "status": "docx_evidence",
+      "evidence_ids": [
+        "docx-block-000155"
+      ],
+      "raw_values": [
+        "0"
+      ]
+    },
+    "models.SnCu-20.support_motif": {
+      "status": "docx_evidence",
+      "evidence_ids": [
+        "docx-block-000155"
+      ],
+      "raw_values": [
+        "[CuSn(C7H5O5)2(C7H4O5)2(H2O)]0"
+      ]
+    },
+    "models.SnCu-20.cluster_formula": {
+      "status": "docx_evidence",
+      "evidence_ids": [
+        "docx-block-000155"
+      ],
+      "raw_values": [
+        "Cu13"
+      ]
+    },
+    "models.SnCu-20.support_atom_count": {
+      "status": "docx_evidence",
+      "evidence_ids": [
+        "docx-block-000155"
+      ],
+      "raw_values": [
+        "71"
+      ]
+    },
+    "models.SnCu-20.cluster_atom_count": {
+      "status": "docx_evidence",
+      "evidence_ids": [
+        "docx-block-000155"
+      ],
+      "raw_values": [
+        "13"
+      ]
+    },
+    "models.SnCu-20.complete_atom_count": {
+      "status": "docx_evidence",
+      "evidence_ids": [
+        "docx-block-000155"
+      ],
+      "raw_values": [
+        "84"
+      ]
+    },
+    "models.SnCu-20.explicit_valence_electrons": {
+      "status": "docx_evidence",
+      "evidence_ids": [
+        "docx-block-000155"
+      ],
+      "raw_values": [
+        "426"
+      ]
+    },
+    "models.SnCu-20.charge": {
+      "status": "docx_evidence",
+      "evidence_ids": [
+        "docx-block-000155"
+      ],
+      "raw_values": [
+        "0"
+      ]
+    }
+  },
+  "missing_required_roots": [
+    "manifest.model_specifications",
+    "field_provenance.atoms",
+    "field_provenance.bonds",
+    "field_provenance.fragments",
+    "field_provenance.expected_composition",
+    "field_provenance.donor_atoms",
+    "field_provenance.build_constraints",
+    "plugin_config.transformation_config.approved"
+  ],
+  "manifest_confirmations_present": false,
+  "claim_statuses": [
+    "mention_only",
+    "requires_confirmation"
+  ],
+  "evidence_review_stage": "RUNNING"
+}
+
