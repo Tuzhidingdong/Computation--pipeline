@@ -388,6 +388,61 @@
     "hpc_ssh_slurm_cp2k": false,
     "credentials_read": false,
     "raw_data_uploaded": false
+  },
+  "erratum": {
+    "status": "CORRECTED_CAUSAL_EXPLANATION",
+    "original_report_preserved": true,
+    "inputs": {
+      "resolved": {
+        "path": "redacted",
+        "sha256": "b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c",
+        "expected": "b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c",
+        "match": true
+      },
+      "parent": {
+        "path": "redacted",
+        "sha256": "89cc15f4e1dcebc5bb336073b509d0fb0cd1eecb91368b2089d956c472d896fa",
+        "expected": "89cc15f4e1dcebc5bb336073b509d0fb0cd1eecb91368b2089d956c472d896fa",
+        "match": true
+      },
+      "docx": {
+        "path": "redacted",
+        "sha256": "eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6",
+        "expected": "eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6",
+        "match": true
+      }
+    },
+    "resolved_manifest": {
+      "orientation_scope": "per_catalyst",
+      "spin_resolution": "retain_all_six",
+      "candidate_ids": [
+        "Cu13:M2",
+        "Cu13:M4",
+        "Cu13:M6",
+        "Cu20_support:M1",
+        "Cu20_support:M3",
+        "SnCu20_support:M2"
+      ],
+      "candidate_count": 6,
+      "compilation_status": "NEEDS_REVIEW",
+      "diagnostics_count": 0,
+      "unresolved_definitions_count": 130,
+      "confirmations": null,
+      "claim_status_counts": {
+        "requires_confirmation": 130,
+        "mention_only": 75
+      }
+    },
+    "paths": {
+      "project_start": "recompiles DOCX into Parent Manifest; WP1 unresolved there is expected",
+      "project_start_resolved": "consumes Resolved Manifest; DOCX used only for SHA/size/provenance; no DOCX reparse"
+    },
+    "evidence_review_running_true_reason": "start-resolved sets EVIDENCE_REVIEW=RUNNING after PLAN_COMPILE; confirm_evidence() not executed; 130 unresolved_definitions and 130 requires_confirmation claims with no confirmations field. NOT the two WP1 decisions.",
+    "independent_model_gaps": [
+      "no model_specifications",
+      "no approved versioned transformation config",
+      "no registered parent Artifact"
+    ],
+    "decision": "BLOCKED_NO_ELIGIBLE_REAL_RUN (root cause corrected)"
   }
 }
-

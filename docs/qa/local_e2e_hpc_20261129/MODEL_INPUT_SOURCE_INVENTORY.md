@@ -1,3 +1,5 @@
+> 最小勘误（2026-11-29）：本盘点使用的是 **Resolved Manifest**（`b0b0ee8d…f183c`），其 `confirmed_resolutions` 已含 WP1 的 `per_catalyst` 与 `retain_all_six` 六候选；`project start-resolved` 不重新编译 DOCX。文中“无 atom graph / coordinates / bonds / transform config / parent Artifact”的结论仅指模型生成输入，与 WP1 决策无关，保持不变。
+
 # 模型输入权威来源只读排查（PR #20 评论 `issuecomment-7250665797`）
 
 角色：独立测试/验收 Agent。本轮**只读**：未改原始文件、未创建结构、未注册 Artifact、未运行 `generate-models` 之外的生产写操作；未 `freeze-plan`、未 `prepare-inputs`、未连接 HPC、未提交任务。结论：**未找到可为 Cu-20 / SnCu-20 提供完整原子图的权威来源**。

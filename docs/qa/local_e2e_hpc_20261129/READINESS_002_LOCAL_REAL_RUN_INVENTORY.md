@@ -1,3 +1,33 @@
+# Erratum — 002 因果表述纠正（2026-11-29）
+
+**重要：本报告原文中“WP1 两个科学问题未解决导致 EVIDENCE_REVIEW=RUNNING”的因果表述是错误的，本 Erratum 为准；原始测试事实、Run ID、阶段与 SHAs 均保留，不重写历史报告。**
+
+## 实测事实（只读）
+
+- 按 SHA 重新定位并核对：Resolved Manifest `b0b0ee8da94f54eb9b1dfd9179fe5d7c34a40742a08537f66ec2f980195f183c`；Parent Manifest `89cc15f4e1dcebc5bb336073b509d0fb0cd1eecb91368b2089d956c472d896fa`；Frozen DOCX `eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6`；三者全部匹配。
+- Resolved Manifest 的 `confirmed_resolutions` 已包含：`wp1_orientation_scope = per_catalyst`、`wp1_fragment_spin_count_resolution = retain_all_six`，六个候选按序为 `Cu13:M2, Cu13:M4, Cu13:M6, Cu20_support:M1, Cu20_support:M3, SnCu20_support:M2`（6 个唯一）。
+- `compilation_status = NEEDS_REVIEW`，`diagnostics = []`（已解决后无阻断诊断）。
+- 但 `unresolved_definitions` 仍有 130 条；manifest **没有** `confirmations` 字段；205 条 claims 中 `requires_confirmation = 130`、`mention_only = 75`。这不意味着 160 条 Evidence 必须逐条确认，只说明仍有待确认的 claim 集合。
+
+## 两条路径不可混淆
+
+- `project start <DOCX>`：独立验证原 Frozen DOCX → Parent Manifest 的编译入口；会重新运行 DOCX compiler，原始 Word 中的 WP1 决策自然仍未解决（这是该路径的输出，不是 002 使用的输入）。
+- `project start-resolved <resolved-manifest> ...`（002 实际消费路径）：加载 Resolved Manifest，DOCX 只做 SHA/大小/来源血缘核验，**不重新解析 DOCX**。`start_from_resolved_manifest()` 在 `PLAN_COMPILE=COMPLETED` 后按设计把 `EVIDENCE_REVIEW` 置为 `RUNNING`；只有 `confirm_evidence()` 写入 Manifest `confirmations` 并在 `unresolved_definitions` 清空后才置为 `COMPLETED`；`generate_models()` 要求该阶段为 `COMPLETED`。
+
+## EVIDENCE_REVIEW=RUNNING 的真实原因
+
+Run `project-3b1b9d79f0a24618` 停留在 `EVIDENCE_REVIEW=RUNNING` 是因为 `start-resolved` 路径尚未执行 `confirm_evidence()`，且 Resolved Manifest 中仍有 130 条 `unresolved_definitions` / 130 条 `requires_confirmation` claims、无 `confirmations` 字段。**不是** WP1 两项科学决策未解决（那两项已在 Resolved Manifest 中确认）。
+
+## 仍独立的缺项（不得与 WP1 混淆）
+
+该 Run 仍缺：可用于模型生成的 `model_specifications`（原子/坐标/键/fragment 等）、owner-approved 且版本化的 transformation config、已注册 parent Artifact。这些是后续建模输入/工具链的独立缺口，与 WP1 决策无关。
+
+## 结论
+
+状态维持 **BLOCKED_NO_ELIGIBLE_REAL_RUN**，但根因改为“Evidence Review 未确认完成（130 条未解决定义 + 无 confirmations），且模型输入/审批链未建立”，而非“WP1 未解决”。
+
+---
+
 # 002 Windows 本地真实验收准备度只读盘点
 
 依据：PR #20 评论 `issuecomment-7253064741`。本轮**只做只读 inventory**；未创建/修改/重生成模型、Artifact、Workflow Run 或 CP2K 输入，未改任何本地生产代码、registry、项目状态或 PR，未上传原始数据/坐标/私有路径。
