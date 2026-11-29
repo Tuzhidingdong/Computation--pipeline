@@ -1,0 +1,295 @@
+{
+  "round": "Part003 historical HPC inventory (read-only)",
+  "access": {
+    "UCAS": {
+      "status": "ACCESSIBLE",
+      "identity": "verified via alias; redacted",
+      "allowed_root": "/hpcdata/home/research/<USER>/projects",
+      "attempts": 1
+    },
+    "BeiLong": {
+      "status": "NOT_ACCESSIBLE",
+      "reason": "SSH banner exchange timeout on two BatchMode attempts (15s, 30s)",
+      "local_job_record_found": "12479862 (smoke PASS, H2O-64 MD 10 steps)",
+      "remote_inventory": "NOT_RUN"
+    }
+  },
+  "scope": {
+    "sacct_since": "2026-11-01",
+    "jobs_total": 87,
+    "states": {
+      "COMPLETED": 11,
+      "FAILED": 45,
+      "CANCELLED": 28,
+      "TIMEOUT": 3
+    },
+    "running_jobs": 0,
+    "cp2k_completed_jobs": [
+      "172047",
+      "172158",
+      "175918"
+    ]
+  },
+  "candidates": [
+    {
+      "backend": "UCAS",
+      "candidate_id": "UCAS-C1",
+      "job_id": "172158",
+      "job_name": "M0_MD",
+      "state": "COMPLETED",
+      "exit_code": "0:0",
+      "end": "2026-11-11T10:43:49",
+      "program": "CP2K 2025.2 (module cp2k/2025.2-openmpi)",
+      "workload": "MD, 360-atom slab, 64 MPI tasks, 08:00:07 elapsed",
+      "relative_dir": "projects/zwf/HLY",
+      "evidence": {
+        "job_record": "local UCAS Skill .hpc/job-records/172158.json (PASS, production)",
+        "scheduler": "sacct -X -j 172158 COMPLETED 0:0",
+        "normal_termination": true,
+        "program_ended": "2026-11-11 10:44:04.759",
+        "scf_converged_in_tail": 3,
+        "run_type": "MD"
+      },
+      "files": [
+        {
+          "name": "M0(1).inp",
+          "size": 25588,
+          "mtime": "2026-11-10 22:51",
+          "sha256": "c14a036c2d26f44383a232c3f24c348508735ec5beec664fbf32dc2f5ed06fb7"
+        },
+        {
+          "name": "job.slurm",
+          "size": 1125,
+          "mtime": "2026-11-10 22:52",
+          "sha256": "42a0a39b8a48b51f6c7963ebaa932e5694774225dad0e8d5562284bcbd70110c"
+        },
+        {
+          "name": "slurm-172158.out",
+          "size": 409,
+          "mtime": "2026-11-11 10:44",
+          "sha256": "bf7a3d68cf18df32af1ec06a7d51a2288121e01968556a08bbb13f4401a83985"
+        },
+        {
+          "name": "slurm-172158.err",
+          "size": 0,
+          "mtime": "2026-11-11 02:43",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "name": "M0.out",
+          "size": 369148536,
+          "mtime": "2026-11-11 10:44",
+          "sha256": "2bdb9517352bc265f923b3a3cb18ec78aa0af1dcbfd18dc58380957f4a09763f"
+        },
+        {
+          "name": "M0-1.ener",
+          "size": 19912,
+          "mtime": "2026-11-11 10:44",
+          "sha256": "0453242c3e054d0e97868d69fba580ea4019cddafca2fdebefa7757fc07dd54a"
+        },
+        {
+          "name": "M0-1.restart",
+          "size": 66684,
+          "mtime": "2026-11-11 10:44",
+          "sha256": "b2814d1333860bcc93b9a1b518ae8584952f60d243f4fc16e1ebe3b54620333f"
+        },
+        {
+          "name": "M0-pos-1.xyz",
+          "size": 3543970,
+          "mtime": "2026-11-11 10:44",
+          "sha256": "4f3def857f08ece1768ba6af7b95ddb0812d710806bc25fd922ce0ed76d80aa5"
+        },
+        {
+          "name": "M0-frc-1.xyz",
+          "size": 3543970,
+          "mtime": "2026-11-11 10:44",
+          "sha256": "b4e86af9bf4a8f94bd87558b042a01864d1f0d01bfe7aad7ba82efae87c674ca"
+        }
+      ],
+      "part003_fit": {
+        "output_present": true,
+        "input_linked": true,
+        "job_record": true,
+        "trajectory": true,
+        "final_structure_or_restart": true,
+        "stdout_stderr": true,
+        "data_analysis_artifact_id": false,
+        "note": "Best production-scale sample; large M0.out stays remote."
+      }
+    },
+    {
+      "backend": "UCAS",
+      "candidate_id": "UCAS-C2",
+      "job_id": "175918",
+      "job_name": "cp2k-h2o",
+      "state": "COMPLETED",
+      "exit_code": "0:0",
+      "end": "2026-11-16T20:51:51",
+      "program": "CP2K 2025.2",
+      "workload": "H2O-64 MD smoke, small files",
+      "relative_dir": "projects/GZX/test/cp2k_test_25_2",
+      "evidence": {
+        "scheduler": "sacct -X -j 175918 COMPLETED 0:0",
+        "normal_termination": true,
+        "program_ended": "2026-11-16 20:52:40.770",
+        "run_type": "MD"
+      },
+      "files": [
+        {
+          "name": "H2O-64.inp",
+          "size": 11313,
+          "mtime": "2026-11-16 20:42",
+          "sha256": "14def39e19b6fcd71202f6d3186c0b24ca7041257737ff3f5ef40f87c54ff948"
+        },
+        {
+          "name": "run_cp2k.slurm",
+          "size": 1171,
+          "mtime": "2026-11-16 20:42",
+          "sha256": "2d1737904d03f3e26a46525732b070a28b66efbea567e02c2608600595398c24"
+        },
+        {
+          "name": "H2O-64.out",
+          "size": 46564,
+          "mtime": "2026-11-16 20:52",
+          "sha256": "4925e166aa64c25ecf8b8b84b918078cbea1ac048273d2fd1f6fdbdf06ffeee9"
+        },
+        {
+          "name": "H2O-64-1.ener",
+          "size": 655,
+          "mtime": "2026-11-16 20:52",
+          "sha256": "cb0a628070b86a5bcbf1d27ad263b71906b6ae95df9a3cef3ce8dae5209a3c46"
+        },
+        {
+          "name": "H2O-64-1.restart",
+          "size": 36000,
+          "mtime": "2026-11-16 20:52",
+          "sha256": "73c0402e594fe6ea1a0ad2f51c8e18042496fb4fc16127b1c539a56500fe4c18"
+        },
+        {
+          "name": "H2O-64-pos-1.xyz",
+          "size": 50200,
+          "mtime": "2026-11-16 20:52",
+          "sha256": "012bb47b3dd01050a3a184fa8ad531eecca733d31a3ddecdf528e65f1b6639c7"
+        }
+      ],
+      "part003_fit": {
+        "output_present": true,
+        "small": true,
+        "input_linked": true,
+        "job_record": false,
+        "trajectory": true,
+        "data_analysis_artifact_id": false,
+        "note": "Good small second choice; smoke-scale not production science."
+      }
+    },
+    {
+      "backend": "UCAS",
+      "candidate_id": "UCAS-C3",
+      "job_id": "172047",
+      "job_name": "cp2k-h2o",
+      "state": "COMPLETED",
+      "exit_code": "0:0",
+      "end": "2026-11-10T18:28:56",
+      "program": "CP2K 2025.2",
+      "workload": "H2O-64 MD smoke",
+      "relative_dir": "projects/cp2k-h2o-smoke-20261110-182822",
+      "evidence": {
+        "scheduler": "sacct -X -j 172047 COMPLETED 0:0",
+        "normal_termination": true,
+        "program_ended": "2026-11-10 18:28:55.571",
+        "run_type": "MD"
+      },
+      "files": [
+        {
+          "name": "H2O-64.out",
+          "size": 46497,
+          "mtime": "2026-11-10 18:28",
+          "sha256": "d409b936d77463c0fe78392ff80f986a8abc53545d07260d797917618ba9235a"
+        },
+        {
+          "name": "H2O-64-1.ener",
+          "size": 655,
+          "mtime": "2026-11-10 18:28",
+          "sha256": "e19188ea92255a98feadd8547453a37dfd272b06fdc041fcc6aeda28f5b248a6"
+        },
+        {
+          "name": "H2O-64-pos-1.xyz",
+          "size": 50200,
+          "mtime": "2026-11-10 18:28",
+          "sha256": "287b8c7d36ab6d745f9ca87ac957049342e9645cbba643771e717458a2c45964"
+        }
+      ],
+      "part003_fit": {
+        "output_present": true,
+        "input_linked": true,
+        "job_record": false,
+        "trajectory": true,
+        "data_analysis_artifact_id": false,
+        "note": "Older duplicate of the H2O smoke; lower priority than 175918."
+      }
+    }
+  ],
+  "recommendation": {
+    "UCAS_best": "UCAS-C1 (job 172158, M0_MD)",
+    "BeiLong_best": "NOT_AVAILABLE (backend NOT_ACCESSIBLE)",
+    "cross_backend_first": "UCAS-C1",
+    "reason": "Completed production MD with linked input/script/Job Record, normal termination, energy/restart/trajectory; output huge (369 MB) remains remote. UCAS-C2 is the small smoke fallback."
+  },
+  "data_analysis_reader": {
+    "head": "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11",
+    "format": "cp2k_output",
+    "readers": [
+      {
+        "format_id": "cp2k_output",
+        "reader_id": "cp2k-output-tools",
+        "registered_status": "candidate",
+        "available": false,
+        "availability_reason": "optional cp2k-output-tools Python module is not installed",
+        "executable": null,
+        "package": "cp2k-output-tools",
+        "package_version": "0.5.0",
+        "capabilities": [
+          "CP2K output field extraction",
+          "CP2K PDOS broadening/export"
+        ],
+        "limits": [
+          "Upstream release is old; compatibility with current CP2K output variants must be fixture-tested before production use"
+        ]
+      }
+    ],
+    "adapter_import": {
+      "import": "PASS",
+      "class": "RealDataAnalysisAdapter",
+      "methods": {
+        "analyze": true,
+        "_adapter_from_api": false,
+        "resolve_artifact_path": true
+      }
+    },
+    "conclusion": "Reader candidate registered_status=candidate, available=false (optional cp2k-output-tools not installed); no claim that this output is parseable until user selects an instance and fixture test runs."
+  },
+  "data_analysis_artifact_ids": {
+    "lookup_hits": [],
+    "status": "NONE_FOUND"
+  },
+  "side_effects": {
+    "downloads": false,
+    "file_modifications": false,
+    "job_submissions": false,
+    "job_record_changes": false,
+    "code_or_config_changes": false,
+    "running_job_content_scans": false,
+    "credentials_read": false,
+    "remote_commands": [
+      "sacct",
+      "squeue",
+      "ls",
+      "sha256sum",
+      "grep -m",
+      "head",
+      "tail",
+      "cat slurm-*.out"
+    ]
+  }
+}
+
