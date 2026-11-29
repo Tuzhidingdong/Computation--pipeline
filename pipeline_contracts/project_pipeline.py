@@ -1613,6 +1613,9 @@ class ProjectPipeline:
                         )
                     if handoff_state.get("registration_status") != "REGISTERED":
                         raise ValueError(f"{candidate_id}: invalid persisted Artifact handoff state")
+                    if (handoff_state.get("candidate_id") != candidate_id
+                            or handoff_state.get("model_recipe_sha256") != recipe_sha):
+                        raise ValueError(f"{candidate_id}: persisted Artifact handoff belongs to a different candidate or ModelRecipe")
                     artifact_ref = dict(handoff_state.get("artifact_ref") or {})
                     registered = dict(handoff_state.get("registration_record") or {})
                     artifact_id = str(artifact_ref.get("artifact_id") or "")
