@@ -6,6 +6,7 @@ from .real_adapters import RealCSTAdapter, RealDataAnalysisAdapter, load_data_an
 from .runner import CSTValidationSpec, PipelineRunner, PipelineStageResult, PipelineTaskManifest, PipelineTaskResult
 from .calculation_plan import CalculationPlan, PlanValidationError, compile_initial_tasks, compile_energy_task
 from .workflow import ExecutionResult, MockCP2KWorkflowAdapter, WorkflowController, WorkflowStore
+from .md_postprocessing import RealMDDataAnalysisAdapter, load_data_analysis_md_api, run_existing_md_analysis
 
 __all__ = [
     "CSTAdapter", "DataAnalysisAdapter", "HpcAdapter", "MockIntegrationResult", "run_mock_integration",
@@ -14,6 +15,7 @@ __all__ = [
     "PipelineStageResult", "PipelineTaskManifest", "PipelineTaskResult", "CalculationPlan",
     "PlanValidationError", "compile_initial_tasks", "compile_energy_task", "ExecutionResult",
     "MockCP2KWorkflowAdapter", "WorkflowController", "WorkflowStore",
+    "RealMDDataAnalysisAdapter", "load_data_analysis_md_api", "run_existing_md_analysis",
 ]
 
 from .calculation_plan import CalculationPlan, PlanValidationError, compile_initial_tasks, compile_energy_task
