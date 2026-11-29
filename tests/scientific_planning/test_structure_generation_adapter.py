@@ -524,7 +524,11 @@ class TestStructureGenerationAdapter(unittest.TestCase):
             self.assertEqual(candidate["validation"]["readback"], "PASS")
             self.assertEqual(candidate["validation"]["pbc"], [False, False, False])
             self.assertEqual(
-                candidate["validation"]["builder_validation"]["structure"]["metadata"]["readback_coordinate_tolerance_angstrom"],
+                candidate["validation"]["builder_validation"]["cartesian_coordinate_tolerance_angstrom"],
+                1e-8,
+            )
+            self.assertLessEqual(
+                candidate["validation"]["builder_validation"]["max_cartesian_coordinate_delta_angstrom"],
                 1e-8,
             )
             self.assertEqual(len(candidate["atom_ids"]), 13)

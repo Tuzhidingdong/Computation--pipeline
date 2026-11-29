@@ -641,7 +641,10 @@ def build_finite_metal_cluster(
         import numpy as np
         # ASE extxyz serializes Cartesian coordinates to eight decimal places.
         # Permit only that known text-format rounding; still reject larger changes.
-        if not np.allclose(readback.get_positions(), positions, rtol=0.0, atol=1e-8):
+        coordinate_tolerance = 1e-8
+        coordinate_delta = np.abs(readback.get_positions() - positions)
+        max_coordinate_delta = float(np.max(coordinate_delta)) if coordinate_delta.size else 0.0
+        if max_coordinate_delta > coordinate_tolerance:
             temporary.unlink(missing_ok=True)
             return {
                 "schema_version": PLUGIN_SCHEMA_VERSION,
@@ -675,6 +678,16 @@ def build_finite_metal_cluster(
                 metadata=metadata,
             ),
             "artifacts": [record],
+            "validation": {
+                "status": "PASS",
+                "readback": "PASS",
+                "cartesian_coordinate_tolerance_angstrom": coordinate_tolerance,
+                "max_cartesian_coordinate_delta_angstrom": max_coordinate_delta,
+                "atom_count_match": True,
+                "composition_match": True,
+                "pbc_match": True,
+                "finite_coordinates": True,
+            },
             "provenance": {
                 "builder_api": api,
                 "ase_version": dependency_version("ase", "ase"),
