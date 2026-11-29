@@ -410,12 +410,12 @@ def _add_target(
             "composition": _composition(raw),
             "atom_count": _atom_count(raw, _composition(raw)),
             "charge": raw.get("charge", raw.get("total_charge")),
+            # Do not inherit a support fragment's spin candidates onto its
+            # parent supported model. Only explicitly declared model-level
+            # multiplicities are authoritative.
             "spin_candidates": deepcopy(raw.get(
                 "multiplicities",
-                raw.get("spin_candidates", raw.get(
-                    "complete_model_multiplicities",
-                    raw.get("support_multiplicities"),
-                )),
+                raw.get("spin_candidates", raw.get("complete_model_multiplicities")),
             )),
             "parameters": _direct_facts(raw),
             "source_evidence_ids": [],
