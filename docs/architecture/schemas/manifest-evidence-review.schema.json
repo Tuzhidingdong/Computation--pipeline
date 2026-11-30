@@ -34,8 +34,8 @@
       "type": "object",
       "required": ["project_id", "project_run_id"],
       "properties": {
-        "project_id": {"type": "string", "minLength": 1},
-        "project_run_id": {"type": "string", "minLength": 1}
+        "project_id": {"type": "string"},
+        "project_run_id": {"type": "string"}
       },
       "additionalProperties": true
     },
