@@ -358,7 +358,7 @@ def run_synthetic_axial_prototype(output_dir):
     if axial_edges[0]["metal_building_block"] != "metal-Sn":
         raise AssertionError("axial water was not attached to the explicitly selected Sn vertex")
 
-    symbols = [atom.__class__.__name__ for atom in atoms]
+    symbols = [chemical_symbols[atom.get_atomic_number()] for atom in atoms]
     composition = dict(Counter(symbols))
     formula = Atoms(numbers=numbers).get_chemical_formula(mode="hill")
     total_charge = sum(int(atom.get_charge()) for atom in atoms)
@@ -404,7 +404,7 @@ def run_synthetic_axial_prototype(output_dir):
             "kind": "documented_custom_stk_metal_complex_subclass",
             "metal_vertices": [{"vertex_id": 0, "element": "Cu"}, {"vertex_id": 1, "element": "Sn"}],
             "equatorial_ligand_vertices": [0, 1, 2, 3],
-            "axial_ligand_vertex_index": axial_ligand_vertex_index,
+            "axial_ligand_vertex_index": 4,
             "axial_ligand_vertex_id": axial_vertex_id,
             "axial_target_metal_vertex": geometry["axial_metal_vertex"],
             "axial_direction_unit_vector": geometry["axial_direction_unit_vector"],
