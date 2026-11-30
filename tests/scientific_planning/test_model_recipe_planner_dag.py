@@ -149,7 +149,7 @@ def test_planner_builds_source_backed_fan_out_fan_in_recipe_without_claiming_exe
     assert steps["extract-fragments"]["depends_on"] == ["resolve-sources"]
     assert steps["assemble-fragments"]["depends_on"] == ["extract-fragments"]
     assert set(steps["global-search"]["depends_on"]) == {"multi-start", "invariant-audit"}
-    assert set(steps["cluster-candidates"]["depends_on"]) == {"validate-geometry", "validate-topology"}
+    assert set(steps["cluster-candidates"]["depends_on"]) == {"local-optimization", "validate-geometry", "validate-topology"}
     assert steps["package-candidates"]["output_bindings"][0]["candidate_state"] == "CANDIDATE"
     assert all(item["execution_status"] == "PLANNABLE_ONLY" for item in steps.values())
     assert all(item["execution_policy"]["mode"] == "PLAN_ONLY" for item in steps.values())
