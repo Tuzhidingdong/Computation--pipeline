@@ -290,18 +290,6 @@ def build_multielement_cluster_orderings(
     if unknown_arguments:
         return _problem(f"unsupported ACAT ordering parameters: {unknown_arguments}")
 
-    runtime = acat_runtime_status()
-    if not runtime.get("available"):
-        return {
-            "schema_version": "1.0.0",
-            "plugin": plugin,
-            "status": "TOOL_UNAVAILABLE",
-            "reason": runtime.get("reason") or "ACAT is not available",
-            "candidates": [],
-            "artifacts": [],
-            "provenance": {"runtime_check": runtime},
-        }
-
     seed = values.get("seed_template")
     if not isinstance(seed, Mapping):
         return _problem("seed_template must identify an existing ASE structure by path, SHA-256, Artifact ID and Artifact SHA-256")
@@ -385,6 +373,20 @@ def build_multielement_cluster_orderings(
     )
     if not resource_budget.get("accepted"):
         return _problem(resource_budget.get("reason", "pre-generation resource budget rejected"))
+
+    # Do not import or probe ACAT itself until the source-bound resource check
+    # has accepted the request.
+    runtime = acat_runtime_status()
+    if not runtime.get("available"):
+        return {
+            "schema_version": "1.0.0",
+            "plugin": plugin,
+            "status": "TOOL_UNAVAILABLE",
+            "reason": runtime.get("reason") or "ACAT is not available",
+            "candidates": [],
+            "artifacts": [],
+            "provenance": {"runtime_check": runtime},
+        }
 
     # Preserve source atom identity if present; otherwise establish a stable,
     # explicit identity from the verified template SHA and original atom index.
