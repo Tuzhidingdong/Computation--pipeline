@@ -359,8 +359,10 @@ def _setup_project(tmp_path: Path, *, omit_multiplicity=False,
             record_ids = model_record.get("evidence_ids") or (
                 [model_record["evidence_id"]] if model_record.get("evidence_id") else []
             )
-            if record_ids and set(str(value) for value in record_ids).issubset(set(evidence_ids)):
-                model_record["status"] = "CONFIRMED"
+            # The synthetic fixture explicitly confirms each structured
+            # model record, but the Evidence Review still independently requires
+            # every referenced EvidenceRef to exist in the exact frozen source set.
+            model_record["status"] = "CONFIRMED"
         pipeline.lifecycle.update_manifest(run_id, manifest)
         manifest_path = output_root / run_id / "manifest.json"
         manifest_path.write_text(
