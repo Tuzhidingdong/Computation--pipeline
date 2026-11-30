@@ -63,6 +63,7 @@ def _step(
             "schema_version": "1.0.0",
             "validator_operation_id": validator_id,
             "candidate_state": "INTERMEDIATE",
+            "provenance_requirements": ["SYNTHETIC_TEST_LINEAGE_SHA256"],
         }],
         "validators": [{
             "validator_id": validator_id,
@@ -71,6 +72,7 @@ def _step(
             "status": "PLANNABLE_ONLY",
         }],
         "limits": {"classification": "SYNTHETIC_TEST_ONLY"},
+        "provenance_contract": ["SYNTHETIC_TEST_LINEAGE_SHA256"],
         "execution_policy": {
             "mode": "PLAN_ONLY",
             "retry_policy": "NO_AUTOMATIC_RETRY",
