@@ -114,12 +114,29 @@ def _planning_input(
     manifest_sha: str = MANIFEST_SHA,
     docx_sha: str = DOCX_SHA,
 ) -> dict:
-    return adapt_manifest_for_scientific_planning(
+    planning = adapt_manifest_for_scientific_planning(
         manifest,
         project_id=PROJECT_ID,
         project_run_id=PROJECT_RUN_ID,
         manifest_sha256=manifest_sha,
     )
+    source_document = manifest.get("source_document", {})
+    source_identity = {
+        "file_name": source_document.get("file_name"),
+        "sha256": source_document.get("sha256"),
+    }
+    planning["owner_approvals"] = [{
+        "approval_id": "SYNTHETIC_TEST-source-document-owner-approval",
+        "field_path": "source_document.identity",
+        "selected_value": source_identity,
+        "status": "OWNER_APPROVED",
+        "approved_by": "SYNTHETIC_TEST project owner",
+        "rationale": "SYNTHETIC_TEST: explicitly approve this exact source file identity.",
+        "evidence_ids": [],
+        "manifest_sha256": manifest_sha,
+        "frozen_docx_sha256": source_document.get("sha256"),
+    }]
+    return planning
 
 
 def _build(
@@ -559,3 +576,38 @@ def test_profile_reconciliation_conflict_is_a_blocking_source_conflict():
         if item.get("source_manifest_path") == "profile_reconciliation[0]"
     ]
     assert len(conflicts) == 1
+
+
+def test_source_document_identity_requires_owner_approval_separate_from_sha_validation():
+    manifest = _base_manifest()
+    planning = _planning_input(manifest)
+    planning["owner_approvals"] = []
+    package = _build(manifest, planning)
+
+    identity = next(
+        item for item in package["review_items"]
+        if item["field_path"] == "source_document.identity"
+    )
+    assert identity["category"] == "OWNER_CONFIRMATION_REQUIRED"
+    assert identity["current_state"]["owner_approval_status"] == "PENDING"
+    assert identity["blocks_evidence_review"] is True
+    assert "source SHA are verified" in identity["why_unresolved"]
+
+
+def test_declared_project_plan_version_requires_an_explicit_owner_approval():
+    manifest = _base_manifest(extra={
+        "project": {
+            "project_id": PROJECT_ID,
+            "source_format": "docx",
+            "plan_version": "SYNTHETIC_TEST/v3",
+        }
+    })
+    package = _build(manifest)
+
+    version_item = next(
+        item for item in package["review_items"]
+        if item["field_path"] == "project.plan_version"
+    )
+    assert version_item["category"] == "OWNER_CONFIRMATION_REQUIRED"
+    assert version_item["current_state"]["owner_approval_status"] == "PENDING"
+    assert version_item["blocks_evidence_review"] is True
