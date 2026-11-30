@@ -384,6 +384,13 @@ def test_explicit_confirmation_updates_only_structured_records_covered_by_select
     pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
     try:
         manifest = _manifest(b"SYNTHETIC_TEST frozen DOCX bytes")
+        manifest["claims"] = [
+            {
+                **item,
+                "status": "requires_confirmation" if item.get("field") == "model_type" else item.get("status"),
+            }
+            for item in manifest.get("claims", [])
+        ]
         manifest["models"] = [
             {
                 "model_id": "SYNTHETIC_TEST-confirmed-model",
