@@ -310,7 +310,12 @@ def _parse_cif(cif_bytes: bytes, *, expected_formula: str | None = None) -> tupl
                 )
 
         cellpar = [float(value) for value in atoms.cell.cellpar()]
-        if len(cellpar) != 6 or not all(math.isfinite(value) and value > 0 for value in cellpar[:3]):
+        if (
+            len(cellpar) != 6
+            or not all(math.isfinite(value) for value in cellpar)
+            or any(value <= 0 for value in cellpar[:3])
+            or any(value <= 0 or value >= 180 for value in cellpar[3:])
+        ):
             raise CODParseError("CIF does not define a valid positive periodic unit cell")
         symmetry_symbol = _tag(
             tags,
