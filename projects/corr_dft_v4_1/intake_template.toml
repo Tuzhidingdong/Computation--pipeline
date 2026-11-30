@@ -194,9 +194,11 @@ project_id = "corr_dft_v4_1"
 # walltime_minutes = <整数>
 
 [systems."Cu-20"]
+# Canonical path: systems.Cu-20.system_id; fixed scope identity, not a chemical claim.
 system_id = "Cu-20" # fixed scope identifier; not a chemical claim
 
 [systems."SnCu-20"]
+# Canonical path: systems.SnCu-20.system_id; fixed scope identity, not a chemical claim.
 system_id = "SnCu-20" # fixed scope identifier; not a chemical claim
 
 [tasks.unscoped]
