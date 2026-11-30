@@ -1044,6 +1044,70 @@ def build_manifest_evidence_review(
         expected_frozen_docx_sha256, refs_by_id,
     )
 
+    # Literature EvidenceRefs attached to an already validated Lifecycle
+    # DecisionRecord are a separate lineage class from Manifest/DOCX EvidenceRefs.
+    # They must never be merged into refs_by_id above, which is deliberately
+    # Frozen-DOCX-SHA-bound. This auxiliary view is used only to validate the
+    # DecisionRecord's own source refs.
+    decision_refs_by_id = dict(refs_by_id)
+    raw_decision_refs = planning_data.get("decision_evidence_refs", [])
+    if raw_decision_refs is not None and not isinstance(raw_decision_refs, list):
+        integrity_issues.append({
+            "category": "SOURCE_EVIDENCE_MISSING",
+            "field_path": "planning_input.decision_evidence_refs",
+            "raw_value": deepcopy(raw_decision_refs),
+            "evidence_ids": [],
+            "reason": "decision_evidence_refs must be an array of schema-valid EvidenceRefs.",
+        })
+        raw_decision_refs = []
+        fatal_integrity = True
+    for index, raw_ref in enumerate(raw_decision_refs or []):
+        if not isinstance(raw_ref, Mapping):
+            integrity_issues.append({
+                "category": "SOURCE_EVIDENCE_MISSING",
+                "field_path": f"planning_input.decision_evidence_refs[{index}]",
+                "raw_value": deepcopy(raw_ref),
+                "evidence_ids": [],
+                "reason": "Decision EvidenceRef must be an object.",
+            })
+            fatal_integrity = True
+            continue
+        evidence_id = str(raw_ref.get("evidence_id") or "").strip()
+        try:
+            validate_object(raw_ref, "EvidenceRef")
+        except (TypeError, ValueError) as exc:
+            integrity_issues.append({
+                "category": "SOURCE_EVIDENCE_MISSING",
+                "field_path": f"planning_input.decision_evidence_refs[{index}]",
+                "raw_value": deepcopy(dict(raw_ref)),
+                "evidence_ids": [evidence_id] if evidence_id else [],
+                "reason": f"Decision EvidenceRef does not satisfy the existing schema: {exc}",
+            })
+            fatal_integrity = True
+            continue
+        if not evidence_id:
+            integrity_issues.append({
+                "category": "SOURCE_EVIDENCE_MISSING",
+                "field_path": f"planning_input.decision_evidence_refs[{index}]",
+                "raw_value": deepcopy(dict(raw_ref)),
+                "evidence_ids": [],
+                "reason": "Decision EvidenceRef is missing evidence_id.",
+            })
+            fatal_integrity = True
+            continue
+        existing = decision_refs_by_id.get(evidence_id)
+        if existing is not None and canonical_sha256(existing) != canonical_sha256(raw_ref):
+            integrity_issues.append({
+                "category": "SOURCE_CONFLICT",
+                "field_path": f"planning_input.decision_evidence_refs[{index}]",
+                "raw_value": deepcopy(dict(raw_ref)),
+                "evidence_ids": [evidence_id],
+                "reason": "Decision EvidenceRef conflicts with another current Project Run EvidenceRef.",
+            })
+            fatal_integrity = True
+            continue
+        decision_refs_by_id[evidence_id] = dict(raw_ref)
+
     # Only schema-valid, final approvals bound to the current exact EvidenceRefs
     # are supplied to ModelRecipe Planner. Stale approvals are rejected.
     approved_decisions: list[dict] = []
@@ -1061,7 +1125,7 @@ def build_manifest_evidence_review(
         if not isinstance(raw, Mapping):
             rejected_decisions.append({"field_path": f"approved_decisions[{index}]", "reason": "DecisionRecord is not an object."})
             continue
-        valid, reason = _decision_record_is_current(raw, refs_by_id, str(project_run_id or ""))
+        valid, reason = _decision_record_is_current(raw, decision_refs_by_id, str(project_run_id or ""))
         if valid:
             decision = raw.get("decision_record") if isinstance(raw.get("decision_record"), Mapping) else raw
             approved_decisions.append(deepcopy(dict(decision)))
