@@ -319,9 +319,38 @@ def test_ase_minima_hopping_preserves_fixed_surface_and_declared_dimer_bond(tmp_
     assert result["approval"]["scientific_approval"] is False
     assert (output / "hop.log").is_file()
     assert (output / "minima.traj").is_file()
+    reviewable_minima = [
+        minimum for minimum in result["minima"]
+        if minimum["status"] == "UNAPPROVED_REVIEW_ONLY"
+    ]
+    rejected_minima = [
+        minimum for minimum in result["minima"]
+        if minimum["status"] == "RETAINED_REJECTED_DIAGNOSTIC"
+    ]
+    assert reviewable_minima, "the search must retain at least one topology-valid minimum"
+    assert all(minimum["fixed_atoms_preserved"] for minimum in result["minima"])
+    assert all(
+        minimum["topology_preserved"]
+        and minimum["converged"]
+        and not minimum["nonbonded_overlaps"]
+        for minimum in reviewable_minima
+    )
+    assert all(
+        minimum["rejection_reasons"]
+        and (
+            not minimum["topology_preserved"]
+            or not minimum["converged"]
+            or minimum["nonbonded_overlaps"]
+        )
+        for minimum in rejected_minima
+    )
+    assert any(
+        not bond["within_range"]
+        for minimum in rejected_minima
+        for bond in minimum["bond_checks"]
+    ), "at least one out-of-range minimum must remain a rejected diagnostic"
+
     for minimum in result["minima"]:
-        assert minimum["fixed_atoms_preserved"]
-        assert minimum["topology_preserved"]
         assert minimum["atom_identity_mapping"] in {
             "verified_in_trajectory",
             "rebound_from_verified_input_atom_index_order",
