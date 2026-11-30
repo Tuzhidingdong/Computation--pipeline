@@ -273,7 +273,8 @@ def test_missing_builder_parameters_block_execution_without_inventing_values():
     assert result["status"] == "BLOCKED"
     assert result["model_recipe"]["status"] == "BLOCKED"
     assert any(item["field_path"].endswith("random_seed") for item in result["evidence_gaps"])
-    assert "random_seed" not in result["model_recipe"]["construction_steps"][0]["parameters"]
+    # Incomplete source-backed inputs must not produce a partial construction step.
+    assert result["model_recipe"]["construction_steps"] == []
 
 
 def test_recipe_provenance_separates_source_decisions_and_builder_derivatives():
