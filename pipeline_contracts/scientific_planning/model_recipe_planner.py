@@ -938,6 +938,8 @@ def plan_model_recipe_from_context(
                 parameter_sources["target_atom_count"] = deepcopy(composition_source_refs)
     route: dict = {}
     required_capabilities: list[dict] = []
+    rejected_capabilities: list[dict] = []
+    dag_plan_result: dict[str, Any] | None = None
     operation = None
     plugin_id = "unresolved"
     route_status = "IMPLEMENTATION_GAP"
@@ -946,40 +948,53 @@ def plan_model_recipe_from_context(
         route_status = str(route.get("status") or "UNSUPPORTED").upper()
         operation = _OPERATION_IDS.get(model_type) or route.get("entrypoint")
         plugin_id = str(route.get("plugin_id") or _PLUGIN_IDS.get(_ROUTE_LABELS.get(model_type, "")) or "unresolved")
-        required_capabilities.append({
-            "capability_id": f"structure_builder.{model_type.casefold()}",
-            "model_type": model_type,
-            "provider": route.get("provider"),
-            "entrypoint": operation,
-            "route_status": route_status,
-            "reason": route.get("reason"),
-        })
-        if finite_cluster_composition_unsupported:
-            route_status = "UNSUPPORTED_FOR_REQUESTED_ALLOY_COMPOSITION"
-            implementation_gaps.append(evidence_gap(
-                "FINITE_CLUSTER_ALLOY_ORDERING_UNAVAILABLE", "model_recipe.composition",
-                "The registered ASE Builder is available only for unary isolated clusters; it cannot assign multi-element alloy sites.",
-                "Use a verified alloy-ordering tool only after its callable API and approved chemical-ordering inputs are available.",
-                evidence_refs,
-            ))
-        elif route_status in {"UNSUPPORTED", "NOT_SUPPORTED", "TOOL_UNAVAILABLE", "MISSING"}:
-            unavailable_code = (
-                "FINITE_CLUSTER_BUILDER_UNAVAILABLE"
-                if model_type == "FINITE_CLUSTER" else "MODEL_BUILDER_UNAVAILABLE"
-            )
-            implementation_gaps.append(evidence_gap(
-                unavailable_code, "model_recipe.plugin_id",
-                str(route.get("reason") or f"No registered Pipeline builder is available for {model_type}."),
-                "This is a software capability gap; no scientific decision or manual coordinate entry is requested.",
-                evidence_refs,
-            ))
-        elif route_status in {"NOT_INTEGRATED", "IMPLEMENTATION_GAP", "PLANNABLE_ONLY"}:
-            implementation_gaps.append(evidence_gap(
-                "MODEL_BUILDER_NOT_INTEGRATED", "model_recipe.plugin_id",
-                str(route.get("reason") or f"The selected builder route for {model_type} is not integrated into the Pipeline."),
-                "Integrate or select a licensed, compatible builder; do not treat this as a scientific choice.",
-                evidence_refs,
-            ))
+        if model_type == "COORDINATION_COMPLEX":
+            # This route is a typed multi-operation plan, not a single Builder.
+            # Capability selection occurs below against descriptors owned by the
+            # existing ModelPluginRegistry; pending providers remain plan-only.
+            if route_status in {"UNSUPPORTED", "NOT_SUPPORTED", "TOOL_UNAVAILABLE", "MISSING"}:
+                implementation_gaps.append(evidence_gap(
+                    "COORDINATION_FRAGMENT_WORKFLOW_UNAVAILABLE",
+                    "model_recipe.plugin_id",
+                    str(route.get("reason") or "The existing registry has no coordination-complex fragment workflow route."),
+                    "Register the required operation descriptors through the existing structure plugin route; do not provide guessed coordinates.",
+                    evidence_refs,
+                ))
+        else:
+            required_capabilities.append({
+                "capability_id": f"structure_builder.{model_type.casefold()}",
+                "model_type": model_type,
+                "provider": route.get("provider"),
+                "entrypoint": operation,
+                "route_status": route_status,
+                "reason": route.get("reason"),
+            })
+            if finite_cluster_composition_unsupported:
+                route_status = "UNSUPPORTED_FOR_REQUESTED_ALLOY_COMPOSITION"
+                implementation_gaps.append(evidence_gap(
+                    "FINITE_CLUSTER_ALLOY_ORDERING_UNAVAILABLE", "model_recipe.composition",
+                    "The verified ASE Builder constructs unary isolated clusters only; it cannot assign multi-element alloy sites.",
+                    "Use a verified alloy-ordering route only after its callable API and approved site-ordering inputs are available.",
+                    evidence_refs,
+                ))
+            elif route_status in {"UNSUPPORTED", "NOT_SUPPORTED", "TOOL_UNAVAILABLE", "MISSING"}:
+                unavailable_code = (
+                    "FINITE_CLUSTER_BUILDER_UNAVAILABLE"
+                    if model_type == "FINITE_CLUSTER" else "MODEL_BUILDER_UNAVAILABLE"
+                )
+                implementation_gaps.append(evidence_gap(
+                    unavailable_code, "model_recipe.plugin_id",
+                    str(route.get("reason") or f"No registered Pipeline builder is available for {model_type}."),
+                    "This is a software capability gap; no scientific decision or manual coordinate entry is requested.",
+                    evidence_refs,
+                ))
+            elif route_status in {"NOT_INTEGRATED", "IMPLEMENTATION_GAP", "PLANNABLE_ONLY"}:
+                implementation_gaps.append(evidence_gap(
+                    "MODEL_BUILDER_NOT_INTEGRATED", "model_recipe.plugin_id",
+                    str(route.get("reason") or f"The selected builder route for {model_type} is not integrated into the Pipeline."),
+                    "Integrate or select a licensed, compatible builder; do not treat this as a scientific choice.",
+                    evidence_refs,
+                ))
 
     missing_parameters = _required_parameter_gaps(model_type or "", params, evidence_refs)
     evidence_gaps.extend(missing_parameters)
