@@ -406,6 +406,33 @@ def test_missing_explicit_selection_blocks_without_calling_llm():
     assert calls == []
 
 
+def test_atomistic_source_text_is_redacted_before_the_llm_sees_it():
+    planning_input = _planning_input()
+    planning_input["unresolved_or_unmapped"].append({
+        "source_manifest_path": "SYNTHETIC_TEST.topology",
+        "raw_value": {
+            "field": "topology",
+            "value": (
+                "SYNTHETIC_TEST donor atom O1 connects to Cu1-O2; "
+                "coordinates are (0.0, 1.0, 2.0)."
+            ),
+        },
+        "evidence_ids": [EVIDENCE["evidence_id"]],
+    })
+    calls = []
+    result = compile_component_plan(
+        planning_input, _semantic_context(),
+        operation_descriptors=structure_operation_descriptors("COORDINATION_COMPLEX"),
+        transport=_transport(calls=calls),
+    )
+    assert result["component_plan"] is not None
+    payload = calls[0]["user_payload"]
+    assert "donor atom O1" not in payload
+    assert "Cu1-O2" not in payload
+    assert "(0.0, 1.0, 2.0)" not in payload
+    assert "[atom-specific detail omitted]" in payload
+
+
 def test_unknown_evidence_id_is_rejected():
     response = _provider_output()
     response["component_roles"][0]["evidence_ids"] = ["SYNTHETIC_TEST-invented-evidence"]
