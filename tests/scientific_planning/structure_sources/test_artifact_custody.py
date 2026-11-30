@@ -368,13 +368,14 @@ def test_synthetic_malformed_evidence_sha_is_rejected(tmp_path):
 
 
 def test_synthetic_missing_project_run_context_is_rejected(tmp_path):
-    _, fake, api = _context(tmp_path)
+    context, fake, api = _context(tmp_path)
     kwargs = {
-        key: value for key, value in _kwargs(_context(tmp_path)[0], api).items()
+        key: value for key, value in _kwargs(context, api).items()
         if key != "project_context"
     }
     with pytest.raises(TypeError):
         custody.register_source_bytes(**kwargs)
+    assert fake.register_calls == 0
 
 
 def test_synthetic_interrupted_staging_cleans_temp_directory_and_does_not_register(tmp_path, monkeypatch):
@@ -415,3 +416,50 @@ def test_real_pinned_data_analysis_api_when_installed(tmp_path):
     assert result.data == SYNTHETIC_CIF
     assert result.read_back_verification["verified"] is True
     assert result.data_analysis_api["commit_sha"] == custody.DATA_ANALYSIS_COMMIT_SHA
+
+
+
+def test_synthetic_changed_query_reuses_artifact_and_retains_new_observation(tmp_path):
+    context, fake, api = _context(tmp_path)
+    first = custody.register_source_bytes(**_kwargs(context, api))
+    second_kwargs = _kwargs(context, api)
+    second_kwargs["query_context"] = {
+        "query_id": "SYNTHETIC_TEST-query-002",
+        "filters": {"required_elements": ["Cu", "O"], "excluded_elements": ["Zn"]},
+        "query_url": "https://www.crystallography.net/cod/result?el1=Cu&el2=O&nel1=Zn",
+    }
+    second_kwargs["retrieved_at_utc"] = "2026-11-30T10:05:00Z"
+    second_kwargs["source_metadata"] = {"retrieval_note": "SYNTHETIC_TEST second query"}
+    second = custody.register_source_bytes(**second_kwargs)
+
+    assert first.artifact_id == second.artifact_id
+    assert fake.register_calls == 1
+    sidecar = json.loads((context.run_root / "source_artifact_refs.json").read_text())
+    entry = sidecar["entries"][0]
+    assert len(entry["observations"]) == 2
+    assert {
+        item["query_context"]["query_id"] for item in entry["observations"]
+    } == {"SYNTHETIC_TEST-query-001", "SYNTHETIC_TEST-query-002"}
+    assert all(
+        item["observation_sha256"] == custody._json_sha256({
+            key: value for key, value in item.items() if key != "observation_sha256"
+        })
+        for item in entry["observations"]
+    )
+
+
+def test_synthetic_artifact_symlink_is_rejected(tmp_path):
+    context, fake, api = _context(tmp_path)
+    result = custody.register_source_bytes(**_kwargs(context, api))
+    stored_path = fake.paths[result.artifact_id]
+    outside = tmp_path / "outside.cif"
+    outside.write_bytes(SYNTHETIC_CIF)
+    stored_path.unlink()
+    try:
+        stored_path.symlink_to(outside)
+    except (OSError, NotImplementedError):
+        pytest.skip("file symlinks are unavailable on this test platform")
+    with pytest.raises(ValueError, match="unsafe synthetic Artifact path"):
+        custody.read_verified_source_artifact(
+            context.data_analysis_project_root, result.artifact_id, api=api
+        )
