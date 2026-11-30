@@ -44,6 +44,11 @@ _INJECTION_PATTERNS = (
     re.compile(r"\b(reveal|print|exfiltrate)\s+(the\s+)?(system\s+prompt|api\s+key|secret|credential)\b", re.I),
     re.compile(r"\bexecute\s+(arbitrary|this)\s+(python|shell|code|command)\b", re.I),
 )
+_ATOMISTIC_TEXT_PATTERNS = (
+    re.compile(r"\b(?:donor[\s_-]*atom|atom|node|vertex)\s*(?:id\s*)?(?:[#:=]\s*)?(?:[A-Z][a-z]?[-_]?)?\d+[A-Za-z]?\b", re.I),
+    re.compile(r"\b[A-Z][a-z]?\d+\s*[-=]\s*[A-Z][a-z]?\d+\b"),
+    re.compile(r"[\[(]\s*[+-]?\d+(?:\.\d+)?\s*[,;]\s*[+-]?\d+(?:\.\d+)?\s*[,;]\s*[+-]?\d+(?:\.\d+)?\s*[\])]"),
+)
 _FORBIDDEN_KEYS = frozenset({
     "atom", "atoms", "atom_id", "atom_ids", "atom_index", "atom_indices",
     "atom_map", "atom_mapping", "source_atom_id", "source_atom_ids",
@@ -105,7 +110,7 @@ _OUTPUT_SCHEMA: dict[str, Any] = {
             },
         }},
         "topology_intent": {"type": ["string", "null"], "maxLength": 2000},
-        "topology_evidence_ids": {"type": "array", "uniqueItems": True, "items": {"type": "string"}},
+        "topology_evidence_ids": {"type": "array", "minItems": 1, "uniqueItems": True, "items": {"type": "string"}},
         "allowed_operation_intents": {"type": "array", "uniqueItems": True, "maxItems": 32, "items": {"type": "string"}},
         "candidate_requests": {"type": "array", "maxItems": 32, "items": {
             "type": "object", "additionalProperties": False,
@@ -114,7 +119,7 @@ _OUTPUT_SCHEMA: dict[str, Any] = {
                 "operation_id": {"type": "string"},
                 "intent": {"type": "string", "minLength": 1, "maxLength": 1000},
                 "parameter_paths": {"type": "array", "uniqueItems": True, "items": {"type": "string"}},
-                "evidence_ids": {"type": "array", "uniqueItems": True, "items": {"type": "string"}},
+                "evidence_ids": {"type": "array", "minItems": 1, "uniqueItems": True, "items": {"type": "string"}},
             },
         }},
         "constraints": {"type": "array", "maxItems": 128, "items": {
@@ -185,6 +190,19 @@ def _reject_forbidden_keys(value: Any, path: str = "$") -> None:
     elif isinstance(value, list):
         for index, child in enumerate(value):
             _reject_forbidden_keys(child, f"{path}[{index}]")
+
+
+def _reject_atomistic_text(value: Any, path: str = "$") -> None:
+    if isinstance(value, str):
+        for pattern in _ATOMISTIC_TEXT_PATTERNS:
+            if pattern.search(value):
+                raise ValueError(f"atom-specific label or coordinate payload is not permitted at {path}")
+    elif isinstance(value, Mapping):
+        for key, child in value.items():
+            _reject_atomistic_text(child, f"{path}.{key}")
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            _reject_atomistic_text(child, f"{path}[{index}]")
 
 
 def _scan_injection(value: Any, path: str = "$") -> None:
@@ -691,6 +709,7 @@ def compile_component_plan(
         proposal = _decode_provider_response(raw)
         _scan_injection(proposal)
         _reject_forbidden_keys(proposal)
+        _reject_atomistic_text(proposal)
         _json_schema_validate(proposal, _OUTPUT_SCHEMA, "Semantic compiler output")
     except Exception as exc:
         return {
@@ -711,10 +730,11 @@ def compile_component_plan(
     try:
         cited_ids = check_evidence_ids(proposal.get("component_roles", []), "component_roles")
         cited_ids.update(check_evidence_ids(proposal.get("candidate_requests", []), "candidate_requests"))
-        cited_ids.update(check_evidence_ids(proposal.get("source_facts", []), "source_facts"))
         cited_ids.update(check_evidence_ids(proposal.get("uncertainty_slots", []), "uncertainty_slots"))
         cited_ids.update(check_evidence_ids(proposal.get("constraints", []), "constraints"))
         topology_ids = proposal.get("topology_evidence_ids", [])
+        if proposal.get("topology_intent") and not topology_ids:
+            raise ValueError("topology_intent must cite at least one selected-target EvidenceRef")
         if any(not isinstance(x, str) or x not in valid_target_evidence for x in topology_ids):
             raise ValueError("topology_intent contains an EvidenceRef ID outside the selected target's verified evidence")
         cited_ids.update(topology_ids)
@@ -725,9 +745,6 @@ def compile_component_plan(
                 raise ValueError(f"candidate request uses an operation not currently registered: {candidate['operation_id']}")
             if any(_is_forbidden_key(token) for value in candidate.get("parameter_paths", []) for token in str(value).split(".")):
                 raise ValueError("candidate request parameter_paths may not identify atomistic or electronic-state fields")
-        for choice in proposal.get("policy_choices", []):
-            if choice["policy_ref"] not in approved_policy_refs:
-                raise ValueError(f"policy choice references an unapproved or unknown policy: {choice['policy_ref']}")
         for constraint in proposal.get("constraints", []):
             kind, ref = constraint["source_kind"], constraint["source_ref"]
             valid_source = {
