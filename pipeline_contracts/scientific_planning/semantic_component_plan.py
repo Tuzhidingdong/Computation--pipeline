@@ -508,6 +508,8 @@ def compile_component_plan(
         decision = raw.get("decision_record") if isinstance(raw, Mapping) and isinstance(raw.get("decision_record"), Mapping) else raw
         if isinstance(decision, Mapping) and decision.get("decision_id"):
             decision_sha256s[str(decision["decision_id"])] = canonical_sha256(dict(decision))
+    selection_sha = str(selection["selection_sha256"])
+    inventory_sha = str(inventory["inventory_sha256"])
     operation_ids = {
         str(item.get("operation_id")) for item in operation_descriptors
         if isinstance(item, Mapping) and item.get("operation_id") in _OPERATION_WHITELIST
@@ -523,8 +525,6 @@ def compile_component_plan(
             "selection_sha256": selection_sha,
         })
     profile_source = str(context.get("profile_source") or "PROJECT_PROFILE")
-    selection_sha = str(selection["selection_sha256"])
-    inventory_sha = str(inventory["inventory_sha256"])
     input_payload = {
         "planning_input": _safe_semantic_projection(planning_input),
         "project_profile": _safe_semantic_projection(profile),
