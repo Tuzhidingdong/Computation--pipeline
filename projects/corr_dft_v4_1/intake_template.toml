@@ -213,7 +213,7 @@ system_id = "SnCu-20" # fixed scope identifier; not a chemical claim
 # tasks.WP1.orientation_count [integer] — WP1 cluster-support 初始取向数量；scope 必须单独填写。; unit=orientations; owner_confirmation=是; stage=planning; applicability=["work_package:WP1"]; missing=pending
 # orientation_count = <整数>
 # tasks.WP1.orientation_scope [string] — 15 个初始取向的计数范围；仅允许 per_catalyst 或 across_both_systems。字段填写不等于 Owner 决策批准。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP1"]; missing=pending; allowed=["per_catalyst","across_both_systems"]
-# Catalog type is object, but it does not define member keys. Keep omitted/pending until #113 publishes the exact object shape; semantic choices discussed in #108 are per_catalyst / across_both_systems. Do not write a bare string.
+# Allowed values are scalar strings. This field records the proposed scope only; the separate decision_records entry below must record Owner confirmation and evidence.
 # tasks.WP1.retained_structurally_distinct_candidates_per_catalyst [object] — 字段 tasks.WP1.retained_structurally_distinct_candidates_per_catalyst 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP1"]; missing=pending
 # retained_structurally_distinct_candidates_per_catalyst = { <目录/编译器明确定义的键> = <值> }
 # tasks.WP1.summary_fragment_single_point_count [integer] — WP1 摘要中声明的片段单点计算数量，不自动等于已批准执行数。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP1"]; missing=pending
