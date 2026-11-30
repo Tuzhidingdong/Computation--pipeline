@@ -438,6 +438,62 @@ def validate_component_plan(plan: Mapping[str, Any]) -> None:
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
     _json_schema_validate(plan, schema, "ComponentPlan")
     _reject_forbidden_keys(plan)
+    _reject_atomistic_text(plan)
+    evidence_refs = plan.get("source_evidence_refs")
+    evidence_by_id = {
+        str(item["evidence_id"]): item
+        for item in evidence_refs
+        if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str)
+    }
+    if len(evidence_by_id) != len(evidence_refs):
+        raise ValueError("ComponentPlan source_evidence_refs contain duplicate or malformed EvidenceRef IDs")
+    artifact_refs = {
+        str(item["artifact_id"]): str(item["sha256"]).lower()
+        for item in plan.get("source_artifact_refs", [])
+    }
+    allowed_operations = set(plan.get("allowed_operation_intents", []))
+    if not allowed_operations.issubset(_OPERATION_WHITELIST):
+        raise ValueError("ComponentPlan contains an operation outside the public whitelist")
+    for candidate in plan.get("candidate_requests", []):
+        if candidate["operation_id"] not in allowed_operations:
+            raise ValueError("ComponentPlan candidate request is outside allowed_operation_intents")
+        if any(ref not in evidence_by_id for ref in candidate["evidence_ids"]):
+            raise ValueError("ComponentPlan candidate request cites an unknown EvidenceRef")
+        if any(_is_forbidden_key(token) for path_value in candidate["parameter_paths"] for token in path_value.split(".")):
+            raise ValueError("ComponentPlan candidate request references an atomistic/electronic field")
+    for role in plan.get("component_roles", []):
+        if any(ref not in evidence_by_id for ref in role["evidence_ids"]):
+            raise ValueError("ComponentPlan component role cites an unknown EvidenceRef")
+    for fact in plan.get("source_facts", []):
+        if any(ref not in evidence_by_id for ref in fact["evidence_ids"]):
+            raise ValueError("ComponentPlan source fact cites an unknown EvidenceRef")
+    if plan.get("topology_intent") is not None and not any(
+        item.get("parameter_path") == "topology_intent"
+        and item.get("source_kind") == "EVIDENCE_REF"
+        for item in plan.get("parameter_sources", [])
+    ):
+        raise ValueError("ComponentPlan topology intent is not bound to a source EvidenceRef")
+    for item in plan.get("parameter_sources", []):
+        kind, ref = item["source_kind"], item["source_ref"]
+        if kind == "EVIDENCE_REF":
+            source = evidence_by_id.get(ref)
+            if not isinstance(source, Mapping) or item["source_sha256"].lower() != str(source.get("source_sha256") or "").lower():
+                raise ValueError("ComponentPlan parameter source EvidenceRef/SHA does not resolve")
+        elif kind == "INVENTORY":
+            if ref != plan["provenance"]["inventory_sha256"] or item["source_sha256"].lower() != ref.lower():
+                raise ValueError("ComponentPlan Inventory parameter source/SHA does not resolve")
+        elif kind == "PROFILE":
+            if ref != plan["provenance"]["profile_sha256"] or item["source_sha256"].lower() != ref.lower():
+                raise ValueError("ComponentPlan Profile parameter source/SHA does not resolve")
+        elif kind == "ARTIFACT_METADATA":
+            if ref not in artifact_refs or item["source_sha256"].lower() != artifact_refs[ref]:
+                raise ValueError("ComponentPlan Artifact parameter source/SHA does not resolve")
+        elif kind == "APPROVED_DECISION":
+            if ref not in plan["decision_record_refs"]:
+                raise ValueError("ComponentPlan DecisionRecord parameter source is not in decision_record_refs")
+        elif kind == "APPROVED_POLICY":
+            if ref not in {str(choice["policy_ref"]) for choice in plan["policy_choices"]}:
+                raise ValueError("ComponentPlan policy parameter source is not in policy_choices")
     expected = canonical_sha256({key: value for key, value in plan.items() if key != "plan_sha256"})
     if plan.get("plan_sha256") != expected:
         raise ValueError("ComponentPlan plan_sha256 does not match its canonical body")
