@@ -994,7 +994,7 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
                 "source_kind": "profile",
                 "profile_source": str(profile_path),
                 "profile_version": _sha(profile_path),
-                "values": {},
+                "values": profile,
             },
             "profile_field_provenance": {},
             "profile_reconciliation": [],
