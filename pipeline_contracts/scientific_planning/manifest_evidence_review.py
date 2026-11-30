@@ -1378,13 +1378,13 @@ def build_manifest_evidence_review(
             path = f"{collection}[{index}]"
             if path in seen_paths:
                 continue
+            seen_paths.add(path)
             if not isinstance(raw, Mapping):
                 append_item(make_item(
                     "SOURCE_EVIDENCE_MISSING", path, raw, [],
                     {"manifest_status": "MALFORMED"},
                     f"{collection} entry is not an object and cannot be reviewed as a structured record.",
                 ))
-                seen_paths.add(path)
                 continue
             field_path = _field_path(raw, path)
             ids = _ids(raw.get("evidence_ids"), raw.get("evidence_id"))
