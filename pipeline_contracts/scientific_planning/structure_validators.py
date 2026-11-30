@@ -246,6 +246,7 @@ def _artifact_bytes(
         returned_sha = value.get("sha256", getattr(resolved, "sha256", None))
         returned_size = value.get("byte_size", value.get("size_bytes", getattr(resolved, "byte_size", getattr(resolved, "size_bytes", None))))
         read_back_verified = value.get("read_back_verified", getattr(resolved, "read_back_verified", None))
+        read_back_record = value.get("read_back_verification", getattr(resolved, "read_back_verification", None))
         raw = next(
             (value.get(key) for key in ("content_bytes", "raw_bytes", "bytes", "data", "content")
              if isinstance(value.get(key), (bytes, bytearray, memoryview, str))),
@@ -271,6 +272,8 @@ def _artifact_bytes(
         raise ValueError(f"Artifact {artifact_id!r} reported byte size differs from independently read bytes")
     if read_back_verified is False:
         raise ValueError(f"Artifact {artifact_id!r} reader did not certify its registry read-back")
+    if isinstance(read_back_record, Mapping) and read_back_record.get("verified") is not True:
+        raise ValueError(f"Artifact {artifact_id!r} registry read-back record is not verified")
     if digest != expected:
         raise ValueError(f"Artifact {artifact_id!r} raw byte SHA-256 mismatch: {digest} != {expected}")
     expected_size = artifact_ref.get("byte_size", artifact_ref.get("size_bytes"))
@@ -366,9 +369,21 @@ def _source_records(request: Mapping[str, Any], fragments: Sequence[Mapping[str,
         fragment_id = str(fragment.get("fragment_id") or "")
         if not fragment_id:
             raise _Blocked("FragmentRecord.fragment_id is required")
-        hint = source.get("format") or source.get("format_id") or source.get("path") or ""
-        if isinstance(hint, str) and "/" in hint:
-            hint = Path(hint).suffix.lstrip(".")
+        hint = source.get("format_id") or source.get("format") or source.get("path") or ""
+        if isinstance(hint, Mapping):
+            hint = hint.get("extension") or hint.get("file_extension") or hint.get("format_id") or hint.get("mime_type") or ""
+        if not isinstance(hint, str) or not hint or hint.lower() == "unknown":
+            hint = Path(str(source.get("path") or "")).suffix.lstrip(".")
+        hint = hint.lower().lstrip(".")
+        if "/" in hint:
+            mime_extensions = {
+                "chemical/x-mdl-sdfile": "sdf",
+                "chemical/x-mdl-molfile": "mol",
+                "chemical/x-cif": "cif",
+                "chemical/x-mmcif": "cif",
+                "chemical/x-pdb": "pdb",
+            }
+            hint = mime_extensions.get(hint, Path(str(source.get("path") or "")).suffix.lstrip("."))
         symbols, parser, bonds = _parse_source_atoms(payload, str(source.get("path") or ""), str(hint) or None)
         hashes[f"source:{artifact_id}"] = digest
         ids.append(artifact_id)
