@@ -11,9 +11,7 @@
     "parent_component_plan_id",
     "parent_component_plan_sha256",
     "component_plan_schema_sha256",
-    "candidate_space_sha256",
     "candidate_space_schema_sha256",
-    "candidate_space_sha256",
     "target_id",
     "status",
     "candidates",
@@ -21,7 +19,10 @@
     "source_artifact_refs",
     "generation",
     "rejected_candidates",
-    "unresolved_slots"
+    "unresolved_slots",
+    "component_plan_schema_blob_sha",
+    "candidate_space_schema_blob_sha",
+    "fragment_record_schema_blob_sha"
   ],
   "properties": {
     "schema_version": {
@@ -84,14 +85,21 @@
       "$ref": "#/$defs/Unapproved"
     },
     "candidate_space_sha256": {
-      "type": "string",
+      "type": [
+        "string",
+        "null"
+      ],
       "pattern": "^[a-fA-F0-9]{64}$"
     },
-    "component_plan_schema_sha256": {
+    "component_plan_schema_blob_sha": {
       "type": "string",
       "pattern": "^[a-fA-F0-9]{40}$"
     },
-    "candidate_space_schema_sha256": {
+    "candidate_space_schema_blob_sha": {
+      "type": "string",
+      "pattern": "^[a-fA-F0-9]{40}$"
+    },
+    "fragment_record_schema_blob_sha": {
       "type": "string",
       "pattern": "^[a-fA-F0-9]{40}$"
     }
@@ -310,7 +318,10 @@
         "approval",
         "builder_request",
         "fragments",
-        "geometry"
+        "geometry",
+        "component_plan_schema_blob_sha",
+        "candidate_space_schema_blob_sha",
+        "fragment_record_schema_blob_sha"
       ],
       "properties": {
         "candidate_id": {
@@ -676,11 +687,15 @@
           },
           "additionalProperties": false
         },
-        "component_plan_schema_sha256": {
+        "component_plan_schema_blob_sha": {
           "type": "string",
           "pattern": "^[a-fA-F0-9]{40}$"
         },
-        "candidate_space_schema_sha256": {
+        "candidate_space_schema_blob_sha": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{40}$"
+        },
+        "fragment_record_schema_blob_sha": {
           "type": "string",
           "pattern": "^[a-fA-F0-9]{40}$"
         }
@@ -782,5 +797,62 @@
       "additionalProperties": false
     }
   },
-  "additionalProperties": false
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "CANDIDATES_READY",
+              "PARTIAL_CANDIDATES_READY"
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "required": [
+          "candidate_space_sha256"
+        ],
+        "properties": {
+          "candidate_set_id": {
+            "type": "string",
+            "pattern": "^candidate-set-[a-f0-9]{20}$"
+          },
+          "candidate_set_sha256": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{64}$"
+          },
+          "parent_component_plan_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "parent_component_plan_sha256": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{64}$"
+          },
+          "candidate_space_sha256": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{64}$"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "candidate_set_id": {
+            "type": "string"
+          },
+          "candidate_set_sha256": {
+            "type": "string"
+          },
+          "parent_component_plan_sha256": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  ]
 }
