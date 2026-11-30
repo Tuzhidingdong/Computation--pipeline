@@ -29,7 +29,7 @@ jobs:
         run: python -m pip install pytest jsonschema
       - name: Run candidate, provenance and PR84 schema conformance tests
         env:
-          STRUCTURE_CANDIDATE_ARTIFACT_DIR: \${{ runner.temp }}/structure-candidate-evidence
+          STRUCTURE_CANDIDATE_ARTIFACT_DIR: ${{ runner.temp }}/structure-candidate-evidence
         run: python -m pytest -q tests/scientific_planning/test_structure_candidates.py
       - name: Compile candidate engine and tests
         run: python -m compileall -q pipeline_contracts/scientific_planning/structure_candidates.py tests/scientific_planning/test_structure_candidates.py
@@ -38,5 +38,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: structure-candidate-set-and-provenance
-          path: \${{ runner.temp }}/structure-candidate-evidence/
+          path: ${{ runner.temp }}/structure-candidate-evidence/
           if-no-files-found: warn
