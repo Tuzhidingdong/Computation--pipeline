@@ -2552,12 +2552,53 @@ class ProjectPipeline:
                     "revision_of": run_id,
                     "target_id": target_id,
                 })
-                self.lifecycle.transition(child_run_id, "EVIDENCE_REVIEW", "COMPLETED", outputs={
+                inherited_owner_approvals = self._inherit_source_identity_owner_approvals(
+                    run_id, child_run_id,
+                )
+                self.lifecycle.transition(child_run_id, "EVIDENCE_REVIEW", "BLOCKED", outputs={
                     "inherited_confirmations": True,
                     "source_project_run_id": run_id,
                     "manifest_sha256": child_manifest_sha,
                     "parent_selection_sha256": selection.get("selection_sha256"),
-                })
+                    "owner_approvals": inherited_owner_approvals,
+                }, error="Target-projected child Run requires its own exact Manifest Evidence Review.")
+                child_evidence_review = self.build_manifest_evidence_review(
+                    child_run_id,
+                    capability_routes=config.get("capability_routes"),
+                )
+                if child_evidence_review.get("status") != "EVIDENCE_REVIEW_READY":
+                    target_summary.update({
+                        "child_project_run_id": child_run_id,
+                        "status": "EVIDENCE_REVIEW_BLOCKED",
+                        "evidence_review_package_id": child_evidence_review.get("package_id"),
+                        "evidence_review_package_path": child_evidence_review.get("package_path"),
+                        "blocking_diagnostics": child_evidence_review.get("diagnostics") or [],
+                        "no_builder_invoked": True,
+                        "no_artifact_registered": True,
+                    })
+                    result = {
+                        "status": "BLOCKED",
+                        "stage": "EVIDENCE_REVIEW",
+                        "evidence_review": child_evidence_review,
+                        "no_builder_invoked": True,
+                        "no_artifact_registered": True,
+                        "workflow_created": False,
+                        "calculation_plan_created": False,
+                    }
+                    _write_json(state_path, {
+                        "schema_version": "1.0.0",
+                        "project_run_id": run_id,
+                        "target_id": target_id,
+                        "input_fingerprint": target_fingerprint,
+                        "parent_manifest_sha256": parent_manifest_sha,
+                        "inventory_sha256": inventory.get("inventory_sha256"),
+                        "selection_sha256_at_first_execution": selection.get("selection_sha256"),
+                        "child_project_run_id": child_run_id,
+                        "summary": target_summary,
+                        "result": result,
+                    })
+                    target_results.append(target_summary)
+                    continue
                 child_inventory = self.build_structure_inventory(
                     child_run_id, project_profile_path=child_profile_path,
                 )
@@ -3785,10 +3826,26 @@ class ProjectPipeline:
             "manifest_path": str(manifest_path), "manifest_sha256": _sha256(manifest_path),
             "revision_of": run_id,
         })
-        self.lifecycle.transition(child_id, "EVIDENCE_REVIEW", "COMPLETED", outputs={
+        inherited_owner_approvals = self._inherit_source_identity_owner_approvals(
+            run_id, child_id,
+        )
+        self.lifecycle.transition(child_id, "EVIDENCE_REVIEW", "BLOCKED", outputs={
             "inherited_confirmations": True, "source_project_run_id": run_id,
             "manifest_sha256": _sha256(manifest_path),
-        })
+            "owner_approvals": inherited_owner_approvals,
+        }, error="Source-resolution child requires its own exact Manifest Evidence Review.")
+        child_evidence_review = self.build_manifest_evidence_review(child_id)
+        if child_evidence_review.get("status") != "EVIDENCE_REVIEW_READY":
+            return {
+                "status": "BLOCKED_EVIDENCE_REVIEW",
+                "new_project_run_id": child_id,
+                "parent_project_run_id": run_id,
+                "evidence_review": child_evidence_review,
+                "no_builder_invoked": True,
+                "no_artifact_registered": True,
+                "workflow_created": False,
+                "calculation_plan_created": False,
+            }
         self.store.event(child_id, None, "SOURCE_RESOLUTION_REVISION_CREATED", {
             "parent_project_run_id": run_id, "dossier_id": dossier.get("dossier_id"),
             "dossier_sha256": dossier.get("dossier_sha256"),
@@ -3895,8 +3952,35 @@ class ProjectPipeline:
         # Validate the frozen parent inputs before creating any approval record.
         # No existing Run, Planning Bundle or CalculationPlan is overwritten.
         parent_stages = {x["stage"]: x for x in self.lifecycle.stages(run_id)}
-        if parent_stages["EVIDENCE_REVIEW"]["status"] != "COMPLETED":
-            raise RuntimeError("the parent EVIDENCE_REVIEW must be completed before a decision revision can be compiled")
+        parent_evidence_review = self.build_manifest_evidence_review(run_id)
+        parent_review_stage = self.lifecycle.stage(run_id, "EVIDENCE_REVIEW")
+        if parent_review_stage.get("status") != "COMPLETED":
+            package = parent_evidence_review.get("package") or {}
+            gate = package.get("gate") or {}
+            blockers = list(gate.get("blockers") or [])
+            proposals = list(package.get("decision_dossier_proposal_inputs") or [])
+            matching_proposals = [
+                item for item in proposals
+                if isinstance(item, Mapping)
+                and str((item.get("source") or {}).get("decision_id") or "") == decision_id
+                and str((item.get("affected_fields") or [""])[0]) == str(decision.get("subject") or "")
+            ]
+            only_this_decision_blocks = (
+                parent_evidence_review.get("status") == "EVIDENCE_REVIEW_BLOCKED"
+                and blockers
+                and all(
+                    str(item.get("category") or "") == "SCIENTIFIC_DECISION_REQUIRED"
+                    and str(item.get("field_path") or "") == str(decision.get("subject") or "")
+                    for item in blockers
+                )
+                and len(matching_proposals) == 1
+            )
+            if not only_this_decision_blocks:
+                raise RuntimeError(
+                    "scientific decision approval is allowed only when the current Evidence Review package "
+                    "identifies this exact decision as the sole remaining blocker; resolve source/owner/conflict "
+                    "blockers first"
+                )
         source_docx = Path(parent_stages["DOCX_INGEST"]["outputs"].get("source_docx", ""))
         if not source_docx.is_file():
             raise FileNotFoundError("the parent Project Run's retained Frozen DOCX is unavailable")
@@ -3926,10 +4010,14 @@ class ProjectPipeline:
             "manifest_path": str(manifest_path), "manifest_sha256": _sha256(manifest_path),
             "revision_of": run_id,
         })
-        self.lifecycle.transition(child_id, "EVIDENCE_REVIEW", "COMPLETED", outputs={
+        inherited_owner_approvals = self._inherit_source_identity_owner_approvals(
+            run_id, child_id,
+        )
+        self.lifecycle.transition(child_id, "EVIDENCE_REVIEW", "BLOCKED", outputs={
             "inherited_confirmations": True, "source_project_run_id": run_id,
             "manifest_sha256": _sha256(manifest_path),
-        })
+            "owner_approvals": inherited_owner_approvals,
+        }, error="Decision-revision child requires its own exact Manifest Evidence Review.")
         self.store.event(child_id, None, "PROJECT_RUN_REVISION_CREATED", {
             "parent_project_run_id": run_id, "decision_record_id": decision_record_id,
             "dossier_sha256": dossier_sha, "approved_field_path": decision["subject"],
@@ -3958,7 +4046,19 @@ class ProjectPipeline:
             evidence_ids=evidence_ids, decision_record_id=decision_record_id,
         )
         self.lifecycle.attach_decision_revision(decision_record_id, child_id)
-        if str(decision.get("subject") or "").startswith("model_recipe."):
+        child_evidence_review = self.build_manifest_evidence_review(child_id)
+        if child_evidence_review.get("status") != "EVIDENCE_REVIEW_READY":
+            plan_result = {
+                "status": "BLOCKED",
+                "stage": "EVIDENCE_REVIEW",
+                "evidence_review": child_evidence_review,
+                "no_builder_invoked": True,
+                "no_artifact_registered": True,
+                "workflow_created": False,
+                "calculation_plan_created": False,
+            }
+            planning_status = "BLOCKED_EVIDENCE_REVIEW"
+        elif str(decision.get("subject") or "").startswith("model_recipe."):
             from .scientific_planning.planning_orchestrator import prepare_manifest_model_planning
             plan_result = prepare_manifest_model_planning(
                 self, child_id, profile_path=profile_path,
