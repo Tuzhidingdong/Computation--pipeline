@@ -301,7 +301,9 @@ def _builder_source_inputs(recipe: dict):
         placement["vertex_id"]: placement
         for placement in recipe["metals"] + recipe["ligands"]
     }
+    metal_placement_ids = {item["placement_id"] for item in recipe["metals"]}
     for placement in recipe["metals"] + recipe["ligands"]:
+        is_metal = placement["placement_id"] in metal_placement_ids
         block = placement["building_block"]
         molecule = Chem.MolFromSmiles(block["smiles"])
         assert molecule is not None
@@ -315,14 +317,14 @@ def _builder_source_inputs(recipe: dict):
         artifact_id = f"SYNTHETIC_TEST-Artifact-{placement['placement_id']}"
         payloads[artifact_id] = payload
         donor_ids = []
-        if placement["role"] != "metal":
+        if not is_metal:
             donor_ids = [
                 item["source_atom_id"] for item in block["atoms"]
                 if item["local_atom_id"] in placement["donor_atom_local_ids"]
             ]
         fragments.append(_source_fragment(
             payload, artifact_id, placement["placement_id"],
-            role="metal" if placement["role"] == "metal" else "ligand",
+            role="metal" if is_metal else "ligand",
             donor_ids=donor_ids,
         ))
     artifact_by_fragment = {
@@ -612,6 +614,8 @@ def test_validation_report_lineage_reopens_report_and_detects_tampering(tmp_path
         "candidate": candidate,
         "structure_path": str(path),
         "expected_structure_sha256": digest,
+        "expected_output_atom_ids": ["atom-1"],
+        "expected_output_elements": ["C"],
         "expected_geometry": {"cell_angstrom": cell, "pbc": [False, False, False]},
         "geometry_policy": policy,
     }, output_dir=tmp_path / "reports")
@@ -672,8 +676,12 @@ def test_registered_validator_contracts_are_verified_without_promoting_providers
     descriptors = structure_operation_descriptors("COORDINATION_COMPLEX")
     assert descriptors
     for descriptor in descriptors:
-        assert descriptor["execution_status"] == "PLANNABLE_ONLY"
-        assert descriptor["integration_status"] == "PLANNABLE_ONLY"
+        if descriptor["operation_id"] == "evaluate_physical_energy":
+            assert descriptor["execution_status"] == "UNAVAILABLE"
+            assert descriptor["integration_status"] == "NOT_REGISTERED"
+        else:
+            assert descriptor["execution_status"] == "PLANNABLE_ONLY"
+            assert descriptor["integration_status"] == "PLANNABLE_ONLY"
         for output in descriptor.get("output_contract") or []:
             if output["validator_operation_id"] in registered:
                 assert output["validator_status"] == "VERIFIED"
