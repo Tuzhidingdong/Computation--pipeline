@@ -468,7 +468,7 @@ class ProjectPipelineE2ETests(unittest.TestCase):
                 "project", "review", run_id, "--state-db", str(state_db),
                 "--output-root", str(output_root),
             ])
-            self.assertEqual(len(reviewed["claims"]), 2)
+            self.assertEqual(len(reviewed["claims"]), 3)
             self.assertEqual(reviewed["evidence"][0]["evidence_id"], "docx-block-000001")
 
             confirmed = _run_cli([
