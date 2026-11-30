@@ -4241,27 +4241,29 @@ class ProjectPipeline:
             package = parent_evidence_review.get("package") or {}
             gate = package.get("gate") or {}
             blockers = list(gate.get("blockers") or [])
-            # The Decision Dossier is authoritative for its issue, alternatives
-            # and selected option. Multiple independent scientific decisions may
-            # be approved in separate child revisions. This path must not bypass
-            # any source, owner, lineage or conflict blocker.
+            # The immutable current-Run Dossier is authoritative for the decision
+            # issue, alternatives and selected option. A Dossier issue may not yet
+            # have a corresponding Manifest field/Claim, so it need not already be
+            # listed as an Evidence Review blocker. Approval is permitted only when
+            # the current package is READY, or every remaining blocker is itself a
+            # scientific decision. Source, owner, SHA, evidence and lineage blockers
+            # are never bypassed; the child Task 1/Task 2 pass must still validate
+            # that the selected value exists in the current planning alternatives.
             science_only_blockers = bool(blockers) and all(
                 str(item.get("category") or "") == "SCIENTIFIC_DECISION_REQUIRED"
                 for item in blockers
             )
-            exact_decision_is_blocking = any(
-                str(item.get("field_path") or "") == str(decision.get("subject") or "")
-                for item in blockers
+            review_allows_dossier_approval = (
+                parent_evidence_review.get("status") == "EVIDENCE_REVIEW_READY"
+                or (
+                    parent_evidence_review.get("status") == "EVIDENCE_REVIEW_BLOCKED"
+                    and science_only_blockers
+                )
             )
-            current_scientific_decision_is_blocker = (
-                parent_evidence_review.get("status") == "EVIDENCE_REVIEW_BLOCKED"
-                and science_only_blockers
-                and exact_decision_is_blocking
-            )
-            if not current_scientific_decision_is_blocker:
+            if not review_allows_dossier_approval:
                 raise RuntimeError(
-                    "scientific decision approval is allowed only when the current Evidence Review package "
-                    "contains this exact Decision Dossier field and has no source/owner/conflict blockers"
+                    "scientific decision approval is blocked while the current Evidence Review package "
+                    "contains source, owner, SHA, evidence or lineage blockers"
                 )
         source_docx = Path(parent_stages["DOCX_INGEST"]["outputs"].get("source_docx", ""))
         if not source_docx.is_file():
