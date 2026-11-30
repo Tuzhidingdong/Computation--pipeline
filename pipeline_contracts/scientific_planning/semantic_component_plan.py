@@ -785,9 +785,12 @@ def compile_component_plan(
     }
     try:
         _scan_injection(input_payload)
+        _reject_atomistic_text(input_payload)
     except ValueError as exc:
         return _blocked({
-            "code": "SEMANTIC_PROMPT_INJECTION_REJECTED",
+            "code": "SEMANTIC_PROMPT_INJECTION_REJECTED"
+            if "prompt-injection" in str(exc)
+            else "SEMANTIC_ATOMISTIC_INPUT_REJECTED",
             "message": str(exc),
         })
     encoded_payload = json.dumps(input_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -810,7 +813,7 @@ def compile_component_plan(
             "status": "BLOCKED", "component_plan": None,
             "blockers": [{
                 "code": "SEMANTIC_PROVIDER_UNAVAILABLE",
-                "message": f"{type(exc).__name__}: {exc}",
+                "message": f"{type(exc).__name__}: semantic provider request failed.",
                 "action": "Verify the configured HTTPS endpoint, network access and runtime credentials.",
             }],
             "provider": {"status": "UNAVAILABLE", "kind": provider_kind},
@@ -820,7 +823,7 @@ def compile_component_plan(
             "status": "BLOCKED", "component_plan": None,
             "blockers": [{
                 "code": "SEMANTIC_PROVIDER_UNAVAILABLE",
-                "message": f"{type(exc).__name__}: {exc}",
+                "message": f"{type(exc).__name__}: semantic provider request failed.",
                 "action": "Verify the semantic provider runtime configuration and transport.",
             }],
             "provider": {"status": "UNAVAILABLE", "kind": provider_kind},
