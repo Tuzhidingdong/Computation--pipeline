@@ -183,7 +183,7 @@ class TestOptionalACATOrdering(unittest.TestCase):
             self.assertEqual(result["provenance"]["parameters"]["max_gen"], 4)
             self.assertEqual(result["validation"]["raw_trajectory_frame_limit"], 4)
             self.assertLessEqual(result["validation"]["raw_trajectory_frames_seen"], 4)
-            budget = result["provenance"]["parameters"]["resource_budget"]
+            budget = result["provenance"]["resource_budget"]
             self.assertEqual(budget["assignment_upper_bound"], 20)
             self.assertLessEqual(budget["estimated_trajectory_bytes"], budget["max_trajectory_bytes"])
             self.assertLessEqual(budget["estimated_working_memory_bytes"], budget["max_working_memory_bytes"])
@@ -291,9 +291,14 @@ class TestOptionalACATOrdering(unittest.TestCase):
             self.assertEqual(result["candidates"], [])
 
     def test_optional_route_is_unavailable_cleanly_without_acat(self):
-        with patch("pipeline_contracts.model_plugins.structure.acat_ordering.acat_runtime_status",
-                   return_value={"available": False, "reason": "ACAT deliberately hidden in test"}):
-            result = build_multielement_cluster_orderings({}, output_dir="unused")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            seed = _seed(root)
+            with patch(
+                "pipeline_contracts.model_plugins.structure.acat_ordering.acat_runtime_status",
+                return_value={"available": False, "reason": "ACAT deliberately hidden in test"},
+            ):
+                result = build_multielement_cluster_orderings(_arguments(seed), output_dir=root / "unused")
             self.assertEqual(result["status"], "TOOL_UNAVAILABLE")
             self.assertIn("deliberately hidden", result["reason"])
 
