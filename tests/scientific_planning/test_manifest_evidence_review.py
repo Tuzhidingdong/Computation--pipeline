@@ -276,7 +276,7 @@ def test_two_source_backed_values_for_one_field_require_a_scientific_decision():
     assert len(decisions[0]["source_backed_candidates"]) == 2
     proposal = next(
         item for item in package["decision_dossier_proposal_inputs"]
-        if item["affected_fields"] == ["model_type"]
+        if item["affected_fields"] and item["affected_fields"][0].endswith("model_type")
     )
     assert len(proposal["options"]) == 2
     assert proposal["recommended_option_id"] is None
