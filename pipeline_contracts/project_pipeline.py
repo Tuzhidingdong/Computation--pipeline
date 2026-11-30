@@ -1562,6 +1562,493 @@ class ProjectPipeline:
                 self.lifecycle.transition(run_id, stage, "FAILED", error=f"{type(exc).__name__}: {exc}")
             raise
 
+    def _generate_target_scoped_manifest_candidates(
+        self, run_id: str, *, model_config: Mapping[str, Any] | None,
+        data_analysis_api, preview_renderer,
+        project_profile_path: str | Path | None = None,
+        data_analysis_project_root: str | Path | None = None,
+        scope: Mapping[str, Any],
+    ) -> dict:
+        """Run each selected Inventory target in its own immutable child Project Run."""
+        from .scientific_planning.bundle import canonical_sha256
+        from projects.corr_dft_v4_1.model_plugin.review import build_review_package
+
+        root = self._run_root(run_id)
+        inventory = dict(scope["inventory"])
+        selection = dict(scope["selection"])
+        parent_manifest_path = (root / "manifest.json").resolve(strict=True)
+        parent_manifest = _load_json_mapping(parent_manifest_path, label="parent Project Run Manifest")
+        parent_manifest_sha = _sha256(parent_manifest_path)
+        if parent_manifest_sha != str(inventory.get("provenance", {}).get("manifest_sha256") or ""):
+            raise ValueError("target-scoped execution requires the exact current Inventory Manifest SHA")
+        parent_info = self.lifecycle.run_info(run_id)
+        project_id = str(parent_info.get("project_id") or "")
+        if not project_id or str(inventory.get("project_id") or "") != project_id:
+            raise ValueError("target-scoped Inventory project identity mismatch")
+
+        docx_stage = self.lifecycle.stage(run_id, "DOCX_INGEST")
+        docx_value = (docx_stage.get("outputs") or {}).get("source_docx")
+        if not isinstance(docx_value, str) or not docx_value.strip():
+            raise ValueError("target-scoped execution requires the parent's retained Frozen DOCX")
+        parent_docx = Path(docx_value).expanduser().resolve(strict=True)
+        parent_docx_sha = _sha256(parent_docx)
+        if parent_docx_sha != str(inventory.get("provenance", {}).get("frozen_docx_sha256") or ""):
+            raise ValueError("parent Frozen DOCX SHA differs from the selected Inventory")
+
+        profile_value = project_profile_path or inventory.get("provenance", {}).get("project_profile_path")
+        if not profile_value:
+            profile_value = (docx_stage.get("outputs") or {}).get("project_profile_path")
+        if not profile_value:
+            raise ValueError("target-scoped execution requires a retained Project Profile path")
+        parent_profile_path = Path(profile_value).expanduser().resolve(strict=True)
+        parent_profile = _load_json_mapping(parent_profile_path, label="parent Project Profile")
+        parent_profile_sha = _sha256(parent_profile_path)
+        expected_profile_sha = str(inventory.get("provenance", {}).get("project_profile_sha256") or "")
+        if expected_profile_sha and parent_profile_sha != expected_profile_sha:
+            raise ValueError("parent Project Profile SHA differs from the selected Inventory")
+
+        if _stage_status(self.lifecycle, run_id, "MODEL_ARTIFACT_FREEZE") == "COMPLETED":
+            raise RuntimeError("target selection cannot be extended after a model Artifact has been approved/frozen")
+
+        selected_ids = list(selection.get("selected_target_ids") or [])
+        if not selected_ids:
+            return {
+                "status": "BLOCKED", "stage": "STRUCTURE_SELECTION",
+                "diagnostics": [{"code": "EMPTY_STRUCTURE_SELECTION"}],
+                "no_builder_invoked": True, "no_artifact_registered": True,
+                "workflow_created": False, "calculation_plan_created": False,
+            }
+        targets_by_id = {
+            str(item.get("target_id")): item
+            for item in inventory.get("targets", []) if isinstance(item, Mapping)
+        }
+        unknown = [value for value in selected_ids if value not in targets_by_id]
+        if unknown:
+            raise ValueError("Selection Record references targets absent from the current Inventory: " + ", ".join(unknown))
+
+        target_root = root / "target_lifecycle"
+        target_root.mkdir(parents=True, exist_ok=True)
+        target_results = []
+        candidate_results = []
+        reused_count = 0
+
+        model_field_tokens = {
+            "model_type", "model_family", "model_class", "structure_type", "model_origin",
+            "composition", "chemical_composition", "formula", "topology", "connectivity",
+            "bonding", "coordination_topology", "charge", "total_charge", "multiplicity",
+            "spin_multiplicity", "spin_label", "shape", "element", "lattice_constant_angstrom",
+            "vacuum_angstrom", "number_of_shells", "p", "q", "r", "length", "cutoff",
+            "surfaces", "surface_energies_ev_angstrom2", "target_atom_count", "lattice_structure",
+            "rounding", "smiles", "random_seed", "source_artifact_ref", "supercell_matrix",
+            "miller_index", "min_slab_size_angstrom", "min_vacuum_size_angstrom",
+            "slab_artifact_ref", "adsorbate", "solvents", "box", "initial_artifact_ref",
+            "final_artifact_ref", "atom_mapping_initial_to_final", "number_of_images",
+        }
+
+        for target_id in selected_ids:
+            target = targets_by_id[target_id]
+            target_dir = target_root / re.sub(r"[^A-Za-z0-9_.-]", "_", target_id)
+            target_dir.mkdir(parents=True, exist_ok=True)
+            state_path = target_dir / "state.json"
+            target_fingerprint = canonical_sha256({
+                "project_run_id": run_id,
+                "project_id": project_id,
+                "parent_manifest_sha256": parent_manifest_sha,
+                "frozen_docx_sha256": parent_docx_sha,
+                "project_profile_sha256": parent_profile_sha,
+                "inventory_sha256": inventory.get("inventory_sha256"),
+                "target": target,
+            })
+            if state_path.is_file():
+                prior_state = _load_json_mapping(state_path, label=f"target state {target_id}")
+                if prior_state.get("input_fingerprint") != target_fingerprint:
+                    target_results.append({
+                        "target_id": target_id, "name": target.get("name"),
+                        "status": "STALE_TARGET_STATE",
+                        "diagnostics": [{
+                            "code": "TARGET_INPUT_FINGERPRINT_CHANGED",
+                            "message": "This target already has an immutable child Run under different input bytes; create a new parent Project Run instead of replaying its Builder.",
+                        }],
+                        "no_builder_invoked": True, "no_artifact_registered": True,
+                    })
+                    continue
+                reused_count += 1
+                prior_result = prior_state.get("result") or {}
+                target_results.append(dict(prior_state.get("summary") or {}))
+                for candidate in prior_result.get("candidate_results", []):
+                    candidate_results.append(dict(candidate))
+                continue
+
+            target_summary = {
+                "target_id": target_id,
+                "name": target.get("name"),
+                "role": target.get("role"),
+                "model_family": target.get("model_family"),
+                "composition": target.get("composition"),
+                "atom_count": target.get("atom_count"),
+                "parent_manifest_sha256": parent_manifest_sha,
+                "inventory_sha256": inventory.get("inventory_sha256"),
+                "selection_sha256": selection.get("selection_sha256"),
+                "input_fingerprint": target_fingerprint,
+            }
+            child_run_id = None
+            result = {}
+            try:
+                if target.get("status") != "READY":
+                    raise RuntimeError(
+                        "selected target is not Builder-ready: "
+                        + ", ".join(target.get("blocking_reasons") or [str(target.get("status"))])
+                    )
+                target_evidence_ids = {
+                    str(value) for value in target.get("source_evidence_ids", []) if value
+                }
+                manifest_sources = [
+                    item for item in target.get("source_records", [])
+                    if isinstance(item, Mapping)
+                    and item.get("source_type") == "manifest"
+                    and isinstance(item.get("raw_record"), Mapping)
+                ]
+                if not manifest_sources or not target_evidence_ids:
+                    raise RuntimeError(
+                        "target has no target-local Manifest source record and verifiable DOCX Evidence IDs; "
+                        "Profile-only facts cannot be promoted to source evidence"
+                    )
+                manifest_source = sorted(
+                    manifest_sources,
+                    key=lambda item: len(str(item.get("source_path") or "")),
+                    reverse=True,
+                )[0]
+                raw_target = copy.deepcopy(dict(manifest_source["raw_record"]))
+                # The chosen Inventory target is isolated; child targets nested
+                # below it remain separate Inventory rows and are not executed
+                # accidentally through this target's Builder call.
+                for nested_key in (
+                    "targets", "models", "fragments", "clusters", "states", "references",
+                    "reference_molecules", "adsorbed_states", "intermediates",
+                    "complete_model", "complete_structure", "supported_model",
+                    "support", "cluster", "reference", "adsorbate",
+                ):
+                    raw_target.pop(nested_key, None)
+                source_path = str(manifest_source.get("source_path") or "")
+                source_group = source_path.split(".", 1)[0].split("[", 1)[0]
+                destination_group = "models" if source_group == "models" else "systems"
+
+                target_manifest = copy.deepcopy(parent_manifest)
+                target_manifest["systems"] = []
+                target_manifest["models"] = []
+                target_manifest[destination_group] = [raw_target]
+                filtered_claims = []
+                for claim in parent_manifest.get("claims", []):
+                    if not isinstance(claim, Mapping):
+                        continue
+                    field = re.sub(r"[^a-z0-9_]+", "_", str(claim.get("field") or "").casefold()).strip("_")
+                    explicit_scope = next((
+                        str(claim.get(key)) for key in ("target_id", "system_id", "model_id")
+                        if claim.get(key) not in (None, "")
+                    ), None)
+                    if explicit_scope is not None:
+                        if explicit_scope in {target_id, str(target.get("name") or "")}:
+                            filtered_claims.append(copy.deepcopy(dict(claim)))
+                        continue
+                    raw_ids = claim.get("evidence_ids")
+                    if not isinstance(raw_ids, list):
+                        one = claim.get("evidence_id")
+                        raw_ids = [one] if one else []
+                    overlap = target_evidence_ids.intersection(
+                        str(value) for value in raw_ids if value
+                    )
+                    if overlap or field not in model_field_tokens:
+                        filtered_claims.append(copy.deepcopy(dict(claim)))
+                target_manifest["claims"] = filtered_claims
+
+                child_profile = copy.deepcopy(parent_profile)
+                child_profile["systems"] = {}
+                child_profile.pop("tasks", None)
+                child_profile.pop("scientific_scope", None)
+                overlay = target_manifest.get("profile_overlay")
+                if isinstance(overlay, Mapping) and isinstance(overlay.get("values"), Mapping):
+                    target_manifest["profile_overlay"] = {
+                        **dict(overlay), "values": copy.deepcopy(child_profile),
+                    }
+
+                projection = {
+                    "parent_project_run_id": run_id,
+                    "parent_project_id": project_id,
+                    "parent_manifest_sha256": parent_manifest_sha,
+                    "parent_frozen_docx_sha256": parent_docx_sha,
+                    "parent_project_profile_sha256": parent_profile_sha,
+                    "parent_inventory_sha256": inventory.get("inventory_sha256"),
+                    "parent_selection_sha256": selection.get("selection_sha256"),
+                    "target_id": target_id,
+                    "target_fingerprint": target_fingerprint,
+                    "source_manifest_path": source_path,
+                    "source_record_sha256": canonical_sha256(raw_target),
+                    "source_evidence_ids": sorted(target_evidence_ids),
+                }
+                target_manifest["target_scope_projection"] = projection
+
+                child_run_id = self.lifecycle.create(project_id, target_manifest)
+                child_root = self._run_root(child_run_id)
+                child_root.mkdir(parents=True, exist_ok=False)
+                child_docx = child_root / "source" / parent_docx.name
+                child_docx.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(parent_docx, child_docx)
+                if _sha256(child_docx) != parent_docx_sha:
+                    raise ValueError("target child Run did not preserve the exact Frozen DOCX bytes")
+                child_profile_path = child_root / "source" / "project_profile.json"
+                _write_json(child_profile_path, child_profile)
+                child_profile_sha = _sha256(child_profile_path)
+                child_manifest_path = _write_json(child_root / "manifest.json", target_manifest)
+                child_manifest_sha = _sha256(child_manifest_path)
+                _write_json(child_root / "source_lineage.json", {
+                    "project_run_id": child_run_id,
+                    "project_id": project_id,
+                    "parent_project_run_id": run_id,
+                    "created_from": {
+                        "frozen_docx": {
+                            "path": str(child_docx),
+                            "sha256": parent_docx_sha,
+                        },
+                        "project_profile": {
+                            "path": str(child_profile_path),
+                            "sha256": child_profile_sha,
+                        },
+                    },
+                    "target_scope_projection": projection,
+                    "derived_manifest_sha256": child_manifest_sha,
+                })
+                self.lifecycle.transition(child_run_id, "DOCX_INGEST", "COMPLETED", outputs={
+                    "source_docx": str(child_docx),
+                    "source_sha256": parent_docx_sha,
+                    "source_size_bytes": child_docx.stat().st_size,
+                    "project_profile_path": str(child_profile_path),
+                    "project_profile_sha256": child_profile_sha,
+                    "parent_project_run_id": run_id,
+                    "parent_manifest_sha256": parent_manifest_sha,
+                })
+                self.lifecycle.transition(child_run_id, "PLAN_COMPILE", "COMPLETED", outputs={
+                    "manifest_path": str(child_manifest_path),
+                    "manifest_sha256": child_manifest_sha,
+                    "revision_of": run_id,
+                    "target_id": target_id,
+                })
+                self.lifecycle.transition(child_run_id, "EVIDENCE_REVIEW", "COMPLETED", outputs={
+                    "inherited_confirmations": True,
+                    "source_project_run_id": run_id,
+                    "manifest_sha256": child_manifest_sha,
+                    "parent_selection_sha256": selection.get("selection_sha256"),
+                })
+                child_inventory = self.build_structure_inventory(
+                    child_run_id, project_profile_path=child_profile_path,
+                )
+                child_targets = list(child_inventory["inventory"].get("targets") or [])
+                if len(child_targets) != 1:
+                    raise ValueError(
+                        f"target projection produced {len(child_targets)} child Inventory rows, expected exactly one"
+                    )
+                child_target = child_targets[0]
+                if (
+                    child_target.get("model_family") != target.get("model_family")
+                    or child_target.get("composition") != target.get("composition")
+                    or child_target.get("atom_count") != target.get("atom_count")
+                ):
+                    raise ValueError("child Inventory no longer matches the selected parent's target identity/composition")
+                self.select_structure_targets(
+                    child_run_id, mode="SPECIFIED", target_ids=[child_target["target_id"]],
+                    selected_by=f"Parent Run {run_id} target-scope projection",
+                    rationale=f"Execute only parent Inventory target {target_id}; exact parent Manifest/Inventory/Selection lineage is retained.",
+                    expected_inventory_sha256=child_inventory["inventory_sha256"],
+                    project_profile_path=child_profile_path,
+                )
+                result = self.generate_models(
+                    child_run_id, model_config=model_config,
+                    data_analysis_api=data_analysis_api,
+                    preview_renderer=preview_renderer,
+                    project_profile_path=child_profile_path,
+                    data_analysis_project_root=data_analysis_project_root,
+                )
+                child_pipeline_result = result.get("pipeline_result") if isinstance(result, Mapping) else None
+                child_candidates = (
+                    child_pipeline_result.get("candidate_results", [])
+                    if isinstance(child_pipeline_result, Mapping) else []
+                )
+                for candidate in child_candidates:
+                    candidate_item = dict(candidate)
+                    original_candidate_id = str(candidate_item.get("candidate_id") or "")
+                    candidate_item.update({
+                        "candidate_id": f"{target_id}--{original_candidate_id}",
+                        "child_candidate_id": original_candidate_id,
+                        "target_id": target_id,
+                        "target_project_run_id": child_run_id,
+                        "target_scope_fingerprint": target_fingerprint,
+                    })
+                    candidate_results.append(candidate_item)
+                target_summary.update({
+                    "status": result.get("status") or "UNKNOWN",
+                    "child_project_run_id": child_run_id,
+                    "child_pipeline_result_path": result.get("pipeline_result_path"),
+                    "candidate_count": len(child_candidates),
+                    "candidate_ids": [x.get("candidate_id") for x in candidate_results if x.get("target_id") == target_id],
+                    "diagnostics": result.get("diagnostics", []),
+                    "no_builder_invoked": not bool(child_candidates) and result.get("status") not in {"AWAITING_APPROVAL"},
+                    "no_artifact_registered": not bool(child_candidates),
+                })
+            except Exception as exc:
+                target_summary.update({
+                    "status": "BLOCKED" if child_run_id is None else "FAILED",
+                    "child_project_run_id": child_run_id,
+                    "diagnostics": [{
+                        "code": "TARGET_SCOPED_CHILD_RUN_FAILED",
+                        "error_type": type(exc).__name__,
+                        "message": str(exc),
+                    }],
+                    "no_builder_invoked": child_run_id is None or _stage_status(self.lifecycle, child_run_id, "MODEL_GENERATE") == "PENDING",
+                    "no_artifact_registered": True,
+                })
+                result = {"status": target_summary["status"], "pipeline_result": None}
+            state_payload = {
+                "schema_version": "1.0.0",
+                "project_run_id": run_id,
+                "target_id": target_id,
+                "input_fingerprint": target_fingerprint,
+                "parent_manifest_sha256": parent_manifest_sha,
+                "inventory_sha256": inventory.get("inventory_sha256"),
+                "selection_sha256_at_first_execution": selection.get("selection_sha256"),
+                "child_project_run_id": child_run_id,
+                "summary": target_summary,
+                "result": result,
+            }
+            _write_json(state_path, state_payload)
+            target_results.append(target_summary)
+
+        review_package = None
+        review_package_path = None
+        if candidate_results:
+            review_candidates = []
+            for item in candidate_results:
+                validation_report = dict(item.get("validation_report") or {})
+                review_candidates.append({
+                    "candidate_id": item["candidate_id"],
+                    "structure_path": item.get("structure_path"),
+                    "topology_path": item.get("topology_path"),
+                    "artifact": dict(item.get("artifact_ref") or {}),
+                    "validation_report": validation_report,
+                    "composition": item.get("composition") or validation_report.get("composition"),
+                    "formula": validation_report.get("formula"),
+                    "atom_count": item.get("atom_count") or validation_report.get("atom_count"),
+                    "charge": validation_report.get("charge"),
+                    "multiplicity": validation_report.get("multiplicity"),
+                    "coordination": item.get("coordination", []),
+                    "differences": [],
+                })
+            review_dir = root / "target_scoped_model_review"
+            review_package_path = build_review_package(
+                review_candidates, review_dir, preview_renderer=preview_renderer,
+            )
+            review_package = _load_json(review_package_path)
+            pipeline_result = {
+                "planning_mode": "target_scoped_children",
+                "status": "AWAITING_APPROVAL",
+                "project_run_id": run_id,
+                "parent_manifest_sha256": parent_manifest_sha,
+                "structure_inventory_sha256": inventory.get("inventory_sha256"),
+                "structure_selection_sha256": selection.get("selection_sha256"),
+                "target_results": target_results,
+                "candidate_results": candidate_results,
+                "review_package": review_package,
+                "review_package_path": str(review_package_path),
+                "review_status": review_package.get("review_status"),
+                "explicit_user_approval_required": True,
+                "workflow_created": False,
+                "calculation_plan_created": False,
+            }
+            pipeline_result_path = _write_json(root / "target_scoped_model_pipeline_result.json", pipeline_result)
+            candidate_ids = [item["candidate_id"] for item in candidate_results]
+            self.lifecycle.transition(run_id, "MODEL_GENERATE", "COMPLETED", outputs={
+                "pipeline_result_path": str(pipeline_result_path),
+                "candidate_ids": candidate_ids,
+                "target_project_run_ids": [
+                    item.get("child_project_run_id") for item in target_results if item.get("child_project_run_id")
+                ],
+                "inventory_sha256": inventory.get("inventory_sha256"),
+                "selection_sha256": selection.get("selection_sha256"),
+                "target_scoped": True,
+            })
+            self.lifecycle.transition(run_id, "MODEL_VALIDATE", "COMPLETED", outputs={
+                "candidate_ids": candidate_ids,
+                "target_results": target_results,
+                "all_candidates_geometry_validated": True,
+                "topology_approval_gate_required": any(
+                    (item.get("validation_report") or {}).get("topology_status") != "ESTABLISHED"
+                    for item in candidate_results
+                ),
+            })
+            self.lifecycle.transition(run_id, "MODEL_REVIEW", "COMPLETED", outputs={
+                "review_package_path": str(review_package_path),
+                "review_status": review_package.get("review_status"),
+                "candidate_ids": candidate_ids,
+                "target_results": target_results,
+            })
+            self.lifecycle.transition(run_id, "MODEL_APPROVAL", "AWAITING_APPROVAL", outputs={
+                "pipeline_result": str(pipeline_result_path),
+                "candidate_ids": candidate_ids,
+                "candidate_id": candidate_ids[0],
+                "review_package_path": str(review_package_path),
+                "review_package": review_package,
+                "planning_mode": "target_scoped_children",
+                "target_scoped": True,
+                "inventory_sha256": inventory.get("inventory_sha256"),
+                "selection_sha256": selection.get("selection_sha256"),
+            })
+            return {
+                "status": "AWAITING_APPROVAL",
+                "pipeline_result": pipeline_result,
+                "pipeline_result_path": str(pipeline_result_path),
+                "candidate_ids": candidate_ids,
+                "target_results": target_results,
+                "workflow_created": False,
+                "calculation_plan_created": False,
+                "idempotent_reuse": reused_count == len(selected_ids),
+            }
+
+        status = "BLOCKED"
+        diagnostics = [{
+            "code": "NO_TARGET_CANDIDATE_REACHED_REVIEW",
+            "message": "No selected target produced a candidate for review; inspect the independent target result records.",
+        }]
+        blocked_result = {
+            "planning_mode": "target_scoped_children",
+            "status": status,
+            "project_run_id": run_id,
+            "parent_manifest_sha256": parent_manifest_sha,
+            "structure_inventory_sha256": inventory.get("inventory_sha256"),
+            "structure_selection_sha256": selection.get("selection_sha256"),
+            "target_results": target_results,
+            "candidate_results": [],
+            "diagnostics": diagnostics,
+            "no_builder_invoked": not any(item.get("child_project_run_id") for item in target_results),
+            "no_artifact_registered": True,
+            "workflow_created": False,
+            "calculation_plan_created": False,
+        }
+        pipeline_result_path = _write_json(root / "target_scoped_model_pipeline_result.json", blocked_result)
+        self.lifecycle.transition(run_id, "MODEL_GENERATE", "BLOCKED", outputs={
+            "pipeline_result_path": str(pipeline_result_path),
+            "target_results": target_results,
+            "inventory_sha256": inventory.get("inventory_sha256"),
+            "selection_sha256": selection.get("selection_sha256"),
+            "target_scoped": True,
+        }, error="No selected target reached human review.")
+        return {
+            "status": status,
+            "pipeline_result": blocked_result,
+            "pipeline_result_path": str(pipeline_result_path),
+            "target_results": target_results,
+            "workflow_created": False,
+            "calculation_plan_created": False,
+            "idempotent_reuse": reused_count == len(selected_ids),
+        }
+
     def _generate_models_from_manifest_planning(
         self, run_id: str, *, model_config: Mapping[str, Any] | None,
         data_analysis_api, preview_renderer,
