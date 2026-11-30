@@ -776,5 +776,14 @@ def test_target_scoped_child_preserves_nested_manifest_path_identity(tmp_path):
         assert projection["source_manifest_path"] == "systems[0].clusters[0]"
         assert projection["target_identity"]["target_id"] == nested_target["target_id"]
         assert pipeline.store._db.execute("SELECT COUNT(*) FROM workflow_runs").fetchone()[0] == 0
+
+        # A child revision cannot substitute a different classification for the
+        # exact parent target whose Inventory SHA is recorded in the lineage.
+        revision_path = pipeline._run_root(child_id) / "revision.json"
+        revision = json.loads(revision_path.read_text(encoding="utf-8"))
+        revision["target_scope_projection"]["target_identity"]["model_family"] = "MOLECULE"
+        _write_json(revision_path, revision)
+        with pytest.raises(ValueError, match="projected target identity differs"):
+            pipeline.build_structure_inventory(child_id)
     finally:
         pipeline.close()
