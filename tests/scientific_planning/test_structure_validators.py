@@ -769,3 +769,82 @@ def test_declared_disconnected_source_components_remain_valid_without_invented_e
     assert report["status"] == "PASS", report["violations"]
     assert candidate["coordination_edges"] == []
     assert "disconnected" not in " ".join(item["message"].lower() for item in report["violations"])
+
+
+def test_cif_fragment_identity_uses_original_atom_site_labels_not_ase_geometry_order(tmp_path):
+    pytest.importorskip("ase")
+    cif = b"""data_validator_identity
+_cell_length_a 10.0
+_cell_length_b 10.0
+_cell_length_c 10.0
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 90
+_space_group_name_H-M_alt 'P 1'
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+_atom_site_occupancy
+C1 C 0.0 0.0 0.0 1.0
+O1 O 0.5 0.5 0.5 1.0
+"""
+    artifact_id = "SYNTHETIC_TEST-cif-atom-sites"
+    evidence_id = "SYNTHETIC_TEST-cif-source-evidence"
+    atoms = [
+        {"source_atom_id": "C1", "source_atom_index": 0, "element": "C", "formal_charge": None},
+        {"source_atom_id": "O1", "source_atom_index": 1, "element": "O", "formal_charge": None},
+    ]
+    fragment = {
+        "schema_version": "fragment_record/1.0.0",
+        "fragment_id": "cif-sites",
+        "role": "ligand",
+        "source": {
+            "artifact_id": artifact_id,
+            "path": "/synthetic-test-artifacts/cif-sites.cif",
+            "format_id": "cif",
+            "format": {"extension": "cif", "mime_type": "chemical/x-cif"},
+            "byte_size": len(cif),
+            "sha256": hashlib.sha256(cif).hexdigest(),
+        },
+        "evidence_ref": {
+            "evidence_id": evidence_id,
+            "source_type": "SYNTHETIC_TEST_ONLY",
+            "source_uri": "synthetic://cif-source",
+        },
+        "parser": {"name": "ASE/COD source atom-site parser", "version": "runtime"},
+        "extraction": {
+            "method": "explicit-source-atom-site-row-selection",
+            "version": "1.0.0",
+            "source_atom_indices": [0, 1],
+        },
+        "atom_ids": ["C1", "O1"],
+        "atoms": atoms,
+        "connectivity_status": "UNRESOLVED",
+        "bonds": [],
+        "donor_atom_ids": [],
+    }
+    candidate, _ = _candidate_from_fragments([fragment])
+    reader = _reader({artifact_id: cif})
+    report = validators.validate_fragment_atom_provenance({
+        "project_root": str(tmp_path),
+        "artifact_reader": reader,
+        "fragment_records": [fragment],
+        "candidate": candidate,
+    })
+    assert report["status"] == "PASS", report["violations"]
+
+    reordered = deepcopy(fragment)
+    reordered["atoms"][0]["source_atom_id"] = "O1"
+    reordered["atoms"][1]["source_atom_id"] = "C1"
+    reordered["atom_ids"] = ["O1", "C1"]
+    wrong_candidate, _ = _candidate_from_fragments([reordered])
+    wrong = validators.validate_fragment_atom_provenance({
+        "project_root": str(tmp_path),
+        "artifact_reader": reader,
+        "fragment_records": [reordered],
+        "candidate": wrong_candidate,
+    })
+    assert wrong["status"] == "FAIL"
