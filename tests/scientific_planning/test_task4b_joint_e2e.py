@@ -1572,7 +1572,9 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     ))
                     self.assertTrue(approval["planning_revision"]["no_builder_invoked"])
                     self.assertTrue(approval["planning_revision"]["no_artifact_registered"])
-                    self.assertEqual(calls, ["T1", "T2"])
+                    # Parent and child Evidence Review each run the read-only
+                    # Manifest adapter; stale approval is rejected before Task 2.
+                    self.assertEqual(calls, ["T1", "T1"])
 
                     calls.clear()
                     result = pipeline.generate_models(
@@ -1589,7 +1591,9 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     and item.get("field_path") == "model_recipe.model_type"
                     for item in result["evidence_review"]["gate"]["blockers"]
                 ))
-                self.assertEqual(calls, ["T1", "T2"])
+                # Public generation rechecks the child package and rejects
+                # the stale approval before invoking the Task 2 planner.
+                self.assertEqual(calls, ["T1"])
                 self.assertEqual(api.events, [])
                 self.assertEqual(api.registrations, [])
                 self.assertEqual(pipeline.lifecycle.stage(child_run_id, "MODEL_APPROVAL")["status"], "PENDING")
