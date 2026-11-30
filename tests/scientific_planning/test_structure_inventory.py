@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+import pipeline_contracts.project_pipeline as project_pipeline_module
 from pipeline_contracts.project_pipeline import ProjectPipeline, _write_json
 from pipeline_contracts.scientific_planning.structure_inventory import (
     build_structure_inventory,
@@ -361,7 +362,7 @@ def test_selection_rejects_stale_manifest_and_tampered_inventory_or_selection():
         validate_selection_record(changed_selection, inventory, current_manifest_sha256=MANIFEST_SHA)
 
 
-def test_project_run_inventory_and_user_selection_are_persisted_without_builder_side_effects(tmp_path):
+def test_project_run_inventory_and_user_selection_are_persisted_without_builder_side_effects(tmp_path, monkeypatch):
     pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
     try:
         input_root = tmp_path / "inputs"
@@ -467,6 +468,34 @@ def test_project_run_inventory_and_user_selection_are_persisted_without_builder_
         assert appended["status"] == "SELECTION_RECORDED"
         assert appended["selection"]["selected_target_ids"] == target_ids
         assert appended["selection"]["selection_revision"] == 2
+        assert len(list((run_root / "structure_selections").glob("selection_revision_*.json"))) == 2
+
+        # Once an approved Artifact is frozen, even a same-scope request is a
+        # read/reuse; a changed target set must not create a new Selection SHA.
+        real_stage_status = project_pipeline_module._stage_status
+        monkeypatch.setattr(
+            project_pipeline_module, "_stage_status",
+            lambda lifecycle, current_run_id, stage: (
+                "COMPLETED"
+                if current_run_id == run_id and stage == "MODEL_ARTIFACT_FREEZE"
+                else real_stage_status(lifecycle, current_run_id, stage)
+            ),
+        )
+        same_scope = pipeline.select_structure_targets(
+            run_id, mode="ALL", target_ids=[],
+            selected_by="SYNTHETIC_TEST owner",
+            rationale="SYNTHETIC_TEST idempotent post-freeze read",
+            expected_inventory_sha256=generated["inventory_sha256"],
+        )
+        assert same_scope["status"] == "SELECTION_REUSED"
+        assert same_scope["selection"]["selection_sha256"] == appended["selection"]["selection_sha256"]
+        with pytest.raises(RuntimeError, match="immutable after MODEL_ARTIFACT_FREEZE"):
+            pipeline.select_structure_targets(
+                run_id, mode="SPECIFIED", target_ids=[target_ids[0]],
+                selected_by="SYNTHETIC_TEST owner",
+                rationale="SYNTHETIC_TEST must not narrow a frozen selection",
+                expected_inventory_sha256=generated["inventory_sha256"],
+            )
         assert len(list((run_root / "structure_selections").glob("selection_revision_*.json"))) == 2
 
         # A changed retained Profile invalidates the Selection until the exact source is restored.
