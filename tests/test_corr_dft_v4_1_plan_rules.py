@@ -16,7 +16,7 @@ from projects.corr_dft_v4_1.plan_rules import (
     load_v41_profile,
 )
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 PROFILE_SOURCE = "projects/corr_dft_v4_1/project_profile.json"
 CANDIDATES = [
     "Cu13:M2",
