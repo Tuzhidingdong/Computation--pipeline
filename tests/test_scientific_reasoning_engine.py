@@ -666,7 +666,21 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                     "schema_version": "1.0.0",
                     "project": {"project_id": "synthetic-source-revision", "source_format": "docx"},
                     "compilation_status": "NEEDS_REVIEW",
-                    "systems": [], "models": [], "method": {}, "tasks": [],
+                    "systems": [], "models": [], "method": {},
+                    "tasks": [{
+                        "task_id": "SYNTHETIC_TEST-source-revision-task",
+                        "name": "Verify source-resolution lineage for the synthetic research object",
+                        "status": "UNCONFIRMED",
+                        "evidence_ids": ["ev-source-1"],
+                    }],
+                    "claims": [{
+                        "claim_id": "SYNTHETIC_TEST-source-revision-goal",
+                        "field": "research_goal",
+                        "value": "Verify the synthetic source-backed research object.",
+                        "status": "requires_confirmation",
+                        "evidence_ids": ["ev-source-1"],
+                        "source_text": "SYNTHETIC_TEST source-backed research object",
+                    }],
                     "source_document": {
                         "file_name": "source.docx", "sha256": frozen_sha,
                         "size_bytes": len(frozen_bytes), "parser": "SYNTHETIC_TEST parser",
@@ -715,6 +729,13 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                     "manifest_sha256": _sha(manifest_path),
                 })
                 pipeline.lifecycle.transition(parent_id, "EVIDENCE_REVIEW", "RUNNING", outputs={})
+                pipeline.confirm_evidence(
+                    parent_id,
+                    evidence_ids=["ev-source-1"],
+                    confirmer="SYNTHETIC_TEST project owner",
+                    rationale="Confirm the exact synthetic research-goal and task source block.",
+                    changes={"confirmed_fixture_records": ["research_goal", "task"]},
+                )
                 parent_review = pipeline.build_manifest_evidence_review(parent_id)
                 identity_items = [
                     item for item in (parent_review.get("package") or {}).get("review_items", [])
@@ -816,7 +837,27 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                         "message": "SYNTHETIC_TEST: this method decision requires explicit selection.",
                     }],
                     "unresolved_structured_fields": [],
-                    "claims": [], "evidence": [], "confirmations": [],
+                    "claims": [{
+                        "claim_id": "SYNTHETIC_TEST-approval-goal",
+                        "field": "research_goal",
+                        "value": "Verify explicit Decision Dossier approval and independent model blockers.",
+                        "status": "requires_confirmation",
+                        "evidence_ids": ["ev-approval-docx"],
+                        "source_text": "SYNTHETIC_TEST explicit research goal for the approval lifecycle.",
+                    }],
+                    "tasks": [{
+                        "task_id": "SYNTHETIC_TEST-approval-task",
+                        "name": "Verify the Run-bound scientific decision approval chain",
+                        "status": "UNCONFIRMED",
+                        "evidence_ids": ["ev-approval-docx"],
+                    }],
+                    "evidence": [{
+                        "evidence_id": "ev-approval-docx",
+                        "source": {"fixture": "SYNTHETIC_TEST approval lifecycle source block"},
+                        "block_kind": "paragraph",
+                        "text": "SYNTHETIC_TEST explicit research goal for the approval lifecycle.",
+                    }],
+                    "confirmations": [],
                     "input_outputs": {},
                     "profile_overlay": {
                         "source_kind": "profile",
@@ -847,6 +888,13 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                     "manifest_sha256": _sha(parent_root / "manifest.json"),
                 })
                 pipeline.lifecycle.transition(parent_id, "EVIDENCE_REVIEW", "RUNNING", outputs={})
+                pipeline.confirm_evidence(
+                    parent_id,
+                    evidence_ids=["ev-approval-docx"],
+                    confirmer="SYNTHETIC_TEST project owner",
+                    rationale="Confirm the exact synthetic research-goal/task source block.",
+                    changes={"confirmed_fixture_records": ["research_goal", "task"]},
+                )
                 parent_review = pipeline.build_manifest_evidence_review(parent_id)
                 identity_items = [
                     item for item in (parent_review.get("package") or {}).get("review_items", [])
