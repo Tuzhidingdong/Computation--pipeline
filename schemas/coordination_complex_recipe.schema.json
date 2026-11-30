@@ -1,0 +1,215 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Tuzhidingdong/Computation--pipeline/schemas/coordination_complex_recipe.schema.json",
+  "title": "Explicit coordination-complex Builder input",
+  "description": "A typed operation input embedded in the existing ModelRecipe construction_steps.parameters. It is not a parallel workflow or artifact contract.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "recipe_id",
+    "metals",
+    "ligands",
+    "topology",
+    "geometry",
+    "atom_inventory",
+    "electronic_state",
+    "evidence_binding"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0.0" },
+    "recipe_id": { "type": "string", "minLength": 1 },
+    "metals": {
+      "type": "array",
+      "minItems": 2,
+      "items": { "$ref": "#/$defs/MetalPlacement" }
+    },
+    "ligands": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/LigandPlacement" }
+    },
+    "topology": {
+      "type": "object",
+      "required": ["edges", "evidence_binding"],
+      "properties": {
+        "edges": {
+          "type": "array",
+          "minItems": 2,
+          "items": { "$ref": "#/$defs/CoordinationEdge" }
+        },
+        "evidence_binding": { "$ref": "#/$defs/EvidenceBinding" }
+      },
+      "additionalProperties": false
+    },
+    "geometry": {
+      "type": "object",
+      "required": ["coordinate_unit", "geometry_source", "evidence_binding"],
+      "properties": {
+        "coordinate_unit": { "const": "angstrom" },
+        "geometry_source": { "const": "EXPLICIT_COORDINATES" },
+        "evidence_binding": { "$ref": "#/$defs/EvidenceBinding" }
+      },
+      "additionalProperties": false
+    },
+    "atom_inventory": {
+      "type": "object",
+      "required": ["atom_count", "element_counts", "evidence_binding"],
+      "properties": {
+        "atom_count": { "type": "integer", "minimum": 1 },
+        "element_counts": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": { "type": "integer", "minimum": 1 }
+        },
+        "evidence_binding": { "$ref": "#/$defs/EvidenceBinding" }
+      },
+      "additionalProperties": false
+    },
+    "electronic_state": {
+      "type": "object",
+      "required": ["total_formal_charge", "multiplicity", "evidence_binding"],
+      "properties": {
+        "total_formal_charge": { "type": "integer" },
+        "multiplicity": { "type": "integer", "minimum": 1 },
+        "evidence_binding": { "$ref": "#/$defs/EvidenceBinding" }
+      },
+      "additionalProperties": false
+    },
+    "evidence_binding": { "$ref": "#/$defs/EvidenceBinding" }
+  },
+  "$defs": {
+    "EvidenceBinding": {
+      "type": "object",
+      "properties": {
+        "evidence_ref_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "decision_record_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      },
+      "anyOf": [
+        { "required": ["evidence_ref_ids"], "properties": { "evidence_ref_ids": { "minItems": 1 } } },
+        { "required": ["decision_record_ids"], "properties": { "decision_record_ids": { "minItems": 1 } } }
+      ],
+      "additionalProperties": false
+    },
+    "AtomIdentity": {
+      "type": "object",
+      "required": ["local_atom_id", "source_atom_id", "element", "formal_charge"],
+      "properties": {
+        "local_atom_id": { "type": "integer", "minimum": 0 },
+        "source_atom_id": { "type": "string", "minLength": 1 },
+        "element": { "type": "string", "minLength": 1 },
+        "formal_charge": { "type": "integer" }
+      },
+      "additionalProperties": false
+    },
+    "BuildingBlock": {
+      "type": "object",
+      "required": ["building_block_id", "smiles", "formal_charge", "atoms"],
+      "properties": {
+        "building_block_id": { "type": "string", "minLength": 1 },
+        "smiles": { "type": "string", "minLength": 1 },
+        "formal_charge": { "type": "integer" },
+        "atoms": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/AtomIdentity" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Position": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "MetalPlacement": {
+      "type": "object",
+      "required": [
+        "placement_id",
+        "vertex_id",
+        "element",
+        "metal_atom_local_id",
+        "building_block",
+        "position_angstrom",
+        "evidence_binding"
+      ],
+      "properties": {
+        "placement_id": { "type": "string", "minLength": 1 },
+        "vertex_id": { "type": "integer", "minimum": 0 },
+        "element": { "type": "string", "minLength": 1 },
+        "metal_atom_local_id": { "type": "integer", "minimum": 0 },
+        "building_block": { "$ref": "#/$defs/BuildingBlock" },
+        "position_angstrom": { "$ref": "#/$defs/Position" },
+        "evidence_binding": { "$ref": "#/$defs/EvidenceBinding" }
+      },
+      "additionalProperties": false
+    },
+    "LigandPlacement": {
+      "type": "object",
+      "required": [
+        "placement_id",
+        "vertex_id",
+        "role",
+        "denticity",
+        "building_block",
+        "donor_atom_local_ids",
+        "protonation_state",
+        "position_angstrom",
+        "evidence_binding"
+      ],
+      "properties": {
+        "placement_id": { "type": "string", "minLength": 1 },
+        "vertex_id": { "type": "integer", "minimum": 0 },
+        "role": { "enum": ["equatorial", "axial"] },
+        "denticity": { "enum": [1, 2] },
+        "building_block": { "$ref": "#/$defs/BuildingBlock" },
+        "donor_atom_local_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "integer", "minimum": 0 },
+          "minItems": 1,
+          "maxItems": 2
+        },
+        "protonation_state": { "type": "string", "minLength": 1 },
+        "position_angstrom": { "$ref": "#/$defs/Position" },
+        "target_metal_vertex_id": { "type": "integer", "minimum": 0 },
+        "evidence_binding": { "$ref": "#/$defs/EvidenceBinding" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "role": { "const": "axial" } }, "required": ["role"] },
+          "then": {
+            "properties": { "denticity": { "const": 1 } },
+            "required": ["target_metal_vertex_id"]
+          }
+        },
+        {
+          "if": { "properties": { "role": { "const": "equatorial" } }, "required": ["role"] },
+          "then": { "properties": { "denticity": { "const": 2 } } }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "CoordinationEdge": {
+      "type": "object",
+      "required": ["edge_id", "metal_vertex_id", "ligand_vertex_id", "donor_atom_local_id"],
+      "properties": {
+        "edge_id": { "type": "string", "minLength": 1 },
+        "metal_vertex_id": { "type": "integer", "minimum": 0 },
+        "ligand_vertex_id": { "type": "integer", "minimum": 0 },
+        "donor_atom_local_id": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}
+
