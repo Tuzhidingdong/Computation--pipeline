@@ -1035,6 +1035,112 @@ def plan_model_recipe_from_context(
             found = next((x["evidence_refs"] for x in options if _equivalent(x["value"], value)), [])
             electronic_refs.extend(ref for ref in found if ref["evidence_id"] not in {r["evidence_id"] for r in electronic_refs})
 
+    if model_type == "COORDINATION_COMPLEX":
+        if not isinstance(composition, Mapping) or not composition:
+            evidence_gaps.append(evidence_gap(
+                "COORDINATION_COMPOSITION_NOT_SOURCE_BACKED",
+                "model_recipe.composition",
+                "A coordination-complex composition with explicit atom inventory is not uniquely confirmed by linked source EvidenceRefs.",
+                "Attach the source-backed composition or an approved existing DecisionRecord; do not infer atom counts from a formula string.",
+                evidence_refs,
+            ))
+        if not isinstance(topology, Mapping) or not topology:
+            evidence_gaps.append(evidence_gap(
+                "COORDINATION_TOPOLOGY_NOT_SOURCE_BACKED",
+                "model_recipe.topology",
+                "An explicit coordination graph/topology is not uniquely confirmed by linked source EvidenceRefs.",
+                "Attach a source-backed parent topology or approve one of the evidence-backed topology alternatives; do not provide guessed coordinates.",
+                evidence_refs,
+            ))
+
+        operation_descriptors = route.get("operations")
+        rejected_registry_routes: list[dict] = []
+        if not isinstance(operation_descriptors, list):
+            try:
+                from .plugin_registry import MODEL_PLUGIN_REGISTRY
+                query_result = MODEL_PLUGIN_REGISTRY.query_operations("COORDINATION_COMPLEX")
+                operation_descriptors = query_result.get("selected", [])
+                rejected_registry_routes = query_result.get("rejected", [])
+            except Exception as exc:
+                operation_descriptors = []
+                implementation_gaps.append(evidence_gap(
+                    "MODEL_RECIPE_OPERATION_REGISTRY_UNAVAILABLE",
+                    "model_recipe.construction_steps",
+                    f"The existing ModelPluginRegistry operation catalogue could not be queried: {type(exc).__name__}: {exc}",
+                    "Restore the existing registry facade; no manual coordinates or custom provider names are requested.",
+                    evidence_refs,
+                ))
+        rejected_capabilities.extend(rejected_registry_routes)
+
+        coordination_parameters: dict[str, Any] = {}
+        coordination_parameter_sources: dict[str, list[dict]] = {}
+        if isinstance(composition, Mapping) and composition:
+            coordination_parameters["composition"] = deepcopy(dict(composition))
+            decision = approved_by_subject.get("model_recipe.composition")
+            if decision:
+                coordination_parameter_sources["composition"] = [{
+                    "parameter_path": "composition",
+                    "source_kind": "APPROVED_DECISION",
+                    "decision_id": str(decision["decision_id"]),
+                    "evidence_ids": [
+                        str(item["evidence_id"]) for item in (decision.get("source_evidence_refs") or [])
+                        if item.get("evidence_id")
+                    ],
+                    "value_sha256": canonical_sha256(composition),
+                }]
+            elif composition_refs:
+                coordination_parameter_sources["composition"] = [{
+                    "parameter_path": "composition",
+                    "source_kind": "MANIFEST_EVIDENCE",
+                    "evidence_ids": [str(item["evidence_id"]) for item in composition_refs],
+                    "value_sha256": canonical_sha256(composition),
+                }]
+        if isinstance(topology, Mapping) and topology:
+            coordination_parameters["topology"] = deepcopy(dict(topology))
+            decision = approved_by_subject.get("model_recipe.topology")
+            if decision:
+                coordination_parameter_sources["topology"] = [{
+                    "parameter_path": "topology",
+                    "source_kind": "APPROVED_DECISION",
+                    "decision_id": str(decision["decision_id"]),
+                    "evidence_ids": [
+                        str(item["evidence_id"]) for item in (decision.get("source_evidence_refs") or [])
+                        if item.get("evidence_id")
+                    ],
+                    "value_sha256": canonical_sha256(topology),
+                }]
+            elif topology_refs:
+                coordination_parameter_sources["topology"] = [{
+                    "parameter_path": "topology",
+                    "source_kind": "MANIFEST_EVIDENCE",
+                    "evidence_ids": [str(item["evidence_id"]) for item in topology_refs],
+                    "value_sha256": canonical_sha256(topology),
+                }]
+        for field_name, value in coordination_values.items():
+            coordination_parameters[field_name] = deepcopy(value)
+            coordination_parameter_sources[field_name] = deepcopy(coordination_value_sources.get(field_name, []))
+
+        dag_plan_result = build_fragment_first_steps(
+            operation_descriptors=operation_descriptors if isinstance(operation_descriptors, list) else [],
+            source_artifact_refs=input_artifact_refs + source_artifact_refs,
+            source_evidence_refs=evidence_refs,
+            parameter_values={"assemble_fragment_topology": coordination_parameters},
+            parameter_sources={"assemble_fragment_topology": [
+                item for rows in coordination_parameter_sources.values() for item in rows
+            ]},
+            decision_blocked=bool(decision_proposals),
+            evidence_blocked=(
+                bool(evidence_gaps)
+                or not isinstance(composition, Mapping)
+                or not isinstance(topology, Mapping)
+            ),
+            include_discovery=not bool(input_artifact_refs or source_artifact_refs),
+        )
+        required_capabilities = list(dag_plan_result.get("required_capabilities") or [])
+        rejected_capabilities.extend(dag_plan_result.get("rejected_capabilities") or [])
+        implementation_gaps.extend(dag_plan_result.get("implementation_gaps") or [])
+        route_status = "PLANNABLE_ONLY"
+
     recipe = None
     if model_type is not None and not (len(model_type_options) > 1):
         construction_steps = []
