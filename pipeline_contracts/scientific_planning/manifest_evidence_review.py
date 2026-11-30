@@ -1684,6 +1684,10 @@ def build_manifest_evidence_review(
                     if isinstance(entry, Mapping) and entry.get("evidence_id")
                 ]
             owner_match = any(_fields_match(item["field_path"], field_path) for item in owner_approvals)
+            approved_diagnostic_decision = next((
+                item for item in approved_decisions
+                if _fields_match(str(item.get("subject") or ""), field_path)
+            ), None)
             if code == "WP1_FRAGMENT_SPIN_COUNT_MISMATCH":
                 mode_approval = next((
                     item for item in owner_approvals
@@ -1734,6 +1738,15 @@ def build_manifest_evidence_review(
                     if owner_match else
                     str(raw.get("message") or "This baseline/scope diagnostic requires a recorded owner approval.")
                 )
+            elif _is_science_field(field_path) and approved_diagnostic_decision is not None:
+                category = "SCIENTIFIC_DECISION_REQUIRED"
+                blocking = False
+                downstream = False
+                why = (
+                    "The exact field's scientific diagnostic is resolved by the current child-Run "
+                    "APPROVED_BY_USER DecisionRecord, whose Dossier, selected option, direct parent "
+                    "revision and source EvidenceRefs were validated before this package was built."
+                )
             elif _is_science_field(field_path):
                 category = "SCIENTIFIC_DECISION_REQUIRED"
                 blocking = True
@@ -1748,7 +1761,18 @@ def build_manifest_evidence_review(
                 category, field_path, dict(raw), ids,
                 {"diagnostic_code": code, "severity": raw.get("severity"),
                  "owner_approval_status": "OWNER_APPROVED" if owner_match else "PENDING",
-                 "resolution_status": "OWNER_APPROVED" if owner_match else "OWNER_APPROVAL_PENDING"},
+                 "decision_record_id": (
+                     approved_diagnostic_decision.get("decision_id")
+                     if approved_diagnostic_decision else None
+                 ),
+                 "decision_status": (
+                     "APPROVED_BY_USER" if approved_diagnostic_decision else "PENDING"
+                 ),
+                 "resolution_status": (
+                     "OWNER_APPROVED" if owner_match else
+                     "APPROVED_BY_USER" if approved_diagnostic_decision else
+                     "OWNER_APPROVAL_PENDING"
+                 )},
                 why, blocking=blocking, downstream=downstream,
                 required_decision={"type": "APPROVED_BY_USER DecisionRecord", "field_path": field_path}
                 if category == "SCIENTIFIC_DECISION_REQUIRED" else None,
