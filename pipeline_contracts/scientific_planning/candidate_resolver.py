@@ -533,6 +533,35 @@ def resolve_candidate_ids(
         policy["max_unresolved_slots"],
     )
     selected_id, approved_subject = _selection_from_approved_record(policy, approved_by_id, candidate_id_set)
+    if selected_id is not None:
+        selection = policy["deterministic_selection"]
+        approved = approved_by_id[selection["decision_id"]]
+        matching_slots = [item for item in slots if item["slot_id"] == approved_subject]
+        target_ids = set(matching_slots[0]["candidate_ids"]) if matching_slots else candidate_id_set
+        approved_candidate_ids = [
+            item.get("candidate_id")
+            for item in approved.get("candidates", [])
+            if isinstance(item, Mapping)
+        ]
+        if len(approved_candidate_ids) != len(set(approved_candidate_ids)) or set(approved_candidate_ids) != target_ids:
+            raise CandidateResolverContractError(
+                "approved DecisionRecord candidate options do not exactly cover the current decision alternatives"
+            )
+        approved_evidence_ids = {
+            item.get("evidence_id")
+            for item in approved.get("source_evidence_refs", [])
+            if isinstance(item, Mapping)
+        }
+        for option in approved.get("candidates", []):
+            approved_evidence_ids.update(
+                item.get("evidence_id")
+                for item in option.get("evidence_refs", [])
+                if isinstance(item, Mapping)
+            )
+        if matching_slots and not set(matching_slots[0]["evidence_ids"]).issubset(approved_evidence_ids):
+            raise CandidateResolverContractError(
+                "approved DecisionRecord does not cover the current unresolved slot EvidenceRefs"
+            )
 
     remaining_slots = [item for item in slots if item["slot_id"] != approved_subject]
     if len(candidate_ids) > 1 and selected_id is None and not remaining_slots:
@@ -550,11 +579,12 @@ def resolve_candidate_ids(
         "candidate_set_sha256": candidate_set_sha256,
         "candidate_content_sha256": candidate_hashes,
         "evidence_refs": list(evidence_by_id.values()),
-        "approved_decision_ids": sorted(approved_by_id),
+        "approved_decision_records": approved_by_id,
         "unresolved_scientific_slots": remaining_slots,
         "resolver_policy": policy,
         "resolver_id": resolver_id,
         "resolver_version": resolver_version,
+        "model_id": model_id,
     }
     input_sha256 = canonical_sha256(input_material)
 
