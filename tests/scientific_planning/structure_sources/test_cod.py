@@ -18,6 +18,7 @@ from pipeline_contracts.scientific_planning.structure_sources.cod import (
     CODHTTPError,
     CODParseError,
     HTTPResponse,
+    _formula_counts,
     _parse_cif,
     fetch_cod_source_record,
     search_corr_v41_motifs,
@@ -339,3 +340,40 @@ def test_max_result_ceiling_is_enforced_before_network_call():
 def test_sbu_optional_dependency_is_exactly_pinned():
     text = Path("requirements-cod-sbu.txt").read_text(encoding="utf-8")
     assert "mofstructure==0.1.9.1" in text
+
+
+def test_cod_fractional_empirical_formula_is_parsed_without_rounding():
+    assert _formula_counts("C5.14 Cu O5.27") == {
+        "C": 5.14,
+        "Cu": 1.0,
+        "O": 5.27,
+    }
+
+
+def test_cif_declared_formula_mismatch_is_preserved_as_a_warning_not_a_parse_failure():
+    pytest.importorskip("ase")
+    cif = ORDERED_CIF.replace(b"_chemical_formula_sum 'Cu O'", b"_chemical_formula_sum 'Cu O2'")
+    atoms, parsed, structure_bytes = _parse_cif(cif)
+
+    assert len(atoms) == 2
+    assert structure_bytes
+    assert parsed["formula"] == "Cu O"
+    assert parsed["formula_consistency"]["status"] == "MISMATCH"
+    assert parsed["formula_consistency"]["declared_composition"] == {"Cu": 1.0, "O": 2.0}
+    assert parsed["formula_consistency"]["atom_site_composition"] == {"Cu": 1.0, "O": 1.0}
+    assert parsed["formula_consistency"]["reason"]
+
+
+def test_raw_cif_is_persisted_before_a_later_parse_failure(tmp_path):
+    pytest.importorskip("ase")
+    raw_cif = b"this is not a CIF data block"
+    transport = QueueTransport([_response(raw_cif)])
+
+    with pytest.raises(CODParseError) as caught:
+        _client(transport).fetch_entry("12345", output_dir=tmp_path)
+
+    saved = tmp_path / "raw_cif" / "12345.cif"
+    assert saved.read_bytes() == raw_cif
+    raw_evidence = getattr(caught.value, "raw_cif_artifact")
+    assert raw_evidence["sha256"] == hashlib.sha256(raw_cif).hexdigest()
+    assert raw_evidence["local_path"] == str(saved.resolve())
