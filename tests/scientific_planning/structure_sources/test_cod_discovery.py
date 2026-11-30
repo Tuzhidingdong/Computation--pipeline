@@ -160,9 +160,9 @@ def test_corr_profile_executes_four_element_queries_and_blocks_ungrounded_text_s
     )
     assert len(transport.calls) == 4
     assert [item["query_id"] for item in report["queries"]] == [
-        "cu_c_o_optional_h_excluding_sn",
+        "cu_c_o_no_h_excluding_sn",
         "cu_c_o_h_excluding_sn",
-        "cu_sn_c_o_optional_h",
+        "cu_sn_c_o_no_h",
         "cu_sn_c_o_h",
     ]
     assert all(item["status"] == "NO_MATCH_FOUND" for item in report["queries"])
