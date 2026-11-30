@@ -764,6 +764,10 @@ def test_target_scoped_child_preserves_nested_manifest_path_identity(tmp_path):
         assert child_target["identity_sha256"] == nested_target["identity_sha256"]
         assert child_target["role"] == "isolated_fragment"
         assert child_target["model_family"] == "FINITE_CLUSTER"
+        assert child_target["status"] == "READY"
+        assert child_target["evidence_status"] == "VERIFIED"
+        assert child_target["builder"]["status"] == "SUPPORTED"
+        assert child_target["parameter_completeness"]["complete"] is True
         assert child_target["composition"] == {"Cu": 13}
         assert child_target["atom_count"] == 13
         projection = json.loads(
