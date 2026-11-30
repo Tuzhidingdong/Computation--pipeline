@@ -14,7 +14,7 @@ import importlib.util
 import json
 import math
 from pathlib import Path
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
 
 COORDINATION_RECIPE_SCHEMA_VERSION = "1.0.0"
 STK_VERSION = "2026.10.25.0"
@@ -48,7 +48,8 @@ class MetalPlacement(TypedDict):
     element: str
     metal_atom_local_id: int
     building_block: BuildingBlockSpec
-    position_angstrom: list[float]
+    position_angstrom: NotRequired[list[float]]
+    seed_atom_ids: NotRequired[list[str]]
     evidence_binding: EvidenceBinding
 
 
@@ -60,9 +61,34 @@ class LigandPlacement(TypedDict):
     building_block: BuildingBlockSpec
     donor_atom_local_ids: list[int]
     protonation_state: str
-    position_angstrom: list[float]
+    position_angstrom: NotRequired[list[float]]
+    seed_atom_ids: NotRequired[list[str]]
     evidence_binding: EvidenceBinding
-    target_metal_vertex_id: int
+    target_metal_vertex_id: NotRequired[int]
+
+
+class CoordinationTopology(TypedDict):
+    edges: list[dict[str, Any]]
+    evidence_binding: EvidenceBinding
+
+
+class CoordinationGeometry(TypedDict, total=False):
+    coordinate_unit: Literal["angstrom"]
+    geometry_source: Literal["EXPLICIT_COORDINATES", "FRAGMENT_ASSEMBLY_SEED"]
+    seed_structure: dict[str, str]
+    evidence_binding: EvidenceBinding
+
+
+class AtomInventory(TypedDict):
+    atom_count: int
+    element_counts: dict[str, int]
+    evidence_binding: EvidenceBinding
+
+
+class ElectronicState(TypedDict):
+    total_formal_charge: int
+    multiplicity: int
+    evidence_binding: EvidenceBinding
 
 
 class CoordinationComplexRecipe(TypedDict):
@@ -70,22 +96,82 @@ class CoordinationComplexRecipe(TypedDict):
     recipe_id: str
     metals: list[MetalPlacement]
     ligands: list[LigandPlacement]
-    topology: dict[str, Any]
-    geometry: dict[str, Any]
-    atom_inventory: dict[str, Any]
-    electronic_state: dict[str, Any]
+    topology: CoordinationTopology
+    geometry: CoordinationGeometry
+    atom_inventory: AtomInventory
+    electronic_state: ElectronicState
     evidence_binding: EvidenceBinding
 
 
+class StructureMapping(TypedDict, total=False):
+    schema_version: str
+    backend: str
+    structure_type: str
+    atom_count: int
+    species: list[str]
+    positions_angstrom: list[list[float]]
+    cell_angstrom: list[list[float]]
+    periodic_boundary_conditions: list[bool]
+    arrays: dict[str, Any]
+    constraints: list[dict[str, Any]]
+    metadata: dict[str, Any]
+
+
+class CoordinationComplexArtifact(TypedDict):
+    path: str
+    size_bytes: int
+    sha256: str
+
+
+class CoordinationComplexBuildValidation(TypedDict, total=False):
+    status: Literal["PASS", "FAIL"]
+    readback: Literal["PASS", "FAIL"]
+    atom_inventory_match: bool
+    formal_charge_match: bool
+    coordination_graph_match: bool
+    source_atom_mapping_complete: bool
+    atom_provenance: list[dict[str, Any]]
+    coordination_graph: dict[str, Any]
+    source_evidence_bindings: dict[str, Any]
+    input_recipe_sha256: str
+    provider_structure_sha256: str
+    topology_sidecar_sha256: str
+    scientific_approval: Literal[False]
+    artifact_registration: Literal["NOT_PERFORMED"]
+
+
+class CoordinationComplexProviderProvenance(TypedDict, total=False):
+    provider: str
+    stk_version: str
+    stk_git_commit: str
+    stk_wheel_sha256: str
+    stk_license: str
+    builder_api: str
+    input_recipe_id: str
+    input_recipe_sha256: str
+    geometry_source: str
+    geometry_seed: dict[str, Any] | None
+    derived_structure_sha256: str
+    topology_sidecar_sha256: str
+    atom_count: int
+    element_counts: dict[str, int]
+    total_formal_charge: int
+    coordination_edge_count: int
+    source_atom_mapping_count: int
+    source_evidence_bindings: dict[str, Any]
+    scientific_approval: Literal[False]
+    artifact_registration: Literal["NOT_PERFORMED"]
+
+
 class CoordinationComplexBuildResult(TypedDict, total=False):
-    """Typed output envelope returned to the existing T3 candidate adapter."""
+    """Typed output envelope consumed by the existing T3 candidate adapter and #82 DAG."""
     schema_version: str
     plugin: str
     status: Literal["STRUCTURE_BUILT_FOR_REVIEW", "FAILED"]
-    structure: dict[str, Any]
-    artifacts: list[dict[str, Any]]
-    validation: dict[str, Any]
-    provenance: dict[str, Any]
+    structure: StructureMapping
+    artifacts: list[CoordinationComplexArtifact]
+    validation: CoordinationComplexBuildValidation
+    provenance: CoordinationComplexProviderProvenance
     errors: list[str]
 
 
