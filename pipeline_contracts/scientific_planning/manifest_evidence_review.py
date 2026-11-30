@@ -1987,6 +1987,26 @@ def build_manifest_evidence_review(
             "Manifest.model_targets must be an array or a target-id keyed object; target records cannot be inferred.",
         ))
 
+    # PR #52 represents many requested targets in Manifest.systems, including
+    # nested systems[].clusters[]. Treat only explicitly target-shaped records as
+    # scope candidates; ordinary project/system summaries remain Planner input.
+    raw_systems = manifest_data.get("systems")
+    target_system_paths: set[str] = set()
+    if isinstance(raw_systems, list):
+        for index, raw_system in enumerate(raw_systems):
+            if not isinstance(raw_system, Mapping):
+                continue
+            system_path = f"systems[{index}]"
+            if raw_system.get("target_id"):
+                target_entries.append((system_path, raw_system))
+                target_system_paths.add(system_path)
+                continue
+            clusters = raw_system.get("clusters")
+            if isinstance(clusters, list):
+                target_system_paths.add(system_path)
+                for cluster_index, cluster in enumerate(clusters):
+                    target_entries.append((f"{system_path}.clusters[{cluster_index}]", cluster))
+
     seen_target_ids: set[str] = set()
     for source_path, raw_target in target_entries:
         if not isinstance(raw_target, Mapping):
@@ -2022,9 +2042,14 @@ def build_manifest_evidence_review(
                 extra={"source_manifest_path": source_path, "missing_evidence_ids": missing_ids},
             ))
             continue
+        selection_path = (
+            f"model_targets.{target_id}.selection"
+            if source_path.startswith("model_targets")
+            else f"{source_path}.selection"
+        )
         append_item(make_item(
             "OWNER_CONFIRMATION_REQUIRED",
-            f"model_targets.{target_id}.selection",
+            selection_path,
             deepcopy(dict(raw_target)),
             ids,
             {"target_id": target_id, "source_evidence_status": "VERIFIED", "selection_status": "PENDING"},
@@ -2114,6 +2139,28 @@ def build_manifest_evidence_review(
     # Bare confirmed_resolutions entries are already surfaced by
     # _owner_approvals as per-field pending owner-approval issues. Do not gate
     # them on the unrelated presence of another owner approval (e.g. source identity).
+
+    # ModelRecipe Planner v1 expects one project-wide model recipe. When a
+    # Manifest explicitly declares independent target records, their identities
+    # and source EvidenceRefs are reviewed above, while the actual recipe is
+    # deferred until a user selects a target and PR #52 creates its target-local
+    # child Run. Do not turn two independently selectable targets into one
+    # fabricated global composition/model-family decision.
+    if target_entries:
+        planner_result = {
+            "status": "IMPLEMENTATION_GAP",
+            "model_recipe": None,
+            "decision_records": [],
+            "decision_proposals": [],
+            "evidence_gaps": [],
+            "implementation_gaps": [{
+                "code": "TARGET_SCOPED_MODEL_RECIPE_DEFERRED",
+                "field_path": "model_recipe",
+                "reason": "Independent Manifest targets are reviewed as a scope inventory; their recipe is compiled only inside the selected target's child Project Run.",
+            }],
+            "required_capabilities": [],
+            "provenance": {"planner": "DEFERRED_TO_TARGET_CHILD_RUN"},
+        }
 
     # Convert existing ModelRecipe Planner decisions and gaps into Dossier
     # proposal inputs / review items without changing any status or selection.
