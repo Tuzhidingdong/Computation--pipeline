@@ -48,12 +48,6 @@ _SOURCE_CLASSES = {
     "other",
     "unknown",
 }
-_EVIDENCE_SOURCE_TYPES = {
-    "user_statement", "document", "literature", "artifact", "software_manual",
-    "software_registry", "approved_policy", "experiment", "database", "other",
-}
-
-
 class ArtifactCustodyError(RuntimeError):
     """A custody, provenance or read-back failure with no silent fallback."""
 
@@ -549,9 +543,11 @@ def _validate_sidecar(payload: Any, context: ProjectRunContext) -> dict[str, Any
         ):
             raise ArtifactCustodyError("Project Run sidecar ArtifactRef does not match its Artifact ID and SHA-256")
         evidence = entry.get("source_evidence_ref")
+        evidence_candidate = entry.get("source_evidence_ref_candidate")
         if (
             not isinstance(evidence, Mapping)
-            or evidence.get("evidence_id") != entry.get("source_evidence_ref_candidate", {}).get("evidence_id")
+            or not isinstance(evidence_candidate, Mapping)
+            or evidence.get("evidence_id") != evidence_candidate.get("evidence_id")
             or evidence.get("source_artifact_ids") != [artifact_id]
             or evidence.get("source_hashes") != {artifact_id: entry.get("source_sha256")}
             or evidence.get("source_locator") != descriptor.get("source_uri")
@@ -559,10 +555,8 @@ def _validate_sidecar(payload: Any, context: ProjectRunContext) -> dict[str, Any
             or evidence.get("contract_version") != "1.0.0"
         ):
             raise ArtifactCustodyError("source EvidenceRef does not match the registered Data_analysis Artifact ID and SHA-256")
-        evidence_candidate = entry.get("source_evidence_ref_candidate")
         if (
-            not isinstance(evidence_candidate, Mapping)
-            or evidence_candidate.get("evidence_id") != evidence.get("evidence_id")
+            evidence_candidate.get("evidence_id") != evidence.get("evidence_id")
             or evidence_candidate.get("source_locator") != evidence.get("source_locator")
         ):
             raise ArtifactCustodyError("source EvidenceRef candidate does not match the bound EvidenceRef")
@@ -991,7 +985,7 @@ def register_source_bytes(
         "query_context": query_record,
         "retrieved_at_utc": retrieved_at,
         "source_metadata": metadata_record,
-        "source_evidence_ref": evidence,
+        "source_evidence_ref_candidate": evidence_candidate,
     }
     initial_observation = dict(initial_observation_body)
     initial_observation["observation_sha256"] = _json_sha256(initial_observation_body)
