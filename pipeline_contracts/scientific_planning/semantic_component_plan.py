@@ -789,7 +789,14 @@ def compile_component_plan(
         str(item.get("operation_id")) for item in operation_descriptors
         if isinstance(item, Mapping) and item.get("operation_id") in _OPERATION_WHITELIST
     }
-    if not operation_ids:
+    operation_registry_pending = (
+        not operation_ids
+        and not require_topology
+        and str(target.get("model_family") or "").upper() in {
+            "FINITE_CLUSTER", "FINITE_METAL_CLUSTER", "CLUSTER",
+        }
+    )
+    if not operation_ids and not operation_registry_pending:
         blockers.append({
             "code": "SEMANTIC_OPERATION_REGISTRY_EMPTY",
             "message": "No currently registered operation descriptor matches the ComponentPlan operation whitelist.",
@@ -941,6 +948,14 @@ def compile_component_plan(
         composition = dict(raw_composition)
 
     uncertainty_slots = deepcopy(proposal.get("uncertainty_slots", []))
+    if operation_registry_pending:
+        uncertainty_slots.append({
+            "field_path": "construction.operation_descriptor",
+            "status": "PENDING",
+            "reason": "No versioned FINITE_CLUSTER operation descriptor is registered; the component remains plannable, but no construction DAG step or default parameter is inferred.",
+            "evidence_ids": [],
+            "required_to_proceed": False,
+        })
     role_value = str(target.get("role") or "") or None
     model_family = str(target.get("model_family") or "") or None
     if not composition:
