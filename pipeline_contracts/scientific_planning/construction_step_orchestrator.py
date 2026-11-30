@@ -1,0 +1,904 @@
+"""Fail-closed execution of typed ModelRecipe construction-step DAGs.
+
+The Planner owns the recipe and DAG semantics. This module owns execution-time
+handoff, immutable step receipts, idempotency, output read-back and validation
+gates. It deliberately accepts provider runners by injection so it never
+imports an unreviewed provider implementation.
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime, timezone
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+from typing import Any
+
+
+DAG_SCHEMA_VERSION = "1.1.0"
+RECEIPT_SCHEMA_VERSION = "pipeline.construction_step_receipt/1.0.0"
+MAX_STEPS = 32
+_SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
+_SHA256 = re.compile(r"^[a-fA-F0-9]{64}$")
+_SUCCESS_STATES = {"SUCCEEDED"}
+_APPROVED_STATES = {"APPROVED", "FROZEN", "SCIENTIFICALLY_APPROVED"}
+
+
+class ConstructionStepError(RuntimeError):
+    """A provider/runtime error with a stable workflow failure code."""
+
+    def __init__(self, code: str, message: str, *, status: str = "FAILED") -> None:
+        super().__init__(message)
+        self.code = str(code or "STEP_EXECUTION_FAILED")
+        self.status = str(status or "FAILED")
+
+
+def canonical_json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def canonical_sha256(value: Any) -> str:
+    return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
+
+
+def sha256_file(path: str | Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _jsonable(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {str(key): _jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(item) for item in value]
+    if isinstance(value, Path):
+        return str(value)
+    if value is None or isinstance(value, (str, int, float, bool)):
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError("non-finite values are not valid in a construction-step receipt")
+        return value
+    if hasattr(value, "tolist"):
+        return _jsonable(value.tolist())
+    raise TypeError(f"unsupported receipt value: {type(value).__name__}")
+
+
+def _safe_id(value: Any) -> bool:
+    return isinstance(value, str) and bool(_SAFE_ID.fullmatch(value)) and value not in {".", ".."}
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _write_immutable_json(path: Path, value: Mapping[str, Any]) -> str:
+    """Atomically create a receipt; identical re-entry is harmless, mutation is not."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(_jsonable(value), ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + "\n"
+    digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    if path.exists():
+        try:
+            current = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ConstructionStepError("STALE_STEP_RECEIPT", f"Existing receipt is unreadable: {path}") from exc
+        if canonical_sha256(current) != canonical_sha256(value):
+            raise ConstructionStepError("STALE_STEP_RECEIPT", f"Refusing to overwrite a different receipt: {path}")
+        return digest
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(payload, encoding="utf-8")
+    try:
+        temporary.replace(path)
+    except OSError:
+        if path.exists():
+            temporary.unlink(missing_ok=True)
+            current = json.loads(path.read_text(encoding="utf-8"))
+            if canonical_sha256(current) == canonical_sha256(value):
+                return sha256_file(path)
+        raise
+    return digest
+
+
+def _contained_file(root: Path, raw_path: Any, *, label: str) -> Path:
+    if not isinstance(raw_path, (str, Path)) or not str(raw_path).strip():
+        raise ConstructionStepError("STEP_OUTPUT_MISSING", f"{label} has no file path.")
+    candidate = Path(raw_path).expanduser()
+    if not candidate.is_absolute():
+        candidate = root / candidate
+    resolved = candidate.resolve()
+    try:
+        resolved.relative_to(root.resolve())
+    except ValueError as exc:
+        raise ConstructionStepError("STEP_OUTPUT_PATH_ESCAPE", f"{label} resolves outside its attempt directory.") from exc
+    if not resolved.is_file():
+        raise ConstructionStepError("STEP_OUTPUT_MISSING", f"{label} is not a readable file: {resolved}")
+    return resolved
+
+
+def _topological_order(steps: Sequence[Mapping[str, Any]]) -> list[str]:
+    if not isinstance(steps, Sequence) or isinstance(steps, (str, bytes)) or not steps:
+        raise ConstructionStepError("CONSTRUCTION_STEPS_MISSING", "ModelRecipe requires non-empty construction_steps.")
+    if len(steps) > MAX_STEPS:
+        raise ConstructionStepError("CONSTRUCTION_STEP_LIMIT", f"At most {MAX_STEPS} construction steps are accepted.")
+    by_id: dict[str, Mapping[str, Any]] = {}
+    indegree: dict[str, int] = {}
+    children: dict[str, list[str]] = defaultdict(list)
+    for step in steps:
+        if not isinstance(step, Mapping):
+            raise ConstructionStepError("INVALID_STEP", "Each construction step must be an object.")
+        step_id = step.get("step_id")
+        if not _safe_id(step_id) or step_id in by_id:
+            raise ConstructionStepError("INVALID_STEP_ID", f"Missing, unsafe or duplicate step_id: {step_id!r}")
+        by_id[step_id] = step
+        indegree[step_id] = 0
+    for step_id, step in by_id.items():
+        dependencies = step.get("depends_on", [])
+        if not isinstance(dependencies, list) or any(not isinstance(item, str) for item in dependencies):
+            raise ConstructionStepError("INVALID_STEP_DEPENDENCIES", f"{step_id}.depends_on must be a list of step IDs.")
+        if len(dependencies) != len(set(dependencies)):
+            raise ConstructionStepError("INVALID_STEP_DEPENDENCIES", f"{step_id}.depends_on contains duplicates.")
+        for dependency in dependencies:
+            if dependency not in by_id or dependency == step_id:
+                raise ConstructionStepError("DANGLING_STEP_DEPENDENCY", f"{step_id} has invalid dependency {dependency!r}.")
+            indegree[step_id] += 1
+            children[dependency].append(step_id)
+    ready = sorted(step_id for step_id, degree in indegree.items() if degree == 0)
+    ordered: list[str] = []
+    while ready:
+        current = ready.pop(0)
+        ordered.append(current)
+        for child in sorted(children[current]):
+            indegree[child] -= 1
+            if indegree[child] == 0:
+                ready.append(child)
+                ready.sort()
+    if len(ordered) != len(by_id):
+        cycle = sorted(step_id for step_id, degree in indegree.items() if degree > 0)
+        raise ConstructionStepError("CONSTRUCTION_STEP_CYCLE", "Construction-step dependency cycle: " + ", ".join(cycle))
+    return ordered
+
+
+def _valid_evidence_refs(recipe: Mapping[str, Any]) -> bool:
+    refs = recipe.get("source_evidence_refs")
+    if not isinstance(refs, list) or not refs:
+        return False
+    for ref in refs:
+        if not isinstance(ref, Mapping):
+            return False
+        if not isinstance(ref.get("evidence_id"), str) or not ref["evidence_id"].strip():
+            return False
+        if not isinstance(ref.get("source_sha256"), str) or not _SHA256.fullmatch(ref["source_sha256"]):
+            return False
+        locator = ref.get("locator")
+        if not isinstance(locator, Mapping) or not locator.get("kind") or not locator.get("value"):
+            return False
+    return True
+
+
+def _readiness_gate(recipe: Mapping[str, Any]) -> None:
+    if recipe.get("schema_version") != DAG_SCHEMA_VERSION:
+        raise ConstructionStepError(
+            "MODEL_RECIPE_DAG_VERSION_UNSUPPORTED",
+            f"This executor accepts ModelRecipe DAG version {DAG_SCHEMA_VERSION!r} only.",
+            status="BLOCKED",
+        )
+    if recipe.get("status") != "READY_FOR_REVIEW":
+        raise ConstructionStepError(
+            "RECIPE_NOT_EXECUTABLE",
+            f"ModelRecipe status {recipe.get('status')!r} is not executable.",
+            status="BLOCKED",
+        )
+    if recipe.get("evidence_gaps"):
+        raise ConstructionStepError("SOURCE_NOT_FOUND", "ModelRecipe still contains unresolved evidence gaps.", status="BLOCKED")
+    if not _valid_evidence_refs(recipe):
+        raise ConstructionStepError(
+            "SOURCE_NOT_FOUND",
+            "A fragment-first execution requires validated source EvidenceRefs with immutable SHA-256 and locators.",
+            status="BLOCKED",
+        )
+    decisions = recipe.get("decision_records") or []
+    if not isinstance(decisions, list):
+        raise ConstructionStepError("DECISION_REQUIRED", "decision_records must be a list.", status="BLOCKED")
+    pending = []
+    for record in decisions:
+        if not isinstance(record, Mapping):
+            raise ConstructionStepError("DECISION_REQUIRED", "A DecisionRecord is malformed.", status="BLOCKED")
+        state = str(record.get("status") or record.get("decision_status") or "").upper()
+        if state not in {"APPROVED", "USER_APPROVED", "RESOLVED", "ACCEPTED"}:
+            pending.append(str(record.get("decision_id") or record.get("subject") or "unspecified"))
+    if pending:
+        raise ConstructionStepError(
+            "DECISION_REQUIRED",
+            "Scientific alternatives remain unresolved: " + ", ".join(pending),
+            status="BLOCKED",
+        )
+    if str(recipe.get("model_type") or "").upper() == "COORDINATION_COMPLEX":
+        if not isinstance(recipe.get("topology"), Mapping):
+            raise ConstructionStepError(
+                "DECISION_REQUIRED",
+                "A coordination-complex route requires an explicit, evidence-backed topology; formula-only topology inference is prohibited.",
+                status="BLOCKED",
+            )
+
+
+def _catalogue_index(operation_descriptors: Sequence[Mapping[str, Any]]) -> dict[str, list[Mapping[str, Any]]]:
+    index: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    if not isinstance(operation_descriptors, Sequence) or isinstance(operation_descriptors, (str, bytes)):
+        raise ConstructionStepError("OPERATION_CATALOG_INVALID", "Operation descriptors must be a sequence.")
+    for descriptor in operation_descriptors:
+        if isinstance(descriptor, Mapping) and isinstance(descriptor.get("operation_id"), str):
+            index[descriptor["operation_id"]].append(descriptor)
+    return index
+
+
+def _step_descriptor(step: Mapping[str, Any], catalogue: Mapping[str, list[Mapping[str, Any]]]) -> Mapping[str, Any]:
+    operation_id = step.get("operation_id")
+    ref = step.get("capability_ref")
+    if not isinstance(operation_id, str) or not isinstance(ref, Mapping):
+        raise ConstructionStepError("OPERATION_DESCRIPTOR_MISSING", f"{step.get('step_id')}: operation_id/capability_ref is missing.")
+    matches = [
+        item for item in catalogue.get(operation_id, [])
+        if item.get("capability_id") == ref.get("capability_id")
+        and item.get("capability_version") == ref.get("capability_version")
+        and item.get("operation_id") == ref.get("operation_id")
+        and item.get("operation_version") == ref.get("operation_version")
+        and item.get("provider_id") == ref.get("provider_id")
+    ]
+    if len(matches) != 1:
+        code = "OPERATION_DESCRIPTOR_AMBIGUOUS" if len(matches) > 1 else "OPERATION_DESCRIPTOR_MISSING"
+        raise ConstructionStepError(code, f"{step['step_id']}: exact capability/operation/provider identity did not resolve once.")
+    return matches[0]
+
+
+def _positive_limit(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value)) and value > 0
+
+
+def _descriptor_blockers(
+    descriptor: Mapping[str, Any],
+    step: Mapping[str, Any],
+    recipe: Mapping[str, Any],
+    *,
+    platform: str,
+) -> list[str]:
+    blockers: list[str] = []
+    if descriptor.get("integration_status") not in {"INTEGRATED", "VERIFIED"}:
+        blockers.append("provider integration is not verified")
+    if descriptor.get("execution_status") != "VERIFIED":
+        blockers.append("provider execution status is not VERIFIED")
+    if descriptor.get("applicability_status") != "VERIFIED":
+        blockers.append("scientific/model-family applicability is not verified")
+    if descriptor.get("license_status") != "VERIFIED":
+        blockers.append("provider license is not verified")
+    if descriptor.get("source_evidence_status") not in {"VERIFIED", "PINNED"}:
+        blockers.append("provider/API source evidence is not pinned")
+    if descriptor.get("platform_applicability_status") != "VERIFIED":
+        blockers.append("platform applicability is not verified")
+    platforms = descriptor.get("platforms")
+    if not isinstance(platforms, list) or platform not in platforms:
+        blockers.append(f"platform {platform!r} is not explicitly supported")
+    families = descriptor.get("model_families")
+    if not isinstance(families, list) or str(recipe.get("model_type")) not in families:
+        blockers.append("requested model family is not declared")
+    if descriptor.get("geometry_applicability_status") != "VERIFIED":
+        blockers.append("geometry applicability is not verified")
+    target = recipe.get("target_definition") or {}
+    geometry = target.get("geometry_type") if isinstance(target, Mapping) else None
+    geometry_types = descriptor.get("geometry_types")
+    if geometry and (not isinstance(geometry_types, list) or geometry not in geometry_types):
+        blockers.append(f"geometry type {geometry!r} is not declared")
+    supported = descriptor.get("supported_elements")
+    composition = recipe.get("composition")
+    requested_elements = set(composition) if isinstance(composition, Mapping) else set()
+    if not isinstance(supported, Mapping) or supported.get("status") != "VERIFIED":
+        blockers.append("element coverage is not verified")
+    elif requested_elements and not requested_elements.issubset(set(supported.get("elements") or [])):
+        blockers.append("one or more requested elements are outside the verified provider domain")
+    dependencies = descriptor.get("dependencies")
+    if not isinstance(dependencies, list) or any(
+        not isinstance(item, Mapping) or item.get("status") != "VERIFIED" for item in dependencies
+    ):
+        blockers.append("one or more runtime dependencies are not verified")
+    required_limits = descriptor.get("required_limit_fields") or []
+    limits = descriptor.get("limits")
+    if not isinstance(limits, Mapping) or not required_limits or any(
+        not _positive_limit(limits.get(name)) for name in required_limits
+    ):
+        blockers.append("bounded execution limits are absent or invalid")
+    output_contract = descriptor.get("output_contract")
+    declared_outputs = {item.get("output_name"): item for item in output_contract if isinstance(item, Mapping)} if isinstance(output_contract, list) else {}
+    output_bindings = step.get("output_bindings")
+    if not isinstance(output_bindings, list) or not output_bindings:
+        blockers.append("typed output bindings are missing")
+    else:
+        for binding in output_bindings:
+            if not isinstance(binding, Mapping):
+                blockers.append("an output binding is malformed")
+                continue
+            declared = declared_outputs.get(binding.get("output_name"))
+            if not isinstance(declared, Mapping):
+                blockers.append(f"output {binding.get('output_name')!r} is not declared by the provider")
+                continue
+            for key in ("data_type", "format_id", "schema_version", "validator_operation_id"):
+                if declared.get(key) != binding.get(key):
+                    blockers.append(f"output {binding.get('output_name')!r} mismatches descriptor field {key}")
+            if declared.get("validator_status") != "VERIFIED":
+                blockers.append(f"independent validator {declared.get('validator_operation_id')!r} is not verified")
+    input_contract = descriptor.get("input_contract")
+    if not isinstance(input_contract, list):
+        blockers.append("provider input contract is missing")
+    else:
+        declared_inputs = {item.get("input_name"): item for item in input_contract if isinstance(item, Mapping)}
+        bindings = step.get("input_bindings")
+        if not isinstance(bindings, list):
+            blockers.append("typed input bindings are missing")
+        else:
+            for binding in bindings:
+                if not isinstance(binding, Mapping):
+                    blockers.append("an input binding is malformed")
+                    continue
+                declared = declared_inputs.get(binding.get("input_name"))
+                if not isinstance(declared, Mapping):
+                    blockers.append(f"input {binding.get('input_name')!r} is not declared by the provider")
+                    continue
+                accepted = declared.get("accepted_data_types") or [declared.get("data_type")]
+                if binding.get("data_type") not in accepted:
+                    blockers.append(f"input {binding.get('input_name')!r} has an incompatible data_type")
+    return blockers
+
+
+def _validate_calculator(step: Mapping[str, Any], descriptor: Mapping[str, Any]) -> None:
+    if descriptor.get("requires_calculator_forces") is not True:
+        return
+    parameters = step.get("parameters") or {}
+    calculator = parameters.get("calculator_assessment") if isinstance(parameters, Mapping) else None
+    if not isinstance(calculator, Mapping) or not calculator.get("calculator_id"):
+        raise ConstructionStepError("CALCULATOR_UNAVAILABLE", f"{step['step_id']}: no explicit calculator assessment was supplied.", status="BLOCKED")
+    if calculator.get("status") != "VERIFIED" or calculator.get("domain_status") != "VERIFIED":
+        raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: calculator scope is not verified.", status="BLOCKED")
+    if calculator.get("force_support") is not True:
+        raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: global/local search requires verified forces.", status="BLOCKED")
+    if calculator.get("reference_comparison_status") != "PASSED":
+        raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: representative reference comparison has not passed.", status="BLOCKED")
+    if not isinstance(calculator.get("method_fingerprint"), Mapping) or not calculator["method_fingerprint"]:
+        raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: calculator method fingerprint is missing.", status="BLOCKED")
+
+
+def _validate_step_output_ref(ref: str, outputs_by_ref: Mapping[str, Mapping[str, Any]]) -> Mapping[str, Any]:
+    if not isinstance(ref, str) or "." not in ref:
+        raise ConstructionStepError("INPUT_BINDING_MISSING", f"Invalid STEP_OUTPUT reference: {ref!r}.")
+    output = outputs_by_ref.get(ref)
+    if not isinstance(output, Mapping):
+        raise ConstructionStepError("INPUT_BINDING_MISSING", f"STEP_OUTPUT {ref!r} has not been produced.")
+    path = Path(str(output.get("path") or ""))
+    if not path.is_file() or sha256_file(path) != output.get("sha256"):
+        raise ConstructionStepError("STALE_STEP_OUTPUT_SHA", f"STEP_OUTPUT {ref!r} no longer matches its receipt SHA.")
+    return output
+
+
+def _resolve_inputs(
+    step: Mapping[str, Any],
+    outputs_by_ref: Mapping[str, Mapping[str, Any]],
+    external_inputs: Mapping[str, Mapping[str, Any]],
+    *,
+    attempt_root: Path | None = None,
+) -> dict[str, dict[str, Any]]:
+    resolved: dict[str, dict[str, Any]] = {}
+    for binding in step.get("input_bindings") or []:
+        if not isinstance(binding, Mapping):
+            raise ConstructionStepError("INPUT_BINDING_MISSING", f"{step['step_id']}: malformed input binding.")
+        name = binding.get("input_name")
+        source_kind = binding.get("source_kind")
+        source_ref = binding.get("source_ref")
+        if not isinstance(name, str) or not name:
+            raise ConstructionStepError("INPUT_BINDING_MISSING", f"{step['step_id']}: input_name is missing.")
+        if source_kind == "STEP_OUTPUT":
+            parts = str(source_ref or "").rsplit(".", 1)
+            if len(parts) != 2 or parts[0] not in set(step.get("depends_on") or []):
+                raise ConstructionStepError("INPUT_BINDING_MISSING", f"{step['step_id']}: STEP_OUTPUT must reference a declared dependency.")
+            value = dict(_validate_step_output_ref(str(source_ref), outputs_by_ref))
+        elif source_kind in {"DATA_ANALYSIS_ARTIFACT", "MANIFEST_EVIDENCE"}:
+            value = external_inputs.get(str(source_ref))
+            if not isinstance(value, Mapping) or value.get("verified") is not True:
+                code = "SOURCE_NOT_FOUND" if source_kind == "DATA_ANALYSIS_ARTIFACT" else "SOURCE_NOT_FOUND"
+                raise ConstructionStepError(code, f"{step['step_id']}: input source {source_ref!r} is not resolved and verified.", status="BLOCKED")
+            value = dict(value)
+            if not isinstance(value.get("sha256"), str) or not _SHA256.fullmatch(value["sha256"]):
+                raise ConstructionStepError("SOURCE_TRUNCATED", f"{step['step_id']}: source {source_ref!r} has no valid SHA-256.", status="BLOCKED")
+            if value.get("path"):
+                source_path = Path(str(value["path"])).expanduser().resolve()
+                if not source_path.is_file() or sha256_file(source_path) != value["sha256"]:
+                    raise ConstructionStepError("SOURCE_TRUNCATED", f"{step['step_id']}: resolved source bytes do not match the declared SHA-256.", status="BLOCKED")
+                value["path"] = str(source_path)
+        else:
+            raise ConstructionStepError("INPUT_BINDING_MISSING", f"{step['step_id']}: unsupported source_kind {source_kind!r}.")
+        if value.get("data_type") != binding.get("data_type"):
+            raise ConstructionStepError("INPUT_TYPE_MISMATCH", f"{step['step_id']}: input {name!r} data_type mismatch.")
+        if binding.get("expected_format_id") and value.get("format_id") != binding["expected_format_id"]:
+            raise ConstructionStepError("INPUT_FORMAT_MISMATCH", f"{step['step_id']}: input {name!r} format_id mismatch.")
+        if binding.get("expected_schema_version") and value.get("schema_version") != binding["expected_schema_version"]:
+            raise ConstructionStepError("INPUT_SCHEMA_MISMATCH", f"{step['step_id']}: input {name!r} schema_version mismatch.")
+        if binding.get("expected_sha256") and value.get("sha256") != binding["expected_sha256"]:
+            raise ConstructionStepError("STALE_STEP_OUTPUT_SHA", f"{step['step_id']}: input {name!r} SHA-256 differs from the planned SHA.")
+        resolved[name] = value
+    return resolved
+
+
+def _validate_fragment_provenance(provenance: Mapping[str, Any], required: Sequence[str], step_id: str) -> None:
+    requires_fragment_map = any(
+        key in required for key in ("source_atom_ids", "fragment_atom_ids", "source_to_fragment_atom_id_map")
+    )
+    if requires_fragment_map:
+        source_ids = provenance.get("source_atom_ids")
+        fragment_ids = provenance.get("fragment_atom_ids")
+        atom_map = provenance.get("source_to_fragment_atom_id_map")
+        if not isinstance(source_ids, list) or not source_ids or len(source_ids) != len(set(source_ids)):
+            raise ConstructionStepError("FRAGMENT_GRAPH_UNRESOLVED", f"{step_id}: source atom IDs are missing or duplicated.")
+        if not isinstance(fragment_ids, list) or not fragment_ids or len(fragment_ids) != len(set(fragment_ids)):
+            raise ConstructionStepError("FRAGMENT_GRAPH_UNRESOLVED", f"{step_id}: fragment atom IDs are missing or duplicated.")
+        if not isinstance(atom_map, Mapping) or set(atom_map) != set(source_ids):
+            raise ConstructionStepError("FRAGMENT_GRAPH_UNRESOLVED", f"{step_id}: source-to-fragment atom map does not cover every source atom.")
+        if set(atom_map.values()) != set(fragment_ids) or len(set(atom_map.values())) != len(atom_map):
+            raise ConstructionStepError("FRAGMENT_GRAPH_UNRESOLVED", f"{step_id}: fragment atom map loses or duplicates an atom.")
+    if "donor_atom_ids" in required:
+        donors = provenance.get("donor_atom_ids")
+        if not isinstance(donors, list) or not donors or any(not isinstance(item, str) or not item for item in donors):
+            raise ConstructionStepError("FRAGMENT_GRAPH_UNRESOLVED", f"{step_id}: explicit donor atom IDs are missing.")
+
+
+def _calculator_convergence_gate(output: Mapping[str, Any], descriptor: Mapping[str, Any], step_id: str) -> None:
+    if descriptor.get("requires_convergence") is not True:
+        return
+    metrics = output.get("metrics")
+    if not isinstance(metrics, Mapping) or metrics.get("converged") is not True:
+        raise ConstructionStepError("CANDIDATE_VALIDATION_FAILED", f"{step_id}: optimizer/search did not report convergence.")
+
+
+def _verify_cached_receipt(receipt: Mapping[str, Any], output_root: Path) -> list[dict[str, Any]]:
+    if receipt.get("status") != "SUCCEEDED":
+        return []
+    verified: list[dict[str, Any]] = []
+    for output in receipt.get("outputs") or []:
+        if not isinstance(output, Mapping):
+            raise ConstructionStepError("STALE_STEP_OUTPUT_SHA", "Cached step receipt has a malformed output record.")
+        path = _contained_file(output_root, output.get("path"), label="cached step output")
+        if sha256_file(path) != output.get("sha256"):
+            raise ConstructionStepError("STALE_STEP_OUTPUT_SHA", f"Cached output SHA mismatch: {path}")
+        verified.append(dict(output))
+    return verified
+
+
+def _step_parameter_sources(step: Mapping[str, Any]) -> Any:
+    sources = step.get("parameter_sources") or []
+    if step.get("parameters") and not sources:
+        raise ConstructionStepError(
+            "PARAMETER_PROVENANCE_MISSING",
+            f"{step['step_id']}: non-empty parameters require evidence/policy/DecisionRecord source references.",
+        )
+    return sources
+
+
+def _idempotency_key(recipe_sha: str, step: Mapping[str, Any], inputs: Mapping[str, Mapping[str, Any]]) -> str:
+    input_identity = {
+        name: {"output_id": value.get("output_id") or value.get("artifact_id") or value.get("evidence_id"),
+               "sha256": value.get("sha256")}
+        for name, value in sorted(inputs.items())
+    }
+    return canonical_sha256({
+        "recipe_sha256": recipe_sha,
+        "step": step,
+        "inputs": input_identity,
+        "parameters_sha256": canonical_sha256(step.get("parameters") or {}),
+    })
+
+
+def _write_step_receipt(
+    receipt_root: Path,
+    recipe: Mapping[str, Any],
+    recipe_sha: str,
+    step: Mapping[str, Any],
+    descriptor: Mapping[str, Any],
+    attempt: int,
+    key: str,
+    *,
+    status: str,
+    inputs: Mapping[str, Mapping[str, Any]],
+    outputs: Sequence[Mapping[str, Any]] = (),
+    validations: Sequence[Mapping[str, Any]] = (),
+    error: Mapping[str, Any] | None = None,
+) -> tuple[dict[str, Any], str]:
+    body = {
+        "schema_version": RECEIPT_SCHEMA_VERSION,
+        "receipt_id": "step-receipt-" + canonical_sha256({
+            "recipe_sha256": recipe_sha, "step_id": step["step_id"],
+            "idempotency_key": key, "attempt": attempt,
+        })[:24],
+        "recipe_id": recipe.get("recipe_id"),
+        "recipe_sha256": recipe_sha,
+        "step_id": step["step_id"],
+        "operation": {
+            "capability_id": descriptor.get("capability_id"),
+            "capability_version": descriptor.get("capability_version"),
+            "operation_id": descriptor.get("operation_id"),
+            "operation_version": descriptor.get("operation_version"),
+            "provider_id": descriptor.get("provider_id"),
+        },
+        "idempotency_key": key,
+        "attempt": attempt,
+        "status": status,
+        "input_refs": {
+            name: {
+                "output_id": value.get("output_id") or value.get("artifact_id") or value.get("evidence_id"),
+                "data_type": value.get("data_type"),
+                "format_id": value.get("format_id"),
+                "schema_version": value.get("schema_version"),
+                "sha256": value.get("sha256"),
+            }
+            for name, value in sorted(inputs.items())
+        },
+        "parameters_sha256": canonical_sha256(step.get("parameters") or {}),
+        "parameter_sources": _jsonable(_step_parameter_sources(step)),
+        "outputs": _jsonable(list(outputs)),
+        "validations": _jsonable(list(validations)),
+        "error": _jsonable(error) if error else None,
+        "created_at": _now(),
+        "scientific_approval": False,
+        "artifact_registration": "NOT_PERFORMED",
+    }
+    path = receipt_root / step["step_id"] / key / f"attempt-{attempt:03d}.json"
+    digest = _write_immutable_json(path, body)
+    body["receipt_path"] = str(path.resolve())
+    body["receipt_sha256"] = digest
+    return body, digest
+
+
+def _preflight_all(
+    recipe: Mapping[str, Any],
+    steps: Sequence[Mapping[str, Any]],
+    catalogue: Mapping[str, list[Mapping[str, Any]]],
+    *,
+    platform: str,
+) -> tuple[list[str], dict[str, Mapping[str, Any]]]:
+    order = _topological_order(steps)
+    by_id = {step["step_id"]: step for step in steps}
+    descriptors: dict[str, Mapping[str, Any]] = {}
+    for step_id in order:
+        step = by_id[step_id]
+        descriptor = _step_descriptor(step, catalogue)
+        blockers = _descriptor_blockers(descriptor, step, recipe, platform=platform)
+        if blockers:
+            raise ConstructionStepError(
+                "OPERATION_NOT_VERIFIED",
+                f"{step_id}: operation is not executable: " + "; ".join(blockers),
+                status="BLOCKED",
+            )
+        _validate_calculator(step, descriptor)
+        _step_parameter_sources(step)
+        descriptors[step_id] = descriptor
+    # STEP_OUTPUT must reference a declared dependency and an output declared by that producer.
+    for step_id in order:
+        step = by_id[step_id]
+        dependencies = set(step.get("depends_on") or [])
+        for binding in step.get("input_bindings") or []:
+            if not isinstance(binding, Mapping) or binding.get("source_kind") != "STEP_OUTPUT":
+                continue
+            source_ref = str(binding.get("source_ref") or "")
+            parts = source_ref.rsplit(".", 1)
+            if len(parts) != 2 or parts[0] not in dependencies:
+                raise ConstructionStepError("INPUT_BINDING_MISSING", f"{step_id}: STEP_OUTPUT reference is not a declared dependency.")
+            producer = by_id[parts[0]]
+            outputs = producer.get("output_bindings") or []
+            if not any(isinstance(item, Mapping) and item.get("output_name") == parts[1] for item in outputs):
+                raise ConstructionStepError("INPUT_BINDING_MISSING", f"{step_id}: producer output {source_ref!r} is not declared.")
+    return order, descriptors
+
+
+def orchestrate_model_recipe_dag(
+    model_recipe: Mapping[str, Any],
+    *,
+    output_dir: str | Path,
+    operation_descriptors: Sequence[Mapping[str, Any]],
+    operation_runner: Callable[[Mapping[str, Any], Mapping[str, Mapping[str, Any]], Path], Mapping[str, Any]],
+    validator_runner: Callable[[Mapping[str, Any], Mapping[str, Any], Path], Mapping[str, Any]] | None,
+    external_inputs: Mapping[str, Mapping[str, Any]] | None = None,
+    platform: str,
+    retry_failed_steps: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Execute a typed ModelRecipe DAG through injected registered operations.
+
+    A provider is invoked only after its exact descriptor, applicability,
+    dependencies, license, platform, limits and independent validator pass.
+    External inputs must already be resolved/verified by the existing Manifest
+    and Data_analysis custody layers. This function never registers Artifacts or
+    approves a scientific candidate.
+    """
+    if not isinstance(model_recipe, Mapping):
+        return {"status": "FAILED_VALIDATION", "candidate_structures": [], "diagnostics": [{"code": "INVALID_MODEL_RECIPE", "message": "model_recipe must be a Mapping."}]}
+    recipe_sha = canonical_sha256(model_recipe)
+    try:
+        _readiness_gate(model_recipe)
+        steps = model_recipe.get("construction_steps")
+        if not isinstance(steps, list):
+            raise ConstructionStepError("CONSTRUCTION_STEPS_MISSING", "construction_steps must be a list.")
+        catalogue = _catalogue_index(operation_descriptors)
+        order, descriptors = _preflight_all(model_recipe, steps, catalogue, platform=platform)
+    except ConstructionStepError as exc:
+        status = "TOOL_UNAVAILABLE" if exc.code in {"OPERATION_DESCRIPTOR_MISSING", "OPERATION_NOT_VERIFIED", "CALCULATOR_UNAVAILABLE", "CALCULATOR_OUT_OF_DOMAIN"} else (
+            "DECISION_REQUIRED" if exc.code == "DECISION_REQUIRED" else (
+                "IMPLEMENTATION_GAP" if exc.status == "BLOCKED" else "FAILED_VALIDATION"
+            )
+        )
+        return {
+            "status": status,
+            "candidate_structures": [],
+            "provenance": {
+                "recipe_id": model_recipe.get("recipe_id"),
+                "recipe_sha256": recipe_sha,
+                "step_execution": "NOT_STARTED",
+                "artifact_registration": "NOT_PERFORMED",
+                "scientific_approval": False,
+            },
+            "diagnostics": [{"code": exc.code, "message": str(exc)}],
+        }
+    except (TypeError, ValueError) as exc:
+        return {
+            "status": "FAILED_VALIDATION",
+            "candidate_structures": [],
+            "provenance": {"recipe_id": model_recipe.get("recipe_id"), "recipe_sha256": recipe_sha, "step_execution": "NOT_STARTED"},
+            "diagnostics": [{"code": "DAG_PREFLIGHT_FAILED", "message": str(exc)}],
+        }
+
+    root = Path(output_dir).expanduser().resolve()
+    if root.exists() and (not root.is_dir() or any(root.iterdir())):
+        return {
+            "status": "FAILED_VALIDATION", "candidate_structures": [],
+            "provenance": {"recipe_id": model_recipe.get("recipe_id"), "recipe_sha256": recipe_sha},
+            "diagnostics": [{"code": "OUTPUT_DIRECTORY_NOT_EMPTY", "message": "output_dir must be absent or empty; previous run data is immutable."}],
+        }
+    if not callable(operation_runner):
+        return {"status": "IMPLEMENTATION_GAP", "candidate_structures": [], "diagnostics": [{"code": "OPERATION_RUNNER_UNAVAILABLE", "message": "No registered operation runner was supplied."}]}
+    if not callable(validator_runner):
+        return {"status": "IMPLEMENTATION_GAP", "candidate_structures": [], "diagnostics": [{"code": "INDEPENDENT_VALIDATOR_UNAVAILABLE", "message": "No independent output-validator runner was supplied."}]}
+
+    root.mkdir(parents=True, exist_ok=True)
+    receipt_root = root / "receipts"
+    outputs_by_ref: dict[str, dict[str, Any]] = {}
+    receipts: list[dict[str, Any]] = []
+    diagnostics: list[dict[str, str]] = []
+    states: dict[str, str] = {}
+    retries = set(retry_failed_steps)
+    step_by_id = {step["step_id"]: step for step in steps}
+
+    for step_id in order:
+        step = step_by_id[step_id]
+        descriptor = descriptors[step_id]
+        failed_dependencies = [dep for dep in step.get("depends_on") or [] if states.get(dep) != "SUCCEEDED"]
+        if failed_dependencies:
+            code = "STEP_DEPENDENCY_FAILED"
+            message = f"{step_id}: upstream steps did not succeed: {', '.join(sorted(failed_dependencies))}"
+            diagnostics.append({"code": code, "message": message})
+            states[step_id] = "BLOCKED"
+            continue
+        try:
+            resolved = _resolve_inputs(step, outputs_by_ref, external_inputs or {})
+            key = _idempotency_key(recipe_sha, step, resolved)
+            key_root = receipt_root / step_id / key
+            prior_paths = sorted(key_root.glob("attempt-*.json")) if key_root.exists() else []
+            prior_receipt = json.loads(prior_paths[-1].read_text(encoding="utf-8")) if prior_paths else None
+            if prior_receipt and prior_receipt.get("status") == "SUCCEEDED":
+                cached = _verify_cached_receipt(prior_receipt, root)
+                for record in cached:
+                    outputs_by_ref[f"{step_id}.{record['output_name']}"] = record
+                receipts.append(prior_receipt)
+                states[step_id] = "SUCCEEDED"
+                continue
+            attempt = int(prior_receipt.get("attempt", 0)) + 1 if prior_receipt else 1
+            if prior_receipt and prior_receipt.get("status") != "SUCCEEDED":
+                previous_error = prior_receipt.get("error") or {}
+                policy = step.get("execution_policy") or {}
+                allowed = set(policy.get("retryable_error_codes") or [])
+                max_attempts = policy.get("max_attempts", 1)
+                if step_id not in retries or previous_error.get("code") not in allowed or not isinstance(max_attempts, int) or attempt > max_attempts:
+                    diagnostics.append({"code": str(previous_error.get("code") or "STEP_PREVIOUSLY_FAILED"), "message": str(previous_error.get("message") or f"{step_id} has a prior failed attempt; explicit retry is not allowed.")})
+                    states[step_id] = "FAILED"
+                    break
+            attempt_root = root / "steps" / step_id / key / f"attempt-{attempt:03d}"
+            attempt_root.mkdir(parents=True, exist_ok=False)
+            try:
+                provider_result = operation_runner(step, resolved, attempt_root)
+                if not isinstance(provider_result, Mapping):
+                    raise ConstructionStepError("STEP_OUTPUT_INVALID", f"{step_id}: operation runner returned a non-Mapping result.")
+                if provider_result.get("status") in {"FAILED", "BLOCKED", "ERROR", "NEEDS_DECISION"}:
+                    raw_error = provider_result.get("error") or {}
+                    code = raw_error.get("code") if isinstance(raw_error, Mapping) else None
+                    code = code or provider_result.get("error_code") or (
+                        "DECISION_REQUIRED" if provider_result.get("status") == "NEEDS_DECISION" else "STEP_EXECUTION_FAILED"
+                    )
+                    raise ConstructionStepError(str(code), str(raw_error.get("message") if isinstance(raw_error, Mapping) else provider_result.get("message") or code),
+                                                status="BLOCKED" if code == "DECISION_REQUIRED" else "FAILED")
+                returned_outputs = provider_result.get("outputs")
+                if not isinstance(returned_outputs, Mapping):
+                    raise ConstructionStepError("STEP_OUTPUT_INVALID", f"{step_id}: provider must return outputs keyed by output_name.")
+                output_records: list[dict[str, Any]] = []
+                validation_records: list[dict[str, Any]] = []
+                expected_bindings = step.get("output_bindings") or []
+                if set(returned_outputs) != {item.get("output_name") for item in expected_bindings if isinstance(item, Mapping)}:
+                    raise ConstructionStepError("STEP_OUTPUT_INVALID", f"{step_id}: returned output names do not exactly match the recipe contract.")
+                for binding in expected_bindings:
+                    output_name = binding["output_name"]
+                    raw_output = returned_outputs[output_name]
+                    if not isinstance(raw_output, Mapping):
+                        raise ConstructionStepError("STEP_OUTPUT_INVALID", f"{step_id}.{output_name}: output record must be a Mapping.")
+                    if raw_output.get("data_type") != binding.get("data_type") or raw_output.get("format_id") != binding.get("format_id") or raw_output.get("schema_version") != binding.get("schema_version"):
+                        raise ConstructionStepError("OUTPUT_SCHEMA_MISMATCH", f"{step_id}.{output_name}: output type/format/schema does not match the declared contract.")
+                    path = _contained_file(attempt_root, raw_output.get("path"), label=f"{step_id}.{output_name}")
+                    digest = sha256_file(path)
+                    if binding.get("expected_sha256") and digest != binding["expected_sha256"]:
+                        raise ConstructionStepError("STALE_STEP_OUTPUT_SHA", f"{step_id}.{output_name}: output bytes do not match the planned SHA.")
+                    if binding.get("format_id") == "json":
+                        try:
+                            data = json.loads(path.read_text(encoding="utf-8"))
+                        except (OSError, json.JSONDecodeError) as exc:
+                            raise ConstructionStepError("OUTPUT_SCHEMA_MISMATCH", f"{step_id}.{output_name}: JSON output is unreadable.") from exc
+                        if isinstance(data, Mapping) and data.get("schema_version") not in {None, binding.get("schema_version")}:
+                            raise ConstructionStepError("OUTPUT_SCHEMA_MISMATCH", f"{step_id}.{output_name}: embedded schema_version disagrees with the binding.")
+                    provenance = raw_output.get("provenance")
+                    if not isinstance(provenance, Mapping):
+                        raise ConstructionStepError("OUTPUT_PROVENANCE_MISSING", f"{step_id}.{output_name}: provenance mapping is required.")
+                    provenance = dict(provenance)
+                    requirements = binding.get("provenance_requirements") or []
+                    _validate_fragment_provenance(provenance, requirements, f"{step_id}.{output_name}")
+                    required_missing = [name for name in requirements if name not in provenance or provenance[name] in (None, "", [], {})]
+                    if required_missing:
+                        raise ConstructionStepError("OUTPUT_PROVENANCE_MISSING", f"{step_id}.{output_name}: missing provenance fields {required_missing}.")
+                    # Runtime-owned lineage is authoritative; providers may add domain-specific details but cannot override it.
+                    runtime_lineage = {
+                        "recipe_sha256": recipe_sha,
+                        "step_id": step_id,
+                        "operation_id": descriptor["operation_id"],
+                        "operation_version": descriptor["operation_version"],
+                        "provider_id": descriptor["provider_id"],
+                        "input_sha256s": {name: value.get("sha256") for name, value in sorted(resolved.items())},
+                        "parameters_sha256": canonical_sha256(step.get("parameters") or {}),
+                        "source_evidence_refs": _jsonable(model_recipe.get("source_evidence_refs") or []),
+                        "decision_record_ids": [item.get("decision_id") for item in model_recipe.get("decision_records") or [] if isinstance(item, Mapping)],
+                    }
+                    for key_name, expected_value in runtime_lineage.items():
+                        if key_name in provenance and provenance[key_name] != expected_value:
+                            raise ConstructionStepError("OUTPUT_PROVENANCE_MISMATCH", f"{step_id}.{output_name}: provider lineage conflicts with runtime-owned {key_name}.")
+                    provenance.update(runtime_lineage)
+                    _calculator_convergence_gate(raw_output, descriptor, step_id)
+                    output_id = "step-output-" + canonical_sha256({
+                        "recipe_sha256": recipe_sha, "step_id": step_id,
+                        "output_name": output_name, "sha256": digest,
+                    })[:24]
+                    state = str(binding.get("candidate_state") or "INTERMEDIATE").upper()
+                    if state in _APPROVED_STATES:
+                        raise ConstructionStepError("AUTO_APPROVAL_PROHIBITED", f"{step_id}.{output_name}: execution may not approve or freeze candidates.")
+                    record = {
+                        "output_id": output_id,
+                        "output_name": output_name,
+                        "artifact_role": binding.get("artifact_role"),
+                        "data_type": binding.get("data_type"),
+                        "format_id": binding.get("format_id"),
+                        "schema_version": binding.get("schema_version"),
+                        "candidate_state": state,
+                        "path": str(path),
+                        "sha256": digest,
+                        "provenance": provenance,
+                    }
+                    validation = validator_runner(binding, record, attempt_root)
+                    if not isinstance(validation, Mapping) or validation.get("status") != "PASS" or validation.get("operation_id") != binding.get("validator_operation_id"):
+                        raise ConstructionStepError("CANDIDATE_VALIDATION_FAILED", f"{step_id}.{output_name}: independent validator {binding.get('validator_operation_id')!r} did not return a matching PASS report.")
+                    validation_sha = canonical_sha256(validation)
+                    record["validation"] = {
+                        "validator_operation_id": binding.get("validator_operation_id"),
+                        "status": "PASS",
+                        "report_sha256": validation_sha,
+                        "report": _jsonable(validation),
+                    }
+                    output_records.append(record)
+                    validation_records.append(record["validation"])
+                receipt, receipt_sha = _write_step_receipt(
+                    receipt_root, model_recipe, recipe_sha, step, descriptor, attempt, key,
+                    status="SUCCEEDED", inputs=resolved, outputs=output_records, validations=validation_records,
+                )
+                receipt["receipt_sha256"] = receipt_sha
+                receipts.append(receipt)
+                states[step_id] = "SUCCEEDED"
+                for record in output_records:
+                    outputs_by_ref[f"{step_id}.{record['output_name']}"] = record
+            except ConstructionStepError as exc:
+                error = {"code": exc.code, "message": str(exc), "status": exc.status}
+                receipt, _ = _write_step_receipt(
+                    receipt_root, model_recipe, recipe_sha, step, descriptor, attempt, key,
+                    status="BLOCKED" if exc.status == "BLOCKED" else "FAILED",
+                    inputs=resolved, error=error,
+                )
+                receipts.append(receipt)
+                diagnostics.append({"code": exc.code, "message": str(exc)})
+                states[step_id] = "BLOCKED" if exc.status == "BLOCKED" else "FAILED"
+                break
+            except Exception as exc:
+                error = {"code": "STEP_EXECUTION_FAILED", "message": f"{type(exc).__name__}: {exc}", "status": "FAILED"}
+                receipt, _ = _write_step_receipt(
+                    receipt_root, model_recipe, recipe_sha, step, descriptor, attempt, key,
+                    status="FAILED", inputs=resolved, error=error,
+                )
+                receipts.append(receipt)
+                diagnostics.append({"code": error["code"], "message": error["message"]})
+                states[step_id] = "FAILED"
+                break
+        except ConstructionStepError as exc:
+            diagnostics.append({"code": exc.code, "message": str(exc)})
+            states[step_id] = "BLOCKED" if exc.status == "BLOCKED" else "FAILED"
+            break
+        except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+            diagnostics.append({"code": "STEP_RECEIPT_OR_INPUT_INVALID", "message": f"{step_id}: {type(exc).__name__}: {exc}"})
+            states[step_id] = "FAILED"
+            break
+
+    completed = len([state for state in states.values() if state == "SUCCEEDED"])
+    all_succeeded = completed == len(order)
+    candidate_outputs = [
+        record for record in outputs_by_ref.values()
+        if str(record.get("candidate_state") or "").upper() in {"CANDIDATE", "VALIDATED_CANDIDATE", "REVIEW_READY"}
+    ]
+    if all_succeeded:
+        status = "CANDIDATES_READY_FOR_REVIEW"
+    elif any(item.get("code") == "DECISION_REQUIRED" for item in diagnostics):
+        status = "DECISION_REQUIRED"
+    elif any(item.get("code") in {"CALCULATOR_UNAVAILABLE", "CALCULATOR_OUT_OF_DOMAIN", "OPERATION_NOT_VERIFIED", "OPERATION_DESCRIPTOR_MISSING"} for item in diagnostics):
+        status = "TOOL_UNAVAILABLE"
+    elif any(item.get("code") in {"SOURCE_NOT_FOUND", "SOURCE_TRUNCATED", "NETWORK_BLOCKED"} for item in diagnostics):
+        status = "IMPLEMENTATION_GAP"
+    else:
+        status = "FAILED_VALIDATION"
+    receipt_index = {
+        receipt["step_id"]: {
+            "receipt_id": receipt.get("receipt_id"),
+            "receipt_path": receipt.get("receipt_path"),
+            "receipt_sha256": receipt.get("receipt_sha256"),
+            "status": receipt.get("status"),
+        }
+        for receipt in receipts
+    }
+    summary = {
+        "status": status,
+        "candidate_structures": candidate_outputs,
+        "step_receipts": receipts,
+        "step_states": states,
+        "provenance": {
+            "recipe_id": model_recipe.get("recipe_id"),
+            "recipe_sha256": recipe_sha,
+            "execution_order": order,
+            "receipt_index": receipt_index,
+            "artifact_registration": "NOT_PERFORMED; use the existing Data_analysis Artifact handoff",
+            "scientific_approval": False,
+            "candidate_approval_state": "UNAPPROVED",
+        },
+        "diagnostics": diagnostics,
+    }
+    summary_path = root / "orchestration_receipt.json"
+    try:
+        summary_sha = _write_immutable_json(summary_path, summary)
+        summary["provenance"]["orchestration_receipt_path"] = str(summary_path.resolve())
+        summary["provenance"]["orchestration_receipt_sha256"] = summary_sha
+    except ConstructionStepError as exc:
+        summary["diagnostics"].append({"code": exc.code, "message": str(exc)})
+        summary["status"] = "FAILED_VALIDATION"
+    return summary
+
+
+__all__ = [
+    "DAG_SCHEMA_VERSION",
+    "RECEIPT_SCHEMA_VERSION",
+    "ConstructionStepError",
+    "canonical_sha256",
+    "orchestrate_model_recipe_dag",
+    "sha256_file",
+]
