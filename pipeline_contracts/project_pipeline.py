@@ -993,10 +993,13 @@ class ProjectPipeline:
                 # restored from the immutable parent Inventory projection.
                 identity_projection = target_projection.get("target_identity")
                 if isinstance(identity_projection, Mapping):
-                    for field in ("target_id", "identity_sha256", "role", "model_family"):
-                        value = identity_projection.get(field)
-                        if value is not None:
-                            projected_target[field] = copy.deepcopy(value)
+                    for field in (
+                        "target_id", "identity_sha256", "role", "model_family",
+                        "builder", "status", "evidence_status",
+                        "blocking_reasons", "parameter_completeness", "conflicts",
+                    ):
+                        if field in identity_projection:
+                            projected_target[field] = copy.deepcopy(identity_projection[field])
                 inventory["targets"] = [projected_target]
                 inventory["target_count"] = 1
                 inventory.pop("inventory_sha256", None)
@@ -1929,6 +1932,12 @@ class ProjectPipeline:
                         "identity_sha256": target.get("identity_sha256"),
                         "role": target.get("role"),
                         "model_family": target.get("model_family"),
+                        "builder": copy.deepcopy(target.get("builder")),
+                        "status": target.get("status"),
+                        "evidence_status": target.get("evidence_status"),
+                        "blocking_reasons": copy.deepcopy(target.get("blocking_reasons") or []),
+                        "parameter_completeness": copy.deepcopy(target.get("parameter_completeness") or {}),
+                        "conflicts": copy.deepcopy(target.get("conflicts") or []),
                     },
                     "source_manifest_path": source_path,
                     "source_record_sha256": canonical_sha256(raw_target),
