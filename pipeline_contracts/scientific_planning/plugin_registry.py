@@ -32,6 +32,7 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
         load_structure_model, build_explicit_solvent_box, build_neb_initial_path,
         build_supercell, generate_slabs, find_adsorption_sites, build_adsorbate_candidates,
         build_molecule_conformer_from_smiles, build_finite_metal_cluster,
+        build_explicit_coordination_complex,
     )
     args = dict(arguments)
     if operation == "load_structure_model":
@@ -54,6 +55,17 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
         mapping.setdefault("plugin", "ase.structure_loader")
         mapping.setdefault("plugin_schema_version", "1.0.0")
         return mapping
+    if operation == "build_explicit_coordination_complex":
+        if output_dir is None:
+            raise ValueError("explicit coordination-complex generation requires an output directory")
+        output = Path(output_dir) / "stk_coordination_complex.extxyz"
+        args["model_recipe_context"] = {
+            "recipe_id": args.get("model_recipe_context", {}).get("recipe_id")
+            if isinstance(args.get("model_recipe_context"), Mapping) else None,
+            "data_classification": args.get("model_recipe_context", {}).get("data_classification", "UNSPECIFIED")
+            if isinstance(args.get("model_recipe_context"), Mapping) else "UNSPECIFIED",
+        }
+        return build_explicit_coordination_complex(args, output_path=output)
     if operation == "build_finite_metal_cluster":
         if output_dir is None:
             raise ValueError("finite metal cluster generation requires an explicit output directory")
