@@ -323,6 +323,105 @@ def test_current_approved_decision_record_resolves_the_existing_planner_choice()
     assert not any(item["category"] == "SCIENTIFIC_DECISION_REQUIRED" and item["blocks_evidence_review"] for item in model_type_items)
 
 
+def test_one_model_target_does_not_hide_a_pending_scientific_decision():
+    claims = [
+        _claim("research_goal", "SYNTHETIC_TEST objective", "ev-goal", "CONFIRMED"),
+        _claim("model_type", "MOLECULE", "ev-model", "CONFIRMED"),
+        _claim("model_type", "TRANSITION_STATE_PATH", "ev-smiles", "CONFIRMED"),
+        _claim("smiles", "C", "ev-seed", "CONFIRMED"),
+    ]
+    manifest = _base_manifest(claims=claims, extra={
+        "model_targets": [{
+            "target_id": "SYNTHETIC_TEST-single-target",
+            "name": "SYNTHETIC_TEST single target",
+            "evidence_ids": ["ev-task"],
+        }],
+    })
+
+    package = _build(manifest)
+
+    assert not any(
+        item.get("code") == "TARGET_SCOPED_MODEL_RECIPE_DEFERRED"
+        for item in package["model_recipe_planner"].get("implementation_gaps", [])
+    )
+    assert any(
+        item["category"] == "SCIENTIFIC_DECISION_REQUIRED"
+        and item["field_path"] == "model_type"
+        for item in package["review_items"]
+    )
+    assert package["gate"]["status"] == "EVIDENCE_REVIEW_BLOCKED"
+
+
+def test_multiple_manifest_model_targets_defer_project_recipe_but_keep_each_scope_visible():
+    manifest = _base_manifest(extra={
+        "model_targets": [
+            {
+                "target_id": "SYNTHETIC_TEST-target-cu",
+                "name": "SYNTHETIC_TEST Cu target",
+                "evidence_ids": ["ev-goal"],
+            },
+            {
+                "target_id": "SYNTHETIC_TEST-target-sn",
+                "name": "SYNTHETIC_TEST Sn target",
+                "evidence_ids": ["ev-model"],
+            },
+        ],
+    })
+
+    package = _build(manifest)
+
+    gaps = package["model_recipe_planner"]["implementation_gaps"]
+    assert any(item["code"] == "TARGET_SCOPED_MODEL_RECIPE_DEFERRED" for item in gaps)
+    selections = [
+        item for item in package["review_items"]
+        if item["field_path"].endswith(".selection")
+    ]
+    assert {item["field_path"] for item in selections} == {
+        "model_targets.SYNTHETIC_TEST-target-cu.selection",
+        "model_targets.SYNTHETIC_TEST-target-sn.selection",
+    }
+    assert all(item["blocks_evidence_review"] is False for item in selections)
+    assert all(item["blocks_downstream_execution"] is True for item in selections)
+    assert package["gate"]["status"] == "EVIDENCE_REVIEW_READY"
+
+
+def test_nested_project_system_clusters_are_target_scope_records():
+    manifest = _base_manifest(extra={
+        "systems": [{
+            "name": "SYNTHETIC_TEST Cu/Sn catalyst system",
+            "clusters": [
+                {
+                    "name": "SYNTHETIC_TEST Cu13 cluster",
+                    "formula": "Cu13",
+                    "atom_count": 13,
+                    "evidence_ids": ["ev-goal"],
+                },
+                {
+                    "name": "SYNTHETIC_TEST Sn13 cluster",
+                    "formula": "Sn13",
+                    "atom_count": 13,
+                    "evidence_ids": ["ev-model"],
+                },
+            ],
+        }],
+    })
+
+    package = _build(manifest)
+
+    gaps = package["model_recipe_planner"]["implementation_gaps"]
+    assert any(item["code"] == "TARGET_SCOPED_MODEL_RECIPE_DEFERRED" for item in gaps)
+    selections = [
+        item for item in package["review_items"]
+        if item["field_path"].endswith(".selection")
+    ]
+    assert {item["field_path"] for item in selections} == {
+        "systems[0].clusters[0].selection",
+        "systems[0].clusters[1].selection",
+    }
+    assert all(item["blocks_evidence_review"] is False for item in selections)
+    assert all(item["blocks_downstream_execution"] is True for item in selections)
+
+
 def test_builder_unavailable_is_a_downstream_tool_gap_not_a_scientific_decision():
     package = _build(
         _base_manifest(),
