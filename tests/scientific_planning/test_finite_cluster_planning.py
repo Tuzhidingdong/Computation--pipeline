@@ -124,7 +124,69 @@ def test_selected_cluster_formula_generates_unselected_ase_candidate_sidecar():
         "FINITE_CLUSTER_GEOMETRY_CANDIDATES"
     )
     assert result["handoff"]["model_recipe_dag_input"]["selected_candidate_ids"] == []
+    assert result["lattice_reference_result"]["status"] == "PENDING"
+    assert result["lattice_reference_input"] is None
     assert result["scientific_approval"] is False
+
+
+def test_explicit_lattice_structure_uses_offline_resolver_and_binds_its_source():
+    pytest.importorskip("pymatgen")
+    pytest.importorskip("ase")
+    lattice_evidence = {
+        **deepcopy(FORMULA_EVIDENCE),
+        "evidence_id": "SYNTHETIC_TEST-lattice-structure",
+        "source_sha256": "e" * 64,
+        "locator": {"kind": "line", "value": "systems.Cu-20.cluster.lattice_structure:6"},
+    }
+    semantic_context = _semantic_context()
+    target = semantic_context["structure_inventory"]["targets"][0]
+    target["source_evidence_ids"].append(lattice_evidence["evidence_id"])
+    target["source_evidence_refs"].append(deepcopy(lattice_evidence))
+    inventory = semantic_context["structure_inventory"]
+    inventory.pop("inventory_sha256", None)
+    inventory["inventory_sha256"] = canonical_sha256(inventory)
+    semantic_context["structure_selection"] = create_selection_record(
+        inventory,
+        mode="ALL",
+        selected_by="SYNTHETIC_TEST owner",
+        rationale="SYNTHETIC_TEST retain formula and lattice context evidence",
+        selection_revision=2,
+    )
+
+    planning_input = _planning_input()
+    planning_input["evidence_refs"].append(deepcopy(lattice_evidence))
+    planning_input["model_requirements"].append({
+        "record_kind": "field_claim",
+        "source_manifest_path": "claims[6]",
+        "raw_value": "fcc",
+        "claim_status": "user_confirmed",
+        "evidence_ids": [lattice_evidence["evidence_id"]],
+        "source_field": "systems.Cu-20.cluster.lattice_structure",
+        "raw_claim": {
+            "claim_id": "SYNTHETIC_TEST-explicit-lattice-structure",
+            "field": "systems.Cu-20.cluster.lattice_structure",
+            "value": "fcc",
+            "status": "user_confirmed",
+            "evidence_ids": [lattice_evidence["evidence_id"]],
+        },
+    })
+
+    result = build_finite_cluster_planning_context(planning_input, semantic_context)
+
+    assert result["lattice_reference_result"]["status"] == "RESOLVED"
+    selected = result["lattice_reference_result"]["selected_reference"]
+    assert selected["source_type"] == "ASE_REFERENCE_STATE_DEFAULT"
+    assert selected["crystal_structure"] == "fcc"
+    assert selected["lattice_constant_angstrom"] > 0
+    assert result["lattice_reference_input"]["value_angstrom"] == selected["lattice_constant_angstrom"]
+    lattice_source = result["lattice_reference_input"]["evidence_ref"]
+    assert lattice_source["source_sha256"] == selected["source"]["source_sha256"]
+    assert lattice_source["locator"]["value"] == selected["source"]["record_id"]
+    assert any(
+        item["evidence_id"] == lattice_source["evidence_id"]
+        for item in result["candidate_set"]["source_evidence_refs"]
+    )
+    assert result["candidate_set"]["scientific_approval"] is False
 
 
 def test_support_or_complete_model_formula_cannot_drive_cluster_candidates():
