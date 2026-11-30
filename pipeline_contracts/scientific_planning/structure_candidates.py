@@ -787,8 +787,8 @@ def _builder_request(
             missing.append({"code": "PROTONATION_STATE_UNRESOLVED", "field": f"fragments.{fragment_id}.builder.protonation_state"})
             continue
         donor_edges = edges_by_ligand[fragment_id]
-        donor_ids = [edge["donor_atom_id"] for edge in donor_edges]
-        local_ids = [fragment["atom_ids"].index(item) for item in donor_ids]
+        source_donor_ids = [edge["source_donor_atom_id"] for edge in donor_edges]
+        local_ids = [fragment["atom_ids"].index(item) for item in source_donor_ids]
         if (
             role not in {"equatorial", "axial"} or denticity not in {1, 2}
             or denticity != len(local_ids)
