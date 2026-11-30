@@ -522,7 +522,7 @@
                 "minimum": 0
               },
               "protonation_state": {
-                "$ref": "#/$defs/UncertainValue"
+                "$ref": "#/$defs/FragmentProtonationState"
               },
               "provenance": {
                 "$ref": "#/$defs/Provenance"
@@ -614,6 +614,32 @@
         },
         "approval_status": {
           "const": "NOT_APPROVED"
+        }
+      },
+      "additionalProperties": false
+    },
+    "FragmentProtonationState": {
+      "type": "object",
+      "required": [
+        "value",
+        "status",
+        "provenance"
+      ],
+      "properties": {
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "UNKNOWN",
+            "SOURCE_OR_APPROVED_INPUT"
+          ]
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
         }
       },
       "additionalProperties": false
