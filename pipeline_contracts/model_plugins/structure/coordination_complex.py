@@ -763,11 +763,15 @@ def build_explicit_coordination_complex(
                 "protonation_state": ligand["protonation_state"],
             }
 
+        # Edges arrive in recipe/business vertex IDs; map those IDs to
+        # the corresponding STK objects whose internal IDs are positional.
         metal_vertex_objects = {
-            vertex.get_id(): vertex for vertex in metal_vertices
+            vertex_id: vertex
+            for (vertex_id, _), vertex in zip(validated["metals_by_vertex"].items(), metal_vertices)
         }
         ligand_vertex_objects = {
-            vertex.get_id(): vertex for vertex in ligand_vertices
+            vertex_id: vertex
+            for (vertex_id, _), vertex in zip(validated["ligands_by_vertex"].items(), ligand_vertices)
         }
         edges = []
         for index, edge in enumerate(validated["edge_records"]):
