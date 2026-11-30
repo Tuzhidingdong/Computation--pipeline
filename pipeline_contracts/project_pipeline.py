@@ -1397,6 +1397,22 @@ class ProjectPipeline:
         manifest = self.lifecycle.manifest(run_id)
         blocking = [x for x in manifest.get("diagnostics", []) if x.get("blocks_execution")]
         config = dict(model_config or {})
+        inventory_path = self._run_root(run_id) / "structure_inventory.json"
+        selection_path = self._run_root(run_id) / "structure_selection.json"
+        if inventory_path.is_file() and selection_path.is_file():
+            selected_scope = self.validate_structure_selection(run_id)
+            inventory_target_count = len(selected_scope["inventory"].get("targets") or [])
+            selected_target_count = len(selected_scope["selection"].get("selected_target_ids") or [])
+            if (
+                (inventory_target_count > 1 or selected_target_count > 1)
+                and ("model_specs" in config or "plugin_config" in config)
+            ):
+                # Enforce this at the public entry point: the legacy route below
+                # otherwise bypasses the target-scoped orchestrator entirely.
+                raise ValueError(
+                    "target-scoped generation requires Manifest-first ModelRecipe planning; "
+                    "legacy hand-authored ModelSpec/plugin_config overrides cannot be replayed across targets"
+                )
         specs = config.get("model_specs")
         legacy_override = isinstance(specs, list) and bool(specs)
         # plugin_config is the pre-existing public route used by callers that
