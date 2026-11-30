@@ -4097,12 +4097,32 @@ class ProjectPipeline:
             gate = package.get("gate") or {}
             blockers = list(gate.get("blockers") or [])
             proposals = list(package.get("decision_dossier_proposal_inputs") or [])
-            matching_proposals = [
-                item for item in proposals
-                if isinstance(item, Mapping)
-                and str((item.get("source") or {}).get("decision_id") or "") == decision_id
-                and str((item.get("affected_fields") or [""])[0]) == str(decision.get("subject") or "")
-            ]
+            decision_issue_id = str(decision.get("issue_id") or "")
+            selected_value = option.get("value")
+            matching_proposals = []
+            for proposal in proposals:
+                if not isinstance(proposal, Mapping):
+                    continue
+                affected_fields = proposal.get("affected_fields")
+                if (
+                    not isinstance(affected_fields, list)
+                    or str(decision.get("subject") or "") not in affected_fields
+                ):
+                    continue
+                source = proposal.get("source") if isinstance(proposal.get("source"), Mapping) else {}
+                same_decision = (
+                    str(source.get("decision_id") or "") == decision_id
+                    or (decision_issue_id and str(proposal.get("issue_id") or "") == decision_issue_id)
+                )
+                proposed_options = proposal.get("options")
+                proposed_options = proposed_options if isinstance(proposed_options, list) else []
+                matching_values = [
+                    item for item in proposed_options
+                    if isinstance(item, Mapping)
+                    and canonical_sha256(item.get("value")) == canonical_sha256(selected_value)
+                ]
+                if same_decision and len(matching_values) == 1:
+                    matching_proposals.append(proposal)
             only_this_decision_blocks = (
                 parent_evidence_review.get("status") == "EVIDENCE_REVIEW_BLOCKED"
                 and blockers
