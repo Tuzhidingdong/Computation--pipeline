@@ -198,7 +198,6 @@ def _provider_output() -> dict:
             "evidence_ids": [EVIDENCE["evidence_id"]],
         }],
         "constraints": [],
-        "parameter_sources": [],
         "uncertainty_slots": [],
         "decision_record_refs": [],
     }
