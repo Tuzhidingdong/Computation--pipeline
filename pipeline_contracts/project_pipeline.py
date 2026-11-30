@@ -819,6 +819,7 @@ class ProjectPipeline:
         from .scientific_planning.manifest_adapter import adapt_manifest_for_scientific_planning
         from .scientific_planning.structure_inventory import (
             build_structure_inventory, render_structure_inventory_markdown,
+            validate_structure_inventory,
         )
 
         info = self.lifecycle.run_info(run_id)
@@ -988,6 +989,7 @@ class ProjectPipeline:
                 inventory["target_count"] = 1
                 inventory.pop("inventory_sha256", None)
                 inventory["inventory_sha256"] = canonical_sha256(inventory)
+                validate_structure_inventory(inventory)
         revision_root = root / "structure_inventory_revisions"
         revision_root.mkdir(parents=True, exist_ok=True)
         existing_revisions = sorted(revision_root.glob("inventory_revision_*.json"))
