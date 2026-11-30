@@ -130,7 +130,13 @@ def _inputs(tmp_path: Path):
             "source_ref": "ev-topology",
             "evidence_ids": ["ev-topology"],
         }],
-        "parameter_sources": [],
+        "parameter_sources": [{
+            "parameter_path": "topology_intent",
+            "source_kind": "EVIDENCE_REF",
+            "source_ref": "ev-topology",
+            "source_sha256": "a" * 64,
+            "value_sha256": _sha("Preserve the explicit source-backed bridging topology fixture."),
+        }],
         "uncertainty_slots": [{
             "field_path": "electronic_state.oxidation_states",
             "status": "AMBIGUOUS",
