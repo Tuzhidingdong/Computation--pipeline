@@ -4,6 +4,10 @@ from .calculation_plan import (
     CalculationPlan, PlanValidationError, compile_initial_tasks, compile_energy_task,
 )
 from .integration import MockIntegrationResult, run_mock_integration
+from .job_analysis import (
+    JOB_ANALYSIS_CONTRACT_ID, JOB_ANALYSIS_CONTRACT_VERSION,
+    build_job_analysis_request, validate_job_analysis_response,
+)
 from .mocks import MockCSTAdapter, MockDataAnalysisAdapter, MockHpcAdapter
 from .models import AnalysisRequest, HpcJobRecord, JobRecord, JobReference
 from .plan_compiler import CompilationResult, compile_confirmed_manifest, compile_docx, write_manifest
@@ -24,4 +28,6 @@ __all__ = [
     "JobRecord", "JobReference", "HpcJobRecord", "AnalysisRequest",
     "ProjectLifecycle", "CompilationResult", "compile_confirmed_manifest",
     "compile_docx", "write_manifest",
+    "JOB_ANALYSIS_CONTRACT_ID", "JOB_ANALYSIS_CONTRACT_VERSION",
+    "build_job_analysis_request", "validate_job_analysis_response",
 ]

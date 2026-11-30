@@ -52,8 +52,8 @@ class FakeDataAnalysisAPI:
 
     def list_dft_operations(self):
         return [
-            {"operation_id": "dft.artifact.read", "status": "implemented"},
-            {"operation_id": "dft.normalized_result.package", "status": "implemented"},
+            {"operation_id": "dft.artifact.read", "status": "implemented", "operation_version": "1.0.0"},
+            {"operation_id": "dft.normalized_result.package", "status": "implemented", "operation_version": "1.0.0"},
         ]
 
     def get_dft_operation(self, operation_id):
@@ -100,17 +100,77 @@ class FakeDAAdapter:
         return self.paths[artifact.artifact_id]
 
     def analyze(self, request):
+        from pipeline_contracts.job_analysis import build_job_analysis_request, validate_job_analysis_response
+
         self.analysis_request = request
         self.analysis_requests.append(request)
         self.events.append(("analysis_run", request.upstream_job_reference, tuple(x.artifact_id for x in request.input_artifacts)))
+        payload = build_job_analysis_request(request)
+        member_by_id = {item["artifact_id"]: item for item in payload["job_artifacts"]}
+        consumed = [
+            {
+                "artifact_id": item.artifact_id,
+                "sha256": item.sha256,
+                "format_id": item.format_id,
+                "role": member_by_id[item.artifact_id]["role"],
+            }
+            for item in request.input_artifacts
+        ]
+        response = validate_job_analysis_response({
+            "request_id": payload["request_id"],
+            "contract_id": payload["contract_id"],
+            "contract_version": payload["contract_version"],
+            "job_record_id": payload["job_reference"]["job_record_id"],
+            "job_artifact_manifest_sha256": payload["job_artifact_manifest_sha256"],
+            "project_run_id": payload["project_run_id"],
+            "task_id": payload["task_id"],
+            "status": "completed",
+            "analysis_run_id": "ANALYSIS-REAL-001",
+            "analysis_run_locator": "analysis-runs/ANALYSIS-REAL-001.json",
+            "consumed_input_artifacts": consumed,
+            "derived_artifacts": [{
+                "artifact_id": "ART-DERIVED-001",
+                "sha256": "d" * 64,
+                "format_id": "json_records",
+                "role": "analysis_result",
+                "parent_artifact_ids": [item["artifact_id"] for item in consumed],
+            }],
+            "operation": {
+                "operation_id": payload["operation_id"],
+                "operation_version": payload["operation_version"],
+                "effective_parameters": dict(payload["parameters"]),
+            },
+            "qc": {"status": "not_assessed", "checks": []},
+            "evidence_package": {
+                "evidence_package_id": "EVIDENCE-REAL-001",
+                "sha256": "e" * 64,
+                "schema_version": "1.0.0",
+                "locator": "evidence/EVIDENCE-REAL-001.json",
+            },
+            "warnings": [],
+            "blocking_reasons": [],
+            "provenance": {"data_analysis_version": "fixture"},
+        }, payload)
         return SimpleNamespace(
             status=TaskStatus.SUCCEEDED,
             analysis_run_id="ANALYSIS-REAL-001",
-            output_artifacts=(ArtifactRef("ART-DERIVED-001", sha256="d" * 64),),
-            evidence_package={"evidence_package_id": "EVIDENCE-REAL-001"},
+            output_artifacts=(
+                ArtifactRef(
+                    "ART-DERIVED-001",
+                    sha256="d" * 64,
+                    format_id="json_records",
+                    parent_artifact_ids=tuple(item["artifact_id"] for item in consumed),
+                ),
+            ),
+            evidence_package=response["evidence_package"],
             qc_status="not_assessed",
+            qc=response["qc"],
             warnings=(),
             error=None,
+            result={
+                "job_analysis_request": payload,
+                "job_analysis_response": response,
+            },
         )
 
 
@@ -326,7 +386,6 @@ def make_runtime(root, project_root, skill_root):
 def source_job_context(plan):
     return {
         "project_run_id": "project-run-test-001",
-        "manifest_id": "manifest-test-001",
         "manifest_sha256": "c" * 64,
         "source_document_sha256": "d" * 64,
         "calculation_plan_id": plan.plan_id,
@@ -590,6 +649,83 @@ class RealWorkflowArtifactLifecycleTests(unittest.TestCase):
                 self.assertEqual(store.tasks(rid)[0]["status"],"FAILED_PERMANENT")
             finally:
                 store.close()
+
+    def test_md_operation_uses_explicit_job_artifact_selection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            events = []
+            paths = {}
+            da = FakeDAAdapter(Path(tmp), paths, events)
+            adapter = RealCP2KWorkflowAdapter.__new__(RealCP2KWorkflowAdapter)
+            adapter.plan = SimpleNamespace(
+                analysis={
+                    "operation": "md.rdf",
+                    "operation_version": "1.0.0",
+                    "selected_input_artifact_ids": ["ART-TRAJ-001"],
+                    "parameters": {"bins": 100},
+                    "confirmed_metadata": {"temperature_K": 300},
+                },
+                scientific_question="Compute RDF from the selected trajectory",
+            )
+            adapter.da_project_root = Path(tmp)
+            adapter.da_api = SimpleNamespace()
+            adapter.da = da
+            adapter._prepared = {}
+            reference = {
+                "job_record_id": "jobrec-md-001",
+                "scheduler_job_id": "90010",
+                "workflow_run_id": "wf-md-001",
+                "project_run_id": "project-md-001",
+                "task_id": "md-task",
+                "stage_id": "MD_ANALYSIS",
+                "backend_id": "ucas",
+            }
+            from pipeline_contracts.job_records import build_job_artifact_manifest
+            manifest, digest = build_job_artifact_manifest(reference, [
+                {
+                    "artifact_id": "ART-TRAJ-001",
+                    "sha256": "a" * 64,
+                    "format_id": "extxyz",
+                    "role": "position_trajectory",
+                    "size_bytes": 100,
+                    "parent_artifact_ids": [],
+                    "direction": "input",
+                },
+                {
+                    "artifact_id": "ART-STDOUT-001",
+                    "sha256": "b" * 64,
+                    "format_id": "text",
+                    "role": "stdout",
+                    "size_bytes": 20,
+                    "parent_artifact_ids": [],
+                    "direction": "output",
+                },
+            ])
+            result = adapter.analyze({
+                "task_id": "md-task",
+                "_job_record_id": reference["job_record_id"],
+                "_job_artifacts": manifest["artifacts"],
+                "_job_artifact_manifest_sha256": digest,
+                "_job_reference": reference,
+                "_job_producer_provenance": {
+                    "project_run_id": "project-md-001",
+                    "manifest_sha256": "c" * 64,
+                    "source_document_sha256": "d" * 64,
+                    "calculation_plan_id": "plan-md-001",
+                    "calculation_plan_sha256": "e" * 64,
+                    "model_artifact_id": "ART-MODEL-MD-001",
+                    "model_artifact_sha256": "f" * 64,
+                },
+            }, ())
+            self.assertEqual(result.status, "COMPLETED", result.diagnostics)
+            self.assertEqual(da.analysis_request.operation, "md.rdf")
+            self.assertEqual(
+                [item.artifact_id for item in da.analysis_request.input_artifacts],
+                ["ART-TRAJ-001"],
+            )
+            self.assertEqual(da.analysis_request.parameters["bins"], 100)
+            self.assertEqual(
+                result.analysis_receipt["job_artifact_manifest_sha256"], digest
+            )
 
     def test_retrieved_cp2k_output_registered_and_resolved_before_analysis(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -25,7 +25,9 @@ The following identifiers are distinct and must not be substituted for one anoth
 | `scheduler_job_id` | Scheduler-issued Job identifier | HPC adapter submit/reconcile result |
 | `backend_id` | Scheduler/backend identity | Real adapter configuration |
 
-The current Project Manifest schema does not require a `manifest_id`. If neither a persisted Manifest field nor a Project stage provides one, Pipeline stores `NULL` and reports `manifest_id (not exposed by the current Project Manifest lifecycle)`. It does not derive an ID from a path or silently substitute the SHA. Missing source lineage keeps `job_record_ready=false`, even when the Artifact Manifest itself has been frozen.
+The current Project Manifest schema does not require a `manifest_id`. If neither a persisted Manifest field nor a Project stage provides one, Pipeline stores `NULL`; this is **not** missing lineage and does not block readiness. The content-addressed source identity is `project_run_id + manifest_sha256`; Pipeline never derives an ID from a path or substitutes a hash into `manifest_id`.
+
+The original DOCX digest is mandatory. When DOCX ingest exposes `source_sha256` and/or `frozen_docx_sha256), and the persisted Manifest exposes `source_document.sha256`, Pipeline compares every available value. A disagreement is recorded as a lineage conflict, suppresses `source_document_sha256`, and keeps `job_record_ready=false`. Matching values are normalized to lowercase and retained as the source-document SHA.
 
 ## SQLite persistence and migration
 
@@ -127,6 +129,14 @@ Two readiness fields are intentionally separate:
 - `job_record_ready`: `manifest_ready` **and** the complete Project/Manifest/Word/CalculationPlan/model source chain is present.
 
 The Controller only permits Data_analysis consumption when `job_record_ready=true`.
+
+## Data_analysis Job-scoped Analysis handoff
+
+The caller contract is `pipeline-job-analysis` v1.0.0, with public entry point
+`data_analysis.pipeline_api.run_job_analysis(request, *, project_root)`.
+See [JOB_SCOPED_DATA_ANALYSIS_V1.0.0.md](JOB_SCOPED_DATA_ANALYSIS_V1.0.0.md)
+for the request/response mapping and Task result receipt. A real Job Record never
+falls back to the legacy unscoped DFT API.
 
 ## Data_analysis handoff boundary
 

@@ -181,15 +181,35 @@ class ProjectLifecycle:
             or freeze_outputs.get("sha256")
             or approval_outputs.get("structure_sha256")
         )
+        # DOCX ingest and the persisted Project Manifest are independent records.
+        # Compare every available original-document digest instead of silently
+        # selecting one when the records disagree.
+        source_candidates = [
+            ("DOCX_INGEST.source_sha256", docx_outputs.get("source_sha256")),
+            ("DOCX_INGEST.frozen_docx_sha256", docx_outputs.get("frozen_docx_sha256")),
+            ("Project Manifest source_document.sha256", source_document.get("sha256")),
+        ]
+        source_candidates = [
+            (label, value.strip().lower())
+            for label, value in source_candidates
+            if isinstance(value, str) and value.strip()
+        ]
+        distinct_source_hashes = {value for _, value in source_candidates}
+        lineage_conflicts = []
+        if len(distinct_source_hashes) > 1:
+            lineage_conflicts.append(
+                "Original DOCX SHA-256 differs between "
+                + ", ".join(label for label, _ in source_candidates)
+            )
+        source_document_sha256 = (
+            source_candidates[0][1] if source_candidates and not lineage_conflicts else None
+        )
         return {
             "project_run_id": run_id,
             "manifest_id": manifest_id,
             "manifest_sha256": manifest_sha,
-            "source_document_sha256": (
-                docx_outputs.get("source_sha256")
-                or docx_outputs.get("frozen_docx_sha256")
-                or source_document.get("sha256")
-            ),
+            "source_document_sha256": source_document_sha256,
+            "lineage_conflicts": lineage_conflicts,
             "calculation_plan_id": plan.plan_id,
             "calculation_plan_sha256": plan.sha256,
             "model_artifact_id": model_artifact_id,

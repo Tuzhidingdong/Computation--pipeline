@@ -168,11 +168,11 @@ class JobArtifactManifestTests(unittest.TestCase):
         missing = missing_lineage_fields(context)
         self.assertIn("manifest_sha256 (missing or invalid SHA-256)", missing)
 
-    def test_missing_manifest_identity_keeps_manifest_unready_for_consumers(self):
+    def test_missing_manifest_identity_is_allowed_with_content_addressed_lineage(self):
         with tempfile.TemporaryDirectory() as tmp:
             plan = example_plan()
             context = source_context(plan)
-            context["manifest_id"] = None
+            context.pop("manifest_id", None)
             store = WorkflowStore(Path(tmp) / "state.sqlite")
             self.addCleanup(store.close)
             run_id = store.create_run(plan, "real", job_context=context)
@@ -184,9 +184,11 @@ class JobArtifactManifestTests(unittest.TestCase):
                 expected_output_roles=("cp2k_output", "optimized_structure"),
             )
             self.assertTrue(record["manifest_ready"])
-            self.assertFalse(record["provenance_complete"])
-            self.assertFalse(record["job_record_ready"])
-            self.assertIn("manifest_id (not exposed by the current Project Manifest lifecycle)", record["missing_lineage"])
+            self.assertTrue(record["provenance_complete"])
+            self.assertTrue(record["job_record_ready"])
+            self.assertIsNone(record["manifest_id"])
+            self.assertEqual(record["manifest_sha256"], "c" * 64)
+            self.assertEqual(record["source_document_sha256"], "d" * 64)
 
     def test_frozen_manifest_is_immutable_and_digest_changes_with_membership(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -527,6 +529,25 @@ class JobArtifactManifestTests(unittest.TestCase):
             )
             self.assertIsNone(lifecycle.job_record_context(missing_id_run, plan)["manifest_id"])
 
+    def test_project_lifecycle_blocks_conflicting_original_docx_hashes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = WorkflowStore(Path(tmp) / "state.sqlite")
+            self.addCleanup(store.close)
+            lifecycle = ProjectLifecycle(store)
+            plan = example_plan()
+            run_id = lifecycle.create(
+                "project-contract-conflict",
+                {"source_document": {"sha256": "d" * 64}},
+            )
+            lifecycle.transition(run_id, "DOCX_INGEST", "COMPLETED", outputs={
+                "source_sha256": "e" * 64,
+            })
+            context = lifecycle.job_record_context(run_id, plan)
+            self.assertIsNone(context["source_document_sha256"])
+            self.assertTrue(context["lineage_conflicts"])
+            missing = missing_lineage_fields(context)
+            self.assertTrue(any(item.startswith("lineage conflict:") for item in missing))
+
     def test_create_run_joins_existing_transaction_without_nested_begin(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = WorkflowStore(Path(tmp) / "state.sqlite")
@@ -558,7 +579,7 @@ class JobArtifactManifestTests(unittest.TestCase):
             self.assertEqual(context["context"]["calculation_plan_id"], plan.plan_id)
             self.assertEqual(context["context"]["calculation_plan_sha256"], plan.sha256)
             self.assertIsNone(context["context"]["project_run_id"])
-            self.assertIn("manifest_id (not exposed by the current Project Manifest lifecycle)", context["missing_lineage"])
+            self.assertIn("project_run_id", context["missing_lineage"])
 
     def test_analysis_request_carries_same_job_manifest_and_checks_selected_inputs(self):
         reference = {
@@ -592,6 +613,7 @@ class JobArtifactManifestTests(unittest.TestCase):
             job_artifacts=tuple(members["artifacts"]),
             job_artifact_manifest_sha256=digest,
             job_reference=reference,
+            operation_version="1.0.0",
             producer_provenance={
                 "project_run_id": "project-analysis-1",
                 "manifest_id": "manifest-analysis-1",
@@ -625,6 +647,7 @@ class JobArtifactManifestTests(unittest.TestCase):
                 job_artifacts=tuple(members["artifacts"]),
                 job_artifact_manifest_sha256="0" * 64,
                 job_reference=reference,
+                operation_version="1.0.0",
                 producer_provenance={
                     "project_run_id": "project-analysis-1",
                     "manifest_id": "manifest-analysis-1",
@@ -656,6 +679,7 @@ class JobArtifactManifestTests(unittest.TestCase):
                 job_artifacts=tuple(members["artifacts"]),
                 job_artifact_manifest_sha256=digest,
                 job_reference=reference,
+                operation_version="1.0.0",
                 producer_provenance={"project_run_id": "project-analysis-1"},
             )
 
@@ -669,6 +693,7 @@ class JobArtifactManifestTests(unittest.TestCase):
                 job_artifacts=tuple(members["artifacts"]),
                 job_artifact_manifest_sha256=digest,
                 job_reference=reference,
+                operation_version="1.0.0",
                 producer_provenance={
                     "project_run_id": "project-analysis-1",
                     "manifest_id": "manifest-analysis-1",

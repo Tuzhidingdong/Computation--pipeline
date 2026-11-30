@@ -5,7 +5,9 @@ import hashlib
 import importlib
 import json
 import os
+import re
 import shutil
+import subprocess
 import sys
 import uuid
 from pathlib import Path
@@ -23,6 +25,7 @@ from .real_adapters import RealCSTAdapter, RealDataAnalysisAdapter, load_data_an
 from .runtime_config import load_runtime_config, validate_runtime_for_backend
 from .workflow import ExecutionResult
 from .prepared_input import validate_prepared_input_handoff
+from .job_records import JOB_RECORD_SCHEMA_VERSION
 
 
 class RealWorkflowUnavailable(RuntimeError):
@@ -41,6 +44,44 @@ def _add_source_root(path: str | None) -> None:
 
 def _sha(path: Path) -> str:
     return sha256_file(path)
+
+
+def _pipeline_producer_identity() -> dict[str, str]:
+    """Identify the exact Pipeline checkout that is issuing the Job Analysis request."""
+    repository_root = Path(__file__).resolve().parents[1]
+
+    def git_value(*args: str) -> str | None:
+        try:
+            completed = subprocess.run(
+                ["git", "-C", str(repository_root), *args],
+                check=True, capture_output=True, text=True, timeout=5,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        value = completed.stdout.strip()
+        return value or None
+
+    repository = os.environ.get("GITHUB_REPOSITORY") or "Tuzhidingdong/Computation--pipeline"
+    branch = (
+        os.environ.get("GITHUB_HEAD_REF")
+        or os.environ.get("GITHUB_REF_NAME")
+        or git_value("branch", "--show-current")
+    )
+    commit = git_value("rev-parse", "HEAD") or os.environ.get("GITHUB_SHA")
+    if not branch:
+        raise RealWorkflowUnavailable(
+            "Cannot identify the Pipeline producer branch; set GITHUB_HEAD_REF/GITHUB_REF_NAME or run from a named Git branch."
+        )
+    if not commit or not re.fullmatch(r"[0-9a-fA-F]{40,64}", commit):
+        raise RealWorkflowUnavailable(
+            "Cannot identify the exact Pipeline producer commit; refusing an untraceable Job Analysis request."
+        )
+    return {
+        "pipeline_repository": repository,
+        "pipeline_branch": branch,
+        "pipeline_commit": commit.lower(),
+        "job_record_schema_version": JOB_RECORD_SCHEMA_VERSION,
+    }
 
 
 def _file_uri_path(uri: str) -> Path:
@@ -1196,76 +1237,167 @@ class RealCP2KWorkflowAdapter:
                 raise RealWorkflowUnavailable("Data_analysis Job Record reference does not match the selected Job Record ID")
             if not producer_provenance:
                 raise RealWorkflowUnavailable("Data_analysis Job Record source provenance is missing")
-            cp2k_output = next((x for x in artifacts if x.get("kind") == "cp2k_output"), None)
-            if cp2k_output is None:
-                raise RealWorkflowUnavailable("Data_analysis requires the registered CP2K output Artifact")
-            output_member = next(
-                (
+
+            analysis_config = dict(self.plan.analysis or {})
+            operation_id = str(
+                analysis_config.get("operation_id")
+                or analysis_config.get("operation")
+                or "dft.artifact.read"
+            )
+            selected_ids = analysis_config.get("selected_input_artifact_ids")
+            if selected_ids is None:
+                if operation_id != "dft.artifact.read":
+                    raise RealWorkflowUnavailable(
+                        f"{operation_id} requires explicit analysis.selected_input_artifact_ids; Pipeline will not guess MD/operation inputs."
+                    )
+                candidates = [
                     item for item in job_artifacts
-                    if item.get("artifact_id") == cp2k_output.get("artifact_id")
-                    and item.get("direction") == "output"
-                    and item.get("role") == "cp2k_output"
-                ),
-                None,
-            )
-            if output_member is None:
-                raise RealWorkflowUnavailable(
-                    "CP2K output Artifact is not a registered output member of the same-Job Manifest"
+                    if item.get("direction") == "output" and item.get("role") == "cp2k_output"
+                ]
+                if len(candidates) != 1:
+                    raise RealWorkflowUnavailable(
+                        "dft.artifact.read requires exactly one registered cp2k_output member or an explicit selected_input_artifact_ids."
+                    )
+                selected_ids = [candidates[0]["artifact_id"]]
+            if not isinstance(selected_ids, (list, tuple)) or not selected_ids:
+                raise RealWorkflowUnavailable("analysis.selected_input_artifact_ids must be a non-empty ID list.")
+            if any(not isinstance(item, str) or not item.strip() for item in selected_ids):
+                raise RealWorkflowUnavailable("analysis.selected_input_artifact_ids contains an invalid Artifact ID.")
+            if len(set(selected_ids)) != len(selected_ids):
+                raise RealWorkflowUnavailable("analysis.selected_input_artifact_ids contains duplicate Artifact IDs.")
+
+            members_by_id = {item.get("artifact_id"): item for item in job_artifacts}
+            selected_members = []
+            for artifact_id in selected_ids:
+                member = members_by_id.get(artifact_id)
+                if member is None:
+                    raise RealWorkflowUnavailable(
+                        f"Selected Artifact {artifact_id!r} is not in the complete same-Job Manifest."
+                    )
+                selected_members.append(member)
+            selected_artifacts = tuple(
+                ArtifactRef(
+                    artifact_id=str(item["artifact_id"]),
+                    sha256=str(item["sha256"]),
+                    format_id=str(item["format_id"]),
+                    source_system="Data_analysis",
+                    size_bytes=item["size_bytes"],
+                    parent_artifact_ids=tuple(item["parent_artifact_ids"]),
                 )
-            if str(output_member.get("sha256") or "").lower() != str(cp2k_output.get("sha256") or "").lower():
-                raise RealWorkflowUnavailable("CP2K output SHA-256 differs from the same-Job Manifest member")
-            artifact = ArtifactRef(
-                artifact_id=str(output_member["artifact_id"]),
-                sha256=str(output_member["sha256"]),
-                format_id=str(output_member["format_id"]),
-                source_system="Data_analysis",
-                size_bytes=output_member["size_bytes"],
-                parent_artifact_ids=tuple(output_member["parent_artifact_ids"]),
+                for item in selected_members
             )
+
+            operation_version = analysis_config.get("operation_version")
+            if not operation_version:
+                descriptor = None
+                for getter_name in ("get_job_operation", "get_operation", "get_dft_operation"):
+                    getter = getattr(self.da_api, getter_name, None)
+                    if callable(getter):
+                        try:
+                            descriptor = getter(operation_id)
+                        except (KeyError, LookupError, ValueError):
+                            descriptor = None
+                        if isinstance(descriptor, Mapping) and descriptor.get("operation_version"):
+                            break
+                operation_version = (
+                    descriptor.get("operation_version")
+                    if isinstance(descriptor, Mapping) else None
+                )
+            if not isinstance(operation_version, str) or not operation_version.strip():
+                raise RealWorkflowUnavailable(
+                    f"Data_analysis has not published an operation_version for {operation_id!r}; Pipeline will not invent one."
+                )
+
+            producer_provenance.update(_pipeline_producer_identity())
             context = self._prepared.get(str(task["task_id"]), {})
-            structure_id = context.get("structure_artifact_id")
-            structure_sha = context.get("structure_sha256")
+            structure_metadata = {
+                "structure_artifact_id": context.get("structure_artifact_id"),
+                "structure_sha256": context.get("structure_sha256"),
+                "environment": {"cp2k_version": str(task.get("tool_version"))},
+            }
+            parameters = dict(analysis_config.get("parameters") or {})
+            if operation_id == "dft.artifact.read":
+                parameters.setdefault("reader_id", analysis_config.get("reader_id", "cp2k-output-tools"))
             request = AnalysisRequest(
                 task_id=str(task["task_id"]) + "-analysis",
-                operation="dft.artifact.read",
-                input_artifacts=(artifact,),
+                operation=operation_id,
+                input_artifacts=selected_artifacts,
                 analysis_task={
-                    "operation_id": self.plan.analysis.get("operation", "dft.artifact.read"),
+                    "operation_id": operation_id,
                     "question": self.plan.scientific_question,
                 },
-                parameters={
-                    "reader_id": self.plan.analysis.get("reader_id", "cp2k-output-tools"),
-                    "format_id": "cp2k_output",
-                },
-                structure_metadata={
-                    "structure_artifact_id": structure_id,
-                    "structure_sha256": structure_sha,
-                    "environment": {"cp2k_version": str(task.get("tool_version"))},
-                },
-                upstream_job_reference=str(task.get("_upstream_job_reference") or ""),
-                job_record_id=task.get("_job_record_id"),
-                job_artifacts=tuple(dict(item) for item in (task.get("_job_artifacts") or ())),
+                parameters=parameters,
+                structure_metadata=structure_metadata,
+                metadata=dict(analysis_config.get("confirmed_metadata") or {}),
+                upstream_job_reference=str(task.get("_upstream_job_reference") or job_reference.get("scheduler_job_id") or ""),
+                job_record_id=job_record_id,
+                job_artifacts=job_artifacts,
                 job_artifact_manifest_sha256=job_manifest_sha256,
                 job_reference=job_reference,
                 producer_provenance=producer_provenance,
+                operation_version=operation_version,
+                output_policy=dict(analysis_config.get("output_policy") or {}),
             )
             outcome = self.da.analyze(request)
             successful = outcome.status in {TaskStatus.SUCCEEDED, TaskStatus.WARNING}
             if not successful or not outcome.analysis_run_id or not outcome.evidence_package:
-                raise RealWorkflowUnavailable(outcome.error or "Data_analysis did not return Analysis Run and Evidence Package")
+                raise RealWorkflowUnavailable(
+                    outcome.error or "Data_analysis did not return a validated AnalysisRun and Evidence Package."
+                )
+            job_request = outcome.result.get("job_analysis_request")
+            job_response = outcome.result.get("job_analysis_response")
+            if not isinstance(job_request, Mapping) or not isinstance(job_response, Mapping):
+                raise RealWorkflowUnavailable(
+                    "Job-scoped adapter did not retain the validated request/response receipt."
+                )
+            evidence = dict(outcome.evidence_package)
+            receipt = {
+                "contract_id": job_request["contract_id"],
+                "contract_version": job_request["contract_version"],
+                "request_id": job_request["request_id"],
+                "idempotency_key": job_request["idempotency_key"],
+                "job_record_id": job_record_id,
+                "job_reference": job_reference,
+                "job_artifact_manifest_sha256": job_manifest_sha256,
+                "producer_provenance": producer_provenance,
+                "operation": dict(job_response["operation"]),
+                "analysis_run_id": outcome.analysis_run_id,
+                "analysis_run_locator": job_response["analysis_run_locator"],
+                "consumed_input_artifacts": list(job_response["consumed_input_artifacts"]),
+                "derived_artifacts": list(job_response["derived_artifacts"]),
+                "qc": dict(outcome.qc),
+                "evidence_package": evidence,
+                "warnings": list(outcome.warnings),
+                "blocking_reasons": list(job_response.get("blocking_reasons") or []),
+                "response": dict(job_response),
+            }
+            # The WorkflowStore persists ExecutionResult.__dict__ as JSON in the
+            # existing Task result_json column; this receipt is the durable handoff.
+            json.dumps(receipt, ensure_ascii=False, sort_keys=True, allow_nan=False)
             return ExecutionResult(
                 status="COMPLETED",
+                job_id=str(job_reference.get("scheduler_job_id") or task.get("_upstream_job_reference") or ""),
                 output_artifacts=tuple({
-                    "artifact_id": x.artifact_id, "sha256": x.sha256, "kind": "analysis_derived"
+                    "artifact_id": x.artifact_id,
+                    "sha256": x.sha256,
+                    "format_id": x.format_id,
+                    "parent_artifact_ids": list(x.parent_artifact_ids),
+                    "kind": "analysis_derived",
                 } for x in outcome.output_artifacts),
                 analysis_run_id=outcome.analysis_run_id,
-                evidence_package_id=outcome.evidence_package.get("evidence_package_id"),
+                evidence_package_id=evidence.get("evidence_package_id"),
                 execution_mode="real",
-                qc={"qc_status": outcome.qc_status, "warnings": list(outcome.warnings)},
+                qc={
+                    "qc_status": outcome.qc_status,
+                    "qc": dict(outcome.qc),
+                    "warnings": list(outcome.warnings),
+                },
+                analysis_receipt=receipt,
             )
         except Exception as exc:
             return ExecutionResult(
-                status="FAILED_PERMANENT", diagnostics=(f"{type(exc).__name__}: {exc}",),
+                status="FAILED_PERMANENT",
+                diagnostics=(f"{type(exc).__name__}: {exc}",),
                 execution_mode="real",
             )
 

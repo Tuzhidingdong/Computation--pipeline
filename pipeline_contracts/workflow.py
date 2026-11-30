@@ -25,6 +25,7 @@ class ExecutionResult:
     state_trace: tuple[str,...]=()
     execution_mode: str="mock"
     runtime: Mapping[str,Any]=field(default_factory=dict)
+    analysis_receipt: Mapping[str,Any]=field(default_factory=dict)
 
 class JobSubmissionInterrupted(ConnectionError):
     def __init__(self,job_id,message):

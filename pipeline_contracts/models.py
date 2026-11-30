@@ -172,6 +172,8 @@ class AnalysisRequest:
     job_artifact_manifest_sha256: str | None = None
     job_reference: Mapping[str, Any] = field(default_factory=dict)
     producer_provenance: Mapping[str, Any] = field(default_factory=dict)
+    operation_version: str | None = None
+    output_policy: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         _require_text("analysis.task_id", self.task_id)
@@ -186,6 +188,7 @@ class AnalysisRequest:
         _require_mapping("analysis.parameters", self.parameters)
         _require_mapping("structure_metadata", self.structure_metadata)
         _require_mapping("analysis.metadata", self.metadata)
+        _require_mapping("analysis.output_policy", self.output_policy)
         if self.job_record_id is not None:
             _require_text("analysis.job_record_id", self.job_record_id)
         if self.job_artifact_manifest_sha256 is not None and not _SHA256_RE.fullmatch(
@@ -204,10 +207,9 @@ class AnalysisRequest:
                 raise ContractError("analysis.job_reference does not identify the supplied job_record_id")
             _require_mapping("analysis.producer_provenance", self.producer_provenance)
             required_provenance = (
-                "project_run_id", "manifest_id", "manifest_sha256",
-                "source_document_sha256", "calculation_plan_id",
-                "calculation_plan_sha256", "model_artifact_id",
-                "model_artifact_sha256",
+                "project_run_id", "manifest_sha256", "source_document_sha256",
+                "calculation_plan_id", "calculation_plan_sha256",
+                "model_artifact_id", "model_artifact_sha256",
             )
             missing_provenance = [
                 key for key in required_provenance
@@ -218,8 +220,14 @@ class AnalysisRequest:
                 raise ContractError(
                     "analysis producer provenance is incomplete: " + ", ".join(missing_provenance)
                 )
+            optional_manifest_id = self.producer_provenance.get("manifest_id")
+            if optional_manifest_id is not None:
+                _require_text("analysis producer_provenance.manifest_id", optional_manifest_id)
             if self.producer_provenance["project_run_id"] != self.job_reference.get("project_run_id"):
                 raise ContractError("analysis producer project_run_id differs from the Job Record reference")
+            if self.operation_version is None:
+                raise ContractError("job-scoped AnalysisRequest requires an explicit operation_version")
+            _require_text("analysis.operation_version", self.operation_version)
             for key in (
                 "manifest_sha256", "source_document_sha256",
                 "calculation_plan_sha256", "model_artifact_sha256",

@@ -149,9 +149,13 @@ def missing_lineage_fields(provenance: Mapping[str, Any]) -> list[str]:
         value = provenance.get(key)
         if not isinstance(value, str) or not _SHA256.fullmatch(value.lower()):
             missing.append(f"{key} (missing or invalid SHA-256)")
-    manifest_id = provenance.get("manifest_id")
-    if not isinstance(manifest_id, str) or not manifest_id.strip():
-        missing.append("manifest_id (not exposed by the current Project Manifest lifecycle)")
+    conflicts = provenance.get("lineage_conflicts")
+    if isinstance(conflicts, (list, tuple)):
+        missing.extend(
+            "lineage conflict: " + str(item)
+            for item in conflicts
+            if isinstance(item, str) and item.strip()
+        )
     model_id = provenance.get("model_artifact_id")
     model_sha = provenance.get("model_artifact_sha256")
     if not isinstance(model_id, str) or not model_id.strip():

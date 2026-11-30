@@ -301,7 +301,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertTrue(record["manifest_ready"])
             self.assertFalse(record["provenance_complete"])
             self.assertFalse(record["job_record_ready"])
-            self.assertIn("manifest_id (not exposed by the current Project Manifest lifecycle)",record["missing_lineage"])
+            self.assertIn("project_run_id",record["missing_lineage"])
             self.assertEqual(task["status"],"FAILED_PERMANENT")
             self.assertIn("JOB_ARTIFACT_MANIFEST_BLOCKED",[x["event"] for x in store.events(run_id)])
 
