@@ -970,7 +970,57 @@ class ProjectPipeline:
             )
             target_projection = revision_metadata.get("target_scope_projection")
             if isinstance(target_projection, Mapping):
+                parent_run_id = str(target_projection.get("parent_project_run_id") or "")
+                parent_project_id = str(target_projection.get("parent_project_id") or "")
+                expected_parent_inventory_sha = str(
+                    target_projection.get("parent_inventory_sha256") or ""
+                )
+                expected_parent_target_id = str(target_projection.get("target_id") or "")
+                identity_projection = target_projection.get("target_identity")
+                if (
+                    not parent_run_id or not parent_project_id
+                    or not expected_parent_inventory_sha or not expected_parent_target_id
+                    or not isinstance(identity_projection, Mapping)
+                ):
+                    raise ValueError("target-scoped child revision is missing its parent Inventory identity projection")
+                parent_inventory_path = (
+                    self._run_root(parent_run_id) / "structure_inventory.json"
+                ).resolve(strict=True)
+                parent_inventory = _load_json_mapping(
+                    parent_inventory_path, label="parent Structure Inventory",
+                )
+                validate_structure_inventory(parent_inventory)
+                if (
+                    parent_inventory.get("project_run_id") != parent_run_id
+                    or parent_inventory.get("project_id") != parent_project_id
+                    or parent_inventory.get("inventory_sha256") != expected_parent_inventory_sha
+                ):
+                    raise ValueError("target-scoped child parent Inventory identity/SHA does not match its projection")
+                parent_targets = [
+                    item for item in parent_inventory.get("targets", [])
+                    if isinstance(item, Mapping)
+                    and item.get("target_id") == expected_parent_target_id
+                ]
+                if len(parent_targets) != 1:
+                    raise ValueError("target-scoped child projection does not resolve one exact parent target")
+                parent_target = parent_targets[0]
+                expected_identity = {
+                    field: parent_target.get(field) for field in identity_projection
+                }
+                if canonical_sha256(expected_identity) != canonical_sha256(dict(identity_projection)):
+                    raise ValueError("target-scoped child projected target identity differs from the parent Inventory")
                 expected_record_sha = str(target_projection.get("source_record_sha256") or "")
+                expected_source_path = str(target_projection.get("source_manifest_path") or "")
+                parent_source_matches = [
+                    source for source in parent_target.get("source_records", [])
+                    if isinstance(source, Mapping)
+                    and source.get("source_type") == "manifest"
+                    and source.get("source_path") == expected_source_path
+                    and isinstance(source.get("raw_record"), Mapping)
+                    and canonical_sha256(source["raw_record"]) == expected_record_sha
+                ]
+                if len(parent_source_matches) != 1:
+                    raise ValueError("target-scoped child source record does not match the exact parent Manifest target record")
                 matches = [
                     item for item in inventory.get("targets", [])
                     if isinstance(item, Mapping) and any(
