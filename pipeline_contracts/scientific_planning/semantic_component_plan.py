@@ -181,6 +181,18 @@ def _is_forbidden_key(key: Any) -> bool:
     )
 
 
+def _is_safe_field_path(value: Any) -> bool:
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,200}", value):
+        return False
+    if "/" in value or "\\" in value:
+        return False
+    parts = value.split(".")
+    return (
+        all(part not in {"", ".", ".."} for part in parts)
+        and not any(_is_forbidden_key(part) for part in parts)
+    )
+
+
 def _reject_forbidden_keys(value: Any, path: str = "$") -> None:
     if isinstance(value, Mapping):
         for key, child in value.items():
@@ -763,14 +775,8 @@ def compile_component_plan(
             for value in candidate.get("parameter_paths", []):
                 path_value = str(value)
                 parts = path_value.split(".")
-                if (
-                    not re.fullmatch(r"[A-Za-z0-9_.-]{1,160}", path_value)
-                    or "/" in path_value or "\\" in path_value
-                    or any(part in {"", ".", ".."} for part in parts)
-                ):
-                    raise ValueError("candidate request parameter_paths must be bounded dotted field paths, not arbitrary paths or commands")
-                if any(_is_forbidden_key(token) for token in parts):
-                    raise ValueError("candidate request parameter_paths may not identify atomistic or electronic-state fields")
+                if not _is_safe_field_path(path_value) or len(path_value) > 160:
+                    raise ValueError("candidate request parameter_paths must be bounded dotted field paths, not arbitrary paths, commands or atomistic/electronic fields")
         for constraint in proposal.get("constraints", []):
             kind, ref = constraint["source_kind"], constraint["source_ref"]
             valid_source = {
@@ -781,6 +787,8 @@ def compile_component_plan(
             }.get(kind, False)
             if not valid_source:
                 raise ValueError(f"constraint source {kind}:{ref} does not resolve to the selected target's verified context")
+            if not _is_safe_field_path(constraint["field_path"]):
+                raise ValueError("constraint field_path must be a bounded dotted semantic field path")
             if kind == "EVIDENCE_REF" and ref not in constraint.get("evidence_ids", []):
                 raise ValueError("constraint source_ref must also be listed in the constraint's EvidenceRef IDs")
         if any(ref not in decision_ids for ref in proposal.get("decision_record_refs", [])):
@@ -893,6 +901,19 @@ def compile_component_plan(
                 and isinstance(choice.get("policy_ref"), str)
                 and choice["policy_ref"] in approved_policy_sha256s
                 and "value" in choice):
+            if not _is_safe_field_path(choice["field_path"]):
+                return _blocked({
+                    "code": "SEMANTIC_POLICY_CHOICE_INVALID",
+                    "message": "Approved policy choice contains an unsafe or atomistic field path.",
+                })
+            try:
+                _reject_forbidden_keys(choice["value"])
+                _reject_atomistic_text(choice["value"])
+            except ValueError as exc:
+                return _blocked({
+                    "code": "SEMANTIC_POLICY_CHOICE_INVALID",
+                    "message": str(exc),
+                })
             approved_policy_choices.append({
                 "field_path": str(choice["field_path"]),
                 "value": deepcopy(choice["value"]),
@@ -907,8 +928,8 @@ def compile_component_plan(
     ) -> None:
         if not _is_sha(source_sha256):
             return
-        if any(_is_forbidden_key(token) for token in parameter_path.split(".")):
-            raise ValueError("parameter source path contains an atomistic/electronic field")
+        if not _is_safe_field_path(parameter_path):
+            raise ValueError("parameter source path is not a bounded semantic field path")
         source = {
             "parameter_path": parameter_path,
             "source_kind": source_kind,
@@ -938,10 +959,10 @@ def compile_component_plan(
                 str(evidence_by_id[evidence_id].get("source_sha256") or ""),
                 proposal["topology_intent"],
             )
-    for role in component_roles:
+    for index, role in enumerate(component_roles, start=1):
         for evidence_id in role["evidence_ids"]:
             add_parameter_source(
-                f"component_roles.{role['role']}", "EVIDENCE_REF", evidence_id,
+                f"component_roles.role_{index:03d}", "EVIDENCE_REF", evidence_id,
                 str(evidence_by_id[evidence_id].get("source_sha256") or ""), role,
             )
     for candidate in candidate_requests:
