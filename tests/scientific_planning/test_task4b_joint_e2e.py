@@ -968,7 +968,10 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                         and item.get("status") == "APPROVED_BY_USER"
                     ]
                     self.assertEqual(len(retained), 1)
-                    self.assertEqual(call_order[-3:], ["T1", "T2", "T3"])
+                    # Inventory re-reads T1 after approval before T3.
+                    # Assert stage order, not adjacency of the final three calls.
+                    self.assertLess(call_order.index("T1"), call_order.index("T2"))
+                    self.assertLess(call_order.index("T2"), call_order.index("T3"))
                     self.assertEqual(task3_results[0]["status"], "STRUCTURES_BUILT")
                     self.assertEqual(len(api.registrations), 1)
                     self.assertFalse(final_result["workflow_created"])
