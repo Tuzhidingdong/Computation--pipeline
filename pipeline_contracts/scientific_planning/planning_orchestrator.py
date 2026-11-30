@@ -2395,6 +2395,22 @@ def prepare_manifest_model_planning(
     if not isinstance(planner_result, Mapping):
         raise TypeError("Task 2 ModelRecipe planner must return a Mapping")
     planner_result = dict(planner_result)
+    component_plan_result = planner_result.get("component_plan_result")
+    if isinstance(component_plan_result, Mapping):
+        component_plan_result = dict(component_plan_result)
+    else:
+        component_plan_result = None
+    # The original PlanningBundle and ModelRecipe result are immutable. Keep
+    # the semantic ComponentPlan as a separate, SHA-addressed handoff so a
+    # post-selection compile can never rewrite a previously frozen Task 2 file.
+    core_planner_result = {
+        key: deepcopy(value)
+        for key, value in planner_result.items()
+        if key not in {
+            "component_plan_result", "component_plan", "component_plan_status",
+            "component_plan_sha256", "semantic_provider",
+        }
+    }
     if approved_decisions:
         application_error = _approved_decision_consumption_error(planner_result, approved_decisions)
         if application_error:
@@ -2439,23 +2455,39 @@ def prepare_manifest_model_planning(
         data_analysis_api=data_analysis_api,
         data_analysis_project_root=data_analysis_project_root,
         manifest_planning_input=planning_input,
-        model_recipe_planner_result=planner_result,
+        model_recipe_planner_result=core_planner_result,
         decision_overrides=planning_decision_overrides,
         defer_model_generation=True,
     )
     planning_directory = Path(planning_result["planning_directory"])
     component_plan_path = None
-    component_plan = planner_result.get("component_plan")
-    if isinstance(component_plan, Mapping):
-        component_plan = dict(component_plan)
-        component_plan_directory = run_root / "component_plans"
+    component_plan_result_path = None
+    component_plan = (
+        dict(component_plan_result["component_plan"])
+        if isinstance(component_plan_result, Mapping)
+        and isinstance(component_plan_result.get("component_plan"), Mapping)
+        else None
+    )
+    component_plan_directory = run_root / "component_plans"
+    if component_plan is not None:
         component_plan_directory.mkdir(parents=True, exist_ok=True)
         component_plan_path = component_plan_directory / (
             f"{component_plan['plan_id']}-{component_plan['plan_sha256']}.json"
         )
         write_immutable_json(component_plan_path, component_plan)
         component_plan_path = str(component_plan_path)
-    write_immutable_json(planning_directory / "model_recipe_planning_result.json", planner_result)
+    if isinstance(component_plan_result, Mapping):
+        component_plan_directory.mkdir(parents=True, exist_ok=True)
+        component_plan_result_sha256 = canonical_sha256(component_plan_result)
+        component_plan_result_path = component_plan_directory / (
+            f"result-{component_plan_result_sha256}.json"
+        )
+        write_immutable_json(component_plan_result_path, component_plan_result)
+        component_plan_result_path = str(component_plan_result_path)
+    write_immutable_json(
+        planning_directory / "model_recipe_planning_result.json",
+        core_planner_result,
+    )
     return {
         "status": planner_status,
         "planning": planning_result,
@@ -2468,11 +2500,19 @@ def prepare_manifest_model_planning(
             str((recipe.get("planning_metadata") or {}).get("object_sha256"))
             if isinstance(recipe, Mapping) else None
         ),
-        "component_plan": component_plan if isinstance(component_plan, Mapping) else None,
+        "component_plan_result": component_plan_result,
+        "component_plan_result_path": component_plan_result_path,
+        "component_plan_result_sha256": (
+            canonical_sha256(component_plan_result)
+            if isinstance(component_plan_result, Mapping) else None
+        ),
+        "component_plan": component_plan,
         "component_plan_path": component_plan_path,
         "component_plan_sha256": (
             str(component_plan.get("plan_sha256"))
             if isinstance(component_plan, Mapping) else None
         ),
-        "semantic_provider": deepcopy(planner_result.get("semantic_provider") or {"status": "NOT_REQUESTED"}),
+        "semantic_provider": deepcopy(
+            component_plan_result.get("provider") or {"status": "NOT_REQUESTED"}
+        ) if isinstance(component_plan_result, Mapping) else {"status": "NOT_REQUESTED"},
     }
