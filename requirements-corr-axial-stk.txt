@@ -1,0 +1,3 @@
+# Optional real-STK research prototype only; not a production Pipeline dependency.
+stk==2026.10.25.0
+ase==3.30.0
