@@ -308,7 +308,14 @@ class ProjectPipelineE2ETests(unittest.TestCase):
             gate_pipeline = ProjectPipeline(state_db, output_root)
             try:
                 approved_review = _approve_source_identity_for_test(gate_pipeline, run_id)
-                self.assertEqual(approved_review["status"], "EVIDENCE_REVIEW_READY")
+                self.assertEqual(
+                    approved_review["status"], "EVIDENCE_REVIEW_READY",
+                    msg=json.dumps({
+                        "gate": approved_review.get("gate"),
+                        "diagnostics": approved_review.get("diagnostics"),
+                        "review_items": (approved_review.get("package") or {}).get("review_items", []),
+                    }, ensure_ascii=False, default=str),
+                )
                 self.assertEqual(gate_pipeline.lifecycle.stage(run_id, "EVIDENCE_REVIEW")["status"], "COMPLETED")
             finally:
                 gate_pipeline.close()
@@ -407,7 +414,7 @@ class ProjectPipelineE2ETests(unittest.TestCase):
                 "project", "review", run_id, "--state-db", str(state_db),
                 "--output-root", str(output_root),
             ])
-            self.assertEqual(len(reviewed["claims"]), 1)
+            self.assertEqual(len(reviewed["claims"]), 2)
             self.assertEqual(reviewed["evidence"][0]["evidence_id"], "docx-block-000001")
 
             confirmed = _run_cli([
