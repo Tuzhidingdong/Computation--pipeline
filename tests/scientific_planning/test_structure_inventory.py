@@ -489,6 +489,26 @@ def test_project_run_inventory_and_user_selection_are_persisted_without_builder_
         )
         assert same_scope["status"] == "SELECTION_REUSED"
         assert same_scope["selection"]["selection_sha256"] == appended["selection"]["selection_sha256"]
+
+        # A changed retained Profile must fail before build_structure_inventory
+        # can write a new Inventory pointer/revision on an already-frozen Run.
+        retained_profile_bytes = profile_path.read_bytes()
+        inventory_pointer_bytes = (run_root / "structure_inventory.json").read_bytes()
+        inventory_revision_count = len(list((run_root / "structure_inventory_revisions").glob("inventory_revision_*.json")))
+        profile_path.write_text(json.dumps({**profile, "description": "SYNTHETIC_TEST changed"}),
+                                encoding="utf-8")
+        with pytest.raises(ValueError, match="Project Profile SHA changed"):
+            pipeline.select_structure_targets(
+                run_id, mode="ALL", target_ids=[],
+                selected_by="SYNTHETIC_TEST owner",
+                rationale="SYNTHETIC_TEST frozen source change must be read-only",
+                expected_inventory_sha256=generated["inventory_sha256"],
+            )
+        assert (run_root / "structure_inventory.json").read_bytes() == inventory_pointer_bytes
+        assert len(list((run_root / "structure_inventory_revisions").glob("inventory_revision_*.json"))) == inventory_revision_count
+        profile_path.write_bytes(retained_profile_bytes)
+        pipeline.validate_structure_selection(run_id)
+
         with pytest.raises(RuntimeError, match="immutable after MODEL_ARTIFACT_FREEZE"):
             pipeline.select_structure_targets(
                 run_id, mode="SPECIFIED", target_ids=[target_ids[0]],
@@ -497,15 +517,6 @@ def test_project_run_inventory_and_user_selection_are_persisted_without_builder_
                 expected_inventory_sha256=generated["inventory_sha256"],
             )
         assert len(list((run_root / "structure_selections").glob("selection_revision_*.json"))) == 2
-
-        # A changed retained Profile invalidates the Selection until the exact source is restored.
-        retained_profile_bytes = profile_path.read_bytes()
-        profile_path.write_text(json.dumps({**profile, "description": "SYNTHETIC_TEST changed"}),
-                                encoding="utf-8")
-        with pytest.raises(ValueError, match="Project Profile SHA changed"):
-            pipeline.validate_structure_selection(run_id)
-        profile_path.write_bytes(retained_profile_bytes)
-        pipeline.validate_structure_selection(run_id)
 
         # A later legitimate Manifest revision invalidates the old scope choice.
         revised = copy.deepcopy(manifest)
