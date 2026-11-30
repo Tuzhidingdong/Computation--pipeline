@@ -98,7 +98,7 @@ Observed synthetic artifact facts:
 - ASE search: 3 minima and 3 identity-mapped RMSD clusters. Two minima passed topology/fixed-atom/convergence/overlap gates and remain `UNAPPROVED_REVIEW_ONLY`; one minimum violated the declared Cu-Cu upper distance and was retained as `RETAINED_REJECTED_DIAGNOSTIC`, not promoted. Source atom arrays were restored only after atom count, element order, cell and PBC matched the original input.
 - The synthetic structure and EMT calculator are API/algorithm fixtures only. They are not CORR chemistry, not a Cu/Sn energy model, and not scientific approval.
 
-**Broader repository contract workflow:** run on this PR head is still in progress at report update time; its final result is not represented as a pass here.
+**Broader repository contract workflow verified:** [contract-test Actions run](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46380616475) completed successfully on the same code head `3e9d4f439238b1b4453bb1baeea27379a438d707`. Its final full-suite summary was **431 passed, 5 skipped, 7 warnings, 140 subtests passed**; the Scientific Planning E2E step also reported **39 passed, 1 warning, 14 subtests passed**. The push-triggered dedicated acceptance run [46380608369](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46380608369) also completed successfully. The branch later received a documentation-only commit (`70923899ca161f0e9618d15d3a936ea71eed3c2f)); no implementation or test source changed after the validated code head.
 
 ## 5. Remaining scientific input before any real CORR assembly
 
