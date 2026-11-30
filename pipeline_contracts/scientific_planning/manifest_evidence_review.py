@@ -1240,15 +1240,27 @@ def build_manifest_evidence_review(
             if _fields_match(str(record.get("subject") or ""), field_path)
             and canonical_sha256(record.get("selected_value")) in distinct
         ), None)
+        owner_resolution = next((
+            approval for approval in owner_approvals
+            if _is_owner_field(field_path)
+            and _fields_match(approval["field_path"], field_path)
+            and canonical_sha256(approval["selected_value"]) in distinct
+        ), None)
         if multi and all_source_valid:
-            category = "SCIENTIFIC_DECISION_REQUIRED"
-            resolution_status = "APPROVED_BY_USER" if approved else "AWAITING_USER_APPROVAL"
-            blocking = approved is None
-            reason = (
-                "Multiple source-backed values exist for this field. An applicable schema-valid approved DecisionRecord must select the current alternative."
-                if blocking else
-                "Multiple source-backed values were compared; the existing APPROVED_BY_USER DecisionRecord selects one current candidate."
-            )
+            if owner_resolution is not None:
+                category = "OWNER_CONFIRMATION_REQUIRED"
+                resolution_status = "OWNER_APPROVED"
+                blocking = False
+                reason = "Multiple source-backed baseline values exist, and the current owner record explicitly selects one of them."
+            else:
+                category = "SCIENTIFIC_DECISION_REQUIRED"
+                resolution_status = "APPROVED_BY_USER" if approved else "AWAITING_USER_APPROVAL"
+                blocking = approved is None
+                reason = (
+                    "Multiple source-backed values exist for this field. An applicable schema-valid approved DecisionRecord must select the current alternative."
+                    if blocking else
+                    "Multiple source-backed values were compared; the existing APPROVED_BY_USER DecisionRecord selects one current candidate."
+                )
             candidate_list = [
                 {"value": item["value"], "evidence_ids": item["evidence_ids"]}
                 for item in records
@@ -1257,12 +1269,19 @@ def build_manifest_evidence_review(
                 category, field_path, [item["value"] for item in records],
                 list(dict.fromkeys(eid for item in records for eid in item["evidence_ids"])),
                 {"manifest_statuses": [item["state"]["manifest_status"] for item in records],
-                 "decision_status": resolution_status},
+                 "decision_status": resolution_status,
+                 "owner_approval_id": owner_resolution.get("approval_id") if owner_resolution else None},
                 reason, blocking=blocking,
-                required_decision={"type": "APPROVED_BY_USER DecisionRecord", "field_path": field_path},
+                required_decision=(
+                    {"type": "APPROVED_BY_USER DecisionRecord", "field_path": field_path}
+                    if category == "SCIENTIFIC_DECISION_REQUIRED" else None
+                ),
                 extra={"source_backed_candidates": candidate_list, "resolution_status": resolution_status},
             ))
-            if not any(_fields_match(str(proposal.get("subject") or ""), field_path) for proposal in planner_result.get("decision_proposals", [])):
+            if owner_resolution is None and approved is None and not any(
+                _fields_match(str(proposal.get("subject") or ""), field_path)
+                for proposal in planner_result.get("decision_proposals", [])
+            ):
                 proposals.append(_proposal_from_candidates(field_path, [
                     {"value": item["value"], "evidence_ids": item["evidence_ids"]}
                     for item in records
@@ -1311,6 +1330,40 @@ def build_manifest_evidence_review(
                 },
             ))
 
+    explicit_goal_count = 0
+    for key in ("scientific_goals", "scientific_goal", "research_goal", "research_question"):
+        if key not in manifest_data:
+            continue
+        raw = manifest_data[key]
+        values = raw if isinstance(raw, list) else [raw]
+        for index, entry in enumerate(values):
+            path = f"{key}[{index}]" if isinstance(raw, list) else key
+            if isinstance(entry, Mapping):
+                field_path = _field_path(entry, path)
+                value = deepcopy(entry.get("value", entry.get("raw_value")))
+                ids = _ids(entry.get("evidence_ids"), entry.get("evidence_id"))
+                status = str(entry.get("status") or entry.get("claim_status") or "").upper()
+            else:
+                field_path, value, ids, status = path, deepcopy(entry), [], ""
+            valid = bool(ids) and all(item in refs_by_id for item in ids)
+            confirmed = valid and status in _CONFIRMED
+            append_item(make_item(
+                "SOURCE_BACKED_FACT" if valid else "SOURCE_EVIDENCE_MISSING",
+                field_path, value, ids,
+                {"manifest_status": status or "UNCONFIRMED",
+                 "resolution_status": "SOURCE_CONFIRMED" if confirmed else
+                 "SOURCE_BACKED_UNCONFIRMED" if valid else "SOURCE_NOT_VERIFIABLE"},
+                "Explicit top-level goal is confirmed against exact source EvidenceRefs."
+                if confirmed else
+                "Explicit top-level goal is retained but is not a formally confirmed, source-bound Claim."
+                if valid else
+                "Explicit top-level goal has no complete EvidenceRef set; goals are not inferred from headings or general prose.",
+                blocking=not confirmed,
+                extra={"source_manifest_path": path},
+            ))
+            explicit_goal_count += 1
+            confirmed_claim_count += int(confirmed)
+
     # Structured source records and unresolved parser output are retained as
     # individual review items. A missing field is never silently discarded.
     seen_paths = {f"claims[{index}]" for index in range(len(claims))}
@@ -1331,6 +1384,7 @@ def build_manifest_evidence_review(
                     {"manifest_status": "MALFORMED"},
                     f"{collection} entry is not an object and cannot be reviewed as a structured record.",
                 ))
+                seen_paths.add(path)
                 continue
             field_path = _field_path(raw, path)
             ids = _ids(raw.get("evidence_ids"), raw.get("evidence_id"))
@@ -1372,7 +1426,12 @@ def build_manifest_evidence_review(
             ))
             seen_paths.add(path)
             if category == "SOURCE_EVIDENCE_MISSING" and _is_science_field(field_path):
-                proposals.append(_proposal_from_candidates(field_path, [], refs_by_id=refs_by_id))
+                proposal = _proposal_from_candidates(field_path, [], refs_by_id=refs_by_id)
+                proposal["evidence_ids"] = list(ids)
+                proposal["source_evidence_refs"] = [
+                    deepcopy(refs_by_id[item]) for item in ids if item in refs_by_id
+                ]
+                proposals.append(proposal)
 
     # Preserve nested Method claims and values without inventing semantic mappings.
     method = manifest_data.get("method")
@@ -1477,9 +1536,22 @@ def build_manifest_evidence_review(
             status = str(raw.get("status") or raw.get("source_kind") or "").casefold()
             owner_match = any(_fields_match(item["field_path"], field_path) for item in owner_approvals)
             if status == "docx_evidence":
-                category = "SOURCE_BACKED_FACT" if ids and all(item in refs_by_id for item in ids) else "SOURCE_EVIDENCE_MISSING"
-                blocking = True
-                why = "Profile field provenance points to DOCX evidence; it remains subject to claim confirmation."
+                source_valid = bool(ids) and all(item in refs_by_id for item in ids)
+                already_confirmed = any(
+                    _fields_match(item["field_path"], field_path)
+                    and item["category"] == "SOURCE_BACKED_FACT"
+                    and item["current_state"].get("resolution_status") == "SOURCE_CONFIRMED"
+                    for item in review_items
+                )
+                category = "SOURCE_BACKED_FACT" if source_valid else "SOURCE_EVIDENCE_MISSING"
+                blocking = not (source_valid and already_confirmed)
+                why = (
+                    "Profile provenance points to DOCX evidence already confirmed by the corresponding source Claim."
+                    if source_valid and already_confirmed else
+                    "Profile field provenance points to DOCX evidence; it remains subject to an explicit, confirmed Claim."
+                    if source_valid else
+                    "Profile field provenance references missing or unverified DOCX EvidenceRefs."
+                )
             elif status == "profile":
                 category = "OWNER_CONFIRMATION_REQUIRED"
                 blocking = not owner_match
@@ -1607,9 +1679,19 @@ def build_manifest_evidence_review(
                 blocking = True
                 why = "Profile-derived baseline value has no resolved DOCX comparison or explicit owner approval."
             elif valid:
+                already_confirmed = any(
+                    _fields_match(item["field_path"], field_path)
+                    and item["category"] == "SOURCE_BACKED_FACT"
+                    and item["current_state"].get("resolution_status") == "SOURCE_CONFIRMED"
+                    for item in review_items
+                )
                 category = "SOURCE_BACKED_FACT"
-                blocking = True
-                why = "DOCX/Profile values are recorded as consistent, but reconciliation does not itself confirm the underlying execution-critical claim."
+                blocking = not already_confirmed
+                why = (
+                    "DOCX/Profile values are consistent and the corresponding Claim is already source-confirmed."
+                    if already_confirmed else
+                    "DOCX/Profile values are recorded as consistent, but reconciliation does not itself confirm the underlying execution-critical claim."
+                )
             else:
                 category = "SOURCE_EVIDENCE_MISSING"
                 blocking = True
@@ -1637,38 +1719,70 @@ def build_manifest_evidence_review(
             source_path = str(raw.get("source_manifest_path") or f"unresolved_or_unmapped[{index}]")
             if source_path in {
                 "confirmed_resolutions", "project_decision_records",
-                "profile_overlay", "profile_field_provenance",
+                "profile_overlay", "profile_field_provenance", "profile_reconciliation",
             }:
                 continue
             if source_path in seen_paths:
                 continue
-            field_path = _field_path(raw, source_path)
-            ids = _ids(raw.get("evidence_ids"))
-            if _is_owner_field(field_path, raw):
+            raw_value = raw.get("raw_value")
+            raw_record = raw_value if isinstance(raw_value, Mapping) else {}
+            field_path = _field_path(raw_record, _field_path(raw, source_path))
+            value = raw_record.get("value", raw_record.get("raw_value", raw_value))
+            ids = _ids(raw.get("evidence_ids"), raw_record.get("evidence_id"))
+            if not ids:
+                ids = _ids(raw_record.get("evidence_ids"))
+            source_valid = bool(ids) and all(item in refs_by_id for item in ids)
+            owner_match = any(
+                _fields_match(item["field_path"], field_path)
+                and (
+                    "value" not in raw_record
+                    or canonical_sha256(item["selected_value"]) == canonical_sha256(value)
+                )
+                for item in owner_approvals
+            )
+            if _is_owner_field(field_path, raw_record):
                 category = "OWNER_CONFIRMATION_REQUIRED"
-                owner_match = any(_fields_match(x["field_path"], field_path) for x in owner_approvals)
                 blocking = not owner_match
-                why = "Preserved owner/profile/baseline field requires an explicit owner approval; it is not inferred from prose."
+                why = (
+                    "Preserved owner/profile/baseline field is covered by a matching current owner approval."
+                    if owner_match else
+                    "Preserved owner/profile/baseline field requires an explicit owner approval; it is not inferred from prose."
+                )
             elif _is_science_field(field_path):
                 category = "SCIENTIFIC_DECISION_REQUIRED"
-                owner_match = False
                 blocking = True
                 why = "Unmapped scientific field is preserved as UNKNOWN until evidence comparison or a formal DecisionRecord resolves it."
+            elif source_valid:
+                category = "SOURCE_BACKED_FACT"
+                status = str(raw_record.get("status") or raw_record.get("claim_status") or "").upper()
+                confirmed = status in _CONFIRMED
+                blocking = not confirmed
+                why = (
+                    "Unmapped field is source-confirmed against current EvidenceRefs; its meaning is preserved without assigning new semantics."
+                    if confirmed else
+                    "Unmapped field has current source evidence but no formal confirmation or lossless planning mapping."
+                )
             else:
                 category = "SOURCE_EVIDENCE_MISSING"
-                owner_match = False
                 blocking = True
-                why = str(raw.get("reason") or "Manifest field is unmapped and cannot be assigned scientific meaning.")
+                why = str(raw.get("reason") or "Manifest field is unmapped and has no complete, current EvidenceRef set.")
             append_item(make_item(
-                category, field_path, raw.get("raw_value"), ids,
-                {"manifest_status": "UNMAPPED",
-                 "owner_approval_status": "OWNER_APPROVED" if owner_match else "PENDING"},
+                category, field_path, value, ids,
+                {"manifest_status": str(raw_record.get("status") or "UNMAPPED"),
+                 "owner_approval_status": "OWNER_APPROVED" if owner_match else "PENDING",
+                 "resolution_status": "OWNER_APPROVED" if owner_match else
+                 "SOURCE_CONFIRMED" if category == "SOURCE_BACKED_FACT" and not blocking else "UNRESOLVED"},
                 why, blocking=blocking,
                 required_decision={"type": "DecisionRecord or source reconciliation"} if category == "SCIENTIFIC_DECISION_REQUIRED" else None,
                 extra={"source_manifest_path": source_path, "adapter_reason": raw.get("reason")},
             ))
             if category == "SCIENTIFIC_DECISION_REQUIRED":
-                proposals.append(_proposal_from_candidates(field_path, [], refs_by_id=refs_by_id))
+                proposal = _proposal_from_candidates(field_path, [], refs_by_id=refs_by_id)
+                proposal["evidence_ids"] = list(ids)
+                proposal["source_evidence_refs"] = [
+                    deepcopy(refs_by_id[item]) for item in ids if item in refs_by_id
+                ]
+                proposals.append(proposal)
 
     # Do not accept a bare confirmed_resolutions map; show each unresolved item.
     resolutions = manifest_data.get("confirmed_resolutions")
@@ -1781,7 +1895,7 @@ def build_manifest_evidence_review(
                 rejected["reason"],
             ))
 
-    if not claim_records:
+    if not claim_records and explicit_goal_count == 0:
         append_item(make_item(
             "SOURCE_EVIDENCE_MISSING", "claims",
             manifest_data.get("claims"), [], {"manifest_status": "EMPTY"},
@@ -1831,7 +1945,7 @@ def build_manifest_evidence_review(
         "ready": gate_status == "EVIDENCE_REVIEW_READY",
         "blockers": blockers,
         "downstream_implementation_blockers": downstream_blockers,
-        "execution_critical_source_claims": len(claim_records),
+        "execution_critical_source_claims": len(claim_records) + explicit_goal_count,
         "source_confirmed_claims": confirmed_claim_count,
         "pending_scientific_decisions": len(pending_decisions),
         "blocking_source_conflicts": len(blocking_source_conflicts),
