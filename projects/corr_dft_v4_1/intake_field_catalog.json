@@ -2912,7 +2912,7 @@
     },
     {
       "path": "tasks.WP1.orientation_scope",
-      "type": "object",
+      "type": "string",
       "unit": null,
       "allowed_values": null,
       "description_zh": "15 个初始取向的计数范围，例如 per_catalyst 或 across_both_systems。",
