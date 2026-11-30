@@ -1009,6 +1009,8 @@ def execute_model_recipe(model_recipe: Mapping[str, Any], *, output_dir: str | P
                         ):
                             if field in provider_validation:
                                 record[field] = _jsonable(provider_validation[field])
+                                if field in {"scientific_approval", "artifact_registration"}:
+                                    record["validation"][field] = _jsonable(provider_validation[field])
                     record["derived_structure_sha256"] = record["sha256"]
                     record["builder_artifacts"] = _jsonable(plugin_result.get("artifacts", []))
                 records.append(record)
