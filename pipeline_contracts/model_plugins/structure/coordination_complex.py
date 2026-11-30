@@ -1,0 +1,888 @@
+"""Source-driven coordination-complex Builder using STK's public MetalComplex API.
+
+This is an additive provider behind the existing structure-plugin registry. It
+accepts an explicit operation recipe embedded in the existing ModelRecipe; it
+does not infer connectivity, donor identity, charge, protonation, atom counts,
+or coordinates and never registers a Data_analysis Artifact.
+"""
+from __future__ import annotations
+
+from collections import Counter
+import hashlib
+import importlib.metadata
+import json
+import math
+from pathlib import Path
+from typing import Any, Literal, TypedDict
+
+COORDINATION_RECIPE_SCHEMA_VERSION = "1.0.0"
+STK_VERSION = "2026.10.25.0"
+STK_GIT_COMMIT = "40224afeb9ecabfcbb4c420235d5171cd2b2e086"
+STK_WHEEL_SHA256 = "a7eb6c42debb72d21e3889dc8a8a759e6ff76c6b47ff67d9504e1fa2b8ab1201"
+PLUGIN_ID = "stk_explicit_coordination_complex"
+
+
+class EvidenceBinding(TypedDict):
+    evidence_ref_ids: list[str]
+    decision_record_ids: list[str]
+
+
+class AtomIdentity(TypedDict):
+    local_atom_id: int
+    source_atom_id: str
+    element: str
+    formal_charge: int
+
+
+class BuildingBlockSpec(TypedDict):
+    building_block_id: str
+    smiles: str
+    formal_charge: int
+    atoms: list[AtomIdentity]
+
+
+class MetalPlacement(TypedDict):
+    placement_id: str
+    vertex_id: int
+    element: str
+    metal_atom_local_id: int
+    building_block: BuildingBlockSpec
+    position_angstrom: list[float]
+    evidence_binding: EvidenceBinding
+
+
+class LigandPlacement(TypedDict):
+    placement_id: str
+    vertex_id: int
+    role: Literal["equatorial", "axial"]
+    denticity: Literal[1, 2]
+    building_block: BuildingBlockSpec
+    donor_atom_local_ids: list[int]
+    protonation_state: str
+    position_angstrom: list[float]
+    evidence_binding: EvidenceBinding
+    target_metal_vertex_id: int
+
+
+class CoordinationComplexRecipe(TypedDict):
+    schema_version: str
+    recipe_id: str
+    metals: list[MetalPlacement]
+    ligands: list[LigandPlacement]
+    topology: dict[str, Any]
+    geometry: dict[str, Any]
+    atom_inventory: dict[str, Any]
+    electronic_state: dict[str, Any]
+    evidence_binding: EvidenceBinding
+
+
+class CoordinationComplexInputError(ValueError):
+    """Explicit coordination-complex contract is incomplete or inconsistent."""
+
+
+def _canonical_sha256(value: Any) -> str:
+    payload = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _finite_vector(value: Any, label: str) -> tuple[float, float, float]:
+    try:
+        values = tuple(float(item) for item in value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise CoordinationComplexInputError(f"{label} must be a finite three-vector in angstrom") from exc
+    if len(values) != 3 or not all(math.isfinite(item) for item in values):
+        raise CoordinationComplexInputError(f"{label} must be a finite three-vector in angstrom")
+    return values  # type: ignore[return-value]
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _validated_evidence_context(
+    source_evidence_refs: Any,
+    decision_records: Any,
+    recipe: dict[str, Any],
+) -> tuple[dict[str, dict], dict[str, dict]]:
+    from pipeline_contracts.scientific_planning.contracts import validate_object
+
+    if not isinstance(source_evidence_refs, list) or not source_evidence_refs:
+        raise CoordinationComplexInputError("ModelRecipe.source_evidence_refs must contain source-backed EvidenceRefs")
+    evidence_by_id: dict[str, dict] = {}
+    for raw in source_evidence_refs:
+        if not isinstance(raw, dict) and not hasattr(raw, "items"):
+            raise CoordinationComplexInputError("ModelRecipe source EvidenceRefs must be mappings")
+        ref = dict(raw)
+        try:
+            validate_object(ref, "EvidenceRef")
+        except (TypeError, ValueError) as exc:
+            raise CoordinationComplexInputError(f"invalid source EvidenceRef: {exc}") from exc
+        evidence_id = str(ref.get("evidence_id") or "")
+        if not evidence_id or evidence_id in evidence_by_id:
+            raise CoordinationComplexInputError("ModelRecipe source EvidenceRef IDs must be non-empty and unique")
+        evidence_by_id[evidence_id] = ref
+
+    if decision_records is None:
+        decision_records = []
+    if not isinstance(decision_records, list):
+        raise CoordinationComplexInputError("ModelRecipe.decision_records must be a list")
+    decisions_by_id: dict[str, dict] = {}
+    for raw in decision_records:
+        if not isinstance(raw, dict) and not hasattr(raw, "items"):
+            raise CoordinationComplexInputError("ModelRecipe DecisionRecords must be mappings")
+        record = dict(raw)
+        identifier = str(record.get("decision_id") or "")
+        if not identifier or identifier in decisions_by_id:
+            raise CoordinationComplexInputError("ModelRecipe DecisionRecord IDs must be non-empty and unique")
+        decisions_by_id[identifier] = record
+
+    resolved: dict[str, dict] = {}
+
+    def bind(label: str, binding: Any) -> None:
+        if not isinstance(binding, dict) and not hasattr(binding, "items"):
+            raise CoordinationComplexInputError(f"{label}.evidence_binding must be a mapping")
+        binding = dict(binding)
+        evidence_ids = binding.get("evidence_ref_ids", [])
+        decision_ids = binding.get("decision_record_ids", [])
+        if not isinstance(evidence_ids, list) or not isinstance(decision_ids, list):
+            raise CoordinationComplexInputError(f"{label}.evidence_binding IDs must be lists")
+        if not evidence_ids and not decision_ids:
+            raise CoordinationComplexInputError(f"{label} has no source EvidenceRef or approved DecisionRecord reference")
+        missing_evidence = [str(identifier) for identifier in evidence_ids if str(identifier) not in evidence_by_id]
+        if missing_evidence:
+            raise CoordinationComplexInputError(f"{label} references unknown ModelRecipe EvidenceRefs: {missing_evidence}")
+        approved_records = []
+        for identifier in decision_ids:
+            record = decisions_by_id.get(str(identifier))
+            if record is None:
+                raise CoordinationComplexInputError(f"{label} references unknown DecisionRecord {identifier!r}")
+            try:
+                validate_object(record, "DecisionRecord")
+            except (TypeError, ValueError) as exc:
+                raise CoordinationComplexInputError(f"{label} references an invalid DecisionRecord: {exc}") from exc
+            if (
+                record.get("status") != "APPROVED_BY_USER"
+                or not record.get("approval_ref")
+                or record.get("selected_value") is None
+            ):
+                raise CoordinationComplexInputError(
+                    f"{label} may use only APPROVED_BY_USER DecisionRecords with approval_ref and selected_value"
+                )
+            approved_records.append(record)
+        resolved[label] = {
+            "evidence_refs": [evidence_by_id[str(identifier)] for identifier in evidence_ids],
+            "approved_decision_records": approved_records,
+        }
+
+    bind("recipe", recipe.get("evidence_binding"))
+    bind("topology", recipe.get("topology", {}).get("evidence_binding"))
+    bind("geometry", recipe.get("geometry", {}).get("evidence_binding"))
+    bind("atom_inventory", recipe.get("atom_inventory", {}).get("evidence_binding"))
+    bind("electronic_state", recipe.get("electronic_state", {}).get("evidence_binding"))
+    for index, metal in enumerate(recipe.get("metals", [])):
+        bind(f"metals[{index}]", metal.get("evidence_binding"))
+    for index, ligand in enumerate(recipe.get("ligands", [])):
+        bind(f"ligands[{index}]", ligand.get("evidence_binding"))
+    return evidence_by_id, resolved
+
+
+def validate_coordination_complex_recipe(
+    recipe: Any,
+    *,
+    source_evidence_refs: Any,
+    decision_records: Any,
+    model_electronic_state: Any,
+    model_composition: Any = None,
+) -> dict[str, Any]:
+    """Validate the typed operation input against schema, evidence, graph and inventory."""
+    if not isinstance(recipe, dict) and not hasattr(recipe, "items"):
+        raise CoordinationComplexInputError("coordination_complex_recipe must be a mapping")
+    recipe = dict(recipe)
+    schema_path = Path(__file__).resolve().parents[3] / "schemas" / "coordination_complex_recipe.schema.json"
+    if not schema_path.is_file():
+        raise CoordinationComplexInputError(f"coordination-complex input schema is missing: {schema_path}")
+    try:
+        import jsonschema
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        errors = sorted(
+            jsonschema.Draft202012Validator(schema).iter_errors(recipe),
+            key=lambda error: (list(error.absolute_path), error.message),
+        )
+    except ImportError as exc:
+        raise CoordinationComplexInputError("jsonschema is required to validate explicit coordination-complex inputs") from exc
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        raise CoordinationComplexInputError(f"could not load coordination-complex input schema: {exc}") from exc
+    if errors:
+        first = errors[0]
+        location = ".".join(str(part) for part in first.absolute_path) or "$"
+        raise CoordinationComplexInputError(f"{location}: {first.message}")
+
+    _, resolved_bindings = _validated_evidence_context(source_evidence_refs, decision_records, recipe)
+
+    metals = recipe["metals"]
+    ligands = recipe["ligands"]
+    metal_by_vertex: dict[int, dict] = {}
+    ligand_by_vertex: dict[int, dict] = {}
+    placement_ids: set[str] = set()
+    building_block_ids: set[str] = set()
+    vertices: set[int] = set()
+    declared_atom_count = 0
+    declared_composition: Counter[str] = Counter()
+    declared_charge = 0
+
+    def validate_block(block: dict, label: str) -> dict[int, dict]:
+        identifier = str(block.get("building_block_id") or "")
+        if not identifier or identifier in building_block_ids:
+            raise CoordinationComplexInputError(f"{label} building_block_id must be unique and non-empty")
+        building_block_ids.add(identifier)
+        atom_records = block.get("atoms")
+        if not isinstance(atom_records, list) or not atom_records:
+            raise CoordinationComplexInputError(f"{label}.atoms must explicitly map every source atom")
+        atom_records = sorted(atom_records, key=lambda item: item.get("local_atom_id", -1))
+        local_ids = [item.get("local_atom_id") for item in atom_records]
+        if local_ids != list(range(len(atom_records))):
+            raise CoordinationComplexInputError(f"{label}.atoms local_atom_id values must be contiguous from zero")
+        result: dict[int, dict] = {}
+        source_ids: set[str] = set()
+        atom_charge = 0
+        for atom in atom_records:
+            local_id = atom["local_atom_id"]
+            source_id = str(atom.get("source_atom_id") or "")
+            element = str(atom.get("element") or "")
+            if not source_id or source_id in source_ids:
+                raise CoordinationComplexInputError(f"{label}.atoms source_atom_id values must be unique and non-empty")
+            if not element or not element[0].isupper():
+                raise CoordinationComplexInputError(f"{label}.atoms[{local_id}] has an invalid explicit element symbol")
+            if not _is_int(atom.get("formal_charge")):
+                raise CoordinationComplexInputError(f"{label}.atoms[{local_id}].formal_charge must be an integer")
+            source_ids.add(source_id)
+            atom_charge += atom["formal_charge"]
+            declared_composition[element] += 1
+            result[local_id] = dict(atom)
+        if not _is_int(block.get("formal_charge")) or block["formal_charge"] != atom_charge:
+            raise CoordinationComplexInputError(f"{label}.building_block formal_charge does not equal its explicit atom charges")
+        return result
+
+    for index, metal in enumerate(metals):
+        vertex_id = metal["vertex_id"]
+        if vertex_id in vertices:
+            raise CoordinationComplexInputError(f"duplicate coordination vertex_id {vertex_id}")
+        vertices.add(vertex_id)
+        if metal["placement_id"] in placement_ids:
+            raise CoordinationComplexInputError(f"duplicate placement_id {metal['placement_id']!r}")
+        placement_ids.add(metal["placement_id"])
+        atoms = validate_block(metal["building_block"], f"metals[{index}]")
+        if len(atoms) != 1:
+            raise CoordinationComplexInputError("the current STK MetalVertex adapter requires exactly one explicitly mapped metal atom per metal BuildingBlock")
+        metal_local_id = metal["metal_atom_local_id"]
+        atom = atoms.get(metal_local_id)
+        if atom is None or atom["element"] != metal["element"]:
+            raise CoordinationComplexInputError(f"metals[{index}] metal_atom_local_id/element does not match its BuildingBlock atom map")
+        if metal["building_block"]["smiles"] != _metal_smiles(metal["element"], atom["formal_charge"]):
+            raise CoordinationComplexInputError(f"metals[{index}] BuildingBlock SMILES conflicts with the explicit element/formal charge")
+        _finite_vector(metal["position_angstrom"], f"metals[{index}].position_angstrom")
+        declared_atom_count += len(atoms)
+        declared_charge += metal["building_block"]["formal_charge"]
+        metal_by_vertex[vertex_id] = dict(metal, _atom_map=atoms)
+
+    for index, ligand in enumerate(ligands):
+        vertex_id = ligand["vertex_id"]
+        if vertex_id in vertices:
+            raise CoordinationComplexInputError(f"duplicate coordination vertex_id {vertex_id}")
+        vertices.add(vertex_id)
+        if ligand["placement_id"] in placement_ids:
+            raise CoordinationComplexInputError(f"duplicate placement_id {ligand['placement_id']!r}")
+        placement_ids.add(ligand["placement_id"])
+        atoms = validate_block(ligand["building_block"], f"ligands[{index}]")
+        donor_ids = ligand["donor_atom_local_ids"]
+        if len(donor_ids) != ligand["denticity"] or any(identifier not in atoms for identifier in donor_ids):
+            raise CoordinationComplexInputError(f"ligands[{index}] donor IDs must explicitly match the declared denticity and atom map")
+        if ligand["role"] == "equatorial" and ligand["denticity"] != 2:
+            raise CoordinationComplexInputError("equatorial ligands in this provider must be explicitly bidentate")
+        if ligand["role"] == "axial" and ligand["denticity"] != 1:
+            raise CoordinationComplexInputError("axial ligands in this provider must be explicitly monodentate")
+        if ligand["building_block"]["formal_charge"] != sum(item["formal_charge"] for item in atoms.values()):
+            raise CoordinationComplexInputError(f"ligands[{index}] BuildingBlock formal charge is inconsistent")
+        _finite_vector(ligand["position_angstrom"], f"ligands[{index}].position_angstrom")
+        declared_atom_count += len(atoms)
+        declared_charge += ligand["building_block"]["formal_charge"]
+        ligand_by_vertex[vertex_id] = dict(ligand, _atom_map=atoms)
+
+    if not isinstance(model_electronic_state, dict) and not hasattr(model_electronic_state, "items"):
+        raise CoordinationComplexInputError("the enclosing ModelRecipe.electronic_state is required")
+    model_electronic_state = dict(model_electronic_state)
+    if not _is_int(model_electronic_state.get("charge")) or not _is_int(model_electronic_state.get("multiplicity")):
+        raise CoordinationComplexInputError("ModelRecipe.electronic_state must explicitly provide integer charge and multiplicity")
+    electronic_state = recipe["electronic_state"]
+    if electronic_state["total_formal_charge"] != declared_charge:
+        raise CoordinationComplexInputError(
+            f"declared total_formal_charge {electronic_state['total_formal_charge']} does not match BuildingBlock atom charges {declared_charge}"
+        )
+    if model_electronic_state["charge"] != electronic_state["total_formal_charge"]:
+        raise CoordinationComplexInputError("ModelRecipe charge conflicts with the explicit coordination-complex total formal charge")
+    if model_electronic_state["multiplicity"] != electronic_state["multiplicity"]:
+        raise CoordinationComplexInputError("ModelRecipe multiplicity conflicts with the explicit coordination-complex multiplicity")
+
+    inventory = recipe["atom_inventory"]
+    expected_composition = {str(key): int(value) for key, value in inventory["element_counts"].items()}
+    observed_composition = dict(sorted(declared_composition.items()))
+    if declared_atom_count != inventory["atom_count"] or observed_composition != dict(sorted(expected_composition.items())):
+        raise CoordinationComplexInputError(
+            f"explicit atom_inventory does not match BuildingBlock atom maps; expected {inventory['atom_count']} / {expected_composition}, declared {declared_atom_count} / {observed_composition}"
+        )
+    if model_composition is not None:
+        if not isinstance(model_composition, dict) and not hasattr(model_composition, "items"):
+            raise CoordinationComplexInputError("ModelRecipe.composition must be an element/count mapping when supplied")
+        normalized_model_composition = {str(key): int(value) for key, value in dict(model_composition).items()}
+        if normalized_model_composition != observed_composition:
+            raise CoordinationComplexInputError("ModelRecipe.composition conflicts with the explicit coordination-complex atom inventory")
+
+    edges = recipe["topology"]["edges"]
+    edge_ids: set[str] = set()
+    donor_edges: set[tuple[int, int]] = set()
+    metal_degrees: Counter[int] = Counter()
+    ligand_degrees: Counter[int] = Counter()
+    edge_records: list[dict] = []
+    for edge in edges:
+        if edge["edge_id"] in edge_ids:
+            raise CoordinationComplexInputError(f"duplicate topology edge_id {edge['edge_id']!r}")
+        edge_ids.add(edge["edge_id"])
+        metal_vertex = edge["metal_vertex_id"]
+        ligand_vertex = edge["ligand_vertex_id"]
+        donor_id = edge["donor_atom_local_id"]
+        if metal_vertex not in metal_by_vertex or ligand_vertex not in ligand_by_vertex:
+            raise CoordinationComplexInputError(f"topology edge {edge['edge_id']} references an unknown metal or ligand vertex")
+        ligand = ligand_by_vertex[ligand_vertex]
+        if donor_id not in ligand["donor_atom_local_ids"]:
+            raise CoordinationComplexInputError(f"topology edge {edge['edge_id']} references a non-donor ligand atom {donor_id}")
+        donor_key = (ligand_vertex, donor_id)
+        if donor_key in donor_edges:
+            raise CoordinationComplexInputError(f"ligand donor atom {donor_id} is connected more than once")
+        donor_edges.add(donor_key)
+        metal_degrees[metal_vertex] += 1
+        ligand_degrees[ligand_vertex] += 1
+        edge_records.append(dict(edge))
+    if any(metal_degrees[vertex] < 1 for vertex in metal_by_vertex):
+        raise CoordinationComplexInputError("every declared metal vertex must have at least one explicit coordination edge")
+    for vertex, ligand in ligand_by_vertex.items():
+        if ligand_degrees[vertex] != ligand["denticity"]:
+            raise CoordinationComplexInputError(f"ligand vertex {vertex} has {ligand_degrees[vertex]} edges but denticity {ligand['denticity']}")
+        mapped_donors = {donor for ligand_vertex, donor in donor_edges if ligand_vertex == vertex}
+        if mapped_donors != set(ligand["donor_atom_local_ids"]):
+            raise CoordinationComplexInputError(f"ligand vertex {vertex} edges do not cover its explicit donor atom IDs")
+        if ligand["role"] == "axial":
+            target = ligand.get("target_metal_vertex_id")
+            target_edges = [edge for edge in edges if edge["ligand_vertex_id"] == vertex]
+            if target not in metal_by_vertex or len(target_edges) != 1 or target_edges[0]["metal_vertex_id"] != target:
+                raise CoordinationComplexInputError(f"axial ligand {ligand['placement_id']} lacks an exact matching target metal vertex/edge")
+            target_position = _finite_vector(metal_by_vertex[target]["position_angstrom"], "axial target metal position")
+            ligand_position = _finite_vector(ligand["position_angstrom"], "axial ligand position")
+            if sum((ligand_position[i] - target_position[i]) ** 2 for i in range(3)) <= 1e-16:
+                raise CoordinationComplexInputError(f"axial ligand {ligand['placement_id']} is placed at its target metal coordinate")
+
+    return {
+        "recipe": recipe,
+        "metals_by_vertex": metal_by_vertex,
+        "ligands_by_vertex": ligand_by_vertex,
+        "edge_records": edge_records,
+        "metal_degrees": dict(metal_degrees),
+        "resolved_evidence_bindings": resolved_bindings,
+        "input_recipe_sha256": _canonical_sha256(recipe),
+        "element_counts": observed_composition,
+        "atom_count": declared_atom_count,
+        "total_formal_charge": declared_charge,
+    }
+
+
+def _metal_smiles(element: str, formal_charge: int) -> str:
+    if formal_charge == 0:
+        suffix = ""
+    elif formal_charge > 0:
+        suffix = f"+{formal_charge}"
+    else:
+        suffix = str(formal_charge)
+    return f"[{element}{suffix}]"
+
+
+def _build_metal_block(stk: Any, metal: dict, coordination_number: int):
+    block_spec = metal["building_block"]
+    atom_type = getattr(stk, metal["element"], None)
+    if atom_type is None:
+        raise CoordinationComplexInputError(f"STK has no public atom class for element {metal['element']!r}")
+    formal_charge = block_spec["formal_charge"]
+    metal_atom = atom_type(metal["metal_atom_local_id"], charge=formal_charge)
+    block = stk.BuildingBlock(
+        smiles=block_spec["smiles"],
+        functional_groups=(stk.SingleAtom(metal_atom) for _ in range(coordination_number)),
+        position_matrix=[[0.0, 0.0, 0.0]],
+    )
+    return block
+
+
+def _build_ligand_block(stk: Any, ligand: dict):
+    block_spec = ligand["building_block"]
+    source = stk.BuildingBlock(smiles=block_spec["smiles"])
+    source_atoms = {int(atom.get_id()): atom for atom in source.get_atoms()}
+    declared_atoms = {item["local_atom_id"]: item for item in block_spec["atoms"]}
+    if set(source_atoms) != set(declared_atoms):
+        raise CoordinationComplexInputError(
+            f"ligand {ligand['placement_id']} BuildingBlock atom IDs differ from its explicit source atom map"
+        )
+    for local_id, atom in source_atoms.items():
+        declared = declared_atoms[local_id]
+        atomic_number = int(atom.get_atomic_number())
+        try:
+            from ase.data import chemical_symbols
+            element = chemical_symbols[atomic_number]
+        except Exception as exc:
+            raise CoordinationComplexInputError(f"cannot resolve STK atom element for local atom {local_id}") from exc
+        if element != declared["element"] or int(atom.get_charge()) != declared["formal_charge"]:
+            raise CoordinationComplexInputError(
+                f"ligand {ligand['placement_id']} source SMILES does not match declared element/formal-charge map at atom {local_id}"
+            )
+    groups = tuple(
+        stk.GenericFunctionalGroup(
+            atoms=(source_atoms[local_id],),
+            bonders=(source_atoms[local_id],),
+            deleters=(),
+            placers=(source_atoms[local_id],),
+        )
+        for local_id in ligand["donor_atom_local_ids"]
+    )
+    block = stk.BuildingBlock.init_from_molecule(molecule=source, functional_groups=groups)
+    if block.get_num_atoms() != len(declared_atoms):
+        raise CoordinationComplexInputError(f"ligand {ligand['placement_id']} changed atom count during STK BuildingBlock initialization")
+    return block
+
+
+def build_explicit_coordination_complex(
+    arguments: Any,
+    *,
+    output_path: str | Path,
+) -> dict[str, Any]:
+    """Construct one explicitly described coordination complex for review."""
+    target = Path(output_path).expanduser().resolve()
+    topology_path = target.with_name(target.stem + "_topology.json")
+    temporary = target.with_name(f".{target.name}.stk-building")
+    if target.exists() or topology_path.exists() or temporary.exists():
+        return {
+            "plugin": PLUGIN_ID,
+            "status": "FAILED",
+            "errors": ["Builder output path already exists; existing files are never overwritten"],
+            "artifacts": [],
+            "provenance": {},
+        }
+    if not isinstance(arguments, dict) and not hasattr(arguments, "items"):
+        return {
+            "plugin": PLUGIN_ID,
+            "status": "FAILED",
+            "errors": ["Builder arguments must be a mapping"],
+            "artifacts": [],
+            "provenance": {},
+        }
+
+    values = dict(arguments)
+    coordination_recipe = values.get("coordination_recipe")
+    try:
+        validated = validate_coordination_complex_recipe(
+            coordination_recipe,
+            source_evidence_refs=values.get("source_evidence_refs"),
+            decision_records=values.get("decision_records", []),
+            model_electronic_state=values.get("model_electronic_state"),
+            model_composition=values.get("model_composition"),
+        )
+    except Exception as exc:
+        return {
+            "plugin": PLUGIN_ID,
+            "status": "FAILED",
+            "errors": [f"{type(exc).__name__}: {exc}"],
+            "artifacts": [],
+            "provenance": {},
+        }
+
+    try:
+        import numpy as np
+        import stk
+        from ase import Atoms
+        from ase.io import read, write
+        from ase.data import chemical_symbols
+        from .core import artifact_record, ase_structure_mapping, dependency_version, sha256_file
+
+        installed_version = importlib.metadata.version("stk")
+        if installed_version != STK_VERSION:
+            raise RuntimeError(f"requires stk=={STK_VERSION}; found {installed_version}")
+
+        recipe = validated["recipe"]
+        metal_blocks: dict[Any, tuple[int, ...]] = {}
+        ligand_blocks: dict[Any, tuple[int, ...]] = {}
+        block_placements: dict[int, dict] = {}
+        metal_vertices = []
+        ligand_vertices = []
+        metal_index_by_vertex: dict[int, int] = {}
+        ligand_index_by_vertex: dict[int, int] = {}
+
+        for index, (vertex_id, metal) in enumerate(validated["metals_by_vertex"].items()):
+            metal_vertex = stk.metal_complex.MetalVertex(vertex_id, metal["position_angstrom"])
+            metal_vertices.append(metal_vertex)
+            metal_index_by_vertex[vertex_id] = index
+            block = _build_metal_block(stk, metal, validated["metal_degrees"][vertex_id])
+            metal_blocks[block] = (index,)
+            atom_map = metal["building_block"]["atoms"][0]
+            block_placements[id(block)] = {
+                "placement_id": metal["placement_id"],
+                "building_block_id": metal["building_block"]["building_block_id"],
+                "role": "metal",
+                "vertex_id": vertex_id,
+                "vertex_index": index,
+                "atom_map": {atom_map["local_atom_id"]: atom_map},
+            }
+
+        for index, (vertex_id, ligand) in enumerate(validated["ligands_by_vertex"].items()):
+            if ligand["denticity"] == 2:
+                vertex = stk.metal_complex.BiDentateLigandVertex(vertex_id, ligand["position_angstrom"])
+            else:
+                vertex = stk.metal_complex.MonoDentateLigandVertex(vertex_id, ligand["position_angstrom"])
+            ligand_vertices.append(vertex)
+            ligand_index_by_vertex[vertex_id] = index
+            block = _build_ligand_block(stk, ligand)
+            ligand_blocks[block] = (index,)
+            block_placements[id(block)] = {
+                "placement_id": ligand["placement_id"],
+                "building_block_id": ligand["building_block"]["building_block_id"],
+                "role": ligand["role"],
+                "vertex_id": vertex_id,
+                "vertex_index": index,
+                "atom_map": {item["local_atom_id"]: item for item in ligand["building_block"]["atoms"]},
+                "protonation_state": ligand["protonation_state"],
+            }
+
+        metal_vertex_objects = {
+            vertex.get_id(): vertex for vertex in metal_vertices
+        }
+        ligand_vertex_objects = {
+            vertex.get_id(): vertex for vertex in ligand_vertices
+        }
+        edges = []
+        for index, edge in enumerate(validated["edge_records"]):
+            edges.append(stk.Edge(
+                index,
+                metal_vertex_objects[edge["metal_vertex_id"]],
+                ligand_vertex_objects[edge["ligand_vertex_id"]],
+            ))
+
+        class SourceDrivenCoordinationComplex(stk.metal_complex.MetalComplex):
+            _metal_vertex_prototypes = tuple(metal_vertices)
+            _ligand_vertex_prototypes = tuple(ligand_vertices)
+            _edge_prototypes = tuple(edges)
+
+        topology = SourceDrivenCoordinationComplex(
+            metals=metal_blocks,
+            ligands=ligand_blocks,
+            reaction_factory=stk.DativeReactionFactory(
+                stk.GenericReactionFactory(
+                    bond_orders={frozenset({stk.GenericFunctionalGroup, stk.SingleAtom}): 9}
+                )
+            ),
+            num_processes=1,
+        )
+        constructed = stk.ConstructedMolecule(topology_graph=topology)
+        atoms = sorted(tuple(constructed.get_atoms()), key=lambda atom: int(atom.get_id()))
+        infos = tuple(constructed.get_atom_infos())
+        if not atoms or len(atoms) != len(infos):
+            raise CoordinationComplexInputError("STK did not return exactly one AtomInfo per constructed atom")
+        info_by_atom = {int(info.get_atom().get_id()): info for info in infos}
+        if len(info_by_atom) != len(atoms):
+            raise CoordinationComplexInputError("STK output atom IDs are not unique")
+
+        atom_provenance = []
+        source_placement_by_output_atom: dict[int, dict] = {}
+        numbers: list[int] = []
+        positions: list[list[float]] = []
+        building_block_indices: list[int] = []
+        local_atom_indices: list[int] = []
+        atom_ids: list[str] = []
+        for atom in atoms:
+            output_index = int(atom.get_id())
+            info = info_by_atom[output_index]
+            source_block = info.get_building_block()
+            source_atom = info.get_building_block_atom()
+            if source_block is None or source_atom is None:
+                raise CoordinationComplexInputError(f"output atom {output_index} has no source BuildingBlock/atom identity")
+            placement = block_placements.get(id(source_block))
+            if placement is None:
+                raise CoordinationComplexInputError(f"output atom {output_index} maps to an undeclared BuildingBlock placement")
+            local_id = int(source_atom.get_id())
+            atom_identity = placement["atom_map"].get(local_id)
+            if atom_identity is None:
+                raise CoordinationComplexInputError(f"output atom {output_index} has no explicit source local atom ID {local_id}")
+            element = chemical_symbols[int(atom.get_atomic_number())]
+            formal_charge = int(atom.get_charge())
+            if element != atom_identity["element"] or formal_charge != atom_identity["formal_charge"]:
+                raise CoordinationComplexInputError(f"output atom {output_index} differs from its declared source atom identity")
+            output_atom_id = f"{placement['placement_id']}:{atom_identity['source_atom_id']}"
+            if any(item["output_atom_id"] == output_atom_id for item in atom_provenance):
+                raise CoordinationComplexInputError(f"duplicate output atom identity {output_atom_id}")
+            record = {
+                "output_atom_index": output_index,
+                "output_atom_id": output_atom_id,
+                "source_building_block_index": int(info.get_building_block_id()),
+                "building_block_id": placement["building_block_id"],
+                "placement_id": placement["placement_id"],
+                "role": placement["role"],
+                "vertex_id": placement["vertex_id"],
+                "vertex_index": placement["vertex_index"],
+                "source_local_atom_id": local_id,
+                "source_atom_id": atom_identity["source_atom_id"],
+                "element": element,
+                "formal_charge": formal_charge,
+            }
+            atom_provenance.append(record)
+            source_placement_by_output_atom[output_index] = placement
+            numbers.append(int(atom.get_atomic_number()))
+            positions.append(np.asarray(constructed.get_position_matrix()[output_index], dtype=float).tolist())
+            building_block_indices.append(int(info.get_building_block_id()))
+            local_atom_indices.append(local_id)
+            atom_ids.append(output_atom_id)
+
+        if len(atom_provenance) != validated["atom_count"]:
+            raise CoordinationComplexInputError(
+                f"STK generated {len(atom_provenance)} atoms but the explicit atom inventory declares {validated['atom_count']}"
+            )
+        if not np.isfinite(np.asarray(positions, dtype=float)).all():
+            raise CoordinationComplexInputError("STK returned non-finite Cartesian coordinates")
+        actual_charge = sum(item["formal_charge"] for item in atom_provenance)
+        if actual_charge != validated["total_formal_charge"]:
+            raise CoordinationComplexInputError("STK constructed atom charges differ from the explicit total formal charge")
+
+        expected_edges = {
+            (
+                edge["metal_vertex_id"],
+                edge["ligand_vertex_id"],
+                edge["donor_atom_local_id"],
+            )
+            for edge in validated["edge_records"]
+        }
+        observed_edges = set()
+        actual_coordination_edges = []
+        for bond in constructed.get_bonds():
+            if int(bond.get_order()) != 9:
+                continue
+            left_id = int(bond.get_atom1().get_id())
+            right_id = int(bond.get_atom2().get_id())
+            left = atom_provenance[left_id]
+            right = atom_provenance[right_id]
+            if left["role"] == "metal" and right["role"] != "metal":
+                metal_atom, ligand_atom = left, right
+            elif right["role"] == "metal" and left["role"] != "metal":
+                metal_atom, ligand_atom = right, left
+            else:
+                raise CoordinationComplexInputError("STK dative edge does not connect exactly one metal and one ligand")
+            edge_tuple = (metal_atom["vertex_id"], ligand_atom["vertex_id"], ligand_atom["source_local_atom_id"])
+            observed_edges.add(edge_tuple)
+            actual_coordination_edges.append({
+                "metal_vertex_id": metal_atom["vertex_id"],
+                "metal_placement_id": metal_atom["placement_id"],
+                "metal_atom_id": metal_atom["source_atom_id"],
+                "ligand_vertex_id": ligand_atom["vertex_id"],
+                "ligand_placement_id": ligand_atom["placement_id"],
+                "ligand_atom_id": ligand_atom["source_atom_id"],
+                "ligand_donor_local_atom_id": ligand_atom["source_local_atom_id"],
+                "bond_order": 9,
+            })
+        if observed_edges != expected_edges or len(actual_coordination_edges) != len(expected_edges):
+            raise CoordinationComplexInputError(
+                f"STK constructed coordination edges {sorted(observed_edges)} differ from explicit recipe edges {sorted(expected_edges)}"
+            )
+
+        coordination_graph = {
+            "kind": "stk_documented_custom_metal_complex_topology",
+            "metal_vertices": [
+                {
+                    "vertex_id": item["vertex_id"],
+                    "placement_id": item["placement_id"],
+                    "building_block_id": item["building_block"]["building_block_id"],
+                    "element": item["element"],
+                    "position_angstrom": item["position_angstrom"],
+                }
+                for item in recipe["metals"]
+            ],
+            "ligand_vertices": [
+                {
+                    "vertex_id": item["vertex_id"],
+                    "placement_id": item["placement_id"],
+                    "building_block_id": item["building_block"]["building_block_id"],
+                    "role": item["role"],
+                    "denticity": item["denticity"],
+                    "donor_atom_local_ids": item["donor_atom_local_ids"],
+                    "protonation_state": item["protonation_state"],
+                    "position_angstrom": item["position_angstrom"],
+                    "target_metal_vertex_id": item.get("target_metal_vertex_id"),
+                }
+                for item in recipe["ligands"]
+            ],
+            "edges": actual_coordination_edges,
+        }
+        ase_atoms = Atoms(
+            numbers=numbers,
+            positions=np.asarray(positions, dtype=float),
+            cell=np.zeros((3, 3)),
+            pbc=False,
+        )
+        ase_atoms.set_array("atom_id", np.asarray(atom_ids, dtype=str))
+        ase_atoms.set_array("output_atom_index", np.asarray([item["output_atom_index"] for item in atom_provenance], dtype=np.int64))
+        ase_atoms.set_array("source_building_block_index", np.asarray(building_block_indices, dtype=np.int64))
+        ase_atoms.set_array("source_local_atom_index", np.asarray(local_atom_indices, dtype=np.int64))
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        write(str(temporary), ase_atoms, format="extxyz")
+        readback = read(str(temporary), format="extxyz")
+        if (
+            len(readback) != len(ase_atoms)
+            or readback.get_chemical_symbols() != ase_atoms.get_chemical_symbols()
+            or readback.arrays.get("atom_id", []).tolist() != atom_ids
+            or not np.array_equal(readback.arrays.get("output_atom_index"), ase_atoms.arrays["output_atom_index"])
+            or not np.array_equal(readback.arrays.get("source_building_block_index"), ase_atoms.arrays["source_building_block_index"])
+            or not np.array_equal(readback.arrays.get("source_local_atom_index"), ase_atoms.arrays["source_local_atom_index"])
+            or readback.pbc.tolist() != [False, False, False]
+            or not np.allclose(readback.cell.array, np.zeros((3, 3)), atol=0.0)
+            or not np.isfinite(readback.positions).all()
+            or not np.allclose(readback.positions, ase_atoms.positions, rtol=0.0, atol=1e-8)
+        ):
+            raise CoordinationComplexInputError("ASE extxyz read-back did not preserve atom IDs, source mapping, elements, coordinates, or non-periodic cell/PBC semantics")
+
+        repeated = stk.ConstructedMolecule(topology_graph=topology)
+        repeated_positions = np.asarray(repeated.get_position_matrix(), dtype=float)
+        first_positions = np.asarray(constructed.get_position_matrix(), dtype=float)
+        repeat_delta = float(np.max(np.abs(repeated_positions - first_positions))) if first_positions.size else 0.0
+        if not math.isfinite(repeat_delta) or repeat_delta > 1e-7:
+            raise CoordinationComplexInputError(f"identical explicit inputs were not reproducible; maximum coordinate delta {repeat_delta}")
+
+        temporary.replace(target)
+        output_sha = sha256_file(target)
+        recipe_sha = validated["input_recipe_sha256"]
+        resolved_evidence = {
+            label: {
+                "evidence_refs": binding["evidence_refs"],
+                "approved_decision_records": binding["approved_decision_records"],
+            }
+            for label, binding in validated["resolved_evidence_bindings"].items()
+        }
+        context = values.get("model_recipe_context", {})
+        classification = (
+            context.get("data_classification")
+            if isinstance(context, dict) else None
+        ) or "UNSPECIFIED"
+        sidecar = {
+            "classification": classification,
+            "provider": {
+                "name": "stk",
+                "version": installed_version,
+                "git_commit": STK_GIT_COMMIT,
+                "wheel_sha256": STK_WHEEL_SHA256,
+                "license": "MIT",
+            },
+            "input_recipe_id": recipe["recipe_id"],
+            "input_recipe_sha256": recipe_sha,
+            "coordination_graph": coordination_graph,
+            "atom_inventory": recipe["atom_inventory"],
+            "electronic_state": recipe["electronic_state"],
+            "source_evidence_bindings": resolved_evidence,
+            "source_atom_mapping": atom_provenance,
+            "derived_structure": {
+                "file": target.name,
+                "sha256": output_sha,
+                "atom_count": len(readback),
+                "element_counts": validated["element_counts"],
+                "cell_angstrom": readback.cell.array.tolist(),
+                "pbc": readback.pbc.tolist(),
+                "readback_coordinate_tolerance_angstrom": 1e-8,
+                "repeatability_max_coordinate_delta_angstrom": repeat_delta,
+            },
+            "scientific_approval": False,
+            "artifact_registration": "NOT_PERFORMED",
+            "scientific_validity": "NOT_ASSESSED",
+        }
+        topology_path.write_text(json.dumps(sidecar, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        topology_sha = sha256_file(topology_path)
+        structure_mapping = ase_structure_mapping(
+            ase_atoms,
+            structure_type="coordination_complex",
+            metadata={
+                "provider": PLUGIN_ID,
+                "input_recipe_id": recipe["recipe_id"],
+                "input_recipe_sha256": recipe_sha,
+                "coordination_graph": coordination_graph,
+                "source_atom_mapping": atom_provenance,
+                "scientific_approval": False,
+                "artifact_registration": "NOT_PERFORMED",
+            },
+        )
+        return {
+            "plugin": PLUGIN_ID,
+            "status": "STRUCTURE_BUILT_FOR_REVIEW",
+            "structure": structure_mapping,
+            "artifacts": [
+                artifact_record(target, target.parent),
+                artifact_record(topology_path, target.parent),
+            ],
+            "validation": {
+                "status": "PASS",
+                "readback": "PASS",
+                "atom_inventory_match": True,
+                "formal_charge_match": True,
+                "coordination_graph_match": True,
+                "source_atom_mapping_complete": True,
+                "repeatability_max_coordinate_delta_angstrom": repeat_delta,
+                "atom_provenance": atom_provenance,
+                "coordination_graph": coordination_graph,
+                "input_recipe_sha256": recipe_sha,
+                "source_evidence_bindings": resolved_evidence,
+                "provider_structure_sha256": output_sha,
+                "topology_sidecar_sha256": topology_sha,
+                "scientific_approval": False,
+                "artifact_registration": "NOT_PERFORMED",
+            },
+            "provenance": {
+                "provider": "STK documented custom MetalComplex topology API",
+                "stk_version": installed_version,
+                "stk_git_commit": STK_GIT_COMMIT,
+                "stk_wheel_sha256": STK_WHEEL_SHA256,
+                "stk_license": "MIT",
+                "builder_api": "stk.metal_complex.MetalComplex subclass + MetalVertex/BiDentateLigandVertex/MonoDentateLigandVertex + stk.Edge",
+                "input_recipe_id": recipe["recipe_id"],
+                "input_recipe_sha256": recipe_sha,
+                "derived_structure_sha256": output_sha,
+                "topology_sidecar_sha256": topology_sha,
+                "atom_count": len(readback),
+                "element_counts": validated["element_counts"],
+                "total_formal_charge": validated["total_formal_charge"],
+                "coordination_edge_count": len(actual_coordination_edges),
+                "source_atom_mapping_count": len(atom_provenance),
+                "source_evidence_bindings": resolved_evidence,
+                "scientific_approval": False,
+                "artifact_registration": "NOT_PERFORMED",
+            },
+        }
+    except Exception as exc:
+        temporary.unlink(missing_ok=True)
+        target.unlink(missing_ok=True)
+        topology_path.unlink(missing_ok=True)
+        return {
+            "plugin": PLUGIN_ID,
+            "status": "FAILED",
+            "errors": [f"{type(exc).__name__}: {exc}"],
+            "artifacts": [],
+            "provenance": {
+                "stk_version": importlib.metadata.version("stk") if importlib.util.find_spec("stk") else "not-installed",
+            },
+        }
+
+
+__all__ = [
+    "COORDINATION_RECIPE_SCHEMA_VERSION",
+    "CoordinationComplexInputError",
+    "CoordinationComplexRecipe",
+    "build_explicit_coordination_complex",
+    "validate_coordination_complex_recipe",
+]
+
