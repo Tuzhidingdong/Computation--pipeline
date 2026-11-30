@@ -7,6 +7,7 @@ import pytest
 pytest.importorskip("jsonschema")
 
 from pipeline_contracts.scientific_planning.contracts import validate_object
+from pipeline_contracts.scientific_planning.bundle import canonical_sha256
 from pipeline_contracts.scientific_planning.model_recipe_dag import (
     MODEL_RECIPE_DAG_VERSION,
     stable_topological_order,
@@ -296,4 +297,82 @@ def test_planner_cannot_approve_a_model_recipe():
     recipe = _fan_out_fan_in_recipe()
     recipe["status"] = "APPROVED"
     with pytest.raises(ValueError, match="cannot approve"):
+        validate_model_recipe_dag(recipe)
+
+
+def test_data_analysis_artifact_binding_is_sha_pinned():
+    recipe = _fan_out_fan_in_recipe()
+    artifact = {
+        "object_type": "DataAnalysisArtifact",
+        "object_id": "SYNTHETIC_TEST-source-artifact",
+        "schema_version": "1.0.0",
+        "sha256": "f" * 64,
+    }
+    recipe["source_artifact_refs"] = [artifact]
+    source_step = recipe["construction_steps"][0]
+    source_step["input_bindings"].append({
+        "binding_id": "source-step-artifact",
+        "input_name": "registered_source_artifact",
+        "source_kind": "DATA_ANALYSIS_ARTIFACT",
+        "source_ref": artifact["object_id"],
+        "data_type": "registered_artifact_reference",
+        "expected_format_id": "application/vnd.pipeline.data-analysis-artifact-ref+json",
+        "expected_sha256": artifact["sha256"],
+    })
+    source_step["inputs"].append("registered_source_artifact")
+    validate_object(recipe, "ModelRecipe")
+
+    source_step["input_bindings"][-1]["expected_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="Artifact SHA-256"):
+        validate_model_recipe_dag(recipe)
+
+
+def test_parameter_source_sha_must_match_the_actual_parameter_value():
+    recipe = _fan_out_fan_in_recipe()
+    step = recipe["construction_steps"][0]
+    step["parameters"] = {"max_candidates": 7}
+    step["parameter_sources"] = [{
+        "parameter_path": "max_candidates",
+        "source_kind": "MANIFEST_EVIDENCE",
+        "evidence_ids": [_evidence()["evidence_id"]],
+        "value_sha256": canonical_sha256(7),
+    }]
+    validate_object(recipe, "ModelRecipe")
+
+    step["parameters"]["max_candidates"] = 8
+    with pytest.raises(ValueError, match="parameter value SHA-256"):
+        validate_model_recipe_dag(recipe)
+
+
+def test_unapproved_decision_cannot_source_an_executable_parameter():
+    recipe = _fan_out_fan_in_recipe()
+    step = recipe["construction_steps"][0]
+    step["parameters"] = {"coordination_mode": "SYNTHETIC_TEST_MODE"}
+    step["parameter_sources"] = [{
+        "parameter_path": "coordination_mode",
+        "source_kind": "APPROVED_DECISION",
+        "decision_id": "SYNTHETIC_TEST-pending-decision",
+        "evidence_ids": [_evidence()["evidence_id"]],
+        "value_sha256": canonical_sha256("SYNTHETIC_TEST_MODE"),
+    }]
+    recipe["decision_records"] = [{
+        "decision_id": "SYNTHETIC_TEST-pending-decision",
+        "status": "AWAITING_USER_APPROVAL",
+    }]
+    with pytest.raises(ValueError, match="approved DecisionRecord"):
+        validate_model_recipe_dag(recipe)
+
+
+def test_unknown_approved_policy_reference_is_rejected():
+    recipe = _fan_out_fan_in_recipe()
+    step = recipe["construction_steps"][0]
+    step["parameters"] = {"preserve_atom_ids": True}
+    step["parameter_sources"] = [{
+        "parameter_path": "preserve_atom_ids",
+        "source_kind": "APPROVED_POLICY",
+        "policy_ref": "unreviewed.policy/9.9.9",
+        "evidence_ids": [],
+        "value_sha256": canonical_sha256(True),
+    }]
+    with pytest.raises(ValueError, match="repository-pinned approved workflow policy"):
         validate_model_recipe_dag(recipe)
