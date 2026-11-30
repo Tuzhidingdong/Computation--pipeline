@@ -17,12 +17,12 @@ from pathlib import Path
 import re
 import tempfile
 from typing import TYPE_CHECKING, Any, BinaryIO, Callable, Mapping
+from urllib.parse import urlparse
+import uuid
 
 if TYPE_CHECKING:
     from .cod import CODEntry
     from .cod_discovery import CODDiscoverySearchResult
-from urllib.parse import urlparse
-import uuid
 
 
 DATA_ANALYSIS_REPOSITORY = "Tuzhidingdong/Data_analysis"
@@ -265,9 +265,24 @@ def _validate_project_context(context: ProjectRunContext) -> tuple[Path, Path]:
         raise ValueError("Data_analysis project root and existing Project Run root are required") from exc
     if not project_root.is_dir() or not run_root.is_dir():
         raise ValueError("Data_analysis project root and Project Run root must be directories")
+    if run_root.name != context.project_run_id:
+        raise ValueError("run_root directory name must match Project Run ID")
     manifest = run_root / "manifest.json"
     if manifest.is_symlink() or not manifest.is_file():
         raise ValueError("run_root must be an existing Pipeline Project Run containing manifest.json")
+    try:
+        manifest_payload = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("Project Run manifest must be readable UTF-8 JSON") from exc
+    if not isinstance(manifest_payload, Mapping):
+        raise ValueError("Project Run manifest must be a JSON object")
+    manifest_project = manifest_payload.get("project")
+    manifest_project_id = (
+        manifest_project.get("project_id") if isinstance(manifest_project, Mapping)
+        else manifest_payload.get("project_id")
+    )
+    if manifest_project_id is not None and str(manifest_project_id) != context.project_id:
+        raise ValueError("ProjectRunContext project_id does not match the retained Project Run Manifest")
     return project_root, run_root
 
 
@@ -477,8 +492,19 @@ def _validate_sidecar(payload: Any, context: ProjectRunContext) -> dict[str, Any
             or _json_sha256(descriptor) != descriptor_sha.lower()
         ):
             raise ArtifactCustodyError("source descriptor SHA-256 mismatch in Project Run sidecar")
-        if descriptor.get("source_sha256") != entry.get("source_sha256"):
-            raise ArtifactCustodyError("source descriptor and sidecar entry SHA-256 differ")
+        if (
+            descriptor.get("source_sha256") != entry.get("source_sha256")
+            or key != _source_key(str(descriptor.get("source_record_id") or ""), str(entry.get("source_sha256") or ""))
+        ):
+            raise ArtifactCustodyError("source descriptor and sidecar source identity differ")
+        artifact_ref = entry.get("artifact_ref")
+        if (
+            not isinstance(artifact_ref, Mapping)
+            or artifact_ref.get("object_type") != "DataAnalysisArtifact"
+            or artifact_ref.get("object_id") != artifact_id
+            or artifact_ref.get("sha256") != entry.get("source_sha256")
+        ):
+            raise ArtifactCustodyError("Project Run sidecar ArtifactRef does not match its Artifact ID and SHA-256")
         evidence = entry.get("source_evidence_ref")
         if not isinstance(evidence, Mapping) or evidence.get("source_sha256") != entry.get("source_sha256"):
             raise ArtifactCustodyError("source EvidenceRef does not match the registered source-byte SHA-256")
