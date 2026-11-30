@@ -415,6 +415,47 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             self.assertEqual(result["diagnostics"][0]["code"], "CALCULATOR_OUT_OF_DOMAIN")
             self.assertEqual(calls, [])
 
+    def test_calculator_element_and_charge_spin_scope_must_match_recipe(self):
+        recipe, descriptors, external = _make_fixture()
+        search_step = next(item for item in recipe["construction_steps"] if item["step_id"] == "search")
+        search_step["parameters"]["calculator_assessment"]["supported_elements"] = ["Cu", "C"]
+        runner, validator, calls = self._runner()
+        with tempfile.TemporaryDirectory() as temp:
+            element_result = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=Path(temp) / "element-scope",
+                operation_descriptors=descriptors, operation_runner=runner,
+                validator_runner=validator, external_inputs=external, platform="linux",
+            )
+            self.assertEqual(element_result["diagnostics"][0]["code"], "CALCULATOR_OUT_OF_DOMAIN")
+            self.assertEqual(calls, [])
+
+        recipe, descriptors, external = _make_fixture()
+        search_step = next(item for item in recipe["construction_steps"] if item["step_id"] == "search")
+        search_step["parameters"]["calculator_assessment"]["supported_multiplicities"] = [3]
+        with tempfile.TemporaryDirectory() as temp:
+            spin_result = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=Path(temp) / "spin-scope",
+                operation_descriptors=descriptors, operation_runner=runner,
+                validator_runner=validator, external_inputs=external, platform="linux",
+            )
+            self.assertEqual(spin_result["diagnostics"][0]["code"], "CALCULATOR_OUT_OF_DOMAIN")
+            self.assertEqual(calls, [])
+
+    def test_step_search_budget_cannot_exceed_verified_provider_limit(self):
+        recipe, descriptors, external = _make_fixture()
+        multi_step = next(item for item in recipe["construction_steps"] if item["step_id"] == "multi")
+        multi_step["parameters"]["max_candidates"] = 4
+        runner, validator, calls = self._runner()
+        with tempfile.TemporaryDirectory() as temp:
+            result = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=Path(temp) / "oversized-budget",
+                operation_descriptors=descriptors, operation_runner=runner,
+                validator_runner=validator, external_inputs=external, platform="linux",
+            )
+            self.assertEqual(result["diagnostics"][0]["code"], "OPERATION_NOT_VERIFIED")
+            self.assertIn("within the provider's verified budget", result["diagnostics"][0]["message"])
+            self.assertEqual(calls, [])
+
     def test_calculator_without_forces_is_rejected_before_provider_call(self):
         recipe, descriptors, external = _make_fixture()
         search_step = next(item for item in recipe["construction_steps"] if item["step_id"] == "search")
