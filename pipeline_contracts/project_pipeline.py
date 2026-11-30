@@ -3479,6 +3479,9 @@ class ProjectPipeline:
 
     def freeze_calculation_plan(self, run_id: str, raw_plan: Mapping[str, Any]) -> dict:
         """Validate and freeze a CalculationPlan without creating a Workflow Run."""
+        target_run_id = str((self.lifecycle.stage(run_id, "MODEL_ARTIFACT_FREEZE").get("outputs") or {}).get("target_project_run_id") or "")
+        if target_run_id:
+            return self.freeze_calculation_plan(target_run_id, raw_plan)
         if _stage_status(self.lifecycle, run_id, "MODEL_APPROVAL") != "COMPLETED":
             raise RuntimeError("CalculationPlan freeze requires completed explicit model approval")
         if _stage_status(self.lifecycle, run_id, "MODEL_ARTIFACT_FREEZE") != "COMPLETED":
@@ -3563,6 +3566,13 @@ class ProjectPipeline:
         This function does not create a Workflow Run, call a CP2K executable,
         connect to HPC, or submit/monitor a scheduler job.
         """
+        target_run_id = str((self.lifecycle.stage(run_id, "MODEL_ARTIFACT_FREEZE").get("outputs") or {}).get("target_project_run_id") or "")
+        if target_run_id:
+            return self.prepare_cp2k_inputs(
+                target_run_id, data_analysis_api=data_analysis_api,
+                chem_scitoolkit=chem_scitoolkit,
+                data_analysis_project_root=data_analysis_project_root,
+            )
         if _stage_status(self.lifecycle, run_id, "MODEL_APPROVAL") != "COMPLETED":
             raise RuntimeError("CP2K input preparation requires explicit model approval")
         if _stage_status(self.lifecycle, run_id, "MODEL_ARTIFACT_FREEZE") != "COMPLETED":
@@ -3925,6 +3935,14 @@ class ProjectPipeline:
         The submission path is entered only when authorize_submission=True. The
         preflight-only path creates no Workflow Run and never stages or submits.
         """
+        target_run_id = str((self.lifecycle.stage(run_id, "MODEL_ARTIFACT_FREEZE").get("outputs") or {}).get("target_project_run_id") or "")
+        if target_run_id:
+            return self.execute_prepared_cp2k_inputs(
+                target_run_id, data_analysis_api=data_analysis_api,
+                data_analysis_project_root=data_analysis_project_root,
+                runtime_config=runtime_config,
+                authorize_submission=authorize_submission,
+            )
         from .prepared_input import canonical_json_sha256
         from .runtime_config import load_runtime_config, validate_runtime_for_backend
         from .real_workflow import build_real_workflow_adapter, UnavailableWorkflowAdapter
