@@ -17,7 +17,7 @@ PR #72 remains a separate unmerged branch. Its COD connector, source parser, opt
 
 The carried-forward source connector preserves bounded HTTP timeout, retry/backoff and Retry-After handling, request pacing, User-Agent, response byte caps, COD ID validation, original CIF byte preservation and SHA-256, separately hashed ASE extxyz derivation, formula/cell/symmetry checks, original atom-site row provenance and normalized ASE occupancy/disorder metadata. Bibliographic fields and DOI values remain source-derived. The optional mofstructure adapter remains isolated and is not required for normal COD retrieval.
 
-This issue adds explicit CIF retrieval receipts (UTC start/completion, HTTP status, resolved URL, byte count and SHA-256) without replacing the original-byte evidence.
+This issue adds explicit CIF retrieval receipts (UTC start/completion, HTTP status, resolved URL, byte count and SHA-256) without replacing the original-byte evidence. Raw CIF bytes are persisted before ASE parsing, so a genuine parser failure still leaves the exact source bytes and hash available for review.
 
 ## 3. Typed query model and bounded CORR v4.1 strategy
 
@@ -48,7 +48,7 @@ The exact profile SHA-256 is stored in the machine-readable hosted report.
 
 ## 5. Candidate evidence and classification
 
-Each fetched CIF is stored byte-for-byte before ASE parsing. The report preserves formula/composition, unit-cell metrics, space-group metadata, source atom-site rows and occupancy, ASE occupancy/disorder views, available DOI/bibliographic metadata, raw CIF SHA-256 and parsed extxyz SHA-256. Cu/Sn local environments are summarized as generic periodic nearest-neighbour distances. The descriptors do not infer coordination bonds, donor atoms or oxidation states.
+Each fetched CIF is stored byte-for-byte before ASE parsing. The report preserves the declared CIF formula, ASE occupancy-derived composition and an explicit formula-consistency status. A mismatch or unparseable source formula tag no longer discards the otherwise parseable ASE structure: both compositions and the mismatch reason are retained, but the candidate is conservatively classified as rejected. An explicitly requested expected formula remains a fail-closed validation. The report also preserves unit-cell metrics, space-group metadata, source atom-site rows and occupancy, ASE occupancy/disorder views, available DOI/bibliographic metadata, raw CIF SHA-256 and parsed extxyz SHA-256. Cu/Sn local environments are summarized as generic periodic nearest-neighbour distances (the 3.2 Å nearby-O screen is a coarse discovery filter, not a bond definition). The descriptors do not infer coordination bonds, donor atoms or oxidation states.
 
 Candidate labels are separate:
 1. \`exact_structure_match\`: only when raw CIF SHA-256 equals an explicit target reference-CIF SHA-256.
