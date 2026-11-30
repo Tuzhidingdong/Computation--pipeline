@@ -1322,6 +1322,65 @@ def plan_model_recipe_from_context(
             }
 
 
+    candidate_handoff = None
+    if isinstance(candidate_pipeline_result, Mapping):
+        compiled_plan = (
+            semantic_component_plan_result.get("component_plan")
+            if isinstance(semantic_component_plan_result, Mapping) else None
+        )
+        candidate_set = candidate_pipeline_result.get("candidate_set")
+        resolution = candidate_pipeline_result.get("candidate_resolution")
+        candidate_rows = (
+            candidate_set.get("candidates")
+            if isinstance(candidate_set, Mapping) and isinstance(candidate_set.get("candidates"), list)
+            else []
+        )
+        builder_rows = candidate_pipeline_result.get("builder_requests")
+        candidate_handoff = {
+            "status": candidate_pipeline_result.get("status"),
+            "component_plan_id": compiled_plan.get("plan_id") if isinstance(compiled_plan, Mapping) else None,
+            "component_plan_sha256": compiled_plan.get("plan_sha256") if isinstance(compiled_plan, Mapping) else None,
+            "candidate_set_id": candidate_set.get("candidate_set_id") if isinstance(candidate_set, Mapping) else None,
+            "candidate_set_sha256": candidate_set.get("candidate_set_sha256") if isinstance(candidate_set, Mapping) else None,
+            "candidate_options": [
+                {
+                    "candidate_id": item.get("candidate_id"),
+                    "candidate_content_sha256": item.get("candidate_sha256"),
+                }
+                for item in candidate_rows if isinstance(item, Mapping)
+            ],
+            "ranked_candidate_ids": deepcopy(
+                resolution.get("ranked_candidate_ids") or []
+                if isinstance(resolution, Mapping) else []
+            ),
+            "selected_candidate_ids": deepcopy(
+                resolution.get("selected_candidate_ids") or []
+                if isinstance(resolution, Mapping) else []
+            ),
+            "pending_decision_records": deepcopy(
+                candidate_pipeline_result.get("pending_decision_records") or []
+            ),
+            "unresolved_component_plan_slots": deepcopy(
+                candidate_pipeline_result.get("unresolved_component_plan_slots") or []
+            ),
+            "builder_requests": [
+                {
+                    "operation_id": item.get("operation_id"),
+                    "provider_id": item.get("provider_id"),
+                    "status": item.get("status"),
+                    "unresolved_inputs": deepcopy(item.get("unresolved_inputs") or []),
+                }
+                for item in (builder_rows if isinstance(builder_rows, list) else [])
+                if isinstance(item, Mapping)
+            ],
+            "execution_status": "NOT_EXECUTED",
+            "scientific_approval": False,
+            "artifact_registration": "NOT_PERFORMED",
+            "geometry_status": candidate_pipeline_result.get("geometry_status", "NOT_GENERATED"),
+            "energy_status": candidate_pipeline_result.get("energy_status", "NOT_SCHEDULED"),
+        }
+
+
     recipe = None
     if model_type is not None and not (len(model_type_options) > 1):
         construction_steps = []
@@ -1405,6 +1464,7 @@ def plan_model_recipe_from_context(
                     "selected_capabilities": deepcopy(required_capabilities),
                     "rejected_capabilities": deepcopy(rejected_capabilities),
                     "candidate_state": "UNAPPROVED; existing Review/Approval lifecycle required",
+                    **({"semantic_candidate_handoff": deepcopy(candidate_handoff)} if candidate_handoff is not None else {}),
                     "requested_geometry_type": coordination_values.get("geometry_type"),
                     "execution_platform": planning_input.get("execution_platform") or planning_input.get("platform"),
                     "planner_execution_policy": "PLAN_ONLY; no Builder, optimizer, calculator, Artifact registration or approval is invoked",
