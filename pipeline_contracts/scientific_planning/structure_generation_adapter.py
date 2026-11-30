@@ -1482,6 +1482,7 @@ def execute_model_recipe(
                     raise ValueError(f"Builder returned unsafe candidate_id {candidate_id!r}")
                 candidate_path = step_dir / "candidate-records" / f"{candidate_id}.extxyz"
                 temporary: Path | None = None
+                temporary_created = False
                 try:
                     if mapping is not None:
                         from pipeline_contracts.model_plugins.structure.core import atoms_from_mapping
@@ -1492,6 +1493,7 @@ def execute_model_recipe(
                         temporary.parent.mkdir(parents=True, exist_ok=True)
                         if temporary.exists() or temporary.is_symlink():
                             raise FileExistsError("temporary Builder mapping file already exists")
+                        temporary_created = True
                         write(str(temporary), atoms, format="extxyz")
                         source_path = temporary
                     if source_path is None or not source_path.is_file():
@@ -1512,7 +1514,7 @@ def execute_model_recipe(
                         })
                         break
                 finally:
-                    if temporary is not None:
+                    if temporary is not None and temporary_created:
                         temporary.unlink(missing_ok=True)
 
             step_success = bool(step_records) and len(step_records) == len(outputs) and all(
