@@ -352,8 +352,10 @@ def _context_for(path: str) -> dict[str, Any]:
     return context
 
 
-def _evidence_id(source_sha256: str, path: str) -> str:
-    digest = hashlib.sha256(f"{source_sha256}:{path}".encode("utf-8")).hexdigest()[:20]
+def _evidence_id(path: str) -> str:
+    # Stable per canonical field so a separate DecisionRecord in the same TOML
+    # can cite the field without a circular dependency on the whole-file SHA.
+    digest = hashlib.sha256(f"corr_dft_v4_1:{path}".encode("utf-8")).hexdigest()[:20]
     return f"intake-field-{digest}"
 
 
@@ -496,11 +498,27 @@ def _decision_records(
 
 
 def _confirmed_decision_map(records: list[dict]) -> dict[str, dict]:
-    return {
+    result = {
         item["decision"]: item
         for item in records
         if item.get("status") == "confirmed"
     }
+    spin = result.get("wp1_fragment_spin_count_resolution") or result.get(
+        "tasks.WP1.isolated_fragment_spin_candidates"
+    )
+    if spin and spin.get("value") == "retain_all_six":
+        profile = load_v41_profile()
+        expected = [
+            f"{fragment}:M{int(multiplicity)}"
+            for fragment, values in profile["tasks"]["WP1"]["isolated_fragment_spin_candidates"].items()
+            for multiplicity in values
+        ]
+        if spin.get("selected_fragment_spin_candidates") == expected:
+            for fragment, values in profile["tasks"]["WP1"]["isolated_fragment_spin_candidates"].items():
+                result[f"tasks.WP1.isolated_fragment_spin_candidates.{fragment}"] = spin
+            result["tasks.WP1.isolated_fragment_spin_candidate_count"] = spin
+            result["tasks.WP1.summary_fragment_single_point_count"] = spin
+    return result
 
 
 def _resolve_wp1_if_approved(
@@ -564,7 +582,8 @@ def _resolve_wp1_if_approved(
 
     combined_rationale = (
         f"Intake DecisionRecords: orientation_scope={orientation_value}; "
-        f"fragment_spin_resolution={resolution_value}; "
+        f"orientation rationale: {orientation.get('rationale')}; "
+        f"fragment_spin_resolution={resolution_value}; spin rationale: {spin.get('rationale')}; "
         f"source records {orientation.get('source')} and {spin.get('source')}."
     )
     confirmer = orientation.get("confirmed_by")
@@ -678,7 +697,7 @@ def compile_v41_intake(
             raise V41IntakeCompilationError(f"cannot locate source line for explicit field {path}")
         value, unit = _coerce_value(path, raw_value, spec, line)
         intake_values[path] = value
-        ev_id = _evidence_id(source_sha256, path)
+        ev_id = _evidence_id(path)
         evidence_ids[path] = ev_id
         source_locator = {"file": source.name, "line": line, "record": f"line={line};field={path}"}
         evidence_item = {
