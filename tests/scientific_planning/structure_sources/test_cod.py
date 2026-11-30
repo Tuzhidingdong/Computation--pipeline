@@ -207,12 +207,33 @@ def test_cif_formula_mismatch_is_rejected():
         _parse_cif(ORDERED_CIF, expected_formula="Cu O2")
 
 
-def test_disorder_and_partial_occupancy_are_retained_not_silently_ordered():
+def test_disorder_and_partial_occupancy_preserve_each_source_row_and_ase_site_map():
     pytest.importorskip("ase")
     _, parsed, _ = _parse_cif(DISORDERED_CIF)
+
+    # Cu1 and Zn1 are distinct CIF source records at the same coordinate,
+    # each with 0.5 occupancy.  ASE represents them as one mixed-occupancy
+    # structure site, but the source evidence must retain both original rows.
     assert parsed["disorder_status"] == "MIXED_OR_PARTIAL_OCCUPANCY"
-    assert len(parsed["occupancy_sites"]) == 3
-    assert any(site["partial_occupancy"] for site in parsed["occupancy_sites"])
+    assert parsed["atom_site_count"] == 3
+    assert parsed["structure_atom_count"] == 2
+    assert parsed["ase_occupancy_site_count"] == 2
+
+    source_sites = parsed["occupancy_sites"]
+    assert [site["label"] for site in source_sites] == ["Cu1", "Zn1", "O1"]
+    assert [site["source_record_index"] for site in source_sites] == [0, 1, 2]
+    assert [site["fractional_coordinates"] for site in source_sites] == [
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0],
+        [0.5, 0.5, 0.5],
+    ]
+    assert [site["occupancy"] for site in source_sites] == [0.5, 0.5, 1.0]
+    assert source_sites[0]["source_fields"]["_atom_site_label"] == "Cu1"
+    assert source_sites[1]["source_fields"]["_atom_site_type_symbol"] == "Zn"
+    assert all(site["partial_occupancy"] for site in source_sites[:2])
+
+    # Keep ASE's separate normalized representation for formula/read-back checks.
+    assert parsed["ase_occupancy_sites"][0]["occupancies"] == {"Cu": 0.5, "Zn": 0.5}
     assert parsed["symmetry"]["space_group_symbol"] == "P 1"
     assert parsed["cell"]["a_angstrom"] == pytest.approx(4.0)
 
