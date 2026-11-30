@@ -340,7 +340,10 @@ def test_existing_wp1_owner_approvals_are_reused_not_asked_again():
     }
     claims = [
         _claim("research_goal", "SYNTHETIC_TEST objective", "ev-goal", "CONFIRMED"),
+        _claim("model_type", "MOLECULE", "ev-seed", "CONFIRMED"),
+        _claim("model_type", "CRYSTAL", "ev-task", "CONFIRMED"),
         _claim("tasks.WP1.orientation_scope", "per_catalyst", "ev-model", "EXTRACTED"),
+        _claim("tasks.WP1.orientation_scope", "shared_scope", "ev-smiles", "EXTRACTED"),
         _claim("tasks.WP1.fragment_spin_count_resolution", "retain_all_six", "ev-smiles", "EXTRACTED"),
     ]
     manifest = _base_manifest(claims=claims, extra={
@@ -364,6 +367,14 @@ def test_existing_wp1_owner_approvals_are_reused_not_asked_again():
         "confirmed_resolutions.wp1_orientation_scope",
         "confirmed_resolutions.wp1_fragment_spin_count_resolution",
     }
+    # Existing owner resolution clears only its baseline field. It does not
+    # approve the independent model-family choice.
+    assert any(
+        item["field_path"] == "model_type"
+        and item["category"] == "SCIENTIFIC_DECISION_REQUIRED"
+        and item["blocks_evidence_review"]
+        for item in package["review_items"]
+    )
     for field in (
         "tasks.WP1.orientation_scope",
         "tasks.WP1.fragment_spin_count_resolution",
@@ -471,3 +482,80 @@ def test_output_package_satisfies_its_published_json_schema():
         f"{'.'.join(str(part) for part in error.absolute_path)}: {error.message}"
         for error in errors
     ]
+
+
+def test_approved_decision_with_unknown_evidence_id_is_rejected():
+    manifest = _base_manifest(claims=[
+        _claim("research_goal", "SYNTHETIC_TEST objective", "ev-goal", "CONFIRMED"),
+        _claim("model_type", "MOLECULE", "ev-model", "CONFIRMED"),
+        _claim("model_type", "CRYSTAL", "ev-smiles", "CONFIRMED"),
+        _claim("smiles", "C", "ev-seed", "CONFIRMED"),
+    ])
+    planning = _planning_input(manifest)
+    unknown_ref = deepcopy(planning["evidence_refs"][1])
+    unknown_ref["evidence_id"] = "SYNTHETIC_TEST-missing-evidence"
+    planning["approved_decisions"] = [_decision_record(unknown_ref)]
+
+    package = _build(manifest, planning)
+
+    assert package["gate"]["status"] == "EVIDENCE_REVIEW_BLOCKED"
+    assert package["gate"]["approved_decision_record_ids"] == []
+    assert package["gate"]["rejected_decisions"]
+    assert any(
+        item["category"] == "SOURCE_CONFLICT"
+        and "EvidenceRef" in item["why_unresolved"]
+        for item in package["review_items"]
+    )
+
+
+def test_approved_decision_from_another_project_run_is_rejected():
+    manifest = _base_manifest(claims=[
+        _claim("research_goal", "SYNTHETIC_TEST objective", "ev-goal", "CONFIRMED"),
+        _claim("model_type", "MOLECULE", "ev-model", "CONFIRMED"),
+        _claim("model_type", "CRYSTAL", "ev-smiles", "CONFIRMED"),
+        _claim("smiles", "C", "ev-seed", "CONFIRMED"),
+    ])
+    planning = _planning_input(manifest)
+    record = _decision_record(planning["evidence_refs"][1])
+    record["applicable_scope"] = "Project Run SYNTHETIC_TEST_OLD_RUN"
+    planning["approved_decisions"] = [record]
+
+    package = _build(manifest, planning)
+
+    assert package["gate"]["status"] == "EVIDENCE_REVIEW_BLOCKED"
+    assert package["gate"]["approved_decision_record_ids"] == []
+    assert any("different or unspecified Project Run" in item["why_unresolved"] for item in package["review_items"])
+
+
+def test_explicit_top_level_goal_is_reviewed_without_a_fake_empty_claim_blocker():
+    manifest = _base_manifest(claims=[])
+    manifest["research_goal"] = {
+        "value": "SYNTHETIC_TEST explicit top-level goal",
+        "status": "CONFIRMED",
+        "evidence_ids": ["ev-goal"],
+    }
+    package = _build(manifest)
+
+    assert any(item["field_path"] == "research_goal" and item["category"] == "SOURCE_BACKED_FACT" for item in package["review_items"])
+    assert not any(item["field_path"] == "claims" for item in package["review_items"])
+
+
+def test_profile_reconciliation_conflict_is_a_blocking_source_conflict():
+    manifest = _base_manifest(extra={
+        "profile_reconciliation": [{
+            "field": "model_type",
+            "status": "conflict",
+            "profile_value": "MOLECULE",
+            "profile_source": "SYNTHETIC_TEST profile",
+            "docx_status": "present",
+            "docx_evidence_ids": ["ev-model"],
+        }],
+    })
+    package = _build(manifest)
+
+    assert package["gate"]["status"] == "EVIDENCE_REVIEW_BLOCKED"
+    conflicts = [
+        item for item in _items(package, "SOURCE_CONFLICT")
+        if item.get("source_manifest_path") == "profile_reconciliation[0]"
+    ]
+    assert len(conflicts) == 1
