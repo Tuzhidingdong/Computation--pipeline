@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
+from pipeline_contracts.scientific_planning.bundle import canonical_sha256
 from pipeline_contracts.scientific_planning.manifest_adapter import (
     adapt_manifest_for_scientific_planning,
 )
@@ -611,3 +612,25 @@ def test_declared_project_plan_version_requires_an_explicit_owner_approval():
     assert version_item["category"] == "OWNER_CONFIRMATION_REQUIRED"
     assert version_item["current_state"]["owner_approval_status"] == "PENDING"
     assert version_item["blocks_evidence_review"] is True
+
+
+def test_published_synthetic_example_has_valid_schema_and_canonical_hashes():
+    example_path = (
+        Path(__file__).resolve().parents[2]
+        / "docs" / "architecture" / "schemas" / "examples"
+        / "manifest-evidence-review.example.json"
+    )
+    schema_path = (
+        Path(__file__).resolve().parents[2]
+        / "docs" / "architecture" / "schemas"
+        / "manifest-evidence-review.schema.json"
+    )
+    example = json.loads(example_path.read_text(encoding="utf-8"))
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    errors = list(Draft202012Validator(schema).iter_errors(example))
+    assert not errors, [error.message for error in errors]
+
+    digest = example.pop("evidence_review_package_sha256")
+    assert digest == canonical_sha256(example)
+    package_id = example.pop("package_id")
+    assert package_id == "evidence-review-" + canonical_sha256(example)[:20]
