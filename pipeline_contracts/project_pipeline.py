@@ -2060,24 +2060,6 @@ class ProjectPipeline:
         compiler/build contract; an explicit model_specs list remains a direct
         compatibility override.
         """
-        evidence_review = self.build_manifest_evidence_review(
-            run_id,
-            capability_routes=(model_config or {}).get("capability_routes")
-            if isinstance(model_config, Mapping) else None,
-        )
-        if evidence_review.get("status") != "EVIDENCE_REVIEW_READY":
-            return {
-                "status": "BLOCKED",
-                "stage": "EVIDENCE_REVIEW",
-                "diagnostics": evidence_review.get("diagnostics") or [
-                    {"code": "MANIFEST_EVIDENCE_REVIEW_BLOCKED", "gate": evidence_review.get("gate")}
-                ],
-                "evidence_review": evidence_review,
-                "no_builder_invoked": True,
-                "no_artifact_registered": True,
-                "workflow_created": False,
-                "calculation_plan_created": False,
-            }
         manifest = self.lifecycle.manifest(run_id)
         blocking = [x for x in manifest.get("diagnostics", []) if x.get("blocks_execution")]
         config = dict(model_config or {})
@@ -2104,17 +2086,38 @@ class ProjectPipeline:
         # that route; only a normal call without either legacy input enters the new
         # Manifest -> ModelRecipe -> Builder flow by default.
         legacy_manifest_compilation = "plugin_config" in config
-        if blocking:
-            raise RuntimeError("model generation blocked by Manifest diagnostics that explicitly block execution")
-        if manifest.get("unresolved_definitions") and legacy_override:
-            raise RuntimeError("legacy explicit ModelSpec override remains blocked by unresolved Manifest definitions")
         if not legacy_override and not legacy_manifest_compilation:
+            # Let the existing Task 1/Task 2 planners expose source-backed
+            # alternatives and DECISION_REQUIRED diagnostics. The Evidence Review
+            # gate is enforced immediately before Task 3/Builder/Artifact work,
+            # not before the non-side-effecting scientific decision analysis.
             return self._generate_models_from_manifest_planning(
                 run_id, model_config=config, data_analysis_api=data_analysis_api,
                 preview_renderer=preview_renderer, project_profile=project_profile,
                 project_profile_path=project_profile_path,
                 data_analysis_project_root=data_analysis_project_root,
             )
+        evidence_review = self.build_manifest_evidence_review(
+            run_id,
+            capability_routes=config.get("capability_routes"),
+        )
+        if evidence_review.get("status") != "EVIDENCE_REVIEW_READY":
+            return {
+                "status": "BLOCKED",
+                "stage": "EVIDENCE_REVIEW",
+                "diagnostics": evidence_review.get("diagnostics") or [
+                    {"code": "MANIFEST_EVIDENCE_REVIEW_BLOCKED", "gate": evidence_review.get("gate")}
+                ],
+                "evidence_review": evidence_review,
+                "no_builder_invoked": True,
+                "no_artifact_registered": True,
+                "workflow_created": False,
+                "calculation_plan_created": False,
+            }
+        if blocking:
+            raise RuntimeError("model generation blocked by Manifest diagnostics that explicitly block execution")
+        if manifest.get("unresolved_definitions") and legacy_override:
+            raise RuntimeError("legacy explicit ModelSpec override remains blocked by unresolved Manifest definitions")
         automatic = not legacy_override
         compilation_provenance = None
         parent_artifact_ids = list(config.get("parent_artifact_ids") or [])
@@ -3095,24 +3098,6 @@ class ProjectPipeline:
             prepare_manifest_model_planning,
         )
 
-        evidence_review = self.build_manifest_evidence_review(
-            run_id,
-            capability_routes=(model_config or {}).get("capability_routes")
-            if isinstance(model_config, Mapping) else None,
-        )
-        if evidence_review.get("status") != "EVIDENCE_REVIEW_READY":
-            return {
-                "status": "BLOCKED",
-                "stage": "EVIDENCE_REVIEW",
-                "diagnostics": evidence_review.get("diagnostics") or [
-                    {"code": "MANIFEST_EVIDENCE_REVIEW_BLOCKED", "gate": evidence_review.get("gate")}
-                ],
-                "evidence_review": evidence_review,
-                "no_builder_invoked": True,
-                "no_artifact_registered": True,
-                "workflow_created": False,
-                "calculation_plan_created": False,
-            }
         root = self._run_root(run_id)
         root.mkdir(parents=True, exist_ok=True)
         flow_status_path = root / "manifest_model_flow_status.json"
@@ -3208,6 +3193,11 @@ class ProjectPipeline:
             capability_routes=(model_config or {}).get("capability_routes"),
         )
         planner_status = str(planning_flow.get("status") or "").upper()
+        evidence_review = self.build_manifest_evidence_review(
+            run_id,
+            capability_routes=(model_config or {}).get("capability_routes")
+            if isinstance(model_config, Mapping) else None,
+        )
         if planner_status != "READY":
             return persist_status(
                 planner_status or "IMPLEMENTATION_GAP",
@@ -3222,6 +3212,22 @@ class ProjectPipeline:
                     if planning_flow.get("decision_proposals") is not None
                     else (planning_flow.get("model_recipe_planner_result") or {}).get("decision_proposals", [])
                 ),
+                evidence_review=evidence_review,
+                no_builder_invoked=True,
+                no_artifact_registered=True,
+                workflow_created=False,
+                calculation_plan_created=False,
+            )
+        if evidence_review.get("status") != "EVIDENCE_REVIEW_READY":
+            return persist_status(
+                "BLOCKED",
+                stage="EVIDENCE_REVIEW",
+                planning=planning_flow.get("planning"),
+                model_recipe_planner_result=planning_flow.get("model_recipe_planner_result"),
+                evidence_review=evidence_review,
+                diagnostics=evidence_review.get("diagnostics") or [
+                    {"code": "MANIFEST_EVIDENCE_REVIEW_BLOCKED", "gate": evidence_review.get("gate")}
+                ],
                 no_builder_invoked=True,
                 no_artifact_registered=True,
                 workflow_created=False,
