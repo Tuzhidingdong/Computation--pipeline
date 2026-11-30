@@ -10,6 +10,7 @@
     "candidate_set_sha256",
     "parent_component_plan_id",
     "parent_component_plan_sha256",
+    "candidate_space_sha256",
     "target_id",
     "status",
     "candidates",
@@ -78,6 +79,10 @@
     },
     "approval": {
       "$ref": "#/$defs/Unapproved"
+    },
+    "candidate_space_sha256": {
+      "type": "string",
+      "pattern": "^[a-fA-F0-9]{64}$"
     }
   },
   "$defs": {
@@ -275,6 +280,8 @@
         "status",
         "parent_component_plan_id",
         "parent_component_plan_sha256",
+        "candidate_space_sha256",
+        "component_plan_context",
         "target_id",
         "source_artifact_refs",
         "source_evidence_refs",
@@ -543,6 +550,114 @@
             },
             "coordinate_source": {
               "const": "NOT_APPLICABLE_TOPOLOGY_ONLY"
+            }
+          },
+          "additionalProperties": false
+        },
+        "candidate_space_sha256": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{64}$"
+        },
+        "component_plan_context": {
+          "type": "object",
+          "required": [
+            "status",
+            "model_family",
+            "scientific_role",
+            "composition",
+            "component_roles",
+            "topology_intent",
+            "allowed_operation_intents",
+            "candidate_requests",
+            "source_facts",
+            "policy_choices",
+            "constraints",
+            "parameter_sources",
+            "uncertainty_slots",
+            "decision_record_refs",
+            "provenance"
+          ],
+          "properties": {
+            "status": {
+              "const": "PLANNED_UNAPPROVED"
+            },
+            "model_family": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "scientific_role": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "composition": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "component_roles": {
+              "type": "array"
+            },
+            "topology_intent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "allowed_operation_intents": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "candidate_requests": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "source_facts": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "policy_choices": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "constraints": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "parameter_sources": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "uncertainty_slots": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "decision_record_refs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "provenance": {
+              "type": "object"
             }
           },
           "additionalProperties": false
