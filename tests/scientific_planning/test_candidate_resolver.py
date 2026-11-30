@@ -344,3 +344,18 @@ def test_approved_decision_from_another_scope_cannot_select_candidate():
     )
     with pytest.raises(CandidateResolverContractError, match="does not exactly match"):
         _resolve(policy=policy, approvals=[decision])
+
+
+def test_approval_must_cover_all_current_candidate_alternatives():
+    decision = _approved_decision()
+    policy = _policy(
+        model_ranking_enabled=False,
+        deterministic_selection={
+            "decision_id": decision["decision_id"],
+            "decision_subject": "candidate_selection",
+            "candidate_id": "candidate-A",
+            "applicable_scope": "CandidateSet candidate-set-fixture",
+        },
+    )
+    with pytest.raises(CandidateResolverContractError, match="do not exactly cover"):
+        _resolve(policy=policy, approvals=[decision])
