@@ -120,9 +120,13 @@ def test_registry_exposes_fragment_workflow_operations_as_plan_only():
     }
     assert expected.issubset(operations)
     assert all(item["model_families"] == ["COORDINATION_COMPLEX"] for item in operations.values())
-    assert all(item["execution_status"] == "PLANNABLE_ONLY" for item in operations.values())
-    assert all(item["license_status"] != "VERIFIED" for item in operations.values())
     energy = operations["evaluate_physical_energy"]
+    assert all(
+        item["execution_status"] == "PLANNABLE_ONLY"
+        for operation_id, item in operations.items()
+        if operation_id != "evaluate_physical_energy"
+    )
+    assert all(item["license_status"] != "VERIFIED" for item in operations.values())
     assert energy["execution_status"] == "UNAVAILABLE"
 
 
