@@ -399,9 +399,17 @@ def _setup_project(tmp_path: Path, *, omit_multiplicity=False,
                 rationale="SYNTHETIC_TEST: explicitly approve this exact Frozen DOCX identity.",
             )
             if approved.get("status") != "EVIDENCE_REVIEW_READY":
+                debug_items = [
+                    item for item in (approved.get("package") or {}).get("review_items", [])
+                    if item.get("field_path") == "models"
+                ]
                 raise AssertionError(
                     "synthetic fixture owner approval did not complete Evidence Review: "
-                    + json.dumps(approved.get("gate") or approved.get("diagnostics") or {}, ensure_ascii=False)
+                    + json.dumps({
+                        "gate": approved.get("gate") or approved.get("diagnostics") or {},
+                        "model_review_items": debug_items,
+                        "lifecycle_models": pipeline.lifecycle.manifest(run_id).get("models"),
+                    }, ensure_ascii=False)
                 )
     finally:
         pipeline.close()
