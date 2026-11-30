@@ -29,6 +29,7 @@ _OWNER_APPROVAL_STATES = {
 _OWNER_FIELD_TOKENS = {
     "file", "filename", "source_document", "version", "budget",
     "baseline", "profile", "orientation_scope", "project_scope",
+    "fragment_spin_count_resolution", "selected_fragment_spin_candidates",
 }
 _SCIENCE_FIELD_TOKENS = {
     "model", "model_type", "model_family", "geometry", "shape",
@@ -1499,7 +1500,8 @@ def build_manifest_evidence_review(
             append_item(make_item(
                 category, field_path, dict(raw), ids,
                 {"diagnostic_code": code, "severity": raw.get("severity"),
-                 "owner_approval_status": "OWNER_APPROVED" if owner_match else "PENDING"},
+                 "owner_approval_status": "OWNER_APPROVED" if owner_match else "PENDING",
+                 "resolution_status": "OWNER_APPROVED" if owner_match else "OWNER_APPROVAL_PENDING"},
                 why, blocking=blocking, downstream=downstream,
                 required_decision={"type": "APPROVED_BY_USER DecisionRecord", "field_path": field_path}
                 if category == "SCIENTIFIC_DECISION_REQUIRED" else None,
