@@ -18,11 +18,11 @@ from typing import Any, Mapping, Sequence, TypedDict
 
 
 COMPONENT_PLAN_SCHEMA_VERSION = "component_plan/1.0.0"
-COMPONENT_PLAN_SCHEMA_SHA256 = "5b2ae65e2dab4daca66061388e26fb28637db321"
+COMPONENT_PLAN_SCHEMA_BLOB_SHA = "5b2ae65e2dab4daca66061388e26fb28637db321"
 FRAGMENT_RECORD_SCHEMA_VERSION = "fragment_record/1.0.0"
-FRAGMENT_RECORD_SCHEMA_SHA256 = "cd60ea6808ea6d671a947076f885cd338ea7bde6"
+FRAGMENT_RECORD_SCHEMA_BLOB_SHA = "cd60ea6808ea6d671a947076f885cd338ea7bde6"
 CANDIDATE_SPACE_SCHEMA_VERSION = "candidate_space/1.0.0"
-CANDIDATE_SPACE_SCHEMA_SHA256 = "651bd6da50ea416e89496b5bc8e3dc1091c6ee93"
+CANDIDATE_SPACE_SCHEMA_BLOB_SHA = "651bd6da50ea416e89496b5bc8e3dc1091c6ee93"
 STRUCTURE_CANDIDATE_SET_SCHEMA_VERSION = "structure_candidate_set/1.0.0"
 GENERATOR_ID = "pipeline.structure_candidate_engine"
 GENERATOR_VERSION = "1.0.0"
@@ -47,12 +47,82 @@ class CandidateGenerationError(ValueError):
         self.message = message
 
 
+class Provenance(TypedDict):
+    evidence_ref_ids: list[str]
+    decision_record_ids: list[str]
+
+
 class CandidateAtom(TypedDict):
     atom_id: str
     element: str
     fragment_id: str
     source_artifact_id: str
     source_atom_id: str
+    formal_charge: int | None
+    formal_charge_provenance: Provenance
+
+
+class CandidateBond(TypedDict):
+    atom1_id: str
+    atom2_id: str
+    fragment_id: str
+    kind: str
+    bond_order: int | float | str | None
+    bond_order_status: str
+    provenance: Provenance
+
+
+class CoordinationEdge(TypedDict):
+    edge_id: str
+    metal_fragment_id: str
+    metal_atom_id: str
+    ligand_fragment_id: str
+    donor_atom_id: str
+    source_metal_atom_id: str
+    source_donor_atom_id: str
+    coordination_mode: str | None
+    provenance: Provenance
+
+
+class UncertainValue(TypedDict):
+    value: Any
+    status: str
+
+
+class CandidateElectronicState(TypedDict):
+    formal_charge: UncertainValue
+    multiplicity: UncertainValue
+    oxidation_states: dict[str, UncertainValue]
+    protonation_states: dict[str, UncertainValue]
+    provenance: Provenance
+
+
+class StructureCandidate(TypedDict):
+    candidate_id: str
+    candidate_sha256: str
+    status: str
+    parent_component_plan_id: str
+    parent_component_plan_sha256: str
+    component_plan_schema_blob_sha: str
+    candidate_space_sha256: str
+    candidate_space_schema_blob_sha: str
+    fragment_record_schema_blob_sha: str
+    target_id: str
+    component_plan_context: dict[str, Any]
+    source_artifact_refs: list[dict[str, Any]]
+    source_evidence_refs: list[dict[str, Any]]
+    topology_option_id: str
+    electronic_state_option_id: str
+    fragments: list[dict[str, Any]]
+    atoms: list[CandidateAtom]
+    internal_bonds: list[CandidateBond]
+    coordination_edges: list[CoordinationEdge]
+    composition: dict[str, int]
+    electronic_state: CandidateElectronicState
+    geometry: dict[str, Any]
+    provenance: Provenance
+    approval: dict[str, Any]
+    builder_request: dict[str, Any]
 
 
 class StructureCandidateSet(TypedDict):
@@ -61,9 +131,13 @@ class StructureCandidateSet(TypedDict):
     candidate_set_sha256: str
     parent_component_plan_id: str
     parent_component_plan_sha256: str
+    component_plan_schema_blob_sha: str
+    candidate_space_sha256: str | None
+    candidate_space_schema_blob_sha: str
+    fragment_record_schema_blob_sha: str
     target_id: str
     status: str
-    candidates: list[dict[str, Any]]
+    candidates: list[StructureCandidate]
     source_evidence_refs: list[dict[str, Any]]
     source_artifact_refs: list[dict[str, Any]]
     generation: dict[str, Any]
@@ -1173,9 +1247,10 @@ def generate_structure_candidates(
                 candidate_content = {
                     "parent_component_plan_id": plan_id,
                     "parent_component_plan_sha256": plan_sha,
-                    "component_plan_schema_sha256": COMPONENT_PLAN_SCHEMA_SHA256,
+                    "component_plan_schema_blob_sha": COMPONENT_PLAN_SCHEMA_BLOB_SHA,
                     "candidate_space_sha256": candidate_space_sha,
-                    "candidate_space_schema_sha256": CANDIDATE_SPACE_SCHEMA_SHA256,
+                    "candidate_space_schema_blob_sha": CANDIDATE_SPACE_SCHEMA_BLOB_SHA,
+                    "fragment_record_schema_blob_sha": FRAGMENT_RECORD_SCHEMA_BLOB_SHA,
                     "target_id": target_id,
                     "component_plan_context": component_plan_context,
                     "source_artifact_refs": artifact_refs,
@@ -1214,8 +1289,8 @@ def generate_structure_candidates(
             "parent_component_plan_id": plan_id,
             "parent_component_plan_sha256": plan_sha,
             "candidate_space_sha256": candidate_space_sha,
-            "component_plan_schema_sha256": COMPONENT_PLAN_SCHEMA_SHA256,
-            "candidate_space_schema_sha256": CANDIDATE_SPACE_SCHEMA_SHA256,
+            "component_plan_schema_blob_sha": COMPONENT_PLAN_SCHEMA_BLOB_SHA,
+            "candidate_space_schema_blob_sha": CANDIDATE_SPACE_SCHEMA_BLOB_SHA,
             "source_artifact_refs": artifact_refs,
             "generator": f"{GENERATOR_ID}/{GENERATOR_VERSION}",
             "limits": normalized_limits,
@@ -1237,9 +1312,10 @@ def generate_structure_candidates(
             "candidate_set_sha256": "",
             "parent_component_plan_id": plan_id,
             "parent_component_plan_sha256": plan_sha,
-            "component_plan_schema_sha256": COMPONENT_PLAN_SCHEMA_SHA256,
+            "component_plan_schema_blob_sha": COMPONENT_PLAN_SCHEMA_BLOB_SHA,
             "candidate_space_sha256": candidate_space_sha,
-            "candidate_space_schema_sha256": CANDIDATE_SPACE_SCHEMA_SHA256,
+            "candidate_space_schema_blob_sha": CANDIDATE_SPACE_SCHEMA_BLOB_SHA,
+            "fragment_record_schema_blob_sha": FRAGMENT_RECORD_SCHEMA_BLOB_SHA,
             "target_id": target_id,
             "status": "PARTIAL_CANDIDATES_READY" if truncated else "CANDIDATES_READY",
             "candidates": candidates,
@@ -1282,6 +1358,10 @@ def generate_structure_candidates(
             "candidate_set_sha256": "",
             "parent_component_plan_id": plan_id,
             "parent_component_plan_sha256": plan_sha,
+            "component_plan_schema_blob_sha": COMPONENT_PLAN_SCHEMA_BLOB_SHA,
+            "candidate_space_sha256": None,
+            "candidate_space_schema_blob_sha": CANDIDATE_SPACE_SCHEMA_BLOB_SHA,
+            "fragment_record_schema_blob_sha": FRAGMENT_RECORD_SCHEMA_BLOB_SHA,
             "target_id": target_id,
             "status": exc.code,
             "candidates": [],
@@ -1302,13 +1382,12 @@ def generate_structure_candidates(
 
 __all__ = [
     "CANDIDATE_SPACE_SCHEMA_VERSION",
-    "CANDIDATE_SPACE_SCHEMA_SHA256",
+    "CANDIDATE_SPACE_SCHEMA_BLOB_SHA",
     "COMPONENT_PLAN_SCHEMA_VERSION",
-    "COMPONENT_PLAN_SCHEMA_SHA256",
-    "FRAGMENT_RECORD_SCHEMA_SHA256",
+    "COMPONENT_PLAN_SCHEMA_BLOB_SHA",
+    "FRAGMENT_RECORD_SCHEMA_BLOB_SHA",
     "FRAGMENT_RECORD_SCHEMA_VERSION",
     "DEFAULT_LIMITS",
-    "FRAGMENT_RECORD_SCHEMA_VERSION",
     "STRUCTURE_CANDIDATE_SET_SCHEMA_VERSION",
     "CandidateGenerationError",
     "StructureCandidateSet",
