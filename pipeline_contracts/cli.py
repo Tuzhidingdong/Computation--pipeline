@@ -335,6 +335,10 @@ def main(argv=None):
         "structure-inventory",
         help="extract a SHA-bound read-only target inventory from one retained Project Run; invokes no Builder",
     )
+    p.add_argument("project_run_id")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+    p.add_argument("--project-profile", help="exact Project Profile file when no run-owned copy/Manifest overlay is available")
     for name in ("evidence-review", "approve-evidence-owner"):
         p=project_sub.add_parser(
             name,
@@ -352,10 +356,6 @@ def main(argv=None):
             p.add_argument("--rationale", required=True)
             p.add_argument("--evidence-id", action="append", default=[],
                            help="optional exact EvidenceRef ID; repeat for multiple references")
-    p.add_argument("project_run_id")
-    p.add_argument("--state-db", required=True)
-    p.add_argument("--output-root", required=True)
-    p.add_argument("--project-profile", help="exact Project Profile file when no run-owned copy/Manifest overlay is available")
     p=project_sub.add_parser(
         "select-structures",
         help="record an explicit ALL or SPECIFIED structure scope selection; does not generate structures",
