@@ -2484,10 +2484,9 @@ def prepare_manifest_model_planning(
         )
         write_immutable_json(component_plan_result_path, component_plan_result)
         component_plan_result_path = str(component_plan_result_path)
-    write_immutable_json(
-        planning_directory / "model_recipe_planning_result.json",
-        core_planner_result,
-    )
+    # plan_project_run already persisted core_planner_result at this path.
+    # Do not write the same immutable file a second time after it has consumed
+    # the planner result and constructed the PlanningBundle.
     return {
         "status": planner_status,
         "planning": planning_result,
