@@ -127,7 +127,7 @@ _STAGE_SPECS = (
     {
         "step_id": "cluster-candidates",
         "operation_id": "cluster_topology_consistent_candidates",
-        "depends_on": ["validate-geometry", "validate-topology"],
+        "depends_on": ["local-optimization", "validate-geometry", "validate-topology"],
         "output": ("candidate_clusters", "candidate_cluster_collection",
                    "application/vnd.pipeline.candidate-cluster-collection+json",
                    "candidate_clusters", "validate_cluster_provenance"),
@@ -449,7 +449,7 @@ def validate_model_recipe_dag(
                 str(item.get("input_name")) for item in inputs if isinstance(item, Mapping)
             ]
             missing_inputs = sorted(set(declared_names) - set(supplied_names))
-            if missing_inputs:
+            if missing_inputs and step.get("execution_status") == "EXECUTABLE":
                 raise ValueError(f"{step_id} is missing registered required input bindings: {missing_inputs}")
         for binding in inputs:
             if not isinstance(binding, Mapping):
@@ -732,8 +732,28 @@ def build_fragment_first_steps(
     outputs: dict[str, dict[str, Any]] = {}
     step_ids = {item["operation_id"]: item["step_id"] for item in specs}
 
+    planned_step_ids: set[str] = set()
     for spec in specs:
         operation_id = spec["operation_id"]
+        effective_dependencies = list(spec["depends_on"])
+        if operation_id == "resolve_source_artifacts" and not include_discovery:
+            effective_dependencies = []
+        missing_producers = sorted(set(effective_dependencies) - planned_step_ids)
+        if missing_producers:
+            implementation_gaps.append({
+                "code": "MODEL_RECIPE_DAG_UPSTREAM_OPERATION_NOT_PLANNED",
+                "field_path": f"model_recipe.construction_steps.{spec['step_id']}",
+                "why_decisive": f"Required upstream operation steps are not registered/planned: {missing_producers}.",
+                "minimum_question": "Register the missing public operation adapter; do not bypass the dependency or provide guessed coordinates.",
+                "related_evidence_refs": deepcopy(list(source_evidence_refs)),
+            })
+            rejected_capabilities.append({
+                "operation_id": operation_id,
+                "capability_id": None,
+                "reason": f"required upstream operations were not planned: {missing_producers}",
+                "planner_action": "OMITTED; no dangling DAG dependency is emitted.",
+            })
+            continue
         matches = by_operation.get(operation_id, [])
         if len(matches) != 1:
             reason = (
@@ -908,11 +928,7 @@ def build_fragment_first_steps(
                 "related_evidence_refs": deepcopy(list(source_evidence_refs)),
             })
 
-        depends_on = list(spec["depends_on"])
-        if operation_id == "resolve_source_artifacts" and not include_discovery:
-            depends_on = []
-        if operation_id == "resolve_source_artifacts" and include_discovery:
-            depends_on = ["discover-sources"]
+        depends_on = effective_dependencies
 
         input_bindings: list[dict[str, Any]] = []
         input_specs = list(spec["inputs"])
@@ -1071,6 +1087,7 @@ def build_fragment_first_steps(
             "execution_status": execution_status,
             "blocked_reasons": [blocked_reason] if blocked_reason else [],
         })
+        planned_step_ids.add(spec["step_id"])
 
     if not energy_verified:
         rejected_capabilities.append({
