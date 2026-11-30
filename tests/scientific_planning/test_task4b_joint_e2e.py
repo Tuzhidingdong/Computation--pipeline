@@ -189,7 +189,26 @@ def _new_parent_run(pipeline: ProjectPipeline, root: Path, manifest: dict, froze
         },
     )
     pipeline.lifecycle.transition(run_id, "PLAN_COMPILE", "COMPLETED")
-    pipeline.lifecycle.transition(run_id, "EVIDENCE_REVIEW", "COMPLETED", outputs={"reviewed": True})
+    pipeline.lifecycle.transition(run_id, "EVIDENCE_REVIEW", "RUNNING", outputs={})
+    review = pipeline.build_manifest_evidence_review(run_id)
+    identity_items = [
+        item for item in (review.get("package") or {}).get("review_items", [])
+        if item.get("field_path") == "source_document.identity"
+        and item.get("category") == "OWNER_CONFIRMATION_REQUIRED"
+        and item.get("blocks_evidence_review") is True
+    ]
+    if len(identity_items) != 1:
+        raise AssertionError(
+            "SYNTHETIC_TEST expected one exact Frozen DOCX identity approval item: "
+            + json.dumps(review.get("gate") or review.get("diagnostics"), ensure_ascii=False, default=str)
+        )
+    pipeline.approve_evidence_review_owner(
+        run_id,
+        field_path="source_document.identity",
+        selected_value=identity_items[0]["raw_value"],
+        approved_by="SYNTHETIC_TEST project owner",
+        rationale="SYNTHETIC_TEST: approve this exact Frozen DOCX identity.",
+    )
     return run_id, frozen_path
 
 
@@ -1269,9 +1288,9 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                         data_analysis_project_root=da_root,
                     )
                 self.assertEqual(result["status"], "BLOCKED")
-                self.assertEqual(result["stage"], "APPROVED_DECISION_VALIDATION")
-                # Approval lineage is rejected before Task 1 as well as before
-                # Task 2/Builder/Artifact side effects.
+                self.assertEqual(result["stage"], "EVIDENCE_REVIEW")
+                # The integrated review validates the attached Dossier/DecisionRecord
+                # before Task 1; a stale cross-Run approval never reaches T1/T2/Builder.
                 self.assertEqual(calls, [])
                 self.assertEqual(api.events, [])
                 workflow_count = pipeline.store._db.execute(
