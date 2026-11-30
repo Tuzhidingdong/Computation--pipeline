@@ -1,0 +1,4 @@
+# Optional dependencies for the source-backed STK fragment assembly and ASE global-search adapter.
+# Keep separate from the general structure plugin set; install only for this route.
+stk==2026.10.25.0
+ase==3.30.0
