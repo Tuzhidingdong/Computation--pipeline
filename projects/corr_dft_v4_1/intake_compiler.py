@@ -406,6 +406,8 @@ def _profile_projection(
             status = "conflict"
         elif spec.get("owner_confirmation_required", False) and not decision_confirms_value:
             status = "owner_decision_pending"
+        elif decision_confirms_value:
+            status = "consistent"
         elif profile_value is not _MISSING and profile_value is not None:
             status = "consistent"
         else:
@@ -515,9 +517,13 @@ def _confirmed_decision_map(records: list[dict]) -> dict[str, dict]:
         ]
         if spin.get("selected_fragment_spin_candidates") == expected:
             for fragment, values in profile["tasks"]["WP1"]["isolated_fragment_spin_candidates"].items():
-                result[f"tasks.WP1.isolated_fragment_spin_candidates.{fragment}"] = spin
-            result["tasks.WP1.isolated_fragment_spin_candidate_count"] = spin
-            result["tasks.WP1.summary_fragment_single_point_count"] = spin
+                field_decision = dict(spin)
+                field_decision["value"] = list(values)
+                result[f"tasks.WP1.isolated_fragment_spin_candidates.{fragment}"] = field_decision
+            count_decision = dict(spin)
+            count_decision["value"] = 6
+            result["tasks.WP1.isolated_fragment_spin_candidate_count"] = count_decision
+            result["tasks.WP1.summary_fragment_single_point_count"] = dict(count_decision)
     return result
 
 
