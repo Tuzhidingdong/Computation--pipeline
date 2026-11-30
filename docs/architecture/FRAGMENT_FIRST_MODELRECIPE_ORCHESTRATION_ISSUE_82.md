@@ -123,7 +123,9 @@ A descriptor must prove, for the exact requested model family/elements/geometry/
 5. installed/version-pinned runtime dependencies;
 6. positive explicit bounded limits for every required limit field;
 7. declared input/output schemas and a registered independent validator;
-8. a compatible calculator assessment, force support and passed representative reference comparison wherever search/optimization uses physical energies.
+8. for calculator-backed search/optimization: exact requested element coverage, declared model-family domain, explicit recipe charge and multiplicity supported by the calculator, pinned calculator scope evidence, force support, a method fingerprint and a passed representative reference comparison with its own evidence SHA.
+
+Every descriptor limit marked required must be a positive verified value. The step must also provide a positive runtime budget for that same field, and it may not exceed the verified provider limit. A provider limit is not a hidden default and cannot silently expand the Planner's requested budget.
 
 PLANNABLE_ONLY, unknown applicability, unverified license/dependency, or a validator that is merely named is not executable.
 
