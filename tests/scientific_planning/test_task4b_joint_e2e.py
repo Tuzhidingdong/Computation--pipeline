@@ -428,6 +428,10 @@ def _persist_dossier_from_task2_proposal(
                 "title": f"SYNTHETIC_TEST {evidence_id}",
                 "excerpt": evidence_text[evidence_id],
                 "source_urls": [],
+                # This proposal is derived from the same Frozen-DOCX Claim.
+                # Preserve its exact EvidenceRef instead of synthesizing a
+                # literature reference with the same ID but a different SHA.
+                "source_evidence_ref": dict(ref),
                 "locator": dict(ref["locator"]),
                 "polarity": "SUPPORTS",
             }
@@ -1452,6 +1456,17 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                 )
             ]
             parent_run_id, _ = _new_parent_run(pipeline, root, manifest, frozen_bytes)
+            manifest_path = pipeline._run_root(parent_run_id) / "manifest.json"
+            task1_input = manifest_adapter.adapt_manifest_for_scientific_planning(
+                manifest,
+                project_id=_PROJECT_ID,
+                project_run_id=parent_run_id,
+                manifest_sha256=_sha(manifest_path),
+            )
+            exact_neb_ref = next(
+                item for item in task1_input["evidence_refs"]
+                if item["evidence_id"] == "ev-model-neb"
+            )
             dossier = {
                 "schema_version": "1.0.0",
                 "project_run_id": parent_run_id,
@@ -1463,7 +1478,8 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     "title": "SYNTHETIC_TEST transition-state model evidence",
                     "excerpt": evidence_text["ev-model-neb"],
                     "source_urls": [],
-                    "locator": {"kind": "paragraph", "value": "2"},
+                    "source_evidence_ref": dict(exact_neb_ref),
+                    "locator": dict(exact_neb_ref["locator"]),
                     "polarity": "SUPPORTS",
                 }],
                 "decisions": [{
