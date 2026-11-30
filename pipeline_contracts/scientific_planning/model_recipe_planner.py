@@ -1304,7 +1304,65 @@ def plan_model_recipe_from_context(
         # blockers in component_plan_result and its own immutable sidecar.
         compiled_plan = semantic_component_plan_result.get("component_plan")
         if isinstance(compiled_plan, Mapping):
-            if fragment_records is None:
+            if model_type == "FINITE_CLUSTER":
+                try:
+                    from .finite_cluster_planning import (
+                        apply_finite_cluster_component_plan_handoff,
+                        build_finite_cluster_planning_context,
+                    )
+                    finite_cluster_result = build_finite_cluster_planning_context(
+                        planning_input,
+                        semantic_context,
+                    )
+                    if isinstance(finite_cluster_result.get("candidate_set"), Mapping):
+                        updated_plan = apply_finite_cluster_component_plan_handoff(
+                            compiled_plan,
+                            finite_cluster_result["handoff"],
+                        )
+                        semantic_component_plan_result["component_plan"] = updated_plan
+                        semantic_component_plan_result["status"] = updated_plan.get("status")
+                        compiled_plan = updated_plan
+                    finite_candidate_set = finite_cluster_result.get("candidate_set")
+                    finite_handoff = finite_cluster_result.get("handoff") or {}
+                    candidate_pipeline_result = {
+                        "status": finite_cluster_result.get("status"),
+                        "candidate_set": deepcopy(finite_candidate_set),
+                        "candidate_resolution": None,
+                        "candidate_set_sidecar_ref": deepcopy(
+                            finite_handoff.get("candidate_space_sidecar_ref")
+                        ),
+                        "model_recipe_dag_input": deepcopy(
+                            finite_handoff.get("model_recipe_dag_input")
+                        ),
+                        "composition_record": deepcopy(
+                            finite_cluster_result.get("composition_record")
+                        ),
+                        "unresolved_component_plan_slots": deepcopy(
+                            (finite_handoff.get("component_plan_patch") or {}).get("uncertainty_slots") or []
+                        ),
+                        "blockers": deepcopy(finite_cluster_result.get("blockers") or []),
+                        "candidate_selection": "NOT_SELECTED",
+                        "ranked_candidate_ids": [],
+                        "selected_candidate_ids": [],
+                        "execution_status": "NOT_EXECUTED",
+                        "geometry_status": "NOT_GENERATED",
+                        "energy_status": "NOT_SCHEDULED",
+                        "scientific_approval": False,
+                        "artifact_registration": "NOT_PERFORMED",
+                    }
+                except Exception as exc:
+                    candidate_pipeline_result = {
+                        "status": "FINITE_CLUSTER_PLANNING_ADAPTER_UNAVAILABLE",
+                        "candidate_set": None,
+                        "candidate_resolution": None,
+                        "blockers": [{
+                            "code": "FINITE_CLUSTER_PLANNING_ADAPTER_FAILED",
+                            "message": f"{type(exc).__name__}: {exc}",
+                        }],
+                        "scientific_approval": False,
+                        "artifact_registration": "NOT_PERFORMED",
+                    }
+            elif fragment_records is None:
                 candidate_pipeline_result = {
                     "status": "NOT_RUN",
                     "blockers": [{
@@ -1356,11 +1414,12 @@ def plan_model_recipe_from_context(
         )
         candidate_set = candidate_pipeline_result.get("candidate_set")
         resolution = candidate_pipeline_result.get("candidate_resolution")
-        candidate_rows = (
-            candidate_set.get("candidates")
-            if isinstance(candidate_set, Mapping) and isinstance(candidate_set.get("candidates"), list)
-            else []
-        )
+        candidate_rows = []
+        if isinstance(candidate_set, Mapping):
+            if isinstance(candidate_set.get("candidates"), list):
+                candidate_rows = candidate_set["candidates"]
+            elif isinstance(candidate_set.get("geometry_candidates"), list):
+                candidate_rows = candidate_set["geometry_candidates"]
         builder_rows = candidate_pipeline_result.get("builder_requests")
         candidate_handoff = {
             "status": candidate_pipeline_result.get("status"),
