@@ -1,0 +1,468 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from pipeline_contracts.scientific_planning import construction_step_orchestrator as orchestrator
+
+
+EVIDENCE_SHA = "a" * 64
+POLICY_SHA = "b" * 64
+SOURCE_ATOM_IDS = ["src:Cu1", "src:N1", "src:C1"]
+
+
+def _provenance():
+    return {
+        "source_record_id": "synthetic-source-record",
+        "source_atom_ids": SOURCE_ATOM_IDS,
+        "fragment_atom_ids": ["frag:1", "frag:2", "frag:3"],
+        "source_to_fragment_atom_id_map": {
+            "src:Cu1": "frag:1",
+            "src:N1": "frag:2",
+            "src:C1": "frag:3",
+        },
+        "donor_atom_ids": ["frag:2"],
+        "topology_edges": [{"metal": "frag:1", "donor": "frag:2"}],
+        "transform_ids": ["identity-transform"],
+    }
+
+
+def _descriptor(step, input_bindings, output_binding, *, calculator=False):
+    inputs = []
+    for binding in input_bindings:
+        inputs.append({
+            "input_name": binding["input_name"],
+            "data_type": binding["data_type"],
+            "accepted_data_types": [binding["data_type"]],
+            "required": True,
+        })
+    output = {
+        "output_name": output_binding["output_name"],
+        "data_type": output_binding["data_type"],
+        "format_id": output_binding["format_id"],
+        "schema_version": output_binding["schema_version"],
+        "validator_operation_id": output_binding["validator_operation_id"],
+        "validator_status": "VERIFIED",
+    }
+    limits = {"max_candidates": 3, "max_iterations": 4, "max_steps": 20}
+    return {
+        "capability_id": f"test.structure.{step['operation_id']}",
+        "capability_version": "1.0.0",
+        "operation_id": step["operation_id"],
+        "operation_version": "1.0.0",
+        "provider_id": f"test-provider.{step['operation_id']}",
+        "integration_status": "VERIFIED",
+        "execution_status": "VERIFIED",
+        "applicability_status": "VERIFIED",
+        "license_status": "VERIFIED",
+        "source_evidence_status": "VERIFIED",
+        "platform_applicability_status": "VERIFIED",
+        "platforms": ["linux"],
+        "model_families": ["COORDINATION_COMPLEX"],
+        "supported_elements": {"status": "VERIFIED", "elements": ["Cu", "Sn", "C", "H", "N", "O"]},
+        "geometry_applicability_status": "VERIFIED",
+        "geometry_types": ["DISCRETE_MOLECULAR"],
+        "dependencies": [],
+        "required_limit_fields": ["max_candidates"] + (["max_iterations"] if calculator else []),
+        "limits": limits,
+        "input_contract": inputs,
+        "output_contract": [output],
+        "requires_calculator_forces": calculator,
+        "requires_convergence": calculator,
+    }
+
+
+def _calculator(status="VERIFIED", force_support=True):
+    return {
+        "calculator_id": "synthetic-test-calculator",
+        "status": status,
+        "domain_status": "VERIFIED" if status == "VERIFIED" else "NOT_VERIFIED",
+        "force_support": force_support,
+        "reference_comparison_status": "PASSED",
+        "method_fingerprint": {"model": "test-only", "version": "1.0"},
+    }
+
+
+def _make_fixture():
+    stages = [
+        ("extract", "extract_source_fragments", [], "fragments", "fragment_collection", "extract_source_fragments", False),
+        ("assemble", "assemble_fragment_topology", ["extract"], "assembled_seeds", "structure_collection", "assemble_fragment_topology", False),
+        ("multi", "generate_multi_start_configurations", ["assemble"], "placements", "placement_ensemble", "generate_multi_start_configurations", False),
+        ("audit", "audit_declared_invariants", ["assemble"], "invariant_contract", "invariant_contract", "audit_declared_invariants", False),
+        ("search", "run_constrained_global_exploration", ["multi", "audit"], "exploration_candidates", "structure_collection", "run_constrained_global_exploration", True),
+        ("optimize", "optimize_local_geometry", ["search"], "optimized_candidates", "structure_collection", "optimize_local_geometry", True),
+        ("geometry", "validate_candidate_geometry", ["optimize"], "geometry_reports", "validation_report_collection", "validate_candidate_geometry", False),
+        ("topology", "validate_candidate_topology", ["optimize"], "topology_reports", "validation_report_collection", "validate_candidate_topology", False),
+        ("cluster", "cluster_topology_consistent_candidates", ["optimize", "geometry", "topology"], "candidate_clusters", "candidate_cluster_collection", "cluster_topology_consistent_candidates", False),
+        ("package", "package_review_candidates", ["cluster"], "review_packages", "review_candidate_package_collection", "package_review_candidates", False),
+    ]
+    steps = []
+    descriptors = []
+    for step_id, operation, dependencies, output_name, data_type, role, calculator in stages:
+        input_bindings = []
+        for dependency in dependencies:
+            dep_output = next(item[3] for item in stages if item[0] == dependency)
+            dep_type = next(item[4] for item in stages if item[0] == dependency)
+            input_bindings.append({
+                "binding_id": f"{step_id}-input-{dependency}",
+                "input_name": f"input_from_{dependency}",
+                "source_kind": "STEP_OUTPUT",
+                "source_ref": f"{dependency}.{dep_output}",
+                "data_type": dep_type,
+                "expected_format_id": "json",
+                "expected_schema_version": "1.0.0",
+            })
+        if step_id == "extract":
+            input_bindings.append({
+                "binding_id": "extract-evidence",
+                "input_name": "source_evidence",
+                "source_kind": "MANIFEST_EVIDENCE",
+                "source_ref": "evidence-fixture",
+                "data_type": "source_structure_reference",
+                "expected_format_id": "json",
+                "expected_schema_version": "1.0.0",
+            })
+        output_binding = {
+            "output_name": output_name,
+            "artifact_role": role,
+            "data_type": data_type,
+            "format_id": "json",
+            "schema_version": "1.0.0",
+            "validator_operation_id": f"validate_{operation}",
+            "candidate_state": "REVIEW_READY" if step_id == "package" else "INTERMEDIATE",
+            "provenance_requirements": (
+                ["source_record_id", "source_atom_ids", "fragment_atom_ids",
+                 "source_to_fragment_atom_id_map", "donor_atom_ids"]
+                if step_id == "extract" else ["source_record_id"]
+            ),
+        }
+        params = {}
+        parameter_sources = []
+        if step_id in {"multi", "search", "optimize"}:
+            params = {"max_candidates": 3}
+            if calculator:
+                params["calculator_assessment"] = _calculator()
+            if step_id == "search":
+                params["max_iterations"] = 4
+            if step_id == "optimize":
+                params["max_steps"] = 20
+            parameter_sources = [{
+                "kind": "APPROVED_POLICY",
+                "reference": "pipeline.test_execution_limits/1.0.0",
+                "sha256": POLICY_SHA,
+            }]
+        step = {
+            "step_id": step_id,
+            "operation_id": operation,
+            "depends_on": dependencies,
+            "capability_ref": {
+                "capability_id": f"test.structure.{operation}",
+                "capability_version": "1.0.0",
+                "operation_id": operation,
+                "operation_version": "1.0.0",
+                "provider_id": f"test-provider.{operation}",
+            },
+            "input_bindings": input_bindings,
+            "output_bindings": [output_binding],
+            "parameters": params,
+            "parameter_sources": parameter_sources,
+            "execution_policy": {"max_attempts": 1, "retryable_error_codes": []},
+        }
+        steps.append(step)
+        descriptors.append(_descriptor(step, input_bindings, output_binding, calculator=calculator))
+
+    recipe = {
+        "schema_version": "1.1.0",
+        "recipe_id": "synthetic-fragment-first-recipe",
+        "model_type": "COORDINATION_COMPLEX",
+        "status": "READY_FOR_REVIEW",
+        "target_definition": {"geometry_type": "DISCRETE_MOLECULAR"},
+        "composition": {"Cu": 1, "C": 1, "N": 1},
+        "topology": {"vertices": ["Cu1"], "edges": [{"metal": "Cu1", "donor": "N1"}]},
+        "source_evidence_refs": [{
+            "evidence_id": "evidence-fixture",
+            "source_sha256": EVIDENCE_SHA,
+            "locator": {"kind": "fixture", "value": "synthetic://source-fragment"},
+        }],
+        "decision_records": [],
+        "evidence_gaps": [],
+        "construction_steps": steps,
+    }
+    external_inputs = {
+        "evidence-fixture": {
+            "verified": True,
+            "evidence_id": "evidence-fixture",
+            "sha256": EVIDENCE_SHA,
+            "data_type": "source_structure_reference",
+            "format_id": "json",
+            "schema_version": "1.0.0",
+        }
+    }
+    return recipe, descriptors, external_inputs
+
+
+class TestConstructionStepOrchestrator(unittest.TestCase):
+    def _runner(self, *, fail_operation=None, mutate_extract=False):
+        calls = []
+
+        def run(step, resolved_inputs, attempt_root):
+            operation = step["operation_id"]
+            calls.append(operation)
+            if operation == fail_operation:
+                return {"status": "FAILED", "error_code": "TOPOLOGY_UNSUPPORTED", "message": "fixture failure"}
+            output_binding = step["output_bindings"][0]
+            filename = output_binding["output_name"] + ".json"
+            path = attempt_root / filename
+            path.write_text(json.dumps({"schema_version": "1.0.0", "operation": operation}), encoding="utf-8")
+            provenance = _provenance()
+            return {
+                "status": "SUCCEEDED",
+                "outputs": {
+                    output_binding["output_name"]: {
+                        "path": filename,
+                        "data_type": output_binding["data_type"],
+                        "format_id": output_binding["format_id"],
+                        "schema_version": output_binding["schema_version"],
+                        "provenance": provenance,
+                        "metrics": {"converged": True},
+                    }
+                },
+            }
+
+        def validate(binding, output, attempt_root):
+            return {
+                "operation_id": binding["validator_operation_id"],
+                "status": "PASS",
+                "output_sha256": output["sha256"],
+            }
+
+        return run, validate, calls
+
+    def test_source_to_unapproved_review_candidate_fanout_fanin(self):
+        recipe, descriptors, external = _make_fixture()
+        runner, validator, calls = self._runner()
+        with tempfile.TemporaryDirectory() as temp:
+            result = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=Path(temp) / "run",
+                operation_descriptors=descriptors,
+                operation_runner=runner, validator_runner=validator,
+                external_inputs=external, platform="linux",
+            )
+            self.assertEqual(result["status"], "CANDIDATES_READY_FOR_REVIEW", result["diagnostics"])
+            self.assertEqual(len(calls), 10)
+            self.assertEqual(result["provenance"]["execution_order"], [
+                "extract", "assemble", "audit", "multi", "search",
+                "optimize", "geometry", "topology", "cluster", "package",
+            ])
+            self.assertEqual(len(result["candidate_structures"]), 1)
+            self.assertEqual(result["candidate_structures"][0]["candidate_state"], "REVIEW_READY")
+            self.assertFalse(result["provenance"]["scientific_approval"])
+            self.assertEqual(result["provenance"]["candidate_approval_state"], "UNAPPROVED")
+            self.assertEqual(len(result["step_receipts"]), 10)
+            self.assertTrue(all(item["receipt_sha256"] for item in result["step_receipts"]))
+
+    def test_missing_source_evidence_blocks_before_output_directory_or_provider(self):
+        recipe, descriptors, external = _make_fixture()
+        recipe["source_evidence_refs"] = []
+        runner, validator, calls = self._runner()
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "must-not-exist"
+            result = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=output, operation_descriptors=descriptors,
+                operation_runner=runner, validator_runner=validator,
+                external_inputs=external, platform="linux",
+            )
+            self.assertEqual(result["diagnostics"][0]["code"], "SOURCE_NOT_FOUND")
+            self.assertFalse(output.exists())
+            self.assertEqual(calls, [])
+
+    def test_formula_only_coordination_recipe_requires_scientific_decision(self):
+        recipe, descriptors, external = _make_fixture()
+        recipe["topology"] = None
+        runner, validator, calls = self._runner()
+        with tempfile.TemporaryDirectory() as temp:
+            result = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=Path(temp) / "blocked", operation_descriptors=descriptors,
+                operation_runner=runner, validator_runner=validator,
+                external_inputs=external, platform="linux",
+            )
+            self.assertEqual(result["status"], "DECISION_REQUIRED")
+            self.assertEqual(result["diagnostics"][0]["code"], "DECISION_REQUIRED")
+            self.assertEqual(calls, [])
+
+    def test_unresolved_decision_record_blocks_execution(self):
+        recipe, descriptors, external = _make_fixture()
+        recipe["decision_records"] = [{"decision_id": "choose-donor", "status": "PENDING"}]
+        runner, validator, calls = self._runner()
+        with tempfile.TemporaryDirectory() as temp:
+            result = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=Path(temp) / "blocked", operation_descriptors=descriptors,
+                operation_runner=runner, validator_runner=validator,
+                external_inputs=external, platform="linux",
+            )
+            self.assertEqual(result["status"], "DECISION_REQUIRED")
+            self.assertEqual(calls, [])
+
+    def test_plannable_only_provider_never_invoked(self):
+        recipe, descriptors, external = _make_fixture()
+        descriptors[0]["integration_status"] = "PLANNABLE_ONLY"
+        runner, validator, calls = self._runner()
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "blocked"
+            result = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=output, operation_descriptors=descriptors,
+                operation_runner=runner, validator_runner=validator,
+                external_inputs=external, platform="linux",
+            )
+            self.assertEqual(result["status"], "TOOL_UNAVAILABLE")
+            self.assertEqual(result["diagnostics"][0]["code"], "OPERATION_NOT_VERIFIED")
+            self.assertFalse(output.exists())
+            self.assertEqual(calls, [])
+
+    def test_missing_donor_ids_fail_fragment_graph_audit(self):
+        recipe, descriptors, external = _make_fixture()
+        runner, validator, calls = self._runner()
+        original = runner
+
+        def without_donors(step, inputs, attempt_root):
+            result = original(step, inputs, attempt_root)
+            if step["step_id"] == "extract":
+                result["outputs"]["fragments"]["provenance"]["donor_atom_ids"] = []
+            return result
+
+        with tempfile.TemporaryDirectory() as temp:
+            result = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=Path(temp) / "bad-donors",
+                operation_descriptors=descriptors, operation_runner=without_donors,
+                validator_runner=validator, external_inputs=external, platform="linux",
+            )
+            self.assertEqual(result["diagnostics"][0]["code"], "FRAGMENT_GRAPH_UNRESOLVED")
+            self.assertNotIn("assemble_fragment_topology", calls)
+
+    def test_fragment_mapping_loss_fails_closed(self):
+        recipe, descriptors, external = _make_fixture()
+        runner, validator, calls = self._runner()
+
+        def mapping_loss(step, inputs, attempt_root):
+            result = runner(step, inputs, attempt_root)
+            if step["step_id"] == "extract":
+                result["outputs"]["fragments"]["provenance"]["source_to_fragment_atom_id_map"].pop("src:C1")
+            return result
+
+        with tempfile.TemporaryDirectory() as temp:
+            result = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=Path(temp) / "mapping-loss",
+                operation_descriptors=descriptors, operation_runner=mapping_loss,
+                validator_runner=validator, external_inputs=external, platform="linux",
+            )
+            self.assertEqual(result["diagnostics"][0]["code"], "FRAGMENT_GRAPH_UNRESOLVED")
+            self.assertNotIn("assemble_fragment_topology", calls)
+
+    def test_topology_validator_failure_blocks_clustering_and_packaging(self):
+        recipe, descriptors, external = _make_fixture()
+        runner, validator, calls = self._runner()
+
+        def bad_validator(binding, output, attempt_root):
+            if binding["validator_operation_id"] == "validate_validate_candidate_topology":
+                return {"operation_id": binding["validator_operation_id"], "status": "FAIL"}
+            return validator(binding, output, attempt_root)
+
+        with tempfile.TemporaryDirectory() as temp:
+            result = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=Path(temp) / "bad-topology",
+                operation_descriptors=descriptors, operation_runner=runner,
+                validator_runner=bad_validator, external_inputs=external, platform="linux",
+            )
+            self.assertEqual(result["diagnostics"][0]["code"], "CANDIDATE_VALIDATION_FAILED")
+            self.assertNotIn("cluster_topology_consistent_candidates", calls)
+            self.assertNotIn("package_review_candidates", calls)
+
+    def test_unsupported_calculator_is_rejected_before_any_provider_call(self):
+        recipe, descriptors, external = _make_fixture()
+        search_step = next(item for item in recipe["construction_steps"] if item["step_id"] == "search")
+        search_step["parameters"]["calculator_assessment"]["status"] = "UNVERIFIED"
+        runner, validator, calls = self._runner()
+        with tempfile.TemporaryDirectory() as temp:
+            result = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=Path(temp) / "bad-calculator",
+                operation_descriptors=descriptors, operation_runner=runner,
+                validator_runner=validator, external_inputs=external, platform="linux",
+            )
+            self.assertEqual(result["diagnostics"][0]["code"], "CALCULATOR_OUT_OF_DOMAIN")
+            self.assertEqual(calls, [])
+
+    def test_calculator_without_forces_is_rejected_before_provider_call(self):
+        recipe, descriptors, external = _make_fixture()
+        search_step = next(item for item in recipe["construction_steps"] if item["step_id"] == "search")
+        search_step["parameters"]["calculator_assessment"]["force_support"] = False
+        runner, validator, calls = self._runner()
+        with tempfile.TemporaryDirectory() as temp:
+            result = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=Path(temp) / "no-forces",
+                operation_descriptors=descriptors, operation_runner=runner,
+                validator_runner=validator, external_inputs=external, platform="linux",
+            )
+            self.assertEqual(result["diagnostics"][0]["code"], "CALCULATOR_OUT_OF_DOMAIN")
+            self.assertEqual(calls, [])
+
+    def test_failed_search_convergence_blocks_downstream(self):
+        recipe, descriptors, external = _make_fixture()
+        runner, validator, calls = self._runner()
+
+        def unconverged(step, inputs, attempt_root):
+            result = runner(step, inputs, attempt_root)
+            if step["step_id"] == "search":
+                result["outputs"]["exploration_candidates"]["metrics"]["converged"] = False
+            return result
+
+        with tempfile.TemporaryDirectory() as temp:
+            result = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=Path(temp) / "unconverged",
+                operation_descriptors=descriptors, operation_runner=unconverged,
+                validator_runner=validator, external_inputs=external, platform="linux",
+            )
+            self.assertEqual(result["diagnostics"][0]["code"], "CANDIDATE_VALIDATION_FAILED")
+            self.assertNotIn("optimize_local_geometry", calls)
+
+    def test_stale_step_output_sha_is_detected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            output = root / "output.json"
+            output.write_text('{"ok": true}', encoding="utf-8")
+            reference = {
+                "path": str(output),
+                "sha256": orchestrator.sha256_file(output),
+                "output_id": "step-output-test",
+            }
+            output.write_text('{"ok": false}', encoding="utf-8")
+            with self.assertRaises(orchestrator.ConstructionStepError) as caught:
+                orchestrator._validate_step_output_ref("producer.output", {"producer.output": reference})
+            self.assertEqual(caught.exception.code, "STALE_STEP_OUTPUT_SHA")
+
+    def test_successful_reentry_reuses_receipts_and_does_not_reinvoke_provider(self):
+        recipe, descriptors, external = _make_fixture()
+        runner, validator, calls = self._runner()
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "run"
+            first = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=output, operation_descriptors=descriptors,
+                operation_runner=runner, validator_runner=validator,
+                external_inputs=external, platform="linux",
+            )
+            self.assertEqual(first["status"], "CANDIDATES_READY_FOR_REVIEW")
+            first_calls = list(calls)
+            second = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=output, operation_descriptors=descriptors,
+                operation_runner=runner, validator_runner=validator,
+                external_inputs=external, platform="linux",
+            )
+            self.assertEqual(second["status"], "CANDIDATES_READY_FOR_REVIEW", second["diagnostics"])
+            self.assertEqual(calls, first_calls)
+            self.assertEqual(len(second["step_receipts"]), 10)
+
+
+if __name__ == "__main__":
+    unittest.main()
