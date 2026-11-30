@@ -32,7 +32,7 @@ def _fragment_first_operation_descriptors() -> list[dict[str, Any]]:
     """
     rows = [
         ("discover_standard_structure_sources", "source_discovery", "cod_source_discovery",
-         "COD bounded structure discovery", [], "source_artifact_refs", "artifact_reference_collection",
+         "COD bounded structure discovery", ["source_search_evidence"], "source_artifact_refs", "artifact_reference_collection",
          "application/vnd.pipeline.artifact-reference-collection+json",
          "COD discovery adapter is being developed separately; it is not integrated on this base.",
          ["COD REST API"]),
@@ -106,6 +106,21 @@ def _fragment_first_operation_descriptors() -> list[dict[str, Any]]:
         "cluster_topology_consistent_candidates": "validate_cluster_provenance",
         "package_review_candidates": "validate_review_candidate_package",
     }
+    input_types = {
+        "source_search_evidence": "source_evidence_ref",
+        "source_artifact_refs": "registered_artifact_reference",
+        "resolved_sources": "structure_collection",
+        "fragments": "fragment_collection",
+        "assembled_seeds": "structure_collection",
+        "placements": "placement_ensemble",
+        "invariant_contract": "invariant_contract",
+        "exploration_candidates": "structure_collection",
+        "optimized_candidates": "structure_collection",
+        "geometry_reports": "validation_report_collection",
+        "topology_reports": "validation_report_collection",
+        "candidate_clusters": "candidate_cluster_collection",
+        "energy_evaluations": "energy_evaluation_collection",
+    }
     descriptors: list[dict[str, Any]] = []
     for operation_id, operation_type, provider_id, provider, inputs, output_name, data_type, format_id, reason, dependencies in rows:
         validator_operation_id = validator_operations[operation_id]
@@ -124,7 +139,15 @@ def _fragment_first_operation_descriptors() -> list[dict[str, Any]]:
             "geometry_applicability_status": "NOT_ASSESSED",
             "platform_applicability_status": "NOT_ASSESSED",
             "input_contract": [
-                {"input_name": name, "data_type": "source_or_intermediate_reference", "required": True}
+                {
+                    "input_name": name,
+                    "data_type": input_types[name],
+                    "accepted_data_types": (
+                        ["registered_artifact_reference", "artifact_reference_collection"]
+                        if name == "source_artifact_refs" else [input_types[name]]
+                    ),
+                    "required": True,
+                }
                 for name in inputs
             ],
             "output_contract": [{
@@ -166,7 +189,7 @@ def _fragment_first_operation_descriptors() -> list[dict[str, Any]]:
         "geometry_applicability_status": "NOT_ASSESSED",
         "platform_applicability_status": "NOT_ASSESSED",
         "input_contract": [
-            {"input_name": "validated_candidates", "data_type": "structure_collection", "required": True},
+            {"input_name": "optimized_candidates", "data_type": "structure_collection", "required": True},
             {"input_name": "method_electronic_state_evidence", "data_type": "source_evidence_ref", "required": True},
         ],
         "output_contract": [{
