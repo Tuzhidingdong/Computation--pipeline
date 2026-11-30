@@ -43,7 +43,10 @@
           ]
         },
         "source_format": {
-          "const": "docx"
+          "enum": [
+            "docx",
+            "toml"
+          ]
         }
       },
       "additionalProperties": true
@@ -189,6 +192,7 @@
           "status": {
             "enum": [
               "docx_evidence",
+              "toml_intake",
               "profile",
               "unresolved",
               "absent"
@@ -197,6 +201,7 @@
           "source_kind": {
             "enum": [
               "docx_evidence",
+              "toml_intake",
               "profile",
               "unresolved",
               "absent"
@@ -224,7 +229,12 @@
               "conflict",
               "needs_review",
               "profile_only",
-              "not_compared"
+              "not_compared",
+              "intake_consistent",
+              "intake_conflict",
+              "intake_only",
+              "both_missing",
+              "owner_decision_pending"
             ]
           }
         },
@@ -332,6 +342,7 @@
           "docx_status": {
             "enum": [
               "docx_evidence",
+              "intake_evidence",
               "unresolved",
               "absent"
             ]
@@ -349,7 +360,12 @@
               "conflict",
               "needs_review",
               "profile_only",
-              "not_compared"
+              "not_compared",
+              "intake_consistent",
+              "intake_conflict",
+              "intake_only",
+              "both_missing",
+              "owner_decision_pending"
             ]
           }
         },
@@ -360,6 +376,85 @@
       "type": "array",
       "items": {
         "type": "object"
+      }
+    },
+    "intake_schema_version": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "intake_decision_records": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "decision_id",
+          "decision",
+          "confirmed_by",
+          "rationale",
+          "evidence_refs",
+          "source_document_sha256",
+          "status",
+          "approval_granted"
+        ],
+        "properties": {
+          "decision_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "decision": {
+            "type": "string"
+          },
+          "confirmed_by": {
+            "type": "string"
+          },
+          "rationale": {
+            "type": "string"
+          },
+          "evidence_refs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "source_document_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "source_type": {
+            "const": "toml_intake"
+          },
+          "status": {
+            "enum": [
+              "PENDING",
+              "OWNER_CONFIRMED"
+            ]
+          },
+          "approval_granted": {
+            "const": false
+          },
+          "requires_user_approval": {
+            "type": "boolean"
+          },
+          "selected_candidate_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cited_field_paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "invalid_evidence_paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": true
       }
     }
   },
