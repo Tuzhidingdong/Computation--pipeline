@@ -165,10 +165,18 @@ def _claims_for_target(
     claims = []
     source_provenance = planning_input.get("provenance")
     source_provenance = source_provenance if isinstance(source_provenance, Mapping) else {}
-    expected_source_type = str(source_provenance.get("source_type") or "document")
+    project_provenance = planning_input.get("project")
+    project_provenance = project_provenance if isinstance(project_provenance, Mapping) else {}
+    expected_source_type = str(
+        source_provenance.get("source_type")
+        or project_provenance.get("source_type")
+        or "document"
+    )
     expected_source_sha = (
         source_provenance.get("source_document_sha256")
+        or project_provenance.get("source_document_sha256")
         or source_provenance.get("frozen_docx_sha256")
+        or project_provenance.get("frozen_docx_sha256")
     )
     for row in _record_claims(planning_input):
         if row["status"] not in _CONFIRMED:
