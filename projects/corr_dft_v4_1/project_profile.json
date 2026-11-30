@@ -151,14 +151,14 @@
       "code": "WP1_ORIENTATION_SCOPE_UNRESOLVED",
       "field": "tasks.WP1.orientation_scope",
       "values": [
-        "per_catalyst",
-        "across_both_systems"
+        "per catalyst",
+        "across both systems"
       ],
       "blocks_execution": true
     },
     {
       "code": "WP1_FRAGMENT_SPIN_COUNT_MISMATCH",
-      "field": "tasks.WP1.isolated_fragment_spin_candidates",
+      "field": "tasks.WP1.isolated_fragment_spin_candidate_count",
       "detailed_list_count": 6,
       "summary_count": 6,
       "blocks_execution": true
