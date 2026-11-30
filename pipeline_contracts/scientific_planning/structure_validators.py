@@ -136,9 +136,13 @@ def _persist(report: dict[str, Any], output_dir: str | Path | None) -> dict[str,
     root.mkdir(parents=True, exist_ok=True)
     path = root / f"{report['operation_id']}.json"
     payload = canonical_json(report).encode("utf-8")
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_bytes(payload)
-    temporary.replace(path)
+    if path.exists():
+        if path.read_bytes() != payload:
+            raise FileExistsError(f"Refusing to overwrite a different immutable validator report: {path}")
+    else:
+        temporary = path.with_suffix(path.suffix + ".tmp")
+        temporary.write_bytes(payload)
+        temporary.replace(path)
     report["report_path"] = str(path.resolve())
     report["report_file_sha256"] = hashlib.sha256(payload).hexdigest()
     return report
@@ -232,6 +236,9 @@ def _artifact_bytes(
     else:
         value = _mapping(resolved)
         returned_id = str(value.get("artifact_id") or getattr(resolved, "artifact_id", "") or "")
+        returned_sha = value.get("sha256", getattr(resolved, "sha256", None))
+        returned_size = value.get("byte_size", value.get("size_bytes", getattr(resolved, "byte_size", getattr(resolved, "size_bytes", None))))
+        read_back_verified = value.get("read_back_verified", getattr(resolved, "read_back_verified", None))
         raw = next(
             (value.get(key) for key in ("content_bytes", "raw_bytes", "bytes", "data", "content")
              if isinstance(value.get(key), (bytes, bytearray, memoryview, str))),
@@ -247,10 +254,21 @@ def _artifact_bytes(
             raise _Blocked("Artifact reader did not return re-opened raw bytes")
         payload = raw.encode("utf-8") if isinstance(raw, str) else bytes(raw)
     digest = hashlib.sha256(payload).hexdigest()
-    if returned_id and returned_id != artifact_id:
+    if not returned_id:
+        raise _Blocked("Artifact reader did not return the Artifact ID it re-opened")
+    if returned_id != artifact_id:
         raise ValueError(f"Artifact reader returned {returned_id!r} for requested Artifact {artifact_id!r}")
+    if returned_sha is not None and _sha(returned_sha) != digest:
+        raise ValueError(f"Artifact {artifact_id!r} reported SHA-256 differs from independently read bytes")
+    if returned_size is not None and int(returned_size) != len(payload):
+        raise ValueError(f"Artifact {artifact_id!r} reported byte size differs from independently read bytes")
+    if read_back_verified is False:
+        raise ValueError(f"Artifact {artifact_id!r} reader did not certify its registry read-back")
     if digest != expected:
         raise ValueError(f"Artifact {artifact_id!r} raw byte SHA-256 mismatch: {digest} != {expected}")
+    expected_size = artifact_ref.get("byte_size", artifact_ref.get("size_bytes"))
+    if expected_size is not None and int(expected_size) != len(payload):
+        raise ValueError(f"Artifact {artifact_id!r} raw byte size differs from the source reference")
     return payload, digest, artifact_id
 
 
@@ -446,6 +464,10 @@ def _validate_builder_mapping(request: Mapping[str, Any], candidate: Mapping[str
         raise _Blocked("Builder structure lacks stable atom_id array")
     if [str(x) for x in actual_ids.tolist()] != [str(x.get("output_atom_id")) for x in ordered]:
         raise ValueError("Builder structure atom_id order differs from sidecar output_atom_index mapping")
+    actual_elements = atoms.get_chemical_symbols()
+    expected_elements = [str(item.get("element") or "") for item in ordered]
+    if actual_elements != expected_elements:
+        raise ValueError("Builder structure element sequence differs from its source atom mapping sidecar")
     by_id, _ = _candidate_atom_index(candidate)
     candidate_keys = {
         (str(atom.get("source_artifact_id")), str(atom.get("source_atom_id")))
