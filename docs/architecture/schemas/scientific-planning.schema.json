@@ -1182,6 +1182,7 @@
                         "APPROVED_DECISION",
                         "APPROVED_POLICY",
                         "ARTIFACT_METADATA",
+                        "STRUCTURE_REFERENCE",
                         "OPERATION_DEFAULT"
                       ]
                     },
