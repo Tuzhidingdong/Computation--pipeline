@@ -348,37 +348,39 @@ def build_finite_cluster_planning_context(
                     source = selected.get("source") if isinstance(selected.get("source"), Mapping) else {}
                     source_sha = str(source.get("source_sha256") or "").lower()
                     source_uri = source.get("source_uri")
-                    record_id = str(source.get("record_id") or selected.get("candidate_id") or "")
+                    record_id = str(source.get("record_id") or "")
                     raw_evidence = source.get("evidence_ref")
                     evidence = deepcopy(dict(raw_evidence)) if isinstance(raw_evidence, Mapping) else {}
-                    evidence_id = str(evidence.get("evidence_id") or (
-                        "lattice-" + str(selected.get("candidate_id") or source_sha[:24])
-                    ))
                     locator = evidence.get("locator")
                     if not isinstance(locator, Mapping) or not locator.get("kind") or locator.get("value") in (None, ""):
-                        locator = {
-                            "kind": "lattice_reference_record",
-                            "value": record_id or "unresolved-record-id",
-                        }
+                        locator = {"kind": "record", "value": record_id} if record_id else None
+                    evidence_id = (
+                        str(evidence.get("evidence_id") or "")
+                        or ("lattice-reference-" + str(selected.get("candidate_id") or "")[:24])
+                    )
                     if (
                         len(source_sha) == 64
                         and source_uri
+                        and record_id
+                        and isinstance(locator, Mapping)
+                        and locator.get("kind") == "record"
+                        and locator.get("value") == record_id
                         and selected.get("lattice_constant_angstrom") is not None
                     ):
                         lattice_reference_input = {
                             "value_angstrom": float(selected["lattice_constant_angstrom"]),
                             "evidence_ref": {
                                 "evidence_id": evidence_id,
-                                "source_type": evidence.get("source_type") or "reference_dataset",
+                                "source_type": evidence.get("source_type") or "database",
                                 "source_uri": evidence.get("source_uri") or source_uri,
                                 "source_sha256": source_sha,
-                                "locator": deepcopy(dict(locator)),
+                                "locator": {"kind": "record", "value": record_id},
                                 "scope": "Resolved finite-cluster element lattice reference",
                             },
                         }
                     else:
                         lattice_blockers.append(
-                            "Resolved lattice reference is missing a source URI/SHA, valid locator or cubic scalar; no numeric lattice value was forwarded."
+                            "Resolved lattice reference is missing a grounded source URI/SHA, record identifier, or cubic scalar; no numeric lattice value was forwarded."
                         )
                 else:
                     lattice_blockers.extend(lattice_reference_result.get("pending_reasons") or [
