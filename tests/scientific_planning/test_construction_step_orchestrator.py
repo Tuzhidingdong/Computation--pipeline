@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -462,6 +464,23 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             self.assertEqual(second["status"], "CANDIDATES_READY_FOR_REVIEW", second["diagnostics"])
             self.assertEqual(calls, first_calls)
             self.assertEqual(len(second["step_receipts"]), 10)
+            artifact_dir = os.environ.get("MODELRECIPE_ORCHESTRATION_ARTIFACT_DIR")
+            if artifact_dir:
+                shutil.copytree(output, Path(artifact_dir), dirs_exist_ok=True)
+                report = {
+                    "classification": "SYNTHETIC_TEST_ONLY",
+                    "status": first["status"],
+                    "recipe_id": recipe["recipe_id"],
+                    "execution_order": first["provenance"]["execution_order"],
+                    "candidate_count": len(first["candidate_structures"]),
+                    "step_receipt_count": len(first["step_receipts"]),
+                    "scientific_approval": False,
+                    "artifact_registration": "NOT_PERFORMED",
+                }
+                Path(artifact_dir, "acceptance_report.json").write_text(
+                    json.dumps(report, indent=2, sort_keys=True) + "\\n",
+                    encoding="utf-8",
+                )
 
 
 class TestLegacyAdapterBoundary(unittest.TestCase):
