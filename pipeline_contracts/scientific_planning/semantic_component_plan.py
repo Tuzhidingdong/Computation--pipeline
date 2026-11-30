@@ -560,10 +560,29 @@ def compile_component_plan(
     project_run_id = str(project.get("project_run_id") or "")
     manifest_sha = str(project.get("manifest_sha256") or manifest_provenance.get("manifest_sha256") or "").lower()
     frozen_sha = str(project.get("frozen_docx_sha256") or manifest_provenance.get("frozen_docx_sha256") or "").lower()
+    source_document_sha = str(
+        project.get("source_document_sha256")
+        or manifest_provenance.get("source_document_sha256")
+        or frozen_sha
+    ).lower()
+    source_type = str(
+        project.get("source_type")
+        or manifest_provenance.get("source_type")
+        or "document"
+    )
 
     blockers: list[dict[str, Any]] = []
-    if not project_id or not project_run_id or not _is_sha(manifest_sha) or not _is_sha(frozen_sha):
-        blockers.append({"code": "SEMANTIC_INPUT_IDENTITY_INCOMPLETE", "message": "Project/Run and Manifest/Frozen DOCX SHA identity must be complete."})
+    if (
+        not project_id or not project_run_id or not _is_sha(manifest_sha)
+        or not _is_sha(source_document_sha)
+        or source_type not in {"document", "owner_intake"}
+        or (source_type == "document" and not _is_sha(frozen_sha))
+        or (source_type == "owner_intake" and frozen_sha)
+    ):
+        blockers.append({
+            "code": "SEMANTIC_INPUT_IDENTITY_INCOMPLETE",
+            "message": "Project/Run, Manifest SHA, source type and exact source-document SHA identity must be complete; Owner Intake must not be relabelled as Frozen DOCX.",
+        })
 
     inventory = context.get("structure_inventory")
     selection = context.get("structure_selection")
@@ -1168,7 +1187,10 @@ def compile_component_plan(
         ],
         "provenance": {
             "project_id": project_id, "project_run_id": project_run_id,
-            "manifest_sha256": manifest_sha, "frozen_docx_sha256": frozen_sha,
+            "manifest_sha256": manifest_sha,
+            "frozen_docx_sha256": frozen_sha if source_type == "document" else None,
+            "source_document_sha256": source_document_sha,
+            "source_type": source_type,
             "profile_sha256": profile_sha, "inventory_sha256": inventory_sha,
             "selection_sha256": selection_sha,
             "input_context_sha256": canonical_sha256(input_payload),
