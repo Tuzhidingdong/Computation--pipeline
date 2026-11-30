@@ -92,8 +92,7 @@ _OUTPUT_SCHEMA: dict[str, Any] = {
     "required": [
         "component_roles", "topology_intent", "topology_evidence_ids",
         "allowed_operation_intents", "candidate_requests",
-        "constraints", "parameter_sources",
-        "uncertainty_slots", "decision_record_refs",
+        "constraints", "uncertainty_slots", "decision_record_refs",
     ],
     "properties": {
         "component_roles": {"type": "array", "maxItems": 64, "items": {
@@ -129,18 +128,7 @@ _OUTPUT_SCHEMA: dict[str, Any] = {
                 "evidence_ids": {"type": "array", "uniqueItems": True, "items": {"type": "string"}},
             },
         }},
-        "parameter_sources": {"type": "array", "maxItems": 128, "items": {
-            "type": "object", "additionalProperties": False,
-            "required": ["parameter_path", "source_kind", "source_ref", "source_sha256", "value_sha256"],
-            "properties": {
-                "parameter_path": {"type": "string", "minLength": 1},
-                "source_kind": {"enum": ["EVIDENCE_REF", "APPROVED_DECISION", "APPROVED_POLICY", "ARTIFACT_METADATA", "PROFILE", "INVENTORY"]},
-                "source_ref": {"type": "string", "minLength": 1},
-                "source_sha256": {"type": "string", "pattern": "^[a-fA-F0-9]{64}$"},
-                "value_sha256": {"type": "string", "pattern": "^[a-fA-F0-9]{64}$"},
-            },
-        }},
-        "uncertainty_slots": {"type": "array", "maxItems": 128, "items": {
+remove LLM parameter source schema        "uncertainty_slots": {"type": "array", "maxItems": 128, "items": {
             "type": "object", "additionalProperties": False,
             "required": ["field_path", "status", "reason", "evidence_ids", "required_to_proceed"],
             "properties": {
@@ -513,6 +501,7 @@ def compile_component_plan(
         evidence_by_id[evidence_id] = dict(item)
 
     decision_ids: set[str] = set()
+    decision_records_by_id: dict[str, dict[str, Any]] = {}
     for raw in approved_decisions:
         decision = raw.get("decision_record") if isinstance(raw, Mapping) and isinstance(raw.get("decision_record"), Mapping) else raw
         if not isinstance(decision, Mapping):
@@ -527,7 +516,9 @@ def compile_component_plan(
         if decision.get("status") != "APPROVED_BY_USER" or not decision.get("approval_ref") or decision.get("selected_value") is None:
             blockers.append({"code": "SEMANTIC_DECISION_NOT_APPROVED", "message": "Only finalized APPROVED_BY_USER DecisionRecords may enter semantic context."})
             continue
-        decision_ids.add(str(decision.get("decision_id")))
+        decision_id = str(decision.get("decision_id"))
+        decision_ids.add(decision_id)
+        decision_records_by_id[decision_id] = dict(decision)
 
     if selection and isinstance(inventory, Mapping):
         selected_ids = list(selection.get("selected_target_ids") or [])
@@ -747,30 +738,8 @@ def compile_component_plan(
             }.get(kind, False)
             if not valid_source:
                 raise ValueError(f"constraint source {kind}:{ref} does not resolve to the selected target's verified context")
-        for source in proposal.get("parameter_sources", []):
-            kind, ref = source["source_kind"], source["source_ref"]
-            if any(_is_forbidden_key(token) for token in str(source["parameter_path"]).split(".")):
-                raise ValueError("parameter_sources may not refer to atomistic or electronic-state fields")
-            expected = {
-                "EVIDENCE_REF": ref in evidence_by_id,
-                "APPROVED_DECISION": ref in decision_sha256s,
-                "APPROVED_POLICY": ref in approved_policy_sha256s,
-                "ARTIFACT_METADATA": ref in artifacts_by_id,
-                "PROFILE": ref == profile_sha,
-                "INVENTORY": ref == inventory_sha,
-            }.get(kind, False)
-            if not expected:
-                raise ValueError(f"parameter source {kind}:{ref} does not resolve to the supplied context")
-            expected_sha = {
-                "EVIDENCE_REF": str(evidence_by_id.get(ref, {}).get("source_sha256") or ""),
-                "APPROVED_DECISION": str(decision_sha256s.get(ref) or ""),
-                "APPROVED_POLICY": str(approved_policy_sha256s.get(ref) or ""),
-                "ARTIFACT_METADATA": str(artifacts_by_id.get(ref) or ""),
-                "PROFILE": profile_sha,
-                "INVENTORY": inventory_sha,
-            }[kind]
-            if not _is_sha(expected_sha) or source["source_sha256"].lower() != expected_sha.lower():
-                raise ValueError(f"parameter source SHA does not match the referenced {kind} input")
+        if any(ref not in decision_ids for ref in proposal.get("decision_record_refs", [])):
+            raise ValueError("decision_record_refs contains a DecisionRecord that is not approved in this Project Run")
         if any(ref not in decision_ids for ref in proposal.get("decision_record_refs", [])):
             raise ValueError("decision_record_refs contains a DecisionRecord that is not approved in this Project Run")
         if any(ref not in valid_target_evidence for ref in cited_ids):
@@ -844,6 +813,11 @@ def compile_component_plan(
         })
 
     source_facts = _collect_source_facts(planning_input, valid_target_evidence)
+    scientific_role = next((
+        str(fact["value"]) for fact in source_facts
+        if fact.get("field_path") in {"scientific_role", "model_role", "target_role"}
+        and isinstance(fact.get("value"), str)
+    ), None)
     approved_policy_choices = []
     raw_policy_choices = context.get("approved_policy_choices", [])
     for choice in raw_policy_choices if isinstance(raw_policy_choices, list) else []:
@@ -857,13 +831,94 @@ def compile_component_plan(
                 "value": deepcopy(choice["value"]),
                 "policy_ref": str(choice["policy_ref"]),
             })
+
+    parameter_sources: dict[str, dict[str, str]] = {}
+
+    def add_parameter_source(
+        parameter_path: str, source_kind: str, source_ref: str,
+        source_sha256: str, value: Any,
+    ) -> None:
+        if not _is_sha(source_sha256):
+            return
+        if any(_is_forbidden_key(token) for token in parameter_path.split(".")):
+            raise ValueError("parameter source path contains an atomistic/electronic field")
+        source = {
+            "parameter_path": parameter_path,
+            "source_kind": source_kind,
+            "source_ref": source_ref,
+            "source_sha256": source_sha256.lower(),
+            "value_sha256": canonical_sha256(value),
+        }
+        parameter_sources[canonical_sha256(source)] = source
+
+    for fact in source_facts:
+        for evidence_id in fact["evidence_ids"]:
+            evidence_sha = str(evidence_by_id[evidence_id].get("source_sha256") or "")
+            add_parameter_source(
+                fact["field_path"], "EVIDENCE_REF", evidence_id, evidence_sha, fact["value"],
+            )
+    for path, value in (
+        ("composition", composition),
+        ("target.model_family", model_family),
+        ("target.role", role_value),
+    ):
+        if value is not None:
+            add_parameter_source(path, "INVENTORY", inventory_sha, inventory_sha, value)
+    if proposal.get("topology_intent"):
+        for evidence_id in proposal.get("topology_evidence_ids", []):
+            add_parameter_source(
+                "topology_intent", "EVIDENCE_REF", evidence_id,
+                str(evidence_by_id[evidence_id].get("source_sha256") or ""),
+                proposal["topology_intent"],
+            )
+    for role in component_roles:
+        for evidence_id in role["evidence_ids"]:
+            add_parameter_source(
+                f"component_roles.{role['role']}", "EVIDENCE_REF", evidence_id,
+                str(evidence_by_id[evidence_id].get("source_sha256") or ""), role,
+            )
+    for candidate in candidate_requests:
+        for evidence_id in candidate["evidence_ids"]:
+            add_parameter_source(
+                f"candidate_requests.{candidate['request_id']}", "EVIDENCE_REF", evidence_id,
+                str(evidence_by_id[evidence_id].get("source_sha256") or ""), candidate,
+            )
+    for constraint in proposal.get("constraints", []):
+        kind, ref = constraint["source_kind"], constraint["source_ref"]
+        source_sha = {
+            "EVIDENCE_REF": str(evidence_by_id.get(ref, {}).get("source_sha256") or ""),
+            "APPROVED_POLICY": str(approved_policy_sha256s.get(ref) or ""),
+            "PROFILE": profile_sha if ref == profile_sha else "",
+            "INVENTORY": inventory_sha if ref == inventory_sha else "",
+        }.get(kind, "")
+        add_parameter_source(
+            f"constraints.{constraint['field_path']}", kind, ref,
+            source_sha, constraint["description"],
+        )
+    for choice in approved_policy_choices:
+        add_parameter_source(
+            choice["field_path"], "APPROVED_POLICY", choice["policy_ref"],
+            approved_policy_sha256s[choice["policy_ref"]], choice["value"],
+        )
+    for decision_id in proposal.get("decision_record_refs", []):
+        decision = decision_records_by_id[decision_id]
+        add_parameter_source(
+            f"decision_records.{decision_id}", "APPROVED_DECISION", decision_id,
+            decision_sha256s[decision_id], decision.get("selected_value"),
+        )
+    for artifact_id, artifact_sha in artifacts_by_id.items():
+        add_parameter_source(
+            "source_artifact_refs", "ARTIFACT_METADATA", artifact_id,
+            artifact_sha, {"artifact_id": artifact_id, "sha256": artifact_sha},
+        )
+
     body: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "plan_id": "",
         "status": "BLOCKED" if any(item.get("required_to_proceed") for item in uncertainty_slots) else "PLANNED_UNAPPROVED",
         "target": {"target_id": target_id, "name": str(target.get("name") or target_id), "role": role_value},
         "model_family": model_family,
-        "scientific_role": role_value,
+        "scientific_role": scientific_role,
         "composition": composition,
         "component_roles": component_roles,
         "topology_intent": proposal.get("topology_intent"),
@@ -872,7 +927,7 @@ def compile_component_plan(
         "source_facts": source_facts,
         "policy_choices": approved_policy_choices,
         "constraints": deepcopy(proposal.get("constraints", [])),
-        "parameter_sources": deepcopy(proposal.get("parameter_sources", [])),
+        "parameter_sources": [parameter_sources[key] for key in sorted(parameter_sources)],
         "uncertainty_slots": uncertainty_slots,
         "decision_record_refs": sorted(set(proposal.get("decision_record_refs", []))),
         "source_evidence_refs": cited_refs,
