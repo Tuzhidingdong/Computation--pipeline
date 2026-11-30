@@ -522,12 +522,25 @@ def _validate_builder_mapping(request: Mapping[str, Any], candidate: Mapping[str
             raise ValueError("added Builder atom transformation lacks EvidenceRef/DecisionRecord provenance")
     if missing:
         raise ValueError(f"Builder output lost candidate source atoms: {sorted(missing)}")
+    source_key_to_output_id: dict[tuple[str, str], str] = {}
+    for item, key in zip(ordered, source_key_rows):
+        if key is not None:
+            source_key_to_output_id[key] = str(item.get("output_atom_id"))
+    candidate_atom_to_output_atom: dict[str, str] = {}
+    for candidate_atom_id, atom in by_id.items():
+        key = (str(atom.get("source_artifact_id")), str(atom.get("source_atom_id")))
+        if key not in source_key_to_output_id:
+            raise ValueError(f"Builder mapping does not contain candidate atom {candidate_atom_id!r}")
+        candidate_atom_to_output_atom[candidate_atom_id] = source_key_to_output_id[key]
     return {
         "sidecar": sidecar, "structure_path": str(structure_path.resolve()),
         "sidecar_path": str(sidecar_path.resolve()), "structure_sha256": structure_sha,
         "sidecar_sha256": sidecar_sha, "atom_count": len(mapping),
         "source_atom_ids": [str(item.get("source_atom_id")) for item in ordered],
         "mapping": ordered,
+        "candidate_atom_to_output_atom": candidate_atom_to_output_atom,
+        "output_atom_elements": [str(item.get("element") or "") for item in ordered],
+        "output_atom_ids": [str(item.get("output_atom_id") or "") for item in ordered],
     }
 
 
@@ -913,12 +926,25 @@ def validate_candidate_geometry(
             raise ValueError("Builder structure contains non-finite Cartesian coordinates")
         _check(checks, violations, "finite_coordinates", True, "All re-read Cartesian coordinates are finite.")
         expected_atoms = candidate.get("atoms") or []
-        expected_ids = request.get("expected_output_atom_ids")
-        expected_elements = request.get("expected_output_elements")
-        if not isinstance(expected_ids, list) or not isinstance(expected_elements, list):
-            # This default is valid only when the Builder preserves candidate order.
-            expected_ids = [str(item.get("atom_id")) for item in expected_atoms]
-            expected_elements = [str(item.get("element")) for item in expected_atoms]
+        output_record = _mapping(request.get("output_record") or request.get("record"))
+        sidecar_available = bool(
+            request.get("sidecar_path") or
+            _mapping(request.get("builder_output")).get("artifacts")
+        )
+        mapping_result = None
+        if sidecar_available:
+            mapping_result = _validate_builder_mapping(request, candidate)
+            expected_ids = mapping_result["output_atom_ids"]
+            expected_elements = mapping_result["output_atom_elements"]
+            hashes["builder_topology_sidecar"] = mapping_result["sidecar_sha256"]
+        else:
+            expected_ids = request.get("expected_output_atom_ids")
+            expected_elements = request.get("expected_output_elements")
+            if not isinstance(expected_ids, list) or not isinstance(expected_elements, list):
+                raise _Blocked(
+                    "an independently verified Builder sidecar or explicit expected_output_atom_ids/"
+                    "expected_output_elements map is required"
+                )
         observed_ids = atoms.arrays.get("atom_id")
         if observed_ids is None:
             raise _Blocked("Builder structure lacks stable atom_id array")
@@ -952,13 +978,22 @@ def validate_candidate_geometry(
         if not isinstance(minimum_rules, list):
             raise _Blocked("geometry_policy.minimum_separations must be a list")
         index = {str(item): i for i, item in enumerate(expected_ids)}
+        candidate_to_output = (
+            mapping_result["candidate_atom_to_output_atom"]
+            if mapping_result is not None else
+            {str(item.get("atom_id")): str(item.get("atom_id")) for item in expected_atoms}
+        )
         bonded_pairs: set[frozenset[int]] = set()
         for bond in candidate.get("internal_bonds") or []:
-            if isinstance(bond, Mapping) and bond.get("atom1_id") in index and bond.get("atom2_id") in index:
-                bonded_pairs.add(frozenset((index[bond["atom1_id"]], index[bond["atom2_id"]])))
+            if isinstance(bond, Mapping):
+                left = candidate_to_output.get(str(bond.get("atom1_id")))
+                right = candidate_to_output.get(str(bond.get("atom2_id")))
+                if left in index and right in index:
+                    bonded_pairs.add(frozenset((index[left], index[right])))
         for edge in candidate.get("coordination_edges") or []:
             if isinstance(edge, Mapping):
-                left, right = edge.get("metal_atom_id"), edge.get("donor_atom_id")
+                left = candidate_to_output.get(str(edge.get("metal_atom_id")))
+                right = candidate_to_output.get(str(edge.get("donor_atom_id")))
                 if left in index and right in index:
                     bonded_pairs.add(frozenset((index[left], index[right])))
         exemptions = policy.get("exempt_declared_bonded_pairs", True)
