@@ -163,7 +163,10 @@ def _json_schema_validate(value: Mapping[str, Any], schema: Mapping[str, Any], l
         from jsonschema import Draft202012Validator
     except ImportError as exc:
         raise RuntimeError("ComponentPlan validation requires the existing jsonschema dependency") from exc
-    errors = sorted(Draft202012Validator(schema).iter_errors(value), key=lambda err: (list(err.absolute_path), err.message))
+    errors = sorted(
+        Draft202012Validator(schema).iter_errors(value),
+        key=lambda err: (tuple(str(part) for part in err.absolute_path), err.message),
+    )
     if errors:
         detail = "; ".join(
             f"{'.'.join(str(x) for x in error.absolute_path) or '$'}: {error.message}"
@@ -223,6 +226,20 @@ def _reject_atomistic_text(value: Any, path: str = "$") -> None:
     elif isinstance(value, list):
         for index, child in enumerate(value):
             _reject_atomistic_text(child, f"{path}[{index}]")
+
+
+def _sanitize_atomistic_text(value: Any) -> Any:
+    """Redact explicit atom labels and coordinates from source prose sent to the LLM."""
+    if isinstance(value, str):
+        sanitized = value
+        for pattern in _ATOMISTIC_TEXT_PATTERNS:
+            sanitized = pattern.sub("[atom-specific detail omitted]", sanitized)
+        return sanitized
+    if isinstance(value, Mapping):
+        return {str(key): _sanitize_atomistic_text(child) for key, child in value.items()}
+    if isinstance(value, list):
+        return [_sanitize_atomistic_text(child) for child in value]
+    return deepcopy(value)
 
 
 def _scan_injection(value: Any, path: str = "$") -> None:
@@ -774,7 +791,7 @@ def compile_component_plan(
             "selection_sha256": selection_sha,
         })
     profile_source = str(context.get("profile_source") or "PROJECT_PROFILE")
-    input_payload = {
+    input_payload = _sanitize_atomistic_text({
         "planning_input": _safe_semantic_projection(planning_input),
         "project_profile": _safe_semantic_projection(profile),
         "structure_inventory": _safe_semantic_projection(inventory),
@@ -782,15 +799,12 @@ def compile_component_plan(
         "approved_decisions": _safe_semantic_projection(list(approved_decisions)),
         "available_operation_ids": sorted(operation_ids),
         "approved_policy_refs": sorted(approved_policy_refs),
-    }
+    })
     try:
         _scan_injection(input_payload)
-        _reject_atomistic_text(input_payload)
     except ValueError as exc:
         return _blocked({
-            "code": "SEMANTIC_PROMPT_INJECTION_REJECTED"
-            if "prompt-injection" in str(exc)
-            else "SEMANTIC_ATOMISTIC_INPUT_REJECTED",
+            "code": "SEMANTIC_PROMPT_INJECTION_REJECTED",
             "message": str(exc),
         })
     encoded_payload = json.dumps(input_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
