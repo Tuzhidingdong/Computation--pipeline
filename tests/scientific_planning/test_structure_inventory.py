@@ -444,7 +444,30 @@ def test_project_run_inventory_and_user_selection_are_persisted_without_builder_
         assert len(list((run_root / "structure_selections").glob("selection_revision_*.json"))) == 1
         assert pipeline.lifecycle.stage(run_id, "MODEL_GENERATE")["status"] == "PENDING"
         assert pipeline.store._db.execute("SELECT COUNT(*) FROM workflow_runs").fetchone()[0] == 0
-        assert pipeline._single_target_structure_selection_gate(run_id)["diagnostics"][0]["code"] == "TARGET_SCOPED_EXECUTOR_NOT_IMPLEMENTED"
+        assert pipeline._single_target_structure_selection_gate(run_id)["diagnostics"][0]["code"] == "TARGET_SCOPE_REQUIRES_MULTI_TARGET_ORCHESTRATOR"
+
+        repeated = pipeline.select_structure_targets(
+            run_id, mode="SPECIFIED", target_ids=[target_ids[0]],
+            selected_by="SYNTHETIC_TEST owner",
+            rationale="SYNTHETIC_TEST repeated append is idempotent",
+            expected_inventory_sha256=generated["inventory_sha256"],
+            append=True,
+        )
+        assert repeated["status"] == "SELECTION_REUSED"
+        assert repeated["idempotent_reuse"] is True
+        assert len(list((run_root / "structure_selections").glob("selection_revision_*.json"))) == 1
+
+        appended = pipeline.select_structure_targets(
+            run_id, mode="SPECIFIED", target_ids=[target_ids[1]],
+            selected_by="SYNTHETIC_TEST owner",
+            rationale="SYNTHETIC_TEST append the second target without replacing the first",
+            expected_inventory_sha256=generated["inventory_sha256"],
+            append=True,
+        )
+        assert appended["status"] == "SELECTION_RECORDED"
+        assert appended["selection"]["selected_target_ids"] == target_ids
+        assert appended["selection"]["selection_revision"] == 2
+        assert len(list((run_root / "structure_selections").glob("selection_revision_*.json"))) == 2
 
         # A changed retained Profile invalidates the Selection until the exact source is restored.
         retained_profile_bytes = profile_path.read_bytes()
