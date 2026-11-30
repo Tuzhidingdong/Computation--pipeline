@@ -464,5 +464,28 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             self.assertEqual(len(second["step_receipts"]), 10)
 
 
+class TestLegacyAdapterBoundary(unittest.TestCase):
+    def test_v11_dag_never_falls_through_to_legacy_sequential_builder(self):
+        from pipeline_contracts.scientific_planning import structure_generation_adapter as adapter
+
+        recipe = {
+            "schema_version": "1.1.0",
+            "recipe_id": "synthetic-v11-dag",
+            "model_type": "COORDINATION_COMPLEX",
+            "status": "READY_FOR_REVIEW",
+            "construction_steps": [{"step_id": "extract", "operation_id": "extract_source_fragments"}],
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "must-not-exist"
+            with patch.object(adapter.MODEL_PLUGIN_REGISTRY, "operation_descriptors", None, create=True):
+                result = adapter.execute_model_recipe(recipe, output_dir=output)
+            self.assertEqual(result["status"], "IMPLEMENTATION_GAP")
+            self.assertEqual(result["diagnostics"][0]["code"], "MODEL_RECIPE_DAG_EXECUTOR_NOT_INTEGRATED")
+            self.assertFalse(output.exists())
+            self.assertEqual(result["candidate_structures"], [])
+
+
+
+
 if __name__ == "__main__":
     unittest.main()
