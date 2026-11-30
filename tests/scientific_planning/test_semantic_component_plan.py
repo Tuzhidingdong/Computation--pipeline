@@ -257,6 +257,41 @@ def test_finite_cluster_component_plan_does_not_require_coordination_topology():
     )
 
 
+def test_finite_cluster_component_plan_survives_missing_operation_descriptor_as_pending():
+    context = _semantic_context()
+    inventory = context["structure_inventory"]
+    inventory["targets"][0]["model_family"] = "FINITE_CLUSTER"
+    inventory.pop("inventory_sha256", None)
+    inventory["inventory_sha256"] = canonical_sha256(inventory)
+    context["structure_selection"] = _selection(inventory)
+
+    response = _provider_output()
+    response["topology_intent"] = None
+    response["topology_evidence_ids"] = []
+    response["allowed_operation_intents"] = []
+    response["candidate_requests"] = []
+
+    result = compile_component_plan(
+        _planning_input(), context,
+        operation_descriptors=[],
+        transport=_transport(response),
+        require_topology=False,
+    )
+
+    assert result["component_plan"] is not None
+    plan = result["component_plan"]
+    validate_component_plan(plan)
+    assert plan["model_family"] == "FINITE_CLUSTER"
+    assert plan["allowed_operation_intents"] == []
+    pending = [
+        item for item in plan["uncertainty_slots"]
+        if item["field_path"] == "construction.operation_descriptor"
+    ]
+    assert len(pending) == 1
+    assert pending[0]["status"] == "PENDING"
+    assert pending[0]["required_to_proceed"] is False
+
+
 def test_valid_component_plan_is_typed_evidence_bound_and_hash_stable():
     planning_input = _planning_input()
     context = _semantic_context()
