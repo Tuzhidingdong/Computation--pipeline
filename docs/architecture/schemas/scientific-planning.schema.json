@@ -836,7 +836,8 @@
             "EXPLICIT_SOLVENT",
             "IMPLICIT_SOLVATION_CONTEXT",
             "TRANSITION_STATE_PATH",
-            "FINITE_CLUSTER"
+            "FINITE_CLUSTER",
+            "COORDINATION_COMPLEX"
           ]
         },
         "plugin_id": {
