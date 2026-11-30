@@ -298,7 +298,10 @@ def test_candidate_space_limit_is_reported_as_partial_not_as_complete(tmp_path):
     result = generate_structure_candidates(plan, fragments, limits={"max_candidates": 1})
     assert result["status"] == "PARTIAL_CANDIDATES_READY"
     assert result["generation"]["truncated"] is True
-    assert any(slot.get("code") == "CANDIDATE_SPACE_TRUNCATED" for slot in result["unresolved_slots"])
+    assert any(
+        isinstance(slot, dict) and slot.get("code") == "CANDIDATE_SPACE_TRUNCATED"
+        for slot in result["unresolved_slots"]
+    )
 
 
 def test_charge_and_spin_hypotheses_need_provenance_but_no_parity_filter(tmp_path):
