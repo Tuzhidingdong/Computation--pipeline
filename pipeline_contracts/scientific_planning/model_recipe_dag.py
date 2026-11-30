@@ -663,9 +663,10 @@ def build_fragment_first_steps(
         and energy_output_contracts[0].get("validator_status") == "VERIFIED"
     )
     if energy_verified:
-        required_operations = [item["operation_id"] for item in _STAGE_SPECS]
-        if include_discovery:
-            required_operations.insert(0, "discover_standard_structure_sources")
+        required_operations = [
+            item["operation_id"] for item in _STAGE_SPECS
+            if include_discovery or item["operation_id"] != "discover_standard_structure_sources"
+        ]
         for required_operation in required_operations:
             candidates = by_operation.get(required_operation, [])
             if len(candidates) != 1 or not descriptor_is_scope_verified(candidates[0]):
