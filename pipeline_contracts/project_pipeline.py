@@ -1089,6 +1089,11 @@ class ProjectPipeline:
                     # the PR #61 validator; they remain references, not copies
                     # of literature content or new Evidence registry entries.
                     record["applicable_scope"] = f"Project Run {run_id}"
+                    nested_decision = record.get("decision_record")
+                    if isinstance(nested_decision, Mapping):
+                        nested_decision = dict(nested_decision)
+                        nested_decision["applicable_scope"] = f"Project Run {run_id}"
+                        record["decision_record"] = nested_decision
                     for ref in record.get("source_evidence_refs", []):
                         if not isinstance(ref, Mapping) or not ref.get("evidence_id"):
                             raise ValueError("validated Lifecycle DecisionRecord contains a malformed source EvidenceRef")
