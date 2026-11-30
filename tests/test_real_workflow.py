@@ -727,6 +727,110 @@ class RealWorkflowArtifactLifecycleTests(unittest.TestCase):
                 result.analysis_receipt["job_artifact_manifest_sha256"], digest
             )
 
+    def test_blocked_job_analysis_preserves_response_blockers_in_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = RealCP2KWorkflowAdapter.__new__(RealCP2KWorkflowAdapter)
+            adapter.plan = SimpleNamespace(
+                analysis={
+                    "operation": "md.rdf",
+                    "operation_version": "1.0.0",
+                    "selected_input_artifact_ids": ["ART-TRAJ-BLOCKED"],
+                },
+                scientific_question="Compute RDF from an approved trajectory",
+            )
+            adapter.da_project_root = Path(tmp)
+            adapter.da_api = SimpleNamespace()
+            adapter._prepared = {}
+            reference = {
+                "job_record_id": "jobrec-md-blocked",
+                "scheduler_job_id": "90011",
+                "workflow_run_id": "wf-md-blocked",
+                "project_run_id": "project-md-blocked",
+                "task_id": "md-blocked-task",
+                "stage_id": "MD_ANALYSIS",
+                "backend_id": "ucas",
+            }
+            from pipeline_contracts.job_records import build_job_artifact_manifest
+            from pipeline_contracts.job_analysis import build_job_analysis_request
+            manifest, digest = build_job_artifact_manifest(reference, [
+                {
+                    "artifact_id": "ART-TRAJ-BLOCKED",
+                    "sha256": "a" * 64,
+                    "format_id": "extxyz",
+                    "role": "position_trajectory",
+                    "size_bytes": 100,
+                    "parent_artifact_ids": [],
+                    "direction": "input",
+                },
+                {
+                    "artifact_id": "ART-STDOUT-BLOCKED",
+                    "sha256": "b" * 64,
+                    "format_id": "text",
+                    "role": "stdout",
+                    "size_bytes": 20,
+                    "parent_artifact_ids": [],
+                    "direction": "output",
+                },
+            ])
+
+            def blocked_analysis(request):
+                payload = build_job_analysis_request(request)
+                response = {
+                    "request_id": payload["request_id"],
+                    "contract_id": payload["contract_id"],
+                    "contract_version": payload["contract_version"],
+                    "job_record_id": reference["job_record_id"],
+                    "job_artifact_manifest_sha256": digest,
+                    "project_run_id": reference["project_run_id"],
+                    "task_id": reference["task_id"],
+                    "status": "blocked",
+                    "blocking_reasons": [{
+                        "code": "QC_BLOCKED",
+                        "message": "Independent scientific QC blocked the analysis.",
+                    }],
+                }
+                return SimpleNamespace(
+                    status=TaskStatus.FAILED,
+                    analysis_run_id=None,
+                    output_artifacts=(),
+                    evidence_package=None,
+                    qc_status="blocked",
+                    qc={"status": "blocked", "checks": []},
+                    warnings=(),
+                    error="Independent scientific QC blocked the analysis.",
+                    result={
+                        "job_analysis_request": payload,
+                        "job_analysis_response": response,
+                    },
+                )
+
+            adapter.da = SimpleNamespace(analyze=blocked_analysis)
+            result = adapter.analyze({
+                "task_id": "md-blocked-task",
+                "_job_record_id": reference["job_record_id"],
+                "_job_artifacts": manifest["artifacts"],
+                "_job_artifact_manifest_sha256": digest,
+                "_job_reference": reference,
+                "_job_producer_provenance": {
+                    "project_run_id": "project-md-blocked",
+                    "manifest_sha256": "c" * 64,
+                    "source_document_sha256": "d" * 64,
+                    "calculation_plan_id": "plan-md-blocked",
+                    "calculation_plan_sha256": "e" * 64,
+                    "model_artifact_id": "ART-MODEL-MD-BLOCKED",
+                    "model_artifact_sha256": "f" * 64,
+                },
+            }, ())
+            self.assertEqual(result.status, "FAILED_PERMANENT")
+            self.assertEqual(
+                result.analysis_receipt["blocking_reasons"][0]["code"],
+                "QC_BLOCKED",
+            )
+            self.assertEqual(
+                result.analysis_receipt["response"]["status"],
+                "blocked",
+            )
+
     def test_retrieved_cp2k_output_registered_and_resolved_before_analysis(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

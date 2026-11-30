@@ -1339,41 +1339,58 @@ class RealCP2KWorkflowAdapter:
                 output_policy=dict(analysis_config.get("output_policy") or {}),
             )
             outcome = self.da.analyze(request)
-            successful = outcome.status in {TaskStatus.SUCCEEDED, TaskStatus.WARNING}
-            if not successful or not outcome.analysis_run_id or not outcome.evidence_package:
-                raise RealWorkflowUnavailable(
-                    outcome.error or "Data_analysis did not return a validated AnalysisRun and Evidence Package."
-                )
-            job_request = outcome.result.get("job_analysis_request")
-            job_response = outcome.result.get("job_analysis_response")
-            if not isinstance(job_request, Mapping) or not isinstance(job_response, Mapping):
-                raise RealWorkflowUnavailable(
-                    "Job-scoped adapter did not retain the validated request/response receipt."
-                )
-            evidence = dict(outcome.evidence_package)
+            job_result = dict(outcome.result or {})
+            job_request = job_result.get("job_analysis_request")
+            job_response = job_result.get("job_analysis_response")
+            response = dict(job_response) if isinstance(job_response, Mapping) else {}
+            request_payload = dict(job_request) if isinstance(job_request, Mapping) else {}
+            evidence = dict(outcome.evidence_package or {})
+            qc = dict(outcome.qc or {})
             receipt = {
-                "contract_id": job_request["contract_id"],
-                "contract_version": job_request["contract_version"],
-                "request_id": job_request["request_id"],
-                "idempotency_key": job_request["idempotency_key"],
+                "contract_id": request_payload.get("contract_id", "pipeline-job-analysis"),
+                "contract_version": request_payload.get("contract_version", "1.0.0"),
+                "request_id": request_payload.get("request_id"),
+                "idempotency_key": request_payload.get("idempotency_key"),
                 "job_record_id": job_record_id,
                 "job_reference": job_reference,
                 "job_artifact_manifest_sha256": job_manifest_sha256,
                 "producer_provenance": producer_provenance,
-                "operation": dict(job_response["operation"]),
+                "operation": dict(response["operation"]) if isinstance(response.get("operation"), Mapping) else {
+                    "operation_id": operation_id,
+                    "operation_version": operation_version,
+                },
                 "analysis_run_id": outcome.analysis_run_id,
-                "analysis_run_locator": job_response["analysis_run_locator"],
-                "consumed_input_artifacts": list(job_response["consumed_input_artifacts"]),
-                "derived_artifacts": list(job_response["derived_artifacts"]),
-                "qc": dict(outcome.qc),
+                "analysis_run_locator": response.get("analysis_run_locator"),
+                "consumed_input_artifacts": list(response.get("consumed_input_artifacts") or []),
+                "derived_artifacts": list(response.get("derived_artifacts") or []),
+                "qc": qc,
                 "evidence_package": evidence,
-                "warnings": list(outcome.warnings),
-                "blocking_reasons": list(job_response.get("blocking_reasons") or []),
-                "response": dict(job_response),
+                "warnings": list(outcome.warnings or []),
+                "blocking_reasons": list(response.get("blocking_reasons") or []),
+                "response": response or None,
+                "error": outcome.error,
             }
-            # The WorkflowStore persists ExecutionResult.__dict__ as JSON in the
-            # existing Task result_json column; this receipt is the durable handoff.
+            # Preserve blocked/failed API responses and their stable blockers too.
+            # WorkflowStore persists this receipt in the existing Task result_json.
             json.dumps(receipt, ensure_ascii=False, sort_keys=True, allow_nan=False)
+            successful = outcome.status in {TaskStatus.SUCCEEDED, TaskStatus.WARNING}
+            if (
+                not successful
+                or not outcome.analysis_run_id
+                or not evidence.get("evidence_package_id")
+                or not isinstance(job_request, Mapping)
+                or not isinstance(job_response, Mapping)
+            ):
+                return ExecutionResult(
+                    status="FAILED_PERMANENT",
+                    job_id=str(job_reference.get("scheduler_job_id") or task.get("_upstream_job_reference") or ""),
+                    analysis_run_id=outcome.analysis_run_id,
+                    evidence_package_id=evidence.get("evidence_package_id"),
+                    diagnostics=(outcome.error or "Data_analysis did not return a validated AnalysisRun and Evidence Package.",),
+                    execution_mode="real",
+                    qc={"qc_status": outcome.qc_status, "qc": qc, "warnings": list(outcome.warnings or [])},
+                    analysis_receipt=receipt,
+                )
             return ExecutionResult(
                 status="COMPLETED",
                 job_id=str(job_reference.get("scheduler_job_id") or task.get("_upstream_job_reference") or ""),
@@ -1389,8 +1406,8 @@ class RealCP2KWorkflowAdapter:
                 execution_mode="real",
                 qc={
                     "qc_status": outcome.qc_status,
-                    "qc": dict(outcome.qc),
-                    "warnings": list(outcome.warnings),
+                    "qc": qc,
+                    "warnings": list(outcome.warnings or []),
                 },
                 analysis_receipt=receipt,
             )

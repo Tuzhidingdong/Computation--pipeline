@@ -49,6 +49,8 @@ def _merge_confirmed_metadata(*sources: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(source, Mapping):
             raise ContractError("confirmed metadata sources must be mappings")
         for key, value in source.items():
+            if value is None:
+                continue
             if key in merged and _canonical_json(merged[key]) != _canonical_json(value):
                 raise ContractError(f"confirmed metadata conflict for field {key!r}")
             merged[key] = value
@@ -225,6 +227,7 @@ def validate_job_analysis_response(
         blockers = result.get("blocking_reasons", [])
         if not isinstance(blockers, list):
             raise ContractError("non-completed Job Analysis response blocking_reasons must be a list")
+        _canonical_json(result)
         return result
 
     _required_text(result.get("analysis_run_id"), "response.analysis_run_id")
