@@ -548,6 +548,12 @@ def adapt_manifest_for_scientific_planning(
             "evidence_ids": [],
         })
 
+    source_format = str(manifest_project.get("source_format") or "docx")
+    intake_source = source_document.get("intake_source")
+    source_document_type = (
+        str(intake_source.get("source_type") or "document")
+        if isinstance(intake_source, Mapping) else "docx"
+    )
     return {
         "schema_version": SCHEMA_VERSION,
         "project": {
@@ -557,7 +563,10 @@ def adapt_manifest_for_scientific_planning(
         },
         "provenance": {
             "manifest_sha256": manifest_sha256,
-            "frozen_docx_sha256": frozen_docx_sha256,
+            "frozen_docx_sha256": frozen_docx_sha256 if source_format == "docx" else None,
+            "source_document_sha256": frozen_docx_sha256,
+            "source_document_type": source_document_type,
+            "source_format": source_format,
             "source_document": deepcopy(dict(source_document)),
             "manifest_schema_version": deepcopy(manifest.get("schema_version")),
             "compilation_status": deepcopy(manifest.get("compilation_status")),
