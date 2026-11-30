@@ -675,6 +675,14 @@ def compile_component_plan(
             "evidence_ids": [],
             "required_to_proceed": True,
         })
+    if not component_roles:
+        uncertainty_slots.append({
+            "field_path": "component_roles",
+            "status": "MISSING",
+            "reason": "No evidence-grounded semantic component roles were returned.",
+            "evidence_ids": [],
+            "required_to_proceed": True,
+        })
     if not proposal.get("topology_intent"):
         uncertainty_slots.append({
             "field_path": "topology_intent",
@@ -720,7 +728,8 @@ def compile_component_plan(
             "evidence_ids": target_fact_evidence,
         })
     approved_policy_choices = []
-    for choice in context.get("approved_policy_choices", []):
+    raw_policy_choices = context.get("approved_policy_choices", [])
+    for choice in raw_policy_choices if isinstance(raw_policy_choices, list) else []:
         if (isinstance(choice, Mapping)
                 and isinstance(choice.get("field_path"), str)
                 and isinstance(choice.get("policy_ref"), str)
@@ -769,7 +778,9 @@ def compile_component_plan(
         "selection_sha256": selection_sha, "schema_version": SCHEMA_VERSION,
     }
     body["plan_id"] = "component-plan-" + canonical_sha256(identity_seed)[:24]
-    body["plan_sha256"] = canonical_sha256(body)
+    body["plan_sha256"] = canonical_sha256({
+        key: value for key, value in body.items() if key != "plan_sha256"
+    })
     try:
         validate_component_plan(body)
     except (OSError, TypeError, ValueError, RuntimeError) as exc:
