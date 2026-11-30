@@ -36,6 +36,7 @@ _OPERATION_WHITELIST = frozenset({
     "validate_candidate_topology",
     "cluster_topology_consistent_candidates",
     "package_review_candidates",
+    "build_finite_metal_cluster",
 })
 _SHA_RE = re.compile(r"^[a-fA-F0-9]{64}$")
 _INJECTION_PATTERNS = (
@@ -540,6 +541,7 @@ def compile_component_plan(
     approved_decisions: Sequence[Mapping[str, Any]] = (),
     operation_descriptors: Sequence[Mapping[str, Any]] = (),
     transport: SemanticTransport | None = None,
+    require_topology: bool = True,
 ) -> dict[str, Any]:
     """Compile one selected target into ComponentPlan v1.0.0 without atomistic authority.
 
@@ -965,7 +967,7 @@ def compile_component_plan(
             "evidence_ids": [],
             "required_to_proceed": True,
         })
-    if not proposal.get("topology_intent"):
+    if require_topology and not proposal.get("topology_intent"):
         uncertainty_slots.append({
             "field_path": "topology_intent",
             "status": "MISSING",
