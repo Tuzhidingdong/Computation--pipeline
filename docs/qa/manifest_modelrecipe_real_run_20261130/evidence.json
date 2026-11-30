@@ -1,0 +1,58 @@
+{
+  "issue": "Tuzhidingdong/Computation--pipeline#92",
+  "publication": "redacted_report_and_hashes_only",
+  "result": "REAL_MODELRECIPE_ENTITY_GENERATED_BLOCKED",
+  "source_heads": {
+    "planner_pr87": "b374928a69961936a0bca7fa2a8eb460bbb00c4f",
+    "resolver_pr66": "06b5518e466c9fcdf6903a1fe78919f6bedc7aab",
+    "combined_head": "58959db71de326c156e13e7c764823f323c2ceac"
+  },
+  "project_run_id": "project-e87e25fd62fa4136",
+  "sha256": {
+    "original_frozen_docx": "eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6",
+    "initial_manifest": "0b269cff2cb517705241b22145abd375e3abee1b1a8cc4c011d4b659da359f9f",
+    "wp1_count_revision_docx": "d24ab56cbc8a411102b431858cbf47a8742b1fdf8727e8b0dc2cbc95b1c1f7ee",
+    "parent_manifest": "fa29c7266fbf6e70973d0673651a11fc0cb50eca23b03a04175e11e2f5b3ccba",
+    "resolved_manifest": "11fc5dad75ff71abb7ec67b10dfc77769ebd8ee4e783f42f9fe9e2eb3227fffc",
+    "project_profile": "6be3875aeaf7b4c9a3440567974c8414330a11b2637f49cd21a22dc3ee5d728b",
+    "structure_inventory": "676e8fbaa8e904abb04e29c1c6866901797df13dbfbfd58ba4dc3b055d553fd7",
+    "model_recipe_json": "319563fda05f6c91575392e4a72c139e45ec28c83d56480560000ee0afd71f3e",
+    "model_recipe_planning_result_json": "0d732a08b1f3699b4e63fd69b375e21c5a12142fd312eefa088877d9ec3a62af",
+    "manifest_planning_input_json": "5ae5612b5f46c42031396c763b9b874e52b64ff6a2e032f14395775e157537b0"
+  },
+  "model_recipe": {
+    "recipe_id": "model-2aab43600d5e5c641211",
+    "schema_version": "1.0.0",
+    "status": "BLOCKED",
+    "schema_validation": "PASS",
+    "first_level_dag": [{"step_id": "step-001", "operation_id": "load_structure_model"}],
+    "declared_object_sha256": "69e72f4c521a2c58f06c6f2c5fe6fba1009e34f0d32950500dea663b6ec68355",
+    "recomputed_object_sha256": "bc6d52a77a7d1905db996d70dc150c4375a4c167e0854bf48a76eb4a17b87f2b",
+    "object_sha_match": false,
+    "defect": "MODEL_RECIPE_OBJECT_SHA_MISMATCH_AFTER_SEAL",
+    "defect_repaired": false
+  },
+  "planner_result": {
+    "status": "BLOCKED",
+    "model_recipe_returned": false,
+    "evidence_gap_codes": ["MODEL_FAMILY_UNRESOLVED", "MODEL_SCIENTIFIC_ROLE_MISSING"]
+  },
+  "lifecycle": {
+    "resolved_manifest_status": "NEEDS_REVIEW",
+    "resolved_manifest_blockers": 0,
+    "inventory_status": "INVENTORY_READY",
+    "inventory_target_count": 14,
+    "selection_status": "SELECTION_RECORDED",
+    "evidence_review_status": "RUNNING"
+  },
+  "boundary": {
+    "source_or_config_changed": false,
+    "builder_or_calculator_invoked": false,
+    "artifact_registered": false,
+    "approval_or_freeze": false,
+    "hpc_or_slurm": false,
+    "synthetic_fixture_used": false,
+    "exact_files_published": false,
+    "reason_exact_files_withheld": "private absolute path and unpublished source lineage in generated entity/planning input"
+  }
+}
