@@ -485,7 +485,7 @@ reason = "字段目录要求 object，但尚无 model-specific 参数和来源�
 # or resolve the associated fields. Keep confirmed_by blank until the owner signs.
 [[decision_records]]
 decision_id = "wp1-orientation-scope"
-decision = "确认 tasks.WP1.orientation_scope 的计数口径。"
+decision = "tasks.WP1.orientation_scope" # canonical owner field path; meaning described by this DecisionRecord
 status = "pending"
 confirmed_by = ""
 rationale = ""
@@ -493,7 +493,7 @@ evidence_refs = []
 
 [[decision_records]]
 decision_id = "wp1-fragment-spin-retention"
-decision = "确认 WP1 三类 fragment-spin candidate 明细、候选总数及 summary single-point count 的关系。"
+decision = "wp1_fragment_spin_count_resolution" # existing v4.1 Resolver decision key; not a field value
 status = "pending"
 confirmed_by = ""
 rationale = ""
