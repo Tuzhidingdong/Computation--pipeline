@@ -607,20 +607,6 @@ def test_target_scoped_orchestrator_isolates_selection_and_reuses_children_on_ap
                     data_analysis_api=object(), preview_renderer=None,
                     project_profile_path=profile_path,
                 )
-        calls = []
-
-        def blocked_child(child_run_id, **kwargs):
-            calls.append(child_run_id)
-            return {
-                "status": "BLOCKED",
-                "pipeline_result": {
-                    "candidate_results": [],
-                    "no_builder_invoked": True,
-                    "no_artifact_registered": True,
-                },
-            }
-
-        pipeline.generate_models = blocked_child
         first_scope = pipeline.validate_structure_selection(run_id)
         first = pipeline._generate_target_scoped_manifest_candidates(
             run_id, model_config=None, data_analysis_api=object(),
@@ -628,8 +614,12 @@ def test_target_scoped_orchestrator_isolates_selection_and_reuses_children_on_ap
             scope=first_scope,
         )
         assert first["status"] == "BLOCKED"
-        assert len(calls) == 1
-        child_id = calls[0]
+        assert len(first["target_results"]) == 1
+        first_target = first["target_results"][0]
+        assert first_target["status"] == "EVIDENCE_REVIEW_BLOCKED"
+        assert first_target["no_builder_invoked"] is True
+        assert first_target["no_artifact_registered"] is True
+        child_id = first_target["child_project_run_id"]
         child_manifest = pipeline.lifecycle.manifest(child_id)
         assert len(child_manifest["systems"]) == 1
         assert child_manifest["systems"][0]["name"] == "Cu isolated fragment"
@@ -650,7 +640,8 @@ def test_target_scoped_orchestrator_isolates_selection_and_reuses_children_on_ap
             scope=pipeline.validate_structure_selection(run_id),
         )
         assert reused["idempotent_reuse"] is True
-        assert calls == [child_id]
+        assert reused["target_results"][0]["child_project_run_id"] == child_id
+        assert pipeline.lifecycle.stage(child_id, "EVIDENCE_REVIEW")["status"] == "BLOCKED"
 
         appended = pipeline.select_structure_targets(
             run_id, mode="SPECIFIED", target_ids=[selected_ids[1]],
@@ -664,13 +655,14 @@ def test_target_scoped_orchestrator_isolates_selection_and_reuses_children_on_ap
             preview_renderer=None, project_profile_path=profile_path,
             scope=pipeline.validate_structure_selection(run_id),
         )
-        assert len(calls) == 2
         assert extended["idempotent_reuse"] is False
         assert len(extended["target_results"]) == 2
-        assert len({
+        extended_child_ids = {
             item["child_project_run_id"] for item in extended["target_results"]
             if item.get("child_project_run_id")
-        }) == 2
+        }
+        assert len(extended_child_ids) == 2
+        assert child_id in extended_child_ids
         assert pipeline.store._db.execute("SELECT COUNT(*) FROM workflow_runs").fetchone()[0] == 0
     finally:
         pipeline.close()
@@ -746,28 +738,19 @@ def test_target_scoped_child_preserves_nested_manifest_path_identity(tmp_path):
             project_profile_path=profile_path,
         )
 
-        child_calls = []
-
-        def blocked_child(child_run_id, **kwargs):
-            child_calls.append(child_run_id)
-            return {
-                "status": "BLOCKED",
-                "pipeline_result": {
-                    "candidate_results": [],
-                    "no_builder_invoked": True,
-                    "no_artifact_registered": True,
-                },
-            }
-
-        pipeline.generate_models = blocked_child
         result = pipeline._generate_target_scoped_manifest_candidates(
             run_id, model_config=None, data_analysis_api=object(),
             preview_renderer=None, project_profile_path=profile_path,
             scope=pipeline.validate_structure_selection(run_id),
         )
         assert result["status"] == "BLOCKED"
-        assert len(child_calls) == 1
-        child_id = child_calls[0]
+        assert len(result["target_results"]) == 1
+        child_summary = result["target_results"][0]
+        assert child_summary["status"] == "EVIDENCE_REVIEW_BLOCKED"
+        assert child_summary["no_builder_invoked"] is True
+        assert child_summary["no_artifact_registered"] is True
+        child_id = child_summary["child_project_run_id"]
+        assert pipeline.lifecycle.stage(child_id, "EVIDENCE_REVIEW")["status"] == "BLOCKED"
         child_inventory = pipeline.build_structure_inventory(child_id)["inventory"]
         assert child_inventory["target_count"] == 1
         child_target = child_inventory["targets"][0]
