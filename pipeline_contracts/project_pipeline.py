@@ -784,16 +784,48 @@ class ProjectPipeline:
         # No Manifest read/transform or persistent write occurs before the phase
         # and downstream-stage guards above have passed.
         manifest = self.lifecycle.manifest(run_id)
-        confirmed = confirm_manifest_claims(manifest, evidence_ids=evidence_ids,
-                                             confirmer=confirmer, rationale=rationale)
-        confirmed["confirmations"][-1]["changes"] = dict(changes)
-        confirmed["confirmations"][-1]["recorded_at_unix"] = time.time()
         # Evidence IDs must remain references to the original DOCX evidence set.
         known = {str(item.get("evidence_id")) for item in manifest.get("evidence", [])
                  if isinstance(item, Mapping) and item.get("evidence_id")}
         requested = {str(value) for value in evidence_ids}
         if not requested.issubset(known):
             raise ValueError("confirmation references an evidence ID outside this Manifest")
+
+        # The legacy labelled-Claim confirmer intentionally accepts only refs
+        # attached to an unconfirmed Claim. A user may also select a valid DOCX
+        # EvidenceRef that supports a structured task/model/system record but is
+        # not itself a labelled Claim. Route only Claim refs through the legacy
+        # helper, and retain every selected, known ref in this lifecycle audit.
+        claim_evidence_ids = {
+            str(evidence_id)
+            for claim in manifest.get("claims", [])
+            if isinstance(claim, Mapping)
+            and claim.get("status") == "requires_confirmation"
+            for evidence_id in (
+                claim.get("evidence_ids")
+                if isinstance(claim.get("evidence_ids"), list)
+                else [claim.get("evidence_id")]
+            )
+            if evidence_id
+        }
+        selected_claim_refs = sorted(requested & claim_evidence_ids)
+        if selected_claim_refs:
+            confirmed = confirm_manifest_claims(
+                manifest, evidence_ids=selected_claim_refs,
+                confirmer=confirmer, rationale=rationale,
+            )
+        else:
+            confirmed = dict(manifest)
+            confirmations = list(confirmed.get("confirmations") or [])
+            confirmations.append({
+                "evidence_ids": sorted(requested),
+                "confirmed_by": confirmer,
+                "rationale": rationale,
+            })
+            confirmed["confirmations"] = confirmations
+        confirmed["confirmations"][-1]["evidence_ids"] = sorted(requested)
+        confirmed["confirmations"][-1]["changes"] = dict(changes)
+        confirmed["confirmations"][-1]["recorded_at_unix"] = time.time()
 
         # The same explicit source-confirmation action also updates structured
         # records and parser-preserved structured fields whose complete EvidenceRef
