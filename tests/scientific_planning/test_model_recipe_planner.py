@@ -772,3 +772,51 @@ def test_finite_cluster_planner_recipe_runs_unchanged_through_real_ase_builder_w
         if summary_path:
             with Path(summary_path).open("a", encoding="utf-8") as summary:
                 summary.write("### Synthetic finite-cluster Planner to ASE Builder\n\n" + receipt_line + "\n")
+
+
+def test_missing_builder_parameters_are_downstream_only_when_route_is_unavailable():
+    planning_input = _planning_input()
+    planning_input["model_requirements"] = []
+    routes = {
+        "MOLECULE": {
+            "status": "UNSUPPORTED",
+            "reason": "SYNTHETIC_TEST no molecule Builder is registered",
+            "plugin_id": "rdkit_conformer",
+        }
+    }
+
+    result = plan_model_recipe_from_context(planning_input, capability_routes=routes)
+
+    assert result["status"] == "TOOL_UNAVAILABLE"
+    assert result["decision_proposals"] == []
+    assert not any(
+        item.get("field_path", "").endswith((".smiles", ".random_seed"))
+        for item in result["evidence_gaps"]
+    )
+    assert any(
+        item["code"] == "MODEL_BUILDER_UNAVAILABLE"
+        for item in result["implementation_gaps"]
+    )
+    assert result["required_capabilities"][0]["route_status"] == "UNSUPPORTED"
+
+
+def test_missing_builder_parameters_remain_source_gaps_when_route_is_supported():
+    planning_input = _planning_input()
+    planning_input["model_requirements"] = []
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+    )
+
+    assert result["status"] == "BLOCKED"
+    assert any(
+        item["code"] == "MODEL_CONSTRUCTION_INPUT_MISSING"
+        and item["field_path"].endswith(".smiles")
+        for item in result["evidence_gaps"]
+    )
+    assert any(
+        item["code"] == "MODEL_CONSTRUCTION_INPUT_MISSING"
+        and item["field_path"].endswith(".random_seed")
+        for item in result["evidence_gaps"]
+    )
+    assert result["model_recipe"]["construction_steps"] == []
