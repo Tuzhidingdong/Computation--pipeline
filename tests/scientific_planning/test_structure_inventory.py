@@ -487,3 +487,123 @@ def test_project_run_inventory_and_user_selection_are_persisted_without_builder_
             pipeline.validate_structure_selection(run_id)
     finally:
         pipeline.close()
+
+
+def test_target_scoped_orchestrator_isolates_selection_and_reuses_children_on_append(tmp_path):
+    pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
+    try:
+        source_root = tmp_path / "inputs"
+        source_root.mkdir()
+        docx_bytes = b"SYNTHETIC_TEST target-scoped DOCX bytes"
+        source_docx = source_root / "targets.docx"
+        source_docx.write_bytes(docx_bytes)
+        docx_sha = hashlib.sha256(docx_bytes).hexdigest()
+        profile = {"project_id": PROJECT_ID, "systems": {}}
+        source_profile = source_root / "project_profile.json"
+        source_profile.write_text(json.dumps(profile), encoding="utf-8")
+        profile_sha = hashlib.sha256(source_profile.read_bytes()).hexdigest()
+        manifest = {
+            "project": {"project_id": PROJECT_ID},
+            "source_document": {
+                "file_name": source_docx.name, "sha256": docx_sha,
+                "size_bytes": len(docx_bytes),
+            },
+            "evidence": [
+                {"evidence_id": "ev-cu", "source": {"paragraph": 2}},
+                {"evidence_id": "ev-sn", "source": {"paragraph": 3}},
+            ],
+            "systems": [
+                _target("target-cu", "Cu isolated fragment", "Cu", "ev-cu"),
+                _target("target-sn", "Sn isolated fragment", "Sn", "ev-sn"),
+            ],
+        }
+        run_id = pipeline.lifecycle.create(PROJECT_ID, manifest)
+        run_root = pipeline._run_root(run_id)
+        (run_root / "source").mkdir(parents=True)
+        docx_path = run_root / "source" / source_docx.name
+        profile_path = run_root / "source" / source_profile.name
+        docx_path.write_bytes(docx_bytes)
+        profile_path.write_bytes(source_profile.read_bytes())
+        manifest_path = _write_json(run_root / "manifest.json", manifest)
+        pipeline.lifecycle.transition(run_id, "DOCX_INGEST", "COMPLETED", outputs={
+            "source_docx": str(docx_path), "source_sha256": docx_sha,
+            "project_profile_path": str(profile_path), "project_profile_sha256": profile_sha,
+        })
+        pipeline.lifecycle.transition(run_id, "PLAN_COMPILE", "COMPLETED", outputs={
+            "manifest_path": str(manifest_path),
+        })
+        pipeline.lifecycle.transition(run_id, "EVIDENCE_REVIEW", "COMPLETED", outputs={
+            "manifest_sha256": hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+        })
+
+        inventory_result = pipeline.build_structure_inventory(run_id)
+        inventory = inventory_result["inventory"]
+        selected_ids = [item["target_id"] for item in inventory["targets"]]
+        selected = pipeline.select_structure_targets(
+            run_id, mode="SPECIFIED", target_ids=[selected_ids[0]],
+            selected_by="SYNTHETIC_TEST", rationale="Only the first target is selected.",
+            expected_inventory_sha256=inventory_result["inventory_sha256"],
+            project_profile_path=profile_path,
+        )
+        calls = []
+
+        def blocked_child(child_run_id, **kwargs):
+            calls.append(child_run_id)
+            return {
+                "status": "BLOCKED",
+                "pipeline_result": {
+                    "candidate_results": [],
+                    "no_builder_invoked": True,
+                    "no_artifact_registered": True,
+                },
+            }
+
+        pipeline.generate_models = blocked_child
+        first_scope = pipeline.validate_structure_selection(run_id)
+        first = pipeline._generate_target_scoped_manifest_candidates(
+            run_id, model_config=None, data_analysis_api=object(),
+            preview_renderer=None, project_profile_path=profile_path,
+            scope=first_scope,
+        )
+        assert first["status"] == "BLOCKED"
+        assert len(calls) == 1
+        child_id = calls[0]
+        child_manifest = pipeline.lifecycle.manifest(child_id)
+        assert len(child_manifest["systems"]) == 1
+        assert child_manifest["systems"][0]["name"] == "Cu isolated fragment"
+        projection = child_manifest["target_scope_projection"]
+        assert projection["parent_project_run_id"] == run_id
+        assert projection["parent_manifest_sha256"] == hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+        assert projection["parent_inventory_sha256"] == inventory["inventory_sha256"]
+        assert pipeline.store._db.execute("SELECT COUNT(*) FROM workflow_runs").fetchone()[0] == 0
+
+        reused = pipeline._generate_target_scoped_manifest_candidates(
+            run_id, model_config=None, data_analysis_api=object(),
+            preview_renderer=None, project_profile_path=profile_path,
+            scope=pipeline.validate_structure_selection(run_id),
+        )
+        assert reused["idempotent_reuse"] is True
+        assert calls == [child_id]
+
+        appended = pipeline.select_structure_targets(
+            run_id, mode="SPECIFIED", target_ids=[selected_ids[1]],
+            selected_by="SYNTHETIC_TEST", rationale="Append the second target.",
+            expected_inventory_sha256=inventory["inventory_sha256"],
+            project_profile_path=profile_path, append=True,
+        )
+        assert appended["selection"]["selected_target_ids"] == selected_ids
+        extended = pipeline._generate_target_scoped_manifest_candidates(
+            run_id, model_config=None, data_analysis_api=object(),
+            preview_renderer=None, project_profile_path=profile_path,
+            scope=pipeline.validate_structure_selection(run_id),
+        )
+        assert len(calls) == 2
+        assert extended["idempotent_reuse"] is False
+        assert len(extended["target_results"]) == 2
+        assert len({
+            item["child_project_run_id"] for item in extended["target_results"]
+            if item.get("child_project_run_id")
+        }) == 2
+        assert pipeline.store._db.execute("SELECT COUNT(*) FROM workflow_runs").fetchone()[0] == 0
+    finally:
+        pipeline.close()
