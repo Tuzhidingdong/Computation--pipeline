@@ -12,6 +12,7 @@ from typing import Any
 from .bundle import canonical_sha256, seal_object
 from .contracts import PLANNING_SCHEMA_VERSION, validate_object
 from .decision_policy import evidence_gap
+from .model_recipe_dag import MODEL_RECIPE_DAG_VERSION, build_fragment_first_steps
 
 
 _INPUT_SCHEMA = "manifest-planning-input/v1"
@@ -22,7 +23,7 @@ _CONFIRMED = {
 _MODEL_TYPES = {
     "MOLECULE", "CONFORMER", "CRYSTAL", "SURFACE", "SLAB", "ADSORPTION",
     "INTERFACE", "EXPLICIT_SOLVENT", "IMPLICIT_SOLVATION_CONTEXT",
-    "TRANSITION_STATE_PATH", "FINITE_CLUSTER",
+    "TRANSITION_STATE_PATH", "FINITE_CLUSTER", "COORDINATION_COMPLEX",
 }
 _MODEL_TYPE_ALIASES = {
     "MOLECULAR": "MOLECULE", "FINITE_MOLECULE": "MOLECULE",
@@ -34,6 +35,9 @@ _MODEL_TYPE_ALIASES = {
     "CLUSTER": "FINITE_CLUSTER", "METAL_CLUSTER": "FINITE_CLUSTER",
     "FINITE_METAL_CLUSTER": "FINITE_CLUSTER", "ATOM_CLUSTER": "FINITE_CLUSTER",
     "FINITE_ATOM_CLUSTER": "FINITE_CLUSTER",
+    "COORDINATION": "COORDINATION_COMPLEX",
+    "COORDINATION_COMPLEX_MODEL": "COORDINATION_COMPLEX",
+    "METAL_COMPLEX": "COORDINATION_COMPLEX",
 }
 _ROUTE_LABELS = {
     "MOLECULE": "molecule/conformer",
@@ -47,6 +51,7 @@ _ROUTE_LABELS = {
     "IMPLICIT_SOLVATION_CONTEXT": "implicit solvation",
     "TRANSITION_STATE_PATH": "transition-state initial path",
     "FINITE_CLUSTER": "finite metal cluster",
+    "COORDINATION_COMPLEX": "coordination complex / fragment workflow",
 }
 _PLUGIN_IDS = {
     "molecule/conformer": "rdkit_conformer",
@@ -56,6 +61,7 @@ _PLUGIN_IDS = {
     "explicit solvation": "packmol_explicit_solvent",
     "transition-state initial path": "ase_neb_idpp",
     "finite metal cluster": "ase_finite_metal_cluster",
+    "coordination complex / fragment workflow": "model_recipe_fragment_workflow",
 }
 _OPERATION_IDS = {
     "MOLECULE": "build_molecule_conformer_from_smiles",
@@ -101,7 +107,10 @@ _REQUIRED_PARAMETERS = {
 }
 _CONTAINER_VALUE_FIELDS = {
     "composition", "chemical_composition", "formula", "topology", "connectivity",
-    "bonding", "coordination_topology", "box", "endpoint_context", "idpp",
+    "bonding", "coordination_topology", "metal_core_topology", "metal_site_assignment",
+    "ligand_identity", "ligand_identities", "ligand_protonation", "protonation_state",
+    "ligand_denticity", "donor_atom_ids", "donor_atoms", "coordination_mode", "oxidation_state",
+    "box", "endpoint_context", "idpp",
     "validation", "source_artifact_ref", "slab_artifact_ref", "solute_artifact_ref",
     "initial_artifact_ref", "final_artifact_ref", "adsorbate", "solvents",
 }
@@ -117,6 +126,8 @@ _BUILDER_PARAMETER_FIELDS = {
     "number_of_images", "endpoint_context", "idpp", "validation",
     "optimize", "force_field", "target_site", "phase_or_termination",
     "coverage_or_composition",
+    "metal_site_assignment", "metal_core_topology", "ligand_identity", "ligand_protonation",
+    "ligand_denticity", "donor_atom_ids", "coordination_mode", "oxidation_state",
     "shape", "element", "lattice_constant_angstrom", "vacuum_angstrom",
     "number_of_shells", "p", "q", "r", "length", "cutoff",
     "surfaces", "surface_energies_ev_angstrom2", "target_atom_count",
@@ -151,6 +162,14 @@ _SCIENTIFIC_FIELD_ALIASES = {
     "multiplicity": {"multiplicity", "spin_multiplicity"},
     "spin_label": {"spin_label", "spin_state"},
     "constraints": {"constraint", "constraints", "model_constraints"},
+    "metal_site_assignment": {"metal_site_assignment", "metal_sites", "metal_site_ids"},
+    "metal_core_topology": {"metal_core_topology", "core_topology", "metal_topology"},
+    "ligand_identity": {"ligand_identity", "ligand_identities", "ligand_ids"},
+    "ligand_protonation": {"ligand_protonation", "protonation", "protonation_state"},
+    "ligand_denticity": {"ligand_denticity", "denticity"},
+    "donor_atom_ids": {"donor_atom_ids", "donor_atoms", "donor_atom_selection"},
+    "coordination_mode": {"coordination_mode", "bridging_or_terminal", "bridging_terminal"},
+    "oxidation_state": {"oxidation_state", "metal_oxidation_state"},
 }
 
 
