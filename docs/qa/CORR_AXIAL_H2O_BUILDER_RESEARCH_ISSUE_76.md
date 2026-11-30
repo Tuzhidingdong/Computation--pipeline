@@ -1,6 +1,6 @@
 # Issue #76 — Reusable STK axial H2O builder path
 
-**Status:** API research complete; real-library prototype is committed on this branch; hosted real-STK acceptance is pending its first workflow run.  
+**Status:** API research and isolated synthetic prototype complete; hosted real-STK acceptance passed (4 tests; see exact run and artifact links below).  
 **Scope:** synthetic fixtures only. No CORR coordinates or real structure are generated. No Pipeline lifecycle/generic core changes.
 
 ## Executive disposition
