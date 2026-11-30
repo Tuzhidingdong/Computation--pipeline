@@ -171,7 +171,7 @@ def _build_evidence_refs(
             unresolved.append({
                 "source_manifest_path": path,
                 "raw_value": deepcopy(dict(raw)),
-                "reason": f"{source_type} SHA-256 is missing or invalid; EvidenceRef source_sha256 cannot be asserted.",
+                "reason": f"{'Frozen DOCX SHA-256' if source_type == 'document' else 'Owner Intake TOML SHA-256'} is missing or invalid; EvidenceRef source_sha256 cannot be asserted.",
                 "evidence_ids": [evidence_id],
             })
             continue
