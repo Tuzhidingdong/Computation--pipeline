@@ -86,6 +86,7 @@ def _project_cli(args) -> int:
                 selected_by=args.selected_by, rationale=args.rationale,
                 expected_inventory_sha256=args.expected_inventory_sha256,
                 project_profile_path=args.project_profile,
+                append=args.append,
             )
         elif args.project_action == "generate-models":
             run_root = pipeline._run_root(args.project_run_id)
@@ -251,9 +252,14 @@ def _project_cli(args) -> int:
                 data_analysis_project_root=integrations.get("data_analysis_project_root", args.data_analysis_project_root),
             )
         elif args.project_action == "approve":
+            topology_review = (
+                json.loads(Path(args.topology_review).read_text(encoding="utf-8"))
+                if args.topology_review else None
+            )
             result = pipeline.approve_model(
                 args.project_run_id, candidate_id=args.candidate_id,
                 approver=args.approver, approved=args.approve,
+                topology_review=topology_review,
             )
         elif args.project_action == "resume":
             run_root = pipeline._run_root(args.project_run_id)
@@ -331,6 +337,8 @@ def main(argv=None):
     p.add_argument("--selected-by", required=True)
     p.add_argument("--rationale", required=True)
     p.add_argument("--expected-inventory-sha256", required=True)
+    p.add_argument("--append", action="store_true",
+                   help="append specified target IDs to the latest Selection Record; repeated IDs are idempotent")
     p.add_argument("--confirm-selection", action="store_true", required=True,
                    help="affirm that this command records the requested selection; it does not grant scientific approval")
     p=project_sub.add_parser(
@@ -437,6 +445,7 @@ def main(argv=None):
     p=project_sub.add_parser("approve", help="explicitly approve and freeze a reviewed model candidate")
     p.add_argument("project_run_id"); p.add_argument("--state-db",required=True); p.add_argument("--output-root",required=True)
     p.add_argument("--candidate-id",required=True); p.add_argument("--approver",required=True)
+    p.add_argument("--topology-review", help="JSON file containing an evidence-backed NOT_APPLICABLE topology review")
     p.add_argument("--approve",action="store_true",required=True)
     p=project_sub.add_parser("resume", help="continue model and Mock workflow stages from persisted state")
     p.add_argument("project_run_id"); p.add_argument("--state-db",required=True); p.add_argument("--output-root",required=True)
