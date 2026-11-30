@@ -231,12 +231,18 @@ def _artifact_bytes(
         payload, returned_id = bytes(resolved), artifact_id
     else:
         value = _mapping(resolved)
-        returned_id = str(value.get("artifact_id") or "")
+        returned_id = str(value.get("artifact_id") or getattr(resolved, "artifact_id", "") or "")
         raw = next(
             (value.get(key) for key in ("content_bytes", "raw_bytes", "bytes", "data", "content")
              if isinstance(value.get(key), (bytes, bytearray, memoryview, str))),
             None,
         )
+        if raw is None:
+            for key in ("content_bytes", "raw_bytes", "bytes", "data", "content"):
+                candidate = getattr(resolved, key, None)
+                if isinstance(candidate, (bytes, bytearray, memoryview, str)):
+                    raw = candidate
+                    break
         if raw is None:
             raise _Blocked("Artifact reader did not return re-opened raw bytes")
         payload = raw.encode("utf-8") if isinstance(raw, str) else bytes(raw)
@@ -261,9 +267,17 @@ def _parse_source_atoms(payload: bytes, source_path: str, format_hint: str | Non
         )
         if molecule is None:
             raise ValueError("RDKit could not parse source SDF/MOL bytes")
+        source_bonds = [
+            (
+                int(bond.GetBeginAtomIdx()),
+                int(bond.GetEndAtomIdx()),
+                float(bond.GetBondTypeAsDouble()),
+            )
+            for bond in molecule.GetBonds()
+        ]
         return [atom.GetSymbol() for atom in molecule.GetAtoms()], {
             "name": "RDKit", "version": version, "license": "BSD-3-Clause",
-        }
+        }, source_bonds
     try:
         from ase.io import read as ase_read
         version = importlib.metadata.version("ase")
@@ -275,9 +289,11 @@ def _parse_source_atoms(payload: bytes, source_path: str, format_hint: str | Non
         atoms = ase_read(io.StringIO(payload.decode("utf-8")), format=suffix, index=0)
     except Exception as exc:
         raise ValueError(f"ASE could not parse source format {suffix!r}: {exc}") from exc
+    # ASE provides maintained coordinate/identity parsing, but this generic
+    # path does not treat interatomic distances as a source-authoritative graph.
     return atoms.get_chemical_symbols(), {
         "name": "ASE", "version": version, "license": "LGPL-2.1-or-later",
-    }
+    }, None
 
 
 def _source_index(atom: Mapping[str, Any], fragment: Mapping[str, Any], position: int) -> int:
@@ -328,10 +344,10 @@ def _source_records(request: Mapping[str, Any], fragments: Sequence[Mapping[str,
         hint = source.get("format") or source.get("format_id") or source.get("path") or ""
         if isinstance(hint, str) and "/" in hint:
             hint = Path(hint).suffix.lstrip(".")
-        symbols, parser = _parse_source_atoms(payload, str(source.get("path") or ""), str(hint) or None)
+        symbols, parser, bonds = _parse_source_atoms(payload, str(source.get("path") or ""), str(hint) or None)
         hashes[f"source:{artifact_id}"] = digest
         ids.append(artifact_id)
-        parsed[fragment_id] = symbols
+        parsed[fragment_id] = {"symbols": symbols, "bonds": bonds}
         parser_versions[parser["name"]] = parser["version"]
     return hashes, sorted(set(ids)), parsed, parser_versions
 
@@ -544,7 +560,10 @@ def validate_fragment_atom_provenance(
                 raise ValueError(f"FragmentRecord {fragment_id!r} atom_ids do not exactly preserve atom record order")
             if len(record_ids) != len(set(record_ids)):
                 raise ValueError(f"FragmentRecord {fragment_id!r} duplicates source atom IDs")
-            source_symbols = parsed.get(fragment_id, [])
+            source_record = parsed.get(fragment_id, {})
+            source_symbols = source_record.get("symbols", [])
+            source_bonds = source_record.get("bonds")
+            source_index_by_id: dict[str, int] = {}
             for pos, atom in enumerate(atoms):
                 if not isinstance(atom, Mapping):
                     raise _Blocked("FragmentRecord atom entries must be objects")
@@ -555,6 +574,43 @@ def validate_fragment_atom_provenance(
                 if source_symbols[source_index] != atom.get("element"):
                     raise ValueError(f"FragmentRecord {fragment_id!r} element mismatch for {source_id}")
                 expected_order.append((artifact_id, source_id))
+                source_index_by_id[source_id] = source_index
+            if fragment.get("connectivity_status") == "EXPLICIT":
+                if source_bonds is None:
+                    raise _Blocked(
+                        f"FragmentRecord {fragment_id!r} declares explicit connectivity, "
+                        "but its maintained source parser does not expose a source-authoritative bond graph"
+                    )
+                selected_source_edges = {
+                    (
+                        *sorted((left, right)),
+                        order,
+                    )
+                    for left, right, order in source_bonds
+                    for left_id, left_index in source_index_by_id.items()
+                    if left_index == left
+                    for right_id, right_index in source_index_by_id.items()
+                    if right_index == right
+                }
+                declared_fragment_edges = set()
+                for bond in fragment.get("bonds") or []:
+                    if not isinstance(bond, Mapping):
+                        raise _Blocked("FragmentRecord bond entries must be objects")
+                    left_id = str(bond.get("atom1_source_atom_id") or "")
+                    right_id = str(bond.get("atom2_source_atom_id") or "")
+                    if left_id not in source_index_by_id or right_id not in source_index_by_id:
+                        raise ValueError(f"FragmentRecord {fragment_id!r} bond refers to an unmapped source atom")
+                    order = bond.get("bond_order")
+                    if order is None:
+                        raise _Blocked("source SDF connectivity requires an explicit FragmentRecord bond order")
+                    declared_fragment_edges.add((
+                        *sorted((source_index_by_id[left_id], source_index_by_id[right_id])),
+                        float(order),
+                    ))
+                if declared_fragment_edges != selected_source_edges:
+                    raise ValueError(
+                        f"FragmentRecord {fragment_id!r} internal edges/bond orders differ from the parsed source connection table"
+                    )
             graph_sha = _fragment_graph_sha(fragment)
             declared = _sha(fragment.get("fragment_graph_sha256"))
             if declared and declared != graph_sha:
@@ -970,8 +1026,13 @@ def _report_lineage(
         expected_inputs = provenance.get("input_sha256s") or request.get("input_sha256s")
         if isinstance(expected_inputs, Mapping):
             for name, digest in expected_inputs.items():
-                if _sha(_mapping(report.get("input_sha256s")).get(name)) != _sha(digest):
+                if not _sha(digest) or _sha(_mapping(report.get("input_sha256s")).get(name)) != _sha(digest):
                     raise ValueError(f"report input SHA-256 lineage mismatch for {name!r}")
+        expected_outputs = provenance.get("output_sha256s") or request.get("output_sha256s")
+        if isinstance(expected_outputs, Mapping):
+            for name, digest in expected_outputs.items():
+                if not _sha(digest) or _sha(_mapping(report.get("output_sha256s")).get(name)) != _sha(digest):
+                    raise ValueError(f"report output SHA-256 lineage mismatch for {name!r}")
         expected_policy = provenance.get("policy_sha256") or request.get("policy_sha256")
         if expected_policy and _sha(report.get("policy_sha256")) != _sha(expected_policy):
             raise ValueError("report policy SHA-256 differs from immutable receipt lineage")
