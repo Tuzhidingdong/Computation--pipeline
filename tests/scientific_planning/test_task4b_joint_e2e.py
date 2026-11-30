@@ -256,6 +256,8 @@ def _make_manifest_and_endpoints(root: Path):
     frozen_bytes = b"SYNTHETIC_TEST Frozen DOCX source bytes for Task 4B joint E2E\n"
     frozen_sha = hashlib.sha256(frozen_bytes).hexdigest()
     docx_name = "SYNTHETIC_TEST-source.docx"
+    profile_path = root / "SYNTHETIC_TEST-profile.json"
+    profile_path.write_text("{}", encoding="utf-8")
 
     initial = Atoms(
         "OH2",
@@ -324,6 +326,7 @@ def _make_manifest_and_endpoints(root: Path):
             "evidence_id": evidence_id,
             "source": {"paragraph": index},
             "block_kind": "paragraph",
+            "text": excerpt,
             "excerpt": excerpt,
         })
 
@@ -349,6 +352,10 @@ def _make_manifest_and_endpoints(root: Path):
     manifest = {
         "schema_version": "1.0.0",
         "project": {"project_id": _PROJECT_ID, "source_format": "docx"},
+        "systems": [],
+        "models": [],
+        "method": {},
+        "tasks": [],
         "source_document": {
             "file_name": docx_name,
             "sha256": frozen_sha,
@@ -356,8 +363,12 @@ def _make_manifest_and_endpoints(root: Path):
             "parser": "SYNTHETIC_TEST",
         },
         "diagnostics": [],
+        "compilation_status": "NEEDS_REVIEW",
         "unresolved_definitions": [],
         "unresolved_structured_fields": [],
+        "field_provenance": {},
+        "profile_field_provenance": {},
+        "profile_reconciliation": [],
         "claims": claims,
         "evidence": evidence,
         "model_targets": [{
@@ -379,6 +390,9 @@ def _make_manifest_and_endpoints(root: Path):
             ],
         }],
         "profile_overlay": {
+            "source_kind": "profile",
+            "profile_source": str(profile_path),
+            "profile_version": _sha(profile_path),
             "values": {"project_id": _PROJECT_ID, "systems": {}},
         },
         "confirmations": [],
@@ -1223,14 +1237,42 @@ class TestTask4BActualJointE2E(unittest.TestCase):
             frozen_sha = hashlib.sha256(frozen_bytes).hexdigest()
             docx_path = root / "SYNTHETIC_TEST-stale.docx"
             docx_path.write_bytes(frozen_bytes)
+            profile_path = root / "SYNTHETIC_TEST-stale-profile.json"
+            profile_path.write_text("{}", encoding="utf-8")
             manifest = {
                 "schema_version": "1.0.0",
                 "project": {"project_id": _PROJECT_ID, "source_format": "docx"},
+                "systems": [], "models": [], "method": {}, "tasks": [],
                 "source_document": {
                     "file_name": docx_path.name, "sha256": frozen_sha,
                     "size_bytes": len(frozen_bytes), "parser": "SYNTHETIC_TEST",
                 },
-                "diagnostics": [], "claims": [], "evidence": [], "confirmations": [],
+                "diagnostics": [], "compilation_status": "NEEDS_REVIEW",
+                "claims": [{
+                    "claim_id": "SYNTHETIC_TEST-stale-parent-goal",
+                    "field": "aim",
+                    "value": "SYNTHETIC_TEST source-backed stale-Dossier fixture",
+                    "status": "CONFIRMED",
+                    "evidence_ids": ["SYNTHETIC_TEST-stale-parent-evidence"],
+                }],
+                "evidence": [{
+                    "evidence_id": "SYNTHETIC_TEST-stale-parent-evidence",
+                    "source": {"paragraph": 1},
+                    "block_kind": "paragraph",
+                    "text": "SYNTHETIC_TEST source-backed stale-Dossier fixture",
+                }],
+                "confirmations": [],
+                "unresolved_definitions": [],
+                "unresolved_structured_fields": [],
+                "field_provenance": {},
+                "profile_overlay": {
+                    "source_kind": "profile",
+                    "profile_source": str(profile_path),
+                    "profile_version": _sha(profile_path),
+                    "values": {},
+                },
+                "profile_field_provenance": {},
+                "profile_reconciliation": [],
             }
             parent_id, _ = _new_parent_run(pipeline, root, manifest, frozen_bytes)
             child_id = pipeline.lifecycle.create(_PROJECT_ID, manifest)
