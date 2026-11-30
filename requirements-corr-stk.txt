@@ -1,0 +1,3 @@
+# Optional, pinned public STK provider. The CI workflow independently verifies
+# the published wheel SHA-256 before installation; this is not a build attestation.
+stk==2026.10.25.0
