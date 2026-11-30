@@ -2928,16 +2928,7 @@
       "profile_path": "tasks.WP1.orientation_scope",
       "scope_dimensions": [
         "work_package"
-      ],
-      "object_schema": {
-        "mode": {
-          "type": "string",
-          "allowed_values": [
-            "per_catalyst",
-            "across_both_systems"
-          ]
-        }
-      }
+      ]
     },
     {
       "path": "tasks.WP1.retained_structurally_distinct_candidates_per_catalyst",
