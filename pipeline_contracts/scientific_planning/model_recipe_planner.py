@@ -1692,6 +1692,8 @@ def plan_model_recipe_from_context(
         construction_steps = []
         if model_type == "COORDINATION_COMPLEX":
             construction_steps = list((dag_plan_result or {}).get("construction_steps") or [])
+        elif model_type == "FINITE_CLUSTER" and isinstance(finite_cluster_dag_result, Mapping):
+            construction_steps = list(finite_cluster_dag_result.get("construction_steps") or [])
         elif (
             operation and not implementation_gaps
             and not (model_type == "FINITE_CLUSTER" and (
@@ -1706,7 +1708,11 @@ def plan_model_recipe_from_context(
                 "expected_artifacts": ["candidate_structure", "builder_provenance", "readback_validation"],
             })
         recipe_status = "BLOCKED"
-        if decision_proposals:
+        if model_type == "FINITE_CLUSTER" and construction_steps:
+            # A component-level planning DAG is useful before candidate selection;
+            # the schema-level ModelRecipe remains DRAFT, never review-ready.
+            recipe_status = "DRAFT"
+        elif decision_proposals:
             recipe_status = "DRAFT"
         elif implementation_gaps:
             recipe_status = "BLOCKED"
@@ -1716,11 +1722,11 @@ def plan_model_recipe_from_context(
             recipe_status = "READY_FOR_REVIEW"
 
         body = {
-            "schema_version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" else PLANNING_SCHEMA_VERSION,
+            "schema_version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" or (model_type == "FINITE_CLUSTER" and construction_steps) else PLANNING_SCHEMA_VERSION,
             "recipe_id": "",
             "model_type": model_type,
             "plugin_id": plugin_id,
-            "plugin_version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" else "1.0.0",
+            "plugin_version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" or (model_type == "FINITE_CLUSTER" and construction_steps) else "1.0.0",
             "input_artifact_refs": input_artifact_refs,
             "source_artifact_refs": source_artifact_refs,
             "target_definition": {
@@ -1748,9 +1754,22 @@ def plan_model_recipe_from_context(
             ],
             "validation_contract": {
                 "execution_status": "NOT_EXECUTED",
-                "composition_evidence_status": "CONFIRMED" if composition is not None and composition_refs else "NOT_ESTABLISHED",
+                "composition_evidence_status": (
+                    "EXPLICIT_SOURCE_LITERAL_UNCONFIRMED"
+                    if model_type == "FINITE_CLUSTER" and any(
+                        item.get("source_type") == "owner_intake"
+                        for item in (composition_refs or []) if isinstance(item, Mapping)
+                    )
+                    else "SOURCE_BACKED" if composition is not None and composition_refs
+                    else "NOT_ESTABLISHED"
+                ),
                 "topology_evidence_status": "CONFIRMED" if topology is not None and topology_refs else "NOT_ESTABLISHED",
-                "geometry_status": "NOT_GENERATED",
+                "geometry_status": (
+                    "CANDIDATES_READY_SHAPE_UNRESOLVED"
+                    if model_type == "FINITE_CLUSTER" and isinstance(candidate_pipeline_result, Mapping)
+                    and isinstance(candidate_pipeline_result.get("candidate_set"), Mapping)
+                    else "NOT_GENERATED"
+                ),
                 "required_checks": ["element_identity", "composition", "atom_mapping", "geometry_readback", "topology_consistency"],
                 "scientific_review_required": True,
                 "builder_must_not_treat_missing_topology_as_an_approved_graph": True,
@@ -1760,10 +1779,30 @@ def plan_model_recipe_from_context(
                 "method_requirements_not_interpreted": deepcopy(planning_input.get("method_requirements") or []),
                 "data_classification": str(planning_input.get("data_classification") or "UNSPECIFIED"),
                 **({
-                    "construction_scope": "ISOLATED_FINITE_METAL_CLUSTER_INTERMEDIATE_ONLY",
-                    "support_assembly_status": "NOT_PROVIDED_BY_FINITE_CLUSTER_BUILDER",
+                    "construction_scope": "ISOLATED_FINITE_METAL_CLUSTER_COMPONENT_ONLY",
+                    "support_assembly_status": "PENDING_SOURCE_BACKED_SUPPORT_FRAGMENT_RECORDS",
+                    "complete_model_assembly_status": "PENDING_ATOM_INDEXED_TOPOLOGY_AND_APPROVED_PLACEMENT",
                     "topology_status": "NOT_EVALUATED_BY_FINITE_CLUSTER_BUILDER",
                     "builder_parameter_evidence_refs": deepcopy(parameter_sources),
+                    "builder_parameter_sources": deepcopy(finite_cluster_parameter_source_rows),
+                    "finite_cluster_candidate_set_ref": deepcopy(
+                        (candidate_pipeline_result or {}).get("candidate_set_sidecar_ref")
+                    ),
+                    "candidate_selection_status": "NOT_SELECTED",
+                    "selected_candidate_ids": [],
+                    "scientific_approval": False,
+                    "candidate_resolution_status": (
+                        "UNRESOLVED"
+                        if isinstance(candidate_pipeline_result, Mapping)
+                        and (candidate_pipeline_result.get("candidate_set") or {}).get("shape_resolution", {}).get("selection_status") == "NOT_SELECTED"
+                        else "PENDING"
+                    ),
+                    "lattice_reference_status": (
+                        (candidate_pipeline_result.get("lattice_reference_result") or {}).get("status")
+                        if isinstance(candidate_pipeline_result, Mapping)
+                        and isinstance(candidate_pipeline_result.get("lattice_reference_result"), Mapping)
+                        else "PENDING"
+                    ),
                 } if model_type == "FINITE_CLUSTER" else {}),
                 **({
                     "workflow_profile": "FRAGMENT_FIRST_COORDINATION_COMPLEX",
@@ -1784,7 +1823,7 @@ def plan_model_recipe_from_context(
             "status": recipe_status,
             "provenance": {
                 "source_evidence_refs": evidence_refs,
-                "generated_by": {"component_id": "pipeline.model_recipe_planner", "version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" else "1.0.0"},
+                "generated_by": {"component_id": "pipeline.model_recipe_planner", "version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" or (model_type == "FINITE_CLUSTER" and construction_steps) else "1.0.0"},
                 "transform_sha256": canonical_sha256(planning_input),
             },
         }
@@ -1806,6 +1845,11 @@ def plan_model_recipe_from_context(
                     recipe,
                     capability_descriptors=operation_descriptors,
                 )
+            elif model_type == "FINITE_CLUSTER" and construction_steps:
+                validate_model_recipe_dag(
+                    recipe,
+                    capability_descriptors=semantic_operation_descriptors,
+                )
         except (TypeError, ValueError) as exc:
             return {
                 "status": "BLOCKED", "model_recipe": None,
@@ -1826,7 +1870,15 @@ def plan_model_recipe_from_context(
                 },
             }
 
-    if implementation_gaps:
+    if (
+        model_type == "FINITE_CLUSTER"
+        and isinstance(candidate_pipeline_result, Mapping)
+        and isinstance(candidate_pipeline_result.get("candidate_set"), Mapping)
+        and isinstance(finite_cluster_dag_result, Mapping)
+        and finite_cluster_dag_result.get("construction_steps")
+    ):
+        status = "PLANNABLE_WITH_UNRESOLVED_CANDIDATES"
+    elif implementation_gaps:
         status = "TOOL_UNAVAILABLE" if any(g["code"] in {
             "MODEL_BUILDER_UNAVAILABLE", "FINITE_CLUSTER_BUILDER_UNAVAILABLE",
             "FINITE_CLUSTER_ALLOY_ORDERING_UNAVAILABLE",
