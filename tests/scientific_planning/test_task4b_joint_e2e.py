@@ -191,24 +191,42 @@ def _new_parent_run(pipeline: ProjectPipeline, root: Path, manifest: dict, froze
     pipeline.lifecycle.transition(run_id, "PLAN_COMPILE", "COMPLETED")
     pipeline.lifecycle.transition(run_id, "EVIDENCE_REVIEW", "RUNNING", outputs={})
     review = pipeline.build_manifest_evidence_review(run_id)
-    identity_items = [
-        item for item in (review.get("package") or {}).get("review_items", [])
-        if item.get("field_path") == "source_document.identity"
-        and item.get("category") == "OWNER_CONFIRMATION_REQUIRED"
-        and item.get("blocks_evidence_review") is True
-    ]
-    if len(identity_items) != 1:
-        raise AssertionError(
-            "SYNTHETIC_TEST expected one exact Frozen DOCX identity approval item: "
-            + json.dumps(review.get("gate") or review.get("diagnostics"), ensure_ascii=False, default=str)
+    approved_fields = set()
+    for _ in range(20):
+        pending_owner_items = [
+            item for item in (review.get("package") or {}).get("review_items", [])
+            if item.get("category") == "OWNER_CONFIRMATION_REQUIRED"
+            and item.get("blocks_evidence_review") is True
+        ]
+        if not pending_owner_items:
+            break
+        item = pending_owner_items[0]
+        field_path = str(item.get("field_path") or "")
+        if not field_path or field_path in approved_fields or item.get("raw_value") is None:
+            raise AssertionError(
+                "SYNTHETIC_TEST Owner confirmation item is not uniquely approvable: "
+                + json.dumps(item, ensure_ascii=False, default=str)
+            )
+        review = pipeline.approve_evidence_review_owner(
+            run_id,
+            field_path=field_path,
+            selected_value=item["raw_value"],
+            approved_by="SYNTHETIC_TEST project owner",
+            rationale=f"SYNTHETIC_TEST: explicitly approve the current {field_path} baseline.",
         )
-    pipeline.approve_evidence_review_owner(
-        run_id,
-        field_path="source_document.identity",
-        selected_value=identity_items[0]["raw_value"],
-        approved_by="SYNTHETIC_TEST project owner",
-        rationale="SYNTHETIC_TEST: approve this exact Frozen DOCX identity.",
-    )
+        approved_fields.add(field_path)
+    else:
+        raise AssertionError("SYNTHETIC_TEST EReview fixture exceeded the bounded Owner approval loop")
+
+    remaining_hard_blockers = [
+        item for item in (review.get("gate") or {}).get("blockers", [])
+        if item.get("category") != "SCIENTIFIC_DECISION_REQUIRED"
+    ]
+    if remaining_hard_blockers:
+        raise AssertionError(
+            "SYNTHETIC_TEST parent must have only genuine scientific-decision blockers after explicit Owner approvals: "
+            + json.dumps(remaining_hard_blockers, ensure_ascii=False, default=str)
+        )
     return run_id, frozen_path
 
 
