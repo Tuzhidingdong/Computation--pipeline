@@ -232,6 +232,137 @@ def _tag(tags: Mapping[str, Any], *keys: str) -> Any:
     return None
 
 
+def _tag_column(tags: Mapping[str, Any], key: str) -> list[Any] | None:
+    """Return a CIF loop column without collapsing its original row values."""
+    value = tags.get(key)
+    if value is None:
+        return None
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    return [value]
+
+
+def _optional_source_float(value: Any, *, field: str, row_index: int) -> float | None:
+    if value is None or str(value).strip() in {".", "?"}:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise CODParseError(
+            f"invalid numeric value in CIF {field} at atom-site row {row_index}: {value!r}"
+        ) from exc
+    if not math.isfinite(number):
+        raise CODParseError(
+            f"non-finite value in CIF {field} at atom-site row {row_index}: {value!r}"
+        )
+    return number
+
+
+def _source_atom_site_records(tags: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Preserve each original CIF atom-site row before ASE groups coincident sites.
+
+    ASE's Atoms representation is useful for a periodic structure and its occupancy
+    map, but alternate species at the same coordinates may be represented by one
+    Atoms site.  The CIF tag columns retained by store_tags=True remain the
+    authoritative source-row evidence and must not be replaced by that projection.
+    """
+    columns = {
+        key: values
+        for key, value in tags.items()
+        if key.startswith("_atom_site_") and not key.startswith("_atom_site_aniso_")
+        and (values := _tag_column(tags, key)) is not None
+    }
+    count_keys = (
+        "_atom_site_label",
+        "_atom_site_type_symbol",
+        "_atom_site_fract_x",
+        "_atom_site_cartn_x",
+    )
+    lengths = [len(columns[key]) for key in count_keys if key in columns]
+    if not lengths or max(lengths) < 1:
+        raise CODParseError("CIF parser did not retain source _atom_site loop columns")
+    record_count = max(lengths)
+    for key, values in columns.items():
+        if len(values) != record_count:
+            raise CODParseError(
+                f"CIF source atom-site column {key} has {len(values)} rows; "
+                f"expected {record_count}"
+            )
+
+    fractional_keys = (
+        "_atom_site_fract_x",
+        "_atom_site_fract_y",
+        "_atom_site_fract_z",
+    )
+    cartesian_keys = (
+        "_atom_site_cartn_x",
+        "_atom_site_cartn_y",
+        "_atom_site_cartn_z",
+    )
+    if all(key in columns for key in fractional_keys):
+        coordinate_kind = "fractional"
+        coordinate_keys = fractional_keys
+    elif all(key in columns for key in cartesian_keys):
+        coordinate_kind = "cartesian"
+        coordinate_keys = cartesian_keys
+    else:
+        raise CODParseError(
+            "CIF source atom-site rows do not contain a complete fractional or Cartesian coordinate set"
+        )
+
+    records: list[dict[str, Any]] = []
+    for row_index in range(record_count):
+        fields = {key: values[row_index] for key, values in columns.items()}
+        raw_label = fields.get("_atom_site_label")
+        raw_symbol = fields.get("_atom_site_type_symbol", raw_label)
+        match = re.search(r"([A-Z][a-z]?)", str(raw_symbol or ""))
+        if match is None or not _ELEMENT_RE.fullmatch(match.group(1)):
+            raise CODParseError(
+                f"invalid element identity in CIF atom-site row {row_index}: {raw_symbol!r}"
+            )
+        symbol = match.group(1)
+        coordinates = [
+            _optional_source_float(fields.get(key), field=key, row_index=row_index)
+            for key in coordinate_keys
+        ]
+        if any(value is None for value in coordinates):
+            raise CODParseError(
+                f"incomplete coordinates in CIF atom-site row {row_index}: {coordinates!r}"
+            )
+
+        if "_atom_site_occupancy" in fields:
+            occupancy = _optional_source_float(
+                fields["_atom_site_occupancy"],
+                field="_atom_site_occupancy",
+                row_index=row_index,
+            )
+        else:
+            occupancy = 1.0
+
+        label = str(raw_label) if raw_label not in (None, ".", "?") else None
+        site_id = label or f"atom_site_{row_index + 1:04d}"
+        records.append({
+            "site_index": row_index,
+            "source_record_index": row_index,
+            "site_id": site_id,
+            "label": label,
+            "type_symbol": str(raw_symbol),
+            "element": symbol,
+            "coordinate_kind": coordinate_kind,
+            "fractional_coordinates": coordinates if coordinate_kind == "fractional" else None,
+            "cartesian_coordinates_angstrom": coordinates if coordinate_kind == "cartesian" else None,
+            "occupancy": occupancy,
+            "occupancies": {symbol: occupancy} if occupancy is not None else {},
+            "occupancy_sum": occupancy,
+            "mixed_occupancy": False,
+            "partial_occupancy": (
+                occupancy is not None and not math.isclose(occupancy, 1.0, abs_tol=1e-3)
+            ),
+            "source_fields": fields,
+        })
+    return records
+
+
 def _composition_from_atoms(atoms: Any) -> tuple[dict[str, float], list[dict[str, Any]]]:
     symbols = list(atoms.get_chemical_symbols())
     occupancy = atoms.info.get("occupancy", {})
@@ -247,7 +378,7 @@ def _composition_from_atoms(atoms: Any) -> tuple[dict[str, float], list[dict[str
         total = sum(site.values())
         for element, amount in site.items():
             if not _ELEMENT_RE.fullmatch(element) or not math.isfinite(amount) or amount <= 0:
-                raise CODParseError(f"invalid occupancy at CIF atom site {index}: {site!r}")
+                raise CODParseError(f"invalid occupancy at parsed structure site {index}: {site!r}")
             composition[element] = composition.get(element, 0.0) + amount
         site_checks.append({
             "site_index": index,
@@ -292,7 +423,11 @@ def _parse_cif(cif_bytes: bytes, *, expected_formula: str | None = None) -> tupl
         if len(atoms) == 0:
             raise CODParseError("CIF contains no atom sites")
         tags = dict(atoms.info)
-        composition, site_checks = _composition_from_atoms(atoms)
+        # Keep the original CIF loop rows separate from ASE's structure-site projection.
+        # ASE may combine alternative species at coincident coordinates into one
+        # occupancy map; tags still retain each source atom-site row independently.
+        source_site_records = _source_atom_site_records(tags)
+        composition, structure_site_checks = _composition_from_atoms(atoms)
         cif_formula = _tag(tags, "_chemical_formula_sum", "_chemical_formula_moiety")
         if cif_formula:
             declared_cif_counts = _formula_counts(str(cif_formula))
@@ -330,7 +465,10 @@ def _parse_cif(cif_bytes: bytes, *, expected_formula: str | None = None) -> tupl
         )
         disorder_status = (
             "MIXED_OR_PARTIAL_OCCUPANCY"
-            if any(item["mixed_occupancy"] or item["partial_occupancy"] for item in site_checks)
+            if any(
+                item["mixed_occupancy"] or item["partial_occupancy"]
+                for item in (*source_site_records, *structure_site_checks)
+            )
             else "ORDERED"
         )
         parser_version = importlib_metadata.version("ase")
@@ -342,7 +480,10 @@ def _parse_cif(cif_bytes: bytes, *, expected_formula: str | None = None) -> tupl
             "formula": _hill_formula(composition),
             "composition": composition,
             "element_set": sorted(composition),
-            "atom_site_count": int(len(atoms)),
+            # Source row count is distinct from ASE's normalized/expanded structure count.
+            "atom_site_count": len(source_site_records),
+            "structure_atom_count": int(len(atoms)),
+            "ase_occupancy_site_count": len(structure_site_checks),
             "cell": {
                 "a_angstrom": cellpar[0],
                 "b_angstrom": cellpar[1],
@@ -356,7 +497,10 @@ def _parse_cif(cif_bytes: bytes, *, expected_formula: str | None = None) -> tupl
                 "space_group_number": symmetry_number_value,
             },
             "disorder_status": disorder_status,
-            "occupancy_sites": site_checks,
+            # Original CIF atom-site records preserve row identity, coordinates and
+            # occupancies even when ASE combines coincident alternatives.
+            "occupancy_sites": source_site_records,
+            "ase_occupancy_sites": structure_site_checks,
             "structure_block_count": len(images),
             "cif_formula_tag": str(cif_formula) if cif_formula is not None else None,
             "parser": {"id": COD_PARSER_ID, "version": parser_version},
