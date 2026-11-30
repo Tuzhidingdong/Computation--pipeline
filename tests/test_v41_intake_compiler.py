@@ -6,6 +6,7 @@ DFT calculation, or HPC submission.
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 import textwrap
 
@@ -18,6 +19,7 @@ from pipeline_contracts.scientific_planning.manifest_adapter import (
 from pipeline_contracts.scientific_planning.model_recipe_planner import (
     plan_model_recipe_from_context,
 )
+from pipeline_contracts.cli import main as pipeline_cli_main
 from pipeline_contracts.scientific_planning.structure_inventory import (
     build_structure_inventory,
     create_selection_record,
@@ -302,3 +304,52 @@ def test_owner_intake_hands_off_to_existing_planner_inventory_and_selection_with
     )
     validate_selection_record(selection, inventory, current_manifest_sha256=manifest_sha)
     assert selection["scientific_approval"] == "NOT_GRANTED_BY_SCOPE_SELECTION"
+
+
+def test_cli_compiles_partial_intake_and_reports_source_digest(tmp_path, capsys):
+    source = _write(tmp_path, _base('''
+        [project]
+        scientific_role = "SYNTHETIC_TEST: CLI entrypoint smoke test"
+    '''))
+    output = tmp_path / "compiled_manifest.json"
+
+    exit_code = pipeline_cli_main([
+        "compile-v41-intake",
+        str(source),
+        "--output",
+        str(output),
+    ])
+
+    assert exit_code == 0
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    response = json.loads(capsys.readouterr().out)
+    expected_sha = hashlib.sha256(source.read_bytes()).hexdigest()
+    assert payload["intake_source"]["source_type"] == "owner_intake"
+    assert payload["intake_source"]["sha256"] == expected_sha
+    assert payload["compilation_status"] == "NEEDS_REVIEW"
+    assert response["valid"] is True
+    assert response["source_type"] == "owner_intake"
+    assert response["source_sha256"] == expected_sha
+    assert response["pending_fields"] > 0
+
+
+def test_cli_reports_invalid_intake_with_nonzero_exit_and_field_line(tmp_path, capsys):
+    source = _write(tmp_path, _base('''
+        [project]
+        unknown_parameter = "SYNTHETIC_TEST"
+    '''))
+    output = tmp_path / "must_not_exist.json"
+
+    exit_code = pipeline_cli_main([
+        "compile-v41-intake",
+        str(source),
+        "--output",
+        str(output),
+    ])
+
+    response = json.loads(capsys.readouterr().out)
+    assert exit_code == 2
+    assert response["valid"] is False
+    assert "unknown Intake field 'project.unknown_parameter'" in response["error"]
+    assert "line" in response["error"]
+    assert not output.exists()
