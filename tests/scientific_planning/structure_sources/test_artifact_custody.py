@@ -199,6 +199,13 @@ def test_synthetic_register_readback_is_byte_exact_and_emits_existing_refs(tmp_p
     assert fragment_ref["artifact_id"] == result.artifact_id
     assert fragment_ref["path"] == f"data-analysis-artifact://{result.artifact_id}"
     assert fragment_ref["size_bytes"] == len(original)
+    assert fragment_ref["format_id"] == "cif"
+    assert result.source_evidence_ref["evidence_id"].startswith("SOURCE-")
+    assert result.as_candidate_fragment_source_ref() == {
+        "artifact_id": result.artifact_id,
+        "sha256": result.sha256,
+        "uri": "https://www.crystallography.net/cod/12345.cif",
+    }
     assert fake.register_calls == 1
 
     sidecar_path = context.run_root / "source_artifact_refs.json"
