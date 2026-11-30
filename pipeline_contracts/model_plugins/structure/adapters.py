@@ -789,7 +789,14 @@ def build_finite_metal_cluster(
     shape = shape.strip().lower() if isinstance(shape, str) else ""
     element = values.get("element")
     lattice = values.get("lattice_constant_angstrom")
-    vacuum = values.get("vacuum_angstrom")
+    legacy_vacuum = values.get("vacuum_angstrom")
+    canonical_vacuum = values.get("vacuum_padding_per_side_angstrom")
+    if legacy_vacuum is not None and canonical_vacuum is not None and legacy_vacuum != canonical_vacuum:
+        return decision_result("vacuum_angstrom conflicts with vacuum_padding_per_side_angstrom", plugin=plugin)
+    vacuum = canonical_vacuum if canonical_vacuum is not None else legacy_vacuum
+    values.pop("vacuum_angstrom", None)
+    if vacuum is not None:
+        values["vacuum_padding_per_side_angstrom"] = vacuum
     if shape not in {"icosahedron", "decahedron", "octahedron", "wulff"}:
         return decision_result("shape must explicitly be icosahedron, decahedron, octahedron, or wulff", plugin=plugin)
     if not isinstance(element, str) or not element.strip():
@@ -797,7 +804,7 @@ def build_finite_metal_cluster(
     if isinstance(lattice, bool) or not isinstance(lattice, (int, float)) or not math.isfinite(float(lattice)) or float(lattice) <= 0:
         return decision_result("lattice_constant_angstrom must be an explicit positive finite number", plugin=plugin)
     if isinstance(vacuum, bool) or not isinstance(vacuum, (int, float)) or not math.isfinite(float(vacuum)) or float(vacuum) < 0:
-        return decision_result("vacuum_angstrom must be an explicit finite non-negative number", plugin=plugin)
+        return decision_result("vacuum_padding_per_side_angstrom must be a finite non-negative number", plugin=plugin)
 
     shape_fields = {
         "icosahedron": {"number_of_shells"},
@@ -808,7 +815,7 @@ def build_finite_metal_cluster(
             "lattice_structure", "rounding",
         },
     }
-    common_fields = {"shape", "element", "lattice_constant_angstrom", "vacuum_angstrom", "expected_composition"}
+    common_fields = {"shape", "element", "lattice_constant_angstrom", "vacuum_padding_per_side_angstrom", "expected_composition"}
     allowed = common_fields | shape_fields[shape]
     unknown = sorted(set(values) - allowed)
     missing = sorted(shape_fields[shape] - set(values))
@@ -972,6 +979,8 @@ def build_finite_metal_cluster(
         metadata = {
             "builder_api": api,
             "shape": shape,
+            "vacuum_padding_per_side_angstrom": float(vacuum),
+            "vacuum_padding_semantics": "Equal Cartesian padding on both faces of every axis via ASE Atoms.center(vacuum=value).",
             "explicit_parameters": {key: value for key, value in values.items() if key != "expected_composition"},
             "expected_composition": expected,
             "topology_status": "NOT_EVALUATED_BY_BUILDER",

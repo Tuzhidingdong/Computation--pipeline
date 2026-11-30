@@ -374,6 +374,8 @@ def validate_model_recipe_dag(
     """
     if not isinstance(recipe, Mapping):
         raise TypeError("ModelRecipe must be a Mapping")
+    from pipeline_contracts.model_plugins.structure.operation_policy import validate_operation_descriptor_provenance
+    validate_operation_descriptor_provenance(recipe)
     if recipe.get("schema_version") != MODEL_RECIPE_DAG_VERSION:
         return
     steps = recipe.get("construction_steps")

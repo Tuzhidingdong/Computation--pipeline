@@ -549,7 +549,7 @@ def test_finite_cluster_planner_emits_exact_registered_ase_contract_from_confirm
     assert recipe["validation_contract"]["support_assembly_status"] == "NOT_PROVIDED_BY_FINITE_CLUSTER_BUILDER"
     parameter_evidence = recipe["validation_contract"]["builder_parameter_evidence_refs"]
     assert set(parameter_evidence) == {
-        "shape", "lattice_constant_angstrom", "vacuum_angstrom",
+        "shape", "lattice_constant_angstrom", "vacuum_padding_per_side_angstrom",
         "number_of_shells", "element",
     }
     assert all(
@@ -568,12 +568,50 @@ def test_finite_cluster_planner_emits_exact_registered_ase_contract_from_confirm
     assert step["parameters"] == {
         "shape": "icosahedron",
         "lattice_constant_angstrom": 3.615,
-        "vacuum_angstrom": 5.0,
+        "vacuum_padding_per_side_angstrom": 5.0,
         "number_of_shells": 2,
         "element": "Cu",
     }
     assert "model_spec" not in str(recipe).casefold()
     assert "atom_graph" not in str(recipe).casefold()
+
+
+def test_finite_cluster_missing_vacuum_uses_registered_operation_default():
+    planning_input = _finite_cluster_input()
+    planning_input["model_requirements"] = [
+        item for item in planning_input["model_requirements"]
+        if not item["field_path"].endswith("vacuum_angstrom")
+    ]
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_finite_cluster_route(),
+    )
+    assert result["status"] == "READY", result
+    step = result["model_recipe"]["construction_steps"][0]
+    assert step["parameters"]["vacuum_padding_per_side_angstrom"] == 15.0
+    assert "vacuum_angstrom" not in step["parameters"]
+    assert step["operation_descriptor_ref"]["descriptor_version"] == "1.0.0"
+    source = next(
+        row for row in step["parameter_sources"]
+        if row["parameter_path"] == "vacuum_padding_per_side_angstrom"
+    )
+    assert source["source_kind"] == "OPERATION_DEFAULT"
+    assert source["default_id"] == "finite_cluster.vacuum_padding_per_side_angstrom"
+
+
+def test_finite_cluster_legacy_vacuum_alias_is_canonicalized_and_explicit_value_wins():
+    result = plan_model_recipe_from_context(
+        _finite_cluster_input(),
+        capability_routes=_supported_finite_cluster_route(),
+    )
+    step = result["model_recipe"]["construction_steps"][0]
+    assert step["parameters"]["vacuum_padding_per_side_angstrom"] == 5.0
+    assert "vacuum_angstrom" not in step["parameters"]
+    source = next(
+        row for row in step["parameter_sources"]
+        if row["parameter_path"] == "vacuum_padding_per_side_angstrom"
+    )
+    assert source["source_kind"] == "MANIFEST_EVIDENCE"
 
 
 def test_finite_cluster_shape_ambiguity_requires_decision_and_emits_no_builder_step():

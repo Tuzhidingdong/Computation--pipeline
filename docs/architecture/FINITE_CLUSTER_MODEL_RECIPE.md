@@ -140,6 +140,20 @@ References:
 
 No third-party source code was copied. No package was installed or upgraded.
 
+## Versioned operation defaults
+
+The isolated finite-cluster operation uses descriptor
+pipeline.structure.finite_cluster_construction/1.0.0. When no explicit
+source-backed padding or approved DecisionRecord is available, it materializes
+vacuum_padding_per_side_angstrom=15.0. This is 15 Å on each face of each
+Cartesian axis, not 15 Å total and not a CP2K cell dimension. The Recipe pins
+the descriptor ID/version/SHA-256 and records OPERATION_DEFAULT provenance.
+The legacy input name vacuum_angstrom remains accepted and is normalized.
+
+This is not a CORR scientific setting. It does not affect periodic supercells,
+slab vacuum, CP2K CELL, or CP2K MT Poisson settings. See
+FINITE_CLUSTER_OPERATION_DEFAULTS_1_0_0.md for the full contract.
+
 ## CORR boundary
 
 The known Profile information does not establish Cu13 shape, parent crystal,
