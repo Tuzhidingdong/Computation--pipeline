@@ -427,7 +427,10 @@ def enumerate_ase_cluster_candidates(
                 "evidence_ids": [composition_record["source_evidence_ref"]["evidence_id"]],
             }],
         }
-    checked_limits = _normalise_limits(limits)
+    try:
+        checked_limits = _normalise_limits(limits)
+    except (TypeError, ValueError) as exc:
+        return {"status": "INVALID_ENUMERATION_LIMITS", "candidate_set": None, "errors": [str(exc)]}
     target_count = composition_record.get("total_atom_count")
     if isinstance(target_count, bool) or not isinstance(target_count, int) or target_count < 1:
         return {"status": "INVALID_COMPOSITION_RECORD", "candidate_set": None,
@@ -471,7 +474,7 @@ def enumerate_ase_cluster_candidates(
         lattice, lattice_kind = float(value), "SOURCE_BACKED_LATTICE_REFERENCE"
     count_probe = {
         "lattice_constant_angstrom": lattice, "meaning": lattice_kind,
-        "physical_geometry_generated": False,
+        "coordinates_exported": False,
     }
     expected_composition = {symbol: int(composition[symbol])}
     candidates, rejected = [], []
@@ -651,7 +654,40 @@ def validate_finite_cluster_candidate_set(candidate_set: Mapping[str, Any]) -> N
             f"{'.'.join(str(x) for x in error.absolute_path) or '$'}: {error.message}"
             for error in errors[:20])
         raise ValueError("finite-cluster candidate-set schema validation failed: " + detail)
+    source = candidate_set["source_composition"]
+    composition = dict(source["normalized_composition"])
+    source_ref = source["source_evidence_ref"]
+    if (
+        source["total_atom_count"] != sum(composition.values())
+        or candidate_set["requested_atom_count"] != source["total_atom_count"]
+        or candidate_set["formula"] != source["normalized_formula"]
+        or candidate_set["composition"] != composition
+        or candidate_set["element"] != source["element"]
+        or candidate_set["ordered_elements"] != source["ordered_elements"]
+        or source["source_sha256"] != source_ref["source_sha256"]
+        or source["source_location"] != source_ref["locator"]
+    ):
+        raise ValueError("finite-cluster candidate-set composition or source lineage is internally inconsistent")
+    if (
+        candidate_set["generation"]["candidate_count"] != len(candidate_set["geometry_candidates"])
+        or candidate_set["shape_resolution"]["selected_candidate_ids"]
+        or candidate_set["scientific_approval"] is not False
+    ):
+        raise ValueError("finite-cluster candidate-set count, selection or approval state is inconsistent")
+
+    shape = candidate_set["shape_resolution"]["explicit_shape"]
     for candidate in candidate_set["geometry_candidates"]:
+        if (
+            candidate["requested_atom_count"] != candidate_set["requested_atom_count"]
+            or candidate["actual_atom_count"] != candidate["requested_atom_count"]
+            or candidate["composition"] != composition
+            or candidate["formula"] != candidate_set["formula"]
+            or candidate["composition_source_sha256"] != source["source_sha256"]
+            or candidate["composition_evidence_id"] != source_ref["evidence_id"]
+            or candidate["constructor_version"] != candidate_set["generation"]["ase_version"]
+            or not _shape_matches(candidate, shape)
+        ):
+            raise ValueError(f"finite-cluster candidate {candidate.get('candidate_id')!r} is inconsistent with its source composition or explicit shape constraint")
         content = {k: v for k, v in candidate.items()
                    if k not in {"candidate_id", "candidate_sha256", "fingerprint"}}
         digest = _sha256(content)
@@ -669,6 +705,12 @@ def validate_finite_cluster_candidate_set(candidate_set: Mapping[str, Any]) -> N
 
 def build_planning_handoff(composition_record: Mapping[str, Any], candidate_set: Mapping[str, Any] | None) -> dict[str, Any]:
     """Return schema-compatible ComponentPlan projections and typed sidecar refs."""
+    if isinstance(composition_record, Mapping) and composition_record.get("status") == "PARSED":
+        composition_error = _verify_parsed_composition_record(composition_record)
+        if composition_error:
+            raise ValueError(f"cannot hand off an unverified source composition: {composition_error}")
+    if candidate_set is not None:
+        validate_finite_cluster_candidate_set(candidate_set)
     source_facts, parameter_sources, uncertainty_slots, evidence_ids = [], [], [], []
     if isinstance(composition_record, Mapping) and composition_record.get("status") == "PARSED" and composition_record.get("scope") == "cluster":
         evidence = composition_record["source_evidence_ref"]
