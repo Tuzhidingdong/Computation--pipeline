@@ -12,7 +12,10 @@ import pytest
 
 stk = pytest.importorskip("stk")
 ase = pytest.importorskip("ase")
-from ase.data import chemical_symbols
+from ase import Atoms
+from ase.data import chemical_symbols, atomic_numbers
+from ase.io import write
+import numpy as np
 
 from pipeline_contracts.scientific_planning.contracts import validate_object
 from pipeline_contracts.scientific_planning.model_recipe_planner import (
@@ -225,8 +228,8 @@ def _claim(field_path: str, value) -> dict:
     }
 
 
-def _planning_input() -> dict:
-    coordination_recipe = _coordination_recipe()
+def _planning_input(coordination_recipe: dict | None = None) -> dict:
+    coordination_recipe = coordination_recipe or _coordination_recipe()
     composition = coordination_recipe["atom_inventory"]["element_counts"]
     charge = coordination_recipe["electronic_state"]["total_formal_charge"]
     return {
@@ -263,8 +266,8 @@ def _planning_input() -> dict:
     }
 
 
-def _planned_recipe() -> dict:
-    result = plan_model_recipe_from_context(_planning_input())
+def _planned_recipe(coordination_recipe: dict | None = None) -> dict:
+    result = plan_model_recipe_from_context(_planning_input(coordination_recipe))
     assert result["status"] == "READY", result
     recipe = result["model_recipe"]
     assert recipe is not None
@@ -272,6 +275,41 @@ def _planned_recipe() -> dict:
     assert recipe["model_type"] == "COORDINATION_COMPLEX"
     assert recipe["status"] == "READY_FOR_REVIEW"
     assert recipe["construction_steps"][0]["operation_id"] == "build_explicit_coordination_complex"
+    return recipe
+
+
+def _fragment_seed_recipe(directory: Path) -> dict:
+    recipe = _coordination_recipe()
+    numbers: list[int] = []
+    positions: list[list[float]] = []
+    seed_ids: list[str] = []
+    for placement in recipe["metals"] + recipe["ligands"]:
+        center = np.asarray(placement["position_angstrom"], dtype=float)
+        atoms = sorted(
+            placement["building_block"]["atoms"],
+            key=lambda atom: atom["local_atom_id"],
+        )
+        placement_seed_ids = []
+        midpoint = (len(atoms) - 1) / 2.0
+        for atom in atoms:
+            seed_id = f"seed:{placement['placement_id']}:{atom['source_atom_id']}"
+            placement_seed_ids.append(seed_id)
+            seed_ids.append(seed_id)
+            numbers.append(atomic_numbers[atom["element"]])
+            offset = np.asarray([(atom["local_atom_id"] - midpoint) * 0.04, 0.0, 0.0])
+            positions.append((center + offset).tolist())
+        placement["seed_atom_ids"] = placement_seed_ids
+        placement.pop("position_angstrom")
+    seed_path = directory / "synthetic-fragment-assembly-seed.extxyz"
+    seed_path.parent.mkdir(parents=True, exist_ok=True)
+    seed = Atoms(numbers=numbers, positions=positions, pbc=False)
+    seed.set_array("atom_id", np.asarray(seed_ids, dtype=str))
+    write(str(seed_path), seed, format="extxyz")
+    recipe["geometry"]["geometry_source"] = "FRAGMENT_ASSEMBLY_SEED"
+    recipe["geometry"]["seed_structure"] = {
+        "path": str(seed_path),
+        "sha256": _sha(seed_path),
+    }
     return recipe
 
 
@@ -365,12 +403,50 @@ def test_manifest_planner_to_real_stk_builder_preserves_complete_provenance(tmp_
         )
 
 
-@pytest.mark.parametrize("mutation", ["unknown_donor", "missing_evidence", "wrong_inventory", "wrong_total_charge"])
+
+def test_manifest_planner_to_stk_builder_accepts_sha_pinned_fragment_seed(tmp_path: Path):
+    coordination_recipe = _fragment_seed_recipe(tmp_path)
+    recipe = _planned_recipe(coordination_recipe)
+    result = execute_model_recipe(recipe, output_dir=tmp_path / "seed-run")
+    assert result["status"] == "STRUCTURES_BUILT", result["diagnostics"]
+    candidate = result["candidate_structures"][0]
+    assert candidate["validation"]["status"] == "PASS"
+    assert candidate["builder_provenance"]["geometry_source"] == "FRAGMENT_ASSEMBLY_SEED"
+    seed_record = candidate["builder_provenance"]["geometry_seed"]
+    assert seed_record["sha256"] == coordination_recipe["geometry"]["seed_structure"]["sha256"]
+    assert candidate["builder_provenance"]["geometry_seed"]["path"] == str(
+        Path(coordination_recipe["geometry"]["seed_structure"]["path"]).resolve()
+    )
+    step_dir = Path(candidate["path"]).parents[1]
+    sidecar_ref = next(
+        item for item in candidate["builder_artifacts"]
+        if str(item["path"]).endswith("_topology.json")
+    )
+    sidecar = json.loads(
+        (step_dir / sidecar_ref["path"]).read_text(encoding="utf-8")
+    )
+    assert sidecar["geometry"]["geometry_source"] == "FRAGMENT_ASSEMBLY_SEED"
+    assert sidecar["geometry"]["seed_source"]["sha256"] == seed_record["sha256"]
+    assert len(sidecar["geometry"]["placement_positions_angstrom"]) == 7
+    assert all(
+        "seed_atom_ids" in item
+        for item in sidecar["coordination_graph"]["metal_vertices"]
+        + sidecar["coordination_graph"]["ligand_vertices"]
+    )
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    ["unknown_donor", "unknown_vertex", "missing_evidence", "wrong_inventory",
+     "wrong_total_charge", "geometry_mismatch"],
+)
 def test_invalid_explicit_inputs_fail_before_candidate_directory_creation(tmp_path: Path, mutation: str):
     recipe = _planned_recipe()
     contract = recipe["construction_steps"][0]["parameters"]["coordination_complex_recipe"]
     if mutation == "unknown_donor":
         contract["topology"]["edges"][0]["donor_atom_local_id"] = 999
+    elif mutation == "unknown_vertex":
+        contract["topology"]["edges"][0]["metal_vertex_id"] = 999
     elif mutation == "missing_evidence":
         contract["ligands"][0]["evidence_binding"] = {
             "evidence_ref_ids": [],
@@ -380,10 +456,26 @@ def test_invalid_explicit_inputs_fail_before_candidate_directory_creation(tmp_pa
         contract["atom_inventory"]["atom_count"] += 1
     elif mutation == "wrong_total_charge":
         recipe["electronic_state"]["charge"] += 1
+    elif mutation == "geometry_mismatch":
+        axial = next(item for item in contract["ligands"] if item["role"] == "axial")
+        target = next(item for item in contract["metals"] if item["vertex_id"] == axial["target_metal_vertex_id"])
+        axial["position_angstrom"] = list(target["position_angstrom"])
 
     output = tmp_path / f"rejected-{mutation}"
     result = execute_model_recipe(recipe, output_dir=output)
     assert result["status"] == "IMPLEMENTATION_GAP", result
     assert result["candidate_structures"] == []
     assert result["diagnostics"]
+    assert not output.exists()
+
+
+def test_fragment_seed_must_map_all_atoms_before_any_candidate_output(tmp_path: Path):
+    coordination_recipe = _fragment_seed_recipe(tmp_path)
+    recipe = _planned_recipe(coordination_recipe)
+    contract = recipe["construction_steps"][0]["parameters"]["coordination_complex_recipe"]
+    contract["ligands"][0]["seed_atom_ids"].pop()
+    output = tmp_path / "rejected-incomplete-seed-map"
+    result = execute_model_recipe(recipe, output_dir=output)
+    assert result["status"] == "IMPLEMENTATION_GAP", result
+    assert result["candidate_structures"] == []
     assert not output.exists()
