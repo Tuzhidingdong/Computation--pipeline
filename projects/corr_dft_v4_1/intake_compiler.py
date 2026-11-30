@@ -404,10 +404,19 @@ def _profile_projection(
             status = "profile_only" if profile_value is not _MISSING and profile_value is not None else "both_missing"
         elif profile_value is not _MISSING and profile_value is not None and intake_value != profile_value:
             status = "conflict"
+        elif (
+            profile_value is not _MISSING
+            and profile_value is not None
+            and intake_value is not _MISSING
+            and intake_value == profile_value
+        ):
+            # Reconciliation answers whether two sources agree. Approval is a
+            # separate axis retained in decision_status; agreement is not approval.
+            status = "consistent"
         elif spec.get("owner_confirmation_required", False) and not decision_confirms_value:
             status = "owner_decision_pending"
         elif decision_confirms_value:
-            status = "consistent"
+            status = "intake_only"
         elif profile_value is not _MISSING and profile_value is not None:
             status = "consistent"
         else:
