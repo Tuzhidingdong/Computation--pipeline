@@ -77,6 +77,18 @@ class CoordinationComplexRecipe(TypedDict):
     evidence_binding: EvidenceBinding
 
 
+class CoordinationComplexBuildResult(TypedDict, total=False):
+    """Typed output envelope returned to the existing T3 candidate adapter."""
+    schema_version: str
+    plugin: str
+    status: Literal["STRUCTURE_BUILT_FOR_REVIEW", "FAILED"]
+    structure: dict[str, Any]
+    artifacts: list[dict[str, Any]]
+    validation: dict[str, Any]
+    provenance: dict[str, Any]
+    errors: list[str]
+
+
 class CoordinationComplexInputError(ValueError):
     """Explicit coordination-complex contract is incomplete or inconsistent."""
 
@@ -227,6 +239,38 @@ def validate_coordination_complex_recipe(
 
     _, resolved_bindings = _validated_evidence_context(source_evidence_refs, decision_records, recipe)
 
+    geometry = recipe["geometry"]
+    geometry_source = geometry["geometry_source"]
+    seed_atoms = None
+    seed_source_record = None
+    seed_atom_index_by_id: dict[str, int] = {}
+    seed_symbols: list[str] = []
+    seed_positions = None
+    if geometry_source == "FRAGMENT_ASSEMBLY_SEED":
+        from .core import read_ase_source
+        try:
+            seed_atoms, seed_source_record = read_ase_source(
+                geometry["seed_structure"], "coordination_complex_seed"
+            )
+        except Exception as exc:
+            raise CoordinationComplexInputError(f"fragment seed could not be read and SHA-verified: {exc}") from exc
+        seed_ids_array = seed_atoms.arrays.get("atom_id")
+        if seed_ids_array is None:
+            raise CoordinationComplexInputError("fragment seed must expose a stable ASE atom_id array for explicit placement mapping")
+        seed_ids = [
+            item.decode("utf-8") if isinstance(item, bytes) else str(item)
+            for item in seed_ids_array
+        ]
+        if (
+            len(seed_ids) != len(seed_atoms)
+            or any(not item for item in seed_ids)
+            or len(set(seed_ids)) != len(seed_ids)
+        ):
+            raise CoordinationComplexInputError("fragment seed atom_id values must be non-empty and globally unique")
+        seed_atom_index_by_id = {identifier: index for index, identifier in enumerate(seed_ids)}
+        seed_symbols = seed_atoms.get_chemical_symbols()
+        seed_positions = seed_atoms.get_positions()
+
     metals = recipe["metals"]
     ligands = recipe["ligands"]
     metal_by_vertex: dict[int, dict] = {}
@@ -237,6 +281,50 @@ def validate_coordination_complex_recipe(
     declared_atom_count = 0
     declared_composition: Counter[str] = Counter()
     declared_charge = 0
+
+    used_seed_atom_ids: set[str] = set()
+    resolved_geometry_positions: dict[str, list[float]] = {}
+
+    def resolve_placement_position(
+        placement: dict, atom_map: dict[int, dict], label: str
+    ) -> list[float]:
+        if geometry_source == "EXPLICIT_COORDINATES":
+            if "seed_atom_ids" in placement:
+                raise CoordinationComplexInputError(f"{label} cannot mix explicit coordinates with fragment-seed atom IDs")
+            position = list(_finite_vector(placement.get("position_angstrom"), f"{label}.position_angstrom"))
+        elif geometry_source == "FRAGMENT_ASSEMBLY_SEED":
+            if "position_angstrom" in placement:
+                raise CoordinationComplexInputError(f"{label} cannot mix fragment-seed atom IDs with an independent position_angstrom")
+            seed_ids = placement.get("seed_atom_ids")
+            if not isinstance(seed_ids, list) or len(seed_ids) != len(atom_map):
+                raise CoordinationComplexInputError(
+                    f"{label}.seed_atom_ids must map every BuildingBlock local atom exactly once"
+                )
+            import numpy as np
+            mapped_positions = []
+            for local_id in sorted(atom_map):
+                seed_id = seed_ids[local_id]
+                seed_index = seed_atom_index_by_id.get(seed_id)
+                if seed_index is None:
+                    raise CoordinationComplexInputError(f"{label} references unknown fragment seed atom_id {seed_id!r}")
+                if seed_id in used_seed_atom_ids:
+                    raise CoordinationComplexInputError(f"fragment seed atom_id {seed_id!r} is mapped to more than one placement")
+                identity = atom_map[local_id]
+                if seed_symbols[seed_index] != identity["element"]:
+                    raise CoordinationComplexInputError(
+                        f"{label} seed atom {seed_id!r} element {seed_symbols[seed_index]} does not match source local atom {local_id} ({identity['element']})"
+                    )
+                used_seed_atom_ids.add(seed_id)
+                mapped_positions.append(seed_positions[seed_index])
+            if not mapped_positions:
+                raise CoordinationComplexInputError(f"{label} has no fragment seed atoms to position its vertex")
+            position = [float(value) for value in np.mean(np.asarray(mapped_positions, dtype=float), axis=0)]
+            if not all(math.isfinite(value) for value in position):
+                raise CoordinationComplexInputError(f"{label} fragment-seed anchor is non-finite")
+        else:
+            raise CoordinationComplexInputError(f"unsupported geometry_source {geometry_source!r}")
+        resolved_geometry_positions[str(placement["placement_id"])] = position
+        return position
 
     def validate_block(block: dict, label: str) -> dict[int, dict]:
         identifier = str(block.get("building_block_id") or "")
@@ -290,10 +378,10 @@ def validate_coordination_complex_recipe(
             raise CoordinationComplexInputError(f"metals[{index}] metal_atom_local_id/element does not match its BuildingBlock atom map")
         if metal["building_block"]["smiles"] != _metal_smiles(metal["element"], atom["formal_charge"]):
             raise CoordinationComplexInputError(f"metals[{index}] BuildingBlock SMILES conflicts with the explicit element/formal charge")
-        _finite_vector(metal["position_angstrom"], f"metals[{index}].position_angstrom")
+        position = resolve_placement_position(metal, atoms, f"metals[{index}]")
         declared_atom_count += len(atoms)
         declared_charge += metal["building_block"]["formal_charge"]
-        metal_by_vertex[vertex_id] = dict(metal, _atom_map=atoms)
+        metal_by_vertex[vertex_id] = dict(metal, _atom_map=atoms, position_angstrom=position)
 
     for index, ligand in enumerate(ligands):
         vertex_id = ligand["vertex_id"]
@@ -313,10 +401,10 @@ def validate_coordination_complex_recipe(
             raise CoordinationComplexInputError("axial ligands in this provider must be explicitly monodentate")
         if ligand["building_block"]["formal_charge"] != sum(item["formal_charge"] for item in atoms.values()):
             raise CoordinationComplexInputError(f"ligands[{index}] BuildingBlock formal charge is inconsistent")
-        _finite_vector(ligand["position_angstrom"], f"ligands[{index}].position_angstrom")
+        position = resolve_placement_position(ligand, atoms, f"ligands[{index}]")
         declared_atom_count += len(atoms)
         declared_charge += ligand["building_block"]["formal_charge"]
-        ligand_by_vertex[vertex_id] = dict(ligand, _atom_map=atoms)
+        ligand_by_vertex[vertex_id] = dict(ligand, _atom_map=atoms, position_angstrom=position)
 
     if not isinstance(model_electronic_state, dict) and not hasattr(model_electronic_state, "items"):
         raise CoordinationComplexInputError("the enclosing ModelRecipe.electronic_state is required")
@@ -397,6 +485,16 @@ def validate_coordination_complex_recipe(
         "edge_records": edge_records,
         "metal_degrees": dict(metal_degrees),
         "resolved_evidence_bindings": resolved_bindings,
+        "resolved_geometry": {
+            "geometry_source": geometry_source,
+            "seed_source": seed_source_record,
+            "placement_positions_angstrom": resolved_geometry_positions,
+            "placement_anchor_rule": (
+                "Explicit per-placement position_angstrom values."
+                if geometry_source == "EXPLICIT_COORDINATES"
+                else "Arithmetic centroid of the explicitly mapped fragment-seed atoms for each BuildingBlock placement; no search or chemical inference."
+            ),
+        },
         "input_recipe_sha256": _canonical_sha256(recipe),
         "element_counts": observed_composition,
         "atom_count": declared_atom_count,
@@ -715,8 +813,9 @@ def build_explicit_coordination_complex(
                     "building_block_id": item["building_block"]["building_block_id"],
                     "element": item["element"],
                     "position_angstrom": item["position_angstrom"],
+                    "seed_atom_ids": item.get("seed_atom_ids"),
                 }
-                for item in recipe["metals"]
+                for item in validated["metals_by_vertex"].values()
             ],
             "ligand_vertices": [
                 {
@@ -728,9 +827,10 @@ def build_explicit_coordination_complex(
                     "donor_atom_local_ids": item["donor_atom_local_ids"],
                     "protonation_state": item["protonation_state"],
                     "position_angstrom": item["position_angstrom"],
+                    "seed_atom_ids": item.get("seed_atom_ids"),
                     "target_metal_vertex_id": item.get("target_metal_vertex_id"),
                 }
-                for item in recipe["ligands"]
+                for item in validated["ligands_by_vertex"].values()
             ],
             "edges": actual_coordination_edges,
         }
@@ -796,6 +896,7 @@ def build_explicit_coordination_complex(
             "input_recipe_id": recipe["recipe_id"],
             "input_recipe_sha256": recipe_sha,
             "coordination_graph": coordination_graph,
+            "geometry": validated["resolved_geometry"],
             "atom_inventory": recipe["atom_inventory"],
             "electronic_state": recipe["electronic_state"],
             "source_evidence_bindings": resolved_evidence,
@@ -863,6 +964,8 @@ def build_explicit_coordination_complex(
                 "builder_api": "stk.metal_complex.MetalComplex subclass + MetalVertex/BiDentateLigandVertex/MonoDentateLigandVertex + stk.Edge",
                 "input_recipe_id": recipe["recipe_id"],
                 "input_recipe_sha256": recipe_sha,
+                "geometry_source": validated["resolved_geometry"]["geometry_source"],
+                "geometry_seed": validated["resolved_geometry"]["seed_source"],
                 "derived_structure_sha256": output_sha,
                 "topology_sidecar_sha256": topology_sha,
                 "atom_count": len(readback),
@@ -892,6 +995,7 @@ def build_explicit_coordination_complex(
 
 __all__ = [
     "COORDINATION_RECIPE_SCHEMA_VERSION",
+    "CoordinationComplexBuildResult",
     "CoordinationComplexInputError",
     "CoordinationComplexRecipe",
     "build_explicit_coordination_complex",
