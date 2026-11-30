@@ -627,10 +627,19 @@ def test_finite_cluster_missing_source_backed_shape_parameters_blocks_recipe():
 
 def test_finite_cluster_multielement_composition_is_tool_unavailable_not_guessed():
     planning_input = _finite_cluster_input({"Cu": 12, "Sn": 1})
+    unavailable_acat_route = {
+        "multi-element cluster ordering": {
+            "status": "UNSUPPORTED",
+            "plugin_id": "acat_multi_element_cluster_ordering",
+            "provider": "optional ACAT runtime intentionally unavailable in this test",
+            "entrypoint": "build_multielement_cluster_orderings",
+            "reason": "ACAT optional dependency is not installed in this test scenario",
+        }
+    }
 
     result = plan_model_recipe_from_context(
         planning_input,
-        capability_routes=_supported_finite_cluster_route(),
+        capability_routes=unavailable_acat_route,
     )
 
     assert result["status"] == "TOOL_UNAVAILABLE"
@@ -770,3 +779,53 @@ def test_finite_cluster_planner_recipe_runs_unchanged_through_real_ase_builder_w
         if summary_path:
             with Path(summary_path).open("a", encoding="utf-8") as summary:
                 summary.write("### Synthetic finite-cluster Planner to ASE Builder\n\n" + receipt_line + "\n")
+
+
+def test_multi_element_finite_cluster_selects_optional_acat_route_without_unary_shape_parameters():
+    planning_input = _planning_input()
+    planning_input["scientific_goals"] = [
+        _claim("scientific_goals.scientific_role", "Generate a reviewable synthetic alloy-cluster ordering.")
+    ]
+    planning_input["systems"] = [_claim("systems.model_type", "FINITE_CLUSTER")]
+    seed = {
+        "path": "/synthetic/ni6_seed.extxyz",
+        "sha256": SOURCE_SHA,
+        "artifact_id": "synthetic:ni6-seed",
+        "artifact_sha256": SOURCE_SHA,
+    }
+    planning_input["model_requirements"] = [
+        _claim("model_requirements.composition", {"Ni": 3, "Pt": 3}),
+        _claim("model_requirements.seed_template", seed),
+        _claim("model_requirements.eligible_site_indices", [0, 1, 2, 3, 4, 5]),
+        _claim("model_requirements.symmetry", "planar"),
+        _claim("model_requirements.cutoff", 0.05),
+        _claim("model_requirements.run_mode", "systematic"),
+        _claim("model_requirements.max_candidates", 4),
+    ]
+    routes = {
+        "multi-element cluster ordering": {
+            "status": "SUPPORTED",
+            "plugin_id": "acat_multi_element_cluster_ordering",
+            "provider": "ACAT 2.0.3 SymmetricClusterOrderingGenerator",
+            "entrypoint": "build_multielement_cluster_orderings",
+        }
+    }
+
+    result = plan_model_recipe_from_context(planning_input, capability_routes=routes)
+
+    assert result["status"] == "READY"
+    recipe = result["model_recipe"]
+    assert recipe["model_type"] == "FINITE_CLUSTER"
+    assert recipe["plugin_id"] == "acat_multi_element_cluster_ordering"
+    step = recipe["construction_steps"][0]
+    assert step["operation_id"] == "build_multielement_cluster_orderings"
+    assert step["parameters"] == {
+        "seed_template": seed,
+        "eligible_site_indices": [0, 1, 2, 3, 4, 5],
+        "symmetry": "planar",
+        "cutoff": 0.05,
+        "run_mode": "systematic",
+        "max_candidates": 4,
+    }
+    assert recipe["composition"] == {"Ni": 3, "Pt": 3}
+    assert not result["implementation_gaps"]

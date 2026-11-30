@@ -100,7 +100,7 @@ _REQUIRED_PARAMETERS = {
     ),
 }
 _CONTAINER_VALUE_FIELDS = {
-    "composition", "chemical_composition", "formula", "topology", "connectivity",
+    "composition", "chemical_composition", "formula", "topology", "connectivity", "seed_template",
     "bonding", "coordination_topology", "box", "endpoint_context", "idpp",
     "validation", "source_artifact_ref", "slab_artifact_ref", "solute_artifact_ref",
     "initial_artifact_ref", "final_artifact_ref", "adsorbate", "solvents",
@@ -116,7 +116,8 @@ _BUILDER_PARAMETER_FIELDS = {
     "final_artifact_ref", "atom_mapping_initial_to_final",
     "number_of_images", "endpoint_context", "idpp", "validation",
     "optimize", "force_field", "target_site", "phase_or_termination",
-    "coverage_or_composition",
+    "coverage_or_composition", "seed_template", "eligible_site_indices",
+    "symmetry", "cutoff", "run_mode", "max_candidates",
     "shape", "element", "lattice_constant_angstrom", "vacuum_angstrom",
     "number_of_shells", "p", "q", "r", "length", "cutoff",
     "surfaces", "surface_energies_ev_angstrom2", "target_atom_count",
@@ -126,7 +127,12 @@ _CLUSTER_BUILDER_PARAMETERS = {
     "shape", "element", "lattice_constant_angstrom", "vacuum_angstrom",
     "number_of_shells", "p", "q", "r", "length", "cutoff",
     "surfaces", "surface_energies_ev_angstrom2", "target_atom_count",
-    "lattice_structure", "rounding",
+    "lattice_structure", "rounding", "seed_template", "eligible_site_indices",
+    "symmetry", "run_mode", "max_candidates",
+}
+_ACAT_ORDERING_PARAMETERS = {
+    "seed_template", "eligible_site_indices", "symmetry", "cutoff",
+    "run_mode", "max_candidates",
 }
 _CLUSTER_SHAPE_PARAMETERS = {
     "icosahedron": ("number_of_shells",),
@@ -461,13 +467,18 @@ def _decision_proposal(
     return record, proposal
 
 
-def _route_for(model_type: str, capability_routes: Mapping[str, Any] | None) -> dict:
-    label = _ROUTE_LABELS.get(model_type, "")
+def _route_for(model_type: str, capability_routes: Mapping[str, Any] | None, *, label_override: str | None = None) -> dict:
+    label = label_override or _ROUTE_LABELS.get(model_type, "")
     route: Any = None
     if isinstance(capability_routes, Mapping):
-        route = capability_routes.get(model_type)
-        if route is None:
-            route = capability_routes.get(label)
+        # An explicit multi-element route must never inherit the unary
+        # FINITE_CLUSTER route from a legacy capability map.
+        if label_override:
+            route = capability_routes.get(label_override)
+        else:
+            route = capability_routes.get(model_type)
+            if route is None:
+                route = capability_routes.get(label)
     if route is None:
         if not label:
             return {
@@ -492,10 +503,14 @@ def _route_for(model_type: str, capability_routes: Mapping[str, Any] | None) -> 
 
 def _required_parameter_gaps(
     model_type: str, parameters: Mapping[str, Any], refs: list[dict],
+    composition: Mapping[str, Any] | None = None,
 ) -> list[dict]:
     gaps = []
-    required = list(_REQUIRED_PARAMETERS.get(model_type, ()))
-    if model_type == "FINITE_CLUSTER":
+    if model_type == "FINITE_CLUSTER" and isinstance(composition, Mapping) and len(composition) > 1:
+        required = ["seed_template", "eligible_site_indices", "symmetry", "cutoff", "run_mode", "max_candidates"]
+    else:
+        required = list(_REQUIRED_PARAMETERS.get(model_type, ()))
+    if model_type == "FINITE_CLUSTER" and not (isinstance(composition, Mapping) and len(composition) > 1):
         shape = parameters.get("shape")
         if isinstance(shape, str) and shape.strip().lower() in _CLUSTER_SHAPE_PARAMETERS:
             required.extend(_CLUSTER_SHAPE_PARAMETERS[shape.strip().lower()])
@@ -733,11 +748,13 @@ def plan_model_recipe_from_context(
     parameter_sources: dict[str, list[dict]] = {}
     if model_type == "FINITE_CLUSTER":
         parameter_options: dict[str, list[dict[str, Any]]] = {}
+        acat_parameter_mode = isinstance(composition, Mapping) and len(composition) > 1
+        accepted_cluster_parameters = _ACAT_ORDERING_PARAMETERS if acat_parameter_mode else _CLUSTER_BUILDER_PARAMETERS
         for group, record in records:
             for path, value, parent in _flatten_record(record, group):
                 name = _field_token(path)
                 if (
-                    name not in _CLUSTER_BUILDER_PARAMETERS
+                    name not in accepted_cluster_parameters
                     or value is None
                     or not _confirmed_value(parent, evidence_by_id)
                 ):
@@ -799,7 +816,7 @@ def plan_model_recipe_from_context(
     composition_source_refs = next(
         (x["evidence_refs"] for x in composition_options if _equivalent(x["value"], composition)), []
     )
-    finite_cluster_composition_unsupported = False
+    finite_cluster_is_multielement = False
     if model_type == "FINITE_CLUSTER":
         if not isinstance(composition, Mapping) or not composition:
             evidence_gaps.append(evidence_gap(
@@ -822,14 +839,9 @@ def plan_model_recipe_from_context(
                 evidence_refs,
             ))
         elif len(composition) > 1:
-            finite_cluster_composition_unsupported = True
-            implementation_gaps.append(evidence_gap(
-                "FINITE_CLUSTER_ALLOY_ORDERING_UNAVAILABLE",
-                "model_recipe.composition",
-                "The verified ASE route constructs unary isolated clusters only; it does not choose Cu/Sn occupancy or alloy ordering.",
-                "A separately verified alloy-ordering route and source-backed/approved site ordering are required before Builder execution.",
-                evidence_refs,
-            ))
+            # The multi-element route is a distinct optional ACAT capability.
+            # It never falls back to the unary ASE geometry constructor.
+            finite_cluster_is_multielement = True
         else:
             composition_element, composition_count = next(iter(composition.items()))
             selected_element = params.get("element")
@@ -861,10 +873,18 @@ def plan_model_recipe_from_context(
     plugin_id = "unresolved"
     route_status = "IMPLEMENTATION_GAP"
     if model_type is not None:
-        route = _route_for(model_type, capability_routes)
+        route_label = "multi-element cluster ordering" if finite_cluster_is_multielement else None
+        route = _route_for(model_type, capability_routes, label_override=route_label)
         route_status = str(route.get("status") or "UNSUPPORTED").upper()
-        operation = _OPERATION_IDS.get(model_type) or route.get("entrypoint")
-        plugin_id = str(route.get("plugin_id") or _PLUGIN_IDS.get(_ROUTE_LABELS.get(model_type, "")) or "unresolved")
+        operation = (
+            route.get("entrypoint") if finite_cluster_is_multielement
+            else (_OPERATION_IDS.get(model_type) or route.get("entrypoint"))
+        )
+        plugin_id = str(
+            route.get("plugin_id")
+            or _PLUGIN_IDS.get(route_label or _ROUTE_LABELS.get(model_type, ""))
+            or "unresolved"
+        )
         required_capabilities.append({
             "capability_id": f"structure_builder.{model_type.casefold()}",
             "model_type": model_type,
@@ -873,12 +893,11 @@ def plan_model_recipe_from_context(
             "route_status": route_status,
             "reason": route.get("reason"),
         })
-        if finite_cluster_composition_unsupported:
-            route_status = "UNSUPPORTED_FOR_REQUESTED_ALLOY_COMPOSITION"
+        if finite_cluster_is_multielement and route_status in {"UNSUPPORTED", "NOT_SUPPORTED", "TOOL_UNAVAILABLE", "MISSING"}:
             implementation_gaps.append(evidence_gap(
-                "FINITE_CLUSTER_ALLOY_ORDERING_UNAVAILABLE", "model_recipe.composition",
-                "The registered ASE Builder is available only for unary isolated clusters; it cannot assign multi-element alloy sites.",
-                "Use a verified alloy-ordering tool only after its callable API and approved chemical-ordering inputs are available.",
+                "FINITE_CLUSTER_ALLOY_ORDERING_UNAVAILABLE", "model_recipe.plugin_id",
+                str(route.get("reason") or "The optional ACAT multi-element ordering capability is unavailable or incompatible."),
+                "Install the repository's optional ACAT adapter dependency in the execution environment; do not fall back to unary ASE or guess alloy occupancy.",
                 evidence_refs,
             ))
         elif route_status in {"UNSUPPORTED", "NOT_SUPPORTED", "TOOL_UNAVAILABLE", "MISSING"}:
@@ -900,7 +919,7 @@ def plan_model_recipe_from_context(
                 evidence_refs,
             ))
 
-    missing_parameters = _required_parameter_gaps(model_type or "", params, evidence_refs)
+    missing_parameters = _required_parameter_gaps(model_type or "", params, evidence_refs, composition if isinstance(composition, Mapping) else None)
     evidence_gaps.extend(missing_parameters)
 
     role_refs = next((x["evidence_refs"] for x in role_options if _equivalent(x["value"], role_value)), [])
