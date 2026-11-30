@@ -1270,6 +1270,7 @@ def build_manifest_evidence_review(
                 list(dict.fromkeys(eid for item in records for eid in item["evidence_ids"])),
                 {"manifest_statuses": [item["state"]["manifest_status"] for item in records],
                  "decision_status": resolution_status,
+                 "resolution_status": resolution_status,
                  "owner_approval_id": owner_resolution.get("approval_id") if owner_resolution else None},
                 reason, blocking=blocking,
                 required_decision=(
