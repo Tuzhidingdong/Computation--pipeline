@@ -566,7 +566,11 @@ def build_stk_candidates(
                 f"{candidate_id}: atom-count mismatch; STK built {len(atoms)}, recipe expects {spec.expected['atom_count']}"
             )
         if composition != dict(spec.expected["composition"]):
-            if any(str(m["building_block_id"]).casefold().startswith("sn") for m in recipe["metals"]) and "H" in spec.expected["composition"]:
+            has_sn_metal = any(
+                str(metal_defs[m["building_block_id"]]["element"]).casefold() == "sn"
+                for m in recipe["metals"]
+            )
+            if has_sn_metal and "H" in spec.expected["composition"]:
                 raise STKBuilderError(
                     f"{candidate_id}: STK_ASSEMBLY_COMPOSITION_MISMATCH; expected composition includes atoms not "
                     "provided by the declared building blocks. SnCu-20's H2O component cannot be omitted; "
@@ -574,6 +578,11 @@ def build_stk_candidates(
                 )
             raise STKBuilderError(
                 f"{candidate_id}: element composition mismatch; STK built {composition}, expected {dict(spec.expected['composition'])}"
+            )
+        formula = Atoms(numbers=[atom.get_atomic_number() for atom in atoms]).get_chemical_formula(mode="hill")
+        if formula != str(spec.expected["formula"]):
+            raise STKBuilderError(
+                f"{candidate_id}: formula mismatch; STK built {formula}, recipe expects {spec.expected['formula']}"
             )
         if sum(formal_charges) != int(spec.expected["charge"]):
             raise STKBuilderError(
@@ -608,8 +617,7 @@ def build_stk_candidates(
                 if left["placement_id"] != right["placement_id"] or left["kind"] != "ligand":
                     raise STKBuilderError(f"{candidate_id}: unexpected non-dative bond between different BuildingBlocks")
                 pair = tuple(sorted((left["source_atom_id"], right["source_atom_id"])))
-                ranges = ligand_mapping[left["placement_id"]]["bond_ranges"]
-                definition = placement_records_by_id = next(
+                definition = next(
                     value["definition"] for value in placement_records.values()
                     if value["placement_id"] == left["placement_id"]
                 )
@@ -690,7 +698,7 @@ def build_stk_candidates(
                 "edge_count": len(coordination_edges),
             },
             "source_atom_mapping": source_map,
-            "source_evidence_refs": list(spec.evidence) + list(recipe["evidence_refs"]) + topology_evidence_refs_or_empty(recipe),
+            "source_evidence_refs": _all_source_evidence_refs(spec, recipe),
             "formal_charge": int(spec.expected["charge"]),
             "multiplicity": int(spec.expected["multiplicity"]),
             "pbc": [False, False, False],
@@ -718,6 +726,9 @@ def build_stk_candidates(
                 "build_constraints": dict(spec.build_constraints),
             }),
             "source_evidence_refs": topology_payload["source_evidence_refs"],
+            "topology_decision_record": dict(recipe["topology_decision_record"]) if isinstance(recipe.get("topology_decision_record"), Mapping) else None,
+            "input_recipe": dict(recipe),
+            "build_constraints": dict(spec.build_constraints),
             "expected": dict(spec.expected),
             "coordination_edge_count": len(coordination_edges),
             "atom_mapping_complete": True,
@@ -737,6 +748,28 @@ def build_stk_candidates(
     return candidates
 
 
-def topology_evidence_refs_or_empty(recipe: Mapping[str, Any]) -> list[dict]:
-    refs = recipe.get("topology_evidence_refs")
-    return [dict(item) for item in refs] if isinstance(refs, list) else []
+def _all_source_evidence_refs(spec: STKAssemblySpec, recipe: Mapping[str, Any]) -> list[dict]:
+    refs = [dict(item) for item in spec.evidence]
+    refs.extend(dict(item) for item in recipe.get("evidence_refs", []))
+    refs.extend(dict(item) for item in recipe.get("topology_evidence_refs", []))
+    for definition in recipe["metal_building_blocks"].values():
+        refs.extend(dict(item) for item in definition.get("evidence_refs", []))
+    for definition in recipe["ligand_building_blocks"].values():
+        refs.extend(dict(item) for item in definition.get("evidence_refs", []))
+    decision = recipe.get("topology_decision_record")
+    if isinstance(decision, Mapping):
+        refs.append({
+            "evidence_id": str(decision["decision_record_id"]),
+            "source_type": "approved_decision_record",
+            "source_uri": str(decision.get("source_uri", "")),
+            "source_sha256": str(decision["sha256"]),
+            "locator": {"kind": "decision_record", "value": str(decision["decision_record_id"])},
+            "scope": "Paddlewheel topology approval",
+            "status": decision["status"],
+        })
+    # Preserve each source record once while retaining different scopes/locators.
+    unique = {}
+    for item in refs:
+        key = _canonical_sha256(item)
+        unique[key] = item
+    return list(unique.values())
