@@ -793,6 +793,8 @@ def build_fragment_first_steps(
     energy_output_contracts = (energy or {}).get("output_contract") or []
     energy_verified = bool(
         energy
+        and not decision_blocked
+        and not evidence_blocked
         and descriptor_is_scope_verified(energy)
         and energy.get("capability_id")
         and energy.get("source_evidence_refs")
