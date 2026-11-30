@@ -13,6 +13,10 @@ from .adapters import (
     pymatgen_to_ase,
     structure_operation_descriptors,
 )
+from .operation_policy import (
+    OperationDescriptorNotFound, list_operation_descriptors, load_operation_descriptor,
+    materialize_operation_parameters, operation_descriptor_ref, validate_operation_descriptor_provenance,
+)
 from .neb import build_neb_initial_path
 from .solvent import build_explicit_solvent_box
 from .coordination_complex import (
@@ -29,6 +33,8 @@ from .fragment_search import (
 )
 
 __all__ = [
+    "OperationDescriptorNotFound", "list_operation_descriptors", "load_operation_descriptor",
+    "materialize_operation_parameters", "operation_descriptor_ref", "validate_operation_descriptor_provenance",
     "CoordinationComplexBuildResult",
     "CoordinationComplexInputError",
     "CoordinationComplexRecipe",
