@@ -900,7 +900,18 @@ def plan_model_recipe_from_context(
                 evidence_refs,
             ))
 
-    missing_parameters = _required_parameter_gaps(model_type or "", params, evidence_refs)
+    # A plugin-specific parameter schema is actionable only when a Builder
+    # route is registered. If the route is unavailable, keep that fact in
+    # implementation_gaps; do not turn guessed/default plugin parameters into
+    # scientific source blockers.
+    builder_schema_available = route_status not in {
+        "UNSUPPORTED", "NOT_SUPPORTED", "TOOL_UNAVAILABLE", "MISSING",
+        "NOT_INTEGRATED", "IMPLEMENTATION_GAP",
+    }
+    missing_parameters = (
+        _required_parameter_gaps(model_type or "", params, evidence_refs)
+        if builder_schema_available else []
+    )
     evidence_gaps.extend(missing_parameters)
 
     role_refs = next((x["evidence_refs"] for x in role_options if _equivalent(x["value"], role_value)), [])
