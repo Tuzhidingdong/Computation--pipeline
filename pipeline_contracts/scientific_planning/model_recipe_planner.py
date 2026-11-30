@@ -550,6 +550,8 @@ def plan_model_recipe_from_context(
     *,
     capability_routes: Mapping[str, Any] | None = None,
     approved_decisions: Sequence[Mapping[str, Any]] = (),
+    semantic_context: Mapping[str, Any] | None = None,
+    semantic_transport=None,
 ) -> dict:
     """Create a schema-valid ModelRecipe plan from normalized high-level context.
 
@@ -951,6 +953,8 @@ def plan_model_recipe_from_context(
     required_capabilities: list[dict] = []
     rejected_capabilities: list[dict] = []
     dag_plan_result: dict[str, Any] | None = None
+    semantic_operation_descriptors: list[Mapping[str, Any]] = []
+    semantic_component_plan_result: dict[str, Any] | None = None
     operation = None
     plugin_id = "unresolved"
     route_status = "IMPLEMENTATION_GAP"
@@ -1101,6 +1105,9 @@ def plan_model_recipe_from_context(
                     evidence_refs,
                 ))
         rejected_capabilities.extend(rejected_registry_routes)
+        semantic_operation_descriptors = [
+            item for item in operation_descriptors if isinstance(item, Mapping)
+        ] if isinstance(operation_descriptors, list) else []
 
         coordination_parameters: dict[str, Any] = {}
         coordination_parameter_sources: dict[str, list[dict]] = {}
@@ -1229,6 +1236,53 @@ def plan_model_recipe_from_context(
             evidence_refs,
         ))
         route_status = "PLANNABLE_ONLY"
+
+    if semantic_context is not None:
+        from .semantic_component_plan import compile_component_plan
+
+        semantic_component_plan_result = compile_component_plan(
+            planning_input,
+            semantic_context,
+            approved_decisions=approved_decisions,
+            operation_descriptors=semantic_operation_descriptors,
+            transport=semantic_transport,
+        )
+        for blocker in semantic_component_plan_result.get("blockers", []):
+            if not isinstance(blocker, Mapping):
+                continue
+            code = str(blocker.get("code") or "SEMANTIC_COMPILER_BLOCKED")
+            message = str(blocker.get("message") or "The semantic ComponentPlan compiler is blocked.")
+            gap = evidence_gap(
+                code,
+                "model_recipe.component_plan",
+                message,
+                "Resolve the stated semantic input/provider gap; do not substitute rule-based guesses or a legacy ModelRecipe placeholder.",
+                evidence_refs,
+            )
+            if code in {
+                "STRUCTURE_SELECTION_REQUIRED", "STRUCTURE_SELECTION_INVALID",
+                "COMPONENT_PLAN_TARGET_SCOPE_AMBIGUOUS", "SEMANTIC_SCOPE_INVALID",
+                "SEMANTIC_PROFILE_UNAVAILABLE", "SEMANTIC_PROFILE_SHA_INVALID",
+                "SEMANTIC_INPUT_IDENTITY_INCOMPLETE", "SEMANTIC_EVIDENCE_INVALID",
+                "SEMANTIC_EVIDENCE_CONFLICT",
+            }:
+                evidence_gaps.append(gap)
+            else:
+                implementation_gaps.append(gap)
+        component_plan = semantic_component_plan_result.get("component_plan")
+        if isinstance(component_plan, Mapping) and component_plan.get("status") == "BLOCKED":
+            required_slots = [
+                item for item in component_plan.get("uncertainty_slots", [])
+                if isinstance(item, Mapping) and item.get("required_to_proceed")
+            ]
+            if required_slots:
+                evidence_gaps.append(evidence_gap(
+                    "COMPONENT_PLAN_UNRESOLVED_REQUIRED_FIELDS",
+                    "model_recipe.component_plan.uncertainty_slots",
+                    "The semantic compiler retained required missing or conflicting fields as unresolved; no atomistic structure was inferred.",
+                    "Resolve the listed fields with source evidence or the existing explicit DecisionRecord approval flow.",
+                    evidence_refs,
+                ))
 
     recipe = None
     if model_type is not None and not (len(model_type_options) > 1):
@@ -1386,6 +1440,23 @@ def plan_model_recipe_from_context(
         "implementation_gaps": implementation_gaps,
         "required_capabilities": required_capabilities,
         "rejected_capabilities": rejected_capabilities,
+        "component_plan": (
+            deepcopy(semantic_component_plan_result.get("component_plan"))
+            if isinstance(semantic_component_plan_result, Mapping)
+            and isinstance(semantic_component_plan_result.get("component_plan"), Mapping)
+            else None
+        ),
+        "component_plan_status": (
+            str(semantic_component_plan_result.get("status"))
+            if isinstance(semantic_component_plan_result, Mapping) else "NOT_REQUESTED"
+        ),
+        "component_plan_sha256": (
+            str(semantic_component_plan_result["component_plan"].get("plan_sha256"))
+            if isinstance(semantic_component_plan_result, Mapping)
+            and isinstance(semantic_component_plan_result.get("component_plan"), Mapping) else None
+        ),
+        "semantic_provider": deepcopy(semantic_component_plan_result.get("provider"))
+        if isinstance(semantic_component_plan_result, Mapping) else {"status": "NOT_REQUESTED"},
         "provenance": {
             "project_id": project_id,
             "project_run_id": project_run_id,
