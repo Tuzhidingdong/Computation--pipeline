@@ -50,6 +50,18 @@ def _descriptor(step, input_bindings, output_binding, *, calculator=False):
         "validator_status": "VERIFIED",
     }
     limits = {"max_candidates": 3, "max_iterations": 4, "max_steps": 20}
+    operation = step["operation_id"]
+    required_limit_fields = []
+    if operation in {
+        "generate_multi_start_configurations",
+        "run_constrained_global_exploration",
+        "optimize_local_geometry",
+    }:
+        required_limit_fields.append("max_candidates")
+    if operation == "run_constrained_global_exploration":
+        required_limit_fields.append("max_iterations")
+    if operation == "optimize_local_geometry":
+        required_limit_fields.append("max_steps")
     return {
         "capability_id": f"test.structure.{step['operation_id']}",
         "capability_version": "1.0.0",
@@ -68,7 +80,7 @@ def _descriptor(step, input_bindings, output_binding, *, calculator=False):
         "geometry_applicability_status": "VERIFIED",
         "geometry_types": ["DISCRETE_MOLECULAR"],
         "dependencies": [],
-        "required_limit_fields": ["max_candidates"] + (["max_iterations"] if calculator else []),
+        "required_limit_fields": required_limit_fields,
         "limits": limits,
         "input_contract": inputs,
         "output_contract": [output],
@@ -85,6 +97,12 @@ def _calculator(status="VERIFIED", force_support=True):
         "force_support": force_support,
         "reference_comparison_status": "PASSED",
         "method_fingerprint": {"model": "test-only", "version": "1.0"},
+        "supported_elements": ["Cu", "Sn", "C", "H", "N", "O"],
+        "supported_model_families": ["COORDINATION_COMPLEX"],
+        "supported_charges": [0],
+        "supported_multiplicities": [1],
+        "scope_evidence_sha256": "c" * 64,
+        "reference_comparison_sha256": "d" * 64,
     }
 
 
@@ -184,6 +202,7 @@ def _make_fixture():
         "target_definition": {"geometry_type": "DISCRETE_MOLECULAR"},
         "composition": {"Cu": 1, "C": 1, "N": 1},
         "topology": {"vertices": ["Cu1"], "edges": [{"metal": "Cu1", "donor": "N1"}]},
+        "electronic_state": {"charge": 0, "multiplicity": 1, "spin_label": "SYNTHETIC_TEST"},
         "source_evidence_refs": [{
             "evidence_id": "evidence-fixture",
             "source_sha256": EVIDENCE_SHA,
