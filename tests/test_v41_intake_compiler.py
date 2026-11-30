@@ -49,11 +49,12 @@ def _field_id(path: str) -> str:
 
 
 def _base(project_lines: str = "") -> str:
-    return f'''
-        project_id = "{PROJECT_ID}"
-        intake_schema_version = "{SCHEMA_VERSION}"
-        {project_lines}
-    '''
+    body = textwrap.dedent(project_lines).lstrip()
+    prefix = (
+        f'project_id = "{PROJECT_ID}"\\n'
+        f'intake_schema_version = "{SCHEMA_VERSION}"\\n'
+    )
+    return prefix + body
 
 
 def test_partial_intake_compiles_to_manifest_with_source_sha_evidence_and_pending_fields(tmp_path):
@@ -75,7 +76,7 @@ def test_partial_intake_compiles_to_manifest_with_source_sha_evidence_and_pendin
     assert manifest["intake_source"]["source_type"] == "owner_intake"
     assert manifest["intake_source"]["sha256"] == expected_sha
     assert manifest["compilation_status"] == "NEEDS_REVIEW"
-    assert len(manifest["claims"]) == 4
+    assert len(manifest["claims"]) == 6
     assert all(item["status"] == "requires_confirmation" for item in manifest["claims"])
     assert all(item["source_type"] == "owner_intake" for item in manifest["evidence"])
     assert all(item["source_sha256"] == expected_sha for item in manifest["evidence"])
@@ -94,7 +95,7 @@ def test_partial_intake_compiles_to_manifest_with_source_sha_evidence_and_pendin
     [
         (_base('''
             project_id = "corr_dft_v4_1"
-        '''), "duplicate TOML key 'project_id' at line 2"),
+        '''), "duplicate TOML key 'project_id' at line 3"),
         (_base('''
             [project]
             unknown_scientific_field = "not allowed"
