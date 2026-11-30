@@ -466,10 +466,26 @@ def compile_component_plan(
     target_id = str(target["target_id"])
     target_evidence_ids = set(str(x) for x in target.get("source_evidence_ids", []) if isinstance(x, str))
     target_evidence_refs = target.get("source_evidence_refs") if isinstance(target.get("source_evidence_refs"), list) else []
-    target_evidence_ids.update(
-        str(item["evidence_id"]) for item in target_evidence_refs
-        if isinstance(item, Mapping) and item.get("evidence_id")
-    )
+    target_ref_ids: set[str] = set()
+    for source_ref in target_evidence_refs:
+        if not isinstance(source_ref, Mapping) or not isinstance(source_ref.get("evidence_id"), str):
+            return _blocked({
+                "code": "SEMANTIC_TARGET_EVIDENCE_INVALID",
+                "message": "Selected Inventory contains a malformed source EvidenceRef.",
+            })
+        evidence_id = str(source_ref["evidence_id"])
+        target_ref_ids.add(evidence_id)
+        if evidence_id in evidence_by_id and dict(source_ref) != evidence_by_id[evidence_id]:
+            return _blocked({
+                "code": "SEMANTIC_TARGET_EVIDENCE_MISMATCH",
+                "message": f"Inventory EvidenceRef {evidence_id!r} differs from the exact Manifest planning-input EvidenceRef.",
+            })
+    target_evidence_ids.update(target_ref_ids)
+    if target_evidence_ids != target_ref_ids:
+        return _blocked({
+            "code": "SEMANTIC_TARGET_EVIDENCE_INCOMPLETE",
+            "message": "Inventory target Evidence IDs and its hash-bound EvidenceRef objects do not match exactly.",
+        })
     missing_target_evidence = sorted(target_evidence_ids - set(evidence_by_id))
     if missing_target_evidence:
         return _blocked({
