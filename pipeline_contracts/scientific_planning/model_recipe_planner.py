@@ -748,6 +748,68 @@ def plan_model_recipe_from_context(
             decision_records.append(record)
             decision_proposals.append(proposal)
 
+    coordination_values: dict[str, Any] = {}
+    coordination_value_sources: dict[str, list[dict]] = {}
+    if model_type == "COORDINATION_COMPLEX":
+        coordination_fields = (
+            ("metal_site_assignment", "model_recipe.metal_site_assignment",
+             "Which source-backed metal-site assignment represents the intended coordination core?"),
+            ("metal_core_topology", "model_recipe.metal_core_topology",
+             "Which source-backed metal-core topology is scientifically intended?"),
+            ("ligand_identity", "model_recipe.ligand_identity",
+             "Which ligand identity is intended for this coordination model?"),
+            ("ligand_protonation", "model_recipe.ligand_protonation",
+             "Which ligand protonation state is intended?"),
+            ("ligand_denticity", "model_recipe.ligand_denticity",
+             "Which ligand denticity is intended?"),
+            ("donor_atom_ids", "model_recipe.donor_atom_ids",
+             "Which source-identified donor atom IDs are intended?"),
+            ("coordination_mode", "model_recipe.coordination_mode",
+             "Which coordination mode (for example, bridging or terminal) is intended?"),
+            ("oxidation_state", "model_recipe.oxidation_state",
+             "Which metal oxidation-state assignment is intended?"),
+        )
+        for field_name, subject, question in coordination_fields:
+            value, options, _ = _unique_confirmed(fields, field_name)
+            approved_value, selected_options = apply_approval(subject, options)
+            if approved_value is not None:
+                value = approved_value
+                approved_record = approved_by_subject.get(subject)
+                source = [{
+                    "parameter_path": field_name,
+                    "source_kind": "APPROVED_DECISION",
+                    "decision_id": str(approved_record["decision_id"]),
+                    "evidence_ids": [
+                        str(item["evidence_id"])
+                        for item in (approved_record.get("source_evidence_refs") or [])
+                        if item.get("evidence_id")
+                    ],
+                    "value_sha256": canonical_sha256(value),
+                }]
+                coordination_value_sources[field_name] = source
+            elif len(options) == 1:
+                selected = options[0]
+                value = deepcopy(selected["value"])
+                refs = selected.get("evidence_refs") or []
+                coordination_value_sources[field_name] = [{
+                    "parameter_path": field_name,
+                    "source_kind": "MANIFEST_EVIDENCE",
+                    "evidence_ids": [str(item["evidence_id"]) for item in refs],
+                    "value_sha256": canonical_sha256(value),
+                }]
+            elif len(options) > 1:
+                record, proposal = _decision_proposal(
+                    field_path=subject,
+                    options=options,
+                    project_run_id=project_run_id,
+                    question=question,
+                )
+                decision_records.append(record)
+                decision_proposals.append(proposal)
+                value = None
+            if value is not None:
+                coordination_values[field_name] = deepcopy(value)
+
     params: dict[str, Any] = {}
     parameter_sources: dict[str, list[dict]] = {}
     if model_type == "FINITE_CLUSTER":
