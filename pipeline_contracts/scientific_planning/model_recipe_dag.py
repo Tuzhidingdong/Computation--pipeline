@@ -607,7 +607,10 @@ def build_fragment_first_steps(
             depends_on = ["discover-sources"]
 
         input_bindings: list[dict[str, Any]] = []
-        for input_name, source_kind, source_ref in spec["inputs"]:
+        input_specs = list(spec["inputs"])
+        if operation_id == "resolve_source_artifacts" and not include_discovery:
+            input_specs = [("source_artifact", "DATA_ANALYSIS_ARTIFACT", None)]
+        for input_name, source_kind, source_ref in input_specs:
             if source_kind == "STEP_OUTPUT":
                 producer_id, output_name = str(source_ref).split(".", 1)
                 producer_output = outputs.get(str(source_ref))
@@ -637,7 +640,7 @@ def build_fragment_first_steps(
                         "source_kind": "DATA_ANALYSIS_ARTIFACT",
                         "source_ref": str(artifact_ref["object_id"]),
                         "data_type": "structure_artifact",
-                        "expected_format_id": artifact_ref.get("format_id"),
+                        "expected_format_id": str(artifact_ref.get("format_id") or "UNDECLARED"),
                         "expected_sha256": str(artifact_ref.get("sha256") or ""),
                     })
             elif source_kind == "MANIFEST_EVIDENCE":
