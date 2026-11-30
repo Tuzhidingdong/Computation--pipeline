@@ -338,6 +338,34 @@ def _setup_project(tmp_path: Path, *, omit_multiplicity=False,
         "--confirmed-by", "synthetic-test-owner", "--rationale", "Confirm test-only source note",
         "--changes", json.dumps({"decision": "confirm synthetic fixture source only"}),
     ])
+    # Source-claim confirmation and owner approval are separate decisions. The
+    # synthetic fixture records an explicit owner action for this exact DOCX ID.
+    pipeline = ProjectPipeline(state_db, output_root)
+    try:
+        review = pipeline.build_manifest_evidence_review(run_id)
+        identity_items = [
+            item for item in review.get("package", {}).get("review_items", [])
+            if item.get("field_path") == "source_document.identity"
+            and item.get("category") == "OWNER_CONFIRMATION_REQUIRED"
+            and item.get("blocks_evidence_review") is True
+        ]
+        if identity_items:
+            if len(identity_items) != 1:
+                raise AssertionError("synthetic fixture expected exactly one source-document identity owner item")
+            approved = pipeline.approve_evidence_review_owner(
+                run_id,
+                field_path="source_document.identity",
+                selected_value=identity_items[0]["raw_value"],
+                approved_by="SYNTHETIC_TEST project owner",
+                rationale="SYNTHETIC_TEST: explicitly approve this exact Frozen DOCX identity.",
+            )
+            if approved.get("status") != "EVIDENCE_REVIEW_READY":
+                raise AssertionError(
+                    "synthetic fixture owner approval did not complete Evidence Review: "
+                    + json.dumps(approved.get("gate") or approved.get("diagnostics") or {}, ensure_ascii=False)
+                )
+    finally:
+        pipeline.close()
     if include_topology_evidence:
         from pipeline_contracts.scientific_planning.intent_compiler import evidence_refs as manifest_evidence_refs
         pipeline = ProjectPipeline(state_db, output_root)
