@@ -102,7 +102,7 @@ def _sha(path):
 def _write_docx(path: Path, *, include_topology: bool = False):
     text = (
         "research_question: Does the explicit Mock planning chain preserve source and Artifact identity? "
-        "task: Verify the synthetic Cu-O model's planning and provenance chain. "
+        "task: Verify the synthetic Cu-O structure's planning and provenance chain. "
         + (
             "For this test fixture, atom Cu1 and atom O1 are connected by one Cu-O coordination bond."
             if include_topology else
@@ -350,19 +350,6 @@ def _setup_project(tmp_path: Path, *, omit_multiplicity=False,
         }
         manifest["profile_field_provenance"] = {}
         manifest["profile_reconciliation"] = list(manifest.get("profile_reconciliation") or [])
-        # The topology-specific synthetic source Claim above explicitly confirms
-        # this exact model record and its own source refs; do not leave its
-        # compiler projection in a weaker, unconfirmed state.
-        for model_record in manifest.get("models", []):
-            if not isinstance(model_record, dict):
-                continue
-            record_ids = model_record.get("evidence_ids") or (
-                [model_record["evidence_id"]] if model_record.get("evidence_id") else []
-            )
-            # The synthetic fixture explicitly confirms each structured
-            # model record, but the Evidence Review still independently requires
-            # every referenced EvidenceRef to exist in the exact frozen source set.
-            model_record["status"] = "CONFIRMED"
         pipeline.lifecycle.update_manifest(run_id, manifest)
         manifest_path = output_root / run_id / "manifest.json"
         manifest_path.write_text(
@@ -399,17 +386,9 @@ def _setup_project(tmp_path: Path, *, omit_multiplicity=False,
                 rationale="SYNTHETIC_TEST: explicitly approve this exact Frozen DOCX identity.",
             )
             if approved.get("status") != "EVIDENCE_REVIEW_READY":
-                debug_items = [
-                    item for item in (approved.get("package") or {}).get("review_items", [])
-                    if item.get("field_path") == "models"
-                ]
                 raise AssertionError(
                     "synthetic fixture owner approval did not complete Evidence Review: "
-                    + json.dumps({
-                        "gate": approved.get("gate") or approved.get("diagnostics") or {},
-                        "model_review_items": debug_items,
-                        "lifecycle_models": pipeline.lifecycle.manifest(run_id).get("models"),
-                    }, ensure_ascii=False)
+                    + json.dumps(approved.get("gate") or approved.get("diagnostics") or {}, ensure_ascii=False)
                 )
     finally:
         pipeline.close()
