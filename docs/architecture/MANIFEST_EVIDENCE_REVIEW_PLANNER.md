@@ -118,6 +118,8 @@ A single source-backed but unconfirmed value is not automatically promoted to **
 
 Two existing input forms are supported.
 
+The Manifest's own source identity is also treated as an owner-controlled baseline. The exact `source_document.file_name` + `source_document.sha256` pair must have a current `source_document.identity` owner approval. Hash validation establishes byte identity; it does not establish that the owner selected that file as the governing project input. A declared `project.plan_version` (and any explicit source-document `version`, `document_version`, or `revision`) is separately listed for owner confirmation.
+
 1. **planning_input.owner_approvals[]** may carry an explicit owner record. The record must contain **approval_id**, **field_path**, **selected_value** (or **value**), an approved status, **approved_by**, **rationale**, both exact SHA-256 values, and EvidenceRef IDs that resolve in the current package. A stale SHA or missing EvidenceRef is rejected.
 2. Existing Manifest **confirmed_resolutions** are accepted only when at least one **project_decision_records[]** entry repeats the **exact same complete resolution mapping** and supplies non-empty **confirmed_by** and **rationale**. A bare resolution map is not an approval.
 
