@@ -1083,6 +1083,13 @@ class ProjectPipeline:
                         "idempotent_reuse": True,
                     }
             mode = "SPECIFIED"
+        if mode == "SPECIFIED" and set(requested_ids) == {
+            str(item.get("target_id")) for item in inventory.get("targets", [])
+        }:
+            # Appending the final remaining target is semantically ALL; the
+            # Selection schema intentionally forbids a redundant full SPECIFIED list.
+            mode = "ALL"
+            requested_ids = []
         revision = int(prior_revisions[-1].stem.rsplit("_", 1)[-1]) + 1 if prior_revisions else 1
         selection = create_selection_record(
             inventory, mode=mode, target_ids=requested_ids,
@@ -1576,6 +1583,12 @@ class ProjectPipeline:
         root = self._run_root(run_id)
         inventory = dict(scope["inventory"])
         selection = dict(scope["selection"])
+        config = dict(model_config or {})
+        if "model_specs" in config or "plugin_config" in config:
+            raise ValueError(
+                "target-scoped generation requires Manifest-first ModelRecipe planning; "
+                "legacy hand-authored ModelSpec/plugin_config overrides cannot be replayed across targets"
+            )
         parent_manifest_path = (root / "manifest.json").resolve(strict=True)
         parent_manifest = _load_json_mapping(parent_manifest_path, label="parent Project Run Manifest")
         parent_manifest_sha = _sha256(parent_manifest_path)
@@ -1769,6 +1782,12 @@ class ProjectPipeline:
                 target_manifest["systems"] = []
                 target_manifest["models"] = []
                 target_manifest[destination_group] = [raw_target]
+                target_manifest["evidence"] = [
+                    copy.deepcopy(dict(item))
+                    for item in parent_manifest.get("evidence", [])
+                    if isinstance(item, Mapping)
+                    and str(item.get("evidence_id") or "") in target_evidence_ids
+                ]
                 filtered_claims = []
                 for claim in parent_manifest.get("claims", []):
                     if not isinstance(claim, Mapping):
@@ -1820,8 +1839,6 @@ class ProjectPipeline:
                     "source_record_sha256": canonical_sha256(raw_target),
                     "source_evidence_ids": sorted(target_evidence_ids),
                 }
-                target_manifest["target_scope_projection"] = projection
-
                 child_run_id = self.lifecycle.create(project_id, target_manifest)
                 child_root = self._run_root(child_run_id)
                 child_root.mkdir(parents=True, exist_ok=False)
@@ -1835,6 +1852,12 @@ class ProjectPipeline:
                 child_profile_sha = _sha256(child_profile_path)
                 child_manifest_path = _write_json(child_root / "manifest.json", target_manifest)
                 child_manifest_sha = _sha256(child_manifest_path)
+                _write_json(child_root / "revision.json", {
+                    "project_run_id": child_run_id,
+                    "parent_project_run_id": run_id,
+                    "revision_type": "TARGET_SCOPE_PROJECTION",
+                    "target_scope_projection": projection,
+                })
                 _write_json(child_root / "source_lineage.json", {
                     "project_run_id": child_run_id,
                     "project_id": project_id,
