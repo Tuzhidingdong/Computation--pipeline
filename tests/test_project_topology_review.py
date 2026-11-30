@@ -24,6 +24,11 @@ def _review_ready_run(tmp_path: Path):
             "size_bytes": len(docx_bytes),
         },
         "evidence": [{"evidence_id": "ev-topology-scope", "source": {"paragraph": 4}}],
+        "confirmations": [{
+            "evidence_ids": ["ev-topology-scope"],
+            "confirmed_by": "synthetic-reviewer",
+            "rationale": "SYNTHETIC_TEST confirm the Frozen DOCX paragraph.",
+        }],
         "claims": [],
     }
     run_id = pipeline.lifecycle.create(project_id, manifest)
