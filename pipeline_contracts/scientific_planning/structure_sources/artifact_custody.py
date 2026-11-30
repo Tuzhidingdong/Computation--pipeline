@@ -469,6 +469,32 @@ def _validate_sidecar(payload: Any, context: ProjectRunContext) -> dict[str, Any
             raise ArtifactCustodyError("source-reference sidecar entry lacks its stable source key or Artifact ID")
         if key in seen:
             raise ArtifactCustodyError("source-reference sidecar contains a duplicate source key")
+        descriptor = entry.get("source_descriptor")
+        descriptor_sha = entry.get("source_descriptor_sha256")
+        if (
+            not isinstance(descriptor, Mapping)
+            or not _is_sha256(descriptor_sha)
+            or _json_sha256(descriptor) != descriptor_sha.lower()
+        ):
+            raise ArtifactCustodyError("source descriptor SHA-256 mismatch in Project Run sidecar")
+        if descriptor.get("source_sha256") != entry.get("source_sha256"):
+            raise ArtifactCustodyError("source descriptor and sidecar entry SHA-256 differ")
+        evidence = entry.get("source_evidence_ref")
+        if not isinstance(evidence, Mapping) or evidence.get("source_sha256") != entry.get("source_sha256"):
+            raise ArtifactCustodyError("source EvidenceRef does not match the registered source-byte SHA-256")
+        observations = entry.get("observations", [])
+        if not isinstance(observations, list):
+            raise ArtifactCustodyError("source-reference observations must be a list")
+        for observation in observations:
+            if not isinstance(observation, Mapping):
+                raise ArtifactCustodyError("source-reference observation is malformed")
+            observation_sha = observation.get("observation_sha256")
+            observation_body = {
+                name: value for name, value in observation.items()
+                if name != "observation_sha256"
+            }
+            if not _is_sha256(observation_sha) or _json_sha256(observation_body) != observation_sha.lower():
+                raise ArtifactCustodyError("source-reference observation SHA-256 mismatch")
         seen.add(key)
     return payload
 
@@ -758,11 +784,61 @@ def register_source_bytes(
         None,
     )
     if existing is not None:
-        if existing.get("source_descriptor") != descriptor:
+        previous = existing.get("source_descriptor")
+        if not isinstance(previous, Mapping):
+            raise ArtifactCustodyError("existing Project Run source descriptor is malformed")
+        immutable_fields = (
+            "source_record_type", "source_record_id", "source_uri",
+            "source_filename", "source_format", "license", "source_sha256",
+            "byte_size", "source_class",
+        )
+        conflicts = [
+            name for name in immutable_fields
+            if previous.get(name) != descriptor.get(name)
+        ]
+        previous_evidence = existing.get("source_evidence_ref")
+        if (
+            not isinstance(previous_evidence, Mapping)
+            or previous_evidence.get("source_sha256") != source_sha
+            or previous_evidence.get("source_uri") != uri
+        ):
+            conflicts.append("source_evidence_ref")
+        if conflicts:
             raise ArtifactCustodyError(
-                "same source record ID + byte SHA already exists in this Project Run "
-                "with conflicting query/evidence/source metadata"
+                "same source record ID + byte SHA has conflicting immutable source metadata: "
+                + ", ".join(sorted(set(conflicts)))
             )
+
+        # Re-open and verify before reusing the existing Artifact ID. Preserve the
+        # first descriptor as the canonical source record and append distinct
+        # query/retrieval observations without registering a second Artifact.
+        verified = read_verified_source_artifact(
+            project_root,
+            str(existing["artifact_id"]),
+            expected_sha256=source_sha,
+            project_run_context=project_context,
+            api=binding,
+            max_source_bytes=max_source_bytes,
+        )
+        observation_body = {
+            "query_context": query_record,
+            "retrieved_at_utc": retrieved_at,
+            "source_metadata": metadata_record,
+            "source_evidence_ref": evidence,
+        }
+        observation = dict(observation_body)
+        observation["observation_sha256"] = _json_sha256(observation_body)
+        observations = list(existing.get("observations") or [])
+        if observation not in observations:
+            updated_existing = dict(existing)
+            updated_existing["observations"] = observations + [observation]
+            updated_entries = [
+                updated_existing if item.get("source_reference_key") == key else item
+                for item in sidecar["entries"]
+            ]
+            updated_sidecar = dict(sidecar)
+            updated_sidecar["entries"] = updated_entries
+            _write_sidecar(project_context, run_root, updated_sidecar)
         return read_verified_source_artifact(
             project_root,
             str(existing["artifact_id"]),
