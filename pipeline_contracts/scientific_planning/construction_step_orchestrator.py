@@ -465,7 +465,10 @@ def _verify_cached_receipt(receipt: Mapping[str, Any], output_root: Path) -> lis
     for output in receipt.get("outputs") or []:
         if not isinstance(output, Mapping):
             raise ConstructionStepError("STALE_STEP_OUTPUT_SHA", "Cached step receipt has a malformed output record.")
-        path = _contained_file(output_root, output.get("path"), label="cached step output")
+        try:
+            path = _contained_file(output_root, output.get("path"), label="cached step output")
+        except ConstructionStepError as exc:
+            raise ConstructionStepError("STALE_STEP_OUTPUT_SHA", f"Cached output is missing or unsafe: {output.get('path')}") from exc
         if sha256_file(path) != output.get("sha256"):
             raise ConstructionStepError("STALE_STEP_OUTPUT_SHA", f"Cached output SHA mismatch: {path}")
         verified.append(dict(output))
@@ -653,11 +656,15 @@ def orchestrate_model_recipe_dag(
         }
 
     root = Path(output_dir).expanduser().resolve()
-    if root.exists() and (not root.is_dir() or any(root.iterdir())):
+    allowed_existing = {"receipts", "steps", "orchestration_receipts"}
+    if root.exists() and (
+        not root.is_dir()
+        or any(item.name not in allowed_existing for item in root.iterdir())
+    ):
         return {
             "status": "FAILED_VALIDATION", "candidate_structures": [],
             "provenance": {"recipe_id": model_recipe.get("recipe_id"), "recipe_sha256": recipe_sha},
-            "diagnostics": [{"code": "OUTPUT_DIRECTORY_NOT_EMPTY", "message": "output_dir must be absent or empty; previous run data is immutable."}],
+            "diagnostics": [{"code": "OUTPUT_DIRECTORY_NOT_EMPTY", "message": "output_dir contains files not owned by the construction-step orchestrator."}],
         }
     if not callable(operation_runner):
         return {"status": "IMPLEMENTATION_GAP", "candidate_structures": [], "diagnostics": [{"code": "OPERATION_RUNNER_UNAVAILABLE", "message": "No registered operation runner was supplied."}]}
@@ -693,6 +700,9 @@ def orchestrate_model_recipe_dag(
                 cached = _verify_cached_receipt(prior_receipt, root)
                 for record in cached:
                     outputs_by_ref[f"{step_id}.{record['output_name']}"] = record
+                prior_receipt = dict(prior_receipt)
+                prior_receipt["receipt_path"] = str(prior_paths[-1].resolve())
+                prior_receipt["receipt_sha256"] = sha256_file(prior_paths[-1])
                 receipts.append(prior_receipt)
                 states[step_id] = "SUCCEEDED"
                 continue
@@ -883,8 +893,9 @@ def orchestrate_model_recipe_dag(
         },
         "diagnostics": diagnostics,
     }
-    summary_path = root / "orchestration_receipt.json"
     try:
+        summary_key = canonical_sha256(summary)
+        summary_path = root / "orchestration_receipts" / f"{summary_key[:24]}.json"
         summary_sha = _write_immutable_json(summary_path, summary)
         summary["provenance"]["orchestration_receipt_path"] = str(summary_path.resolve())
         summary["provenance"]["orchestration_receipt_sha256"] = summary_sha
