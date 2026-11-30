@@ -665,6 +665,7 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                 manifest = {
                     "schema_version": "1.0.0",
                     "project": {"project_id": "synthetic-source-revision", "source_format": "docx"},
+                    "compilation_status": "NEEDS_REVIEW",
                     "systems": [], "models": [], "method": {}, "tasks": [],
                     "source_document": {
                         "file_name": "source.docx", "sha256": frozen_sha,
@@ -794,6 +795,7 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                 manifest = {
                     "schema_version": "1.0.0",
                     "project": {"project_id": "synthetic-approval", "source_format": "docx"},
+                    "compilation_status": "NEEDS_REVIEW",
                     "systems": [], "models": [], "method": {}, "tasks": [],
                     "source_document": {
                         "file_name": "synthetic-frozen.docx",
@@ -844,9 +846,24 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                     "manifest_path": str(parent_root / "manifest.json"),
                     "manifest_sha256": _sha(parent_root / "manifest.json"),
                 })
-                pipeline.lifecycle.transition(parent_id, "EVIDENCE_REVIEW", "RUNNING", outputs={
-                    "reviewed": True,
-                })
+                pipeline.lifecycle.transition(parent_id, "EVIDENCE_REVIEW", "RUNNING", outputs={})
+                parent_review = pipeline.build_manifest_evidence_review(parent_id)
+                identity_items = [
+                    item for item in (parent_review.get("package") or {}).get("review_items", [])
+                    if item.get("field_path") == "source_document.identity"
+                    and item.get("category") == "OWNER_CONFIRMATION_REQUIRED"
+                    and item.get("blocks_evidence_review") is True
+                ]
+                self.assertEqual(len(identity_items), 1, msg=json.dumps(
+                    parent_review.get("gate") or parent_review.get("diagnostics"), ensure_ascii=False
+                ))
+                pipeline.approve_evidence_review_owner(
+                    parent_id,
+                    field_path="source_document.identity",
+                    selected_value=identity_items[0]["raw_value"],
+                    approved_by="SYNTHETIC_TEST project owner",
+                    rationale="SYNTHETIC_TEST: approve this exact Frozen DOCX identity.",
+                )
 
                 dossier = {
                     "schema_version": "1.0",
