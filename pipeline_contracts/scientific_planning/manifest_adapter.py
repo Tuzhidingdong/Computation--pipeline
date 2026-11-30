@@ -171,7 +171,11 @@ def _build_evidence_refs(
             unresolved.append({
                 "source_manifest_path": path,
                 "raw_value": deepcopy(dict(raw)),
-                "reason": f"{source_type} SHA-256 is missing or invalid; EvidenceRef source_sha256 cannot be asserted.",
+                "reason": (
+                    "Frozen DOCX SHA-256 is missing or invalid; EvidenceRef source_sha256 cannot be asserted."
+                    if source_type == "document" else
+                    "Owner Intake SHA-256 is missing or invalid; EvidenceRef source_sha256 cannot be asserted."
+                ),
                 "evidence_ids": [evidence_id],
             })
             continue
@@ -198,7 +202,11 @@ def _build_evidence_refs(
             unresolved.append({
                 "source_manifest_path": path,
                 "raw_value": deepcopy(dict(raw)),
-                "reason": "No verifiable source locator is present; no locator was fabricated.",
+                "reason": (
+                    "No verifiable DOCX paragraph/table or explicit locator is present; no locator was fabricated."
+                    if source_type == "document" else
+                    "No verifiable Owner Intake field/record locator is present; no locator was fabricated."
+                ),
                 "evidence_ids": [evidence_id],
             })
             continue
