@@ -1645,7 +1645,21 @@ class TestScientificReasoningVerticalSliceE2E(unittest.TestCase):
                 # not a ModelRecipe decision for Task2. Keep it attached to the
                 # exact child revision; normal Task4 planning will route it through
                 # the existing Planning Core decision_overrides boundary.
-                self.assertEqual(approved["planning_status"], "APPROVAL_ATTACHED")
+                self.assertEqual(
+                    approved["planning_status"], "APPROVAL_ATTACHED",
+                    msg=json.dumps({
+                        "planning_status": approved.get("planning_status"),
+                        "child_review": {
+                            "status": (approved.get("planning_revision") or {}).get("evidence_review", {}).get("status"),
+                            "gate": (approved.get("planning_revision") or {}).get("evidence_review", {}).get("gate"),
+                            "diagnostics": (approved.get("planning_revision") or {}).get("evidence_review", {}).get("diagnostics"),
+                            "rejected_decisions": (
+                                (((approved.get("planning_revision") or {}).get("evidence_review") or {}).get("package") or {})
+                                .get("gate", {}).get("rejected_decisions", [])
+                            ),
+                        },
+                    }, ensure_ascii=False, default=str),
+                )
                 child_model_generate = pipeline.lifecycle.stage(child_id, "MODEL_GENERATE")
                 self.assertEqual(child_model_generate["status"], "PENDING")
                 self.assertNotIn("planning_bundle_path", child_model_generate["outputs"])
