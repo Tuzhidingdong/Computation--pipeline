@@ -29,9 +29,10 @@ def _source(root: Path, filename: str, payload: bytes, artifact_id: str, evidenc
     }
     evidence = {
         "evidence_id": evidence_id,
-        "uri": f"fixture://{filename}",
-        "sha256": digest,
-        "kind": "SYNTHETIC_SOURCE_FIXTURE",
+        "source_type": "document",
+        "source_uri": "fixture://synthetic-upstream-document",
+        "source_sha256": "f" * 64,
+        "locator": {"kind": "fixture", "value": filename},
     }
     return artifact, evidence
 
@@ -51,18 +52,71 @@ def _inputs(tmp_path: Path):
     )
     topology_evidence = {
         "evidence_id": "ev-topology",
-        "uri": "fixture://synthetic-explicit-topology",
-        "sha256": "a" * 64,
-        "kind": "SYNTHETIC_CONSTRAINT_FIXTURE",
+        "source_type": "document",
+        "source_uri": "fixture://synthetic-explicit-topology",
+        "source_sha256": "a" * 64,
+        "locator": {"kind": "fixture", "value": "topology option"},
     }
     plan = {
         "schema_version": "component_plan/1.0.0",
-        "component_plan_id": "component-plan-fixture-01",
-        "target_id": "target-fixture-01",
+        "plan_id": "component-plan-" + "1" * 24,
+        "plan_sha256": "",
+        "status": "PLANNED_UNAPPROVED",
+        "target": {"target_id": "target-fixture-01", "name": "Synthetic heterometal target", "role": "coordination-complex model"},
+        "model_family": "COORDINATION_COMPLEX",
+        "scientific_role": "SYNTHETIC_TEST heterometal topology fixture",
+        "composition": {"C": 1, "Cu": 1, "O": 2, "Sn": 1},
+        "component_roles": [{
+            "role": "source fragments",
+            "description": "Synthetic source-backed FragmentRecord test inputs",
+            "evidence_ids": ["ev-cu", "ev-sn", "ev-ligand"],
+        }],
+        "topology_intent": "Exercise a source-authorized bridging coordination graph.",
+        "allowed_operation_intents": ["extract_source_fragments", "assemble_fragment_topology", "validate_candidate_topology"],
+        "candidate_requests": [{
+            "request_id": "candidate-request-001",
+            "operation_id": "extract_source_fragments",
+            "intent": "Extract exact source atom identities and internal connectivity.",
+            "parameter_paths": ["source_artifact_refs"],
+            "evidence_ids": ["ev-cu", "ev-sn", "ev-ligand"],
+        }],
+        "source_facts": [],
+        "policy_choices": [],
+        "constraints": [{
+            "field_path": "topology",
+            "description": "Only enumerate the explicitly source-backed bridging option in this fixture.",
+            "source_kind": "EVIDENCE_REF",
+            "source_ref": "ev-topology",
+            "evidence_ids": ["ev-topology"],
+        }],
+        "parameter_sources": [],
+        "uncertainty_slots": [{
+            "field_path": "electronic_state.oxidation_states",
+            "status": "AMBIGUOUS",
+            "reason": "Synthetic fixture deliberately leaves oxidation state unresolved.",
+            "evidence_ids": [],
+            "required_to_proceed": False,
+        }],
+        "decision_record_refs": [],
         "source_evidence_refs": [cu_evidence, sn_evidence, ligand_evidence, topology_evidence],
-        "source_artifact_refs": [cu_artifact, sn_artifact, ligand_artifact],
-        "uncertainty_slots": ["oxidation_state"],
+        "source_artifact_refs": [
+            {"artifact_id": cu_artifact["artifact_id"], "sha256": cu_artifact["sha256"]},
+            {"artifact_id": sn_artifact["artifact_id"], "sha256": sn_artifact["sha256"]},
+            {"artifact_id": ligand_artifact["artifact_id"], "sha256": ligand_artifact["sha256"]},
+        ],
+        "provenance": {
+            "project_id": "SYNTHETIC_TEST-project",
+            "project_run_id": "SYNTHETIC_TEST-run",
+            "manifest_sha256": "1" * 64,
+            "frozen_docx_sha256": "2" * 64,
+            "profile_sha256": "3" * 64,
+            "inventory_sha256": "4" * 64,
+            "selection_sha256": "5" * 64,
+            "input_context_sha256": "6" * 64,
+            "compiler": "pipeline.semantic_component_plan/1.0.0",
+        },
     }
+    _rehash_plan(plan)
     fragments = [
         {
             "schema_version": "fragment_record/1.0.0",
@@ -135,8 +189,22 @@ def _inputs(tmp_path: Path):
             },
         },
     ]
-    plan["allowed_candidate_space"] = {
+    return plan, fragments
+
+
+def _rehash_plan(plan):
+    body = {key: value for key, value in plan.items() if key != "plan_sha256"}
+    plan["plan_sha256"] = hashlib.sha256(
+        json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    ).hexdigest()
+    return plan
+
+
+def _candidate_space(plan):
+    return {
         "schema_version": CANDIDATE_SPACE_SCHEMA_VERSION,
+        "parent_component_plan_id": plan["plan_id"],
+        "parent_component_plan_sha256": plan["plan_sha256"],
         "topology_options": [{
             "option_id": "bridging-two-metal-explicit",
             "coordination_mode": "bridging",
@@ -159,12 +227,18 @@ def _inputs(tmp_path: Path):
             ],
         }],
     }
-    return plan, fragments
+
+
+def _rebind_space(plan, space):
+    space["parent_component_plan_id"] = plan["plan_id"]
+    space["parent_component_plan_sha256"] = plan["plan_sha256"]
+    return space
 
 
 def test_source_backed_fixture_preserves_lineage_unknown_state_and_repeatability(tmp_path):
     plan, fragments = _inputs(tmp_path)
-    first = generate_structure_candidates(plan, fragments)
+    candidate_space = _candidate_space(plan)
+    first = generate_structure_candidates(plan, fragments, candidate_space=candidate_space)
     second = generate_structure_candidates(plan, fragments)
 
     assert first["schema_version"] == STRUCTURE_CANDIDATE_SET_SCHEMA_VERSION
@@ -266,7 +340,7 @@ def test_provenance_graph_and_donor_failures_are_precise(tmp_path, mutate, expec
 
 def test_unknown_evidence_in_topology_option_is_rejected(tmp_path):
     plan, fragments = _inputs(tmp_path)
-    plan["allowed_candidate_space"]["topology_options"][0]["provenance"]["evidence_ref_ids"] = ["not-in-plan"]
+    candidate_space["topology_options"][0]["provenance"]["evidence_ref_ids"] = ["not-in-plan"]
     result = generate_structure_candidates(plan, fragments)
     assert result["status"] == "UNKNOWN_EVIDENCE_REF"
 
@@ -295,7 +369,7 @@ def test_candidate_space_limit_is_reported_as_partial_not_as_complete(tmp_path):
     alternative["edge_slots"][0]["allowed_donor_atom_ids"] = ["o-1"]
     alternative["edge_slots"][1]["allowed_donor_atom_ids"] = ["o-0"]
     plan["allowed_candidate_space"]["topology_options"].append(alternative)
-    result = generate_structure_candidates(plan, fragments, limits={"max_candidates": 1})
+    result = generate_structure_candidates(plan, fragments, candidate_space=candidate_space, limits={"max_candidates": 1})
     assert result["status"] == "PARTIAL_CANDIDATES_READY"
     assert result["generation"]["truncated"] is True
     assert any(
@@ -319,14 +393,34 @@ def test_charge_and_spin_hypotheses_need_provenance_but_no_parity_filter(tmp_pat
     assert state["multiplicity"] == {"value": 2, "status": "SOURCE_OR_APPROVED_INPUT"}
 
 
+def _decision_record():
+    return {
+        "decision_id": "decision-spin",
+        "subject": "target-fixture-01 multiplicity",
+        "selection_mode": "A_EVIDENCE_OR_APPROVED_FACT",
+        "status": "APPROVED_BY_USER",
+        "selected_value": 1,
+        "source_evidence_refs": [],
+        "applicable_scope": "target-fixture-01",
+        "candidates": [{"candidate_id": "singlet", "value": 1}],
+        "excluded_candidates": [],
+        "assumptions": [],
+        "uncertainties": [],
+        "requires_user_approval": True,
+        "approval_ref": {
+            "object_type": "UserApproval",
+            "object_id": "approval-fixture-spin",
+            "schema_version": "1.0.0",
+            "sha256": "7" * 64,
+        },
+    }
+
+
 def test_approved_decision_record_can_support_an_explicit_option(tmp_path):
     plan, fragments = _inputs(tmp_path)
-    plan["approved_decision_records"] = [{
-        "decision_id": "decision-spin",
-        "status": "APPROVED_BY_USER",
-        "approval_ref": "user-approval-123",
-        "selected_value": 1,
-    }]
+    plan["decision_record_refs"] = ["decision-spin"]
+    _rehash_plan(plan)
+    _rebind_space(plan, candidate_space)
     plan["allowed_candidate_space"]["electronic_state_options"] = [{
         "option_id": "approved-charge-spin",
         "formal_charge": 4,
@@ -361,7 +455,7 @@ def test_builder_handoff_matches_the_exact_reviewed_pr84_schema(tmp_path):
             },
         }
     }
-    result = generate_structure_candidates(plan, fragments, builder_context=context)
+    result = generate_structure_candidates(plan, fragments, candidate_space=candidate_space, builder_context=context)
     request = result["candidates"][0]["builder_request"]
     assert request["status"] == "READY_FOR_EXISTING_BUILDER"
     args = request["arguments"]
@@ -381,6 +475,7 @@ def test_builder_stays_blocked_when_any_required_scientific_field_is_unknown(tmp
     result = generate_structure_candidates(
         plan,
         fragments,
+        candidate_space=candidate_space,
         builder_context={
             "geometry_seed": {
                 "path": str(seed),
