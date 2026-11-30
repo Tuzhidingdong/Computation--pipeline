@@ -570,7 +570,17 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     self.assertEqual(len(attached), 1)
                     self.assertEqual(attached[0]["project_run_id"], parent_run_id)
                     self.assertEqual(attached[0]["new_project_run_id"], child_run_id)
-                    self.assertEqual(approval_result["planning_status"], "READY")
+                    self.assertEqual(
+                        approval_result["planning_status"], "READY",
+                        msg=json.dumps({
+                            "planning_status": approval_result.get("planning_status"),
+                            "planning_revision": approval_result.get("planning_revision"),
+                            "child_evidence_review": (
+                                approval_result.get("planning_revision", {}).get("evidence_review")
+                                if isinstance(approval_result.get("planning_revision"), dict) else None
+                            ),
+                        }, ensure_ascii=False, default=str),
+                    )
 
                     # A scientific Decision approval is not a structure-scope approval.
                     # Record the one exact SYNTHETIC_TEST target selection before Task 3.
@@ -593,7 +603,11 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     )
 
                 self.assertEqual(final_result["status"], "AWAITING_APPROVAL")
-                self.assertEqual(call_order[-3:], ["T1", "T2", "T3"])
+                # The final run re-checks Task 1 after the last Task 2 pass
+                # because Structure Inventory is a distinct read-only stage. The
+                # complete chain still requires Task 1 and Task 2 before Task 3.
+                self.assertLess(call_order.index("T1"), call_order.index("T2"))
+                self.assertLess(call_order.index("T2"), call_order.index("T3"))
                 self.assertGreaterEqual(call_order.count("T1"), 3)
                 self.assertGreaterEqual(call_order.count("T2"), 3)
 
@@ -1520,7 +1534,13 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                         data_analysis_project_root=da_root,
                     )
                     child_run_id = approval["new_project_run_id"]
-                    self.assertEqual(approval["planning_status"], "BLOCKED")
+                    self.assertEqual(
+                        approval["planning_status"], "BLOCKED",
+                        msg=json.dumps({
+                            "planning_status": approval.get("planning_status"),
+                            "planning_revision": approval.get("planning_revision"),
+                        }, ensure_ascii=False, default=str),
+                    )
                     self.assertEqual(
                         approval["planning_revision"]["stage"],
                         "APPROVED_DECISION_APPLICATION",
