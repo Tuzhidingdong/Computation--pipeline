@@ -119,13 +119,21 @@ def _write_docx(path: Path, *, include_topology: bool = False):
     return path
 
 
-def _write_extxyz(path: Path, *, cell=20.0, pbc="F F F", atoms=None):
+def _write_extxyz(path: Path, *, cell=20.0, pbc="F F F", atoms=None,
+                 include_atom_ids: bool = False):
     atoms = atoms or [("Cu", (0.0, 0.0, 0.0)), ("O", (2.0, 0.0, 0.0))]
+    properties = "species:S:1:pos:R:3"
+    if include_atom_ids:
+        properties += ":atom_id:S:1"
     lines = [
         str(len(atoms)),
-        f'Lattice="{cell} 0 0 0 {cell} 0 0 0 {cell}" Properties=species:S:1:pos:R:3 pbc="{pbc}"',
+        f'Lattice="{cell} 0 0 0 {cell} 0 0 0 {cell}" Properties={properties} pbc="{pbc}"',
     ]
-    lines.extend(f"{symbol} {x} {y} {z}" for symbol, (x, y, z) in atoms)
+    symbol_counts = {}
+    for symbol, (x, y, z) in atoms:
+        symbol_counts[symbol] = symbol_counts.get(symbol, 0) + 1
+        suffix = f" {symbol}{symbol_counts[symbol]}" if include_atom_ids else ""
+        lines.append(f"{symbol} {x} {y} {z}{suffix}")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
@@ -258,7 +266,10 @@ def _setup_project(tmp_path: Path, *, omit_multiplicity=False,
     global _CURRENT_API
     api = PlanningFakeDataAnalysis()
     root = tmp_path
-    structure_path = _write_extxyz(root / "data" / "input_structure.extxyz")
+    structure_path = _write_extxyz(
+        root / "data" / "input_structure.extxyz",
+        include_atom_ids=include_topology_evidence,
+    )
     artifact_id = "registered-structure-001"
     api.files[artifact_id] = structure_path.resolve()
     profile_path = root / "project_profile.json"
