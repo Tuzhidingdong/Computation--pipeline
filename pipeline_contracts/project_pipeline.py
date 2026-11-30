@@ -2191,12 +2191,18 @@ class ProjectPipeline:
                 project_profile_path=project_profile_path,
                 data_analysis_project_root=data_analysis_project_root,
             )
-        evidence_review = self.build_manifest_evidence_review(
-            run_id,
-            capability_routes=config.get("capability_routes"),
-        )
-        if evidence_review.get("status") != "EVIDENCE_REVIEW_READY":
-            return persist_evidence_review_block(evidence_review)
+        # The pre-existing plugin_config -> Manifest ModelSpec compiler is a
+        # separate compatibility route, not the normal Manifest -> Task 1 ->
+        # Task 2 flow integrated by Issue #62. Preserve its established compiler
+        # and provenance gates; the new Project Evidence Review gate applies to
+        # normal planning and explicit ad-hoc ModelSpec overrides.
+        if not legacy_manifest_compilation:
+            evidence_review = self.build_manifest_evidence_review(
+                run_id,
+                capability_routes=config.get("capability_routes"),
+            )
+            if evidence_review.get("status") != "EVIDENCE_REVIEW_READY":
+                return persist_evidence_review_block(evidence_review)
         if blocking:
             raise RuntimeError("model generation blocked by Manifest diagnostics that explicitly block execution")
         if manifest.get("unresolved_definitions") and legacy_override:
