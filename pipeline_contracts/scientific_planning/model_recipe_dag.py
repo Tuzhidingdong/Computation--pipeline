@@ -682,17 +682,21 @@ def build_fragment_first_steps(
                         "preserve_rigid_body_transform_provenance", "enumeration_policy",
                         "must_preserve_declared_invariants", "requires_compatible_physical_calculator",
                         "requires_compatible_calculator", "must_not_rank_by_nonphysical_construction_scores"}:
-                import hashlib
-                import json
-                policy_value_sha = hashlib.sha256(
-                    json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
-                ).hexdigest()
+                from .bundle import canonical_sha256
                 source_rows.append({
                     "parameter_path": path,
                     "source_kind": "APPROVED_POLICY",
                     "policy_ref": "pipeline.structure_workflow_invariants/1.0.0",
                     "evidence_ids": [],
-                    "value_sha256": policy_value_sha,
+                    "value_sha256": canonical_sha256(value),
+                })
+            else:
+                implementation_gaps.append({
+                    "code": "MODEL_RECIPE_PARAMETER_SOURCE_MISSING",
+                    "field_path": f"model_recipe.construction_steps.{spec['step_id']}.parameters.{path}",
+                    "why_decisive": "A non-default operation parameter has no EvidenceRef, approved DecisionRecord, policy or Artifact metadata source.",
+                    "minimum_question": "Attach the existing parameter source or remove the unsupported parameter; do not invent its provenance.",
+                    "related_evidence_refs": deepcopy(list(source_evidence_refs)),
                 })
 
         validators = [{
@@ -777,6 +781,11 @@ def build_fragment_first_steps(
             ) or "No verified calculator is applicable to this exact model/method/environment.",
             "planner_action": "NOT_SCHEDULED; no energy ranking or physical-energy field is emitted.",
         })
+
+    # Serialize in the same deterministic topological order enforced by the
+    # ModelRecipe semantic validator (independent branches use step_id order).
+    step_index = {item["step_id"]: item for item in steps}
+    steps = [step_index[step_id] for step_id in stable_topological_order(steps)]
 
     return {
         "construction_steps": steps,
