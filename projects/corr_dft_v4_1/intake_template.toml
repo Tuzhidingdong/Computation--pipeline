@@ -25,6 +25,7 @@ template_version = "1.0.0"
 # model_family = "<model family; use catalog enum>"
 # objective = "<specific scientific objective>"
 # owner = "<responsible project owner>"
+# description = "<project description from the owner-approved source>"
 # source_document = "<original source filename; do not copy private file content here>"
 
 [scientific_scope]
@@ -34,7 +35,7 @@ template_version = "1.0.0"
 # protonation_products = ["<product-1>", "<product-2>"]
 # thermodynamic_only = <true-or-false>
 # included = ["<explicitly included process/state/task>"]
-# excluded = ["<explicitly excluded process/state/task>"]
+# prohibited = ["<explicitly prohibited process/state/task>"]
 # assumptions = ["<explicit, evidence-backed assumption>"]
 # scope_notes = "<limitations and interpretation boundaries>"
 
@@ -106,6 +107,7 @@ template_version = "1.0.0"
 # charge = <integer; complete model only>
 # electron_count = <integer; complete model only>
 # multiplicities = [<integer>, ...] # complete-model spin candidates
+# conditional_multiplicity = <integer; only with explicit condition and evidence>
 # source_note = "<complete-model source locator>"
 
 # -----------------------------------------------------------------------------
@@ -127,21 +129,27 @@ template_version = "1.0.0"
 # vacuum_angstrom = <number> # Å; state axes and reference surfaces
 # spin_polarized = <true-or-false>
 # smearing_method = "<method; use catalog enum>"
-# smearing_temperature_k = <number> # K
-# scf_eps_scf_ha_geometry_optimization = <number> # Ha
-# scf_eps_scf_ha_local_hessian_force = <number> # Ha
+# smearing_temperature_K = <number> # K
 # mixing_method = "<method>"
 # mixing_alpha = <number> # dimensionless, if applicable
 # max_scf_iterations = <integer> # iterations
 # geometry_optimizer = "<optimizer>"
 # force_threshold_ev_per_angstrom = <number> # eV/Å
-# local_hessian_displacement_angstrom = <number> # Å
-# local_hessian_frozen_atoms = [<stable atom IDs>] # atom IDs, not positional guesses
-# che_temperature_k = <number> # K
-# che_potential_v_vs_rhe = <number> # V vs RHE
 # sccs_dielectric = <number> # dimensionless
 # basis_sensitivity = "<basis set and exact comparison scope>"
 # method_notes = "<other method settings and source evidence>"
+
+[method.scf_eps_scf_ha]
+# geometry_optimization = <number> # Ha
+# local_hessian_force = <number> # Ha
+
+[method.local_hessian]
+# displacement_angstrom = <number> # Å
+# frozen_support_and_Cu13 = <true-or-false>
+
+[method.che]
+# temperature_K = <number> # K
+# potential_v_vs_rhe = <number> # V vs RHE>
 
 # -----------------------------------------------------------------------------
 # Work packages. Keep counts and scopes attached to their own WP.
