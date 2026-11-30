@@ -2498,9 +2498,17 @@ def prepare_manifest_model_planning(
         )
         write_immutable_json(component_plan_result_path, component_plan_result)
         component_plan_result_path = str(component_plan_result_path)
-    # plan_project_run already persisted core_planner_result at this path.
-    # Do not write the same immutable file a second time after it has consumed
-    # the planner result and constructed the PlanningBundle.
+    # plan_project_run normally persists the core result while constructing
+    # the PlanningBundle. Some established injected planning adapters only
+    # return a planning directory; create the immutable core file once in that
+    # case. If it already exists, verify equality instead of overwriting it.
+    core_result_path = planning_directory / "model_recipe_planning_result.json"
+    if core_result_path.is_file():
+        persisted_core_result = json.loads(core_result_path.read_text(encoding="utf-8"))
+        if canonical_sha256(persisted_core_result) != canonical_sha256(core_planner_result):
+            raise ValueError("persisted ModelRecipe planner result differs from the current immutable core result")
+    else:
+        write_immutable_json(core_result_path, core_planner_result)
     return {
         "status": planner_status,
         "planning": planning_result,
