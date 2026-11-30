@@ -1072,12 +1072,13 @@ def generate_structure_candidates(
         truncated = truncated or stop
         if not candidates:
             raise CandidateGenerationError("TOPOLOGY_UNSUPPORTED", "no unique candidate topology could be generated")
-        candidate_set_id = f"candidate-set-{_json_sha256({
-            'parent_component_plan_sha256': plan_sha,
-            'source_artifact_refs': artifact_refs,
-            'generator': f'{GENERATOR_ID}/{GENERATOR_VERSION}',
-            'limits': normalized_limits,
-        })[:20]}"
+        candidate_set_digest = _json_sha256({
+            "parent_component_plan_sha256": plan_sha,
+            "source_artifact_refs": artifact_refs,
+            "generator": f"{GENERATOR_ID}/{GENERATOR_VERSION}",
+            "limits": normalized_limits,
+        })
+        candidate_set_id = f"candidate-set-{candidate_set_digest[:20]}"
         unresolved = component_plan.get("uncertainty_slots", component_plan.get("missing_fields", []))
         if unresolved is None:
             unresolved = []
