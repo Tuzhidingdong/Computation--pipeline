@@ -471,6 +471,7 @@
               "kind": {
                 "enum": [
                   "page",
+                  "line",
                   "section",
                   "paragraph",
                   "table",
