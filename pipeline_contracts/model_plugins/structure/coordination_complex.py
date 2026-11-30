@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections import Counter
 import hashlib
 import importlib.metadata
+import importlib.util
 import json
 import math
 from pathlib import Path
@@ -78,6 +79,13 @@ class CoordinationComplexRecipe(TypedDict):
 
 class CoordinationComplexInputError(ValueError):
     """Explicit coordination-complex contract is incomplete or inconsistent."""
+
+
+def _installed_stk_version() -> str:
+    try:
+        return importlib.metadata.version("stk")
+    except importlib.metadata.PackageNotFoundError:
+        return "not-installed"
 
 
 def _canonical_sha256(value: Any) -> str:
@@ -275,6 +283,8 @@ def validate_coordination_complex_recipe(
         if len(atoms) != 1:
             raise CoordinationComplexInputError("the current STK MetalVertex adapter requires exactly one explicitly mapped metal atom per metal BuildingBlock")
         metal_local_id = metal["metal_atom_local_id"]
+        if metal_local_id != 0:
+            raise CoordinationComplexInputError("the STK single-atom metal BuildingBlock requires metal_atom_local_id=0")
         atom = atoms.get(metal_local_id)
         if atom is None or atom["element"] != metal["element"]:
             raise CoordinationComplexInputError(f"metals[{index}] metal_atom_local_id/element does not match its BuildingBlock atom map")
@@ -595,6 +605,7 @@ def build_explicit_coordination_complex(
             raise CoordinationComplexInputError("STK output atom IDs are not unique")
 
         atom_provenance = []
+        atom_provenance_by_output_index: dict[int, dict] = {}
         source_placement_by_output_atom: dict[int, dict] = {}
         numbers: list[int] = []
         positions: list[list[float]] = []
@@ -637,6 +648,7 @@ def build_explicit_coordination_complex(
                 "formal_charge": formal_charge,
             }
             atom_provenance.append(record)
+            atom_provenance_by_output_index[output_index] = record
             source_placement_by_output_atom[output_index] = placement
             numbers.append(int(atom.get_atomic_number()))
             positions.append(np.asarray(constructed.get_position_matrix()[output_index], dtype=float).tolist())
@@ -669,8 +681,8 @@ def build_explicit_coordination_complex(
                 continue
             left_id = int(bond.get_atom1().get_id())
             right_id = int(bond.get_atom2().get_id())
-            left = atom_provenance[left_id]
-            right = atom_provenance[right_id]
+            left = atom_provenance_by_output_index[left_id]
+            right = atom_provenance_by_output_index[right_id]
             if left["role"] == "metal" and right["role"] != "metal":
                 metal_atom, ligand_atom = left, right
             elif right["role"] == "metal" and left["role"] != "metal":
@@ -739,10 +751,10 @@ def build_explicit_coordination_complex(
         if (
             len(readback) != len(ase_atoms)
             or readback.get_chemical_symbols() != ase_atoms.get_chemical_symbols()
-            or readback.arrays.get("atom_id", []).tolist() != atom_ids
-            or not np.array_equal(readback.arrays.get("output_atom_index"), ase_atoms.arrays["output_atom_index"])
-            or not np.array_equal(readback.arrays.get("source_building_block_index"), ase_atoms.arrays["source_building_block_index"])
-            or not np.array_equal(readback.arrays.get("source_local_atom_index"), ase_atoms.arrays["source_local_atom_index"])
+            or readback.arrays["atom_id"].tolist() != atom_ids
+            or not np.array_equal(readback.arrays["output_atom_index"], ase_atoms.arrays["output_atom_index"])
+            or not np.array_equal(readback.arrays["source_building_block_index"], ase_atoms.arrays["source_building_block_index"])
+            or not np.array_equal(readback.arrays["source_local_atom_index"], ase_atoms.arrays["source_local_atom_index"])
             or readback.pbc.tolist() != [False, False, False]
             or not np.allclose(readback.cell.array, np.zeros((3, 3)), atol=0.0)
             or not np.isfinite(readback.positions).all()
@@ -873,7 +885,7 @@ def build_explicit_coordination_complex(
             "errors": [f"{type(exc).__name__}: {exc}"],
             "artifacts": [],
             "provenance": {
-                "stk_version": importlib.metadata.version("stk") if importlib.util.find_spec("stk") else "not-installed",
+                "stk_version": _installed_stk_version(),
             },
         }
 
