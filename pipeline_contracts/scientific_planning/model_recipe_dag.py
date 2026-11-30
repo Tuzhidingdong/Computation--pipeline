@@ -166,6 +166,74 @@ _ENERGY_STAGE_SPEC = {
     "parameters_key": "evaluate_physical_energy",
 }
 
+_STAGE_PROVENANCE_REQUIREMENTS = {
+    "discover_standard_structure_sources": [
+        "source_evidence_ref_ids", "query_filter_value_sha256",
+        "source_database_record_id", "source_artifact_sha256",
+    ],
+    "resolve_source_artifacts": [
+        "source_artifact_object_id", "source_artifact_sha256",
+        "parser_name_version", "normalized_structure_sha256",
+        "readback_validation_report_sha256", "atom_inventory",
+    ],
+    "extract_source_fragments": [
+        "source_artifact_object_id", "source_artifact_sha256",
+        "source_atom_ids", "fragment_atom_ids", "source_to_fragment_atom_id_map",
+        "anchor_atom_ids", "donor_atom_ids", "fragment_internal_connectivity",
+        "fragment_graph_sha256",
+    ],
+    "assemble_fragment_topology": [
+        "parent_fragment_ids", "source_to_assembled_atom_id_maps",
+        "preserved_fragment_internal_edges", "approved_coordination_edges",
+        "anchor_atom_ids", "donor_atom_ids", "assembly_transform_ids",
+        "assembled_graph_sha256",
+    ],
+    "generate_multi_start_configurations": [
+        "parent_seed_id", "placement_id", "recipe_sha256", "deterministic_random_seed",
+        "rigid_body_transform", "preserved_constraints_sha256", "output_structure_sha256",
+    ],
+    "audit_declared_invariants": [
+        "input_structure_sha256", "invariant_policy_ref", "invariant_ids",
+        "validator_version", "per_invariant_results", "audit_receipt_sha256",
+    ],
+    "run_constrained_global_exploration": [
+        "input_ensemble_sha256", "search_algorithm_version", "deterministic_random_seed",
+        "max_candidates", "max_iterations", "calculator_capability_ref",
+        "constraint_set_sha256", "search_receipt_sha256",
+    ],
+    "optimize_local_geometry": [
+        "input_structure_sha256", "output_structure_sha256",
+        "calculator_capability_ref", "method_fingerprint_sha256",
+        "charge", "multiplicity", "convergence_status", "optimization_receipt_sha256",
+    ],
+    "evaluate_physical_energy": [
+        "input_structure_sha256", "calculator_capability_ref",
+        "calculator_version", "method_fingerprint_sha256", "charge", "multiplicity",
+        "energy_value", "energy_unit", "convergence_status",
+        "calculation_receipt_sha256",
+    ],
+    "validate_candidate_geometry": [
+        "input_structure_sha256", "validator_id_version",
+        "geometry_check_ids", "per_check_results", "violations",
+        "validation_report_sha256",
+    ],
+    "validate_candidate_topology": [
+        "input_structure_sha256", "expected_graph_sha256", "candidate_graph_sha256",
+        "source_to_candidate_atom_id_map", "expected_coordination_edges",
+        "observed_coordination_edges", "validation_report_sha256",
+    ],
+    "cluster_topology_consistent_candidates": [
+        "candidate_structure_sha256s", "canonical_graph_hashes",
+        "geometry_alignment_method", "geometry_similarity_threshold",
+        "cluster_assignments", "retained_candidate_ids", "clustering_receipt_sha256",
+    ],
+    "package_review_candidates": [
+        "recipe_sha256", "candidate_ids", "source_artifact_sha256s",
+        "construction_receipt_sha256s", "validation_report_sha256s",
+        "candidate_approval_status", "review_package_sha256",
+    ],
+}
+
 def stable_topological_order(steps: Sequence[Mapping[str, Any]]) -> list[str]:
     """Return deterministic Kahn order; ties are resolved lexicographically by step_id."""
     if not isinstance(steps, Sequence) or isinstance(steps, (str, bytes)):
@@ -337,7 +405,7 @@ def validate_model_recipe_dag(
                 if len(matches) != 1:
                     raise ValueError(f"{step_id}.{output.get('output_name')} does not resolve to one registered output contract")
                 descriptor_output = matches[0]
-                for field in ("data_type", "format_id", "schema_version", "validator_operation_id"):
+                for field in ("data_type", "format_id", "schema_version", "validator_operation_id", "provenance_requirements"):
                     if output.get(field) != descriptor_output.get(field):
                         raise ValueError(f"{step_id}.{output.get('output_name')} {field} does not match the registered output contract")
                 if (
@@ -960,6 +1028,7 @@ def build_fragment_first_steps(
             "operation_id": validator_operation,
             "status": str(contract_output.get("validator_status") or "NOT_REGISTERED"),
         }]
+        provenance_requirements = list(_STAGE_PROVENANCE_REQUIREMENTS[operation_id])
         output_binding = {
             "output_name": out_name,
             "artifact_role": out_role,
@@ -968,6 +1037,7 @@ def build_fragment_first_steps(
             "schema_version": str(contract_output.get("schema_version") or "1.0.0"),
             "validator_operation_id": validator_operation,
             "candidate_state": "CANDIDATE" if operation_id == "package_review_candidates" else "INTERMEDIATE",
+            "provenance_requirements": provenance_requirements,
         }
         outputs[f"{spec['step_id']}.{out_name}"] = output_binding
         selected_capabilities.append({
@@ -1000,6 +1070,7 @@ def build_fragment_first_steps(
             "output_bindings": [output_binding],
             "validators": validators,
             "limits": deepcopy(descriptor.get("limits") or {}),
+            "provenance_contract": provenance_requirements,
             "execution_policy": {
                 "mode": "DELEGATE_TO_EXISTING_DAG_EXECUTOR" if execution_status == "EXECUTABLE" else "PLAN_ONLY",
                 "retry_policy": "NO_AUTOMATIC_RETRY",
