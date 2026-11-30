@@ -427,6 +427,117 @@ def filter_resolved_manifest_fields(
     return result, resolved_fields
 
 
+def _candidate_topology_review_contract(
+    model_recipe: Mapping[str, Any],
+    structure_mapping: Mapping[str, Any] | None,
+    manifest_evidence_refs: list[Mapping[str, Any]],
+) -> dict:
+    """Establish topology only from exact Frozen-DOCX EvidenceRefs and atom identity."""
+    topology = model_recipe.get("topology")
+    validation = model_recipe.get("validation_contract")
+    validation = validation if isinstance(validation, Mapping) else {}
+    evidence_status = str(validation.get("topology_evidence_status") or "NOT_ESTABLISHED").upper()
+    declared_refs = validation.get("topology_source_evidence_refs")
+    if not isinstance(declared_refs, list) or not declared_refs:
+        declared_refs = topology.get("source_evidence_refs") if isinstance(topology, Mapping) else None
+
+    trusted_refs = {}
+    for item in manifest_evidence_refs:
+        if not isinstance(item, Mapping):
+            continue
+        # The document-level fallback is only a pointer to a file, not evidence
+        # that any particular bond or coordination relationship was stated.
+        if "no extracted claim was treated as confirmed" in str(item.get("scope") or ""):
+            continue
+        if item.get("source_type") != "document":
+            continue
+        evidence_id = str(item.get("evidence_id") or "")
+        if evidence_id:
+            trusted_refs[evidence_id] = dict(item)
+
+    accepted_refs = []
+    seen_refs = set()
+    if isinstance(declared_refs, list):
+        for raw_ref in declared_refs:
+            if not isinstance(raw_ref, Mapping):
+                continue
+            ref = dict(raw_ref)
+            evidence_id = str(ref.get("evidence_id") or "")
+            if not evidence_id or evidence_id in seen_refs:
+                continue
+            trusted = trusted_refs.get(evidence_id)
+            if trusted is None or canonical_sha256(trusted) != canonical_sha256(ref):
+                continue
+            try:
+                validate_object(ref, "EvidenceRef")
+            except (TypeError, ValueError):
+                continue
+            accepted_refs.append(ref)
+            seen_refs.add(evidence_id)
+
+    reasons = []
+    if evidence_status != "CONFIRMED":
+        reasons.append("ModelRecipe did not mark topology as confirmed by source evidence.")
+    if not accepted_refs:
+        reasons.append("No exact topology-specific EvidenceRef from the confirmed Frozen DOCX Manifest was supplied.")
+    if not isinstance(topology, Mapping):
+        reasons.append("ModelRecipe contains no explicit topology mapping.")
+    elif not isinstance(topology.get("atoms"), list) or not isinstance(topology.get("bonds"), list):
+        reasons.append("Explicit topology must contain atom and bond lists.")
+
+    arrays = structure_mapping.get("arrays") if isinstance(structure_mapping, Mapping) else None
+    atom_ids = arrays.get("atom_id") if isinstance(arrays, Mapping) else None
+    species = structure_mapping.get("species") if isinstance(structure_mapping, Mapping) else None
+    if not isinstance(atom_ids, list) or not isinstance(species, list) or len(atom_ids) != len(species):
+        reasons.append("The read-back structure has no complete stable atom_id mapping.")
+        atom_symbols = {}
+    else:
+        atom_symbols = {str(atom_id): str(symbol) for atom_id, symbol in zip(atom_ids, species)}
+        if (
+            len(atom_symbols) != len(atom_ids)
+            or any(not atom_id for atom_id in atom_symbols)
+            or len(atom_symbols) != len(set(str(value) for value in atom_ids))
+        ):
+            reasons.append("The read-back structure atom_id mapping is not unique and complete.")
+
+    if isinstance(topology, Mapping) and isinstance(topology.get("atoms"), list):
+        declared_atoms = {}
+        for item in topology["atoms"]:
+            if not isinstance(item, Mapping):
+                reasons.append("Topology atom record is malformed.")
+                continue
+            atom_id = str(item.get("atom_id") or "")
+            element = str(item.get("element") or "")
+            if not atom_id or not element or atom_id in declared_atoms:
+                reasons.append("Topology atom IDs/elements are missing or duplicated.")
+                continue
+            declared_atoms[atom_id] = element
+        if declared_atoms != atom_symbols:
+            reasons.append("Topology atom IDs/elements do not exactly match the read-back structure.")
+    if isinstance(topology, Mapping) and isinstance(topology.get("bonds"), list):
+        for bond in topology["bonds"]:
+            if not isinstance(bond, Mapping):
+                reasons.append("Topology bond record is malformed.")
+                continue
+            first = str(bond.get("atom1") or "")
+            second = str(bond.get("atom2") or "")
+            kind = str(bond.get("kind") or "")
+            if not first or not second or first == second or not kind:
+                reasons.append("Topology bond endpoints/kind are missing or invalid.")
+                continue
+            if first not in atom_symbols or second not in atom_symbols:
+                reasons.append("Topology bond references an atom_id absent from the read-back structure.")
+
+    status = "ESTABLISHED" if not reasons else "NOT_ESTABLISHED"
+    return {
+        "topology_status": status,
+        "topology_evidence_status": "CONFIRMED" if status == "ESTABLISHED" else "NOT_ESTABLISHED",
+        "topology_review_required_before_approval": status != "ESTABLISHED",
+        "topology_source_evidence_refs": accepted_refs,
+        "topology_review_diagnostics": reasons,
+    }
+
+
 def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None = None,
                      data_analysis_api=None, data_analysis_project_root: str | Path | None = None,
                      runtime_verified_version: str | None = None,
@@ -1736,18 +1847,32 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
     current_generate_status = pipeline.lifecycle.stage(run_id, "MODEL_GENERATE")["status"]
     if not defer_model_generation and review_complete and overall in {"READY", "PLANNABLE_ONLY"} and structure_path and artifact_ref:
         candidate_id = "candidate-" + model_recipe["planning_metadata"]["object_sha256"][:16]
+        topology_contract = _candidate_topology_review_contract(
+            model_recipe, structure_mapping, refs,
+        )
+        validation_report = {
+            "status": "PASS",
+            "structure_sha256": artifact_ref["sha256"],
+            "validation_scope": "source bytes, structure parser and stable atom identity; topology is checked separately",
+            "scientific_validity": "requires human review",
+            **topology_contract,
+        }
         candidate_result = {
             "candidate_id": candidate_id, "structure_path": structure_path,
             "artifact_id": artifact_ref["artifact_id"],
             "structure_sha256": artifact_ref["sha256"],
             "artifact_ref": artifact_ref,
-            "validation_report": {
-                "status": "PASS",
-                "structure_sha256": artifact_ref["sha256"],
-                "validation_scope": "source bytes and structure parser integrity only",
-                "scientific_validity": "requires human review",
-            },
+            "validation_report": validation_report,
         }
+        unresolved_topology = []
+        if topology_contract["topology_status"] != "ESTABLISHED":
+            unresolved_topology.append({
+                "candidate_id": candidate_id,
+                "definition": "chemical connectivity / coordination topology",
+                "status": "NOT_ESTABLISHED",
+                "reason": "; ".join(topology_contract["topology_review_diagnostics"]),
+                "required_resolution": "Provide explicit topology backed by exact Frozen-DOCX EvidenceRefs, or explicitly confirm NOT_APPLICABLE during candidate approval.",
+            })
         pipeline_result = {
             "planning_mode": "scientific_planning_core",
             "status": "AWAITING_APPROVAL",
@@ -1755,6 +1880,7 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
             "review_package": {
                 "review_status": "PENDING", "candidate": candidate_result,
                 "model_recipe_sha256": model_recipe["planning_metadata"]["object_sha256"],
+                "unresolved_scientific_definitions": unresolved_topology,
                 "explicit_user_approval_required": True,
             },
         }
