@@ -105,6 +105,8 @@ class VerifiedSourceArtifact:
     source_record_id: str | None
     source_uri: str | None
     artifact_record_schema_version: str
+    artifact_record: Mapping[str, Any]
+    resolved_artifact_path: str
     artifact_ref: Mapping[str, Any]
     source_evidence_ref: Mapping[str, Any] | None
     source_descriptor: Mapping[str, Any] | None
@@ -123,11 +125,36 @@ class VerifiedSourceArtifact:
             "sha256": self.sha256,
         }
 
+    @property
+    def content_bytes(self) -> bytes:
+        """Compatibility alias for downstream source resolvers."""
+        return self.data
+
+    @property
+    def size_bytes(self) -> int:
+        """Compatibility alias matching Data_analysis Artifact records."""
+        return self.byte_size
+
+    @property
+    def format(self) -> Mapping[str, Any]:
+        """The verified Data_analysis format metadata."""
+        return self.format_metadata
+
+    @property
+    def verified_record_metadata(self) -> Mapping[str, Any]:
+        """The actual Data_analysis registry record validated against opened bytes."""
+        return self.artifact_record
+
+    @property
+    def path(self) -> str:
+        """The safe resolved storage path, not the Artifact's identity."""
+        return self.resolved_artifact_path
+
     def as_fragment_source_ref(self) -> dict[str, Any]:
-        """Return #97's source shape; its URI is a locator, never a local identity."""
+        """Return #97's locally-readable FragmentRecord.source descriptor."""
         return {
             "artifact_id": self.artifact_id,
-            "path": f"data-analysis-artifact://{self.artifact_id}",
+            "path": self.resolved_artifact_path,
             "sha256": self.sha256,
             "uri": self.source_uri,
             "size_bytes": self.byte_size,
@@ -136,6 +163,16 @@ class VerifiedSourceArtifact:
             "source_class": self.source_class,
             "source_record_id": self.source_record_id,
         }
+
+    def as_fragment_evidence_ref(self) -> dict[str, Any]:
+        """Return the separate FragmentRecord.evidence_ref payload."""
+        if self.source_evidence_ref is None:
+            raise ArtifactCustodyError("this Artifact has no Project Run EvidenceRef linkage")
+        return dict(self.source_evidence_ref)
+
+    def as_structure_candidate_artifact_ref(self) -> dict[str, str]:
+        """Return the strict #97 ComponentPlan.source_artifact_refs item."""
+        return {"artifact_id": self.artifact_id, "sha256": self.sha256}
 
     def as_candidate_fragment_source_ref(self) -> dict[str, str]:
         """Return the strict #97 Candidate fragment.source shape."""
@@ -652,9 +689,17 @@ def read_verified_source_artifact(
             f"Artifact SHA-256 does not match expected source: expected {expected_sha256}, found {record_sha}"
         )
 
-    # Resolve by Artifact ID first. The returned path is checked only as an API
-    # resolution result; bytes are always read from open_artifact, never from it.
-    resolved_path = Path(binding.resolve_artifact_path(str(root), artifact_id)).resolve(strict=True)
+    # Resolve by Artifact ID first. The path comes only from Data_analysis'
+    # own registry resolver, never from the caller. The API must keep it inside
+    # the owning project root; bytes are independently reopened via open_artifact.
+    api_path = Path(binding.resolve_artifact_path(str(root), artifact_id))
+    if api_path.is_symlink():
+        raise ArtifactCustodyError("Data_analysis resolver returned a symlinked Artifact path")
+    try:
+        resolved_path = api_path.resolve(strict=True)
+        resolved_path.relative_to(root)
+    except (OSError, ValueError) as exc:
+        raise ArtifactCustodyError("Data_analysis resolver returned an unsafe or out-of-project Artifact path") from exc
     if not resolved_path.is_file():
         raise ArtifactCustodyError("Data_analysis resolver did not return a regular Artifact file")
     with binding.open_artifact(str(root), artifact_id) as stream:
@@ -711,6 +756,8 @@ def read_verified_source_artifact(
             str(descriptor.get("source_uri")) if isinstance(descriptor, Mapping) else None
         ),
         artifact_record_schema_version=str(artifact_schema_version),
+        artifact_record=dict(record),
+        resolved_artifact_path=str(resolved_path),
         artifact_ref={
             "object_type": "DataAnalysisArtifact",
             "object_id": artifact_id,
