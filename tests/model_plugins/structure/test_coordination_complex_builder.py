@@ -10,12 +10,24 @@ import shutil
 
 import pytest
 
-stk = pytest.importorskip("stk")
-ase = pytest.importorskip("ase")
-from ase import Atoms
-from ase.data import chemical_symbols, atomic_numbers
-from ase.io import write
-import numpy as np
+try:
+    import stk
+    import ase
+    from ase import Atoms
+    from ase.data import chemical_symbols, atomic_numbers
+    from ase.io import write
+    import numpy as np
+except ImportError:
+    # The repository's unittest-discovery suite does not install optional STK.
+    # The dedicated real-library workflow installs both STK and ASE and runs
+    # these functions under pytest; unittest discovery must still import cleanly.
+    stk = None
+    ase = None
+    Atoms = None
+    chemical_symbols = {}
+    atomic_numbers = {}
+    write = None
+    np = None
 
 from pipeline_contracts.scientific_planning.contracts import validate_object
 from pipeline_contracts.scientific_planning.model_recipe_planner import (
