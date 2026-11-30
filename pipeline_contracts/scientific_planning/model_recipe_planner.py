@@ -12,7 +12,11 @@ from typing import Any
 from .bundle import canonical_sha256, seal_object
 from .contracts import PLANNING_SCHEMA_VERSION, validate_object
 from .decision_policy import evidence_gap
-from .model_recipe_dag import MODEL_RECIPE_DAG_VERSION, build_fragment_first_steps
+from .model_recipe_dag import (
+    MODEL_RECIPE_DAG_VERSION,
+    build_fragment_first_steps,
+    validate_model_recipe_dag,
+)
 
 
 _INPUT_SCHEMA = "manifest-planning-input/v1"
@@ -1292,6 +1296,11 @@ def plan_model_recipe_from_context(
         )
         try:
             validate_object(recipe, "ModelRecipe")
+            if model_type == "COORDINATION_COMPLEX":
+                validate_model_recipe_dag(
+                    recipe,
+                    capability_descriptors=operation_descriptors,
+                )
         except (TypeError, ValueError) as exc:
             return {
                 "status": "BLOCKED", "model_recipe": None,
