@@ -153,7 +153,8 @@ def test_planner_builds_source_backed_fan_out_fan_in_recipe_without_claiming_exe
     assert steps["package-candidates"]["output_bindings"][0]["candidate_state"] == "CANDIDATE"
     assert all(item["execution_status"] == "PLANNABLE_ONLY" for item in steps.values())
     assert all(item["execution_policy"]["mode"] == "PLAN_ONLY" for item in steps.values())
-    assert any(
+    assert recipe["validation_contract"]["dag_execution_adapter_status"] == "INTEGRATED_PLAN_ONLY"
+    assert not any(
         item["code"] == "MODEL_RECIPE_DAG_EXECUTOR_NOT_INTEGRATED"
         for item in result["implementation_gaps"]
     )
@@ -219,8 +220,8 @@ def test_missing_coordination_graph_is_an_evidence_gap_not_a_coordinate_request(
 def test_v11_executor_refuses_before_provider_call_or_output_directory_creation(tmp_path: Path):
     result = plan_model_recipe_from_context(_planning_input())
     recipe = deepcopy(result["model_recipe"])
-    # Simulate a fully verified, approved planning handoff. The executor must
-    # still refuse because its STEP_OUTPUT materializer/receipt pipeline is absent.
+    # Adversarially mark planned steps executable. The registry descriptor remains
+    # PLANNABLE_ONLY, so the typed executor must still refuse before provider invocation.
     recipe["status"] = "READY_FOR_REVIEW"
     for step in recipe["construction_steps"]:
         step["execution_status"] = "EXECUTABLE"
@@ -232,7 +233,7 @@ def test_v11_executor_refuses_before_provider_call_or_output_directory_creation(
     with patch("pipeline_contracts.scientific_planning.structure_generation_adapter.MODEL_PLUGIN_REGISTRY.invoke") as invoke:
         execution = execute_model_recipe(recipe, output_dir=output_dir)
 
-    assert execution["status"] == IMPLEMENTATION_GAP
-    assert execution["diagnostics"][0]["code"] == "MODEL_RECIPE_DAG_EXECUTOR_NOT_INTEGRATED"
+    assert execution["status"] == "TOOL_UNAVAILABLE"
+    assert execution["diagnostics"]
     assert not output_dir.exists()
     invoke.assert_not_called()

@@ -601,7 +601,8 @@ def test_manifest_adapter_and_existing_model_recipe_planner_share_component_plan
     validate_object(recipe, "ModelRecipe")
     assert recipe["schema_version"] == "1.1.0"
     assert recipe["status"] == "BLOCKED"
-    assert any(
+    assert recipe["validation_contract"]["dag_execution_adapter_status"] == "INTEGRATED_PLAN_ONLY"
+    assert not any(
         item.get("code") == "MODEL_RECIPE_DAG_EXECUTOR_NOT_INTEGRATED"
         for item in result["implementation_gaps"]
     )
