@@ -90,7 +90,15 @@ Acceptance tests are designed to establish:
 2. Negative cases for missing EvidenceRef and incorrect source SHA before output creation.
 3. Real ASE MinimaHopping on a small synthetic Cu2/Pt(110) toy system using EMT, a Cu-Cu Hookean restraint, fixed Pt atoms and explicit plane restraint. The test requires multiple distinct minima while checking that the declared Cu-Cu distance and fixed substrate remain intact.
 
-**Status at report authoring:** implementation, tests and workflow have been committed for hosted execution, but the Actions result is pending observation. No test counts or CI success are claimed until the exact head run completes. Outputs are synthetic acceptance fixtures only, not CORR structures.
+**Hosted acceptance verified on PR head `3e9d4f439238b1b4453bb1baeea27379a438d707`:** [dedicated Actions run](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46380617625) completed successfully. Both pinned upstream wheels passed SHA-256 checks; the three real-library acceptance tests passed; compileall passed; and the synthetic artifact bundle was uploaded as artifact `15358456938`.
+
+Observed synthetic artifact facts:
+- STK assembly: 29 atoms, formula `C5H18CuN4Sn`; all 4 explicitly declared coordination edges and all 25 internal bonds passed their declared distance intervals; extxyz round-trip maximum coordinate delta was (4.99\times10^{-9}) Å.
+- Rigid-body placement: 3 seeds retained, 0 overlap rejections and 0 duplicate placements.
+- ASE search: 3 minima and 3 identity-mapped RMSD clusters. Two minima passed topology/fixed-atom/convergence/overlap gates and remain `UNAPPROVED_REVIEW_ONLY`; one minimum violated the declared Cu-Cu upper distance and was retained as `RETAINED_REJECTED_DIAGNOSTIC`, not promoted. Source atom arrays were restored only after atom count, element order, cell and PBC matched the original input.
+- The synthetic structure and EMT calculator are API/algorithm fixtures only. They are not CORR chemistry, not a Cu/Sn energy model, and not scientific approval.
+
+**Broader repository contract workflow:** run on this PR head is still in progress at report update time; its final result is not represented as a pass here.
 
 ## 5. Remaining scientific input before any real CORR assembly
 
