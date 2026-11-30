@@ -350,6 +350,17 @@ def _setup_project(tmp_path: Path, *, omit_multiplicity=False,
         }
         manifest["profile_field_provenance"] = {}
         manifest["profile_reconciliation"] = list(manifest.get("profile_reconciliation") or [])
+        # The topology-specific synthetic source Claim above explicitly confirms
+        # this exact model record and its own source refs; do not leave its
+        # compiler projection in a weaker, unconfirmed state.
+        for model_record in manifest.get("models", []):
+            if not isinstance(model_record, dict):
+                continue
+            record_ids = model_record.get("evidence_ids") or (
+                [model_record["evidence_id"]] if model_record.get("evidence_id") else []
+            )
+            if record_ids and set(str(value) for value in record_ids).issubset(set(evidence_ids)):
+                model_record["status"] = "CONFIRMED"
         pipeline.lifecycle.update_manifest(run_id, manifest)
         manifest_path = output_root / run_id / "manifest.json"
         manifest_path.write_text(
