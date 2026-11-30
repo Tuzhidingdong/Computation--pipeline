@@ -954,8 +954,8 @@ def plan_model_recipe_from_context(
     if model_type is not None and not (len(model_type_options) > 1):
         construction_steps = []
         if (
-            operation and not implementation_gaps
-            and not (model_type == "FINITE_CLUSTER" and (decision_proposals or evidence_gaps))
+            operation and not implementation_gaps and not evidence_gaps
+            and not (model_type == "FINITE_CLUSTER" and decision_proposals)
         ):
             construction_steps.append({
                 "step_id": "construct-model-001",
