@@ -756,17 +756,7 @@ def _all_source_evidence_refs(spec: STKAssemblySpec, recipe: Mapping[str, Any]) 
         refs.extend(dict(item) for item in definition.get("evidence_refs", []))
     for definition in recipe["ligand_building_blocks"].values():
         refs.extend(dict(item) for item in definition.get("evidence_refs", []))
-    decision = recipe.get("topology_decision_record")
-    if isinstance(decision, Mapping):
-        refs.append({
-            "evidence_id": str(decision["decision_record_id"]),
-            "source_type": "approved_decision_record",
-            "source_uri": str(decision.get("source_uri", "")),
-            "source_sha256": str(decision["sha256"]),
-            "locator": {"kind": "decision_record", "value": str(decision["decision_record_id"])},
-            "scope": "Paddlewheel topology approval",
-            "status": decision["status"],
-        })
+    # Approved DecisionRecords remain preserved separately in the candidate metadata.
     # Preserve each source record once while retaining different scopes/locators.
     unique = {}
     for item in refs:
