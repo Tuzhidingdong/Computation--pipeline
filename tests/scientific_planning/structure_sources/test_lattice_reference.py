@@ -560,7 +560,7 @@ def test_same_pinned_query_and_data_snapshot_produce_same_result_sha():
 
     tampered = deepcopy(first)
     tampered["selected_reference"]["lattice_parameters"]["a"] += 0.01
-    with pytest.raises(LatticeReferenceError, match="result SHA-256 mismatch"):
+    with pytest.raises(LatticeReferenceError, match="SHA-256 mismatch"):
         validate_lattice_reference_result(tampered)
 
 
