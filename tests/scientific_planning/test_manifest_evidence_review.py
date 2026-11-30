@@ -6,8 +6,11 @@ These tests do not constitute acceptance of a real CORR scientific structure.
 from __future__ import annotations
 
 from copy import deepcopy
+import json
+from pathlib import Path
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from pipeline_contracts.scientific_planning.manifest_adapter import (
     adapt_manifest_for_scientific_planning,
@@ -436,3 +439,35 @@ def test_invalid_identity_and_non_json_input_fail_closed_or_raise_typed_errors()
             expected_manifest_sha256="not-a-sha",
             expected_frozen_docx_sha256=DOCX_SHA,
         )
+
+
+def test_missing_required_manifest_schema_fields_are_reported_as_blocking():
+    manifest = _base_manifest()
+    del manifest["source_document"]
+    package = _build(manifest)
+
+    assert package["gate"]["status"] == "EVIDENCE_REVIEW_BLOCKED"
+    assert any(
+        item["category"] == "SOURCE_EVIDENCE_MISSING"
+        and "source_document" in item["why_unresolved"]
+        for item in package["review_items"]
+    )
+    assert package["model_recipe_planner"]["status"] == "BLOCKED"
+
+
+def test_output_package_satisfies_its_published_json_schema():
+    package = _build(_base_manifest())
+    schema_path = (
+        Path(__file__).resolve().parents[2]
+        / "docs" / "architecture" / "schemas"
+        / "manifest-evidence-review.schema.json"
+    )
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    errors = sorted(
+        Draft202012Validator(schema).iter_errors(package),
+        key=lambda error: (list(error.absolute_path), error.message),
+    )
+    assert not errors, [
+        f"{'.'.join(str(part) for part in error.absolute_path)}: {error.message}"
+        for error in errors
+    ]
