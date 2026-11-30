@@ -10,9 +10,11 @@ from pipeline_contracts.scientific_planning.contracts import validate_object
 from pipeline_contracts.scientific_planning.bundle import canonical_sha256
 from pipeline_contracts.scientific_planning.model_recipe_dag import (
     MODEL_RECIPE_DAG_VERSION,
+    build_fragment_first_steps,
     stable_topological_order,
     validate_model_recipe_dag,
 )
+from pipeline_contracts.model_plugins.structure import structure_operation_descriptors
 
 SOURCE_SHA = "a" * 64
 
@@ -405,3 +407,33 @@ def test_planner_execution_policy_preserves_manual_review_gate():
     recipe["construction_steps"][0]["execution_policy"]["requires_human_approval_after_candidate_validation"] = False
     with pytest.raises(ValueError, match="Review/Approval boundary"):
         validate_model_recipe_dag(recipe)
+
+
+def test_missing_registered_provider_prunes_downstream_steps_without_dangling_dependencies():
+    descriptors = [
+        item for item in structure_operation_descriptors("COORDINATION_COMPLEX")
+        if item["operation_id"] != "assemble_fragment_topology"
+    ]
+    result = build_fragment_first_steps(
+        operation_descriptors=descriptors,
+        source_artifact_refs=[{
+            "object_type": "DataAnalysisArtifact",
+            "object_id": "SYNTHETIC_TEST-source-artifact",
+            "schema_version": "1.0.0",
+            "sha256": "f" * 64,
+        }],
+        source_evidence_refs=[_evidence()],
+        evidence_blocked=False,
+    )
+    planned = {item["step_id"]: item for item in result["construction_steps"]}
+
+    assert set(planned) == {"resolve-sources", "extract-fragments"}
+    for step in planned.values():
+        assert set(step["depends_on"]).issubset(planned)
+    assert any(
+        item["code"] == "MODEL_RECIPE_DAG_UPSTREAM_OPERATION_NOT_PLANNED"
+        for item in result["implementation_gaps"]
+    )
+    assert "assemble-fragments" not in planned
+    assert "multi-start" not in planned
+    assert "global-search" not in planned
