@@ -92,8 +92,23 @@ def _fragment_first_operation_descriptors() -> list[dict[str, Any]]:
          "The existing project-specific Review/Approval lifecycle has no verified generic ModelRecipe package adapter on this base.",
          ["existing Review / Approval lifecycle"]),
     ]
+    validator_operations = {
+        "discover_standard_structure_sources": "validate_source_evidence",
+        "resolve_source_artifacts": "validate_source_structure_provenance",
+        "extract_source_fragments": "validate_fragment_atom_provenance",
+        "assemble_fragment_topology": "validate_coordination_topology",
+        "generate_multi_start_configurations": "validate_initial_placement_constraints",
+        "audit_declared_invariants": "validate_invariant_contract",
+        "run_constrained_global_exploration": "validate_global_search_receipt",
+        "optimize_local_geometry": "validate_optimization_receipt",
+        "validate_candidate_geometry": "validate_geometry_report_lineage",
+        "validate_candidate_topology": "validate_topology_report_lineage",
+        "cluster_topology_consistent_candidates": "validate_cluster_provenance",
+        "package_review_candidates": "validate_review_candidate_package",
+    }
     descriptors: list[dict[str, Any]] = []
     for operation_id, operation_type, provider_id, provider, inputs, output_name, data_type, format_id, reason, dependencies in rows:
+        validator_operation_id = validator_operations[operation_id]
         descriptors.append({
             "schema_version": "1.0.0",
             "capability_id": f"structure.fragment_first.{operation_id}",
@@ -117,6 +132,8 @@ def _fragment_first_operation_descriptors() -> list[dict[str, Any]]:
                 "data_type": data_type,
                 "format_id": format_id,
                 "schema_version": "1.0.0",
+                "validator_operation_id": validator_operation_id,
+                "validator_status": "NOT_REGISTERED",
             }],
             "dependencies": [
                 {"name": item, "version": "unknown", "required": True, "status": "NOT_VERIFIED"}
@@ -157,6 +174,8 @@ def _fragment_first_operation_descriptors() -> list[dict[str, Any]]:
             "data_type": "energy_evaluation_collection",
             "format_id": "application/vnd.pipeline.energy-evaluation-collection+json",
             "schema_version": "1.0.0",
+            "validator_operation_id": "validate_energy_evaluation_receipt",
+            "validator_status": "NOT_REGISTERED",
         }],
         "dependencies": [{"name": "scope-verified calculator", "version": "unknown", "required": True, "status": "NOT_VERIFIED"}],
         "source_evidence_refs": [],
