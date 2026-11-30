@@ -4173,21 +4173,27 @@ class ProjectPipeline:
             package = parent_evidence_review.get("package") or {}
             gate = package.get("gate") or {}
             blockers = list(gate.get("blockers") or [])
-            # The Decision Dossier is the authoritative source for its issue,
-            # alternatives and selected option. The Evidence Review package is
-            # consulted only to ensure that this exact field is the sole blocker;
-            # PR #61 does not duplicate the literature Dossier's option list.
-            only_this_decision_blocks = (
-                parent_evidence_review.get("status") == "EVIDENCE_REVIEW_BLOCKED"
-                and len(blockers) == 1
-                and str(blockers[0].get("category") or "") == "SCIENTIFIC_DECISION_REQUIRED"
-                and str(blockers[0].get("field_path") or "") == str(decision.get("subject") or "")
+            # The Decision Dossier is authoritative for its issue, alternatives
+            # and selected option. Multiple independent scientific decisions may
+            # be approved in separate child revisions. This path must not bypass
+            # any source, owner, lineage or conflict blocker.
+            science_only_blockers = bool(blockers) and all(
+                str(item.get("category") or "") == "SCIENTIFIC_DECISION_REQUIRED"
+                for item in blockers
             )
-            if not only_this_decision_blocks:
+            exact_decision_is_blocking = any(
+                str(item.get("field_path") or "") == str(decision.get("subject") or "")
+                for item in blockers
+            )
+            current_scientific_decision_is_blocker = (
+                parent_evidence_review.get("status") == "EVIDENCE_REVIEW_BLOCKED"
+                and science_only_blockers
+                and exact_decision_is_blocking
+            )
+            if not current_scientific_decision_is_blocker:
                 raise RuntimeError(
                     "scientific decision approval is allowed only when the current Evidence Review package "
-                    "identifies this exact decision as the sole remaining blocker; resolve source/owner/conflict "
-                    "blockers first"
+                    "contains this exact Decision Dossier field and has no source/owner/conflict blockers"
                 )
         source_docx = Path(parent_stages["DOCX_INGEST"]["outputs"].get("source_docx", ""))
         if not source_docx.is_file():
