@@ -192,7 +192,8 @@ def _validate_keys(
     seen: dict[str, int] = {}
     for path, line in assignments:
         if path.startswith("pending_fields.#"):
-            allowed = {"path", "reason"}
+            # Canonical spelling used by the shared template; retain legacy "path".
+            allowed = {"field_path", "path", "reason"}
             field = path.rsplit(".", 1)[-1]
             if field not in allowed:
                 raise V41IntakeCompilationError(
@@ -201,7 +202,7 @@ def _validate_keys(
             continue
         if path.startswith("decision_records.#"):
             allowed = {
-                "decision", "status", "value", "confirmed_by", "rationale",
+                "decision_id", "decision", "status", "value", "confirmed_by", "rationale",
                 "evidence_refs", "selected_fragment_spin_candidates",
             }
             field = path.rsplit(".", 1)[-1]
@@ -317,6 +318,24 @@ def _coerce_value(
             raise V41IntakeCompilationError(
                 f"invalid unit '{actual_unit}' for {path} at line {line}; expected '{expected_unit}'"
             )
+    if expected_type == "object" and isinstance(spec.get("object_schema"), Mapping):
+        member_schema = spec["object_schema"]
+        unknown_members = sorted(set(value) - set(member_schema))
+        missing_members = sorted(set(member_schema) - set(value))
+        if unknown_members or missing_members:
+            raise V41IntakeCompilationError(
+                f"invalid object members for {path} at line {line}; "
+                f"missing={missing_members}, unknown={unknown_members}"
+            )
+        converted = {}
+        for member, member_spec in member_schema.items():
+            if not isinstance(member_spec, Mapping):
+                raise RuntimeError(f"invalid object_schema for {path}.{member}")
+            converted[member], _ = _coerce_value(
+                f"{path}.{member}", value[member], member_spec, line
+            )
+        value = converted
+
     if expected_type == "number" and isinstance(value, float) and not math.isfinite(value):
         raise V41IntakeCompilationError(f"non-finite number for {path} at line {line}")
     if expected_type == "integer" and isinstance(value, float):
@@ -369,6 +388,7 @@ def _pending_record(
 ) -> dict:
     result = {
         "field": path,
+        "field_path": path,
         "status": "pending",
         "reason": reason,
         "stage": spec.get("stage"),
@@ -446,9 +466,16 @@ def _decision_records(
     if not isinstance(raw_records, list):
         raise V41IntakeCompilationError("decision_records must be an array of TOML tables")
     result = []
+    seen_decision_ids: set[str] = set()
     for index, raw in enumerate(raw_records):
         if not isinstance(raw, dict):
             raise V41IntakeCompilationError(f"decision_records[{index}] must be a table")
+        decision_id = raw.get("decision_id")
+        if not isinstance(decision_id, str) or not decision_id.strip():
+            raise V41IntakeCompilationError(f"decision_records[{index}].decision_id is required")
+        if decision_id in seen_decision_ids:
+            raise V41IntakeCompilationError(f"duplicate decision_id '{decision_id}' in decision_records")
+        seen_decision_ids.add(decision_id)
         decision = raw.get("decision")
         status = raw.get("status", "pending")
         if not isinstance(decision, str) or not decision.strip():
@@ -460,6 +487,7 @@ def _decision_records(
                 not isinstance(raw.get("confirmed_by"), str) or not raw["confirmed_by"].strip()
                 or not isinstance(raw.get("rationale"), str) or not raw["rationale"].strip()
                 or not isinstance(raw.get("evidence_refs"), list) or not raw["evidence_refs"]
+                or "value" not in raw
             ):
                 raise V41IntakeCompilationError(
                     f"confirmed decision_records[{index}] requires confirmed_by, rationale and evidence_refs"
@@ -481,6 +509,7 @@ def _decision_records(
                 f"decision_records[{index}].decision references an unknown/non-owner field: {decision}"
             )
         record = {
+            "decision_id": decision_id,
             "decision": decision,
             "status": status,
             "confirmed_by": raw.get("confirmed_by"),
@@ -554,7 +583,13 @@ def _resolve_wp1_if_approved(
         for fragment, values in profile["tasks"]["WP1"]["isolated_fragment_spin_candidates"].items()
         for multiplicity in values
     ]
-    orientation_value = orientation.get("value", intake_values.get("tasks.WP1.orientation_scope"))
+    orientation_record_value = orientation.get("value", _MISSING)
+    orientation_intake_value = intake_values.get("tasks.WP1.orientation_scope", _MISSING)
+    if orientation_record_value is _MISSING or orientation_record_value != orientation_intake_value:
+        return manifest
+    if not isinstance(orientation_intake_value, Mapping):
+        return manifest
+    orientation_value = orientation_intake_value.get("mode")
     resolution_value = spin.get("value")
     selected = spin.get("selected_fragment_spin_candidates")
     if selected is None:
@@ -571,7 +606,7 @@ def _resolve_wp1_if_approved(
         or selected != expected_ids
     ):
         return manifest
-    if intake_values.get("tasks.WP1.orientation_scope") != orientation_value:
+    if orientation_value != "per_catalyst":
         return manifest
     expected_map = profile["tasks"]["WP1"]["isolated_fragment_spin_candidates"]
     supplied_map = {
@@ -597,7 +632,7 @@ def _resolve_wp1_if_approved(
         return manifest
     resolved = confirm_v41_resolutions(
         manifest,
-        orientation_scope="per_catalyst",
+        orientation_scope=orientation_value,
         fragment_spin_resolution="retain_all_six",
         selected_fragment_spin_candidates=expected_ids,
         confirmed_by=confirmer,
