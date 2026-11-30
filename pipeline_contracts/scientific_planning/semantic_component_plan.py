@@ -652,21 +652,42 @@ def compile_component_plan(
     valid_target_evidence = target_evidence_ids
     input_artifacts = []
     for key in ("input_artifact_refs", "source_artifact_refs"):
-        values = planning_input.get(key)
-        if isinstance(values, list):
-            input_artifacts.extend(item for item in values if isinstance(item, Mapping))
+        values = planning_input.get(key, [])
+        if not isinstance(values, list):
+            return _blocked({
+                "code": "SEMANTIC_ARTIFACT_REFERENCE_INVALID",
+                "message": f"{key} must be an array of existing ObjectRef records.",
+            })
+        input_artifacts.extend(values)
     artifacts_by_id: dict[str, str] = {}
+    artifact_identity_by_id: dict[str, tuple[str, str, str]] = {}
     for item in input_artifacts:
-        artifact_id = str(item.get("object_id") or item.get("artifact_id") or "")
-        artifact_sha = str(item.get("sha256") or item.get("object_sha256") or "").lower()
-        if artifact_id and _is_sha(artifact_sha):
-            previous_sha = artifacts_by_id.get(artifact_id)
-            if previous_sha is not None and previous_sha != artifact_sha:
-                blockers.append({
-                    "code": "SEMANTIC_ARTIFACT_REFERENCE_CONFLICT",
-                    "message": f"Artifact {artifact_id!r} has conflicting SHA-256 values in the same planning input.",
-                })
-            artifacts_by_id[artifact_id] = artifact_sha
+        if not isinstance(item, Mapping):
+            return _blocked({
+                "code": "SEMANTIC_ARTIFACT_REFERENCE_INVALID",
+                "message": "Artifact reference must be an ObjectRef mapping.",
+            })
+        artifact_id = str(item.get("object_id") or "")
+        artifact_type = str(item.get("object_type") or "")
+        artifact_schema = str(item.get("schema_version") or "")
+        artifact_sha = str(item.get("sha256") or "").lower()
+        if (
+            artifact_type != "DataAnalysisArtifact"
+            or not artifact_id or not artifact_schema or not _is_sha(artifact_sha)
+        ):
+            return _blocked({
+                "code": "SEMANTIC_ARTIFACT_REFERENCE_INVALID",
+                "message": "Artifact references must match the existing DataAnalysisArtifact ObjectRef contract with a verified SHA-256.",
+            })
+        identity = (artifact_type, artifact_schema, artifact_sha)
+        previous_identity = artifact_identity_by_id.get(artifact_id)
+        if previous_identity is not None and previous_identity != identity:
+            return _blocked({
+                "code": "SEMANTIC_ARTIFACT_REFERENCE_CONFLICT",
+                "message": f"Artifact {artifact_id!r} has conflicting ObjectRef metadata in the same planning input.",
+            })
+        artifact_identity_by_id[artifact_id] = identity
+        artifacts_by_id[artifact_id] = artifact_sha
 
     approved_policy_sha256s = {
         str(key): str(value).lower()
