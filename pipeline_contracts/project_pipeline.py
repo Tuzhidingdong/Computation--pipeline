@@ -2105,6 +2105,46 @@ class ProjectPipeline:
         manifest = self.lifecycle.manifest(run_id)
         blocking = [x for x in manifest.get("diagnostics", []) if x.get("blocks_execution")]
         config = dict(model_config or {})
+
+        def persist_evidence_review_block(evidence_review: Mapping[str, Any]) -> dict:
+            """Persist an actionable pre-Builder gate result using the existing run status file."""
+            diagnostics = list(
+                evidence_review.get("diagnostics")
+                or (evidence_review.get("gate") or {}).get("blockers")
+                or [{
+                    "code": "MANIFEST_EVIDENCE_REVIEW_BLOCKED",
+                    "field_path": "evidence_review",
+                    "message": "Evidence Review is not READY for this Project Run.",
+                }]
+            )
+            status_doc = {
+                "schema_version": "1.0.0",
+                "status": "BLOCKED",
+                "stage": "EVIDENCE_REVIEW",
+                "project_run_id": run_id,
+                "evidence_review_status": evidence_review.get("status"),
+                "evidence_review_package_id": (
+                    (evidence_review.get("package") or {}).get("package_id")
+                    if isinstance(evidence_review.get("package"), Mapping) else None
+                ),
+                "diagnostics": diagnostics,
+                "no_builder_invoked": True,
+                "no_artifact_registered": True,
+                "workflow_created": False,
+                "calculation_plan_created": False,
+            }
+            status_path = _write_json(
+                self._run_root(run_id) / "manifest_model_flow_status.json",
+                status_doc,
+            )
+            return {
+                **status_doc,
+                "evidence_review": dict(evidence_review),
+                "flow_status": status_doc,
+                "flow_status_path": str(status_path),
+                "pipeline_result_path": str(status_path),
+            }
+
         inventory_path = self._run_root(run_id) / "structure_inventory.json"
         selection_path = self._run_root(run_id) / "structure_selection.json"
         if inventory_path.is_file() and selection_path.is_file():
@@ -2144,16 +2184,7 @@ class ProjectPipeline:
                     for item in review_blockers
                 )
                 if not scientific_decisions_only:
-                    return {
-                        "status": "BLOCKED",
-                        "stage": "EVIDENCE_REVIEW",
-                        "diagnostics": evidence_review.get("diagnostics") or review_blockers,
-                        "evidence_review": evidence_review,
-                        "no_builder_invoked": True,
-                        "no_artifact_registered": True,
-                        "workflow_created": False,
-                        "calculation_plan_created": False,
-                    }
+                    return persist_evidence_review_block(evidence_review)
             return self._generate_models_from_manifest_planning(
                 run_id, model_config=config, data_analysis_api=data_analysis_api,
                 preview_renderer=preview_renderer, project_profile=project_profile,
@@ -2165,18 +2196,7 @@ class ProjectPipeline:
             capability_routes=config.get("capability_routes"),
         )
         if evidence_review.get("status") != "EVIDENCE_REVIEW_READY":
-            return {
-                "status": "BLOCKED",
-                "stage": "EVIDENCE_REVIEW",
-                "diagnostics": evidence_review.get("diagnostics") or [
-                    {"code": "MANIFEST_EVIDENCE_REVIEW_BLOCKED", "gate": evidence_review.get("gate")}
-                ],
-                "evidence_review": evidence_review,
-                "no_builder_invoked": True,
-                "no_artifact_registered": True,
-                "workflow_created": False,
-                "calculation_plan_created": False,
-            }
+            return persist_evidence_review_block(evidence_review)
         if blocking:
             raise RuntimeError("model generation blocked by Manifest diagnostics that explicitly block execution")
         if manifest.get("unresolved_definitions") and legacy_override:
