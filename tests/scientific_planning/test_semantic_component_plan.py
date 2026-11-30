@@ -386,10 +386,14 @@ def test_semantic_context_failure_does_not_fall_back_to_legacy_recipe_schema():
     assert recipe["schema_version"] == "1.1.0"
     assert recipe["status"] == "BLOCKED"
     assert result["component_plan"] is None
+    assert result["component_plan_result"]["status"] == "BLOCKED"
     assert any(
         item.get("code") in {"SEMANTIC_SCOPE_INVALID", "SEMANTIC_PROFILE_UNAVAILABLE"}
-        for item in result["implementation_gaps"] + result["evidence_gaps"]
+        for item in result["component_plan_result"]["blockers"]
     )
+    # The independent semantic blocker must not rewrite the already sealed
+    # ModelRecipe v1.1.0 / Task 2 gap set. Its diagnostics live in the
+    # ComponentPlan result sidecar.
 
 
 def test_missing_explicit_selection_blocks_without_calling_llm():
