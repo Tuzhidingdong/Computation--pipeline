@@ -1773,7 +1773,10 @@ class ProjectPipeline:
                 for claim in parent_manifest.get("claims", []):
                     if not isinstance(claim, Mapping):
                         continue
-                    field = re.sub(r"[^a-z0-9_]+", "_", str(claim.get("field") or "").casefold()).strip("_")
+                    field = re.sub(
+                        r"[^a-z0-9_]+", "_",
+                        str(claim.get("field") or "").casefold().rsplit(".", 1)[-1].split("[", 1)[0],
+                    ).strip("_")
                     explicit_scope = next((
                         str(claim.get(key)) for key in ("target_id", "system_id", "model_id")
                         if claim.get(key) not in (None, "")
@@ -3291,6 +3294,21 @@ class ProjectPipeline:
                     candidate["topology_review"] = dict(child_candidate["topology_review"])
             pipeline_result["approved_candidate_id"] = candidate_id
             pipeline_result["approved_target_project_run_id"] = child_run_id
+            if candidate.get("topology_review"):
+                aggregate_review_path = pipeline_result.get("review_package_path")
+                if aggregate_review_path and Path(aggregate_review_path).is_file():
+                    aggregate_review = _load_json(aggregate_review_path)
+                    for review_candidate in aggregate_review.get("candidates", []):
+                        if review_candidate.get("candidate_id") == candidate_id:
+                            review_candidate["validation_report"] = dict(candidate.get("validation_report") or {})
+                            review_candidate["topology_review"] = dict(candidate["topology_review"])
+                    aggregate_review["unresolved_scientific_definitions"] = [
+                        item for item in aggregate_review.get("unresolved_scientific_definitions", [])
+                        if item.get("candidate_id") != candidate_id
+                    ]
+                    _write_json(aggregate_review_path, aggregate_review)
+                    pipeline_result["review_package"] = aggregate_review
+                    pipeline_result["review_status"] = aggregate_review.get("review_status")
             _write_json(result_path, pipeline_result)
             self.lifecycle.freeze_approval(run_id, child_record)
             freeze_outputs = self.lifecycle.stage(run_id, "MODEL_ARTIFACT_FREEZE")["outputs"]
