@@ -114,6 +114,7 @@ _CONTAINER_VALUE_FIELDS = {
     "bonding", "coordination_topology", "metal_core_topology", "metal_site_assignment",
     "ligand_identity", "ligand_identities", "ligand_protonation", "protonation_state",
     "ligand_denticity", "donor_atom_ids", "donor_atoms", "coordination_mode", "oxidation_state",
+    "geometry_type", "method_fingerprint",
     "box", "endpoint_context", "idpp",
     "validation", "source_artifact_ref", "slab_artifact_ref", "solute_artifact_ref",
     "initial_artifact_ref", "final_artifact_ref", "adsorbate", "solvents",
@@ -174,6 +175,8 @@ _SCIENTIFIC_FIELD_ALIASES = {
     "donor_atom_ids": {"donor_atom_ids", "donor_atoms", "donor_atom_selection"},
     "coordination_mode": {"coordination_mode", "bridging_or_terminal", "bridging_terminal"},
     "oxidation_state": {"oxidation_state", "metal_oxidation_state"},
+    "geometry_type": {"geometry_type", "coordination_geometry", "molecular_geometry"},
+    "method_fingerprint": {"method_fingerprint", "calculation_method_fingerprint"},
 }
 
 
@@ -772,6 +775,10 @@ def plan_model_recipe_from_context(
              "Which coordination mode (for example, bridging or terminal) is intended?"),
             ("oxidation_state", "model_recipe.oxidation_state",
              "Which metal oxidation-state assignment is intended?"),
+            ("geometry_type", "model_recipe.geometry_type",
+             "Which coordination geometry is intended?"),
+            ("method_fingerprint", "model_recipe.method_fingerprint",
+             "Which fully specified calculation-method fingerprint is intended for any physical energy evaluation?"),
         )
         for field_name, subject, question in coordination_fields:
             value, options, _ = _unique_confirmed(fields, field_name)
@@ -1140,11 +1147,26 @@ def plan_model_recipe_from_context(
                     "value_sha256": canonical_sha256(topology),
                 }]
         for field_name, value in coordination_values.items():
+            if field_name == "method_fingerprint":
+                continue
             coordination_parameters[field_name] = deepcopy(value)
             coordination_parameter_sources[field_name] = deepcopy(coordination_value_sources.get(field_name, []))
 
         include_source_discovery = not bool(input_artifact_refs or source_artifact_refs)
         operation_parameters = {"assemble_fragment_topology": coordination_parameters}
+        operation_parameter_sources = {
+            "assemble_fragment_topology": [
+                item for rows in coordination_parameter_sources.values() for item in rows
+            ]
+        }
+        method_fingerprint = coordination_values.get("method_fingerprint")
+        if isinstance(method_fingerprint, Mapping):
+            operation_parameters["evaluate_physical_energy"] = {
+                "method_fingerprint": deepcopy(dict(method_fingerprint)),
+            }
+            operation_parameter_sources["evaluate_physical_energy"] = deepcopy(
+                coordination_value_sources.get("method_fingerprint", [])
+            )
         operation_parameter_sources = {
             "assemble_fragment_topology": [
                 item for rows in coordination_parameter_sources.values() for item in rows
@@ -1177,6 +1199,21 @@ def plan_model_recipe_from_context(
                 or not topology_is_explicit
             ),
             include_discovery=include_source_discovery,
+            requested_elements=list(composition) if composition_is_normalized else [],
+            geometry_type=(
+                str(coordination_values["geometry_type"])
+                if isinstance(coordination_values.get("geometry_type"), str) else None
+            ),
+            platform=(
+                str(planning_input.get("execution_platform") or planning_input.get("platform"))
+                if planning_input.get("execution_platform") or planning_input.get("platform") else None
+            ),
+            method_context_confirmed=(
+                isinstance(method_fingerprint, Mapping)
+                and isinstance(charge, int) and not isinstance(charge, bool)
+                and isinstance(multiplicity, int) and not isinstance(multiplicity, bool)
+                and multiplicity > 0 and bool(electronic_refs)
+            ),
         )
         required_capabilities = list(dag_plan_result.get("required_capabilities") or [])
         rejected_capabilities.extend(dag_plan_result.get("rejected_capabilities") or [])
@@ -1273,6 +1310,7 @@ def plan_model_recipe_from_context(
                     "selected_capabilities": deepcopy(required_capabilities),
                     "rejected_capabilities": deepcopy(rejected_capabilities),
                     "candidate_state": "UNAPPROVED; existing Review/Approval lifecycle required",
+                    "requested_geometry_type": coordination_values.get("geometry_type"),
                     "planner_execution_policy": "PLAN_ONLY; no Builder, optimizer, calculator, Artifact registration or approval is invoked",
                 } if model_type == "COORDINATION_COMPLEX" else {}),
             },
