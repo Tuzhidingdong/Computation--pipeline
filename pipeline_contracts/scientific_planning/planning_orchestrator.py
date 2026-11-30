@@ -2163,10 +2163,84 @@ def _approved_decision_consumption_error(planner_result: Mapping[str, Any],
     return None
 
 
+def _semantic_component_context(
+    pipeline, run_id: str, manifest: Mapping[str, Any],
+    profile_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Load the exact same-Run Profile, Inventory and explicit Selection for Task 2.
+
+    Selection is read-only here: absence is returned as an unresolved input and
+    never repaired by silently selecting ALL or the first target.
+    """
+    root = pipeline._run_root(run_id)
+    try:
+        inventory_result = pipeline.build_structure_inventory(
+            run_id, project_profile_path=profile_path,
+        )
+        inventory = inventory_result.get("inventory")
+        if not isinstance(inventory, Mapping):
+            raise ValueError("ProjectPipeline did not return a Structure Inventory mapping")
+        inventory = dict(inventory)
+        inventory_provenance = inventory.get("provenance")
+        if not isinstance(inventory_provenance, Mapping):
+            raise ValueError("Structure Inventory provenance is missing")
+
+        profile_source = str(inventory_provenance.get("project_profile_source") or "")
+        profile_path_value = inventory_provenance.get("project_profile_path")
+        if profile_source == "Manifest.profile_overlay.values":
+            overlay = manifest.get("profile_overlay")
+            overlay = overlay if isinstance(overlay, Mapping) else {}
+            embedded = overlay.get("values")
+            if not isinstance(embedded, Mapping):
+                raise ValueError("Manifest embedded Project Profile values are unavailable")
+            profile = dict(embedded)
+            profile_sha = canonical_sha256(profile)
+        elif isinstance(profile_path_value, str) and profile_path_value.strip():
+            retained_path = Path(profile_path_value).expanduser().resolve(strict=True)
+            profile_bytes = retained_path.read_bytes()
+            profile = json.loads(profile_bytes.decode("utf-8"))
+            if not isinstance(profile, Mapping):
+                raise ValueError("retained Project Profile must be a JSON object")
+            profile = dict(profile)
+            profile_sha = hashlib.sha256(profile_bytes).hexdigest()
+            if profile_sha != str(inventory_provenance.get("project_profile_sha256") or "").lower():
+                raise ValueError("retained Project Profile bytes do not match the Inventory SHA")
+            profile_path_value = str(retained_path)
+        else:
+            raise ValueError("Structure Inventory does not retain a verifiable Project Profile source")
+
+        selection_path = root / "structure_selection.json"
+        selection = None
+        if selection_path.is_file():
+            validated_scope = pipeline.validate_structure_selection(run_id)
+            inventory = dict(validated_scope["inventory"])
+            selection = dict(validated_scope["selection"])
+
+        return {
+            "project_profile": profile,
+            "profile_sha256": profile_sha,
+            "profile_source": profile_source,
+            "profile_path": str(profile_path_value) if profile_path_value else None,
+            "structure_inventory": inventory,
+            "structure_selection": selection,
+        }
+    except (AttributeError, KeyError, OSError, TypeError, ValueError, RuntimeError) as exc:
+        return {
+            "project_profile": {},
+            "profile_sha256": "",
+            "profile_source": "",
+            "profile_path": None,
+            "structure_inventory": None,
+            "structure_selection": None,
+            "scope_error": f"{type(exc).__name__}: {exc}",
+        }
+
+
 def prepare_manifest_model_planning(
     pipeline, run_id: str, *, profile_path: str | Path | None = None,
     data_analysis_api=None, data_analysis_project_root: str | Path | None = None,
     capability_routes: Mapping[str, Any] | None = None,
+    semantic_transport=None,
 ) -> dict:
     """Run Task 1 -> Task 2 and persist the existing seven-object PlanningBundle.
 
@@ -2274,6 +2348,12 @@ def prepare_manifest_model_planning(
     # the independent Task 2 implementation is not yet present.
     write_immutable_json(run_root / "manifest_planning_input.json", planning_input)
 
+    # Load the current Project Profile, immutable target Inventory and explicit
+    # Selection before semantic compilation. Do not select ALL automatically.
+    semantic_context = _semantic_component_context(
+        pipeline, run_id, manifest, profile_path=profile_path,
+    )
+
     recipe_planner = _load_required_model_flow_function(
         "pipeline_contracts.scientific_planning.model_recipe_planner",
         "plan_model_recipe_from_context",
@@ -2292,7 +2372,11 @@ def prepare_manifest_model_planning(
             "manifest_sha256": manifest_sha,
         }
     planner_result = recipe_planner(
-        planning_input, capability_routes=capability_routes, approved_decisions=approved_decisions,
+        planning_input,
+        capability_routes=capability_routes,
+        approved_decisions=approved_decisions,
+        semantic_context=semantic_context,
+        semantic_transport=semantic_transport,
     )
     if not isinstance(planner_result, Mapping):
         raise TypeError("Task 2 ModelRecipe planner must return a Mapping")
@@ -2346,6 +2430,17 @@ def prepare_manifest_model_planning(
         defer_model_generation=True,
     )
     planning_directory = Path(planning_result["planning_directory"])
+    component_plan_path = None
+    component_plan = planner_result.get("component_plan")
+    if isinstance(component_plan, Mapping):
+        component_plan = dict(component_plan)
+        component_plan_directory = run_root / "component_plans"
+        component_plan_directory.mkdir(parents=True, exist_ok=True)
+        component_plan_path = component_plan_directory / (
+            f"{component_plan['plan_id']}-{component_plan['plan_sha256']}.json"
+        )
+        write_immutable_json(component_plan_path, component_plan)
+        component_plan_path = str(component_plan_path)
     write_immutable_json(planning_directory / "model_recipe_planning_result.json", planner_result)
     return {
         "status": planner_status,
@@ -2359,4 +2454,11 @@ def prepare_manifest_model_planning(
             str((recipe.get("planning_metadata") or {}).get("object_sha256"))
             if isinstance(recipe, Mapping) else None
         ),
+        "component_plan": component_plan if isinstance(component_plan, Mapping) else None,
+        "component_plan_path": component_plan_path,
+        "component_plan_sha256": (
+            str(component_plan.get("plan_sha256"))
+            if isinstance(component_plan, Mapping) else None
+        ),
+        "semantic_provider": deepcopy(planner_result.get("semantic_provider") or {"status": "NOT_REQUESTED"}),
     }
