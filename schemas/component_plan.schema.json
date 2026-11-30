@@ -62,8 +62,9 @@
       "type": "array", "maxItems": 32,
       "items": {
         "type": "object", "additionalProperties": false,
-        "required": ["operation_id", "intent", "parameter_paths", "evidence_ids"],
+        "required": ["request_id", "operation_id", "intent", "parameter_paths", "evidence_ids"],
         "properties": {
+          "request_id": {"type": "string", "pattern": "^candidate-request-[0-9]{3}$"},
           "operation_id": {"enum": [
             "discover_standard_structure_sources", "resolve_source_artifacts",
             "extract_source_fragments", "assemble_fragment_topology",
