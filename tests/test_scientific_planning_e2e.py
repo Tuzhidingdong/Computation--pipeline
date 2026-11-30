@@ -418,6 +418,41 @@ def _setup_project(tmp_path: Path, *, omit_multiplicity=False,
     return api, state_db, output_root, run_id, profile_path, root / "data"
 
 
+def _declare_scientific_decision_gap(
+    pipeline: ProjectPipeline, project_run_id: str, issue: dict,
+) -> dict:
+    """Add one explicit synthetic science gap and refresh the exact Run review."""
+    manifest = pipeline.lifecycle.manifest(project_run_id)
+    diagnostics = list(manifest.get("diagnostics") or [])
+    diagnostic = dict(issue)
+    diagnostic.update({"severity": "BLOCKING", "blocks_execution": True})
+    diagnostics.append(diagnostic)
+    manifest["diagnostics"] = diagnostics
+    pipeline.lifecycle.update_manifest(project_run_id, manifest)
+    manifest_path = pipeline._run_root(project_run_id) / "manifest.json"
+    manifest_path.write_text(
+        json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    result = pipeline.build_manifest_evidence_review(project_run_id)
+    blockers = result.get("gate", {}).get("blockers", [])
+    if (
+        result.get("status") != "EVIDENCE_REVIEW_BLOCKED"
+        or len(blockers) != 1
+        or blockers[0].get("category") != "SCIENTIFIC_DECISION_REQUIRED"
+        or blockers[0].get("field_path") != issue["field_path"]
+    ):
+        raise AssertionError(
+            "SYNTHETIC_TEST expected exactly the declared scientific decision blocker: "
+            + json.dumps({
+                "status": result.get("status"),
+                "gate": result.get("gate"),
+                "diagnostics": result.get("diagnostics"),
+            }, ensure_ascii=False)
+        )
+    return result
+
+
 class ScientificPlanningE2ETests(unittest.TestCase):
     def test_e2e_1_plan_approve_and_run_existing_mock_geo_opt_qc_energy_analysis_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1000,6 +1035,7 @@ class TestScientificReasoningVerticalSliceE2E(unittest.TestCase):
 
             pipeline = ProjectPipeline(state_db, output_root)
             try:
+                _declare_scientific_decision_gap(pipeline, run_id, issue)
                 # Confirm that the parent is a real persisted Project Run and that
                 # its original Planning Bundle exists before research starts.
                 parent_info = pipeline.lifecycle.run_info(run_id)
@@ -1272,6 +1308,11 @@ class TestScientificReasoningVerticalSliceE2E(unittest.TestCase):
                 negative_api, negative_state_db, negative_output_root, negative_run_id, negative_profile_path, negative_data_root = _setup_project(
                     negative_root,
                 )
+                negative_pipeline = ProjectPipeline(negative_state_db, negative_output_root)
+                try:
+                    _declare_scientific_decision_gap(negative_pipeline, negative_run_id, issue)
+                finally:
+                    negative_pipeline.close()
                 negative_profile = json.loads(
                     negative_profile_path.read_text(encoding="utf-8")
                 )
