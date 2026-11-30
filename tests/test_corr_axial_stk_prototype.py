@@ -74,7 +74,8 @@ def test_real_stk_axial_water_topology_and_ase_roundtrip(tmp_path):
 
     sidecar = json.loads((output_dir / "synthetic_axial_h2o_topology.json").read_text(encoding="utf-8"))
     assert sidecar["topology"]["axial_target_metal_vertex"] == 1
-    assert sidecar["topology"]["axial_ligand_vertex"] == 4
+    assert sidecar["topology"]["axial_ligand_vertex_index"] == 4
+    assert sidecar["topology"]["axial_ligand_vertex_id"] == 6
     assert len(sidecar["coordination_edges"]) == 9
     assert len(sidecar["source_atom_mapping"]) == result["atom_count"]
     assert sidecar["scientific_validity"] == "NOT_ASSESSED_SYNTHETIC_API_TEST_ONLY"
