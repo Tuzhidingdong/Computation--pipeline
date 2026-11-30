@@ -1610,6 +1610,26 @@ class ProjectPipeline:
         if _stage_status(self.lifecycle, run_id, "MODEL_ARTIFACT_FREEZE") == "COMPLETED":
             raise RuntimeError("target selection cannot be extended after a model Artifact has been approved/frozen")
 
+        prior_pipeline_path = root / "target_scoped_model_pipeline_result.json"
+        if prior_pipeline_path.is_file():
+            prior_pipeline_result = _load_json_mapping(prior_pipeline_path, label="target-scoped model pipeline result")
+            if (
+                prior_pipeline_result.get("structure_selection_sha256") == selection.get("selection_sha256")
+                and prior_pipeline_result.get("structure_inventory_sha256") == inventory.get("inventory_sha256")
+            ):
+                approval_state = self.lifecycle.stage(run_id, "MODEL_APPROVAL")
+                if approval_state.get("status") == "AWAITING_APPROVAL":
+                    return {
+                        "status": prior_pipeline_result.get("status"),
+                        "pipeline_result": prior_pipeline_result,
+                        "pipeline_result_path": str(prior_pipeline_path),
+                        "candidate_ids": [item.get("candidate_id") for item in prior_pipeline_result.get("candidate_results", [])],
+                        "target_results": prior_pipeline_result.get("target_results", []),
+                        "workflow_created": False,
+                        "calculation_plan_created": False,
+                        "idempotent_reuse": True,
+                    }
+
         selected_ids = list(selection.get("selected_target_ids") or [])
         if not selected_ids:
             return {
@@ -1674,9 +1694,21 @@ class ProjectPipeline:
                     continue
                 reused_count += 1
                 prior_result = prior_state.get("result") or {}
-                target_results.append(dict(prior_state.get("summary") or {}))
-                for candidate in prior_result.get("candidate_results", []):
-                    candidate_results.append(dict(candidate))
+                prior_pipeline = prior_result.get("pipeline_result") or {}
+                target_summary = dict(prior_state.get("summary") or {})
+                target_results.append(target_summary)
+                child_run_id = str(prior_state.get("child_project_run_id") or "")
+                for candidate in prior_pipeline.get("candidate_results", []):
+                    candidate_item = dict(candidate)
+                    original_candidate_id = str(candidate_item.get("candidate_id") or "")
+                    candidate_item.update({
+                        "candidate_id": f"{target_id}--{original_candidate_id}",
+                        "child_candidate_id": original_candidate_id,
+                        "target_id": target_id,
+                        "target_project_run_id": child_run_id,
+                        "target_scope_fingerprint": target_fingerprint,
+                    })
+                    candidate_results.append(candidate_item)
                 continue
 
             target_summary = {
@@ -1890,8 +1922,14 @@ class ProjectPipeline:
                     "candidate_count": len(child_candidates),
                     "candidate_ids": [x.get("candidate_id") for x in candidate_results if x.get("target_id") == target_id],
                     "diagnostics": result.get("diagnostics", []),
-                    "no_builder_invoked": not bool(child_candidates) and result.get("status") not in {"AWAITING_APPROVAL"},
-                    "no_artifact_registered": not bool(child_candidates),
+                    "no_builder_invoked": (
+                        child_pipeline_result.get("no_builder_invoked")
+                        if isinstance(child_pipeline_result, Mapping) else None
+                    ),
+                    "no_artifact_registered": (
+                        child_pipeline_result.get("no_artifact_registered")
+                        if isinstance(child_pipeline_result, Mapping) else None
+                    ),
                 })
             except Exception as exc:
                 target_summary.update({
@@ -1902,8 +1940,11 @@ class ProjectPipeline:
                         "error_type": type(exc).__name__,
                         "message": str(exc),
                     }],
-                    "no_builder_invoked": child_run_id is None or _stage_status(self.lifecycle, child_run_id, "MODEL_GENERATE") == "PENDING",
-                    "no_artifact_registered": True,
+                    "no_builder_invoked": (
+                        True if child_run_id is None
+                        else _stage_status(self.lifecycle, child_run_id, "MODEL_GENERATE") == "PENDING"
+                    ),
+                    "no_artifact_registered": child_run_id is None,
                 })
                 result = {"status": target_summary["status"], "pipeline_result": None}
             state_payload = {
@@ -1941,7 +1982,7 @@ class ProjectPipeline:
                     "coordination": item.get("coordination", []),
                     "differences": [],
                 })
-            review_dir = root / "target_scoped_model_review"
+            review_dir = root / "target_scoped_model_review" / str(selection.get("selection_sha256") or "")[:16]
             review_package_path = build_review_package(
                 review_candidates, review_dir, preview_renderer=preview_renderer,
             )
