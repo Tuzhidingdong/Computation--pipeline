@@ -5,6 +5,7 @@ from pipeline_contracts.model_plugins.structure.operation_policy import (
  OperationDescriptorNotFound,list_operation_descriptors,load_operation_descriptor,
  materialize_operation_parameters,operation_descriptor_ref,validate_operation_descriptor_provenance)
 from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+from pipeline_contracts.scientific_planning.structure_generation_adapter import _map_builder_arguments
 
 def source(path,value):
  return {"parameter_path":path,"source_kind":"MANIFEST_EVIDENCE","evidence_ids":["SYNTHETIC_TEST"],
@@ -87,3 +88,34 @@ def test_approved_decision_is_not_relabelled_as_default():
    "source_kind":"APPROVED_DECISION","decision_id":"synthetic-decision","value_sha256":canonical_sha256(9.0)}]})
  assert r["status"]=="READY"
  assert r["parameter_sources"]["vacuum_padding_per_side_angstrom"][0]["source_kind"]=="APPROVED_DECISION"
+
+
+def test_pinned_descriptor_maps_canonical_recipe_parameter_to_existing_builder_keyword():
+ descriptor = load_operation_descriptor("build_finite_metal_cluster", "1.0.0")
+ contract = descriptor["parameter_contract"]["vacuum_padding_per_side_angstrom"]
+ assert contract["builder_parameter"] == "vacuum_angstrom"
+ ref = operation_descriptor_ref(descriptor)
+
+ mapped, error = _map_builder_arguments(
+  "build_finite_metal_cluster",
+  {"shape":"icosahedron","vacuum_padding_per_side_angstrom":15.0},
+  ref,
+ )
+ assert error is None
+ assert mapped["vacuum_angstrom"] == 15.0
+ assert "vacuum_padding_per_side_angstrom" not in mapped
+
+ _, unpinned_error = _map_builder_arguments(
+  "build_finite_metal_cluster",
+  {"vacuum_padding_per_side_angstrom":15.0},
+ )
+ assert unpinned_error and "pinned operation_descriptor_ref" in unpinned_error
+
+ tampered_ref = dict(ref)
+ tampered_ref["descriptor_sha256"] = "0" * 64
+ _, tampered_error = _map_builder_arguments(
+  "build_finite_metal_cluster",
+  {"vacuum_padding_per_side_angstrom":15.0},
+  tampered_ref,
+ )
+ assert tampered_error and "does not match" in tampered_error
