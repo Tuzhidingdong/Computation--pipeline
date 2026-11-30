@@ -972,7 +972,8 @@
               "operation_id",
               "inputs",
               "parameters",
-              "expected_artifacts"
+              "expected_artifacts",
+              "provenance_contract"
             ],
             "properties": {
               "step_id": {
@@ -1112,7 +1113,8 @@
                     "format_id",
                     "schema_version",
                     "validator_operation_id",
-                    "candidate_state"
+                    "candidate_state",
+                    "provenance_requirements"
                   ],
                   "properties": {
                     "output_name": {
@@ -1146,6 +1148,15 @@
                         "VALIDATED_CANDIDATE",
                         "REVIEW_READY"
                       ]
+                    },
+                    "provenance_requirements": {
+                      "type": "array",
+                      "minItems": 1,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
                     }
                   },
                   "additionalProperties": false
@@ -1301,6 +1312,15 @@
                   "minLength": 1
                 },
                 "minItems": 0
+              },
+              "provenance_contract": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
               }
             },
             "additionalProperties": false
