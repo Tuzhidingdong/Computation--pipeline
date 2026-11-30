@@ -304,3 +304,43 @@ def test_geometry_sidecar_is_not_embedded_as_topology_candidate_space():
     assert handoff["candidate_space_sidecar_ref"]["candidate_set_ref"]["candidate_set_sha256"] == (
         result["candidate_set"]["candidate_set_sha256"]
     )
+
+
+
+def test_composition_record_revalidation_rejects_mutated_counts_before_ase_call():
+    parsed = _claim()
+    parsed["normalized_composition"] = {"Cu": 12}
+    result = engine.enumerate_ase_cluster_candidates(parsed)
+    assert result["status"] == "INVALID_COMPOSITION_RECORD"
+    assert result["candidate_set"] is None
+    assert "normalized_composition" in result["errors"][0]
+
+
+def test_invalid_limits_return_a_targeted_status():
+    result = engine.enumerate_ase_cluster_candidates(
+        _claim(),
+        limits={"max_candidates": 0},
+    )
+    assert result["status"] == "INVALID_ENUMERATION_LIMITS"
+    assert result["candidate_set"] is None
+
+
+def test_source_backed_lattice_reference_is_pinned_to_each_candidate():
+    lattice_evidence = {
+        "evidence_id": "SYNTHETIC_TEST-lattice-reference",
+        "source_type": "database",
+        "source_uri": "fixture://lattice-reference",
+        "source_sha256": "c" * 64,
+        "locator": {"kind": "record", "value": "reference-01"},
+    }
+    result = _enumerate(lattice_reference={
+        "value_angstrom": 3.615,
+        "evidence_ref": lattice_evidence,
+    })
+    candidate_set = result["candidate_set"]
+    assert lattice_evidence in candidate_set["source_evidence_refs"]
+    for candidate in candidate_set["geometry_candidates"]:
+        assert candidate["count_probe"]["lattice_constant_angstrom"] == 3.615
+        assert candidate["count_probe"]["meaning"] == "SOURCE_BACKED_LATTICE_REFERENCE"
+        assert candidate["count_probe"]["lattice_reference_evidence_id"] == lattice_evidence["evidence_id"]
+        assert lattice_evidence["evidence_id"] in candidate["additional_evidence_ids"]
