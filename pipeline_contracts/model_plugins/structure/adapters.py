@@ -27,6 +27,8 @@ def plugin_routes() -> dict[str, dict[str, Any]]:
     ase_available = importlib.util.find_spec("ase") is not None
     rdkit_available = importlib.util.find_spec("rdkit") is not None
     pymatgen_available = importlib.util.find_spec("pymatgen") is not None
+    from .acat_ordering import acat_runtime_status
+    acat_status = acat_runtime_status()
     return {
         "finite metal cluster": {
             "status": "SUPPORTED" if ase_available else "UNSUPPORTED",
@@ -34,6 +36,14 @@ def plugin_routes() -> dict[str, dict[str, Any]]:
             "entrypoint": "build_finite_metal_cluster",
             "dependencies": ["ase>=3.23"],
             "reason": None if ase_available else "ASE is not installed.",
+        },
+        "multi-element cluster ordering": {
+            "status": "SUPPORTED" if acat_status.get("available") else "UNSUPPORTED",
+            "provider": "ACAT 2.0.3 SymmetricClusterOrderingGenerator (systematic chemical ordering only)",
+            "plugin_id": "acat_multi_element_cluster_ordering",
+            "entrypoint": "build_multielement_cluster_orderings",
+            "dependencies": ["acat==2.0.3", "ase>=3.23", "networkx>=2.4"],
+            "reason": None if acat_status.get("available") else acat_status.get("reason"),
         },
         "molecule/conformer": {
             "status": "SUPPORTED" if rdkit_available and ase_available else "UNSUPPORTED",
