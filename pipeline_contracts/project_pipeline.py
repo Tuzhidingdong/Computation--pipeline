@@ -1233,10 +1233,10 @@ class ProjectPipeline:
                 "structure_inventory_sha256": scope["inventory"].get("inventory_sha256"),
                 "structure_selection_sha256": scope["selection"].get("selection_sha256"),
                 "diagnostics": [{
-                    "code": "TARGET_SCOPED_EXECUTOR_NOT_IMPLEMENTED",
+                    "code": "TARGET_SCOPE_REQUIRES_MULTI_TARGET_ORCHESTRATOR",
                     "message": (
-                        "This execution route is not yet target-isolated. It may not pass a multi-target Manifest "
-                        "or a selected subset to the single-target Task 2/Builder path; no structure was built."
+                        "A multi-target Inventory or subset Selection must enter the target-isolated ProjectPipeline "
+                        "orchestrator; it cannot be passed directly to the single-target Task 2/Builder path."
                     ),
                     "inventory_target_count": len(targets),
                     "selected_target_ids": selected_ids,
