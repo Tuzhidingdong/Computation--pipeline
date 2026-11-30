@@ -1929,31 +1929,55 @@ class ProjectPipeline:
                 topology_path_value = candidate.get("topology_path")
                 if not topology_path_value:
                     topology_path_value = validation.get("topology_path")
+                supplied_topology = None
                 if topology_path_value:
-                    topology_path = Path(str(topology_path_value)).expanduser().resolve(strict=True)
+                    supplied_topology_path = Path(str(topology_path_value)).expanduser().resolve(strict=True)
                     try:
-                        topology_path.relative_to(source_dir)
+                        supplied_topology_path.relative_to(source_dir)
                     except ValueError as exc:
                         raise ValueError(f"{candidate_id}: topology output escaped the Builder output directory") from exc
-                    topology = _load_json(topology_path)
-                    if not isinstance(topology, Mapping):
+                    supplied_topology = _load_json(supplied_topology_path)
+                    if not isinstance(supplied_topology, Mapping):
                         raise ValueError(f"{candidate_id}: topology JSON must contain an object")
-                else:
-                    if not isinstance(topology_record, Mapping):
-                        raise ValueError(f"{candidate_id}: ModelRecipe contains no explicit topology for review")
+                elif isinstance(topology_record, Mapping):
+                    supplied_topology = dict(topology_record)
+
+                validation_contract = recipe.get("validation_contract") or {}
+                topology_evidence_status = str(
+                    validation_contract.get("topology_evidence_status") or "NOT_ESTABLISHED"
+                ).upper()
+                topology_confirmed = (
+                    topology_evidence_status == "CONFIRMED"
+                    and isinstance(topology_record, Mapping)
+                    and isinstance(topology_record.get("bonds"), list)
+                )
+                if topology_confirmed:
                     topology = dict(topology_record)
-                    topology_path = output_dir / candidate_id / "topology.json"
-                    _write_json(topology_path, topology)
-                bonds = topology.get("bonds")
-                if not isinstance(bonds, list):
-                    raise ValueError(f"{candidate_id}: explicit topology has no bonds list; preview/review cannot be fabricated")
-                for bond in bonds:
-                    if not isinstance(bond, Mapping):
-                        raise ValueError(f"{candidate_id}: topology bond record is malformed")
-                    first = str(bond.get("atom1") or "")
-                    second = str(bond.get("atom2") or "")
-                    if first not in atom_ids or second not in atom_ids:
-                        raise ValueError(f"{candidate_id}: topology bond references an atom_id absent from the structure file")
+                    bonds = topology["bonds"]
+                    for bond in bonds:
+                        if not isinstance(bond, Mapping):
+                            raise ValueError(f"{candidate_id}: source-backed topology bond record is malformed")
+                        first = str(bond.get("atom1") or "")
+                        second = str(bond.get("atom2") or "")
+                        if first not in atom_ids or second not in atom_ids:
+                            raise ValueError(f"{candidate_id}: source-backed topology references an atom_id absent from the structure file")
+                    topology_status = "ESTABLISHED"
+                else:
+                    # Coordinates do not establish chemical connectivity. A Builder
+                    # sidecar is retained only as unverified review context; it is
+                    # never promoted to an accepted bond graph or used for approval.
+                    topology = {
+                        "schema_version": "1.0.0",
+                        "status": "NOT_ESTABLISHED",
+                        "bonds": [],
+                        "interpretation": "No bond graph is asserted; topology was not inferred from coordinates.",
+                    }
+                    if supplied_topology is not None:
+                        topology["unverified_builder_output"] = dict(supplied_topology)
+                    topology_status = "NOT_ESTABLISHED"
+                topology_path = output_dir / candidate_id / "topology.json"
+                _write_json(topology_path, topology)
+                bonds = topology["bonds"]
 
                 candidate_dir = output_dir / candidate_id
                 candidate_dir.mkdir(parents=True, exist_ok=True)
@@ -1986,7 +2010,14 @@ class ProjectPipeline:
                     "cell_angstrom": cell,
                     "pbc": pbc,
                     "builder_validation": dict(validation),
-                    "validation_scope": "read-back, file SHA-256, atom count, element composition, finite coordinates, atom identity and explicit topology integrity",
+                    "topology_status": topology_status,
+                    "topology_evidence_status": topology_evidence_status,
+                    "topology_review_required_before_approval": topology_status != "ESTABLISHED",
+                    "validation_scope": (
+                        "read-back, file SHA-256, atom count, element composition, finite coordinates and atom identity"
+                        + ("; source-backed topology integrity" if topology_status == "ESTABLISHED"
+                           else "; topology intentionally not established")
+                    ),
                     "scientific_validity": "REQUIRES_EXPLICIT_HUMAN_REVIEW",
                     "charge": (recipe.get("electronic_state") or {}).get("charge"),
                     "multiplicity": (recipe.get("electronic_state") or {}).get("multiplicity"),
@@ -2011,6 +2042,7 @@ class ProjectPipeline:
                         dict(bond) for bond in bonds
                         if str(bond.get("kind") or "").casefold() in {"coordination", "dative", "metal-ligand"}
                     ],
+                    "topology_status": topology_status,
                 })
         except Exception as exc:
             return persist_status(
