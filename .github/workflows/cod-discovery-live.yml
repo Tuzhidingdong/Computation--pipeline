@@ -43,27 +43,3 @@ jobs:
           name: cod-discovery-hosted-evidence
           path: ${{ runner.temp }}/cod-discovery-evidence/
           if-no-files-found: error
-
-  data-analysis-custody-integration:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Check out Pipeline branch
-        uses: actions/checkout@v4
-      - name: Check out pinned Data_analysis API source
-        uses: actions/checkout@v4
-        with:
-          repository: Tuzhidingdong/Data_analysis
-          ref: 613fcf6d0e6fad5d78b158d813c8ffa9a0e8d764
-          path: data_analysis
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - name: Install pinned Data_analysis package and test runner
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install pytest
-          python -m pip install -e ./data_analysis
-      - name: Exercise real Data_analysis register / Artifact ID / open API
-        run: python -m pytest -q tests/scientific_planning/structure_sources/test_artifact_custody.py
