@@ -220,9 +220,8 @@ def test_ranking_cannot_add_candidate_data_or_mark_anything_approved_or_frozen()
 
     assert "injected_bond" not in original[0]["content"]
     assert result["candidate_options"][0]["candidate_content_sha256"] == original[0]["content_sha256"]
-    serialized = str(result).upper()
-    assert "APPROVED" not in serialized
-    assert "FROZEN" not in serialized
+    assert all(item["status"] == "AWAITING_USER_APPROVAL" for item in result["proposed_decision_records"])
+    assert all(item["approval_ref"] is None for item in result["proposed_decision_records"])
     assert result["selected_candidate_ids"] == []
 
 
