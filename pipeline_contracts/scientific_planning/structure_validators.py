@@ -284,6 +284,31 @@ def _artifact_bytes(
 
 def _parse_source_atoms(payload: bytes, source_path: str, format_hint: str | None = None):
     suffix = (format_hint or Path(source_path).suffix.lstrip(".")).lower()
+    if suffix in {"cif", "mmcif"}:
+        try:
+            # Reuse #83's existing parser: it retains original atom-site
+            # loop rows, labels, occupancy/disorder and source row indices.
+            from .structure_sources.cod import _parse_cif
+            _, parsed, _ = _parse_cif(payload)
+            version = str(_mapping(parsed.get("parser")).get("version") or importlib.metadata.version("ase"))
+        except ImportError as exc:
+            raise _Blocked("ASE is required to independently parse CIF atom-site identity") from exc
+        except Exception as exc:
+            raise ValueError(f"the existing COD/ASE source CIF parser rejected the source bytes: {exc}") from exc
+        sites = parsed.get("occupancy_sites")
+        if not isinstance(sites, list) or not sites:
+            raise _Blocked("CIF parser did not preserve original source atom-site rows")
+        source_ids = [str(item.get("site_id") or "") for item in sites if isinstance(item, Mapping)]
+        if len(source_ids) != len(sites) or any(not item for item in source_ids):
+            raise _Blocked("CIF source atom-site rows lack stable source IDs")
+        if len(source_ids) != len(set(source_ids)):
+            raise ValueError("CIF source atom-site labels are duplicated or ambiguous")
+        return (
+            [str(item["element"]) for item in sites],
+            {"name": "ASE/COD source atom-site parser", "version": version, "license": "LGPL-2.1-or-later"},
+            None,
+            source_ids,
+        )
     if suffix in {"sdf", "mol", "molfile"}:
         try:
             from rdkit import Chem
@@ -305,7 +330,7 @@ def _parse_source_atoms(payload: bytes, source_path: str, format_hint: str | Non
         ]
         return [atom.GetSymbol() for atom in molecule.GetAtoms()], {
             "name": "RDKit", "version": version, "license": "BSD-3-Clause",
-        }, source_bonds
+        }, source_bonds, None
     try:
         from ase.io import read as ase_read
         version = importlib.metadata.version("ase")
@@ -321,7 +346,7 @@ def _parse_source_atoms(payload: bytes, source_path: str, format_hint: str | Non
     # path does not treat interatomic distances as a source-authoritative graph.
     return atoms.get_chemical_symbols(), {
         "name": "ASE", "version": version, "license": "LGPL-2.1-or-later",
-    }, None
+    }, None, None
 
 
 def _source_index(atom: Mapping[str, Any], fragment: Mapping[str, Any], position: int) -> int:
@@ -358,7 +383,7 @@ def _source_records(request: Mapping[str, Any], fragments: Sequence[Mapping[str,
     hashes: dict[str, str] = {}
     ids: list[str] = []
     parser_versions: dict[str, str] = {}
-    parsed: dict[str, list[str]] = {}
+    parsed: dict[str, dict[str, Any]] = {}
     for fragment in fragments:
         source = _mapping(fragment.get("source"))
         payload, digest, artifact_id = _artifact_bytes(request, source)
@@ -384,10 +409,10 @@ def _source_records(request: Mapping[str, Any], fragments: Sequence[Mapping[str,
                 "chemical/x-pdb": "pdb",
             }
             hint = mime_extensions.get(hint, Path(str(source.get("path") or "")).suffix.lstrip("."))
-        symbols, parser, bonds = _parse_source_atoms(payload, str(source.get("path") or ""), str(hint) or None)
+        symbols, parser, bonds, source_ids = _parse_source_atoms(payload, str(source.get("path") or ""), str(hint) or None)
         hashes[f"source:{artifact_id}"] = digest
         ids.append(artifact_id)
-        parsed[fragment_id] = {"symbols": symbols, "bonds": bonds}
+        parsed[fragment_id] = {"symbols": symbols, "bonds": bonds, "source_ids": source_ids}
         parser_versions[parser["name"]] = parser["version"]
     return hashes, sorted(set(ids)), parsed, parser_versions
 
@@ -620,6 +645,7 @@ def validate_fragment_atom_provenance(
             source_record = parsed.get(fragment_id, {})
             source_symbols = source_record.get("symbols", [])
             source_bonds = source_record.get("bonds")
+            source_ids = source_record.get("source_ids")
             source_index_by_id: dict[str, int] = {}
             for pos, atom in enumerate(atoms):
                 if not isinstance(atom, Mapping):
@@ -630,15 +656,61 @@ def validate_fragment_atom_provenance(
                     raise ValueError(f"FragmentRecord {fragment_id!r} source atom index {source_index} is outside the Artifact")
                 if source_symbols[source_index] != atom.get("element"):
                     raise ValueError(f"FragmentRecord {fragment_id!r} element mismatch for {source_id}")
+                if source_ids is not None and source_ids[source_index] != source_id:
+                    raise ValueError(
+                        f"FragmentRecord {fragment_id!r} source atom ID {source_id!r} "
+                        f"does not match CIF source atom-site label {source_ids[source_index]!r} at row {source_index}"
+                    )
                 expected_order.append((artifact_id, source_id))
                 source_index_by_id[source_id] = source_index
             if fragment.get("connectivity_status") == "EXPLICIT":
                 if source_bonds is None:
-                    raise _Blocked(
-                        f"FragmentRecord {fragment_id!r} declares explicit connectivity, "
-                        "but its maintained source parser does not expose a source-authoritative bond graph"
-                    )
-                selected_source_edges = {
+                    # CIF atom-site coordinates are not a bond graph. An
+                    # explicit FragmentRecord graph is accepted only when each
+                    # bond points to a supplied source EvidenceRef or an
+                    # approved DecisionRecord; no distance-derived edge is used.
+                    evidence_index: dict[str, Mapping[str, Any]] = {}
+                    for evidence in (
+                        request.get("source_evidence_refs")
+                        or request.get("evidence_refs")
+                        or candidate.get("source_evidence_refs")
+                        or []
+                    ):
+                        if isinstance(evidence, Mapping) and evidence.get("evidence_id"):
+                            evidence_index[str(evidence["evidence_id"])] = evidence
+                    if isinstance(fragment.get("evidence_ref"), Mapping) and fragment["evidence_ref"].get("evidence_id"):
+                        evidence_index.setdefault(str(fragment["evidence_ref"]["evidence_id"]), fragment["evidence_ref"])
+                    decision_index = {
+                        str(item.get("decision_id") or item.get("record_id")): item
+                        for item in request.get("decision_records") or []
+                        if isinstance(item, Mapping) and (item.get("decision_id") or item.get("record_id"))
+                    }
+                    for bond in fragment.get("bonds") or []:
+                        if not isinstance(bond, Mapping):
+                            raise _Blocked("CIF FragmentRecord bond entries must be objects")
+                        provenance = _mapping(bond.get("provenance"))
+                        evidence_ids = [str(item) for item in provenance.get("evidence_ref_ids") or []]
+                        decision_ids = [str(item) for item in provenance.get("decision_record_ids") or []]
+                        valid_evidence = [item for item in evidence_ids if item in evidence_index]
+                        valid_decisions = [
+                            item for item in decision_ids
+                            if item in decision_index and decision_index[item].get("status") == "APPROVED_BY_USER"
+                        ]
+                        if not valid_evidence and not valid_decisions:
+                            raise ValueError(
+                                f"CIF FragmentRecord {fragment_id!r} bond lacks a supplied source EvidenceRef "
+                                "or approved DecisionRecord; CIF distances are not connectivity evidence"
+                            )
+                        order = bond.get("bond_order")
+                        if order is None:
+                            raise ValueError("CIF explicit bond lacks a declared bond-order value")
+                    hashes[f"source_graph_authority:{fragment_id}"] = canonical_sha256({
+                        "bonds": list(fragment.get("bonds") or []),
+                        "connectivity_status": fragment.get("connectivity_status"),
+                    })
+                    selected_source_edges = None
+                else:
+                    selected_source_edges = {
                     (
                         *sorted((left, right)),
                         order,
@@ -664,7 +736,7 @@ def validate_fragment_atom_provenance(
                         *sorted((source_index_by_id[left_id], source_index_by_id[right_id])),
                         float(order),
                     ))
-                if declared_fragment_edges != selected_source_edges:
+                if selected_source_edges is not None and declared_fragment_edges != selected_source_edges:
                     raise ValueError(
                         f"FragmentRecord {fragment_id!r} internal edges/bond orders differ from the parsed source connection table"
                     )
