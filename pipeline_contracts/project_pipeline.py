@@ -3984,9 +3984,21 @@ class ProjectPipeline:
         """Automatically recompile source-resolved issues in a new immutable Project Run."""
         parent = self.lifecycle.run_info(run_id)
         stages = {x["stage"]: x for x in self.lifecycle.stages(run_id)}
-        if stages["EVIDENCE_REVIEW"]["status"] != "COMPLETED":
-            return {"status": "DEFERRED_EVIDENCE_REVIEW_INCOMPLETE",
-                    "reason": "Source facts are recorded, but Planning cannot be recompiled before Evidence Review is complete."}
+        parent_evidence_review = self.build_manifest_evidence_review(run_id)
+        if parent_evidence_review.get("status") != "EVIDENCE_REVIEW_READY":
+            return {
+                "status": "DEFERRED_EVIDENCE_REVIEW_INCOMPLETE",
+                "reason": "Source-resolution revision requires a READY parent Evidence Review package.",
+                "evidence_review": parent_evidence_review,
+                "no_builder_invoked": True,
+                "no_artifact_registered": True,
+            }
+        parent_package = parent_evidence_review.get("package") or {}
+        parent_refs_by_id = {
+            str(item.get("evidence_id")): item
+            for item in parent_package.get("evidence_refs", [])
+            if isinstance(item, Mapping) and item.get("evidence_id")
+        }
         source_docx = Path(stages["DOCX_INGEST"]["outputs"].get("source_docx", ""))
         expected_sha = str((parent["manifest"].get("source_document") or {}).get("sha256") or "")
         if not source_docx.is_file() or _sha256(source_docx) != expected_sha:
@@ -4009,12 +4021,29 @@ class ProjectPipeline:
                 source_sha = str(location.get("source_sha256") or "")
                 locator = location.get("locator") or {"kind": "record", "value": evidence_id}
                 if not evidence_id or len(source_sha) != 64:
-                    continue
+                    raise ValueError("source-resolution EvidenceRef requires an exact evidence_id and SHA-256")
+                if source_sha.lower() != expected_sha.lower():
+                    raise ValueError(
+                        f"source-resolution EvidenceRef {evidence_id!r} is not bound to the parent Frozen DOCX SHA-256"
+                    )
+                current_ref = parent_refs_by_id.get(evidence_id)
+                expected_locator = {
+                    "kind": str(locator.get("kind") or "record"),
+                    "value": str(locator.get("value") or evidence_id),
+                }
+                if (
+                    not isinstance(current_ref, Mapping)
+                    or str(current_ref.get("source_sha256") or "").lower() != expected_sha.lower()
+                    or canonical_sha256(current_ref.get("locator")) != canonical_sha256(expected_locator)
+                ):
+                    raise ValueError(
+                        f"source-resolution EvidenceRef {evidence_id!r} does not exactly resolve in the parent Run's Frozen-DOCX EvidenceRefs"
+                    )
                 references.append({
                     "evidence_id": evidence_id, "source_type": "document",
                     "source_uri": str((parent["manifest"].get("source_document") or {}).get("file_name") or "Frozen DOCX"),
-                    "source_sha256": source_sha,
-                    "locator": {"kind": locator.get("kind", "record"), "value": str(locator.get("value") or evidence_id)},
+                    "source_sha256": source_sha.lower(),
+                    "locator": expected_locator,
                     "captured_at": dossier.get("created_at"),
                     "scope": str(issue.get("affected_fields", [""])[0]),
                     "notes": "Unique authoritative source claim; hash-pinned Frozen DOCX evidence.",
