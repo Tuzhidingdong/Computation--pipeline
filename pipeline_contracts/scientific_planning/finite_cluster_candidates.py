@@ -515,7 +515,10 @@ def enumerate_ase_cluster_candidates(
             parameters=parameters, geometry_family=family, formula=formula,
             composition=expected_composition, target_atom_count=target_count, actual_atom_count=actual_count,
             source_sha256=str(formula_ref["source_sha256"]), evidence_id=evidence_id,
-            count_probe=count_probe, extra_evidence_ids=extra_evidence_ids,
+            count_probe=count_probe,
+            extra_evidence_ids=list(extra_evidence_ids or []) + (
+                [str(lattice_ref["evidence_id"])] if lattice_ref else []
+            ),
         )
         if _shape_matches(candidate, shape):
             if len(candidates) >= checked_limits["max_candidates"]:
