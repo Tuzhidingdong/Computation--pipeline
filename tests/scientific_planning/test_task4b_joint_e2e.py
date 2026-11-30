@@ -355,7 +355,18 @@ def _make_manifest_and_endpoints(root: Path):
         "systems": [],
         "models": [],
         "method": {},
-        "tasks": [],
+        "tasks": [{
+            "work_package": "WP1",
+            "title": "SYNTHETIC_TEST water transition-path construction",
+            "status": "CONFIRMED",
+            "content_blocks": [{
+                "text": evidence_text["ev-goal"],
+                "evidence_id": "ev-goal",
+                "source": {"part": "word/document.xml", "paragraph": 3},
+                "block_kind": "paragraph",
+            }],
+            "evidence_ids": ["ev-goal"],
+        }],
         "source_document": {
             "file_name": docx_name,
             "sha256": frozen_sha,
@@ -1242,7 +1253,19 @@ class TestTask4BActualJointE2E(unittest.TestCase):
             manifest = {
                 "schema_version": "1.0.0",
                 "project": {"project_id": _PROJECT_ID, "source_format": "docx"},
-                "systems": [], "models": [], "method": {}, "tasks": [],
+                "systems": [], "models": [], "method": {},
+                "tasks": [{
+                    "work_package": "WP1",
+                    "title": "SYNTHETIC_TEST stale-Dossier validation task",
+                    "status": "CONFIRMED",
+                    "content_blocks": [{
+                        "text": "SYNTHETIC_TEST source-backed stale-Dossier fixture",
+                        "evidence_id": "SYNTHETIC_TEST-stale-parent-evidence",
+                        "source": {"part": "word/document.xml", "paragraph": 1},
+                        "block_kind": "paragraph",
+                    }],
+                    "evidence_ids": ["SYNTHETIC_TEST-stale-parent-evidence"],
+                }],
                 "source_document": {
                     "file_name": docx_path.name, "sha256": frozen_sha,
                     "size_bytes": len(frozen_bytes), "parser": "SYNTHETIC_TEST",
