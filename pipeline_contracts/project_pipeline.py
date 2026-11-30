@@ -2461,6 +2461,14 @@ class ProjectPipeline:
                             "child_project_run_id": child_run_id,
                             "child_pipeline_result_path": prior_result.get("pipeline_result_path"),
                             "candidate_count": len(child_candidates),
+                            "candidate_ids": [
+                                f"{target_id}--{item.get('candidate_id')}"
+                                for item in child_candidates if item.get("candidate_id")
+                            ],
+                            "child_candidate_ids": [
+                                item.get("candidate_id") for item in child_candidates
+                                if item.get("candidate_id")
+                            ],
                             "diagnostics": prior_result.get("diagnostics", []),
                             "no_builder_invoked": (
                                 prior_pipeline.get("no_builder_invoked")
