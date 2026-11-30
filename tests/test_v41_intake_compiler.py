@@ -1,0 +1,303 @@
+"""Synthetic regression tests for the CORR v4.1 TOML Intake vertical slice.
+
+No fixture in this module is a real scientific source, approval, Builder run,
+DFT calculation, or HPC submission.
+"""
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+import textwrap
+
+import pytest
+
+from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+from pipeline_contracts.scientific_planning.manifest_adapter import (
+    adapt_manifest_for_scientific_planning,
+)
+from pipeline_contracts.scientific_planning.model_recipe_planner import (
+    plan_model_recipe_from_context,
+)
+from pipeline_contracts.scientific_planning.structure_inventory import (
+    build_structure_inventory,
+    create_selection_record,
+    validate_selection_record,
+    validate_structure_inventory,
+)
+from projects.corr_dft_v4_1.intake_compiler import (
+    V41IntakeCompilationError,
+    compile_v41_intake,
+)
+from projects.corr_dft_v4_1.plan_rules import load_v41_profile
+
+
+PROJECT_ID = "corr_dft_v4_1"
+SCHEMA_VERSION = "1.0.0"
+
+
+def _write(tmp_path: Path, source: str) -> Path:
+    path = tmp_path / "owner_intake.toml"
+    path.write_text(textwrap.dedent(source).lstrip(), encoding="utf-8")
+    return path
+
+
+def _field_id(path: str) -> str:
+    # Publicly reproducible ID contract: decision_records in the same TOML can
+    # refer to field evidence without creating a circular whole-file SHA.
+    suffix = hashlib.sha256(f"{PROJECT_ID}:{path}".encode("utf-8")).hexdigest()[:20]
+    return f"intake-field-{suffix}"
+
+
+def _base(project_lines: str = "") -> str:
+    return f'''
+        project_id = "{PROJECT_ID}"
+        intake_schema_version = "{SCHEMA_VERSION}"
+        {project_lines}
+    '''
+
+
+def test_partial_intake_compiles_to_manifest_with_source_sha_evidence_and_pending_fields(tmp_path):
+    source = _write(tmp_path, _base('''
+        [project]
+        scientific_role = "SYNTHETIC_TEST: represent a reviewable catalyst model"
+
+        [systems."Cu-20".cluster]
+        formula = "Cu13"
+        atom_count = 13
+        multiplicities = [2, 4, 6]
+    '''))
+    result = compile_v41_intake(source)
+    manifest = result.manifest
+
+    expected_sha = hashlib.sha256(source.read_bytes()).hexdigest()
+    assert manifest["project"]["source_format"] == "toml"
+    assert manifest["source_document"]["sha256"] == expected_sha
+    assert manifest["intake_source"]["source_type"] == "owner_intake"
+    assert manifest["intake_source"]["sha256"] == expected_sha
+    assert manifest["compilation_status"] == "NEEDS_REVIEW"
+    assert len(manifest["claims"]) == 4
+    assert all(item["status"] == "requires_confirmation" for item in manifest["claims"])
+    assert all(item["source_type"] == "owner_intake" for item in manifest["evidence"])
+    assert all(item["source_sha256"] == expected_sha for item in manifest["evidence"])
+    assert all(item["source"]["line"] > 0 for item in manifest["evidence"])
+    assert any(item["field"] == "topology_requirements.explicit_atom_ids"
+               for item in manifest["unresolved_structured_fields"])
+    reconciliation = {item["field"]: item for item in manifest["profile_reconciliation"]}
+    assert reconciliation["project.scientific_role"]["status"] == "owner_decision_pending"
+    assert reconciliation["method.cutoff_ry"]["status"] == "profile_only"
+    assert reconciliation["project.research_goal"]["status"] == "both_missing"
+    assert not any(item.get("blocks_execution") for item in result.diagnostics)
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [
+        (_base('''
+            project_id = "corr_dft_v4_1"
+        '''), "duplicate TOML key 'project_id' at line 2"),
+        (_base('''
+            [project]
+            unknown_scientific_field = "not allowed"
+        '''), "unknown Intake field 'project.unknown_scientific_field' at line 4"),
+        (_base('''
+            [systems."Cu-20".cluster]
+            atom_count = "thirteen"
+        '''), "invalid type for systems.Cu-20.cluster.atom_count at line 4"),
+        (_base('''
+            [tasks.WP1]
+            mace_fmax_ev_per_angstrom = "0.05 Ry"
+        '''), "invalid unit 'Ry' for tasks.WP1.mace_fmax_ev_per_angstrom at line 4"),
+    ],
+)
+def test_invalid_duplicate_unknown_type_and_unit_errors_are_field_and_line_specific(
+    tmp_path, source, message
+):
+    path = _write(tmp_path, source)
+    with pytest.raises(V41IntakeCompilationError, match=message.replace("'", r"'")):
+        compile_v41_intake(path)
+
+
+def test_profile_reconciliation_is_scope_aware_and_keeps_conflicts_explicit(tmp_path):
+    source = _write(tmp_path, _base('''
+        [systems."Cu-20".support]
+        atom_count = 69
+        multiplicities = [1, 3]
+
+        [systems."SnCu-20".support]
+        atom_count = 71
+        multiplicities = [2]
+
+        [tasks.WP1]
+        orientation_count = 15
+        orientation_scope = "per_catalyst"
+    '''))
+    result = compile_v41_intake(source)
+    by_field = {item["field"]: item for item in result.manifest["profile_reconciliation"]}
+
+    assert by_field["systems.Cu-20.support.atom_count"]["status"] == "conflict"
+    assert by_field["systems.Cu-20.support.multiplicities"]["status"] == "consistent"
+    assert by_field["systems.SnCu-20.support.multiplicities"]["status"] == "consistent"
+    assert by_field["tasks.WP1.orientation_count"]["status"] == "consistent"
+    assert by_field["tasks.WP1.orientation_scope"]["status"] == "owner_decision_pending"
+    assert len([item for item in result.diagnostics if item.get("code") == "INTAKE_PROFILE_CONFLICT"]) == 1
+    assert all(not item.get("blocks_execution") for item in result.diagnostics)
+
+
+def test_wp1_values_remain_pending_without_independent_owner_decision_records(tmp_path):
+    source = _write(tmp_path, _base('''
+        [tasks.WP1]
+        orientation_scope = "per_catalyst"
+        isolated_fragment_spin_candidate_count = 6
+        summary_fragment_single_point_count = 6
+
+        [tasks.WP1.isolated_fragment_spin_candidates]
+        Cu13 = [2, 4, 6]
+        Cu20_support = [1, 3]
+        SnCu20_support = [2]
+    '''))
+    result = compile_v41_intake(source)
+    manifest = result.manifest
+    pending_paths = {item["field"] for item in manifest["unresolved_structured_fields"]}
+
+    assert "tasks.WP1.orientation_scope" in pending_paths
+    assert "tasks.WP1.isolated_fragment_spin_candidates.Cu13" in pending_paths
+    assert "tasks.WP1.isolated_fragment_spin_candidate_count" in pending_paths
+    assert "confirmed_resolutions" not in manifest
+    assert manifest["intake_decision_records"] == []
+    assert manifest["compilation_status"] == "NEEDS_REVIEW"
+
+
+def test_complete_wp1_intake_decisions_delegate_to_existing_v41_resolver(tmp_path):
+    orientation_id = _field_id("tasks.WP1.orientation_scope")
+    candidate_ids = [
+        "Cu13:M2", "Cu13:M4", "Cu13:M6",
+        "Cu20_support:M1", "Cu20_support:M3",
+        "SnCu20_support:M2",
+    ]
+    spin_evidence = [
+        _field_id("tasks.WP1.isolated_fragment_spin_candidates.Cu13"),
+        _field_id("tasks.WP1.isolated_fragment_spin_candidates.Cu20_support"),
+        _field_id("tasks.WP1.isolated_fragment_spin_candidates.SnCu20_support"),
+        _field_id("tasks.WP1.isolated_fragment_spin_candidate_count"),
+        _field_id("tasks.WP1.summary_fragment_single_point_count"),
+    ]
+    source = _write(tmp_path, _base(f'''
+        [tasks.WP1]
+        orientation_scope = "per_catalyst"
+        isolated_fragment_spin_candidate_count = 6
+        summary_fragment_single_point_count = 6
+
+        [tasks.WP1.isolated_fragment_spin_candidates]
+        Cu13 = [2, 4, 6]
+        Cu20_support = [1, 3]
+        SnCu20_support = [2]
+
+        [[decision_records]]
+        decision = "tasks.WP1.orientation_scope"
+        status = "confirmed"
+        value = "per_catalyst"
+        confirmed_by = "SYNTHETIC_TEST_OWNER"
+        rationale = "SYNTHETIC_TEST: explicit scope choice"
+        evidence_refs = ["{orientation_id}"]
+
+        [[decision_records]]
+        decision = "wp1_fragment_spin_count_resolution"
+        status = "confirmed"
+        value = "retain_all_six"
+        selected_fragment_spin_candidates = {candidate_ids!r}
+        confirmed_by = "SYNTHETIC_TEST_OWNER"
+        rationale = "SYNTHETIC_TEST: explicitly retain the six enumerated candidates"
+        evidence_refs = {spin_evidence!r}
+    '''))
+
+    result = compile_v41_intake(source)
+    manifest = result.manifest
+    assert manifest["confirmed_resolutions"]["wp1_orientation_scope"] == "per_catalyst"
+    assert manifest["confirmed_resolutions"]["wp1_fragment_spin_count_resolution"] == "retain_all_six"
+    assert manifest["confirmed_resolutions"]["wp1_selected_fragment_spin_candidates"] == candidate_ids
+    assert len(manifest["project_decision_records"]) == 1
+    assert len(manifest["intake_decision_records"]) == 2
+    assert manifest["wp1_plan"]["orientation"]["total_orientations"] == 30
+    assert not any(
+        item.get("code") in {"WP1_ORIENTATION_SCOPE_UNRESOLVED", "WP1_FRAGMENT_SPIN_COUNT_MISMATCH"}
+        for item in manifest.get("diagnostics", [])
+    )
+    assert all(
+        manifest["claims"][index]["status"] == "requires_confirmation"
+        for index in range(len(manifest["claims"]))
+    )
+
+
+def test_owner_intake_hands_off_to_existing_planner_inventory_and_selection_without_builders(tmp_path):
+    source = _write(tmp_path, _base('''
+        [project]
+        scientific_role = "SYNTHETIC_TEST: candidate catalyst model"
+        model_type = "FINITE_CLUSTER"
+
+        [systems."Cu-20".cluster]
+        formula = "Cu13"
+        atom_count = 13
+        multiplicities = [2, 4, 6]
+    '''))
+    manifest = compile_v41_intake(source).manifest
+    manifest_sha = canonical_sha256(manifest)
+    project_run_id = "synthetic-intake-run-001"
+    planning_input = adapt_manifest_for_scientific_planning(
+        manifest,
+        project_id=PROJECT_ID,
+        project_run_id=project_run_id,
+        manifest_sha256=manifest_sha,
+    )
+
+    assert planning_input["provenance"]["source_type"] == "owner_intake"
+    assert planning_input["provenance"]["frozen_docx_sha256"] is None
+    assert planning_input["provenance"]["source_document_sha256"] == manifest["intake_source"]["sha256"]
+    assert planning_input["evidence_refs"]
+    assert all(ref["source_type"] == "owner_intake" for ref in planning_input["evidence_refs"])
+    assert all(ref["locator"]["kind"] == "record" for ref in planning_input["evidence_refs"])
+
+    recipe_result = plan_model_recipe_from_context(planning_input, capability_routes={})
+    assert recipe_result["provenance"]["source_type"] == "owner_intake"
+    assert recipe_result["provenance"]["source_document_sha256"] == manifest["intake_source"]["sha256"]
+    assert not any(
+        item.get("code") in {
+            "PLANNING_INPUT_SCHEMA_UNSUPPORTED",
+            "PLANNING_INPUT_IDENTITY_INCOMPLETE",
+            "PLANNING_INPUT_EVIDENCE_INVALID",
+        }
+        for item in recipe_result.get("evidence_gaps", [])
+    )
+
+    profile = load_v41_profile()
+    profile_path = Path(__file__).parents[1] / "projects" / "corr_dft_v4_1" / "project_profile.json"
+    profile_sha = hashlib.sha256(profile_path.read_bytes()).hexdigest()
+    inventory = build_structure_inventory(
+        manifest,
+        profile,
+        planning_input,
+        project_id=PROJECT_ID,
+        project_run_id=project_run_id,
+        manifest_sha256=manifest_sha,
+        frozen_docx_sha256=None,
+        source_document_sha256=manifest["intake_source"]["sha256"],
+        source_type="owner_intake",
+        profile_sha256=profile_sha,
+        profile_source="SYNTHETIC_TEST: pinned v4.1 Profile",
+        profile_path=str(profile_path),
+        builder_routes={},
+    )
+    validate_structure_inventory(inventory)
+    assert inventory["provenance"]["source_type"] == "owner_intake"
+    assert inventory["provenance"]["frozen_docx_sha256"] is None
+    assert inventory["provenance"]["source_document_sha256"] == manifest["intake_source"]["sha256"]
+    assert inventory["target_count"] > 0
+
+    selection = create_selection_record(
+        inventory,
+        mode="ALL",
+        selected_by="SYNTHETIC_TEST_OWNER",
+        rationale="SYNTHETIC_TEST: exercise the existing scope-selection contract only",
+        selection_revision=1,
+    )
+    validate_selection_record(selection, inventory, current_manifest_sha256=manifest_sha)
+    assert selection["scientific_approval"] == "NOT_GRANTED_BY_SCOPE_SELECTION"
