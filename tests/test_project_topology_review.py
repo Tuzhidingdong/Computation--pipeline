@@ -106,6 +106,22 @@ def test_user_confirmed_not_applicable_requires_exact_source_evidencerefs_and_fr
         )
         refs = task1["evidence_refs"]
         assert refs
+        unrelated = [dict(item) for item in refs]
+        unrelated[0]["source_sha256"] = "f" * 64
+        with pytest.raises(ValueError, match="not an exact"):
+            pipeline.approve_model(
+                run_id,
+                candidate_id="synthetic-candidate-001",
+                approver="synthetic-reviewer",
+                approved=True,
+                topology_review={
+                    "status": "NOT_APPLICABLE",
+                    "reviewed_by": "synthetic-reviewer",
+                    "rationale": "SYNTHETIC_TEST invalid source reference must be rejected.",
+                    "evidence_refs": unrelated,
+                },
+            )
+        assert pipeline.lifecycle.stage(run_id, "MODEL_ARTIFACT_FREEZE")["status"] == "PENDING"
         record = pipeline.approve_model(
             run_id,
             candidate_id="synthetic-candidate-001",
