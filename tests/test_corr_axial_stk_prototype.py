@@ -58,6 +58,7 @@ def test_real_stk_axial_water_topology_and_ase_roundtrip(tmp_path):
     result = run_synthetic_axial_prototype(output_dir)
 
     assert result["status"] == "PASS"
+    print(json.dumps(result, sort_keys=True))
     assert result["classification"] == "SYNTHETIC_TEST_ONLY_NOT_CORR"
     assert result["metal_building_blocks"] == ["Cu", "Sn"]
     assert result["equatorial_bidentate_ligand_placements"] == 4
@@ -78,4 +79,16 @@ def test_real_stk_axial_water_topology_and_ase_roundtrip(tmp_path):
     assert sidecar["topology"]["axial_ligand_vertex_id"] == 6
     assert len(sidecar["coordination_edges"]) == 9
     assert len(sidecar["source_atom_mapping"]) == result["atom_count"]
+
+    mapped_atoms = list(sidecar["source_atom_mapping"].values())
+    equatorial = [item for item in mapped_atoms if item["role"] == "equatorial_ligand"]
+    assert {(item["vertex_index"], item["vertex_id"]) for item in equatorial} == {
+        (0, 2), (1, 3), (2, 4), (3, 5)
+    }
+    axial = [item for item in mapped_atoms if item["role"] == "axial_ligand"]
+    assert {(item["vertex_index"], item["vertex_id"]) for item in axial} == {(4, 6)}
+    metals = [item for item in mapped_atoms if item["role"] == "metal"]
+    assert {(item["building_block_id"], item["vertex_index"], item["vertex_id"]) for item in metals} == {
+        ("metal-Cu", 0, 0), ("metal-Sn", 1, 1)
+    }
     assert sidecar["scientific_validity"] == "NOT_ASSESSED_SYNTHETIC_API_TEST_ONLY"
