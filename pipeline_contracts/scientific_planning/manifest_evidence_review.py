@@ -1959,6 +1959,83 @@ def build_manifest_evidence_review(
                 extra={"source_manifest_path": path, "raw_reconciliation": deepcopy(dict(raw))},
             ))
 
+    # PR #52's model_targets collection is a source-cited requested scope,
+    # not a generic unknown scientific field. Validate its current EvidenceRefs
+    # here, but leave actual target selection to the existing StructureSelection
+    # lifecycle. A verified target is visible as a downstream Owner action; it
+    # neither blocks Evidence Review nor authorizes Builder execution.
+    raw_model_targets = manifest_data.get("model_targets")
+    target_entries: list[tuple[str, Any]] = []
+    if isinstance(raw_model_targets, list):
+        target_entries = [
+            (f"model_targets[{index}]", raw)
+            for index, raw in enumerate(raw_model_targets)
+        ]
+    elif isinstance(raw_model_targets, Mapping):
+        descriptor_keys = {"target_id", "model_id", "system_id", "name", "model_type"}
+        if descriptor_keys.intersection(raw_model_targets):
+            target_entries = [("model_targets", raw_model_targets)]
+        else:
+            target_entries = [
+                (f"model_targets.{key}", raw)
+                for key, raw in sorted(raw_model_targets.items(), key=lambda item: str(item[0]))
+            ]
+    elif raw_model_targets is not None:
+        append_item(make_item(
+            "SOURCE_EVIDENCE_MISSING", "model_targets", raw_model_targets, [],
+            {"target_scope_status": "INVALID"},
+            "Manifest.model_targets must be an array or a target-id keyed object; target records cannot be inferred.",
+        ))
+
+    seen_target_ids: set[str] = set()
+    for source_path, raw_target in target_entries:
+        if not isinstance(raw_target, Mapping):
+            append_item(make_item(
+                "SOURCE_EVIDENCE_MISSING", source_path, raw_target, [],
+                {"target_scope_status": "INVALID"},
+                "A model target must be an object with a stable target identity and current EvidenceRef IDs.",
+            ))
+            continue
+        target_id_value = (
+            raw_target.get("target_id")
+            or raw_target.get("model_id")
+            or raw_target.get("system_id")
+            or raw_target.get("name")
+            or source_path.rsplit(".", 1)[-1]
+        )
+        target_id = str(target_id_value or "").strip()
+        ids = _ids(raw_target.get("evidence_ids"), raw_target.get("evidence_id"))
+        if not target_id or target_id in seen_target_ids:
+            append_item(make_item(
+                "SOURCE_CONFLICT", source_path, deepcopy(dict(raw_target)), ids,
+                {"target_scope_status": "DUPLICATE_OR_UNIDENTIFIED"},
+                "Model target identity is missing or duplicated; a target-specific SelectionRecord cannot be bound safely.",
+            ))
+            continue
+        seen_target_ids.add(target_id)
+        missing_ids = [evidence_id for evidence_id in ids if evidence_id not in refs_by_id]
+        if not ids or missing_ids:
+            append_item(make_item(
+                "SOURCE_EVIDENCE_MISSING", f"model_targets.{target_id}", deepcopy(dict(raw_target)), ids,
+                {"target_scope_status": "EVIDENCE_UNVERIFIABLE", "missing_evidence_ids": missing_ids},
+                "Model target must cite at least one current Frozen-DOCX EvidenceRef; missing or stale references block review.",
+                extra={"source_manifest_path": source_path, "missing_evidence_ids": missing_ids},
+            ))
+            continue
+        append_item(make_item(
+            "OWNER_CONFIRMATION_REQUIRED",
+            f"model_targets.{target_id}.selection",
+            deepcopy(dict(raw_target)),
+            ids,
+            {"target_id": target_id, "source_evidence_status": "VERIFIED", "selection_status": "PENDING"},
+            "This requested model target has current source EvidenceRefs. It is not selected or approved by Evidence Review; the existing Structure Inventory and explicit StructureSelectionRecord must decide whether it is in scope before any Builder call.",
+            blocking=False,
+            downstream=True,
+            critical=False,
+            required_decision={"type": "StructureSelectionRecord", "target_id": target_id},
+            extra={"source_manifest_path": source_path, "target_id": target_id},
+        ))
+
     # Project-scoped owner decisions are recognized above. Keep all other
     # adapter-preserved unresolved paths and future fields visible.
     adapter_unresolved = planning_data.get("unresolved_or_unmapped", [])
