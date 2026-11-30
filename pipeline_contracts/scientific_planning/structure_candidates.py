@@ -525,23 +525,26 @@ def _normalise_fragments(
 
         builder = dict(raw.get("builder", {})) if isinstance(raw.get("builder", {}), Mapping) else {}
         protonation = builder.get("protonation_state")
-        protonation_record = (
-            {
+        protonation_provenance = builder.get("protonation_state_provenance")
+        if isinstance(protonation, str) and protonation.strip() and isinstance(protonation_provenance, Mapping):
+            protonation_record = {
                 "value": protonation,
                 "status": "SOURCE_OR_APPROVED_INPUT",
                 "provenance": _provenance(
-                    builder.get("protonation_state_provenance"),
+                    protonation_provenance,
                     evidence=evidence, decisions=decisions,
                     label=f"{fragment_id}.protonation_state",
                 ),
             }
-            if isinstance(protonation, str) and protonation.strip()
-            else {
+        else:
+            # A value without field-level provenance is not promoted to
+            # chemistry; preserve its presence only for audit and keep UNKNOWN.
+            protonation_record = {
                 "value": None,
                 "status": "UNKNOWN",
                 "provenance": {"evidence_ref_ids": [], "decision_record_ids": []},
+                "unproven_value_present": isinstance(protonation, str) and bool(protonation.strip()),
             }
-        )
         fragments[fragment_id] = {
             "fragment_id": fragment_id,
             "role": role,
