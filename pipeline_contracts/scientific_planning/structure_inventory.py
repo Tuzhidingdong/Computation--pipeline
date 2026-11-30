@@ -632,8 +632,10 @@ def build_structure_inventory(
     project_id: str,
     project_run_id: str,
     manifest_sha256: str,
-    frozen_docx_sha256: str,
     profile_sha256: str,
+    frozen_docx_sha256: str | None = None,
+    source_document_sha256: str | None = None,
+    source_document_type: str = "docx",
     profile_source: str | None = None,
     profile_path: str | None = None,
     builder_routes: Mapping[str, Any] | None = None,
@@ -641,17 +643,32 @@ def build_structure_inventory(
     """Build an immutable, read-only inventory from one exact Project Run."""
     if not isinstance(manifest, Mapping) or not isinstance(profile, Mapping) or not isinstance(task1_planning_input, Mapping):
         raise TypeError("Manifest, Project Profile and Task 1 output must be mappings")
-    for name, value in (("manifest_sha256", manifest_sha256), ("frozen_docx_sha256", frozen_docx_sha256),
+    source_sha = source_document_sha256 or frozen_docx_sha256
+    source_type = str(source_document_type or "docx").strip().lower()
+    if source_type not in {"docx", "toml_intake"}:
+        raise ValueError("source_document_type must be docx or toml_intake")
+    for name, value in (("manifest_sha256", manifest_sha256), ("source_document_sha256", source_sha),
                         ("profile_sha256", profile_sha256)):
         if not _valid_sha(value):
             raise ValueError(f"{name} must be an exact SHA-256 digest")
+    if source_type == "docx" and not _valid_sha(frozen_docx_sha256 or source_sha):
+        raise ValueError("frozen_docx_sha256 must be an exact SHA-256 digest for DOCX sources")
+    if source_type == "toml_intake" and frozen_docx_sha256 is not None:
+        raise ValueError("TOML intake must not be labelled as a Frozen DOCX")
     identity = task1_planning_input.get("project") or {}
     provenance = task1_planning_input.get("provenance") or {}
     if str(identity.get("project_id") or "") != project_id or str(identity.get("project_run_id") or "") != project_run_id:
         raise ValueError("Task 1 output Project/Run identity does not match the requested inventory")
     if str(provenance.get("manifest_sha256") or "").lower() != manifest_sha256.lower():
         raise ValueError("Task 1 output is not bound to the current retained Manifest SHA")
-    if str(provenance.get("frozen_docx_sha256") or "").lower() != frozen_docx_sha256.lower():
+    task1_source_sha = str(
+        provenance.get("source_document_sha256") or provenance.get("frozen_docx_sha256") or ""
+    ).lower()
+    if task1_source_sha != str(source_sha).lower():
+        raise ValueError("Task 1 output source-document SHA does not match the retained source bytes")
+    if source_type == "docx" and str(provenance.get("frozen_docx_sha256") or "").lower() != str(
+        frozen_docx_sha256 or source_sha
+    ).lower():
         raise ValueError("Task 1 output Frozen DOCX SHA does not match the retained source bytes")
     if str(profile.get("project_id") or project_id) != project_id:
         raise ValueError("Project Profile project_id does not match this Project Run")
@@ -683,7 +700,7 @@ def build_structure_inventory(
             continue
         locator = candidate.get("locator")
         if (candidate.get("source_type") != "document"
-                or str(candidate.get("source_sha256") or "").lower() != frozen_docx_sha256.lower()
+                or str(candidate.get("source_sha256") or "").lower() != str(source_sha).lower()
                 or not isinstance(locator, Mapping)
                 or not locator.get("kind") or not locator.get("value")):
             invalid_evidence_ref_ids.add(evidence_id)
@@ -755,7 +772,10 @@ def build_structure_inventory(
         "project_run_id": project_run_id,
         "provenance": {
             "manifest_sha256": manifest_sha256.lower(),
-            "frozen_docx_sha256": frozen_docx_sha256.lower(),
+            "source_document_sha256": str(source_sha).lower(),
+            "source_document_type": source_type,
+            **({"frozen_docx_sha256": str(frozen_docx_sha256 or source_sha).lower()}
+               if source_type == "docx" else {}),
             "project_profile_sha256": profile_sha256.lower(),
             "project_profile_source": profile_source,
             "project_profile_path": profile_path,
@@ -798,9 +818,15 @@ def validate_structure_inventory(inventory: Mapping[str, Any]) -> None:
     provenance = inventory.get("provenance")
     if not isinstance(provenance, Mapping):
         raise ValueError("Structure Inventory provenance is missing")
-    for field in ("manifest_sha256", "frozen_docx_sha256", "project_profile_sha256", "task1_planning_input_sha256"):
+    for field in ("manifest_sha256", "project_profile_sha256", "task1_planning_input_sha256"):
         if not _valid_sha(provenance.get(field)):
             raise ValueError(f"Structure Inventory provenance {field} is not a SHA-256 digest")
+    source_sha = provenance.get("source_document_sha256") or provenance.get("frozen_docx_sha256")
+    if not _valid_sha(source_sha):
+        raise ValueError("Structure Inventory provenance source_document_sha256 is not a SHA-256 digest")
+    source_type = str(provenance.get("source_document_type") or "docx")
+    if source_type == "docx" and not _valid_sha(provenance.get("frozen_docx_sha256")):
+        raise ValueError("DOCX Structure Inventory must retain its Frozen DOCX SHA-256")
 
 
 def create_selection_record(
