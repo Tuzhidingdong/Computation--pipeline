@@ -976,6 +976,9 @@ def plan_model_recipe_from_context(
     semantic_operation_descriptors: list[Mapping[str, Any]] = []
     semantic_component_plan_result: dict[str, Any] | None = None
     candidate_pipeline_result: dict[str, Any] | None = None
+    finite_cluster_dag_result: dict[str, Any] | None = None
+    finite_cluster_operation_descriptor_ref: dict[str, Any] | None = None
+    finite_cluster_parameter_source_rows: list[dict[str, Any]] = []
     operation = None
     plugin_id = "unresolved"
     route_status = "IMPLEMENTATION_GAP"
@@ -1429,6 +1432,200 @@ def plan_model_recipe_from_context(
                 "artifact_registration": "NOT_PERFORMED",
             }
 
+
+    if model_type == "FINITE_CLUSTER" and isinstance(candidate_pipeline_result, Mapping):
+        composition_record = candidate_pipeline_result.get("composition_record")
+        if isinstance(composition_record, Mapping) and composition_record.get("status") == "PARSED":
+            parsed_composition = deepcopy(dict(composition_record.get("normalized_composition") or {}))
+            formula_evidence = composition_record.get("source_evidence_ref")
+            if isinstance(formula_evidence, Mapping) and formula_evidence.get("evidence_id"):
+                formula_ref = deepcopy(dict(formula_evidence))
+                formula_id = str(formula_ref["evidence_id"])
+                if not any(item.get("evidence_id") == formula_id for item in evidence_refs):
+                    evidence_refs.append(formula_ref)
+                    evidence_by_id[formula_id] = formula_ref
+                if composition is None:
+                    composition = parsed_composition
+                    composition_source_refs = [formula_ref]
+                    composition_refs = [formula_ref]
+                    evidence_gaps = [
+                        item for item in evidence_gaps
+                        if item.get("code") != "FINITE_CLUSTER_COMPOSITION_MISSING"
+                    ]
+                elif not _equivalent(composition, parsed_composition):
+                    evidence_gaps.append(evidence_gap(
+                        "FINITE_CLUSTER_COMPOSITION_CONFLICT",
+                        "model_recipe.composition",
+                        "Confirmed Manifest composition conflicts with the selected component's explicit cluster formula. Neither value was selected.",
+                        "Reconcile the cluster-only formula against its exact source record.",
+                        [formula_ref] + list(composition_source_refs or []),
+                    ))
+                else:
+                    composition_source_refs = list(composition_source_refs or []) + [formula_ref]
+                    composition_refs = list(composition_refs or []) + [formula_ref]
+                if len(parsed_composition) > 1:
+                    finite_cluster_composition_unsupported = True
+                    if not any(item.get("code") == "FINITE_CLUSTER_ALLOY_ORDERING_UNAVAILABLE" for item in implementation_gaps):
+                        implementation_gaps.append(evidence_gap(
+                            "FINITE_CLUSTER_ALLOY_ORDERING_UNAVAILABLE",
+                            "model_recipe.composition",
+                            "The current ASE Builder supports unary clusters only; a multi-element formula does not determine Cu/Sn site ordering.",
+                            "Keep the alloy composition as a component candidate and wait for a verified, source-backed alloy-ordering operation.",
+                            [formula_ref],
+                        ))
+                elif len(parsed_composition) == 1:
+                    parsed_element = next(iter(parsed_composition))
+                    current_element = params.get("element")
+                    if current_element is None:
+                        params["element"] = parsed_element
+                        parameter_sources["element"] = [formula_ref]
+                    elif current_element != parsed_element:
+                        evidence_gaps.append(evidence_gap(
+                            "FINITE_CLUSTER_ELEMENT_COMPOSITION_MISMATCH",
+                            "model_recipe.construction_steps.parameters.element",
+                            "Builder element conflicts with the explicit cluster formula.",
+                            "Resolve the source-backed element/composition conflict; no value was chosen.",
+                            [formula_ref] + list(parameter_sources.get("element") or []),
+                        ))
+            else:
+                evidence_gaps.append(evidence_gap(
+                    "FINITE_CLUSTER_FORMULA_EVIDENCE_MISSING",
+                    "model_recipe.composition",
+                    "The parsed finite-cluster formula has no source EvidenceRef.",
+                    "Restore the exact Manifest EvidenceRef; do not use the normalized formula without source lineage.",
+                    evidence_refs,
+                ))
+
+        candidate_set = candidate_pipeline_result.get("candidate_set")
+        lattice_reference_input = candidate_pipeline_result.get("lattice_reference_input")
+        unresolved_reasons: list[str] = []
+        if isinstance(candidate_set, Mapping):
+            shape_resolution = candidate_set.get("shape_resolution")
+            if isinstance(shape_resolution, Mapping):
+                explicit_shape = shape_resolution.get("explicit_shape")
+                shape_ref = shape_resolution.get("evidence_ref")
+                if isinstance(explicit_shape, str) and isinstance(shape_ref, Mapping):
+                    shape_ref = deepcopy(dict(shape_ref))
+                    shape_id = str(shape_ref.get("evidence_id") or "")
+                    if shape_id and not any(item.get("evidence_id") == shape_id for item in evidence_refs):
+                        evidence_refs.append(shape_ref)
+                        evidence_by_id[shape_id] = shape_ref
+                    if shape_id:
+                        params["shape"] = explicit_shape
+                        parameter_sources["shape"] = [shape_ref]
+            selected_candidate_ids = (
+                shape_resolution.get("selected_candidate_ids")
+                if isinstance(shape_resolution, Mapping) else []
+            )
+            if not selected_candidate_ids:
+                unresolved_reasons.append(
+                    "No geometry candidate has been selected; the Planner retains the complete unranked candidate set."
+                )
+            if not candidate_set.get("geometry_candidates"):
+                unresolved_reasons.append(
+                    "The candidate engine has no exact-count geometry candidate for this component composition."
+                )
+        else:
+            unresolved_reasons.append(
+                "The source-backed finite-cluster composition is parsed, but a geometry candidate set is not available."
+            )
+
+        if isinstance(lattice_reference_input, Mapping):
+            lattice_value = lattice_reference_input.get("value_angstrom")
+            lattice_ref = lattice_reference_input.get("evidence_ref")
+            if (
+                isinstance(lattice_value, (int, float)) and not isinstance(lattice_value, bool)
+                and isinstance(lattice_ref, Mapping) and lattice_ref.get("evidence_id")
+            ):
+                lattice_ref = deepcopy(dict(lattice_ref))
+                lattice_id = str(lattice_ref["evidence_id"])
+                if not any(item.get("evidence_id") == lattice_id for item in evidence_refs):
+                    evidence_refs.append(lattice_ref)
+                    evidence_by_id[lattice_id] = lattice_ref
+                params["lattice_constant_angstrom"] = float(lattice_value)
+                parameter_sources["lattice_constant_angstrom"] = [lattice_ref]
+        else:
+            lattice_result = candidate_pipeline_result.get("lattice_reference_result")
+            lattice_status = lattice_result.get("status") if isinstance(lattice_result, Mapping) else "PENDING"
+            unresolved_reasons.append(
+                f"Lattice reference is {lattice_status}; no physical lattice constant was inferred or substituted."
+            )
+
+        if isinstance(candidate_set, Mapping) and isinstance(composition_record, Mapping) and composition_record.get("status") == "PARSED":
+            # Keep the materializer as the sole source of operation defaults.
+            from pipeline_contracts.model_plugins.structure.operation_policy import materialize_operation_parameters
+            source_rows_by_parameter: dict[str, list[dict[str, Any]]] = {}
+            for name, value in params.items():
+                refs = parameter_sources.get(name) or []
+                valid_refs = [
+                    item for item in refs
+                    if isinstance(item, Mapping) and item.get("evidence_id")
+                    and item.get("evidence_id") in evidence_by_id
+                ]
+                if not valid_refs:
+                    continue
+                source_kind = (
+                    "STRUCTURE_REFERENCE" if name == "lattice_constant_angstrom"
+                    else "APPROVED_DECISION" if name in approved_parameter_names
+                    else "MANIFEST_EVIDENCE"
+                )
+                row = {
+                    "parameter_path": name,
+                    "source_kind": source_kind,
+                    "evidence_ids": [str(item["evidence_id"]) for item in valid_refs],
+                    "value_sha256": canonical_sha256(value),
+                }
+                if source_kind == "APPROVED_DECISION":
+                    decision = approved_by_subject.get(f"model_recipe.construction_steps.parameters.{name}")
+                    if isinstance(decision, Mapping) and decision.get("decision_id"):
+                        row["decision_id"] = str(decision["decision_id"])
+                    else:
+                        continue
+                source_rows_by_parameter[name] = [row]
+
+            materialized = materialize_operation_parameters(
+                "build_finite_metal_cluster", params, source_rows_by_parameter
+            )
+            if materialized.get("status") == "READY":
+                params = deepcopy(materialized["parameters"])
+                finite_cluster_parameter_source_rows = [
+                    deepcopy(row)
+                    for name in sorted(materialized.get("parameter_sources") or {})
+                    for row in materialized["parameter_sources"][name]
+                ]
+                finite_cluster_operation_descriptor_ref = deepcopy(materialized.get("operation_descriptor_ref"))
+                from .model_recipe_dag import build_finite_cluster_steps
+                formula_evidence = composition_record.get("source_evidence_ref")
+                formula_evidence_id = (
+                    str(formula_evidence.get("evidence_id"))
+                    if isinstance(formula_evidence, Mapping) else ""
+                )
+                candidate_set_ref = {
+                    "schema_version": candidate_set.get("schema_version"),
+                    "candidate_set_id": candidate_set.get("candidate_set_id"),
+                    "candidate_set_sha256": candidate_set.get("candidate_set_sha256"),
+                }
+                finite_cluster_dag_result = build_finite_cluster_steps(
+                    operation_descriptors=semantic_operation_descriptors,
+                    formula_evidence_id=formula_evidence_id,
+                    builder_parameters=params,
+                    builder_parameter_sources=finite_cluster_parameter_source_rows,
+                    builder_operation_descriptor_ref=finite_cluster_operation_descriptor_ref or {},
+                    candidate_set_ref=candidate_set_ref,
+                    unresolved_reasons=unresolved_reasons,
+                )
+                if finite_cluster_dag_result.get("blockers"):
+                    for message in finite_cluster_dag_result["blockers"]:
+                        if message not in unresolved_reasons:
+                            unresolved_reasons.append(message)
+            else:
+                implementation_gaps.append(evidence_gap(
+                    "FINITE_CLUSTER_OPERATION_DEFAULT_MATERIALIZATION_PENDING",
+                    "model_recipe.construction_steps",
+                    "; ".join(materialized.get("blockers") or ["The versioned FINITE_CLUSTER operation parameters are not materialized."]),
+                    "Use the registered operation descriptor; do not hardcode a vacuum default.",
+                    evidence_refs,
+                ))
 
     candidate_handoff = None
     if isinstance(candidate_pipeline_result, Mapping):
