@@ -1,0 +1,66 @@
+name: CORR optional STK builder acceptance
+
+on:
+  pull_request:
+    paths:
+      - "projects/corr_dft_v4_1/model_plugin/**"
+      - "tests/test_corr_stk_builder.py"
+      - "tests/test_v41_model_plugin.py"
+      - "tests/test_v41_model_pipeline.py"
+      - "requirements-corr-stk.txt"
+      - "requirements-model-plugin.txt"
+      - "docs/CORR_STK_PADDLEWHEEL_BUILDER.md"
+      - ".github/workflows/corr-stk-builder.yml"
+  push:
+    branches:
+      - "feat/corr-stk-coordination-builder-20261130"
+    paths:
+      - "projects/corr_dft_v4_1/model_plugin/**"
+      - "tests/test_corr_stk_builder.py"
+      - "requirements-corr-stk.txt"
+      - ".github/workflows/corr-stk-builder.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  stk-builder-acceptance:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install test and model-plugin prerequisites
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest -r requirements-model-plugin.txt
+      - name: Verify pinned STK wheel SHA-256
+        shell: bash
+        run: |
+          mkdir -p "${RUNNER_TEMP}/stk-wheelhouse"
+          python -m pip download --no-deps --only-binary=:all: \
+            --dest "${RUNNER_TEMP}/stk-wheelhouse" "stk==2026.10.25.0"
+          echo "a7eb6c42debb72d21e3889dc8a8a759e6ff76c6b47ff67d9504e1fa2b8ab1201  ${RUNNER_TEMP}/stk-wheelhouse/stk-2026.10.25.0-py3-none-any.whl" \
+            | sha256sum --check
+      - name: Install the optional STK provider
+        run: python -m pip install -r requirements-corr-stk.txt
+      - name: Run real-STK and existing v4.1 model-plugin regressions
+        env:
+          CORR_STK_ACCEPTANCE_ARTIFACT_DIR: ${{ runner.temp }}/corr-stk-builder-real-api
+        run: |
+          python -m pytest -q \
+            tests/test_corr_stk_builder.py \
+            tests/test_v41_model_plugin.py \
+            tests/test_v41_model_pipeline.py
+      - name: Compile the project model plugin
+        run: python -m compileall -q projects/corr_dft_v4_1/model_plugin tests/test_corr_stk_builder.py
+      - name: Upload real-STK acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: corr-stk-builder-real-api-acceptance
+          path: ${{ runner.temp }}/corr-stk-builder-real-api/
+          if-no-files-found: warn
