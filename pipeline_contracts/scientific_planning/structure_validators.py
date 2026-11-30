@@ -224,11 +224,9 @@ def _artifact_bytes(
     if project_root is None:
         raise _Blocked(f"project_root is required to re-open Artifact {artifact_id!r} by ID")
     reader = _artifact_reader(request)
-    try:
-        resolved = reader(project_root, artifact_id, expected_sha256=expected)
-    except TypeError:
-        # A two-argument injected test seam is still checked from returned bytes.
-        resolved = reader(project_root, artifact_id)
+    # The public #104 API accepts expected_sha256; test doubles must expose the
+    # same callable contract so TypeErrors inside the adapter are not masked.
+    resolved = reader(project_root, artifact_id, expected_sha256=expected)
     if isinstance(resolved, (bytes, bytearray, memoryview)):
         payload, returned_id = bytes(resolved), artifact_id
     else:
@@ -530,7 +528,9 @@ def validate_fragment_atom_provenance(
         hashes.update(source_hashes)
         candidate_atoms, _ = _candidate_atom_index(candidate)
         expected_order: list[tuple[str, str]] = []
-        for fragment in fragments:
+        # The candidate engine sorts fragments by fragment_id before
+        # materializing atoms; mirror that published deterministic ordering.
+        for fragment in sorted(fragments, key=lambda item: str(item.get("fragment_id") or "")):
             if fragment.get("schema_version") != "fragment_record/1.0.0":
                 raise _Blocked(f"FragmentRecord {fragment.get('fragment_id')!r} schema version is unsupported")
             fragment_id = str(fragment.get("fragment_id") or "")
@@ -769,6 +769,7 @@ def validate_candidate_geometry(
     candidate_id = None
     policy = _mapping(request.get("geometry_policy"))
     parser_versions: dict[str, str] = {}
+    builder_request_id = None
     try:
         if not policy or not policy.get("policy_id") or not policy.get("version"):
             raise _Blocked("an explicit versioned geometry_policy with policy_id and version is required")
@@ -777,6 +778,7 @@ def validate_candidate_geometry(
             raise _Blocked("geometry_policy.coordinate_unit must explicitly declare Angstrom")
         candidate = _candidate(request)
         candidate_id = str(candidate.get("candidate_id") or "")
+        builder_request_id = str(_mapping(candidate.get("builder_request")).get("request_id") or "") or None
         digest = _candidate_sha(candidate)
         if _sha(candidate.get("candidate_sha256")) != digest:
             raise ValueError("candidate content SHA-256 mismatch")
@@ -905,7 +907,6 @@ def validate_candidate_geometry(
         blockers.append({"code": "GEOMETRY_VALIDATION_BLOCKED", "message": str(exc)})
     except Exception as exc:
         violations.append({"code": "CANDIDATE_GEOMETRY_FAILED", "message": str(exc)})
-    builder_request_id = str(_mapping(_mapping(_candidate(request)).get("builder_request")).get("request_id") or "") if request.get("candidate") else None
     result = _report(
         "validate_candidate_geometry", request, checks, violations, blockers, warnings,
         input_sha256s=hashes, output_sha256s={"builder_structure": hashes["builder_structure"]} if "builder_structure" in hashes else {},
