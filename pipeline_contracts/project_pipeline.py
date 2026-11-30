@@ -854,7 +854,8 @@ class ProjectPipeline:
             if not isinstance(raw, Mapping):
                 continue
             if (
-                raw.get("field_path") != "source_document.identity"
+                str(raw.get("project_run_id") or "") != parent_run_id
+                or raw.get("field_path") != "source_document.identity"
                 or str(raw.get("status") or "").upper() != "OWNER_APPROVED"
                 or str(raw.get("manifest_sha256") or "").lower() != parent_sha
                 or str(raw.get("frozen_docx_sha256") or "").lower() != parent_docx_sha
@@ -867,6 +868,7 @@ class ProjectPipeline:
             record = dict(raw)
             record["manifest_sha256"] = child_sha
             record["frozen_docx_sha256"] = child_docx_sha
+            record["project_run_id"] = child_run_id
             record["approval_id"] = "inherited-owner-" + canonical_sha256({
                 "parent_project_run_id": parent_run_id,
                 "child_project_run_id": child_run_id,
@@ -1018,7 +1020,16 @@ class ProjectPipeline:
 
             review_stage = self.lifecycle.stage(run_id, "EVIDENCE_REVIEW")
             stage_outputs = review_stage.get("outputs") or {}
-            owner_approvals = stage_outputs.get("owner_approvals", [])
+            raw_owner_approvals = stage_outputs.get("owner_approvals", [])
+            # A matching Manifest/DOCX digest alone is not sufficient to reuse an
+            # approval from an unrelated Run. Cross-Run transfer is accepted only
+            # through _inherit_source_identity_owner_approvals(), which rewrites
+            # the child identity after verifying the direct parent/source lineage.
+            owner_approvals = [
+                dict(item) for item in raw_owner_approvals
+                if isinstance(item, Mapping)
+                and str(item.get("project_run_id") or "") == run_id
+            ] if isinstance(raw_owner_approvals, list) else []
             planning_input["owner_approvals"] = owner_approvals
 
             # Lifecycle approvals are accepted only after the existing Dossier,
@@ -1196,7 +1207,10 @@ class ProjectPipeline:
         }
         approval = {
             **approval_body,
-            "approval_id": "owner-approval-" + canonical_sha256(approval_body)[:20],
+            "approval_id": "owner-approval-" + canonical_sha256({
+                **approval_body, "project_run_id": run_id,
+            })[:20],
+            "project_run_id": run_id,
             "source_kind": "project_lifecycle.EVIDENCE_REVIEW",
         }
         outputs = dict(stage.get("outputs") or {})
