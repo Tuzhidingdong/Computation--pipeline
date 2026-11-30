@@ -2087,10 +2087,31 @@ class ProjectPipeline:
         # Manifest -> ModelRecipe -> Builder flow by default.
         legacy_manifest_compilation = "plugin_config" in config
         if not legacy_override and not legacy_manifest_compilation:
-            # Let the existing Task 1/Task 2 planners expose source-backed
-            # alternatives and DECISION_REQUIRED diagnostics. The Evidence Review
-            # gate is enforced immediately before Task 3/Builder/Artifact work,
-            # not before the non-side-effecting scientific decision analysis.
+            # A hard source/owner/conflict blocker must stop the normal path before
+            # any planner work. Only a package blocked exclusively by explicit
+            # scientific decisions may proceed to read-only Task 1/Task 2 so the
+            # existing Decision Dossier flow can expose the source-backed choices.
+            evidence_review = self.build_manifest_evidence_review(
+                run_id,
+                capability_routes=config.get("capability_routes"),
+            )
+            if evidence_review.get("status") != "EVIDENCE_REVIEW_READY":
+                review_blockers = list((evidence_review.get("gate") or {}).get("blockers") or [])
+                scientific_decisions_only = bool(review_blockers) and all(
+                    str(item.get("category") or "") == "SCIENTIFIC_DECISION_REQUIRED"
+                    for item in review_blockers
+                )
+                if not scientific_decisions_only:
+                    return {
+                        "status": "BLOCKED",
+                        "stage": "EVIDENCE_REVIEW",
+                        "diagnostics": evidence_review.get("diagnostics") or review_blockers,
+                        "evidence_review": evidence_review,
+                        "no_builder_invoked": True,
+                        "no_artifact_registered": True,
+                        "workflow_created": False,
+                        "calculation_plan_created": False,
+                    }
             return self._generate_models_from_manifest_planning(
                 run_id, model_config=config, data_analysis_api=data_analysis_api,
                 preview_renderer=preview_renderer, project_profile=project_profile,
@@ -3198,6 +3219,27 @@ class ProjectPipeline:
             capability_routes=(model_config or {}).get("capability_routes")
             if isinstance(model_config, Mapping) else None,
         )
+        review_blockers = list((evidence_review.get("gate") or {}).get("blockers") or [])
+        scientific_decisions_only = bool(review_blockers) and all(
+            str(item.get("category") or "") == "SCIENTIFIC_DECISION_REQUIRED"
+            for item in review_blockers
+        )
+        # T1/T2 may explain a genuine scientific choice, but must never conceal a
+        # missing/conflicting source, missing owner approval, or stale approval.
+        # Those hard blockers take precedence over planner status.
+        if evidence_review.get("status") != "EVIDENCE_REVIEW_READY" and not scientific_decisions_only:
+            return persist_status(
+                "BLOCKED",
+                stage="EVIDENCE_REVIEW",
+                planning=planning_flow.get("planning"),
+                model_recipe_planner_result=planning_flow.get("model_recipe_planner_result"),
+                evidence_review=evidence_review,
+                diagnostics=evidence_review.get("diagnostics") or review_blockers,
+                no_builder_invoked=True,
+                no_artifact_registered=True,
+                workflow_created=False,
+                calculation_plan_created=False,
+            )
         if planner_status != "READY":
             return persist_status(
                 planner_status or "IMPLEMENTATION_GAP",
