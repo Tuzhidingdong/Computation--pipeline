@@ -2426,6 +2426,44 @@ def prepare_manifest_model_planning(
     if not isinstance(planner_result, Mapping):
         raise TypeError("Task 2 ModelRecipe planner must return a Mapping")
     planner_result = dict(planner_result)
+    candidate_pipeline_result = planner_result.get("candidate_pipeline_result")
+    candidate_set_sidecar_path = None
+    candidate_set_sidecar_ref = None
+    if isinstance(candidate_pipeline_result, Mapping):
+        candidate_pipeline_result = dict(candidate_pipeline_result)
+        raw_candidate_set = candidate_pipeline_result.get("candidate_set")
+        if isinstance(raw_candidate_set, Mapping):
+            from .finite_cluster_candidates import validate_finite_cluster_candidate_set
+
+            candidate_set = dict(raw_candidate_set)
+            validate_finite_cluster_candidate_set(candidate_set)
+            candidate_set_sha = str(candidate_set.get("candidate_set_sha256") or "")
+            candidate_set_id = str(candidate_set.get("candidate_set_id") or "")
+            if len(candidate_set_sha) != 64 or not candidate_set_id:
+                raise ValueError("FINITE_CLUSTER candidate sidecar must carry its immutable candidate_set_id and SHA-256")
+            candidate_set_sidecar_directory = run_root / "candidate_sets"
+            candidate_set_sidecar_directory.mkdir(parents=True, exist_ok=True)
+            candidate_set_sidecar_path = candidate_set_sidecar_directory / (
+                f"{candidate_set_id}-{candidate_set_sha}.json"
+            )
+            artifact_sha = canonical_sha256(candidate_set)
+            write_immutable_json(candidate_set_sidecar_path, candidate_set)
+            candidate_set_sidecar_ref = {
+                "semantic_role": "FINITE_CLUSTER_GEOMETRY_CANDIDATES",
+                "candidate_set_id": candidate_set_id,
+                "candidate_set_sha256": candidate_set_sha,
+                "artifact_sha256": artifact_sha,
+                "path": str(candidate_set_sidecar_path),
+                "selection_status": str(
+                    (candidate_set.get("shape_resolution") or {}).get("selection_status")
+                    or "NOT_SELECTED"
+                ),
+                "scientific_approval": False,
+            }
+            candidate_pipeline_result["candidate_set_sidecar_ref"] = candidate_set_sidecar_ref
+            candidate_pipeline_result["candidate_set_sidecar_path"] = str(candidate_set_sidecar_path)
+            candidate_pipeline_result["candidate_set_artifact_sha256"] = artifact_sha
+        planner_result["candidate_pipeline_result"] = candidate_pipeline_result
     component_plan_result = planner_result.get("component_plan_result")
     if isinstance(component_plan_result, Mapping):
         component_plan_result = dict(component_plan_result)
@@ -2549,6 +2587,10 @@ def prepare_manifest_model_planning(
         "component_plan_sha256": (
             str(component_plan.get("plan_sha256"))
             if isinstance(component_plan, Mapping) else None
+        ),
+        "candidate_set_sidecar_ref": candidate_set_sidecar_ref,
+        "candidate_set_sidecar_path": (
+            str(candidate_set_sidecar_path) if candidate_set_sidecar_path is not None else None
         ),
         "semantic_provider": deepcopy(
             component_plan_result.get("provider") or {"status": "NOT_REQUESTED"}
