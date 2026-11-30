@@ -835,7 +835,7 @@ def _builder_request(
                 "edge_id": edge["edge_id"],
                 "metal_vertex_id": metal_vertices[edge["metal_fragment_id"]],
                 "ligand_vertex_id": ligand_vertices[fragment_id],
-                "donor_atom_local_id": fragment["atom_ids"].index(edge["donor_atom_id"]),
+                "donor_atom_local_id": fragment["atom_ids"].index(edge["source_donor_atom_id"]),
             })
 
     if missing:
