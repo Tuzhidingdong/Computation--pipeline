@@ -84,9 +84,11 @@ The source descriptor retains:
 - original byte SHA-256 and byte count;
 - CC0 license name, SPDX identifier and license URL;
 - COD source metadata / bibliography;
-- existing EvidenceRef ID, locator and source-byte SHA;
+- the original COD EvidenceRef candidate ID, locator and candidate source hashes (kept explicitly as a candidate, not misrepresented as the post-registration EvidenceRef);
 - Data_analysis Artifact ID, format and source class;
 - exact pinned Data_analysis repository / commit / API and blob identifiers.
+
+After Data_analysis returns the authoritative Artifact ID, the adapter constructs the existing `pipeline_contracts.models.EvidenceRef/1.0.0` shape with `source_artifact_ids=[artifact_id]`, `source_hashes={artifact_id: original_cif_sha256}`, and the original `source_locator`. The sidecar stores both the upstream candidate and this Artifact-bound EvidenceRef; the latter is what `as_fragment_evidence_ref()` returns.
 
 Generic source entries may use `register_source_bytes(...)` with explicit source URI, filename, format, record ID, retrieval timestamp, license, query context and Project Run context.
 
