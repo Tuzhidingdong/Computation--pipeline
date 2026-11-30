@@ -107,7 +107,7 @@ _STAGE_SPECS = (
     {
         "step_id": "validate-geometry",
         "operation_id": "validate_candidate_geometry",
-        "depends_on": ["local-optimization"],
+        "depends_on": ["local-optimization", "validate-geometry", "validate-topology"],
         "output": ("geometry_reports", "validation_report_collection",
                    "application/vnd.pipeline.validation-report-collection+json",
                    "geometry_validation_reports", "validate_geometry_report_lineage"),
@@ -364,11 +364,17 @@ def validate_model_recipe_dag(
                 requested_geometry = (recipe.get("validation_contract") or {}).get("requested_geometry_type")
                 declared_geometry = set(descriptor.get("geometry_types") or [])
                 if (
-                    descriptor.get("geometry_applicability_status") != "VERIFIED"
-                    or (requested_geometry and requested_geometry not in declared_geometry)
+                    not requested_geometry
+                    or descriptor.get("geometry_applicability_status") != "VERIFIED"
+                    or requested_geometry not in declared_geometry
                 ):
                     raise ValueError(f"{step_id} is marked EXECUTABLE without verified geometry applicability")
-                if descriptor.get("platform_applicability_status") != "VERIFIED":
+                requested_platform = (recipe.get("validation_contract") or {}).get("execution_platform")
+                if (
+                    not requested_platform
+                    or descriptor.get("platform_applicability_status") != "VERIFIED"
+                    or requested_platform not in set(descriptor.get("platforms") or [])
+                ):
                     raise ValueError(f"{step_id} is marked EXECUTABLE without verified platform applicability")
                 dependencies = descriptor.get("dependencies", [])
                 if any(not isinstance(dep, Mapping) or dep.get("status") != "VERIFIED" for dep in dependencies):
@@ -584,6 +590,16 @@ def validate_model_recipe_dag(
             raise ValueError(f"{step_id}.execution_policy must be an object")
         if execution_status != "EXECUTABLE" and execution_policy.get("mode") != "PLAN_ONLY":
             raise ValueError(f"{step_id} non-executable status must use execution_policy.mode=PLAN_ONLY")
+        if execution_status == "EXECUTABLE":
+            if execution_policy.get("mode") != "DELEGATE_TO_EXISTING_DAG_EXECUTOR":
+                raise ValueError(f"{step_id} executable status must delegate to the existing DAG executor")
+            if execution_policy.get("retry_policy") == "NO_AUTOMATIC_RETRY" and execution_policy.get("max_attempts") != 1:
+                raise ValueError(f"{step_id} NO_AUTOMATIC_RETRY must use max_attempts=1")
+            if execution_policy.get("requires_human_approval_after_candidate_validation") is not True:
+                raise ValueError(f"{step_id} must preserve the existing human Review/Approval boundary")
+            if step.get("operation_id") in {"generate_multi_start_configurations", "run_constrained_global_exploration"}:
+                if execution_policy.get("random_seed_policy") != "DETERMINISTIC_HASH_OF_RECIPE_INPUTS":
+                    raise ValueError(f"{step_id} must declare a deterministic recipe/input-derived random seed")
 
     non_executable = [
         step for step in steps if step.get("execution_status") != "EXECUTABLE"
@@ -810,11 +826,13 @@ def build_fragment_first_steps(
         descriptor_geometry_types = set(descriptor.get("geometry_types") or [])
         geometry_verified = (
             descriptor.get("geometry_applicability_status") == "VERIFIED"
-            and (geometry_type is None or geometry_type in descriptor_geometry_types)
+            and geometry_type is not None
+            and geometry_type in descriptor_geometry_types
         )
         platform_verified = (
             descriptor.get("platform_applicability_status") == "VERIFIED"
-            and (platform is None or platform in set(descriptor.get("platforms") or []))
+            and platform is not None
+            and platform in set(descriptor.get("platforms") or [])
         )
         source_verified = (
             descriptor.get("source_evidence_status") == "VERIFIED"
