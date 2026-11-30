@@ -1036,20 +1036,39 @@ def plan_model_recipe_from_context(
             electronic_refs.extend(ref for ref in found if ref["evidence_id"] not in {r["evidence_id"] for r in electronic_refs})
 
     if model_type == "COORDINATION_COMPLEX":
-        if not isinstance(composition, Mapping) or not composition:
+        composition_is_normalized = (
+            isinstance(composition, Mapping) and bool(composition)
+            and all(
+                isinstance(symbol, str) and symbol.strip()
+                and isinstance(count, int) and not isinstance(count, bool) and count > 0
+                for symbol, count in composition.items()
+            )
+        )
+        topology_has_vertices = (
+            isinstance(topology, Mapping)
+            and any(isinstance(topology.get(key), list) and bool(topology.get(key))
+                    for key in ("vertices", "nodes", "atoms"))
+        )
+        topology_has_edges = (
+            isinstance(topology, Mapping)
+            and any(isinstance(topology.get(key), list) and bool(topology.get(key))
+                    for key in ("edges", "coordination_edges", "bonds"))
+        )
+        topology_is_explicit = topology_has_vertices and topology_has_edges
+        if not composition_is_normalized:
             evidence_gaps.append(evidence_gap(
                 "COORDINATION_COMPOSITION_NOT_SOURCE_BACKED",
                 "model_recipe.composition",
-                "A coordination-complex composition with explicit atom inventory is not uniquely confirmed by linked source EvidenceRefs.",
-                "Attach the source-backed composition or an approved existing DecisionRecord; do not infer atom counts from a formula string.",
+                "A normalized element -> positive-integer atom-count inventory is not uniquely confirmed by linked source EvidenceRefs.",
+                "Attach the source-backed atom inventory or an approved existing DecisionRecord; a formula string is not a normalized atom inventory.",
                 evidence_refs,
             ))
-        if not isinstance(topology, Mapping) or not topology:
+        if not topology_is_explicit:
             evidence_gaps.append(evidence_gap(
                 "COORDINATION_TOPOLOGY_NOT_SOURCE_BACKED",
                 "model_recipe.topology",
-                "An explicit coordination graph/topology is not uniquely confirmed by linked source EvidenceRefs.",
-                "Attach a source-backed parent topology or approve one of the evidence-backed topology alternatives; do not provide guessed coordinates.",
+                "The source-backed topology does not contain both explicit vertex/atom identities and edge/bond connectivity.",
+                "Attach a source-backed coordination graph or approve one of the evidence-backed graph alternatives; coordinates are not a substitute for topology.",
                 evidence_refs,
             ))
 
@@ -1131,8 +1150,8 @@ def plan_model_recipe_from_context(
             decision_blocked=bool(decision_proposals),
             evidence_blocked=(
                 bool(evidence_gaps)
-                or not isinstance(composition, Mapping)
-                or not isinstance(topology, Mapping)
+                or not composition_is_normalized
+                or not topology_is_explicit
             ),
             include_discovery=not bool(input_artifact_refs or source_artifact_refs),
         )
@@ -1144,7 +1163,9 @@ def plan_model_recipe_from_context(
     recipe = None
     if model_type is not None and not (len(model_type_options) > 1):
         construction_steps = []
-        if (
+        if model_type == "COORDINATION_COMPLEX":
+            construction_steps = list((dag_plan_result or {}).get("construction_steps") or [])
+        elif (
             operation and not implementation_gaps
             and not (model_type == "FINITE_CLUSTER" and (decision_proposals or evidence_gaps))
         ):
@@ -1166,11 +1187,11 @@ def plan_model_recipe_from_context(
             recipe_status = "READY_FOR_REVIEW"
 
         body = {
-            "schema_version": PLANNING_SCHEMA_VERSION,
+            "schema_version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" else PLANNING_SCHEMA_VERSION,
             "recipe_id": "",
             "model_type": model_type,
             "plugin_id": plugin_id,
-            "plugin_version": "1.0.0",
+            "plugin_version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" else "1.0.0",
             "input_artifact_refs": input_artifact_refs,
             "source_artifact_refs": source_artifact_refs,
             "target_definition": {
@@ -1215,6 +1236,15 @@ def plan_model_recipe_from_context(
                     "topology_status": "NOT_EVALUATED_BY_FINITE_CLUSTER_BUILDER",
                     "builder_parameter_evidence_refs": deepcopy(parameter_sources),
                 } if model_type == "FINITE_CLUSTER" else {}),
+                **({
+                    "workflow_profile": "FRAGMENT_FIRST_COORDINATION_COMPLEX",
+                    "energy_evaluation_status": (dag_plan_result or {}).get("energy_evaluation_status", "NOT_SCHEDULED"),
+                    "dag_execution_adapter_status": (dag_plan_result or {}).get("dag_execution_adapter_status", "NOT_INTEGRATED"),
+                    "selected_capabilities": deepcopy(required_capabilities),
+                    "rejected_capabilities": deepcopy(rejected_capabilities),
+                    "candidate_state": "UNAPPROVED; existing Review/Approval lifecycle required",
+                    "planner_execution_policy": "PLAN_ONLY; no Builder, optimizer, calculator, Artifact registration or approval is invoked",
+                } if model_type == "COORDINATION_COMPLEX" else {}),
             },
             "source_evidence_refs": evidence_refs,
             "decision_records": decision_records,
@@ -1222,7 +1252,7 @@ def plan_model_recipe_from_context(
             "status": recipe_status,
             "provenance": {
                 "source_evidence_refs": evidence_refs,
-                "generated_by": {"component_id": "pipeline.model_recipe_planner", "version": "1.0.0"},
+                "generated_by": {"component_id": "pipeline.model_recipe_planner", "version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" else "1.0.0"},
                 "transform_sha256": canonical_sha256(planning_input),
             },
         }
@@ -1250,7 +1280,7 @@ def plan_model_recipe_from_context(
                 "provenance": {
                     "project_id": project_id, "project_run_id": project_run_id,
                     "manifest_sha256": manifest_sha256, "frozen_docx_sha256": frozen_docx_sha256,
-                    "planner": "pipeline.model_recipe_planner/1.0.0",
+                    "planner": f"pipeline.model_recipe_planner/{MODEL_RECIPE_DAG_VERSION if model_type == 'COORDINATION_COMPLEX' else '1.0.0'}",
                 },
             }
 
