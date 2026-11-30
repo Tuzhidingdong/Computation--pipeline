@@ -89,7 +89,7 @@ def materialize_operation_parameters(operation_id: str, parameters: Mapping[str,
         name=VACUUM_PADDING_PARAMETER
         if name in values:
             rows=sources.get(name,[])
-            if not rows or not any(x.get("source_kind") in {"MANIFEST_EVIDENCE","APPROVED_DECISION"} for x in rows):
+            if not rows or not any(x.get("source_kind") in {"MANIFEST_EVIDENCE","APPROVED_DECISION","STRUCTURE_REFERENCE"} for x in rows):
                 return {"status":"PENDING_PARAMETER_PROVENANCE","parameters":values,"parameter_sources":sources,
                         "operation_descriptor_ref":ref,"blockers":[f"{name} lacks Manifest Evidence or approved DecisionRecord provenance"]}
         else:
@@ -151,7 +151,7 @@ def validate_operation_descriptor_provenance(recipe: Mapping[str,Any]) -> None:
                 decision=decisions.get(str(row.get("decision_id") or ""))
                 if decision is None or decision.get("status")!="APPROVED_BY_USER":
                     raise ValueError(f"{path} does not resolve to approved DecisionRecord")
-            elif kind not in {"MANIFEST_EVIDENCE","ARTIFACT_METADATA","APPROVED_POLICY"}:
+            elif kind not in {"MANIFEST_EVIDENCE","STRUCTURE_REFERENCE","ARTIFACT_METADATA","APPROVED_POLICY"}:
                 raise ValueError(f"{path} has unsupported parameter source_kind {kind!r}")
 
 __all__=["OperationDescriptorNotFound","list_operation_descriptors","load_operation_descriptor",
