@@ -62,6 +62,10 @@ def _project_cli(args) -> int:
         if args.project_action == "start":
             result = pipeline.start_docx(args.docx_file, project_id=args.project_id,
                                          compiler=args.compiler, plan_version=args.plan_version)
+        elif args.project_action == "start-intake":
+            result = pipeline.start_intake(
+                args.toml_file, project_profile_path=args.project_profile,
+            )
         elif args.project_action == "start-resolved":
             result = pipeline.start_from_resolved_manifest(
                 args.resolved_manifest_file,
@@ -297,6 +301,14 @@ def main(argv=None):
     p.add_argument("--plan-version"); p.add_argument("--state-db",required=True)
     p.add_argument("--output-root",required=True)
     p=project_sub.add_parser(
+        "start-intake",
+        help="retain and compile a CORR v4.1 TOML intake into a normal Project Run",
+    )
+    p.add_argument("toml_file")
+    p.add_argument("--project-profile", help="optional explicit CORR v4.1 Project Profile")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+    p=project_sub.add_parser(
         "start-resolved",
         help="create an immutable Project Run from a verified resolved Manifest, its parent Manifest and Frozen DOCX",
     )
@@ -449,6 +461,13 @@ def main(argv=None):
         p=sub.add_parser(name); p.add_argument("docx_file")
         p.add_argument("--plan-version"); p.add_argument("--output", required=True)
         if name == "compile-docx": p.add_argument("--project-id", required=True)
+    p=sub.add_parser(
+        "compile-v41-intake",
+        help="compile a CORR v4.1 schema-first TOML intake into the existing Project Manifest",
+    )
+    p.add_argument("toml_file")
+    p.add_argument("--project-profile")
+    p.add_argument("--output", required=True)
     p=sub.add_parser("confirm-manifest")
     p.add_argument("manifest_file"); p.add_argument("--evidence-id", action="append", required=True)
     p.add_argument("--confirmed-by", required=True); p.add_argument("--rationale", required=True)
@@ -489,6 +508,33 @@ def main(argv=None):
                     "compilation_status":result.manifest["compilation_status"],
                     "diagnostics":list(result.diagnostics)})
         return 2 if any(item.get("blocks_execution") for item in result.diagnostics) else 0
+    if args.command == "compile-v41-intake":
+        from projects.corr_dft_v4_1.intake_compiler import (
+            IntakeValidationError, compile_v41_intake,
+        )
+        try:
+            result = compile_v41_intake(args.toml_file, profile_path=args.project_profile)
+        except IntakeValidationError as exc:
+            _emit_json({
+                "error": str(exc), "code": exc.code,
+                "field_path": exc.field_path, "line": exc.line,
+            })
+            return 2
+        write_manifest(result, args.output)
+        manifest = result.manifest
+        _emit_json({
+            "manifest": str(Path(args.output).resolve()),
+            "source_sha256": (manifest.get("source_document") or {}).get("sha256"),
+            "compilation_status": manifest.get("compilation_status"),
+            "pending_field_count": sum(
+                1 for item in manifest.get("unresolved_structured_fields", [])
+                if item.get("status") == "pending"
+            ),
+            "decision_records": len(manifest.get("intake_decision_records", [])),
+            "diagnostics": list(result.diagnostics),
+        })
+        # Incomplete science is a successful compilation, not a global gate.
+        return 0
     if args.command == "confirm-manifest":
         manifest = json.loads(Path(args.manifest_file).read_text(encoding="utf-8"))
         confirmed = confirm_manifest_claims(manifest, evidence_ids=args.evidence_id,
