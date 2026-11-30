@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -172,6 +173,12 @@ def test_source_backed_fixture_preserves_lineage_unknown_state_and_repeatability
     assert first["candidate_set_sha256"] == second["candidate_set_sha256"]
     candidate = first["candidates"][0]
     assert candidate["status"] == "UNAPPROVED_TOPOLOGY_ONLY"
+    assert {row["fragment_id"] for row in candidate["fragments"]} == {
+        "metal-cu", "metal-sn", "ligand-oxo",
+    }
+    assert candidate["geometry"]["status"] == "NOT_GENERATED"
+    assert candidate["electronic_state"]["oxidation_states"]["metal-cu"]["status"] == "UNKNOWN"
+    assert candidate["electronic_state"]["protonation_states"]["ligand-oxo"]["value"] == "neutral"
     assert len(candidate["atoms"]) == 5
     assert len({atom["atom_id"] for atom in candidate["atoms"]}) == 5
     assert {atom["source_artifact_id"] for atom in candidate["atoms"]} == {
@@ -187,6 +194,42 @@ def test_source_backed_fixture_preserves_lineage_unknown_state_and_repeatability
     assert candidate["approval"]["scientific_approval"] is False
     assert candidate["builder_request"]["status"] == "BLOCKED"
     assert StructureCandidateSetModel.from_mapping(first).to_dict() == first
+
+    artifact_dir = os.environ.get("STRUCTURE_CANDIDATE_ARTIFACT_DIR")
+    if artifact_dir:
+        root = Path(artifact_dir)
+        root.mkdir(parents=True, exist_ok=True)
+        (root / "structure_candidate_set.json").write_text(
+            json.dumps(first, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        sidecar = {
+            "candidate_set_id": first["candidate_set_id"],
+            "candidate_set_sha256": first["candidate_set_sha256"],
+            "parent_component_plan_id": first["parent_component_plan_id"],
+            "parent_component_plan_sha256": first["parent_component_plan_sha256"],
+            "source_evidence_refs": first["source_evidence_refs"],
+            "source_artifact_refs": first["source_artifact_refs"],
+            "candidates": [{
+                "candidate_id": item["candidate_id"],
+                "candidate_sha256": item["candidate_sha256"],
+                "fragments": item["fragments"],
+                "atoms": item["atoms"],
+                "internal_bonds": item["internal_bonds"],
+                "coordination_edges": item["coordination_edges"],
+                "electronic_state": item["electronic_state"],
+                "provenance": item["provenance"],
+                "builder_request": item["builder_request"],
+            } for item in first["candidates"]],
+            "generation": first["generation"],
+            "rejected_candidates": first["rejected_candidates"],
+            "unresolved_slots": first["unresolved_slots"],
+            "fixture_classification": "SYNTHETIC_SOURCE_BACKED_TEST_FIXTURE_NOT_EXPERIMENTAL_EVIDENCE",
+        }
+        (root / "structure_candidate_provenance_sidecar.json").write_text(
+            json.dumps(sidecar, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
 
     schema_path = Path(__file__).parents[2] / "docs" / "architecture" / "schemas" / "structure-candidate-set.schema.json"
     import jsonschema
