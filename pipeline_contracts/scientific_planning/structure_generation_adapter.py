@@ -14,7 +14,7 @@ import json
 import math
 from pathlib import Path
 import re
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from pipeline_contracts.scientific_planning.plugin_registry import (
     MODEL_PLUGIN_REGISTRY,
