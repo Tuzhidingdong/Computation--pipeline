@@ -319,16 +319,25 @@ def validate_model_recipe_dag(
                     or descriptor.get("execution_status") not in {"AVAILABLE", "EXECUTABLE"}
                     or descriptor.get("license_status") != "VERIFIED"
                     or descriptor.get("applicability_status") != "VERIFIED"
+                    or descriptor.get("source_evidence_status") != "VERIFIED"
+                    or not descriptor.get("source_evidence_refs")
                 ):
-                    raise ValueError(f"{step_id} is marked EXECUTABLE without verified capability, license and applicability")
+                    raise ValueError(f"{step_id} is marked EXECUTABLE without verified capability, source evidence, license and applicability")
                 supported = descriptor.get("supported_elements") or {}
                 composition = recipe.get("composition") or {}
                 requested_elements = set(composition) if isinstance(composition, Mapping) else set()
                 declared_elements = set(supported.get("elements") or [])
                 if supported.get("status") != "VERIFIED" or not requested_elements.issubset(declared_elements):
                     raise ValueError(f"{step_id} is marked EXECUTABLE without verified element coverage")
-                if recipe.get("model_type") not in (descriptor.get("geometry_types") or []):
-                    raise ValueError(f"{step_id} is marked EXECUTABLE for an unverified geometry/model family")
+                requested_geometry = (recipe.get("validation_contract") or {}).get("requested_geometry_type")
+                declared_geometry = set(descriptor.get("geometry_types") or [])
+                if (
+                    descriptor.get("geometry_applicability_status") != "VERIFIED"
+                    or (requested_geometry and requested_geometry not in declared_geometry)
+                ):
+                    raise ValueError(f"{step_id} is marked EXECUTABLE without verified geometry applicability")
+                if descriptor.get("platform_applicability_status") != "VERIFIED":
+                    raise ValueError(f"{step_id} is marked EXECUTABLE without verified platform applicability")
                 dependencies = descriptor.get("dependencies", [])
                 if any(not isinstance(dep, Mapping) or dep.get("status") != "VERIFIED" for dep in dependencies):
                     raise ValueError(f"{step_id} is marked EXECUTABLE with an unverified runtime dependency")
@@ -662,11 +671,34 @@ def build_fragment_first_steps(
             str(item.get("status") or "").upper()
             for item in descriptor.get("dependencies", []) if isinstance(item, Mapping)
         ]
+        descriptor_elements = descriptor.get("supported_elements") or {}
+        declared_elements = set(descriptor_elements.get("elements") or [])
+        elements_verified = (
+            descriptor_elements.get("status") == "VERIFIED"
+            and set(requested_elements or []).issubset(declared_elements)
+        )
+        descriptor_geometry_types = set(descriptor.get("geometry_types") or [])
+        geometry_verified = (
+            descriptor.get("geometry_applicability_status") == "VERIFIED"
+            and (geometry_type is None or geometry_type in descriptor_geometry_types)
+        )
+        platform_verified = (
+            descriptor.get("platform_applicability_status") == "VERIFIED"
+            and (platform is None or platform in set(descriptor.get("platforms") or []))
+        )
+        source_verified = (
+            descriptor.get("source_evidence_status") == "VERIFIED"
+            and bool(descriptor.get("source_evidence_refs"))
+        )
         verified = (
             integration == "VERIFIED_FOR_SCOPE"
             and status in {"AVAILABLE", "EXECUTABLE"}
             and descriptor.get("license_status") == "VERIFIED"
             and descriptor.get("applicability_status") == "VERIFIED"
+            and source_verified
+            and elements_verified
+            and geometry_verified
+            and platform_verified
             and all(item == "VERIFIED" for item in dependency_states)
         )
         if decision_blocked:
