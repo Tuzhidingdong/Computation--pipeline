@@ -731,7 +731,14 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                     approved_by="SYNTHETIC_TEST project owner",
                     rationale="SYNTHETIC_TEST: approve this exact Frozen DOCX identity.",
                 )
-                self.assertEqual(approved_review["status"], "EVIDENCE_REVIEW_READY")
+                self.assertEqual(
+                    approved_review["status"], "EVIDENCE_REVIEW_READY",
+                    msg=json.dumps({
+                        "gate": approved_review.get("gate"),
+                        "diagnostics": approved_review.get("diagnostics"),
+                        "package_review_items": (approved_review.get("package") or {}).get("review_items", []),
+                    }, ensure_ascii=False, default=str),
+                )
                 pipeline.lifecycle.transition(parent_id, "MODEL_GENERATE", "COMPLETED", outputs={
                     "planner_context_path": str(context_path),
                 })
