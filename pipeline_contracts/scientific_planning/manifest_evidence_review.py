@@ -1267,10 +1267,18 @@ def build_manifest_evidence_review(
             extra={"owner_approval": deepcopy(approval), "resolution_status": "OWNER_APPROVED"},
         ))
     for issue in owner_approval_issues:
+        issue_state = {"status": "APPROVAL_NOT_ACCEPTED"}
+        issue_extra = {}
+        if issue["category"] == "OWNER_CONFIRMATION_REQUIRED":
+            issue_state.update({
+                "owner_approval_status": "PENDING",
+                "resolution_status": "OWNER_APPROVAL_PENDING",
+            })
+            issue_extra["resolution_status"] = "OWNER_APPROVAL_PENDING"
         append_item(make_item(
             issue["category"], issue["field_path"], issue.get("raw_value"),
-            _ids(issue.get("evidence_ids")), {"status": "APPROVAL_NOT_ACCEPTED"},
-            issue["reason"],
+            _ids(issue.get("evidence_ids")), issue_state,
+            issue["reason"], extra=issue_extra,
         ))
 
     claims = manifest_data.get("claims", [])
@@ -1863,15 +1871,9 @@ def build_manifest_evidence_review(
                 ]
                 proposals.append(proposal)
 
-    # Do not accept a bare confirmed_resolutions map; show each unresolved item.
-    resolutions = manifest_data.get("confirmed_resolutions")
-    if isinstance(resolutions, Mapping) and resolutions and not owner_approvals:
-        for key, value in sorted(resolutions.items()):
-            append_item(make_item(
-                "OWNER_CONFIRMATION_REQUIRED", f"confirmed_resolutions.{key}", value, [],
-                {"owner_approval_status": "PENDING"},
-                "A resolution value exists but no matching owner decision record with approver and rationale was found.",
-            ))
+    # Bare confirmed_resolutions entries are already surfaced by
+    # _owner_approvals as per-field pending owner-approval issues. Do not gate
+    # them on the unrelated presence of another owner approval (e.g. source identity).
 
     # Convert existing ModelRecipe Planner decisions and gaps into Dossier
     # proposal inputs / review items without changing any status or selection.
