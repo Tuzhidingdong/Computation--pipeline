@@ -421,17 +421,15 @@ def _profile_projection(
             )
         )
         comparable_intake_value = intake_value
-        if path == "tasks.WP1.orientation_scope" and isinstance(intake_value, Mapping):
-            comparable_intake_value = intake_value.get("mode", _MISSING)
         if intake_value is _MISSING:
             status = "profile_only" if profile_value is not _MISSING and profile_value is not None else "both_missing"
-        elif profile_value is not _MISSING and profile_value is not None and comparable_intake_value != profile_value:
+        elif profile_value is not _MISSING and profile_value is not None and intake_value != profile_value:
             status = "conflict"
         elif (
             profile_value is not _MISSING
             and profile_value is not None
             and intake_value is not _MISSING
-            and comparable_intake_value == profile_value
+            and intake_value == profile_value
         ):
             # Reconciliation answers whether two sources agree. Approval is a
             # separate axis retained in decision_status; agreement is not approval.
@@ -595,13 +593,7 @@ def _resolve_wp1_if_approved(
         for fragment, values in profile["tasks"]["WP1"]["isolated_fragment_spin_candidates"].items()
         for multiplicity in values
     ]
-    orientation_record_value = orientation.get("value", _MISSING)
-    orientation_intake_value = intake_values.get("tasks.WP1.orientation_scope", _MISSING)
-    if orientation_record_value is _MISSING or orientation_record_value != orientation_intake_value:
-        return manifest
-    if not isinstance(orientation_intake_value, Mapping):
-        return manifest
-    orientation_value = orientation_intake_value.get("mode")
+    orientation_value = orientation.get("value", intake_values.get("tasks.WP1.orientation_scope"))
     resolution_value = spin.get("value")
     selected = spin.get("selected_fragment_spin_candidates")
     if selected is None:
@@ -618,7 +610,7 @@ def _resolve_wp1_if_approved(
         or selected != expected_ids
     ):
         return manifest
-    if orientation_value != "per_catalyst":
+    if intake_values.get("tasks.WP1.orientation_scope") != orientation_value:
         return manifest
     expected_map = profile["tasks"]["WP1"]["isolated_fragment_spin_candidates"]
     supplied_map = {
@@ -644,7 +636,7 @@ def _resolve_wp1_if_approved(
         return manifest
     resolved = confirm_v41_resolutions(
         manifest,
-        orientation_scope=orientation_value,
+        orientation_scope="per_catalyst",
         fragment_spin_resolution="retain_all_six",
         selected_fragment_spin_candidates=expected_ids,
         confirmed_by=confirmer,
