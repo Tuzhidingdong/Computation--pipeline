@@ -550,9 +550,7 @@ def test_orchestrator_passes_full_same_run_profile_inventory_and_selection(tmp_p
             return run_root
 
         def build_structure_inventory(self, run_id, *, project_profile_path=None):
-            assert run_id == RUN_ID
-            assert project_profile_path == profile_path
-            return {"status": "INVENTORY_READY", "inventory": inventory}
+            raise AssertionError("semantic context loading must not rebuild Task 1 or Inventory")
 
         def validate_structure_selection(self, run_id):
             assert run_id == RUN_ID
