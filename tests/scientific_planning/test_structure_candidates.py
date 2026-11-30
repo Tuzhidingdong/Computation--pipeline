@@ -419,7 +419,32 @@ def test_topology_option_cannot_borrow_unrelated_evidence(tmp_path):
 def test_unknown_bond_order_and_missing_chemistry_remain_unknown(tmp_path):
     plan, fragments, space = _inputs(tmp_path)
     fragments[2]["bonds"][0].pop("bond_order")
-    result = _run(plan, fragments, space)
+    seed_path = tmp_path / "synthetic-geometry-seed.extxyz"
+    seed_path.write_bytes(b"SYNTHETIC_TEST geometry seed; not a real metal complex.")
+    space["electronic_state_options"] = [{
+        "option_id": "synthetic-test-only-electronic-state",
+        "formal_charge": 0,
+        "multiplicity": 1,
+        "provenance": {
+            "evidence_ref_ids": ["ev-topology"],
+            "decision_record_ids": [],
+        },
+    }]
+    builder_context = {"geometry_seed": {
+        "path": str(seed_path),
+        "sha256": hashlib.sha256(seed_path.read_bytes()).hexdigest(),
+        "provenance": {
+            "evidence_ref_ids": ["ev-topology"],
+            "decision_record_ids": [],
+        },
+        "seed_atom_ids_by_fragment": {
+            "synthetic-cu-anchor": {"cu-0": "seed-cu"},
+            "pdb-2hb1-ligand-512": {
+                f"atom-{index}": f"seed-ligand-{index}" for index in range(1, 15)
+            },
+        },
+    }}
+    result = _run(plan, fragments, space, builder_context=builder_context)
     assert result["status"] == "CANDIDATES_READY"
     bond = result["candidates"][0]["internal_bonds"][0]
     assert bond["bond_order"] is None
