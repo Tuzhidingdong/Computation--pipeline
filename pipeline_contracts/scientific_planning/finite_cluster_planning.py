@@ -24,7 +24,13 @@ from .structure_inventory import (
 
 _FORMULA_LEAVES = {"formula", "cluster_formula", "composition_formula"}
 _SHAPE_LEAVES = {"shape", "cluster_shape"}
-_CONFIRMED = {"USER_CONFIRMED", "CONFIRMED", "OWNER_CONFIRMED"}
+_LATTICE_STRUCTURE_LEAVES = {"lattice_structure", "crystal_structure"}
+_LATTICE_PHASE_LEAVES = {"phase", "crystal_phase"}
+_TEMPERATURE_LEAVES = {"temperature_kelvin"}
+_CONFIRMED = {
+    "CONFIRMED", "USER_CONFIRMED", "APPROVED", "SOURCE_CONFIRMED",
+    "CONFIRMED_BY_USER", "USER_APPROVED", "OWNER_CONFIRMED",
+}
 
 
 def _path_tokens(value: Any) -> list[str]:
@@ -194,6 +200,10 @@ def build_finite_cluster_planning_context(
     semantic_context: Mapping[str, Any],
     *,
     limits: Mapping[str, Any] | None = None,
+    lattice_project_references: list[Mapping[str, Any]] | None = None,
+    cod_lattice_records: list[Any] | None = None,
+    cod_cache_dir: str | None = None,
+    include_ase_reference_state: bool = True,
 ) -> dict[str, Any]:
     """Build an unselected, source-bound geometry candidate-set handoff."""
     target, target_blockers = _selected_target(semantic_context)
@@ -217,6 +227,22 @@ def build_finite_cluster_planning_context(
         row for row in scoped_claims
         if _leaf_is(row["tokens"], _SHAPE_LEAVES)
         and isinstance(row["value"], str)
+    ]
+    lattice_structure_rows = [
+        row for row in scoped_claims
+        if _leaf_is(row["tokens"], _LATTICE_STRUCTURE_LEAVES)
+        and isinstance(row["value"], str)
+    ]
+    lattice_phase_rows = [
+        row for row in scoped_claims
+        if _leaf_is(row["tokens"], _LATTICE_PHASE_LEAVES)
+        and isinstance(row["value"], str)
+    ]
+    temperature_rows = [
+        row for row in scoped_claims
+        if _leaf_is(row["tokens"], _TEMPERATURE_LEAVES)
+        and isinstance(row["value"], (int, float))
+        and not isinstance(row["value"], bool)
     ]
 
     composition_record: dict[str, Any] | None = None
@@ -249,6 +275,101 @@ def build_finite_cluster_planning_context(
     elif len(shape_rows) > 1:
         blockers.append("Multiple confirmed cluster shape claims are in scope; the candidate engine will retain the unconstrained geometry set.")
 
+    lattice_reference_result: dict[str, Any] | None = None
+    lattice_reference_input: dict[str, Any] | None = None
+    lattice_blockers: list[str] = []
+    if composition_record and composition_record.get("status") == "PARSED" and composition_record.get("element"):
+        try:
+            from .structure_sources import (
+                LatticeReferenceRequest,
+                resolve_lattice_reference,
+                validate_lattice_reference_result,
+            )
+
+            if len(lattice_structure_rows) > 1 or len(lattice_phase_rows) > 1 or len(temperature_rows) > 1:
+                lattice_blockers.append(
+                    "Multiple explicit lattice context claims are in scope; the lattice resolver was not given a guessed phase or structure."
+                )
+            else:
+                crystal_structure = lattice_structure_rows[0]["value"] if lattice_structure_rows else None
+                phase = lattice_phase_rows[0]["value"] if lattice_phase_rows else None
+                temperature = temperature_rows[0]["value"] if temperature_rows else None
+                shape_value = shape_rows[0]["value"].strip().casefold() if len(shape_rows) == 1 else None
+                constructor_by_shape = {
+                    "octahedron": "ase.cluster.Octahedron",
+                    "octahedral": "ase.cluster.Octahedron",
+                    "cuboctahedron": "ase.cluster.Octahedron",
+                    "truncated_octahedron": "ase.cluster.Octahedron",
+                    "regular_truncated_octahedron": "ase.cluster.Octahedron",
+                    "regular_octahedron": "ase.cluster.Octahedron",
+                    "wulff": "ase.cluster.wulff.wulff_construction",
+                    "icosahedron": "ase.cluster.Icosahedron",
+                    "icosahedral": "ase.cluster.Icosahedron",
+                    "decahedron": "ase.cluster.Decahedron",
+                    "decahedral": "ase.cluster.Decahedron",
+                }
+                request = LatticeReferenceRequest(
+                    element=str(composition_record["element"]),
+                    crystal_structure=crystal_structure,
+                    phase=phase,
+                    temperature_kelvin=float(temperature) if temperature is not None else None,
+                    target_constructor=constructor_by_shape.get(shape_value) if shape_value else None,
+                    requires_single_lattice=True,
+                )
+                lattice_reference_result = resolve_lattice_reference(
+                    request,
+                    project_references=lattice_project_references or (),
+                    cod_records=cod_lattice_records or (),
+                    cod_cache_dir=cod_cache_dir,
+                    include_ase_reference_state=include_ase_reference_state,
+                )
+                validate_lattice_reference_result(lattice_reference_result)
+                selected = lattice_reference_result.get("selected_reference")
+                if lattice_reference_result.get("status") == "RESOLVED" and isinstance(selected, Mapping):
+                    source = selected.get("source") if isinstance(selected.get("source"), Mapping) else {}
+                    source_sha = str(source.get("source_sha256") or "").lower()
+                    source_uri = source.get("source_uri")
+                    record_id = str(source.get("record_id") or selected.get("candidate_id") or "")
+                    raw_evidence = source.get("evidence_ref")
+                    evidence = deepcopy(dict(raw_evidence)) if isinstance(raw_evidence, Mapping) else {}
+                    evidence_id = str(evidence.get("evidence_id") or (
+                        "lattice-" + str(selected.get("candidate_id") or source_sha[:24])
+                    ))
+                    locator = evidence.get("locator")
+                    if not isinstance(locator, Mapping) or not locator.get("kind") or locator.get("value") in (None, ""):
+                        locator = {
+                            "kind": "lattice_reference_record",
+                            "value": record_id or "unresolved-record-id",
+                        }
+                    if (
+                        len(source_sha) == 64
+                        and source_uri
+                        and selected.get("lattice_constant_angstrom") is not None
+                    ):
+                        lattice_reference_input = {
+                            "value_angstrom": float(selected["lattice_constant_angstrom"]),
+                            "evidence_ref": {
+                                "evidence_id": evidence_id,
+                                "source_type": evidence.get("source_type") or "reference_dataset",
+                                "source_uri": evidence.get("source_uri") or source_uri,
+                                "source_sha256": source_sha,
+                                "locator": deepcopy(dict(locator)),
+                                "scope": "Resolved finite-cluster element lattice reference",
+                            },
+                        }
+                    else:
+                        lattice_blockers.append(
+                            "Resolved lattice reference is missing a source URI/SHA, valid locator or cubic scalar; no numeric lattice value was forwarded."
+                        )
+                else:
+                    lattice_blockers.extend(lattice_reference_result.get("pending_reasons") or [
+                        "Lattice reference is ambiguous or pending; geometry candidates remain count-only."
+                    ])
+        except (ImportError, TypeError, ValueError, RuntimeError) as exc:
+            lattice_blockers.append(
+                f"Lattice reference resolver is unavailable or rejected the explicit context: {type(exc).__name__}: {exc}"
+            )
+
     engine_result: dict[str, Any] = {
         "status": "PENDING_SOURCE_COMPOSITION",
         "candidate_set": None,
@@ -260,6 +381,7 @@ def build_finite_cluster_planning_context(
                 composition_record,
                 shape_constraint=shape_constraint,
                 limits=limits,
+                lattice_reference=lattice_reference_input,
             )
         except (TypeError, ValueError, RuntimeError) as exc:
             engine_result = {
@@ -275,7 +397,9 @@ def build_finite_cluster_planning_context(
         "composition_record": deepcopy(composition_record),
         "candidate_set": deepcopy(candidate_set) if isinstance(candidate_set, Mapping) else None,
         "handoff": handoff,
-        "blockers": blockers + list(engine_result.get("errors") or []),
+        "blockers": blockers + lattice_blockers + list(engine_result.get("errors") or []),
+        "lattice_reference_result": deepcopy(lattice_reference_result),
+        "lattice_reference_input": deepcopy(lattice_reference_input),
         "selected_target_id": target["target_id"],
         "project_id": semantic_context.get("project_id") or semantic_context.get("project", {}).get("project_id"),
         "project_run_id": semantic_context.get("project_run_id") or semantic_context.get("project", {}).get("project_run_id"),
