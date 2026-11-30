@@ -163,4 +163,4 @@ def test_review_package_keeps_unestablished_topology_visible_without_inventing_b
     assert package["review_status"] == "BLOCKED_PREVIEW_UNAVAILABLE"
     assert package["candidates"][0]["topology_status"] == "NOT_ESTABLISHED"
     assert package["unresolved_scientific_definitions"][0]["candidate_id"] == candidate["candidate_id"]
-    assert "not inferred from coordinates" in package["unresolved_scientific_definitions"][0]["reason"]
+    assert "no bonds were inferred from coordinates" in package["unresolved_scientific_definitions"][0]["reason"]
