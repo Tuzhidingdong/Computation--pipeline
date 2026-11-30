@@ -9,11 +9,11 @@ The runtime entry point remains `prepare_manifest_model_planning()` in `pipeline
 1. Validate the frozen Manifest and its source EvidenceRefs with the existing Manifest adapter.
 2. Build or read the same Project Run's immutable Structure Inventory.
 3. Load the exact retained Project Profile (file SHA or embedded Manifest overlay SHA).
-4. Read and validate the explicit Structure Selection Record, if present. The orchestrator never creates a selection or silently chooses `ALL` / the first target.
-5. Pass the full Profile, Inventory, Selection, approved DecisionRecords and current operation descriptors to the existing ModelRecipe Planner.
+4. Read and validate the explicit Structure Selection Record. During the pre-selection model-family decision phase, the existing Task 1/Task 2 flow remains unchanged and ComponentPlan reports `WAITING_FOR_STRUCTURE_SELECTION`; the orchestrator does not rebuild Task 1/Inventory or silently choose `ALL` / the first target.
+5. After a Selection Record has been explicitly persisted, pass the full retained Profile, validated Inventory, Selection, approved DecisionRecords and current operation descriptors to the existing ModelRecipe Planner.
 6. Persist a successful typed plan at `component_plans/<plan_id>-<plan_sha256>.json` and in `model_recipe_planning_result.json` for downstream consumers.
 
-A missing or stale Profile, Inventory, Selection, EvidenceRef or provider does not cause a legacy ModelRecipe placeholder to be promoted. The existing coordination-family ModelRecipe v1.1.0 status and executor gaps remain authoritative.
+A missing or stale Profile, Inventory, Selection, EvidenceRef or provider does not cause a legacy ModelRecipe placeholder to be promoted. Direct semantic compilation without a valid Selection is `BLOCKED`. In the established pre-selection Task 2 phase, compilation is deferred (not failed) so existing model-family `DECISION_REQUIRED` and its approval lifecycle are preserved. After explicit selection, semantic-input/provider failures remain visible in the existing ModelRecipe result and keep the new route blocked. The existing coordination-family ModelRecipe v1.1.0 status and executor gaps remain authoritative.
 
 ## Public contract and imports
 
