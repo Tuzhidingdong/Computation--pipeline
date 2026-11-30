@@ -647,6 +647,7 @@ def _owner_approvals(
 def _decision_record_is_current(
     raw: Mapping[str, Any],
     refs_by_id: Mapping[str, Mapping[str, Any]],
+    project_run_id: str,
 ) -> tuple[bool, str | None]:
     decision = raw.get("decision_record") if isinstance(raw.get("decision_record"), Mapping) else raw
     try:
@@ -659,6 +660,8 @@ def _decision_record_is_current(
         or decision.get("selected_value") is None
     ):
         return False, "DecisionRecord is not a final APPROVED_BY_USER record with approval_ref and selected_value."
+    if decision.get("applicable_scope") != f"Project Run {project_run_id}":
+        return False, "DecisionRecord is scoped to a different or unspecified Project Run."
     refs = decision.get("source_evidence_refs")
     if not isinstance(refs, list):
         return False, "DecisionRecord.source_evidence_refs is not an array."
@@ -1055,7 +1058,7 @@ def build_manifest_evidence_review(
         if not isinstance(raw, Mapping):
             rejected_decisions.append({"field_path": f"approved_decisions[{index}]", "reason": "DecisionRecord is not an object."})
             continue
-        valid, reason = _decision_record_is_current(raw, refs_by_id)
+        valid, reason = _decision_record_is_current(raw, refs_by_id, str(project_run_id or ""))
         if valid:
             decision = raw.get("decision_record") if isinstance(raw.get("decision_record"), Mapping) else raw
             approved_decisions.append(deepcopy(dict(decision)))
