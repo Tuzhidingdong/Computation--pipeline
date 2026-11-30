@@ -130,7 +130,7 @@ def test_profile_reconciliation_is_scope_aware_and_keeps_conflicts_explicit(tmp_
 
         [tasks.WP1]
         orientation_count = 15
-        orientation_scope = "per_catalyst"
+        orientation_scope = { mode = "per_catalyst" }
     '''))
     result = compile_v41_intake(source)
     by_field = {item["field"]: item for item in result.manifest["profile_reconciliation"]}
@@ -147,7 +147,7 @@ def test_profile_reconciliation_is_scope_aware_and_keeps_conflicts_explicit(tmp_
 def test_wp1_values_remain_pending_without_independent_owner_decision_records(tmp_path):
     source = _write(tmp_path, _base('''
         [tasks.WP1]
-        orientation_scope = "per_catalyst"
+        orientation_scope = { mode = "per_catalyst" }
         isolated_fragment_spin_candidate_count = 6
         summary_fragment_single_point_count = 6
 
@@ -184,7 +184,7 @@ def test_complete_wp1_intake_decisions_delegate_to_existing_v41_resolver(tmp_pat
     ]
     source = _write(tmp_path, _base(f'''
         [tasks.WP1]
-        orientation_scope = "per_catalyst"
+        orientation_scope = { mode = "per_catalyst" }
         isolated_fragment_spin_candidate_count = 6
         summary_fragment_single_point_count = 6
 
@@ -194,14 +194,16 @@ def test_complete_wp1_intake_decisions_delegate_to_existing_v41_resolver(tmp_pat
         SnCu20_support = [2]
 
         [[decision_records]]
+        decision_id = "wp1-orientation-scope"
         decision = "tasks.WP1.orientation_scope"
         status = "confirmed"
-        value = "per_catalyst"
+        value = { mode = "per_catalyst" }
         confirmed_by = "SYNTHETIC_TEST_OWNER"
         rationale = "SYNTHETIC_TEST: explicit scope choice"
         evidence_refs = ["{orientation_id}"]
 
         [[decision_records]]
+        decision_id = "wp1-fragment-spin-retention"
         decision = "wp1_fragment_spin_count_resolution"
         status = "confirmed"
         value = "retain_all_six"
@@ -218,6 +220,9 @@ def test_complete_wp1_intake_decisions_delegate_to_existing_v41_resolver(tmp_pat
     assert manifest["confirmed_resolutions"]["wp1_selected_fragment_spin_candidates"] == candidate_ids
     assert len(manifest["project_decision_records"]) == 1
     assert len(manifest["intake_decision_records"]) == 2
+    assert {item["decision_id"] for item in manifest["intake_decision_records"]} == {
+        "wp1-orientation-scope", "wp1-fragment-spin-retention"
+    }
     assert manifest["wp1_plan"]["orientation"]["total_orientations"] == 30
     assert not any(
         item.get("code") in {"WP1_ORIENTATION_SCOPE_UNRESOLVED", "WP1_FRAGMENT_SPIN_COUNT_MISMATCH"}
@@ -227,6 +232,75 @@ def test_complete_wp1_intake_decisions_delegate_to_existing_v41_resolver(tmp_pat
         manifest["claims"][index]["status"] == "requires_confirmation"
         for index in range(len(manifest["claims"]))
     )
+
+
+def test_template_pending_field_path_and_object_schema_contract(tmp_path):
+    source = _write(tmp_path, _base("""
+        [tasks.WP1]
+        orientation_scope = { mode = "across_both_systems" }
+
+        [[pending_fields]]
+        field_path = "tasks.WP1.orientation_scope"
+        reason = "SYNTHETIC_TEST: owner decision pending"
+
+        [[decision_records]]
+        decision_id = "wp1-orientation-scope"
+        decision = "tasks.WP1.orientation_scope"
+        status = "pending"
+        confirmed_by = ""
+        rationale = ""
+        evidence_refs = []
+    """))
+    # A pending override and a supplied value cannot contradict each other.
+    with pytest.raises(V41IntakeCompilationError, match="both a value and an explicit pending_fields"):
+        compile_v41_intake(source)
+
+    source = _write(tmp_path, _base("""
+        [tasks.WP1]
+        orientation_scope = { mode = "across_both_systems" }
+
+        [[decision_records]]
+        decision_id = "wp1-orientation-scope"
+        decision = "tasks.WP1.orientation_scope"
+        status = "pending"
+        confirmed_by = ""
+        rationale = ""
+        evidence_refs = []
+    """))
+    result = compile_v41_intake(source)
+    assert result.manifest["claims"]
+    assert result.manifest["claims"][0]["value"] == {"mode": "across_both_systems"}
+
+    bad = _write(tmp_path, _base("""
+        [tasks.WP1]
+        orientation_scope = { mode = "neither" }
+    """))
+    with pytest.raises(V41IntakeCompilationError, match="allowed values"):
+        compile_v41_intake(bad)
+
+    bad = _write(tmp_path, _base("""
+        [tasks.WP1]
+        orientation_scope = { mode = "per_catalyst", unexpected = true }
+    """))
+    with pytest.raises(V41IntakeCompilationError, match="invalid object members"):
+        compile_v41_intake(bad)
+
+    bad = _write(tmp_path, _base("""
+        [tasks.WP1]
+        orientation_scope = { mode = "per_catalyst" }
+
+        [[decision_records]]
+        decision_id = "duplicate"
+        decision = "tasks.WP1.orientation_scope"
+        status = "pending"
+
+        [[decision_records]]
+        decision_id = "duplicate"
+        decision = "tasks.WP1.orientation_scope"
+        status = "pending"
+    """))
+    with pytest.raises(V41IntakeCompilationError, match="duplicate decision_id"):
+        compile_v41_intake(bad)
 
 
 def test_owner_intake_hands_off_to_existing_planner_inventory_and_selection_without_builders(tmp_path):
