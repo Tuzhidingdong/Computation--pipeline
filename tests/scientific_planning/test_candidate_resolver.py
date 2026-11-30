@@ -93,6 +93,11 @@ def _approved_decision():
             "value": "candidate-A",
             "evidence_refs": [evidence],
             "compatibility_status": "ESTABLISHED",
+        }, {
+            "candidate_id": "candidate-B",
+            "value": "candidate-B",
+            "evidence_refs": [evidence],
+            "compatibility_status": "NOT_ASSESSED",
         }],
         "excluded_candidates": [],
         "assumptions": [],
@@ -348,6 +353,7 @@ def test_approved_decision_from_another_scope_cannot_select_candidate():
 
 def test_approval_must_cover_all_current_candidate_alternatives():
     decision = _approved_decision()
+    decision["candidates"] = decision["candidates"][:1]
     policy = _policy(
         model_ranking_enabled=False,
         deterministic_selection={
