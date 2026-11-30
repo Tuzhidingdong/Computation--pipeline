@@ -41,7 +41,7 @@ jobs:
           python -m pip install pytest -r requirements-finite-cluster-candidates.txt
       - name: Run source formula, ASE constructor and serialization regressions
         env:
-          FINITE_CLUSTER_CANDIDATES_ARTIFACT_DIR: \${{ runner.temp }}/finite-cluster-candidate-acceptance
+          FINITE_CLUSTER_CANDIDATES_ARTIFACT_DIR: ${{ runner.temp }}/finite-cluster-candidate-acceptance
         run: |
           python -m pytest -q tests/scientific_planning/test_finite_cluster_candidates.py
       - name: Compile the new runtime and tests
@@ -55,6 +55,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: issue109-finite-cluster-candidate-acceptance
-          path: \${{ runner.temp }}/finite-cluster-candidate-acceptance/
+          path: ${{ runner.temp }}/finite-cluster-candidate-acceptance/
           if-no-files-found: warn
           retention-days: 14
