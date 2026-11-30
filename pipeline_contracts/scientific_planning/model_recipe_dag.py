@@ -694,9 +694,18 @@ def build_fragment_first_steps(
     )
     if energy_verified:
         required_operations = [
-            item["operation_id"] for item in _STAGE_SPECS
-            if include_discovery or item["operation_id"] != "discover_standard_structure_sources"
+            "resolve_source_artifacts",
+            "extract_source_fragments",
+            "assemble_fragment_topology",
+            "generate_multi_start_configurations",
+            "audit_declared_invariants",
+            "run_constrained_global_exploration",
+            "optimize_local_geometry",
+            "validate_candidate_geometry",
+            "validate_candidate_topology",
         ]
+        if include_discovery:
+            required_operations.insert(0, "discover_standard_structure_sources")
         for required_operation in required_operations:
             candidates = by_operation.get(required_operation, [])
             if len(candidates) != 1 or not descriptor_is_scope_verified(candidates[0]):
