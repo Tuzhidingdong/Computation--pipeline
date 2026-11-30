@@ -495,7 +495,7 @@ def test_fragment_lineage_rejects_atom_loss():
     fragments[1]["source_atom_ids"] = ["source-a3"]
     fragments[1]["fragment_atom_ids"] = ["fragment-B1"]
     fragments[1]["source_to_fragment_atom_id_map"] = {"source-a3": "fragment-B1"}
-    del assembled_map["fragment-B2:fragment-B2"]
+    del assembled_map["fragment-B:fragment-B2"]
     with pytest.raises(ValueError, match="lost source atoms"):
         validate_fragment_atom_lineage(source_ids, fragments, assembled_map)
 
