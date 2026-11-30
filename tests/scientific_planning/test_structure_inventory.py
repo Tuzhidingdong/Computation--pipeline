@@ -584,7 +584,7 @@ def test_target_scoped_orchestrator_isolates_selection_and_reuses_children_on_ap
         assert len(child_manifest["systems"]) == 1
         assert child_manifest["systems"][0]["name"] == "Cu isolated fragment"
         assert child_manifest["systems"][0]["support"]["name"] == "TiO2 support substructure"
-        child_inventory = pipeline.build_structure_inventory(child_id, project_profile_path=profile_path)
+        child_inventory = pipeline.build_structure_inventory(child_id)
         assert child_inventory["inventory"]["target_count"] == 1
         assert child_inventory["inventory"]["targets"][0]["name"] == "Cu isolated fragment"
         projection = json.loads((pipeline._run_root(child_id) / "revision.json").read_text(encoding="utf-8"))["target_scope_projection"]
