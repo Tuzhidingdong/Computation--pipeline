@@ -92,6 +92,20 @@ def _fragment_first_operation_descriptors() -> list[dict[str, Any]]:
          "The existing project-specific Review/Approval lifecycle has no verified generic ModelRecipe package adapter on this base.",
          ["existing Review / Approval lifecycle"]),
     ]
+    required_limit_fields = {
+        "discover_standard_structure_sources": ["max_records"],
+        "resolve_source_artifacts": ["max_sources"],
+        "extract_source_fragments": ["max_fragments"],
+        "assemble_fragment_topology": ["max_seed_candidates"],
+        "generate_multi_start_configurations": ["max_placements"],
+        "audit_declared_invariants": ["max_constraints"],
+        "run_constrained_global_exploration": ["max_candidates", "max_iterations"],
+        "optimize_local_geometry": ["max_candidates", "max_steps"],
+        "validate_candidate_geometry": ["max_candidates"],
+        "validate_candidate_topology": ["max_candidates"],
+        "cluster_topology_consistent_candidates": ["max_candidates"],
+        "package_review_candidates": ["max_candidates"],
+    }
     validator_operations = {
         "discover_standard_structure_sources": "validate_source_evidence",
         "resolve_source_artifacts": "validate_source_structure_provenance",
@@ -169,6 +183,7 @@ def _fragment_first_operation_descriptors() -> list[dict[str, Any]]:
             "platforms": ["NOT_ASSESSED"],
             "invariants": [],
             "limits": {"status": "NOT_DECLARED; operation is not executable"},
+            "required_limit_fields": required_limit_fields[operation_id],
             "known_failure_modes": ["PROVIDER_NOT_INTEGRATED", "SCOPE_NOT_VERIFIED"],
             "integration_status": "PLANNABLE_ONLY",
             "execution_status": "PLANNABLE_ONLY",
@@ -190,7 +205,7 @@ def _fragment_first_operation_descriptors() -> list[dict[str, Any]]:
         "platform_applicability_status": "NOT_ASSESSED",
         "input_contract": [
             {"input_name": "optimized_candidates", "data_type": "structure_collection", "required": True},
-            {"input_name": "method_electronic_state_evidence", "data_type": "source_evidence_ref", "required": True},
+            {"input_name": "method_electronic_state_evidence", "data_type": "source_evidence_ref", "accepted_data_types": ["source_evidence_ref"], "required": True},
         ],
         "output_contract": [{
             "output_name": "energy_evaluations",
