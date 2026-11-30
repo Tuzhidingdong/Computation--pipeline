@@ -279,6 +279,36 @@ def test_one_recipe_persists_seed_output_and_hands_it_to_real_acat(tmp_path, mon
     )
 
 
+@pytest.mark.parametrize("validation", [None, {"status": "NOT_RUN"}, {"status": "WARN"}])
+def test_seed_without_explicit_passing_builder_validation_never_invokes_acat(
+    tmp_path, monkeypatch, validation,
+):
+    pytest.importorskip("ase")
+    pytest.importorskip("acat")
+
+    calls: list[str] = []
+    original_order = adapter.MODEL_PLUGIN_REGISTRY.invoke
+
+    def invoke(operation: str, arguments: dict, *, output_dir: Path):
+        calls.append(operation)
+        if operation == "build_finite_metal_cluster":
+            result = _fake_seed_plugin_result()
+            if validation is None:
+                result.pop("validation", None)
+            else:
+                result["validation"] = validation
+            return result
+        return original_order(operation, arguments, output_dir=output_dir)
+
+    monkeypatch.setattr(adapter.MODEL_PLUGIN_REGISTRY, "invoke", invoke)
+    result = adapter.execute_model_recipe(_recipe(), output_dir=tmp_path / "run")
+
+    assert result["status"] == adapter.FAILED_VALIDATION
+    assert calls == ["build_finite_metal_cluster"]
+    assert result["candidate_structures"][0]["validation"]["status"] == "FAIL"
+    assert not (tmp_path / "run" / "step_output_manifest.json").exists()
+
+
 def test_failed_seed_step_never_invokes_acat_or_publishes_step_output(tmp_path, monkeypatch):
     calls: list[str] = []
 

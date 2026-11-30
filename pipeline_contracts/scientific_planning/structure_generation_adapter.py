@@ -714,6 +714,18 @@ def _preflight(
         if any(item["code"] in {"BUILDER_NOT_REGISTERED", "STRUCTURE_ROUTE_MISMATCH"} for item in diagnostics):
             return [], TOOL_UNAVAILABLE, diagnostics
         return [], IMPLEMENTATION_GAP, diagnostics
+
+    # A candidate only needs explicit Builder validation when it is actually
+    # consumed by a later step. Other legacy one-step routes retain their
+    # existing validation semantics.
+    consumed_step_ids = {
+        str((step.get("input_step_output_ref") or {}).get("step_id"))
+        for step in planned
+        if isinstance(step.get("input_step_output_ref"), Mapping)
+    }
+    for step in planned:
+        if step.get("step_id") in consumed_step_ids:
+            step["requires_explicit_builder_validation"] = True
     return planned, None, []
 
 
@@ -892,6 +904,10 @@ def _make_candidate(
     if isinstance(validation, list):
         # IDPP emits one passed geometry record for each successfully validated image.
         validation_ok = validation_ok and bool(validation)
+    if step.get("requires_explicit_builder_validation") and validation_status not in {"PASS", "VALIDATED"}:
+        # A downstream consumer must never receive a candidate whose producing
+        # Builder omitted validation or returned a non-passing state.
+        validation_ok = False
     record = {
         "candidate_id": candidate_id,
         "step_id": step.get("step_id"),
