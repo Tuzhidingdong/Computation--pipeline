@@ -1139,25 +1139,51 @@ def plan_model_recipe_from_context(
             coordination_parameters[field_name] = deepcopy(value)
             coordination_parameter_sources[field_name] = deepcopy(coordination_value_sources.get(field_name, []))
 
+        include_source_discovery = not bool(input_artifact_refs or source_artifact_refs)
+        operation_parameters = {"assemble_fragment_topology": coordination_parameters}
+        operation_parameter_sources = {
+            "assemble_fragment_topology": [
+                item for rows in coordination_parameter_sources.values() for item in rows
+            ]
+        }
+        if include_source_discovery and composition_is_normalized:
+            # Element filters are a lossless projection of the confirmed count
+            # map. No ligand name, SMARTS, donor pattern or topology is invented.
+            required_elements = sorted(str(symbol) for symbol in composition)
+            operation_parameters["discover_standard_structure_sources"] = {
+                "required_elements": required_elements,
+            }
+            operation_parameter_sources["discover_standard_structure_sources"] = [{
+                "parameter_path": "required_elements",
+                "source_kind": "MANIFEST_EVIDENCE",
+                "evidence_ids": [str(item["evidence_id"]) for item in composition_refs],
+                "value_sha256": canonical_sha256(required_elements),
+            }]
+
         dag_plan_result = build_fragment_first_steps(
             operation_descriptors=operation_descriptors if isinstance(operation_descriptors, list) else [],
             source_artifact_refs=input_artifact_refs + source_artifact_refs,
             source_evidence_refs=evidence_refs,
-            parameter_values={"assemble_fragment_topology": coordination_parameters},
-            parameter_sources={"assemble_fragment_topology": [
-                item for rows in coordination_parameter_sources.values() for item in rows
-            ]},
+            parameter_values=operation_parameters,
+            parameter_sources=operation_parameter_sources,
             decision_blocked=bool(decision_proposals),
             evidence_blocked=(
                 bool(evidence_gaps)
                 or not composition_is_normalized
                 or not topology_is_explicit
             ),
-            include_discovery=not bool(input_artifact_refs or source_artifact_refs),
+            include_discovery=include_source_discovery,
         )
         required_capabilities = list(dag_plan_result.get("required_capabilities") or [])
         rejected_capabilities.extend(dag_plan_result.get("rejected_capabilities") or [])
         implementation_gaps.extend(dag_plan_result.get("implementation_gaps") or [])
+        implementation_gaps.append(evidence_gap(
+            "MODEL_RECIPE_DAG_EXECUTOR_NOT_INTEGRATED",
+            "model_recipe.construction_steps",
+            "The existing structure-generation adapter cannot yet resolve typed STEP_OUTPUT bindings, fan-out/fan-in dataflow or per-step DAG receipts.",
+            "Integrate the typed DAG executor and Artifact materialization adapter before any multi-operation Recipe is executable.",
+            evidence_refs,
+        ))
         route_status = "PLANNABLE_ONLY"
 
     recipe = None
