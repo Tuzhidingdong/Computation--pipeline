@@ -132,12 +132,15 @@ def build_test_integration(*, project_root, run_root):
 
 def _write_docx(path: Path, text: str):
     import xml.sax.saxutils as saxutils
-    escaped = saxutils.escape(text)
+    paragraphs = text.splitlines() or [text]
+    body = "".join(
+        '<w:p><w:r><w:t>' + saxutils.escape(paragraph) + '</w:t></w:r></w:p>'
+        for paragraph in paragraphs
+    )
     xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-        '<w:body><w:p><w:r><w:t>' + escaped + '</w:t></w:r></w:p>'
-        '<w:sectPr/></w:body></w:document>'
+        '<w:body>' + body + '<w:sectPr/></w:body></w:document>'
     )
     path.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(path, "w") as archive:
@@ -265,8 +268,11 @@ class ProjectPipelineE2ETests(unittest.TestCase):
         global _FACTORY_API
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            source = _write_docx(root / "synthetic-confirmation-lock.docx",
-                                 "test_identifier: manifest-lock")
+            source = _write_docx(
+                root / "synthetic-confirmation-lock.docx",
+                "research_question: Test the synthetic confirmation-lock workflow.\n"
+                "task: Verify that late confirmation is rejected without partial writes.",
+            )
             state_db = root / "state.sqlite"
             output_root = root / "project_runs"
             spec_path = root / "model_spec_bundle.json"
@@ -294,7 +300,8 @@ class ProjectPipelineE2ETests(unittest.TestCase):
             run_id = started["project_run_id"]
             _run_cli([
                 "project", "confirm", run_id, "--state-db", str(state_db),
-                "--output-root", str(output_root), "--evidence-id", "docx-block-000001",
+                "--output-root", str(output_root),
+                "--evidence-id", "docx-block-000001", "--evidence-id", "docx-block-000002",
                 "--confirmed-by", "test-owner", "--rationale", "Confirm synthetic source evidence",
                 "--changes", '{"decision":"confirm only the synthetic source note"}',
             ])
@@ -365,7 +372,11 @@ class ProjectPipelineE2ETests(unittest.TestCase):
         global _FACTORY_API
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            source = _write_docx(root / "synthetic.docx", "test_identifier: mock-e2e")
+            source = _write_docx(
+                root / "synthetic.docx",
+                "research_question: Test the synthetic Mock pipeline integration.\n"
+                "task: Verify the supplied two-atom model and preserve artifact provenance.",
+            )
             state_db = root / "state.sqlite"
             output_root = root / "project_runs"
             spec_path = root / "model_spec_bundle.json"
@@ -401,7 +412,8 @@ class ProjectPipelineE2ETests(unittest.TestCase):
 
             confirmed = _run_cli([
                 "project", "confirm", run_id, "--state-db", str(state_db),
-                "--output-root", str(output_root), "--evidence-id", "docx-block-000001",
+                "--output-root", str(output_root),
+                "--evidence-id", "docx-block-000001", "--evidence-id", "docx-block-000002",
                 "--confirmed-by", "test-owner", "--rationale", "Explicit synthetic fixture acknowledgement",
                 "--changes", '{"decision":"confirm test fixture source note; no scientific parameter selected"}',
             ])
