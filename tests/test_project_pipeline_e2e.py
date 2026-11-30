@@ -184,6 +184,47 @@ def _approve_source_identity_for_test(pipeline: ProjectPipeline, run_id: str) ->
     )
 
 
+def _complete_synthetic_manifest_for_evidence_review(
+    pipeline: ProjectPipeline, run_id: str, root: Path,
+) -> None:
+    manifest = pipeline.lifecycle.manifest(run_id)
+    profile_path = root / "synthetic-project-profile.json"
+    profile_path.write_text("{}", encoding="utf-8")
+    manifest["compilation_status"] = manifest.get("compilation_status") or "NEEDS_REVIEW"
+    manifest["profile_overlay"] = {
+        "source_kind": "profile",
+        "profile_source": str(profile_path),
+        "profile_version": hashlib.sha256(profile_path.read_bytes()).hexdigest(),
+        "values": {},
+    }
+    manifest["profile_field_provenance"] = {}
+    manifest["profile_reconciliation"] = []
+    manifest["input_outputs"] = {}
+    manifest["tasks"] = [{
+        "task_id": "SYNTHETIC_TEST-task",
+        "name": "Verify the supplied two-atom model and preserve artifact provenance",
+        "status": "UNCONFIRMED",
+        "evidence_ids": ["docx-block-000002"],
+    }]
+    claims = list(manifest.get("claims") or [])
+    if not any(item.get("field") == "model_type" for item in claims if isinstance(item, dict)):
+        claims.append({
+            "claim_id": "SYNTHETIC_TEST-model-type",
+            "field": "model_type",
+            "value": "MOLECULE",
+            "status": "requires_confirmation",
+            "evidence_ids": ["docx-block-000003"],
+            "source_text": "model_type: MOLECULE",
+        })
+    manifest["claims"] = claims
+    pipeline.lifecycle.update_manifest(run_id, manifest)
+    manifest_path = pipeline._run_root(run_id) / "manifest.json"
+    manifest_path.write_text(
+        json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
 def _synthetic_model_spec():
     # Fully explicit, test-only two-atom graph. No chemistry is inferred by Pipeline.
     return {
@@ -271,7 +312,8 @@ class ProjectPipelineE2ETests(unittest.TestCase):
             source = _write_docx(
                 root / "synthetic-confirmation-lock.docx",
                 "research_question: Test the synthetic confirmation-lock workflow.\n"
-                "task: Verify that late confirmation is rejected without partial writes.",
+                "task: Verify that late confirmation is rejected without partial writes.\n"
+                "model_type: MOLECULE",
             )
             state_db = root / "state.sqlite"
             output_root = root / "project_runs"
@@ -298,10 +340,16 @@ class ProjectPipelineE2ETests(unittest.TestCase):
                 "--output-root", str(output_root),
             ])
             run_id = started["project_run_id"]
+            gate_pipeline = ProjectPipeline(state_db, output_root)
+            try:
+                _complete_synthetic_manifest_for_evidence_review(gate_pipeline, run_id, root)
+            finally:
+                gate_pipeline.close()
             _run_cli([
                 "project", "confirm", run_id, "--state-db", str(state_db),
                 "--output-root", str(output_root),
                 "--evidence-id", "docx-block-000001", "--evidence-id", "docx-block-000002",
+                "--evidence-id", "docx-block-000003",
                 "--confirmed-by", "test-owner", "--rationale", "Confirm synthetic source evidence",
                 "--changes", '{"decision":"confirm only the synthetic source note"}',
             ])
@@ -382,7 +430,8 @@ class ProjectPipelineE2ETests(unittest.TestCase):
             source = _write_docx(
                 root / "synthetic.docx",
                 "research_question: Test the synthetic Mock pipeline integration.\n"
-                "task: Verify the supplied two-atom model and preserve artifact provenance.",
+                "task: Verify the supplied two-atom model and preserve artifact provenance.\n"
+                "model_type: MOLECULE",
             )
             state_db = root / "state.sqlite"
             output_root = root / "project_runs"
@@ -410,6 +459,11 @@ class ProjectPipelineE2ETests(unittest.TestCase):
             ])
             run_id = started["project_run_id"]
             self.assertEqual(started["status"], "RUNNING")
+            gate_pipeline = ProjectPipeline(state_db, output_root)
+            try:
+                _complete_synthetic_manifest_for_evidence_review(gate_pipeline, run_id, root)
+            finally:
+                gate_pipeline.close()
             reviewed = _run_cli([
                 "project", "review", run_id, "--state-db", str(state_db),
                 "--output-root", str(output_root),
@@ -421,6 +475,7 @@ class ProjectPipelineE2ETests(unittest.TestCase):
                 "project", "confirm", run_id, "--state-db", str(state_db),
                 "--output-root", str(output_root),
                 "--evidence-id", "docx-block-000001", "--evidence-id", "docx-block-000002",
+                "--evidence-id", "docx-block-000003",
                 "--confirmed-by", "test-owner", "--rationale", "Explicit synthetic fixture acknowledgement",
                 "--changes", '{"decision":"confirm test fixture source note; no scientific parameter selected"}',
             ])
