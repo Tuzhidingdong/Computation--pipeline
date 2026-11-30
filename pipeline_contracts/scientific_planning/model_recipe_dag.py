@@ -387,13 +387,48 @@ def validate_model_recipe_dag(
     for step in steps:
         step_id = str(step["step_id"])
         dependencies = set(step.get("depends_on") or [])
+        if step.get("execution_status") == "EXECUTABLE":
+            blocked_dependencies = [
+                dependency for dependency in dependencies
+                if steps_by_id[dependency].get("execution_status") != "EXECUTABLE"
+            ]
+            if blocked_dependencies:
+                raise ValueError(f"{step_id} is EXECUTABLE while dependencies are not: {sorted(blocked_dependencies)}")
         inputs = step.get("input_bindings")
         if not isinstance(inputs, list):
             raise ValueError(f"{step_id}.input_bindings must be a list")
         binding_ids: set[str] = set()
+        descriptor = descriptor_index.get((
+            str((step.get("capability_ref") or {}).get("capability_id") or ""),
+            str((step.get("capability_ref") or {}).get("capability_version") or ""),
+            str((step.get("capability_ref") or {}).get("operation_id") or ""),
+            str((step.get("capability_ref") or {}).get("provider_id") or ""),
+        ))
+        descriptor_inputs = (descriptor or {}).get("input_contract") or []
+        if descriptor is not None:
+            declared_names = [
+                str(item.get("input_name")) for item in descriptor_inputs
+                if isinstance(item, Mapping) and item.get("required", True)
+            ]
+            supplied_names = [
+                str(item.get("input_name")) for item in inputs if isinstance(item, Mapping)
+            ]
+            missing_inputs = sorted(set(declared_names) - set(supplied_names))
+            if missing_inputs:
+                raise ValueError(f"{step_id} is missing registered required input bindings: {missing_inputs}")
         for binding in inputs:
             if not isinstance(binding, Mapping):
                 raise ValueError(f"{step_id}.input_bindings entries must be objects")
+            if descriptor is not None:
+                contracts = [
+                    item for item in descriptor_inputs
+                    if isinstance(item, Mapping) and item.get("input_name") == binding.get("input_name")
+                ]
+                if len(contracts) != 1:
+                    raise ValueError(f"{step_id}.{binding.get('input_name')} does not resolve to one registered input contract")
+                accepted_types = contracts[0].get("accepted_data_types") or [contracts[0].get("data_type")]
+                if binding.get("data_type") not in accepted_types:
+                    raise ValueError(f"{step_id}.{binding.get('input_name')} data_type does not match the registered input contract")
             binding_id = binding.get("binding_id")
             if not isinstance(binding_id, str) or not binding_id.strip() or binding_id in binding_ids:
                 raise ValueError(f"{step_id} has a missing or duplicate input binding_id")
@@ -697,6 +732,7 @@ def build_fragment_first_steps(
             contract_output.get("output_name") != out_name
             or contract_output.get("data_type") != out_type
             or contract_output.get("format_id") != out_format
+            or contract_output.get("validator_operation_id") != validator_operation
         ):
             implementation_gaps.append({
                 "code": "MODEL_RECIPE_OPERATION_OUTPUT_CONTRACT_MISMATCH",
