@@ -287,7 +287,9 @@
         "electronic_state",
         "provenance",
         "approval",
-        "builder_request"
+        "builder_request",
+        "fragments",
+        "geometry"
       ],
       "properties": {
         "candidate_id": {
@@ -435,6 +437,115 @@
               }
             }
           }
+        },
+        "fragments": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "fragment_id",
+              "role",
+              "source",
+              "evidence_ref_id",
+              "parser",
+              "extraction",
+              "source_atom_ids",
+              "donor_atom_ids",
+              "metal_anchor_atom_id",
+              "internal_bond_count",
+              "protonation_state",
+              "provenance"
+            ],
+            "properties": {
+              "fragment_id": {
+                "type": "string"
+              },
+              "role": {
+                "enum": [
+                  "metal",
+                  "ligand"
+                ]
+              },
+              "source": {
+                "type": "object",
+                "required": [
+                  "artifact_id",
+                  "sha256"
+                ],
+                "properties": {
+                  "artifact_id": {
+                    "type": "string"
+                  },
+                  "uri": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[a-fA-F0-9]{64}$"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "evidence_ref_id": {
+                "type": "string"
+              },
+              "parser": {
+                "type": "object"
+              },
+              "extraction": {
+                "type": "object"
+              },
+              "source_atom_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "donor_atom_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "metal_anchor_atom_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "internal_bond_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "protonation_state": {
+                "$ref": "#/$defs/UncertainValue"
+              },
+              "provenance": {
+                "$ref": "#/$defs/Provenance"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "geometry": {
+          "type": "object",
+          "required": [
+            "status",
+            "coordinate_source"
+          ],
+          "properties": {
+            "status": {
+              "const": "NOT_GENERATED"
+            },
+            "coordinate_source": {
+              "const": "NOT_APPLICABLE_TOPOLOGY_ONLY"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": true
