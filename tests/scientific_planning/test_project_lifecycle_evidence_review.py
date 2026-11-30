@@ -378,3 +378,49 @@ def test_target_child_inherits_only_run_bound_source_identity_approval(tmp_path)
         )
     finally:
         pipeline.close()
+
+
+def test_explicit_confirmation_updates_only_structured_records_covered_by_selected_evidence(tmp_path):
+    pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
+    try:
+        manifest = _manifest(b"SYNTHETIC_TEST frozen DOCX bytes")
+        manifest["models"] = [
+            {
+                "model_id": "SYNTHETIC_TEST-confirmed-model",
+                "status": "UNCONFIRMED",
+                "evidence_ids": ["ev-model"],
+            },
+            {
+                "model_id": "SYNTHETIC_TEST-unselected-model",
+                "status": "UNCONFIRMED",
+                "evidence_ids": ["ev-smiles"],
+            },
+            {
+                "model_id": "SYNTHETIC_TEST-unverifiable-model",
+                "status": "UNCONFIRMED",
+                "evidence_ids": ["SYNTHETIC_TEST_missing_evidence"],
+            },
+        ]
+        run_id, _root, _docx = _create_run(pipeline, manifest=manifest)
+
+        pipeline.confirm_evidence(
+            run_id,
+            evidence_ids=["ev-model"],
+            confirmer="SYNTHETIC_TEST project owner",
+            rationale="Confirm only the structured model record supported by this exact source excerpt.",
+            changes={"confirmed_field": "SYNTHETIC_TEST-confirmed-model"},
+        )
+
+        updated = pipeline.lifecycle.manifest(run_id)
+        statuses = {item["model_id"]: item["status"] for item in updated["models"]}
+        assert statuses == {
+            "SYNTHETIC_TEST-confirmed-model": "CONFIRMED",
+            "SYNTHETIC_TEST-unselected-model": "UNCONFIRMED",
+            "SYNTHETIC_TEST-unverifiable-model": "UNCONFIRMED",
+        }
+        confirmation = updated["models"][0]["source_confirmation"]
+        assert confirmation["confirmed_by"] == "SYNTHETIC_TEST project owner"
+        assert confirmation["evidence_ids"] == ["ev-model"]
+        assert "SYNTHETIC_TEST_missing_evidence" not in confirmation["evidence_ids"]
+    finally:
+        pipeline.close()
