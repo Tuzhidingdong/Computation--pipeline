@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Tuzhidingdong/Computation--pipeline/docs/architecture/schemas/candidate-space.schema.json",
+  "title": "CandidateSpace v1.0.0",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "parent_component_plan_id",
+    "parent_component_plan_sha256",
+    "topology_options"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "candidate_space/1.0.0"
+    },
+    "parent_component_plan_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "parent_component_plan_sha256": {
+      "type": "string",
+      "pattern": "^[a-fA-F0-9]{64}$"
+    },
+    "topology_options": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": {
+        "$ref": "#/$defs/TopologyOption"
+      }
+    },
+    "electronic_state_options": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ElectronicStateOption"
+      }
+    }
+  },
+  "$defs": {
+    "Provenance": {
+      "type": "object",
+      "required": [
+        "evidence_ref_ids",
+        "decision_record_ids"
+      ],
+      "properties": {
+        "evidence_ref_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        },
+        "decision_record_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "TopologyOption": {
+      "type": "object",
+      "required": [
+        "option_id",
+        "provenance",
+        "edge_slots"
+      ],
+      "properties": {
+        "option_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "coordination_mode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        },
+        "edge_slots": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/EdgeSlot"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "EdgeSlot": {
+      "type": "object",
+      "required": [
+        "slot_id",
+        "metal_fragment_id",
+        "metal_atom_id",
+        "ligand_fragment_id",
+        "allowed_donor_atom_ids"
+      ],
+      "properties": {
+        "slot_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "metal_fragment_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "metal_atom_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ligand_fragment_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "allowed_donor_atom_ids": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ElectronicStateOption": {
+      "type": "object",
+      "required": [
+        "option_id",
+        "provenance"
+      ],
+      "properties": {
+        "option_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "formal_charge": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "multiplicity": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "oxidation_states": {
+          "type": "object"
+        },
+        "protonation_states": {
+          "type": "object"
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}
