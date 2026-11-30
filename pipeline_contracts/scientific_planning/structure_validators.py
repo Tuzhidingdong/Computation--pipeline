@@ -952,6 +952,7 @@ def validate_candidate_geometry(
     checks, violations, blockers, warnings = [], [], [], []
     hashes: dict[str, str] = {}
     candidate_id = None
+    source_artifact_ids: list[str] = []
     policy = _mapping(request.get("geometry_policy"))
     parser_versions: dict[str, str] = {}
     builder_request_id = None
@@ -964,6 +965,11 @@ def validate_candidate_geometry(
         candidate = _candidate(request)
         candidate_id = str(candidate.get("candidate_id") or "")
         builder_request_id = str(_mapping(candidate.get("builder_request")).get("request_id") or "") or None
+        source_artifact_ids = sorted({
+            str(item.get("artifact_id"))
+            for item in candidate.get("source_artifact_refs", [])
+            if isinstance(item, Mapping) and item.get("artifact_id")
+        })
         digest = _candidate_sha(candidate)
         if _sha(candidate.get("candidate_sha256")) != digest:
             raise ValueError("candidate content SHA-256 mismatch")
@@ -1050,11 +1056,21 @@ def validate_candidate_geometry(
         if not isinstance(minimum_rules, list):
             raise _Blocked("geometry_policy.minimum_separations must be a list")
         index = {str(item): i for i, item in enumerate(expected_ids)}
-        candidate_to_output = (
-            mapping_result["candidate_atom_to_output_atom"]
-            if mapping_result is not None else
-            {str(item.get("atom_id")): str(item.get("atom_id")) for item in expected_atoms}
-        )
+        if mapping_result is not None:
+            candidate_to_output = mapping_result["candidate_atom_to_output_atom"]
+        else:
+            explicit_atom_map = request.get("candidate_atom_to_output_atom")
+            if isinstance(explicit_atom_map, Mapping):
+                candidate_to_output = {str(key): str(value) for key, value in explicit_atom_map.items()}
+            else:
+                identity_map = {str(item.get("atom_id")): str(item.get("atom_id")) for item in expected_atoms}
+                candidate_ids = [str(item.get("atom_id")) for item in expected_atoms]
+                if expected_ids != candidate_ids:
+                    raise _Blocked(
+                        "non-identity output atom IDs require a Builder sidecar or an explicit "
+                        "candidate_atom_to_output_atom map"
+                    )
+                candidate_to_output = identity_map
         bonded_pairs: set[frozenset[int]] = set()
         for bond in candidate.get("internal_bonds") or []:
             if isinstance(bond, Mapping):
@@ -1118,7 +1134,7 @@ def validate_candidate_geometry(
         "validate_candidate_geometry", request, checks, violations, blockers, warnings,
         input_sha256s=hashes, output_sha256s={"builder_structure": hashes["builder_structure"]} if "builder_structure" in hashes else {},
         candidate_id=candidate_id, builder_request_id=builder_request_id,
-        policy=policy, parser_versions=parser_versions,
+        source_artifact_ids=source_artifact_ids, policy=policy, parser_versions=parser_versions,
     )
     return _persist(result, output_dir)
 
