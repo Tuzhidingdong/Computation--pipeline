@@ -391,6 +391,20 @@ def test_explicit_confirmation_updates_only_structured_records_covered_by_select
             }
             for item in manifest.get("claims", [])
         ]
+        manifest["unresolved_structured_fields"] = [
+            {
+                "field_path": "models",
+                "raw_value": {"name": "SYNTHETIC_TEST preserved source model record"},
+                "status": "UNCONFIRMED",
+                "evidence_ids": ["ev-model"],
+            },
+            {
+                "field_path": "models",
+                "raw_value": {"name": "SYNTHETIC_TEST incomplete record"},
+                "status": "UNCONFIRMED",
+                "evidence_ids": ["SYNTHETIC_TEST_missing_evidence"],
+            },
+        ]
         manifest["models"] = [
             {
                 "model_id": "SYNTHETIC_TEST-confirmed-model",
@@ -427,6 +441,11 @@ def test_explicit_confirmation_updates_only_structured_records_covered_by_select
         }
         confirmation = updated["models"][0]["source_confirmation"]
         assert confirmation["confirmed_by"] == "SYNTHETIC_TEST project owner"
+        unresolved_statuses = [
+            item["status"] for item in updated["unresolved_structured_fields"]
+        ]
+        assert unresolved_statuses == ["CONFIRMED", "UNCONFIRMED"]
+        assert updated["unresolved_structured_fields"][0]["source_confirmation"]["evidence_ids"] == ["ev-model"]
         assert confirmation["evidence_ids"] == ["ev-model"]
         assert "SYNTHETIC_TEST_missing_evidence" not in confirmation["evidence_ids"]
     finally:
