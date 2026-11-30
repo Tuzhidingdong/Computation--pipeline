@@ -1,0 +1,26 @@
+[
+  {
+    "path": "component_plan.json",
+    "sha256": "7db85344d9c0662bd4d16639185dbf1a1ed2a9f903f3ef55c7dd7124070c616e"
+  },
+  {
+    "path": "structure_candidate_set.json",
+    "sha256": "22d7fe0cdb464cb9761efef14572c885c1f81f5bf7d13c998f254b3b91fe935c"
+  },
+  {
+    "path": "candidate_resolution_result.json",
+    "sha256": "ced060eae15556d8a7739d00b01b1d879a6f3c35a72a2852a2056f68ba7afa2d"
+  },
+  {
+    "path": "model_recipe.json",
+    "sha256": "b90a48fe66a798bc6f971763f5fcfbc6a353eb186deba07cda818f1e299865c3"
+  },
+  {
+    "path": "evidence.json",
+    "sha256": "62ff07fd468d420d3977d5353c78536240eb1aa4be219851663af4d2f516aa46"
+  },
+  {
+    "path": "REPORT.md",
+    "sha256": "33910d8f7756f89a46bdc92e4d299503760d5cd47cd2f7a5faab7824519518aa"
+  }
+]

@@ -1,0 +1,69 @@
+{
+  "decision_proposals": 0,
+  "decision_records": 0,
+  "deliverables": [
+    {
+      "path": "component_plan.json",
+      "sha256": "7db85344d9c0662bd4d16639185dbf1a1ed2a9f903f3ef55c7dd7124070c616e"
+    },
+    {
+      "path": "structure_candidate_set.json",
+      "sha256": "22d7fe0cdb464cb9761efef14572c885c1f81f5bf7d13c998f254b3b91fe935c"
+    },
+    {
+      "path": "candidate_resolution_result.json",
+      "sha256": "ced060eae15556d8a7739d00b01b1d879a6f3c35a72a2852a2056f68ba7afa2d"
+    },
+    {
+      "path": "model_recipe.json",
+      "sha256": "b90a48fe66a798bc6f971763f5fcfbc6a353eb186deba07cda818f1e299865c3"
+    }
+  ],
+  "evidence_gap_codes": [
+    "MODEL_SCIENTIFIC_ROLE_MISSING",
+    "MODEL_FAMILY_UNRESOLVED"
+  ],
+  "exact_target_head": "a0f0c8ea44a179e0bd81446552f2b37a3b0d25e7",
+  "implementation_gap_codes": [],
+  "integration_head_owner_pinned": "8bdf64c29801cb3dd2df181d008c67ef0770b421",
+  "integration_note": "PR103 is a squash-style integration; PR100/101/102 heads are not literal ancestors. PR66 merged locally into a detached combined worktree to satisfy v4.1 Profile identity; no online branch changed.",
+  "no_approval_or_freeze": true,
+  "no_cp2k_xtb_mace_dft_hpc": true,
+  "no_synthetic_substitution": true,
+  "planner_result_sha256": "d55a3585dc90c064565e0b7a15332f064df721216f57290a885231124d186df1",
+  "planning_input_sha256": "f18a6cec61b36bf439a6395c7c16ee1845c8a75ad969fb5c7d3d3f18c3384fcc",
+  "pr66_head": "06b5518e466c9fcdf6903a1fe78919f6bedc7aab",
+  "project_run_id": "project-22f424e6b833451b",
+  "provider": {
+    "configured_env_vars": [],
+    "reason": "PIPELINE_SEMANTIC_LLM_ENDPOINT/MODEL/API_KEY not configured",
+    "status": "NOT_CALLED"
+  },
+  "source_sha256": {
+    "parent_manifest": "fa29c7266fbf6e70973d0673651a11fc0cb50eca23b03a04175e11e2f5b3ccba",
+    "project_profile": "6be3875aeaf7b4c9a3440567974c8414330a11b2637f49cd21a22dc3ee5f728b",
+    "resolved_manifest": "11fc5dad75ff71abb7ec67b10dfc77769ebd8ee4e783f42f9fe9e2eb3227fffc",
+    "revision_docx": "d24ab56cbc8a411102b431858cbf47a8742b1fdf8727e8b0dc2cbc95b1c1f7ee"
+  },
+  "step_statuses": {
+    "candidate_bridge": "NOT_RUN",
+    "compile_v41_docx": {
+      "compilation_status": "BLOCKED",
+      "diagnostic_codes": [
+        "WP1_ORIENTATION_SCOPE_UNRESOLVED",
+        "WP1_FRAGMENT_SPIN_COUNT_MISMATCH"
+      ],
+      "exit_code": 2,
+      "manifest_sha256": "2a8df065eeb31461cd54065b9edf6f23fe80a5d26346ae1f2e78e8b6d114546c"
+    },
+    "component_plan": "NOT_APPLICABLE_FOR_MODEL_FAMILY",
+    "inventory_sha256": "c7a6f75dfac8bd7318c3f7591c82a3a7cb313b1d1d520794cbd0136ddd416c2a",
+    "model_recipe": "NOT_PRODUCED",
+    "planner": "BLOCKED",
+    "planning": "BLOCKED",
+    "resolver": "NOT_RUN",
+    "start_resolved": "RUNNING/NEEDS_REVIEW",
+    "structure_inventory": "INVENTORY_READY",
+    "structure_selection": "SELECTION_RECORDED"
+  }
+}
