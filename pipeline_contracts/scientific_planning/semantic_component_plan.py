@@ -176,8 +176,16 @@ def _is_forbidden_key(key: Any) -> bool:
     normalized = re.sub(r"[^a-z0-9_]+", "_", str(key).casefold()).strip("_")
     return (
         normalized in _FORBIDDEN_KEYS
-        or normalized.endswith(("_atom_id", "_atom_ids", "_bond_order", "_donor_id"))
-        or normalized.startswith(("atom_", "bond_", "coordination_edge", "donor_atom"))
+        or normalized.endswith((
+            "_atom_id", "_atom_ids", "_atom_index", "_atom_indices",
+            "_bond_order", "_bond_id", "_donor_id", "_donor_site_id",
+        ))
+        or normalized.startswith((
+            "atom_", "bond_", "coordination_edge", "donor_atom",
+            "donor_site_id", "vertex_", "node_", "edge_", "coordinate",
+            "cartesian", "position_", "xyz_", "geometry_", "spin_",
+            "charge_", "oxidation_", "protonation_",
+        ))
     )
 
 
@@ -363,8 +371,11 @@ def _environment_transport() -> tuple[SemanticTransport | None, list[str]]:
     if missing:
         return None, missing
     parsed = urllib.parse.urlparse(endpoint)
-    if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
-        return None, ["PIPELINE_SEMANTIC_LLM_ENDPOINT must be an HTTPS URL without embedded credentials"]
+    if (
+        parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password
+        or parsed.query or parsed.fragment
+    ):
+        return None, ["PIPELINE_SEMANTIC_LLM_ENDPOINT must be an HTTPS URL without embedded credentials, query strings or fragments"]
     if any(ord(char) < 32 for char in endpoint + model):
         return None, ["provider endpoint/model contains control characters"]
 
@@ -649,6 +660,12 @@ def compile_component_plan(
         artifact_id = str(item.get("object_id") or item.get("artifact_id") or "")
         artifact_sha = str(item.get("sha256") or item.get("object_sha256") or "").lower()
         if artifact_id and _is_sha(artifact_sha):
+            previous_sha = artifacts_by_id.get(artifact_id)
+            if previous_sha is not None and previous_sha != artifact_sha:
+                blockers.append({
+                    "code": "SEMANTIC_ARTIFACT_REFERENCE_CONFLICT",
+                    "message": f"Artifact {artifact_id!r} has conflicting SHA-256 values in the same planning input.",
+                })
             artifacts_by_id[artifact_id] = artifact_sha
 
     approved_policy_sha256s = {
@@ -659,7 +676,6 @@ def compile_component_plan(
     approved_policy_refs = set(
         str(x) for x in context.get("approved_policy_refs", []) if isinstance(x, str)
     ).union(approved_policy_sha256s)
-    decision_sha256s = {}
     decision_sha256s = {
         decision_id: canonical_sha256(record)
         for decision_id, record in decision_records_by_id.items()
@@ -769,9 +785,12 @@ def compile_component_plan(
         cited_ids.update(topology_ids)
         if any(ref not in operation_ids for ref in proposal.get("allowed_operation_intents", [])):
             raise ValueError("allowed_operation_intents contains an operation not present in the current registered descriptor set")
+        allowed_output_operations = set(proposal.get("allowed_operation_intents", []))
         for candidate in proposal.get("candidate_requests", []):
             if candidate["operation_id"] not in operation_ids:
                 raise ValueError(f"candidate request uses an operation not currently registered: {candidate['operation_id']}")
+            if candidate["operation_id"] not in allowed_output_operations:
+                raise ValueError("candidate request operation_id must also appear in allowed_operation_intents")
             for value in candidate.get("parameter_paths", []):
                 path_value = str(value)
                 parts = path_value.split(".")
