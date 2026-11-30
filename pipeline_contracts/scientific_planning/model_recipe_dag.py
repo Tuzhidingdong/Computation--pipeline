@@ -14,6 +14,7 @@ from copy import deepcopy
 from typing import Any
 
 MODEL_RECIPE_DAG_VERSION = "1.1.0"
+_APPROVED_POLICY_REFS = {"pipeline.structure_workflow_invariants/1.0.0"}
 _STEP_OUTPUT = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_.-]{0,79})\.([A-Za-z0-9][A-Za-z0-9_.-]{0,79})$")
 
 # This is an operation composition template, not a second capability registry.
@@ -413,8 +414,8 @@ def validate_model_recipe_dag(
                 if decision is None or decision.get("status") != "APPROVED_BY_USER":
                     raise ValueError(f"{step_id}.{path} does not reference an approved DecisionRecord")
             elif source_kind == "APPROVED_POLICY":
-                if not isinstance(source.get("policy_ref"), str) or not source["policy_ref"].strip():
-                    raise ValueError(f"{step_id}.{path} lacks an approved policy_ref")
+                if source.get("policy_ref") not in _APPROVED_POLICY_REFS:
+                    raise ValueError(f"{step_id}.{path} does not resolve to a repository-pinned approved workflow policy")
             elif source_kind == "ARTIFACT_METADATA":
                 if str(source.get("artifact_id") or "") not in artifacts:
                     raise ValueError(f"{step_id}.{path} does not reference a recipe source Artifact")
