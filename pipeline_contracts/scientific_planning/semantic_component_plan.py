@@ -128,7 +128,7 @@ _OUTPUT_SCHEMA: dict[str, Any] = {
                 "evidence_ids": {"type": "array", "uniqueItems": True, "items": {"type": "string"}},
             },
         }},
-remove LLM parameter source schema        "uncertainty_slots": {"type": "array", "maxItems": 128, "items": {
+        "uncertainty_slots": {"type": "array", "maxItems": 128, "items": {
             "type": "object", "additionalProperties": False,
             "required": ["field_path", "status", "reason", "evidence_ids", "required_to_proceed"],
             "properties": {
@@ -738,8 +738,8 @@ def compile_component_plan(
             }.get(kind, False)
             if not valid_source:
                 raise ValueError(f"constraint source {kind}:{ref} does not resolve to the selected target's verified context")
-        if any(ref not in decision_ids for ref in proposal.get("decision_record_refs", [])):
-            raise ValueError("decision_record_refs contains a DecisionRecord that is not approved in this Project Run")
+            if kind == "EVIDENCE_REF" and ref not in constraint.get("evidence_ids", []):
+                raise ValueError("constraint source_ref must also be listed in the constraint's EvidenceRef IDs")
         if any(ref not in decision_ids for ref in proposal.get("decision_record_refs", [])):
             raise ValueError("decision_record_refs contains a DecisionRecord that is not approved in this Project Run")
         if any(ref not in valid_target_evidence for ref in cited_ids):
@@ -780,7 +780,7 @@ def compile_component_plan(
             "evidence_ids": [],
             "required_to_proceed": True,
         })
-    if not component_roles:
+    if not proposal.get("component_roles"):
         uncertainty_slots.append({
             "field_path": "component_roles",
             "status": "MISSING",
