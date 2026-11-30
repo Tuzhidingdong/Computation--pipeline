@@ -156,7 +156,8 @@
           "validate_candidate_geometry",
           "validate_candidate_topology",
           "cluster_topology_consistent_candidates",
-          "package_review_candidates"
+          "package_review_candidates",
+          "build_finite_metal_cluster"
         ]
       }
     },
@@ -191,7 +192,8 @@
               "validate_candidate_geometry",
               "validate_candidate_topology",
               "cluster_topology_consistent_candidates",
-              "package_review_candidates"
+              "package_review_candidates",
+              "build_finite_metal_cluster"
             ]
           },
           "intent": {
@@ -388,7 +390,8 @@
             "enum": [
               "MISSING",
               "AMBIGUOUS",
-              "CONFLICTING"
+              "CONFLICTING",
+              "PENDING"
             ]
           },
           "reason": {
@@ -446,7 +449,8 @@
               "approved_policy",
               "experiment",
               "database",
-              "other"
+              "other",
+              "owner_intake"
             ]
           },
           "source_uri": {
@@ -546,7 +550,10 @@
           "pattern": "^[a-fA-F0-9]{64}$"
         },
         "frozen_docx_sha256": {
-          "type": ["string", "null"],
+          "type": [
+            "string",
+            "null"
+          ],
           "pattern": "^([a-fA-F0-9]{64})?$"
         },
         "source_document_sha256": {
@@ -554,7 +561,10 @@
           "pattern": "^[a-fA-F0-9]{64}$"
         },
         "source_type": {
-          "enum": ["document", "owner_intake"]
+          "enum": [
+            "document",
+            "owner_intake"
+          ]
         },
         "profile_sha256": {
           "type": "string",
