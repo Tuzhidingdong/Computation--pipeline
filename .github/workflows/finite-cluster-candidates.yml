@@ -1,0 +1,60 @@
+name: Deterministic finite-cluster composition and ASE candidate acceptance
+
+on:
+  push:
+    branches:
+      - "feat/deterministic-finite-cluster-candidates-issue109-20261130"
+    paths:
+      - "pipeline_contracts/scientific_planning/finite_cluster_candidates.py"
+      - "docs/architecture/schemas/finite-cluster-candidate-set.schema.json"
+      - "tests/scientific_planning/test_finite_cluster_candidates.py"
+      - "requirements-finite-cluster-candidates.txt"
+      - ".github/workflows/finite-cluster-candidates.yml"
+  pull_request:
+    paths:
+      - "pipeline_contracts/scientific_planning/finite_cluster_candidates.py"
+      - "docs/architecture/schemas/finite-cluster-candidate-set.schema.json"
+      - "tests/scientific_planning/test_finite_cluster_candidates.py"
+      - "requirements-finite-cluster-candidates.txt"
+      - ".github/workflows/finite-cluster-candidates.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  formula-and-real-ase-candidate-registry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out tested branch commit
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-finite-cluster-candidates.txt
+      - name: Install existing chemistry/geometry libraries
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest -r requirements-finite-cluster-candidates.txt
+      - name: Run source formula, ASE constructor and serialization regressions
+        env:
+          FINITE_CLUSTER_CANDIDATES_ARTIFACT_DIR: \${{ runner.temp }}/finite-cluster-candidate-acceptance
+        run: |
+          python -m pytest -q tests/scientific_planning/test_finite_cluster_candidates.py
+      - name: Compile the new runtime and tests
+        if: always()
+        run: |
+          python -m compileall -q \
+            pipeline_contracts/scientific_planning/finite_cluster_candidates.py \
+            tests/scientific_planning/test_finite_cluster_candidates.py
+      - name: Upload candidate registry and exact dependency-version evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: issue109-finite-cluster-candidate-acceptance
+          path: \${{ runner.temp }}/finite-cluster-candidate-acceptance/
+          if-no-files-found: warn
+          retention-days: 14
