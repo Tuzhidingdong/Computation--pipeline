@@ -33,15 +33,17 @@ The documented `MetalComplex` constructor accepts per-vertex mappings for both m
 
 ### Prototype mapping
 
-| STK vertex | Assignment | Edges |
-|---|---|---:|
-| Metal 0 | Cu BuildingBlock | 4 equatorial |
-| Metal 1 | Sn BuildingBlock | 4 equatorial + 1 axial |
-| Bidentate ligand 0 | neutral variant | Cu + Sn |
-| Bidentate ligand 1 | deprotonated variant | Cu + Sn |
-| Bidentate ligand 2 | neutral variant | Cu + Sn |
-| Bidentate ligand 3 | deprotonated variant | Cu + Sn |
-| Monodentate ligand 4 | separate H2O BuildingBlock, O donor | selected Sn site only |
+| STK vertex role | Ligand slot index (mapping key) | Global vertex ID | Assignment |
+|---|---:|---:|---|
+| Metal | — | 0 | Cu BuildingBlock; 4 equatorial edges |
+| Metal | — | 1 | Sn BuildingBlock; 4 equatorial + 1 axial edge |
+| Bidentate ligand | 0 | 2 | neutral variant; Cu + Sn |
+| Bidentate ligand | 1 | 3 | deprotonated variant; Cu + Sn |
+| Bidentate ligand | 2 | 4 | neutral variant; Cu + Sn |
+| Bidentate ligand | 3 | 5 | deprotonated variant; Cu + Sn |
+| Monodentate ligand | 4 | 6 | separate H2O BuildingBlock, O donor; selected Sn site only |
+
+Important STK API distinction: the `ligands={building_block: (index,)}` mapping uses the position in `_ligand_vertex_prototypes` (slot index), not the vertex object's global `id`. The four bidentate slots are 0–3 but their global IDs are 2–5; axial water maps through slot 4 while its `MonoDentateLigandVertex` has global ID 6. The prototype and its atom provenance sidecar preserve both values separately.
 
 The selected metal's synthetic BuildingBlock exposes five `stk.SingleAtom` functional groups; the other exposes four. Each equatorial chelate has two explicitly selected donor atoms exposed as `stk.GenericFunctionalGroup` functional groups. Water is a separate BuildingBlock with one explicitly selected oxygen donor. The reaction factory maps metal/donor pairs to dative bond order 9.
 
@@ -102,7 +104,15 @@ The real STK test builds:
 
 The output and sidecar are marked `SYNTHETIC_TEST_ONLY_NOT_CORR`, `production_ready=false`, and `scientific_validity=NOT_ASSESSED_SYNTHETIC_API_TEST_ONLY`. These tests cannot approve a model or register a project candidate.
 
-**Hosted test evidence:** pending. The workflow will install the pinned real STK wheel (not a mock), verify its SHA-256 before installation, run the focused test, and upload `acceptance.json`, extxyz and topology sidecar as a GitHub Actions artifact. The report must be updated with the exact Actions run URL, artifact URL, exit code and measured counts after the run completes; a workflow file or successful install alone is not acceptance.
+**Hosted real-library acceptance: PASS on the exact PR head.** The dedicated workflow used the real pinned STK wheel (no mocks), verified its SHA-256 before installation, ran all four focused tests, compiled the module/tests and uploaded the three-file evidence artifact.
+
+- PR-head commit: `280a658083a7597f7f46a33ce88364ceba1a201b`
+- GitHub Actions run: https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46372861134 — conclusion `success`
+- Test step: `4 passed in 3.41s`; compile step: success; artifact upload: success.
+- Evidence artifact: https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46372861134/artifacts/15354843404
+- Artifact SHA-256: `874e3cfeb38ec5eda8c6e49eb7b48b7d0a4c6d78f740fc7c0ef28e99a6200e0a`
+
+Measured synthetic fixture output: 49 atoms (`C8H30CuN8OSn`), total formal charge 0, four equatorial bidentate placements with two ligand/protonation variants, one independent axial H2O attached to the explicitly selected Sn vertex, nine dative coordination edges, and 49/49 source atom mappings. ASE extxyz read-back retained all 49 atoms, all identity arrays, finite coordinates, `pbc=False` and a zero cell; maximum coordinate read-back difference was (4.99\times10^{-9}\) Å. Repeating the same construction gave a maximum positional difference of 0.0 Å. All these values belong to a synthetic API fixture only and are not chemical validation or a CORR model result.
 
 ## 4. Package version, license and provenance
 
@@ -145,7 +155,7 @@ A future real recipe must not be assembled from the synthetic values in this pro
 
 EvidenceRefs must preserve source URI, SHA-256, locator and scope. If the source does not resolve the axial metal/site or the orientation/distance, the Builder must stop and request a scientific DecisionRecord; it must not invent a vector, choose the “nearest” metal, or quietly omit water.
 
-## 7. Commands and pending run record
+## 7. Reproduction commands and hosted run record
 
 The focused hosted command is:
 
@@ -157,7 +167,7 @@ python -m pytest -q tests/test_corr_axial_stk_prototype.py
 python -m compileall -q projects/corr_dft_v4_1/model_plugin/axial_stk_prototype.py tests/test_corr_axial_stk_prototype.py
 ```
 
-Workflow command exit code, captured acceptance JSON, artifact links and run SHA are pending first hosted execution. No local execution result is implied here.
+The hosted run above is the reproducible acceptance record for the exact PR head. The downloadable artifact contains `acceptance.json`, `synthetic_axial_h2o.extxyz`, and `synthetic_axial_h2o_topology.json`. No local execution result is implied or claimed.
 
 ## 8. Safety and scope
 
