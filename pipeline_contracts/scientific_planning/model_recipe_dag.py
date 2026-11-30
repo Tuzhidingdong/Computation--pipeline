@@ -168,6 +168,183 @@ _ENERGY_STAGE_SPEC = {
     "parameters_key": "evaluate_physical_energy",
 }
 
+def build_finite_cluster_steps(
+    *,
+    operation_descriptors: Sequence[Mapping[str, Any]],
+    formula_evidence_id: str,
+    builder_parameters: Mapping[str, Any],
+    builder_parameter_sources: Sequence[Mapping[str, Any]],
+    builder_operation_descriptor_ref: Mapping[str, Any],
+    candidate_set_ref: Mapping[str, Any] | None = None,
+    unresolved_reasons: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Build the two-step, plan-only FINITE_CLUSTER ModelRecipe 1.1 DAG.
+
+    The candidate enumerator consumes the explicit cluster-formula EvidenceRef.
+    The Builder consumes only the typed candidate-set output and a descriptor-
+    pinned parameter set. With no selected candidate, the Builder step remains
+    PLANNABLE_ONLY and no structure is generated.
+    """
+    if not isinstance(formula_evidence_id, str) or not formula_evidence_id.strip():
+        return {"status": "PENDING_FORMULA_EVIDENCE", "construction_steps": [], "blockers": ["A source-backed cluster formula EvidenceRef is required."]}
+    by_operation: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for item in operation_descriptors:
+        if isinstance(item, Mapping) and isinstance(item.get("operation_id"), str):
+            by_operation[item["operation_id"]].append(dict(item))
+    enum_matches = by_operation.get("enumerate_ase_cluster_candidates", [])
+    build_matches = by_operation.get("build_finite_metal_cluster", [])
+    if len(enum_matches) != 1 or len(build_matches) != 1:
+        return {
+            "status": "PENDING_OPERATION_DESCRIPTORS",
+            "construction_steps": [],
+            "blockers": [
+                "The existing ModelPluginRegistry must provide exactly one candidate-enumerator and one finite-cluster Builder capability descriptor."
+            ],
+        }
+    enum_descriptor, build_descriptor = enum_matches[0], build_matches[0]
+    enum_outputs = enum_descriptor.get("output_contract") or []
+    build_outputs = build_descriptor.get("output_contract") or []
+    if len(enum_outputs) != 1 or len(build_outputs) != 1:
+        return {"status": "INVALID_OPERATION_DESCRIPTORS", "construction_steps": [], "blockers": ["FINITE_CLUSTER operation descriptors must each declare exactly one output contract."]}
+    enum_output, build_output = enum_outputs[0], build_outputs[0]
+    enum_input_contract = enum_descriptor.get("input_contract") or []
+    build_input_contract = build_descriptor.get("input_contract") or []
+    if (
+        len(enum_input_contract) != 1
+        or enum_input_contract[0].get("input_name") != "cluster_formula_evidence"
+        or len(build_input_contract) != 1
+        or build_input_contract[0].get("input_name") != "geometry_candidate_set"
+    ):
+        return {"status": "INVALID_OPERATION_DESCRIPTORS", "construction_steps": [], "blockers": ["FINITE_CLUSTER operation descriptor input names do not match the typed DAG handoff."]}
+
+    def capability_ref(descriptor: Mapping[str, Any]) -> dict[str, str]:
+        return {
+            "capability_id": str(descriptor["capability_id"]),
+            "capability_version": str(descriptor["capability_version"]),
+            "operation_id": str(descriptor["operation_id"]),
+            "operation_version": str(descriptor["operation_version"]),
+            "provider_id": str(descriptor["provider_id"]),
+        }
+
+    enum_provenance = list(enum_output.get("provenance_requirements") or [])
+    build_provenance = list(build_output.get("provenance_requirements") or [])
+    if not enum_provenance or not build_provenance:
+        return {"status": "INVALID_OPERATION_DESCRIPTORS", "construction_steps": [], "blockers": ["FINITE_CLUSTER operation descriptors must declare output provenance requirements."]}
+
+    enum_output_binding = {
+        "output_name": "geometry_candidate_set",
+        "artifact_role": "finite_cluster_geometry_candidates",
+        "data_type": str(enum_output["data_type"]),
+        "format_id": str(enum_output["format_id"]),
+        "schema_version": str(enum_output["schema_version"]),
+        "validator_operation_id": str(enum_output["validator_operation_id"]),
+        "candidate_state": "CANDIDATE",
+        "provenance_requirements": enum_provenance,
+    }
+    builder_output_binding = {
+        "output_name": "candidate_structure",
+        "artifact_role": "finite_cluster_structure_candidate",
+        "data_type": str(build_output["data_type"]),
+        "format_id": str(build_output["format_id"]),
+        "schema_version": str(build_output["schema_version"]),
+        "validator_operation_id": str(build_output["validator_operation_id"]),
+        "candidate_state": "INTERMEDIATE",
+        "provenance_requirements": build_provenance,
+    }
+    enum_input_binding = {
+        "binding_id": "enumerate-finite-cluster-cluster-formula",
+        "input_name": "cluster_formula_evidence",
+        "source_kind": "MANIFEST_EVIDENCE",
+        "source_ref": formula_evidence_id,
+        "data_type": "source_evidence_ref",
+        "expected_format_id": "application/vnd.pipeline.evidence-ref+json",
+    }
+    builder_input_binding = {
+        "binding_id": "build-finite-cluster-geometry-candidate-set",
+        "input_name": "geometry_candidate_set",
+        "source_kind": "STEP_OUTPUT",
+        "source_ref": "enumerate-finite-cluster-candidates.geometry_candidate_set",
+        "data_type": str(enum_output["data_type"]),
+        "expected_format_id": str(enum_output["format_id"]),
+        "expected_schema_version": str(enum_output["schema_version"]),
+    }
+    enum_validator = {
+        "validator_id": "validate_finite_cluster_candidate_set",
+        "version": "1.0.0",
+        "operation_id": str(enum_output["validator_operation_id"]),
+        "status": str(enum_output.get("validator_status") or "NOT_REGISTERED"),
+    }
+    builder_validator = {
+        "validator_id": "validate_finite_cluster_build_readback",
+        "version": "1.0.0",
+        "operation_id": str(build_output["validator_operation_id"]),
+        "status": str(build_output.get("validator_status") or "NOT_REGISTERED"),
+    }
+    enum_step = {
+        "step_id": "enumerate-finite-cluster-candidates",
+        "operation_id": "enumerate_ase_cluster_candidates",
+        "depends_on": [],
+        "capability_ref": capability_ref(enum_descriptor),
+        "inputs": ["cluster_formula_evidence"],
+        "input_bindings": [enum_input_binding],
+        "parameters": {},
+        "parameter_sources": [],
+        "expected_artifacts": ["geometry_candidate_set"],
+        "output_bindings": [enum_output_binding],
+        "validators": [enum_validator],
+        "limits": deepcopy(enum_descriptor.get("limits") or {}),
+        "provenance_contract": enum_provenance,
+        "execution_policy": {
+            "mode": "PLAN_ONLY",
+            "retry_policy": "NO_AUTOMATIC_RETRY",
+            "max_attempts": 1,
+            "random_seed_policy": "DETERMINISTIC_HASH_OF_RECIPE_INPUTS",
+            "requires_human_approval_after_candidate_validation": True,
+        },
+        "execution_status": "PLANNABLE_ONLY",
+        "blocked_reasons": [
+            "Candidate enumeration is a deterministic Planner output; the DAG preserves the replayable operation contract but does not invoke an executor."
+        ],
+    }
+    builder_params = deepcopy(dict(builder_parameters))
+    builder_sources = [deepcopy(dict(item)) for item in builder_parameter_sources if isinstance(item, Mapping)]
+    builder_step = {
+        "step_id": "build-finite-cluster",
+        "operation_id": "build_finite_metal_cluster",
+        "depends_on": ["enumerate-finite-cluster-candidates"],
+        "capability_ref": capability_ref(build_descriptor),
+        "operation_descriptor_ref": deepcopy(dict(builder_operation_descriptor_ref)),
+        "inputs": ["geometry_candidate_set"],
+        "input_bindings": [builder_input_binding],
+        "parameters": builder_params,
+        "parameter_sources": builder_sources,
+        "expected_artifacts": ["candidate_structure"],
+        "output_bindings": [builder_output_binding],
+        "validators": [builder_validator],
+        "limits": deepcopy(build_descriptor.get("limits") or {}),
+        "provenance_contract": build_provenance,
+        "execution_policy": {
+            "mode": "PLAN_ONLY",
+            "retry_policy": "NO_AUTOMATIC_RETRY",
+            "max_attempts": 1,
+            "random_seed_policy": "DETERMINISTIC_HASH_OF_RECIPE_INPUTS",
+            "requires_human_approval_after_candidate_validation": True,
+        },
+        "execution_status": "PLANNABLE_ONLY",
+        "blocked_reasons": list(unresolved_reasons) or [
+            "No geometry candidate has been selected; structure materialization is not scheduled."
+        ],
+    }
+    return {
+        "status": "PLANNABLE_WITH_UNRESOLVED_CANDIDATES",
+        "construction_steps": [enum_step, builder_step],
+        "candidate_set_ref": deepcopy(dict(candidate_set_ref)) if isinstance(candidate_set_ref, Mapping) else None,
+        "selected_candidate_ids": [],
+        "scientific_approval": False,
+        "blockers": list(unresolved_reasons),
+    }
+
+
 def stable_topological_order(steps: Sequence[Mapping[str, Any]]) -> list[str]:
     """Return deterministic Kahn order; ties are resolved lexicographically by step_id."""
     if not isinstance(steps, Sequence) or isinstance(steps, (str, bytes)):
@@ -374,6 +551,8 @@ def validate_model_recipe_dag(
     """
     if not isinstance(recipe, Mapping):
         raise TypeError("ModelRecipe must be a Mapping")
+    from pipeline_contracts.model_plugins.structure.operation_policy import validate_operation_descriptor_provenance
+    validate_operation_descriptor_provenance(recipe)
     if recipe.get("schema_version") != MODEL_RECIPE_DAG_VERSION:
         return
     steps = recipe.get("construction_steps")
@@ -655,6 +834,9 @@ def validate_model_recipe_dag(
             elif source_kind == "ARTIFACT_METADATA":
                 if str(source.get("artifact_id") or "") not in artifacts:
                     raise ValueError(f"{step_id}.{path} does not reference a recipe source Artifact")
+            elif source_kind == "OPERATION_DEFAULT":
+                if not step.get("operation_descriptor_ref"):
+                    raise ValueError(f"{step_id}.{path} OPERATION_DEFAULT requires a pinned operation descriptor")
             else:
                 raise ValueError(f"{step_id}.{path} has unsupported parameter source_kind {source_kind!r}")
             value_sha = source.get("value_sha256")
