@@ -544,7 +544,7 @@ def render_structure_inventory_markdown(inventory: Mapping[str, Any]) -> str:
         f"- Project Run ID: `{inventory['project_run_id']}`",
         f"- Inventory SHA-256: `{inventory['inventory_sha256']}`",
         f"- Manifest SHA-256: `{inventory['provenance']['manifest_sha256']}`",
-        f"- Frozen DOCX SHA-256: `{inventory['provenance']['frozen_docx_sha256']}`",
+        f"- Source document SHA-256: `{inventory['provenance'].get('source_document_sha256') or inventory['provenance'].get('frozen_docx_sha256')}`",
         f"- Project Profile SHA-256: `{inventory['provenance']['project_profile_sha256']}`",
         f"- Target count: **{len(targets)}**",
         "",
