@@ -985,7 +985,19 @@ class ProjectPipeline:
                     raise ValueError(
                         "target-scoped child Inventory must resolve exactly one source record matching its immutable revision projection"
                     )
-                inventory["targets"] = [dict(matches[0])]
+                projected_target = dict(matches[0])
+                # The selected record may have been discovered through a nested
+                # Manifest path (for example systems[0].clusters[0]). The child
+                # Manifest intentionally promotes that exact raw record to a
+                # top-level entry, so path-derived role/family/identity must be
+                # restored from the immutable parent Inventory projection.
+                identity_projection = target_projection.get("target_identity")
+                if isinstance(identity_projection, Mapping):
+                    for field in ("target_id", "identity_sha256", "role", "model_family"):
+                        value = identity_projection.get(field)
+                        if value is not None:
+                            projected_target[field] = copy.deepcopy(value)
+                inventory["targets"] = [projected_target]
                 inventory["target_count"] = 1
                 inventory.pop("inventory_sha256", None)
                 inventory["inventory_sha256"] = canonical_sha256(inventory)
@@ -1848,7 +1860,10 @@ class ProjectPipeline:
                 target_manifest["claims"] = filtered_claims
 
                 child_profile = copy.deepcopy(parent_profile)
-                child_profile["systems"] = {}
+                # Preserve source-backed Profile rows. The child Inventory is
+                # projected to the exact selected Manifest record below, so
+                # other Profile targets cannot enter this child execution scope.
+                child_profile["systems"] = copy.deepcopy(parent_profile.get("systems") or {})
                 child_profile.pop("tasks", None)
                 child_profile.pop("scientific_scope", None)
                 overlay = target_manifest.get("profile_overlay")
@@ -1867,6 +1882,12 @@ class ProjectPipeline:
                     "parent_selection_sha256": selection.get("selection_sha256"),
                     "target_id": target_id,
                     "target_fingerprint": target_fingerprint,
+                    "target_identity": {
+                        "target_id": target_id,
+                        "identity_sha256": target.get("identity_sha256"),
+                        "role": target.get("role"),
+                        "model_family": target.get("model_family"),
+                    },
                     "source_manifest_path": source_path,
                     "source_record_sha256": canonical_sha256(raw_target),
                     "source_evidence_ids": sorted(target_evidence_ids),
