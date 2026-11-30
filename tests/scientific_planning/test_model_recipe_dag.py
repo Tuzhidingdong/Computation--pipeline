@@ -378,3 +378,30 @@ def test_unknown_approved_policy_reference_is_rejected():
     }]
     with pytest.raises(ValueError, match="repository-pinned approved workflow policy"):
         validate_model_recipe_dag(recipe)
+
+
+def test_executable_step_cannot_depend_on_a_plannable_only_step():
+    recipe = _fan_out_fan_in_recipe()
+    child = recipe["construction_steps"][1]
+    child["execution_status"] = "EXECUTABLE"
+    child["execution_policy"]["mode"] = "DELEGATE_TO_EXISTING_DAG_EXECUTOR"
+    with pytest.raises(ValueError, match="dependencies are not"):
+        validate_model_recipe_dag(recipe)
+
+
+def test_output_lineage_contract_must_match_step_contract():
+    recipe = _fan_out_fan_in_recipe()
+    recipe["construction_steps"][0]["output_bindings"][0]["provenance_requirements"] = [
+        "UNRELATED_REQUIREMENT"
+    ]
+    with pytest.raises(ValueError, match="provenance_requirements"):
+        validate_model_recipe_dag(recipe)
+
+
+def test_planner_execution_policy_preserves_manual_review_gate():
+    recipe = _fan_out_fan_in_recipe()
+    recipe["construction_steps"][0]["execution_status"] = "EXECUTABLE"
+    recipe["construction_steps"][0]["execution_policy"]["mode"] = "DELEGATE_TO_EXISTING_DAG_EXECUTOR"
+    recipe["construction_steps"][0]["execution_policy"]["requires_human_approval_after_candidate_validation"] = False
+    with pytest.raises(ValueError, match="Review/Approval boundary"):
+        validate_model_recipe_dag(recipe)
