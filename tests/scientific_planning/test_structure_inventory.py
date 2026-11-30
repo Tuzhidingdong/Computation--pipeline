@@ -390,7 +390,16 @@ def test_project_run_inventory_and_user_selection_are_persisted_without_builder_
                 {"evidence_id": "ev-sn", "source": {"paragraph": 3}},
             ],
             "systems": [
-                _target("target-cu", "Cu isolated fragment", "Cu", "ev-cu"),
+                {
+                    **_target("target-cu", "Cu isolated fragment", "Cu", "ev-cu"),
+                    "support": {
+                        "name": "TiO2 support substructure",
+                        "role": "support_fragment",
+                        "formula": "TiO2",
+                        "atom_count": 3,
+                        "evidence_ids": ["ev-cu"],
+                    },
+                },
                 _target("target-sn", "Sn isolated fragment", "Sn", "ev-sn"),
             ],
         }
@@ -538,7 +547,10 @@ def test_target_scoped_orchestrator_isolates_selection_and_reuses_children_on_ap
 
         inventory_result = pipeline.build_structure_inventory(run_id)
         inventory = inventory_result["inventory"]
-        selected_ids = [item["target_id"] for item in inventory["targets"]]
+        selected_ids = [
+            next(item["target_id"] for item in inventory["targets"] if item["name"] == name)
+            for name in ("Cu isolated fragment", "Sn isolated fragment")
+        ]
         selected = pipeline.select_structure_targets(
             run_id, mode="SPECIFIED", target_ids=[selected_ids[0]],
             selected_by="SYNTHETIC_TEST", rationale="Only the first target is selected.",
@@ -571,6 +583,10 @@ def test_target_scoped_orchestrator_isolates_selection_and_reuses_children_on_ap
         child_manifest = pipeline.lifecycle.manifest(child_id)
         assert len(child_manifest["systems"]) == 1
         assert child_manifest["systems"][0]["name"] == "Cu isolated fragment"
+        assert child_manifest["systems"][0]["support"]["name"] == "TiO2 support substructure"
+        child_inventory = pipeline.build_structure_inventory(child_id, project_profile_path=profile_path)
+        assert child_inventory["inventory"]["target_count"] == 1
+        assert child_inventory["inventory"]["targets"][0]["name"] == "Cu isolated fragment"
         projection = json.loads((pipeline._run_root(child_id) / "revision.json").read_text(encoding="utf-8"))["target_scope_projection"]
         assert projection["parent_project_run_id"] == run_id
         assert projection["parent_manifest_sha256"] == hashlib.sha256(manifest_path.read_bytes()).hexdigest()
