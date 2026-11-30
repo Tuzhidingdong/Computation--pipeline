@@ -1,0 +1,301 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Tuzhidingdong/Computation--pipeline/blob/feat/manifest-evidence-review-planner-20261130/docs/architecture/schemas/manifest-evidence-review.schema.json",
+  "title": "Manifest Evidence Review Package",
+  "description": "Read-only output from the Manifest Evidence Review Planner. It is not a Dossier approval, ProjectLifecycle transition, Builder authorization, or execution record.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "package_id",
+    "evidence_review_package_sha256",
+    "project",
+    "source_lineage",
+    "evidence_refs",
+    "owner_approvals",
+    "review_items",
+    "decision_dossier_proposal_inputs",
+    "model_recipe_planner",
+    "gate",
+    "markdown_summary"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "manifest-evidence-review/v1"
+    },
+    "package_id": {
+      "type": "string",
+      "pattern": "^evidence-review-[a-f0-9]{20}$"
+    },
+    "evidence_review_package_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "project": {
+      "type": "object",
+      "required": ["project_id", "project_run_id"],
+      "properties": {
+        "project_id": {"type": "string"},
+        "project_run_id": {"type": "string"}
+      },
+      "additionalProperties": true
+    },
+    "source_lineage": {
+      "type": "object",
+      "required": [
+        "manifest_sha256",
+        "manifest_mapping_canonical_sha256",
+        "frozen_docx_sha256",
+        "project_id",
+        "project_run_id"
+      ],
+      "properties": {
+        "manifest_sha256": {"$ref": "#/$defs/Sha256"},
+        "manifest_mapping_canonical_sha256": {"$ref": "#/$defs/Sha256"},
+        "frozen_docx_sha256": {"$ref": "#/$defs/Sha256"},
+        "project_id": {"type": "string", "minLength": 1},
+        "project_run_id": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": true
+    },
+    "evidence_refs": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/EvidenceRef"}
+    },
+    "owner_approvals": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/OwnerApproval"}
+    },
+    "review_items": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/ReviewItem"}
+    },
+    "decision_dossier_proposal_inputs": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/DossierProposalInput"}
+    },
+    "model_recipe_planner": {
+      "type": "object",
+      "required": [
+        "status",
+        "decision_records",
+        "decision_proposals",
+        "evidence_gaps",
+        "implementation_gaps",
+        "required_capabilities",
+        "provenance"
+      ],
+      "properties": {
+        "status": {"type": "string"},
+        "model_recipe": {"type": ["object", "null"]},
+        "decision_records": {"type": "array", "items": {"type": "object"}},
+        "decision_proposals": {"type": "array", "items": {"type": "object"}},
+        "evidence_gaps": {"type": "array", "items": {"type": "object"}},
+        "implementation_gaps": {"type": "array", "items": {"type": "object"}},
+        "required_capabilities": {"type": "array", "items": {"type": "object"}},
+        "provenance": {"type": "object"}
+      },
+      "additionalProperties": true
+    },
+    "gate": {
+      "type": "object",
+      "required": [
+        "status",
+        "ready",
+        "blockers",
+        "downstream_implementation_blockers",
+        "execution_critical_source_claims",
+        "source_confirmed_claims",
+        "pending_scientific_decisions",
+        "blocking_source_conflicts",
+        "approved_decision_record_ids",
+        "rejected_decisions",
+        "note"
+      ],
+      "properties": {
+        "status": {
+          "enum": ["EVIDENCE_REVIEW_READY", "EVIDENCE_REVIEW_BLOCKED"]
+        },
+        "ready": {"type": "boolean"},
+        "blockers": {"type": "array", "items": {"$ref": "#/$defs/GateBlocker"}},
+        "downstream_implementation_blockers": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/GateBlocker"}
+        },
+        "execution_critical_source_claims": {"type": "integer", "minimum": 0},
+        "source_confirmed_claims": {"type": "integer", "minimum": 0},
+        "pending_scientific_decisions": {"type": "integer", "minimum": 0},
+        "blocking_source_conflicts": {"type": "integer", "minimum": 0},
+        "approved_decision_record_ids": {"type": "array", "items": {"type": "string"}},
+        "rejected_decisions": {"type": "array", "items": {"type": "object"}},
+        "note": {"type": "string"}
+      },
+      "additionalProperties": true
+    },
+    "markdown_summary": {"type": "string"}
+  },
+  "$defs": {
+    "Sha256": {
+      "type": "string",
+      "pattern": "^[a-fA-F0-9]{64}$"
+    },
+    "EvidenceRef": {
+      "type": "object",
+      "required": ["evidence_id", "source_type", "source_sha256", "locator"],
+      "properties": {
+        "evidence_id": {"type": "string", "minLength": 1},
+        "source_type": {
+          "enum": [
+            "user_statement", "document", "literature", "artifact",
+            "software_manual", "software_registry", "approved_policy",
+            "experiment", "database", "other"
+          ]
+        },
+        "source_uri": {"type": "string"},
+        "source_sha256": {"$ref": "#/$defs/Sha256"},
+        "locator": {
+          "type": "object",
+          "required": ["kind", "value"],
+          "properties": {
+            "kind": {
+              "enum": [
+                "page", "section", "paragraph", "table", "figure",
+                "record", "file", "uri", "fixture", "other"
+              ]
+            },
+            "value": {"type": "string", "minLength": 1}
+          },
+          "additionalProperties": false
+        },
+        "captured_at": {"type": "string", "format": "date-time"},
+        "scope": {"type": "string"},
+        "notes": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "OwnerApproval": {
+      "type": "object",
+      "required": [
+        "approval_id",
+        "field_path",
+        "selected_value",
+        "status",
+        "approved_by",
+        "rationale",
+        "evidence_ids",
+        "source_kind",
+        "manifest_sha256",
+        "frozen_docx_sha256"
+      ],
+      "properties": {
+        "approval_id": {"type": "string", "minLength": 1},
+        "field_path": {"type": "string", "minLength": 1},
+        "selected_value": {},
+        "status": {"const": "OWNER_APPROVED"},
+        "approved_by": {"type": "string", "minLength": 1},
+        "rationale": {"type": "string", "minLength": 1},
+        "evidence_ids": {"type": "array", "items": {"type": "string"}},
+        "source_kind": {"type": "string"},
+        "manifest_sha256": {"$ref": "#/$defs/Sha256"},
+        "frozen_docx_sha256": {"$ref": "#/$defs/Sha256"}
+      },
+      "additionalProperties": true
+    },
+    "ReviewItem": {
+      "type": "object",
+      "required": [
+        "item_id",
+        "category",
+        "field_path",
+        "raw_value",
+        "evidence_ref_ids",
+        "source_locators",
+        "source_text_excerpts",
+        "current_state",
+        "why_unresolved",
+        "automatic_checks",
+        "required_decision",
+        "required_software_capability",
+        "execution_critical",
+        "blocks_evidence_review",
+        "blocks_downstream_execution"
+      ],
+      "properties": {
+        "item_id": {"type": "string", "minLength": 1},
+        "category": {
+          "enum": [
+            "SOURCE_BACKED_FACT",
+            "OWNER_CONFIRMATION_REQUIRED",
+            "SCIENTIFIC_DECISION_REQUIRED",
+            "SOURCE_EVIDENCE_MISSING",
+            "SOURCE_CONFLICT",
+            "IMPLEMENTATION_GAP",
+            "TOOL_UNAVAILABLE"
+          ]
+        },
+        "field_path": {"type": "string", "minLength": 1},
+        "raw_value": {},
+        "evidence_ref_ids": {"type": "array", "items": {"type": "string"}},
+        "source_locators": {"type": "array", "items": {"type": "object"}},
+        "source_text_excerpts": {"type": "array", "items": {"type": "object"}},
+        "current_state": {"type": "object"},
+        "why_unresolved": {"type": "string"},
+        "automatic_checks": {"type": "array", "items": {"type": "string"}},
+        "required_decision": {"type": ["object", "null"]},
+        "required_software_capability": {"type": ["object", "null"]},
+        "execution_critical": {"type": "boolean"},
+        "blocks_evidence_review": {"type": "boolean"},
+        "blocks_downstream_execution": {"type": "boolean"}
+      },
+      "additionalProperties": true
+    },
+    "DossierProposalInput": {
+      "type": "object",
+      "required": [
+        "issue_id",
+        "source",
+        "affected_fields",
+        "related_planning_objects",
+        "description",
+        "classification",
+        "classification_basis",
+        "current_status",
+        "evidence_ids",
+        "options",
+        "option_enumeration_status",
+        "minimum_question",
+        "recommended_option_id",
+        "requires_user_approval"
+      ],
+      "properties": {
+        "issue_id": {"type": "string", "minLength": 1},
+        "source": {"type": "object"},
+        "affected_fields": {"type": "array", "items": {"type": "string"}},
+        "related_planning_objects": {"type": "array", "items": {"type": "string"}},
+        "description": {"type": "string"},
+        "classification": {"const": "GENUINE_SCIENTIFIC_DECISION"},
+        "classification_basis": {"type": "string"},
+        "current_status": {"type": "string"},
+        "evidence_ids": {"type": "array", "items": {"type": "string"}},
+        "options": {"type": "array", "items": {"type": "object"}},
+        "option_enumeration_status": {"enum": ["DECLARED", "OPTIONS_NOT_ENUMERATED"]},
+        "minimum_question": {"type": "string"},
+        "recommended_option_id": {"type": ["string", "null"]},
+        "requires_user_approval": {"const": true},
+        "decision_record": {"type": ["object", "null"]}
+      },
+      "additionalProperties": true
+    },
+    "GateBlocker": {
+      "type": "object",
+      "required": ["item_id", "category", "field_path", "reason"],
+      "properties": {
+        "item_id": {"type": "string"},
+        "category": {"type": "string"},
+        "field_path": {"type": "string"},
+        "reason": {"type": "string"}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

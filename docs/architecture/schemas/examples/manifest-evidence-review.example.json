@@ -1,0 +1,152 @@
+{
+  "schema_version": "manifest-evidence-review/v1",
+  "project": {
+    "project_id": "SYNTHETIC_TEST_PROJECT",
+    "project_run_id": "SYNTHETIC_TEST_RUN"
+  },
+  "source_lineage": {
+    "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "manifest_mapping_canonical_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "frozen_docx_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "project_id": "SYNTHETIC_TEST_PROJECT",
+    "project_run_id": "SYNTHETIC_TEST_RUN"
+  },
+  "evidence_refs": [
+    {
+      "evidence_id": "SYNTHETIC_TEST-EV-001",
+      "source_type": "document",
+      "source_uri": "SYNTHETIC_TEST_frozen.docx",
+      "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "locator": {
+        "kind": "paragraph",
+        "value": "SYNTHETIC_TEST#paragraph=1"
+      }
+    }
+  ],
+  "owner_approvals": [
+    {
+      "approval_id": "SYNTHETIC_TEST-source-document-owner-approval",
+      "field_path": "source_document.identity",
+      "selected_value": {
+        "file_name": "SYNTHETIC_TEST_frozen.docx",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "status": "OWNER_APPROVED",
+      "approved_by": "SYNTHETIC_TEST project owner",
+      "rationale": "SYNTHETIC_TEST: explicitly approve this exact source file identity.",
+      "evidence_ids": [],
+      "source_kind": "planning_input.owner_approvals",
+      "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "frozen_docx_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "review_items": [
+    {
+      "item_id": "review-00000000000000000001",
+      "category": "SOURCE_BACKED_FACT",
+      "field_path": "method.xc_functional",
+      "raw_value": "PBE (SYNTHETIC_TEST)",
+      "evidence_ref_ids": [
+        "SYNTHETIC_TEST-EV-001"
+      ],
+      "source_locators": [
+        {
+          "evidence_id": "SYNTHETIC_TEST-EV-001",
+          "locator": {
+            "kind": "paragraph",
+            "value": "SYNTHETIC_TEST#paragraph=1"
+          },
+          "source_uri": "SYNTHETIC_TEST_frozen.docx"
+        }
+      ],
+      "source_text_excerpts": [
+        {
+          "evidence_id": "SYNTHETIC_TEST-EV-001",
+          "text": "SYNTHETIC_TEST: the sample document states PBE."
+        }
+      ],
+      "current_state": {
+        "manifest_status": "EXTRACTED",
+        "resolution_status": "SOURCE_BACKED_UNCONFIRMED"
+      },
+      "why_unresolved": "The excerpt is source-backed but no formal claim confirmation exists.",
+      "automatic_checks": [
+        "FROZEN_DOCX_SHA_MATCHED",
+        "EVIDENCE_IDS_LOCATORS_AND_SOURCE_SHA_VERIFIED"
+      ],
+      "required_decision": null,
+      "required_software_capability": null,
+      "execution_critical": true,
+      "blocks_evidence_review": true,
+      "blocks_downstream_execution": false
+    },
+    {
+      "item_id": "review-216a6238a9cee9d5aad5",
+      "category": "OWNER_CONFIRMATION_REQUIRED",
+      "field_path": "source_document.identity",
+      "raw_value": {
+        "file_name": "SYNTHETIC_TEST_frozen.docx",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "evidence_ref_ids": [],
+      "source_locators": [],
+      "source_text_excerpts": [],
+      "current_state": {
+        "owner_approval_status": "OWNER_APPROVED",
+        "approval_id": "SYNTHETIC_TEST-source-document-owner-approval",
+        "approved_by": "SYNTHETIC_TEST project owner"
+      },
+      "why_unresolved": "The exact source document filename and Frozen DOCX SHA are covered by a current owner approval bound to this Manifest.",
+      "automatic_checks": [
+        "MANIFEST_FILE_SHA_MATCHED_ADAPTER_PROVENANCE",
+        "FROZEN_DOCX_SHA_MATCHED"
+      ],
+      "required_decision": {
+        "type": "OWNER_APPROVAL",
+        "field_path": "source_document.identity"
+      },
+      "required_software_capability": null,
+      "execution_critical": true,
+      "blocks_evidence_review": false,
+      "blocks_downstream_execution": false,
+      "source_manifest_path": "source_document",
+      "resolution_status": "OWNER_APPROVED"
+    }
+  ],
+  "decision_dossier_proposal_inputs": [],
+  "model_recipe_planner": {
+    "status": "BLOCKED",
+    "model_recipe": null,
+    "decision_records": [],
+    "decision_proposals": [],
+    "evidence_gaps": [],
+    "implementation_gaps": [],
+    "required_capabilities": [],
+    "provenance": {
+      "planner": "NOT_RUN_SOURCE_LINEAGE_BLOCKED"
+    }
+  },
+  "gate": {
+    "status": "EVIDENCE_REVIEW_BLOCKED",
+    "ready": false,
+    "blockers": [
+      {
+        "item_id": "review-00000000000000000001",
+        "category": "SOURCE_BACKED_FACT",
+        "field_path": "method.xc_functional",
+        "reason": "The excerpt is source-backed but no formal claim confirmation exists."
+      }
+    ],
+    "downstream_implementation_blockers": [],
+    "execution_critical_source_claims": 1,
+    "source_confirmed_claims": 0,
+    "pending_scientific_decisions": 0,
+    "blocking_source_conflicts": 0,
+    "approved_decision_record_ids": [],
+    "rejected_decisions": [],
+    "note": "SYNTHETIC_TEST only; readiness is a read-only Evidence Review judgement."
+  },
+  "markdown_summary": "# Manifest Evidence Review\n\n- Project: SYNTHETIC_TEST_PROJECT\n- Project Run: SYNTHETIC_TEST_RUN\n- Manifest SHA-256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n- Frozen DOCX SHA-256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n- Gate: EVIDENCE_REVIEW_BLOCKED\n- ModelRecipe Planner status: BLOCKED\n\n## Classification counts\n\n- OWNER_CONFIRMATION_REQUIRED: 1\n- SOURCE_BACKED_FACT: 1\n\n## Blocking review items\n\n- [SOURCE_BACKED_FACT] method.xc_functional: The excerpt is source-backed but no formal claim confirmation exists.\n\n## Owner-approved records\n\n- source_document.identity: {'file_name': 'SYNTHETIC_TEST_frozen.docx', 'sha256': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'} (approved by SYNTHETIC_TEST project owner)\n\n## Decision Dossier proposal inputs\n\n- None.\n\n## Software capability gaps\n\n- None.\n\n> Read-only review package. It does not approve claims, create a Dossier or DecisionRecord, change ProjectLifecycle state, call a Builder, register an Artifact, or generate a structure.\n",
+  "package_id": "evidence-review-c3521fe5df567eeb83c3",
+  "evidence_review_package_sha256": "41b840a5a12927c59fa8f26a083929bfdc5a761b5a8e2d4a769a4fbb4f5a27d3"
+}
