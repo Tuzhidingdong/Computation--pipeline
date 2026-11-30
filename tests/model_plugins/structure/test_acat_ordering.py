@@ -178,7 +178,7 @@ class TestOptionalACATOrdering(unittest.TestCase):
             deduplication = result["provenance"]["parameters"]["unique_deduplication"]
             self.assertIn("WLGraphComparator", deduplication)
             self.assertIn("WL-equivalent", deduplication)
-            self.assertNotIn("exact graph-isomorphism", deduplication.lower())
+            self.assertIn("not exact graph-isomorphism proof", deduplication.lower())
             self.assertEqual(result["provenance"]["parameters"]["deduplication_semantics"], "WL-equivalent")
             self.assertEqual(result["provenance"]["parameters"]["max_gen"], 4)
             self.assertEqual(result["validation"]["raw_trajectory_frame_limit"], 4)
