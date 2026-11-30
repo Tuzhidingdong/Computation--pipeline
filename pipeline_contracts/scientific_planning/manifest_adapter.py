@@ -36,6 +36,8 @@ _MODEL_TERMS = (
     "valence_electrons", "cluster_atom_count", "cluster_formula",
     "support_atom_count", "complete_atom_count", "support_motif",
     "complete_formula", "donor", "bond", "topology", "structure",
+    # Explicit molecular construction inputs remain ordinary source Claims.
+    "smiles", "random_seed",
 )
 _TASK_COUNT_TERMS = ("count", "number", "total", "candidate", "orientation", "structure_count")
 _CONSTRAINT_TERMS = ("constraint", "prohibited", "forbidden", "must_not", "excluded")
