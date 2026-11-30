@@ -597,13 +597,23 @@ def plan_model_recipe_from_context(
         project.get("frozen_docx_sha256") or planning_input.get("frozen_docx_sha256")
         or input_provenance.get("frozen_docx_sha256") or ""
     )
-    if not project_id or not project_run_id or not _is_sha256(manifest_sha256) or not _is_sha256(frozen_docx_sha256):
+    source_document_sha256 = str(
+        project.get("source_document_sha256") or planning_input.get("source_document_sha256")
+        or input_provenance.get("source_document_sha256") or frozen_docx_sha256
+    )
+    source_type = str(
+        project.get("source_type") or planning_input.get("source_type")
+        or input_provenance.get("source_type") or "document"
+    )
+    if (not project_id or not project_run_id or not _is_sha256(manifest_sha256)
+            or not _is_sha256(source_document_sha256)
+            or source_type not in {"document", "owner_intake"}):
         return {
             "status": "BLOCKED", "model_recipe": None, "decision_proposals": [],
             "evidence_gaps": [evidence_gap(
                 "PLANNING_INPUT_IDENTITY_INCOMPLETE", "planning_input.project",
-                "Project ID, Project Run ID, Manifest SHA-256 and Frozen DOCX SHA-256 are required.",
-                "Provide the complete identity emitted by the Manifest planning adapter.", [],
+                "Project ID, Project Run ID, Manifest SHA-256, source type and exact source-document SHA-256 are required.",
+                "Provide the complete identity emitted by the Manifest planning adapter without substituting a different source format.", [],
             )],
             "implementation_gaps": [], "required_capabilities": [],
             "provenance": {"planner": "pipeline.model_recipe_planner/1.0.0"},
@@ -1585,7 +1595,10 @@ def plan_model_recipe_from_context(
             body, object_type="ModelRecipe", id_field="recipe_id", prefix="model-recipe",
             status=recipe_status,
             source_evidence_refs=evidence_refs,
-            upstream_sha256s={"manifest": manifest_sha256, "frozen_docx": frozen_docx_sha256},
+            upstream_sha256s={
+                "manifest": manifest_sha256,
+                "frozen_docx" if source_type == "document" else "owner_intake": source_document_sha256,
+            },
             selection_records=decision_records,
             missing_items=evidence_gaps + implementation_gaps,
         )
@@ -1610,7 +1623,8 @@ def plan_model_recipe_from_context(
                 "rejected_capabilities": rejected_capabilities,
                 "provenance": {
                     "project_id": project_id, "project_run_id": project_run_id,
-                    "manifest_sha256": manifest_sha256, "frozen_docx_sha256": frozen_docx_sha256,
+                    "manifest_sha256": manifest_sha256, "frozen_docx_sha256": frozen_docx_sha256 or None,
+                    "source_document_sha256": source_document_sha256, "source_type": source_type,
                     "planner": f"pipeline.model_recipe_planner/{MODEL_RECIPE_DAG_VERSION if model_type == 'COORDINATION_COMPLEX' else '1.0.0'}",
                 },
             }
@@ -1663,7 +1677,9 @@ def plan_model_recipe_from_context(
             "project_id": project_id,
             "project_run_id": project_run_id,
             "manifest_sha256": manifest_sha256,
-            "frozen_docx_sha256": frozen_docx_sha256,
+            "frozen_docx_sha256": frozen_docx_sha256 or None,
+            "source_document_sha256": source_document_sha256,
+            "source_type": source_type,
             "source_evidence_refs": evidence_refs,
             "pipeline_decision_ids": [item["decision_id"] for item in decision_records],
             "builder_derived_data": "NONE; no builder is invoked by this planner",
