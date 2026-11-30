@@ -1979,6 +1979,7 @@ class ProjectPipeline:
                     "child_pipeline_result_path": result.get("pipeline_result_path"),
                     "candidate_count": len(child_candidates),
                     "candidate_ids": [x.get("candidate_id") for x in candidate_results if x.get("target_id") == target_id],
+                    "child_candidate_ids": [x.get("child_candidate_id") for x in candidate_results if x.get("target_id") == target_id],
                     "diagnostics": result.get("diagnostics", []),
                     "no_builder_invoked": (
                         child_pipeline_result.get("no_builder_invoked")
@@ -2054,6 +2055,8 @@ class ProjectPipeline:
                 "structure_selection_sha256": selection.get("selection_sha256"),
                 "target_results": target_results,
                 "candidate_results": candidate_results,
+                "approval_mode": "INDEPENDENT_CHILD_PROJECT_RUNS",
+                "parent_run_is_orchestration_only": len(candidate_results) > 1,
                 "review_package": review_package,
                 "review_package_path": str(review_package_path),
                 "review_status": review_package.get("review_status"),
@@ -3322,8 +3325,20 @@ class ProjectPipeline:
         result_path = Path(stage["outputs"]["pipeline_result"])
         pipeline_result = _load_json(result_path)
         if pipeline_result.get("planning_mode") == "target_scoped_children":
+            target_candidates = list(pipeline_result.get("candidate_results") or [])
+            if len(target_candidates) > 1:
+                guidance = "; ".join(
+                    f"{item.get('target_id')}: child Project Run "
+                    f"{item.get('target_project_run_id')} / candidate {item.get('child_candidate_id')}"
+                    for item in target_candidates
+                )
+                raise RuntimeError(
+                    "This parent Run aggregates multiple independent target candidates and has no single "
+                    "Artifact freeze. Approve each candidate on its child Project Run to preserve per-target "
+                    f"approval and execution gates. Child candidates: {guidance}"
+                )
             candidate = next((
-                item for item in pipeline_result.get("candidate_results", [])
+                item for item in target_candidates
                 if item.get("candidate_id") == candidate_id
             ), None)
             if candidate is None:
