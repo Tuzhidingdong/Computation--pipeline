@@ -71,7 +71,7 @@
   },
   "project_decision_records": [
     {
-      "confirmed_by": "SYNTHETIC_TEST owner",
+      "confirmed_by": "Tuzhidingdong",
       "rationale": "SYNTHETIC_TEST: 2026-11-30 owner-approved orientation_scope=per_catalyst; Cu-20 15 and SnCu-20 15, 30 total ASE + MACE-MP-0 initial-screening orientations only; retain all six exact isolated-fragment spin points: Cu13 M2/M4/M6 (shared across Cu-20 and SnCu-20, counted once as 3), Cu20_support M1/M3, SnCu20_support M2.",
       "resolutions": {
         "wp1_orientation_scope": "per_catalyst",
