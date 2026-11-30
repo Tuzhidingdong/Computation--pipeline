@@ -660,17 +660,34 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
             try:
                 frozen_bytes = b"synthetic Frozen DOCX bytes for source-revision test"
                 frozen_sha = hashlib.sha256(frozen_bytes).hexdigest()
+                profile_path = root / "profile.json"
+                profile_path.write_text("{}", encoding="utf-8")
                 manifest = {
+                    "schema_version": "1.0.0",
+                    "project": {"project_id": "synthetic-source-revision", "source_format": "docx"},
+                    "systems": [], "models": [], "method": {}, "tasks": [],
                     "source_document": {
                         "file_name": "source.docx", "sha256": frozen_sha,
-                        "size_bytes": len(frozen_bytes),
+                        "size_bytes": len(frozen_bytes), "parser": "SYNTHETIC_TEST parser",
                     },
-                    "diagnostics": [],
-                    "unresolved_definitions": [{
-                        "code": "FIELD_UNRESOLVED",
-                        "field_path": "scientific_intent.research_goal.research_object",
+                    "diagnostics": [], "claims": [], "confirmations": [],
+                    "unresolved_definitions": [], "unresolved_structured_fields": [],
+                    "evidence": [{
+                        "evidence_id": "ev-source-1",
+                        "source": {"part": "word/document.xml", "paragraph": 5},
+                        "block_kind": "paragraph",
+                        "text": "SYNTHETIC_TEST source-backed research object",
                     }],
-                    "evidence": [],
+                    "input_outputs": {},
+                    "profile_overlay": {
+                        "source_kind": "profile",
+                        "profile_source": str(profile_path),
+                        "profile_version": _sha(profile_path),
+                        "values": {},
+                    },
+                    "profile_field_provenance": {},
+                    "profile_reconciliation": [],
+                    "field_provenance": {},
                 }
                 parent_id = pipeline.lifecycle.create("synthetic-source-revision", manifest)
                 parent_root = pipeline._run_root(parent_id)
@@ -679,8 +696,6 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                 frozen_path.write_bytes(frozen_bytes)
                 manifest_path = parent_root / "manifest.json"
                 manifest_path.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
-                profile_path = root / "profile.json"
-                profile_path.write_text("{}", encoding="utf-8")
                 artifact_root = root / "existing-data-analysis-project"
                 artifact_root.mkdir()
 
@@ -698,7 +713,25 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                     "manifest_path": str(manifest_path),
                     "manifest_sha256": _sha(manifest_path),
                 })
-                pipeline.lifecycle.transition(parent_id, "EVIDENCE_REVIEW", "COMPLETED", outputs={})
+                pipeline.lifecycle.transition(parent_id, "EVIDENCE_REVIEW", "RUNNING", outputs={})
+                parent_review = pipeline.build_manifest_evidence_review(parent_id)
+                identity_items = [
+                    item for item in (parent_review.get("package") or {}).get("review_items", [])
+                    if item.get("field_path") == "source_document.identity"
+                    and item.get("category") == "OWNER_CONFIRMATION_REQUIRED"
+                    and item.get("blocks_evidence_review") is True
+                ]
+                self.assertEqual(len(identity_items), 1, msg=json.dumps(
+                    parent_review.get("gate") or parent_review.get("diagnostics"), ensure_ascii=False
+                ))
+                approved_review = pipeline.approve_evidence_review_owner(
+                    parent_id,
+                    field_path="source_document.identity",
+                    selected_value=identity_items[0]["raw_value"],
+                    approved_by="SYNTHETIC_TEST project owner",
+                    rationale="SYNTHETIC_TEST: approve this exact Frozen DOCX identity.",
+                )
+                self.assertEqual(approved_review["status"], "EVIDENCE_REVIEW_READY")
                 pipeline.lifecycle.transition(parent_id, "MODEL_GENERATE", "COMPLETED", outputs={
                     "planner_context_path": str(context_path),
                 })
@@ -749,23 +782,42 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
             try:
                 frozen_bytes = b"synthetic Frozen DOCX bytes for approval lifecycle test"
                 frozen_sha = hashlib.sha256(frozen_bytes).hexdigest()
+                profile_path = root / "decision-profile.json"
+                profile_path.write_text("{}", encoding="utf-8")
                 manifest = {
+                    "schema_version": "1.0.0",
+                    "project": {"project_id": "synthetic-approval", "source_format": "docx"},
+                    "systems": [], "models": [], "method": {}, "tasks": [],
                     "source_document": {
                         "file_name": "synthetic-frozen.docx",
                         "sha256": frozen_sha,
                         "size_bytes": len(frozen_bytes),
+                        "parser": "SYNTHETIC_TEST parser",
                     },
                     "diagnostics": [{
                         "code": "UNRELATED_BLOCKER",
                         "field_path": "model.electronic_state.charge",
+                        "severity": "BLOCKING",
                         "blocks_execution": True,
+                        "message": "SYNTHETIC_TEST: this independent model charge decision remains unresolved.",
                     }],
                     "unresolved_definitions": [{
                         "code": "METHOD_PARAMETER_MISSING",
                         "field_path": "method.spin_resolution",
+                        "message": "SYNTHETIC_TEST: this method decision requires explicit selection.",
                     }],
-                    "evidence": [],
-                    "confirmations": [],
+                    "unresolved_structured_fields": [],
+                    "claims": [], "evidence": [], "confirmations": [],
+                    "input_outputs": {},
+                    "profile_overlay": {
+                        "source_kind": "profile",
+                        "profile_source": str(profile_path),
+                        "profile_version": _sha(profile_path),
+                        "values": {},
+                    },
+                    "profile_field_provenance": {},
+                    "profile_reconciliation": [],
+                    "field_provenance": {},
                 }
                 parent_id = pipeline.lifecycle.create("synthetic-approval", manifest)
                 parent_root = pipeline._run_root(parent_id)
@@ -785,7 +837,7 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                     "manifest_path": str(parent_root / "manifest.json"),
                     "manifest_sha256": _sha(parent_root / "manifest.json"),
                 })
-                pipeline.lifecycle.transition(parent_id, "EVIDENCE_REVIEW", "COMPLETED", outputs={
+                pipeline.lifecycle.transition(parent_id, "EVIDENCE_REVIEW", "RUNNING", outputs={
                     "reviewed": True,
                 })
 
@@ -853,6 +905,23 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                     parent_id, dossier["dossier_id"], dossier["dossier_sha256"],
                     str(dossier_path), str(markdown_path), {"decision_count": 1, "evidence_count": 1},
                 )
+                parent_review = pipeline.build_manifest_evidence_review(parent_id)
+                identity_items = [
+                    item for item in (parent_review.get("package") or {}).get("review_items", [])
+                    if item.get("field_path") == "source_document.identity"
+                    and item.get("category") == "OWNER_CONFIRMATION_REQUIRED"
+                    and item.get("blocks_evidence_review") is True
+                ]
+                self.assertEqual(len(identity_items), 1, msg=json.dumps(
+                    parent_review.get("gate") or parent_review.get("diagnostics"), ensure_ascii=False
+                ))
+                pipeline.approve_evidence_review_owner(
+                    parent_id,
+                    field_path="source_document.identity",
+                    selected_value=identity_items[0]["raw_value"],
+                    approved_by="SYNTHETIC_TEST project owner",
+                    rationale="SYNTHETIC_TEST: approve this exact Frozen DOCX identity.",
+                )
 
                 result = pipeline.approve_scientific_decision(
                     parent_id,
@@ -877,11 +946,15 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                     attached[0]["decision_record_id"],
                     result["decision_record"]["decision_record_id"],
                 )
-                self.assertEqual(result["planning_status"], "APPROVAL_ATTACHED")
+                self.assertEqual(result["planning_status"], "BLOCKED_EVIDENCE_REVIEW")
+                self.assertEqual(result["planning_revision"]["stage"], "EVIDENCE_REVIEW")
+                self.assertTrue(result["planning_revision"]["no_builder_invoked"])
+                self.assertTrue(result["planning_revision"]["no_artifact_registered"])
                 self.assertEqual(pipeline.lifecycle.manifest(parent_id), manifest)
                 self.assertEqual(pipeline.lifecycle.manifest(child_id), manifest)
                 child_stages = {x["stage"]: x for x in pipeline.lifecycle.stages(child_id)}
-                self.assertEqual(child_stages["EVIDENCE_REVIEW"]["status"], "COMPLETED")
+                self.assertEqual(child_stages["EVIDENCE_REVIEW"]["status"], "BLOCKED")
+                self.assertEqual(child_stages["MODEL_GENERATE"]["status"], "PENDING")
                 self.assertEqual(child_stages["MODEL_APPROVAL"]["status"], "PENDING")
                 self.assertEqual(child_stages["MODEL_ARTIFACT_FREEZE"]["status"], "PENDING")
                 self.assertEqual(child_stages["CALCULATION_PLAN"]["status"], "PENDING")
