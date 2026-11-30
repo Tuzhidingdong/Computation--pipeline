@@ -227,7 +227,10 @@ def _record(
         "source_manifest_path": path,
         "raw_value": deepcopy(raw_value),
         "claim_id": claim.get("claim_id") if claim is not None else None,
-        "claim_status": claim.get("status") if claim is not None else None,
+        "claim_status": (
+            claim.get("status") if claim is not None else
+            raw_value.get("status") if isinstance(raw_value, Mapping) else None
+        ),
         "evidence_ids": ids,
         "docx_locators": locators,
     }
