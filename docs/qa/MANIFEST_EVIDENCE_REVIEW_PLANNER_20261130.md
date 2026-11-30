@@ -7,8 +7,9 @@
 - Branch: `feat/manifest-evidence-review-planner-20261130`
 - Required base commit: `8b37fa336ae5aa2a056fe1dc2291ea1a467c7c1c`
 - Required base branch: `integration/manifest-prepared-input-handoff-20261130`
-- Head at initial report creation: `2d196552c6835956a36a716cc89d107f853a7408`
-- Pull request: pending creation; CI run links will be appended after GitHub Actions reports them.
+- Initial implementation checkpoint: `2d196552c6835956a36a716cc89d107f853a7408`
+- Draft PR: [#61](https://github.com/Tuzhidingdong/Computation--pipeline/pull/61)
+- Latest branch head at this report update: `f64b0acadd1f17a1209d805917a76be2382c59a3`
 
 ## Files delivered
 
@@ -19,6 +20,7 @@ All changes are new files only:
 3. `docs/architecture/MANIFEST_EVIDENCE_REVIEW_PLANNER.md`
 4. `docs/architecture/schemas/manifest-evidence-review.schema.json`
 5. `docs/architecture/schemas/examples/manifest-evidence-review.example.json`
+6. `docs/qa/MANIFEST_EVIDENCE_REVIEW_PLANNER_20261130.md`
 
 No files owned by the Issue #46 F/H lanes or other PRs were modified. In particular, ProjectPipeline, CLI, Manifest adapter, ModelRecipe Planner, Planner orchestrator, project-specific CORR files, plugin registry, Builder adapters and ACAT remain unchanged.
 
@@ -46,9 +48,10 @@ The new test module marks its fixtures and source excerpts as `SYNTHETIC_TEST`. 
 - multiple source-backed values remain an unselected scientific decision;
 - stale EvidenceRef SHA, unknown Evidence ID and cross-Project-Run DecisionRecords are rejected;
 - current DecisionRecords are checked against the exact existing schema and source references;
-- existing WP1 owner resolutions are reused only when the Manifest contains a matching decision record with approver and rationale;
+- existing WP1 owner resolutions are reused only when the Manifest contains a matching decision record with approver and rationale; the spin-count diagnostic is cleared only when both the approved resolution mode and the exact candidate list are valid;
 - an independent model-family decision remains blocking after the WP1 owner decision is reused;
 - Builder unavailability remains a downstream capability blocker rather than a user scientific decision;
+- source-document identity and declared plan/document versions require separate owner approvals even when their SHA values are valid;
 - partial/unknown Manifest data, Project identity, deterministic package hashes, output schema validity and Profile reconciliation conflicts.
 
 These synthetic tests are not a real CORR scientific-model, Builder, or production acceptance run.
