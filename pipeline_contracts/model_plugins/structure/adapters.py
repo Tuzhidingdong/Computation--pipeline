@@ -267,6 +267,8 @@ def _fragment_first_operation_descriptors() -> list[dict[str, Any]]:
         "platform_applicability_status": "NOT_ASSESSED",
         "input_contract": [
             {"input_name": "optimized_candidates", "data_type": "structure_collection", "required": True},
+            {"input_name": "geometry_reports", "data_type": "validation_report_collection", "required": True},
+            {"input_name": "topology_reports", "data_type": "validation_report_collection", "required": True},
             {"input_name": "method_electronic_state_evidence", "data_type": "source_evidence_ref", "accepted_data_types": ["source_evidence_ref"], "required": True},
         ],
         "output_contract": [{
