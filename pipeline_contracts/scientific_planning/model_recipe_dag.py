@@ -155,7 +155,7 @@ _STAGE_SPECS = (
 _ENERGY_STAGE_SPEC = {
     "step_id": "evaluate-energy",
     "operation_id": "evaluate_physical_energy",
-    "depends_on": ["local-optimization"],
+    "depends_on": ["local-optimization", "validate-geometry", "validate-topology"],
     "output": ("energy_evaluations", "energy_evaluation_collection",
                "application/vnd.pipeline.energy-evaluation-collection+json",
                "physical_energy_evaluations", "validate_energy_evaluation_receipt"),
