@@ -371,42 +371,82 @@ def test_attached_decision_record_must_belong_to_the_exact_child_run(tmp_path, m
         pipeline.close()
 
 
-def test_target_child_inherits_only_run_bound_source_identity_approval(tmp_path):
+def test_target_child_inherits_only_unchanged_source_and_profile_baseline_approvals(tmp_path):
     pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
     try:
-        parent_id, _parent_root, _parent_docx = _create_run(pipeline)
+        parent_docx_bytes = b"SYNTHETIC_TEST frozen DOCX bytes"
+        profile_path = tmp_path / "SYNTHETIC_TEST-profile.json"
+        profile_path.write_text(json.dumps({"project_id": PROJECT_ID}), encoding="utf-8")
+        profile_sha = hashlib.sha256(profile_path.read_bytes()).hexdigest()
+        parent_manifest = _manifest(parent_docx_bytes)
+        parent_manifest["profile_overlay"] = {
+            "source_kind": "profile",
+            "profile_source": str(profile_path),
+            "profile_version": profile_sha,
+            "values": {"project_id": PROJECT_ID},
+        }
+        parent_id, _parent_root, _parent_docx = _create_run(
+            pipeline, docx_bytes=parent_docx_bytes, manifest=parent_manifest,
+        )
         approved = _approve_source_identity(pipeline, parent_id)
+        assert approved["status"] == "EVIDENCE_REVIEW_BLOCKED"
+        profile_review = pipeline.build_manifest_evidence_review(parent_id)
+        profile_item = next(
+            item for item in profile_review["package"]["review_items"]
+            if item["field_path"] == "profile_overlay.values.project_id"
+            and item["category"] == "OWNER_CONFIRMATION_REQUIRED"
+            and item["blocks_evidence_review"] is True
+        )
+        approved = pipeline.approve_evidence_review_owner(
+            parent_id,
+            field_path="profile_overlay.values.project_id",
+            selected_value=profile_item["raw_value"],
+            approved_by="SYNTHETIC_TEST project owner",
+            rationale="SYNTHETIC_TEST: approve this exact Profile baseline value.",
+        )
         assert approved["status"] == "EVIDENCE_REVIEW_READY"
 
-        child_docx_bytes = b"SYNTHETIC_TEST frozen DOCX bytes"
-        child_manifest = _manifest(child_docx_bytes, target="SYNTHETIC_TEST-target-2")
+        child_manifest = _manifest(parent_docx_bytes, target="SYNTHETIC_TEST-target-2")
+        child_manifest["profile_overlay"] = dict(parent_manifest["profile_overlay"])
         child_id, _child_root, _child_docx = _create_run(
             pipeline,
-            docx_bytes=child_docx_bytes,
+            docx_bytes=parent_docx_bytes,
             manifest=child_manifest,
             parent_run_id=parent_id,
         )
         inherited = pipeline._inherit_source_identity_owner_approvals(parent_id, child_id)
 
-        assert len(inherited) == 1
-        assert inherited[0]["field_path"] == "source_document.identity"
-        assert inherited[0]["project_run_id"] == child_id
-        assert inherited[0]["inherited_from_project_run_id"] == parent_id
-        assert inherited[0]["manifest_sha256"] == hashlib.sha256(
+        assert {item["field_path"] for item in inherited} == {
+            "source_document.identity",
+            "profile_overlay.values.project_id",
+        }
+        child_manifest_sha = hashlib.sha256(
             (pipeline._run_root(child_id) / "manifest.json").read_bytes()
         ).hexdigest()
-        assert inherited[0]["frozen_docx_sha256"] == hashlib.sha256(_child_docx.read_bytes()).hexdigest()
+        child_docx_sha = hashlib.sha256(_child_docx.read_bytes()).hexdigest()
+        for approval in inherited:
+            assert approval["project_run_id"] == child_id
+            assert approval["inherited_from_project_run_id"] == parent_id
+            assert approval["manifest_sha256"] == child_manifest_sha
+            assert approval["frozen_docx_sha256"] == child_docx_sha
+            assert approval["source_kind"].endswith("inherited_profile_baseline") or (
+                approval["field_path"] == "source_document.identity"
+                and approval["source_kind"].endswith("inherited_source_identity")
+            )
 
         pipeline.lifecycle.transition(
             child_id, "EVIDENCE_REVIEW", "BLOCKED",
             outputs={"owner_approvals": inherited},
-            error="SYNTHETIC_TEST target child starts its own Evidence Review.",
+            error="SYNTHETIC_TEST direct child starts its own Evidence Review.",
         )
         child_review = pipeline.build_manifest_evidence_review(child_id)
         assert child_review["package"]["project"]["project_run_id"] == child_id
         assert child_review["package"]["source_lineage"]["manifest_sha256"] != approved["package"]["source_lineage"]["manifest_sha256"]
         assert not any(
-            item["field_path"] == "source_document.identity"
+            item["field_path"] in {
+                "source_document.identity",
+                "profile_overlay.values.project_id",
+            }
             and item["category"] == "OWNER_CONFIRMATION_REQUIRED"
             and item["blocks_evidence_review"] is True
             for item in child_review["package"]["review_items"]
