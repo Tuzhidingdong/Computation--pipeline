@@ -1,0 +1,6 @@
+# Isolated Lane G prototype only; not part of production requirements.
+# Pinned runtime: CPython 3.11.
+wulffpack==1.5
+ase==3.30.0
+spglib==2.8.0
+numpy==2.3.5
