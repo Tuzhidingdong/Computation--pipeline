@@ -40,26 +40,9 @@ def _write_json(path: Path, value: dict) -> Path:
 def _confirm_synthetic_scope_selection(pipeline: ProjectPipeline, run_id: str):
     """Create a fully synthetic, source-pinned one-target Inventory and explicit Selection."""
     manifest = pipeline.lifecycle.manifest(run_id)
-    evidence_id = "SYNTHETIC_TEST-scope-target-evidence"
-    manifest["evidence"] = [{
-        "evidence_id": evidence_id,
-        "source": {"paragraph": 1},
-        "block_kind": "paragraph",
-    }]
-    manifest["model_targets"] = [{
-        "target_id": "SYNTHETIC_TEST-scope-target",
-        "name": "SYNTHETIC_TEST CuO model",
-        "role": "model_target",
-        "model_type": "MOLECULE",
-        "composition": {"Cu": 1, "O": 1},
-        "atom_count": 2,
-        "smiles": "[Cu+2].[O-2]",
-        "random_seed": 7,
-        "evidence_ids": [evidence_id],
-    }]
-    pipeline.lifecycle.update_manifest(run_id, manifest)
+    if not manifest.get("model_targets"):
+        raise AssertionError("SYNTHETIC_TEST source-pinned target must exist before Evidence Review")
     run_root = pipeline._run_root(run_id)
-    _write_json(run_root / "manifest.json", manifest)
 
     plugin_routes = {
         "molecule/conformer": {
@@ -931,37 +914,142 @@ class _FakeDataAnalysis:
 
 class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
     def _make_run(self, root: Path):
+        """Create a schema-valid, source-backed Run with one explicit target.
+
+        EReview is executed for real and the exact Frozen-DOCX identity is
+        explicitly approved; tests may then patch the downstream planner or
+        Builder without bypassing the production source gate.
+        """
         pipeline = ProjectPipeline(root / "workflow.sqlite", root / "runs")
         docx = root / "SYNTHETIC_TEST.docx"
         docx.write_bytes(DOCX_BYTES)
+        profile_path = root / "SYNTHETIC_TEST-profile.json"
+        profile = {"project_id": "synthetic-project", "systems": {}}
+        _write_json(profile_path, profile)
+        evidence_id = "SYNTHETIC_TEST-model-source-evidence"
+        source_text = "SYNTHETIC_TEST explicit molecule family and construction requirements."
         manifest = {
             "schema_version": "1.0.0",
             "project": {"project_id": "synthetic-project", "source_format": "docx"},
+            "systems": [{
+                "system_id": "SYNTHETIC_TEST-system",
+                "model_type": "MOLECULE",
+                "status": "CONFIRMED",
+                "evidence_ids": [evidence_id],
+            }],
+            "models": [{
+                "model_id": "SYNTHETIC_TEST-molecule",
+                "smiles": "[Cu+2].[O-2]",
+                "random_seed": 7,
+                "status": "CONFIRMED",
+                "evidence_ids": [evidence_id],
+            }],
+            "method": {},
+            "tasks": [{
+                "work_package": "WP1",
+                "title": "SYNTHETIC_TEST molecular model construction",
+                "status": "CONFIRMED",
+                "content_blocks": [{
+                    "text": source_text,
+                    "evidence_id": evidence_id,
+                    "source": {"part": "word/document.xml", "paragraph": 1},
+                    "block_kind": "paragraph",
+                }],
+                "evidence_ids": [evidence_id],
+            }],
+            "claims": [{
+                "claim_id": "SYNTHETIC_TEST-scientific-role",
+                "field": "aim",
+                "value": "Generate a reviewable molecular conformer.",
+                "status": "CONFIRMED",
+                "evidence_ids": [evidence_id],
+            }],
+            "evidence": [{
+                "evidence_id": evidence_id,
+                "source": {"part": "word/document.xml", "paragraph": 1},
+                "block_kind": "paragraph",
+                "text": source_text,
+            }],
+            "model_targets": [{
+                "target_id": "SYNTHETIC_TEST-scope-target",
+                "name": "SYNTHETIC_TEST CuO model",
+                "role": "model_target",
+                "model_type": "MOLECULE",
+                "composition": {"Cu": 1, "O": 1},
+                "atom_count": 2,
+                "smiles": "[Cu+2].[O-2]",
+                "random_seed": 7,
+                "evidence_ids": [evidence_id],
+            }],
+            "diagnostics": [],
+            "compilation_status": "NEEDS_REVIEW",
             "source_document": {
-                "file_name": docx.name, "size_bytes": len(DOCX_BYTES), "sha256": DOCX_SHA,
+                "file_name": docx.name,
+                "size_bytes": len(DOCX_BYTES),
+                "sha256": DOCX_SHA,
                 "parser": "SYNTHETIC_TEST",
             },
-            "diagnostics": [], "unresolved_definitions": [],
+            "field_provenance": {},
+            "profile_overlay": {
+                "source_kind": "profile",
+                "profile_source": str(profile_path),
+                "profile_version": _sha(profile_path),
+                "values": {},
+            },
+            "profile_field_provenance": {},
+            "profile_reconciliation": [],
+            "unresolved_definitions": [],
+            "unresolved_structured_fields": [],
         }
         run_id = pipeline.lifecycle.create("synthetic-project", manifest)
         run_root = pipeline._run_root(run_id)
         run_root.mkdir(parents=True, exist_ok=True)
-        _write_json(run_root / "manifest.json", manifest)
-        profile_path = run_root / "source" / "project_profile.json"
-        profile = {"project_id": "synthetic-project", "systems": {}}
-        _write_json(profile_path, profile)
+        manifest_path = _write_json(run_root / "manifest.json", manifest)
         pipeline.lifecycle.transition(
             run_id, "DOCX_INGEST", "COMPLETED",
             outputs={
                 "source_docx": str(docx),
                 "source_sha256": _sha(docx),
-                "manifest_path": str(run_root / "manifest.json"),
+                "manifest_path": str(manifest_path),
                 "project_profile_path": str(profile_path),
                 "project_profile_sha256": _sha(profile_path),
             },
         )
-        pipeline.lifecycle.transition(run_id, "PLAN_COMPILE", "COMPLETED")
-        pipeline.lifecycle.transition(run_id, "EVIDENCE_REVIEW", "COMPLETED")
+        pipeline.lifecycle.transition(
+            run_id, "PLAN_COMPILE", "COMPLETED",
+            outputs={"manifest_path": str(manifest_path), "manifest_sha256": _sha(manifest_path)},
+        )
+        pipeline.lifecycle.transition(run_id, "EVIDENCE_REVIEW", "RUNNING", outputs={})
+        review = pipeline.build_manifest_evidence_review(run_id)
+        for _ in range(20):
+            pending = [
+                item for item in (review.get("package") or {}).get("review_items", [])
+                if item.get("category") == "OWNER_CONFIRMATION_REQUIRED"
+                and item.get("blocks_evidence_review") is True
+            ]
+            if not pending:
+                break
+            item = pending[0]
+            pipeline.approve_evidence_review_owner(
+                run_id,
+                field_path=item["field_path"],
+                selected_value=item["raw_value"],
+                approved_by="SYNTHETIC_TEST project owner",
+                rationale=f"SYNTHETIC_TEST: approve exact {item['field_path']} baseline.",
+            )
+            review = pipeline.build_manifest_evidence_review(run_id)
+        else:
+            raise AssertionError("SYNTHETIC_TEST EReview fixture exceeded the bounded Owner approval loop")
+        if review.get("status") != "EVIDENCE_REVIEW_READY":
+            raise AssertionError(
+                "SYNTHETIC_TEST base Project Run must have a READY Evidence Review before "
+                "downstream Planner/Builder contracts are tested: "
+                + json.dumps({
+                    "gate": review.get("gate"),
+                    "diagnostics": review.get("diagnostics"),
+                    "review_items": (review.get("package") or {}).get("review_items"),
+                }, ensure_ascii=False, default=str)
+            )
         return pipeline, run_id, docx
 
     def test_generate_models_blocks_cross_run_approval_before_adapters_builder_or_artifacts(self):
