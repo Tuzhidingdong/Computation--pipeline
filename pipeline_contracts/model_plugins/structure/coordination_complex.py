@@ -723,7 +723,9 @@ def build_explicit_coordination_complex(
         ligand_index_by_vertex: dict[int, int] = {}
 
         for index, (vertex_id, metal) in enumerate(validated["metals_by_vertex"].items()):
-            metal_vertex = stk.metal_complex.MetalVertex(vertex_id, metal["position_angstrom"])
+            # STK's MetalComplex vertex mappings use ordered prototype indices.
+            # Keep recipe/business vertex_id only in our sidecar/graph provenance.
+            metal_vertex = stk.metal_complex.MetalVertex(index, metal["position_angstrom"])
             metal_vertices.append(metal_vertex)
             metal_index_by_vertex[vertex_id] = index
             block = _build_metal_block(stk, metal, validated["metal_degrees"][vertex_id])
@@ -739,10 +741,14 @@ def build_explicit_coordination_complex(
             }
 
         for index, (vertex_id, ligand) in enumerate(validated["ligands_by_vertex"].items()):
+            # STK ligand prototypes are indexed independently from metal
+            # prototypes; the tuple position supplied in the BuildingBlock
+            # mapping is the required internal ligand index.
+            stk_ligand_vertex_id = len(metal_vertices) + index
             if ligand["denticity"] == 2:
-                vertex = stk.metal_complex.BiDentateLigandVertex(vertex_id, ligand["position_angstrom"])
+                vertex = stk.metal_complex.BiDentateLigandVertex(stk_ligand_vertex_id, ligand["position_angstrom"])
             else:
-                vertex = stk.metal_complex.MonoDentateLigandVertex(vertex_id, ligand["position_angstrom"])
+                vertex = stk.metal_complex.MonoDentateLigandVertex(stk_ligand_vertex_id, ligand["position_angstrom"])
             ligand_vertices.append(vertex)
             ligand_index_by_vertex[vertex_id] = index
             block = _build_ligand_block(stk, ligand)
