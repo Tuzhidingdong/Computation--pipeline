@@ -27,10 +27,10 @@ The live discovery path intentionally does not repeat the five exact-formula sea
 
 | Query | Required elements | Excluded elements | Distinct-element range |
 |---|---|---|---:|
-| Cu-only broad | Cu, C, O | Sn | 3–4 |
-| Cu-only with H | Cu, C, O, H | Sn | 4 |
-| Cu/Sn broad | Cu, Sn, C, O | none | 4–5 |
-| Cu/Sn with H | Cu, Sn, C, O, H | none | 5 |
+| Cu-only, no H | Cu, C, O | Sn | 3 |
+| Cu-only, with H | Cu, C, O, H | Sn | 4 |
+| Cu/Sn, no H | Cu, Sn, C, O | none | 4 |
+| Cu/Sn, with H | Cu, Sn, C, O, H | none | 5 |
 
 Each query retains at most 40 result rows by default. Up to 20 unique CIF entries are retrieved across the complete query set. COD REST does not document offset/page parameters; server pagination is not fabricated. The result count is the deduplicated total in the endpoint response; local cap and response-byte cap outcomes are marked as truncated.
 
