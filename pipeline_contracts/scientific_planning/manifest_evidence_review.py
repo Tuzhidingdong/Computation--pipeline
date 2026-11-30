@@ -1136,7 +1136,16 @@ def build_manifest_evidence_review(
                 "decision_id": decision.get("decision_id"),
                 "reason": reason or "DecisionRecord is not current.",
             })
-            category = "SOURCE_CONFLICT" if "EvidenceRef" in str(reason) or "stale" in str(reason) else "SCIENTIFIC_DECISION_REQUIRED"
+            reason_text = str(reason or "").casefold()
+            invalid_lineage = any(token in reason_text for token in (
+                "evidenceref", "stale", "scoped", "different or unspecified project run",
+                "dossier", "source sha", "lineage", "revision", "parent run",
+            ))
+            # A pending scientific choice is not a source conflict. But an attached
+            # Lifecycle approval that claims to be final and fails its scope,
+            # Dossier, revision or EvidenceRef checks is an integrity conflict;
+            # it must not qualify for the read-only scientific-decision exception.
+            category = "SOURCE_CONFLICT" if invalid_lineage else "SCIENTIFIC_DECISION_REQUIRED"
             owner_approval_issues.append({
                 "category": category,
                 "field_path": str(decision.get("subject") or f"approved_decisions[{index}]"),
