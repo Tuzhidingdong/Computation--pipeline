@@ -1251,6 +1251,17 @@ def plan_model_recipe_from_context(
             }],
             "provider": {"status": "NOT_CALLED"},
         }
+    elif semantic_context is not None and model_type != "COORDINATION_COMPLEX":
+        # The current strict operation whitelist is the existing fragment-first
+        # coordination workflow. Other model families retain their established
+        # Planner/approval routes until they expose their own registered
+        # ComponentPlan-compatible operation descriptors.
+        semantic_component_plan_result = {
+            "status": "NOT_APPLICABLE_FOR_MODEL_FAMILY",
+            "component_plan": None,
+            "blockers": [],
+            "provider": {"status": "NOT_CALLED"},
+        }
     elif semantic_context is not None:
         from .semantic_component_plan import compile_component_plan
 
