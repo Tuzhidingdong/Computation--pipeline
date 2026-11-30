@@ -104,10 +104,51 @@ def plugin_capability_status(route: Mapping[str, Any]) -> str:
 
 
 class ModelPluginRegistry:
-    """Single runtime registry facade for the existing Agent C structure plugins."""
+    """Single registry facade for existing structure routes and operation declarations."""
 
     def route(self, model_type: str) -> dict:
         return structure_route(model_type)
+
+    def operation_descriptors(self, model_type: str | None = None) -> list[dict]:
+        from pipeline_contracts.model_plugins.structure import structure_operation_descriptors
+        return structure_operation_descriptors(model_type)
+
+    def query_operations(
+        self, model_type: str, *, elements: list[str] | None = None,
+        geometry: str | None = None, platform: str | None = None,
+    ) -> dict:
+        """Return applicable declarations and explicit rejection reasons.
+
+        Unknown applicability is not treated as a match. PLANNABLE_ONLY routes
+        remain visible as blocked candidates, never as executable providers.
+        """
+        descriptors = self.operation_descriptors(model_type)
+        selected, rejected = [], []
+        for descriptor in descriptors:
+            reasons = []
+            families = descriptor.get("model_families") or []
+            if model_type not in families:
+                reasons.append("model family is not declared")
+            supported = descriptor.get("supported_elements") or {}
+            if elements:
+                declared = set(supported.get("elements") or [])
+                if supported.get("status") != "VERIFIED" or not set(elements).issubset(declared):
+                    reasons.append("element applicability is not verified for the requested elements")
+            geometries = descriptor.get("geometry_types") or []
+            if geometry and geometry not in geometries:
+                reasons.append(f"geometry {geometry!r} is not declared")
+            platforms = descriptor.get("platforms") or []
+            if platform and (platforms == ["NOT_ASSESSED"] or platform not in platforms):
+                reasons.append(f"platform applicability for {platform!r} is not verified")
+            if reasons:
+                rejected.append({
+                    "operation_id": descriptor.get("operation_id"),
+                    "capability_id": descriptor.get("capability_id"),
+                    "reason": "; ".join(reasons),
+                })
+            else:
+                selected.append(dict(descriptor))
+        return {"selected": selected, "rejected": rejected}
 
     def invoke(self, operation: str, arguments: Mapping[str, Any],
                output_dir: str | Path | None = None) -> dict:
