@@ -63,8 +63,11 @@ ASE CIF parsing checks:
 - optional expected formula against the parsed composition;
 - unit-cell lengths and angles;
 - space-group symbol and number when provided;
-- per-site occupancies, mixed species and partial occupancy/disorder;
+- every original `_atom_site_*` source row, including its row index, label, raw source fields, coordinates and occupancy;
+- ASE's separate normalized structure-site occupancy map, including mixed species and partial occupancy/disorder;
 - parser identity and installed ASE version.
+
+The two atom-site views are intentionally distinct: `atom_site_count` counts original CIF loop rows, while `structure_atom_count` / `ase_occupancy_site_count` describe ASE's parsed structure. For example, alternate species at identical coordinates remain separate source rows even when ASE represents them as one mixed-occupancy structure site. Raw CIF bytes remain the byte-exact evidence.
 
 Malformed CIFs, empty or multi-block CIFs, empty atom tables, invalid unit cells, formula inconsistencies and expected-hash mismatches fail closed. CIF tags and the full original metadata row are retained in the source record. The raw CIF and derived structure are distinct artifacts.
 
