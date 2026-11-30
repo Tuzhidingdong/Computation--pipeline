@@ -600,6 +600,7 @@ def resolve_candidate_ids(
         "reason_codes_by_candidate": reason_codes,
         "rationale_evidence_ids": sorted(rationale_ids),
         "requires_decision": bool(proposals),
+        "decision_status": "DECISION_REQUIRED" if proposals else "NO_DECISION_REQUIRED",
         "unresolved_scientific_slots": remaining_slots,
         "proposed_decision_records": proposals,
         "status": resolver_status,
