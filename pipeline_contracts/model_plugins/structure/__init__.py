@@ -18,9 +18,14 @@ from .adapters import (
 )
 from .neb import build_neb_initial_path
 from .solvent import build_explicit_solvent_box
+from .coordination_complex import (
+    build_explicit_coordination_complex,
+    validate_coordination_complex_recipe,
+)
 
 __all__ = [
     "ase_to_pymatgen",
+    "build_explicit_coordination_complex",
     "build_adsorbate_candidates",
     "build_finite_metal_cluster",
     "build_explicit_solvent_box",
@@ -33,4 +38,5 @@ __all__ = [
     "load_structure_model",
     "plugin_routes",
     "pymatgen_to_ase",
+    "validate_coordination_complex_recipe",
 ]
