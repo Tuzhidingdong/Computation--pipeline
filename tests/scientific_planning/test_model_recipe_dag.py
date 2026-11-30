@@ -255,7 +255,7 @@ def test_dangling_dependency_is_rejected():
 def test_missing_or_ambiguous_output_binding_is_rejected():
     recipe = _fan_out_fan_in_recipe()
     recipe["construction_steps"][0]["output_bindings"][0]["output_name"] = "other"
-    with pytest.raises(ValueError, match="missing or ambiguous output"):
+    with pytest.raises(ValueError, match="expected_artifacts must match output_names"):
         validate_model_recipe_dag(recipe)
 
 
