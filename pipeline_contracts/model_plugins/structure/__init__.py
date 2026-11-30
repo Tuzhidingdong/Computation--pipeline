@@ -19,11 +19,17 @@ from .adapters import (
 from .neb import build_neb_initial_path
 from .solvent import build_explicit_solvent_box
 from .coordination_complex import (
+    CoordinationComplexBuildResult,
+    CoordinationComplexInputError,
+    CoordinationComplexRecipe,
     build_explicit_coordination_complex,
     validate_coordination_complex_recipe,
 )
 
 __all__ = [
+    "CoordinationComplexBuildResult",
+    "CoordinationComplexInputError",
+    "CoordinationComplexRecipe",
     "ase_to_pymatgen",
     "build_explicit_coordination_complex",
     "build_adsorbate_candidates",
