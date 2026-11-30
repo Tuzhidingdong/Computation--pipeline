@@ -101,10 +101,13 @@ def _sha(path):
 
 def _write_docx(path: Path, *, include_topology: bool = False):
     text = (
-        "research_note: synthetic planning integration fixture. "
-        "For this test fixture, atom Cu1 and atom O1 are connected by one Cu-O coordination bond."
-        if include_topology else
-        "research_note: synthetic planning integration fixture"
+        "research_question: Does the explicit Mock planning chain preserve source and Artifact identity? "
+        "task: Verify the synthetic Cu-O model's planning and provenance chain. "
+        + (
+            "For this test fixture, atom Cu1 and atom O1 are connected by one Cu-O coordination bond."
+            if include_topology else
+            "This is a synthetic planning integration fixture."
+        )
     )
     import xml.sax.saxutils as saxutils
     xml = (
@@ -262,7 +265,7 @@ def _make_profile(path: Path, structure_artifact_id: str, structure_sha: str, *,
     return path
 
 def _setup_project(tmp_path: Path, *, omit_multiplicity=False,
-                   manifest_profile_reconciliation=None, include_topology_evidence=False):
+                   include_topology_evidence=False):
     global _CURRENT_API
     api = PlanningFakeDataAnalysis()
     root = tmp_path
@@ -317,21 +320,47 @@ def _setup_project(tmp_path: Path, *, omit_multiplicity=False,
             )
         finally:
             pipeline.close()
-    if manifest_profile_reconciliation:
-        # Add a synthetic unresolved Profile reconciliation while the existing
-        # Project Run is still in its Evidence Review window.
-        pipeline = ProjectPipeline(state_db, output_root)
-        try:
-            manifest = pipeline.lifecycle.manifest(run_id)
-            manifest["profile_reconciliation"] = list(manifest_profile_reconciliation)
-            pipeline.lifecycle.update_manifest(run_id, manifest)
-            manifest_path = output_root / run_id / "manifest.json"
-            manifest_path.write_text(
-                json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
-                encoding="utf-8",
-            )
-        finally:
-            pipeline.close()
+    # The source document explicitly contains this synthetic research question
+    # and task. Bind both records to the exact first paragraph EvidenceRef rather
+    # than deriving them from a heading or attaching unrelated prose.
+    pipeline = ProjectPipeline(state_db, output_root)
+    try:
+        if not evidence_ids:
+            raise AssertionError("synthetic planning fixture requires a source EvidenceRef")
+        manifest = pipeline.lifecycle.manifest(run_id)
+        manifest["claims"] = list(manifest.get("claims") or []) + [{
+            "claim_id": "SYNTHETIC_TEST-research-question",
+            "field": "research_question",
+            "value": "Does the explicit Mock planning chain preserve source and Artifact identity?",
+            "status": "CONFIRMED",
+            "evidence_ids": [evidence_ids[0]],
+            "source_text": "research_question: Does the explicit Mock planning chain preserve source and Artifact identity?",
+        }]
+        manifest["tasks"] = list(manifest.get("tasks") or []) + [{
+            "task_id": "SYNTHETIC_TEST-planning-task",
+            "name": "Verify the synthetic Cu-O model's planning and provenance chain",
+            "status": "CONFIRMED",
+            "evidence_ids": [evidence_ids[0]],
+        }]
+        # The generic source note declares no explicit input/output records and
+        # no Project Profile values. Empty placeholders must not become data.
+        manifest["input_outputs"] = {}
+        manifest["profile_overlay"] = {
+            "source_kind": "profile",
+            "profile_source": str(profile_path),
+            "profile_version": _sha(profile_path),
+            "values": {},
+        }
+        manifest["profile_field_provenance"] = {}
+        manifest["profile_reconciliation"] = list(manifest.get("profile_reconciliation") or [])
+        pipeline.lifecycle.update_manifest(run_id, manifest)
+        manifest_path = output_root / run_id / "manifest.json"
+        manifest_path.write_text(
+            json.dumps(manifest, ensure_ascii=False, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+    finally:
+        pipeline.close()
     _run_cli([
         "project", "confirm", run_id, "--state-db", str(state_db), "--output-root", str(output_root),
         *sum((["--evidence-id", item] for item in evidence_ids), []),
@@ -943,9 +972,7 @@ class TestScientificReasoningVerticalSliceE2E(unittest.TestCase):
                 "message": "The project has not selected between two declared synthetic dispersion policies.",
                 "evidence_ids": [],
             }
-            api, state_db, output_root, run_id, profile_path, data_root = _setup_project(
-                root, manifest_profile_reconciliation=[issue],
-            )
+            api, state_db, output_root, run_id, profile_path, data_root = _setup_project(root)
             profile = json.loads(profile_path.read_text(encoding="utf-8"))
             planning = profile["scientific_planning"]
             planning["method"]["approved_profile_fields"].pop("dispersion", None)
@@ -1246,7 +1273,7 @@ class TestScientificReasoningVerticalSliceE2E(unittest.TestCase):
                 # assessment bytes, correctly triggering immutable-write protection.
                 negative_root = root / "negative-no-executor"
                 negative_api, negative_state_db, negative_output_root, negative_run_id, negative_profile_path, negative_data_root = _setup_project(
-                    negative_root, manifest_profile_reconciliation=[issue],
+                    negative_root,
                 )
                 negative_profile = json.loads(
                     negative_profile_path.read_text(encoding="utf-8")
