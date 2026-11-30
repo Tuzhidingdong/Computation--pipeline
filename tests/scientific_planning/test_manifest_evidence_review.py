@@ -59,9 +59,9 @@ def _base_manifest(
     evidence.extend(deepcopy(extra_evidence or []))
     manifest = {
         "schema_version": "1.0.0",
-        "synthetic_test_fixture": "SYNTHETIC_TEST",
         "project": {
             "project_id": PROJECT_ID,
+            "synthetic_test_fixture": "SYNTHETIC_TEST",
             "source_format": "docx",
         },
         "systems": [],
@@ -314,6 +314,7 @@ def test_builder_unavailable_is_a_downstream_tool_gap_not_a_scientific_decision(
     )
 
     assert package["model_recipe_planner"]["status"] == "TOOL_UNAVAILABLE"
+    assert package["gate"]["status"] == "EVIDENCE_REVIEW_READY"
     tool_items = _items(package, "TOOL_UNAVAILABLE")
     assert tool_items
     assert all(item["blocks_evidence_review"] is False for item in tool_items)
