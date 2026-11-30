@@ -108,6 +108,7 @@ def _write_docx(path: Path, *, include_topology: bool = False):
             if include_topology else
             "This is a synthetic planning integration fixture."
         )
+        + " The supplied system is a molecular Cu-O cluster."
     )
     import xml.sax.saxutils as saxutils
     paragraphs = [text]
@@ -333,10 +334,18 @@ def _setup_project(tmp_path: Path, *, omit_multiplicity=False,
             raise AssertionError("synthetic planning fixture requires a research-question EvidenceRef")
         manifest = pipeline.lifecycle.manifest(run_id)
         # The compiler's research_question and model_type Claims already carry the exact paragraph EvidenceRefs.
+        manifest["claims"] = list(manifest.get("claims") or []) + [{
+            "claim_id": "SYNTHETIC_TEST-model-type",
+            "field": "model_type",
+            "value": "MOLECULE",
+            "status": "UNCONFIRMED",
+            "evidence_ids": [evidence_ids[0]],
+            "source_text": "The supplied system is a molecular Cu-O cluster.",
+        }]
         manifest["tasks"] = list(manifest.get("tasks") or []) + [{
             "task_id": "SYNTHETIC_TEST-planning-task",
-            "name": "Verify the synthetic Cu-O model's planning and provenance chain",
-            "status": "CONFIRMED",
+            "name": "Verify the synthetic Cu-O structure's planning and provenance chain",
+            "status": "UNCONFIRMED",
             "evidence_ids": [evidence_ids[0]],
         }]
         # The generic source note declares no explicit input/output records and
