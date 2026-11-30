@@ -221,7 +221,7 @@ def test_evidence_review_persists_immutable_package_and_owner_approval_in_existi
         pipeline.close()
 
 
-def test_generate_models_blocks_before_any_builder_or_artifact_call(tmp_path):
+def test_generate_models_blocks_before_any_builder_or_artifact_call(tmp_path, monkeypatch):
     class SideEffectTrap:
         calls = 0
 
@@ -229,6 +229,21 @@ def test_generate_models_blocks_before_any_builder_or_artifact_call(tmp_path):
             self.calls += 1
             raise AssertionError("SYNTHETIC_TEST Builder/Artifact side effect must not run")
 
+        def resolve_artifact_path(self, *args, **kwargs):
+            self.calls += 1
+            raise AssertionError("SYNTHETIC_TEST Artifact resolution must not run before the gate")
+
+    monkeypatch.setattr(
+        "pipeline_contracts.scientific_planning.planning_orchestrator.prepare_manifest_model_planning",
+        lambda *_args, **_kwargs: {
+            "status": "READY",
+            "planning": {"status": "READY", "synthetic_test": True},
+            "model_recipe": {"model_type": "MOLECULE"},
+            "model_recipe_sha256": "a" * 64,
+        },
+    )
+    data_root = tmp_path / "data-analysis"
+    data_root.mkdir()
     pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
     api = SideEffectTrap()
     try:
@@ -237,6 +252,7 @@ def test_generate_models_blocks_before_any_builder_or_artifact_call(tmp_path):
             run_id,
             data_analysis_api=api,
             preview_renderer=lambda *_args, **_kwargs: None,
+            data_analysis_project_root=data_root,
         )
         assert result["status"] == "BLOCKED"
         assert result["stage"] == "EVIDENCE_REVIEW"
@@ -245,8 +261,11 @@ def test_generate_models_blocks_before_any_builder_or_artifact_call(tmp_path):
         assert result["workflow_created"] is False
         assert result["calculation_plan_created"] is False
         assert api.calls == 0
-        assert pipeline.lifecycle.stage(run_id, "MODEL_GENERATE")["status"] == "PENDING"
-        assert not (run_root / "manifest_model_flow_status.json").exists()
+        flow_status = json.loads(
+            (run_root / "manifest_model_flow_status.json").read_text(encoding="utf-8")
+        )
+        assert flow_status["status"] == "BLOCKED"
+        assert flow_status["stage"] == "EVIDENCE_REVIEW"
     finally:
         pipeline.close()
 
@@ -280,7 +299,7 @@ def test_owner_approval_from_another_run_is_rejected_even_when_source_hashes_mat
         pipeline.close()
 
 
-def test_changed_frozen_docx_blocks_before_builder_and_records_source_conflict(tmp_path):
+def test_changed_frozen_docx_blocks_before_builder_and_records_source_conflict(tmp_path, monkeypatch):
     class SideEffectTrap:
         calls = 0
 
@@ -288,6 +307,21 @@ def test_changed_frozen_docx_blocks_before_builder_and_records_source_conflict(t
             self.calls += 1
             raise AssertionError("SYNTHETIC_TEST no Artifact registration is allowed")
 
+        def resolve_artifact_path(self, *args, **kwargs):
+            self.calls += 1
+            raise AssertionError("SYNTHETIC_TEST no Artifact resolution is allowed")
+
+    monkeypatch.setattr(
+        "pipeline_contracts.scientific_planning.planning_orchestrator.prepare_manifest_model_planning",
+        lambda *_args, **_kwargs: {
+            "status": "READY",
+            "planning": {"status": "READY", "synthetic_test": True},
+            "model_recipe": {"model_type": "MOLECULE"},
+            "model_recipe_sha256": "a" * 64,
+        },
+    )
+    data_root = tmp_path / "data-analysis"
+    data_root.mkdir()
     pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
     api = SideEffectTrap()
     try:
@@ -296,6 +330,7 @@ def test_changed_frozen_docx_blocks_before_builder_and_records_source_conflict(t
         result = pipeline.generate_models(
             run_id, data_analysis_api=api,
             preview_renderer=lambda *_args, **_kwargs: None,
+            data_analysis_project_root=data_root,
         )
         assert result["status"] == "BLOCKED"
         assert result["stage"] == "EVIDENCE_REVIEW"
