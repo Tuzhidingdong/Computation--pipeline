@@ -226,6 +226,21 @@ def _mapping_index(items: Any, id_field: str) -> dict[str, Mapping[str, Any]]:
     return result
 
 
+def _descriptor_limits_verified(descriptor: Mapping[str, Any]) -> bool:
+    limits = descriptor.get("limits")
+    required = descriptor.get("required_limit_fields")
+    if not isinstance(limits, Mapping) or limits.get("status") != "VERIFIED":
+        return False
+    if not isinstance(required, list) or not required:
+        return False
+    return all(
+        isinstance(limits.get(field), (int, float))
+        and not isinstance(limits.get(field), bool)
+        and limits[field] > 0
+        for field in required
+    )
+
+
 def _parameter_value(parameters: Mapping[str, Any], path: str) -> Any:
     current: Any = parameters
     for part in path.split("."):
@@ -621,8 +636,10 @@ def build_fragment_first_steps(
             and descriptor.get("platform_applicability_status") == "VERIFIED"
             and (platform is None or platform in set(descriptor.get("platforms") or []))
             and all(isinstance(dep, Mapping) and dep.get("status") == "VERIFIED" for dep in dependencies)
+            and _descriptor_limits_verified(descriptor)
             and len(contract_outputs) == 1
             and contract_outputs[0].get("validator_status") == "VERIFIED"
+            and _descriptor_limits_verified(descriptor)
         )
 
     energy_descriptors = by_operation.get("evaluate_physical_energy", [])
@@ -778,6 +795,8 @@ def build_fragment_first_steps(
             and geometry_verified
             and platform_verified
             and all(item == "VERIFIED" for item in dependency_states)
+            and _descriptor_limits_verified(descriptor)
+            and contract_output.get("validator_status") == "VERIFIED"
         )
         if decision_blocked:
             execution_status = "BLOCKED_SCIENTIFIC_DECISION"
@@ -796,7 +815,13 @@ def build_fragment_first_steps(
             blocked_reason = str(descriptor.get("reason") or "Operation is unavailable in the current registered capability set.")
         else:
             execution_status = "PLANNABLE_ONLY"
-            blocked_reason = str(descriptor.get("reason") or "Provider/adapter or scope-specific verification is pending.")
+            blocked_reason = (
+                "Independent output validator is not verified."
+                if contract_output.get("validator_status") != "VERIFIED" else
+                "Bounded operation limits are not verified."
+                if not _descriptor_limits_verified(descriptor) else
+                str(descriptor.get("reason") or "Provider/adapter or scope-specific verification is pending.")
+            )
 
         if execution_status != "EXECUTABLE":
             implementation_gaps.append({
@@ -924,7 +949,7 @@ def build_fragment_first_steps(
             "validator_id": validator_operation,
             "version": "1.0.0",
             "operation_id": validator_operation,
-            "status": "PLANNABLE_ONLY",
+            "status": str(contract_output.get("validator_status") or "NOT_REGISTERED"),
         }]
         output_binding = {
             "output_name": out_name,
