@@ -1,0 +1,89 @@
+{
+  "project_run_id": "project-b101dcad9e6b4034",
+  "planner_status": "BLOCKED",
+  "planner_gaps": [
+    "FINITE_CLUSTER_COMPOSITION_MISSING",
+    "MODEL_CONSTRUCTION_INPUT_MISSING",
+    "MODEL_CONSTRUCTION_INPUT_MISSING",
+    "MODEL_CONSTRUCTION_INPUT_MISSING",
+    "MODEL_CONSTRUCTION_INPUT_MISSING"
+  ],
+  "planner_recipe_present": true,
+  "planning_status": null,
+  "recipe_status": null,
+  "recipe_sha256": null,
+  "persisted": {
+    "model_recipe.json": {
+      "path": "runs\\project_runs\\project-b101dcad9e6b4034\\scientific_planning\\bundle-1b505b29ec8db8486f86\\model_recipe.json",
+      "sha256_file": "082f762313784a380c5cea03db412dae59e1424e0bb68f5b792b075992ad0604",
+      "canonical_sha256": "9ea97edff563b6e597bfe3d30cf8de62ac06861d80feb637641a466224807929",
+      "status": "BLOCKED",
+      "object_sha256": "c617b2775d439dd49cd6c1608326ddf75decb6ba0fbf9abe205ae6e77d594328"
+    },
+    "model_recipe_planning_result.json": {
+      "path": "runs\\project_runs\\project-b101dcad9e6b4034\\scientific_planning\\bundle-1b505b29ec8db8486f86\\model_recipe_planning_result.json",
+      "sha256_file": "f3884ef153d1c8c35f40ec2ee34181ed45dcfd89952c46a655dafd6ae2a1cadc",
+      "canonical_sha256": "af7c4a9d8b2bb77a5d0ca5e8bba2715ddd0b55deeb3bc467296c59b24bcada2d",
+      "status": "BLOCKED",
+      "object_sha256": null
+    },
+    "manifest_planning_input.json": {
+      "path": "runs\\project_runs\\project-b101dcad9e6b4034\\scientific_planning\\bundle-1b505b29ec8db8486f86\\manifest_planning_input.json",
+      "sha256_file": "dbaa2d5deb15694d80f939d3b6fa5e4616ad07d7a2703adabc26ca38bcb8a928",
+      "canonical_sha256": "491f12af6fcb4d6b15fa3e7bb564461b75981e6ed0a06ade13f380411d3f7ee4",
+      "status": null,
+      "object_sha256": null
+    }
+  },
+  "readback": [
+    {
+      "step": "finite_cluster_required_fields",
+      "value": {
+        "shape": {
+          "present": false,
+          "value": null
+        },
+        "element": {
+          "present": false,
+          "value": null
+        },
+        "lattice_constant_angstrom": {
+          "present": false,
+          "value": null
+        },
+        "vacuum_angstrom": {
+          "present": false,
+          "value": null
+        }
+      }
+    },
+    {
+      "step": "pipeline_stages",
+      "value": {
+        "DOCX_INGEST": "COMPLETED",
+        "PLAN_COMPILE": "COMPLETED",
+        "EVIDENCE_REVIEW": "RUNNING",
+        "MODEL_GENERATE": "PENDING",
+        "MODEL_VALIDATE": "PENDING"
+      }
+    }
+  ],
+  "finite_cluster": {
+    "shape": {
+      "present": false,
+      "value": null
+    },
+    "element": {
+      "present": false,
+      "value": null
+    },
+    "lattice_constant_angstrom": {
+      "present": false,
+      "value": null
+    },
+    "vacuum_angstrom": {
+      "present": false,
+      "value": null
+    }
+  }
+}
