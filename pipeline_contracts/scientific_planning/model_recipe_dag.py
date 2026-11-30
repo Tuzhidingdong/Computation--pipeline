@@ -594,6 +594,7 @@ def build_fragment_first_steps(
     geometry_type: str | None = None,
     platform: str | None = None,
     method_context_confirmed: bool = False,
+    method_evidence_ids: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Compose a source-backed fragment-first coordination workflow from registered operations.
 
@@ -632,9 +633,11 @@ def build_fragment_first_steps(
             and supported.get("status") == "VERIFIED"
             and required_elements.issubset(declared)
             and descriptor.get("geometry_applicability_status") == "VERIFIED"
-            and (geometry_type is None or geometry_type in set(descriptor.get("geometry_types") or []))
+            and geometry_type is not None
+            and geometry_type in set(descriptor.get("geometry_types") or [])
             and descriptor.get("platform_applicability_status") == "VERIFIED"
-            and (platform is None or platform in set(descriptor.get("platforms") or []))
+            and platform is not None
+            and platform in set(descriptor.get("platforms") or [])
             and all(isinstance(dep, Mapping) and dep.get("status") == "VERIFIED" for dep in dependencies)
             and _descriptor_limits_verified(descriptor)
             and len(contract_outputs) == 1
@@ -651,6 +654,7 @@ def build_fragment_first_steps(
         and energy.get("capability_id")
         and energy.get("source_evidence_refs")
         and bool(method_context_confirmed)
+        and bool(method_evidence_ids)
         and len(energy_output_contracts) == 1
         and energy_output_contracts[0].get("output_name") == "energy_evaluations"
         and energy_output_contracts[0].get("data_type") == "energy_evaluation_collection"
@@ -890,7 +894,11 @@ def build_fragment_first_steps(
                         "expected_sha256": str(artifact_ref.get("sha256") or ""),
                     })
             elif source_kind == "MANIFEST_EVIDENCE":
-                for evidence_id in evidence_ids:
+                selected_evidence_ids = (
+                    [item for item in (method_evidence_ids or []) if item in evidence_ids]
+                    if spec["step_id"] == "evaluate-energy" else evidence_ids
+                )
+                for evidence_id in selected_evidence_ids:
                     input_bindings.append({
                         "binding_id": f"{spec['step_id']}-{input_name}-{evidence_id}",
                         "input_name": input_name,
