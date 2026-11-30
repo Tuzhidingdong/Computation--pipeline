@@ -26,13 +26,13 @@ No files owned by the Issue #46 F/H lanes or other PRs were modified. In particu
 
 The GitHub-backed implementation and source review completed. The isolated container could not resolve `github.com` during the checkout attempt (`Could not resolve host: github.com`). As a result, no local Python test command was executed and no local exit code is claimed.
 
-The following commands are required in the PR Actions environment. Their results are intentionally marked pending until Actions completes:
+The following commands are required in the PR Actions environment. The adjacent test paths were checked against the exact base tree. Their results are intentionally marked pending until Actions completes:
 
 | Command | Purpose | Result |
 |---|---|---|
-| `python -m compileall -q pipeline_contracts/scientific_planning tests/scientific_planning` | Syntax compilation for the new module/tests | Pending PR Actions |
+| `python -m compileall -q pipeline_contracts tests examples` | Syntax compilation for the new module/tests | Pending PR Actions |
 | `python -m pytest -q tests/scientific_planning/test_manifest_evidence_review.py` | New synthetic-only acceptance/regression tests | Pending PR Actions |
-| `python -m pytest -q tests/scientific_planning/test_manifest_adapter.py tests/scientific_planning/test_model_recipe_planner.py` | Adjacent adapter and Planner regressions (test paths to be confirmed against the base tree) | Pending PR Actions |
+| `python -m pytest -q tests/scientific_planning/test_manifest_adapter.py tests/scientific_planning/test_model_recipe_planner.py` | Adjacent adapter and Planner regressions | Pending PR Actions |
 | `python -m pytest -q` | Full repository suite | Pending PR Actions |
 
 The existing `.github/workflows/contract-tests.yml` workflow runs the full pytest suite and compileall on pull requests touching `pipeline_contracts/**` or `tests/**`. The new branch adds files under both paths and therefore triggers that workflow when the Draft PR is opened.
