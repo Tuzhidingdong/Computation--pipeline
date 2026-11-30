@@ -1181,8 +1181,10 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
                     )
 
                 self.assertEqual(result["status"], "BLOCKED")
-                self.assertEqual(result["stage"], "APPROVED_DECISION_VALIDATION")
+                self.assertEqual(result["stage"], "EVIDENCE_REVIEW")
                 self.assertTrue(result["no_builder_invoked"])
+                self.assertTrue(result["no_artifact_registered"])
+                self.assertFalse(result["workflow_created"])
                 self.assertTrue(result["no_artifact_registered"])
                 self.assertFalse(result["workflow_created"])
                 self.assertEqual(adapter_builder_lookups, [])
