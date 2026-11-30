@@ -720,10 +720,25 @@ def build_structure_inventory(
         for group, record in task1_records:
             path = str(record.get("source_manifest_path") or "")
             record_ids = record.get("evidence_ids") if isinstance(record.get("evidence_ids"), list) else []
-            path_related = any(
-                source["source_type"] == "manifest"
-                and path == source["source_path"]
-                for source in target["source_records"]
+            raw_claim = record.get("raw_claim") if isinstance(record.get("raw_claim"), Mapping) else {}
+            source_field = record.get("source_field") or raw_claim.get("field")
+            field_parts = (
+                [part for part in str(source_field).split(".") if part]
+                if isinstance(source_field, str) else []
+            )
+            scoped_parent = ".".join(field_parts[:-1]) if len(field_parts) >= 3 else ""
+            normalise_scope_path = lambda value: re.sub(r"\\[\\d+\\]", "", str(value)).removeprefix("project_profile.").removeprefix("manifest.")
+            source_paths = {
+                normalise_scope_path(source.get("source_path") or "")
+                for source in target["source_records"] if isinstance(source, Mapping)
+            }
+            path_related = (
+                any(
+                    source["source_type"] == "manifest"
+                    and path == source["source_path"]
+                    for source in target["source_records"]
+                )
+                or bool(scoped_parent and scoped_parent in source_paths)
             )
             if path_related:
                 for evidence_id in record_ids:
