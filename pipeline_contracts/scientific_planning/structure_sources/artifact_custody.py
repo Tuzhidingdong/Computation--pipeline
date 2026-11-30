@@ -438,72 +438,69 @@ def _normalise_license(value: Any) -> dict[str, Any]:
     return result
 
 
-def _normalise_evidence_ref(
+def _normalise_evidence_ref_candidate(
     value: Mapping[str, Any] | None,
     *,
     source_record_id: str,
     source_uri: str,
     source_sha256: str,
-    retrieved_at_utc: str,
-    project_run_id: str,
-    query_context: Mapping[str, Any],
 ) -> dict[str, Any]:
+    """Preserve and validate the upstream evidence candidate before Artifact ID assignment."""
     if value is None:
-        reference = {
+        candidate: dict[str, Any] = {
             "evidence_id": f"SOURCE-{_json_sha256([source_record_id, source_sha256])[:24]}",
-            "source_type": "database",
-            "source_uri": source_uri,
-            "source_sha256": source_sha256,
-            "locator": {"kind": "record", "value": source_record_id},
-            "captured_at": retrieved_at_utc,
-            "scope": f"Project Run {project_run_id}; query {query_context['query_id']}",
+            "source_locator": source_uri,
         }
     else:
-        reference = dict(value)
-    evidence_id = reference.get("evidence_id")
-    source_type = reference.get("source_type")
-    locator = reference.get("locator")
+        candidate = dict(value)
+
+    evidence_id = candidate.get("evidence_id")
     if not isinstance(evidence_id, str) or not evidence_id.strip():
-        raise ValueError("EvidenceRef.evidence_id is required")
-    if source_type not in _EVIDENCE_SOURCE_TYPES:
-        raise ValueError("EvidenceRef.source_type is not in the existing Pipeline schema")
-    evidence_sha = reference.get("source_sha256")
-    if not _is_sha256(evidence_sha) or evidence_sha.lower() != source_sha256:
-        raise ValueError("EvidenceRef source_sha256 must equal the original source-byte SHA-256")
-    if reference.get("source_uri", source_uri) != source_uri:
-        raise ValueError("EvidenceRef source_uri does not match the registered source URI")
-    captured_at = reference.get("captured_at", retrieved_at_utc)
-    if captured_at is not None:
-        _validate_retrieved_at(captured_at)
-    scope = reference.get("scope")
-    notes = reference.get("notes")
-    if scope is not None and not isinstance(scope, str):
-        raise ValueError("EvidenceRef.scope must be a string")
-    if notes is not None and not isinstance(notes, str):
-        raise ValueError("EvidenceRef.notes must be a string")
-    if (
-        not isinstance(locator, Mapping)
-        or not isinstance(locator.get("kind"), str)
-        or not isinstance(locator.get("value"), str)
-        or not locator["kind"].strip()
-        or not locator["value"].strip()
+        raise ValueError("EvidenceRef candidate.evidence_id is required")
+    supplied_locator = candidate.get("source_locator", candidate.get("source_uri", source_uri))
+    if not isinstance(supplied_locator, str) or _normalise_source_uri(supplied_locator) != source_uri:
+        raise ValueError("EvidenceRef candidate source_locator does not match the registered source URI")
+
+    supplied_sha = candidate.get("source_sha256")
+    if supplied_sha is not None and (
+        not _is_sha256(supplied_sha) or supplied_sha.lower() != source_sha256
     ):
-        raise ValueError("EvidenceRef.locator requires non-empty kind and value")
-    allowed_locator_kinds = {
-        "page", "section", "paragraph", "table", "figure",
-        "record", "file", "uri", "fixture", "other",
+        raise ValueError("EvidenceRef candidate source_sha256 must equal the original source-byte SHA-256")
+    source_hashes = candidate.get("source_hashes")
+    if source_hashes is not None:
+        if not isinstance(source_hashes, Mapping) or not source_hashes:
+            raise ValueError("EvidenceRef candidate.source_hashes must be a non-empty mapping")
+        for source_id, digest in source_hashes.items():
+            if not isinstance(source_id, str) or not source_id.strip():
+                raise ValueError("EvidenceRef candidate source_hashes keys must be non-empty IDs")
+            if not _is_sha256(digest) or digest.lower() != source_sha256:
+                raise ValueError("EvidenceRef candidate source_hashes must retain the original source-byte SHA-256")
+
+    candidate["evidence_id"] = evidence_id.strip()
+    candidate["source_locator"] = source_uri
+    _canonical_json(candidate)
+    return candidate
+
+
+def _pipeline_evidence_ref(
+    candidate: Mapping[str, Any],
+    *,
+    artifact_id: str,
+    source_sha256: str,
+    source_uri: str,
+) -> dict[str, Any]:
+    """Bind the evidence candidate to the actual registered Data_analysis Artifact."""
+    if not isinstance(artifact_id, str) or not artifact_id.strip():
+        raise ValueError("Data_analysis Artifact ID is required to construct an EvidenceRef")
+    return {
+        "evidence_id": str(candidate["evidence_id"]),
+        "source_artifact_ids": [artifact_id],
+        "source_hashes": {artifact_id: source_sha256},
+        "source_locator": source_uri,
+        "contract_id": "pipeline_contracts.models.EvidenceRef",
+        "contract_version": "1.0.0",
     }
-    if locator["kind"] not in allowed_locator_kinds:
-        raise ValueError("EvidenceRef.locator.kind is not in the existing Pipeline schema")
-    reference["source_uri"] = source_uri
-    reference["source_sha256"] = source_sha256
-    reference["evidence_id"] = evidence_id.strip()
-    reference["source_type"] = source_type
-    reference["locator"] = {"kind": locator["kind"], "value": locator["value"]}
-    reference.setdefault("captured_at", retrieved_at_utc)
-    reference.setdefault("scope", f"Project Run {project_run_id}")
-    _canonical_json(reference)
-    return reference
+
 
 
 def _validate_sidecar(payload: Any, context: ProjectRunContext) -> dict[str, Any]:
@@ -552,8 +549,23 @@ def _validate_sidecar(payload: Any, context: ProjectRunContext) -> dict[str, Any
         ):
             raise ArtifactCustodyError("Project Run sidecar ArtifactRef does not match its Artifact ID and SHA-256")
         evidence = entry.get("source_evidence_ref")
-        if not isinstance(evidence, Mapping) or evidence.get("source_sha256") != entry.get("source_sha256"):
-            raise ArtifactCustodyError("source EvidenceRef does not match the registered source-byte SHA-256")
+        if (
+            not isinstance(evidence, Mapping)
+            or evidence.get("evidence_id") != entry.get("source_evidence_ref_candidate", {}).get("evidence_id")
+            or evidence.get("source_artifact_ids") != [artifact_id]
+            or evidence.get("source_hashes") != {artifact_id: entry.get("source_sha256")}
+            or evidence.get("source_locator") != descriptor.get("source_uri")
+            or evidence.get("contract_id") != "pipeline_contracts.models.EvidenceRef"
+            or evidence.get("contract_version") != "1.0.0"
+        ):
+            raise ArtifactCustodyError("source EvidenceRef does not match the registered Data_analysis Artifact ID and SHA-256")
+        evidence_candidate = entry.get("source_evidence_ref_candidate")
+        if (
+            not isinstance(evidence_candidate, Mapping)
+            or evidence_candidate.get("evidence_id") != evidence.get("evidence_id")
+            or evidence_candidate.get("source_locator") != evidence.get("source_locator")
+        ):
+            raise ArtifactCustodyError("source EvidenceRef candidate does not match the bound EvidenceRef")
         observations = entry.get("observations", [])
         if not isinstance(observations, list):
             raise ArtifactCustodyError("source-reference observations must be a list")
@@ -834,14 +846,11 @@ def register_source_bytes(
 
     project_root, run_root = _validate_project_context(project_context)
     source_sha = sha256(source_bytes).hexdigest()
-    evidence = _normalise_evidence_ref(
+    evidence_candidate = _normalise_evidence_ref_candidate(
         evidence_ref,
         source_record_id=record_id,
         source_uri=uri,
         source_sha256=source_sha,
-        retrieved_at_utc=retrieved_at,
-        project_run_id=project_context.project_run_id,
-        query_context=query_record,
     )
     binding = api or production_data_analysis_api()
     key = _source_key(record_id, source_sha)
@@ -859,7 +868,7 @@ def register_source_bytes(
         "source_sha256": source_sha,
         "byte_size": len(source_bytes),
         "source_class": source_class,
-        "source_evidence_ref": evidence,
+        "source_evidence_ref_candidate": evidence_candidate,
     }
     _canonical_json(descriptor)
 
@@ -882,10 +891,14 @@ def register_source_bytes(
             if previous.get(name) != descriptor.get(name)
         ]
         previous_evidence = existing.get("source_evidence_ref")
+        previous_candidate = existing.get("source_evidence_ref_candidate")
         if (
             not isinstance(previous_evidence, Mapping)
-            or previous_evidence.get("source_sha256") != source_sha
-            or previous_evidence.get("source_uri") != uri
+            or previous_evidence.get("source_artifact_ids") != [str(existing.get("artifact_id"))]
+            or previous_evidence.get("source_hashes") != {str(existing.get("artifact_id")): source_sha}
+            or previous_evidence.get("source_locator") != uri
+            or not isinstance(previous_candidate, Mapping)
+            or previous_candidate.get("evidence_id") != evidence_candidate.get("evidence_id")
         ):
             conflicts.append("source_evidence_ref")
         if conflicts:
@@ -909,7 +922,7 @@ def register_source_bytes(
             "query_context": query_record,
             "retrieved_at_utc": retrieved_at,
             "source_metadata": metadata_record,
-            "source_evidence_ref": evidence,
+            "source_evidence_ref_candidate": evidence_candidate,
         }
         observation = dict(observation_body)
         observation["observation_sha256"] = _json_sha256(observation_body)
@@ -995,7 +1008,13 @@ def register_source_bytes(
         "source_class": verified.source_class,
         "source_descriptor": descriptor,
         "source_descriptor_sha256": _json_sha256(descriptor),
-        "source_evidence_ref": evidence,
+        "source_evidence_ref_candidate": evidence_candidate,
+        "source_evidence_ref": _pipeline_evidence_ref(
+            evidence_candidate,
+            artifact_id=artifact_id,
+            source_sha256=source_sha,
+            source_uri=uri,
+        ),
         "observations": [initial_observation],
         "data_analysis_api": dict(binding.metadata),
         "registration_manifest": {
@@ -1067,19 +1086,6 @@ def register_cod_entry(
         "url": source.get("license_url"),
         "spdx_id": "CC0-1.0",
     }
-    evidence_id = (
-        evidence_candidate.get("evidence_id")
-        if isinstance(evidence_candidate, Mapping) else None
-    ) or f"COD-CIF-{cod_id}-{source_sha[:16]}"
-    evidence = {
-        "evidence_id": str(evidence_id),
-        "source_type": "database",
-        "source_uri": uri,
-        "source_sha256": source_sha,
-        "locator": {"kind": "record", "value": f"COD:{cod_id}"},
-        "captured_at": _validate_retrieved_at(retrieved_at),
-        "scope": f"COD record {cod_id}",
-    }
     source_metadata = {
         "database": source.get("database") or "Crystallography Open Database",
         "cod_id": cod_id,
@@ -1099,7 +1105,7 @@ def register_cod_entry(
         retrieved_at_utc=str(retrieved_at),
         license_metadata=license_metadata,
         project_context=project_context,
-        evidence_ref=evidence,
+        evidence_ref=evidence_candidate if isinstance(evidence_candidate, Mapping) else None,
         source_metadata=source_metadata,
         source_class="published_dataset",
         api=api,
