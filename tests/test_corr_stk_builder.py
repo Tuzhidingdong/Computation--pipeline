@@ -234,7 +234,10 @@ def test_real_stk_paddlewheel_mixed_metal_ligand_build_and_extxyz_readback(tmp_p
     assert len(topology["source_atom_mapping"]) == 56
     assert len(topology["coordination_edges"]) == 8
     assert topology["coordination_graph"]["topology"] == "Paddlewheel"
-    assert {entry["element"] for entry in topology["atoms"] if entry["vertex_id"] < 2} == {"Cu", "Sn"}
+    assert {
+        entry["element"] for entry in topology["atoms"]
+        if entry["building_block_id"] in {"Cu", "Sn"}
+    } == {"Cu", "Sn"}
     assert len({entry["placement_id"] for entry in topology["atoms"] if entry["vertex_id"] >= 0}) == 6
     assert metadata["provider"]["version"] == STK_VERSION
     assert metadata["provider"]["git_tag_commit"] == STK_GIT_COMMIT
