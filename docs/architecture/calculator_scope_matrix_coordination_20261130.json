@@ -1,0 +1,717 @@
+{
+  "schema_version": "1.0.0",
+  "document_id": "calculator_scope_matrix_coordination_20261130",
+  "reviewed_on": "2026-11-30",
+  "repository": "Tuzhidingdong/Computation--pipeline",
+  "audited_base_branch": "integration/manifest-prepared-input-handoff-20261130",
+  "audited_base_commit": "8b37fa336ae5aa2a056fe1dc2291ea1a467c7c1c",
+  "scope": {
+    "target_systems": [
+      {
+        "id": "Cu-20",
+        "elements": [
+          "Cu",
+          "C",
+          "H",
+          "O"
+        ],
+        "atom_count": 83,
+        "charge": 0,
+        "spin_multiplicities": [
+          2,
+          4,
+          6
+        ]
+      },
+      {
+        "id": "SnCu-20",
+        "elements": [
+          "Cu",
+          "Sn",
+          "C",
+          "H",
+          "O"
+        ],
+        "atom_count": 84,
+        "charge": 0,
+        "spin_multiplicities": [
+          1,
+          3
+        ],
+        "conditional_multiplicity": 5
+      }
+    ],
+    "target_chemistry": "Finite, non-periodic supported Cu/Sn coordination clusters with oxygen-donor ligands; coordination topology and donor identities must be explicit.",
+    "project_reference_method": {
+      "engine": "CP2K Quickstep / GPW",
+      "xc": "PBE",
+      "dispersion": "D3(BJ)",
+      "periodicity": "NONE",
+      "poisson_solver": "MT",
+      "cell_angstrom": [
+        30,
+        34
+      ],
+      "cutoffs_ry": {
+        "cutoff": 500,
+        "rel_cutoff": 60
+      },
+      "spin_polarized": true,
+      "force_threshold_ev_per_angstrom": 0.01,
+      "provenance": "projects/corr_dft_v4_1/project_profile.json on audited base branch"
+    },
+    "repository_boundary": "Pipeline has a real CP2K GEO_OPT→ENERGY adapter contract. No MACE or xTB calculator execution provider is registered in the audited Pipeline runtime; ASE usage alone is not a provider integration."
+  },
+  "status_vocabulary": {
+    "UNVERIFIED": "Evidence is insufficient to describe safe applicability or a sufficiently pinned executable/model interface.",
+    "PLANNABLE_ONLY": "Can be named as a candidate or reference in planning, but no project-specific production verification is established.",
+    "VERIFIED": "Exact model/version, runtime, Cu/Sn coordination domain, charge/spin, forces and reference behavior have passed the project's frozen acceptance evidence. No candidate in this audit is promoted to this status.",
+    "UNSUPPORTED": "Evidence or known domain mismatch rules the candidate out for the stated target task."
+  },
+  "decision_summary": {
+    "geometry_search": {
+      "decision": "CONDITIONAL_GO_EXPLORATORY_ONLY",
+      "recommended_candidates": [
+        "xtb.spgfn2",
+        "mace.polar1",
+        "mace.omol0"
+      ],
+      "rationale": "spGFN2-xTB has published transition-metal complex geometry-search precedent and parameters covering Cu and Sn atomic numbers; OMOL/POLAR have molecular datasets and charge/spin conditioning. None is verified for this specific Cu/Sn supported-cluster domain. Candidate geometry must preserve explicit atom/bond/donor topology and remain provisional.",
+      "prohibited_claims": [
+        "No automatic candidate acceptance.",
+        "Do not treat STK construction potentials or heuristic placement scores as physical energy/force evaluations."
+      ]
+    },
+    "local_optimization": {
+      "decision": "CONDITIONAL_GO_PREOPTIMIZATION_ONLY",
+      "recommended_candidates": [
+        "xtb.spgfn2",
+        "mace.polar1",
+        "mace.omol0"
+      ],
+      "rationale": "Use only to relax an already defined topology and a fixed charge/spin state, then compare metal–donor distances, coordination geometry and force residuals against matched CP2K reference structures before expanding use. Do not let an optimizer silently change connectivity or coordination.",
+      "promotion_gate": "A frozen Cu- and Sn-containing reference set spanning target donor motifs, oxidation/charge/spin cases and representative geometries; compare per-atom force errors, metal–O distance/angle distributions, geometry failures, and CP2K reoptimization outcomes."
+    },
+    "physical_energy_ranking": {
+      "decision": "NO_GO_FOR_ML_OR_XTB_RANKING",
+      "reference_path": "Existing owner-approved CP2K PBE-D3(BJ), non-periodic MT protocol remains the project physical reference path.",
+      "rationale": "No candidate has demonstrated matched Cu/Sn coordination relative energies, correct state ordering across the required multiplicities, and compatibility with the project's reference protocol. GFN1/GFN2 lack spin-dependent energy expressions; MACE models use different training reference levels and have no retrieved project-specific ranking benchmark.",
+      "prohibited_claims": [
+        "Do not rank across different charge/spin states with ordinary GFN1/GFN2-xTB.",
+        "Do not compare raw total energies across MACE heads/models or to CP2K.",
+        "Do not label a candidate model's energy as the project DFT energy."
+      ]
+    }
+  },
+  "sources": [
+    {
+      "id": "mace_release_0315",
+      "title": "MACE v0.3.15 release notes (MACE-MH-1)",
+      "url": "https://github.com/ACEsuit/mace/releases",
+      "type": "official_release"
+    },
+    {
+      "id": "mace_foundations",
+      "title": "ACEsuit MACE foundation model catalogue",
+      "url": "https://github.com/ACEsuit/mace-foundations",
+      "type": "official_model_catalogue"
+    },
+    {
+      "id": "mace_omol_release",
+      "title": "MACE-OMOL-0 release; OMOL 100M with charge/spin embeddings; ASL",
+      "url": "https://github.com/ACEsuit/mace-foundations/releases",
+      "type": "official_release"
+    },
+    {
+      "id": "mace_polar_docs",
+      "title": "MACE-POLAR-1 architecture, charge/spin handling, API and runtime requirements",
+      "url": "https://mace-docs.readthedocs.io/en/latest/guide/polar_mace.html",
+      "type": "official_documentation"
+    },
+    {
+      "id": "omol25_species",
+      "title": "OMol25 validation dataset species inventory (Cu and Sn listed)",
+      "url": "https://materials.colabfit.org/id/DS_lcjsp7ctc1hy_0",
+      "type": "dataset_inventory"
+    },
+    {
+      "id": "tblite_ase",
+      "title": "tblite ASE calculator: energy/forces, charge, multiplicity and spin_polarization",
+      "url": "https://tblite.readthedocs.io/en/latest/users/ase.html",
+      "type": "official_documentation"
+    },
+    {
+      "id": "tblite_api",
+      "title": "tblite Python API and GFN2 parameter coverage through Z=86",
+      "url": "https://tblite.readthedocs.io/en/latest/api/python.html",
+      "type": "official_documentation"
+    },
+    {
+      "id": "xtb_release",
+      "title": "Grimme xtb releases (v6.7.1; spin-polarization release history)",
+      "url": "https://github.com/grimme-lab/xtb/releases",
+      "type": "official_release"
+    },
+    {
+      "id": "spgfn_paper",
+      "title": "Neugebauer et al. 2023, spin-polarized GFNn-xTB and TM90S",
+      "url": "https://doi.org/10.1002/jcc.27185",
+      "type": "peer_reviewed_paper"
+    },
+    {
+      "id": "cu_benchmark",
+      "title": "High-throughput computational workflow for ligand discovery in catalysis with the CSD",
+      "url": "https://doi.org/10.1039/D3CY00083D",
+      "type": "peer_reviewed_paper"
+    },
+    {
+      "id": "cp2k_geo",
+      "title": "CP2K geometry and cell optimization manual",
+      "url": "https://manual.cp2k.org/trunk/methods/optimization/geometry.html",
+      "type": "official_documentation"
+    },
+    {
+      "id": "cp2k_troubleshoot",
+      "title": "CP2K troubleshooting: CHARGE/MULTIPLICITY and UKS/LSD",
+      "url": "https://manual.cp2k.org/trunk/getting-started/troubleshooting.html",
+      "type": "official_documentation"
+    },
+    {
+      "id": "mace_repo",
+      "title": "MACE code repository and supported v0.3.x line",
+      "url": "https://github.com/ACEsuit/mace",
+      "type": "official_repository"
+    }
+  ],
+  "candidates": [
+    {
+      "provider_id": "cp2k.project_reference",
+      "exact_version_or_model": "CP2K Quickstep/GPW; project-owned parameter profile PBE-D3(BJ), non-periodic MT. Repository capability registry documents CP2K 2025.2 and 2026.2, but the installed executable/version is not detected.",
+      "element_coverage": {
+        "Cu": true,
+        "Sn": true,
+        "O": true,
+        "coverage_basis": "CP2K is an ab initio electronic-structure engine; exact basis/pseudopotential KIND data files and versions are a separate runtime gate."
+      },
+      "domain_evidence": [
+        "Existing CORR project profile explicitly describes Cu-20 and SnCu-20 finite supported clusters and an approved project protocol.",
+        "Current real workflow supports CP2K GEO_OPT then ENERGY; docs explicitly state live HPC and production calculations have not been run."
+      ],
+      "charge_spin_support": {
+        "charge": "Explicit CalculationPlan field; project systems listed neutral.",
+        "multiplicity": "Explicit CalculationPlan field; project profile records several multiplicities.",
+        "spin": "UKS/spin-polarized CP2K path; actual per-run state must be explicit."
+      },
+      "energy_support": true,
+      "force_support": true,
+      "ase_integration": "ASE can represent structures; Pipeline's active writer/execution path is chem-scitoolkit CP2KInputBuilder plus existing HPC/Data_analysis adapters, not an ASE calculator loop.",
+      "platform_runtime": "CP2K build/MPI/OpenMP, basis and pseudopotential files, local/HPC modules and existing Skills; exact site installation is not live-verified.",
+      "license": "GPL-2.0-or-later for CP2K software; basis/pseudopotential data-file terms and redistribution rights must be checked separately.",
+      "test_reference_evidence": [
+        {
+          "kind": "project_reference",
+          "detail": "projects/corr_dft_v4_1/project_profile.json records project PBE-D3(BJ), non-periodic MT, 30/34 Å cell sizes, cutoff 500 Ry, rel_cutoff 60 Ry, spin polarization and force threshold 0.01 eV/Å."
+        },
+        {
+          "kind": "pipeline_integration",
+          "detail": "docs/REAL_CP2K_HPC_INTEGRATION.md and capability_registry.json document the GEO_OPT→ENERGY adapter and explicitly disclaim live HPC/real calculation verification."
+        }
+      ],
+      "limitations": [
+        "The project reference protocol is recorded, but no real CP2K result is included in this audit.",
+        "Runtime version, exact basis/potential file hashes, KIND assignments and per-system convergence must be verified on the target installation.",
+        "Energy comparison across different charges/compositions requires explicit thermodynamic cycles and consistent references."
+      ],
+      "pipeline_integration": "AVAILABLE code-level CP2K GEO_OPT→ENERGY adapter; runtime_verified=false.",
+      "status": "PLANNABLE_ONLY",
+      "capability_decisions": {
+        "geometry_search": "GO_WITH_APPROVED_CP2K_PROTOCOL",
+        "local_optimization": "GO_WITH_APPROVED_CP2K_PROTOCOL",
+        "physical_energy_ranking": "GO_AS_PROJECT_REFERENCE_WITH_EXPLICIT_STATE_AND_ENERGY_CYCLE"
+      }
+    },
+    {
+      "provider_id": "xtb.gfn2",
+      "exact_version_or_model": "GFN2-xTB; xtb upstream release v6.7.1 is the latest tagged release surfaced at retrieval. tblite ASE interface documented separately; project runtime version not detected.",
+      "element_coverage": {
+        "atomic_number_range": "1–86 in tblite GFN2 parametrization",
+        "Cu": true,
+        "Sn": true,
+        "O": true
+      },
+      "domain_evidence": [
+        "Published Cu(I)-complex ligand benchmark includes GFN2-xTB metal–ligand bond-length MAE 0.029 Å and L–Cu–L angle MAE 4.7° for its Cu benchmark set.",
+        "Published transition-metal chemistry precedent for geometry optimization and conformer searches exists, but generic GFN2 has no spin-dependent energy expression."
+      ],
+      "charge_spin_support": {
+        "charge": "Supported by tblite Calculator/ASE TBLite.",
+        "multiplicity": "ASE TBLite documents multiplicity parameter.",
+        "spin": "Ordinary GFN2-xTB does not use a spin-dependent energy expression and cannot reliably distinguish high-spin and low-spin state energies."
+      },
+      "energy_support": true,
+      "force_support": true,
+      "ase_integration": "Native documented tblite.ase.TBLite ASE calculator exposing energy, energies, forces, stress (PBC), dipole and charges.",
+      "platform_runtime": "xtb/tblite and Python bindings; CPU runtime supported, optional compiled acceleration depends on build. Version/API compatibility must be pinned at preflight.",
+      "license": "xtb and tblite source repositories declare LGPL-3.0; inspect bundled parameter and dependency notices in the exact distribution.",
+      "test_reference_evidence": [
+        {
+          "kind": "published_Cu_geometry",
+          "reference": "https://doi.org/10.1039/D3CY00083D",
+          "detail": "GFN2-xTB reported 0.029 Å Cu–L bond-length MAE and 4.7° L–Cu–L angle MAE on the paper's Cu(I) benchmark set; not Sn-specific and not a multi-spin energy benchmark."
+        },
+        {
+          "kind": "published_spin_limitation",
+          "reference": "https://doi.org/10.1002/jcc.27185",
+          "detail": "Paper states standard GFNn-xTB cannot properly differentiate high-spin and low-spin TM-complex states; the shortcoming motivates spin-polarized variants."
+        }
+      ],
+      "limitations": [
+        "Not acceptable for ranking multiplicities or spin states.",
+        "Cu(I) benchmark is a limited benchmark set; its metrics do not certify Cu(II)/mixed-valence, Sn–O, supported-cluster or project-relative-energy performance.",
+        "Do not infer accuracy from broad element parametrization."
+      ],
+      "pipeline_integration": "No xTB calculator provider is registered in the audited Pipeline runtime.",
+      "status": "PLANNABLE_ONLY",
+      "capability_decisions": {
+        "geometry_search": "CONDITIONAL_GO_ONLY_FOR_FIXED_SPIN_EXPLORATION; use spGFN2 instead for the target multi-spin systems",
+        "local_optimization": "CONDITIONAL_GO_FOR_FIXED_TOPOLOGY_SINGLE_STATE_PREOPT_ONLY",
+        "physical_energy_ranking": "NO_GO_FOR_SPIN_OR_PROJECT_ENERGY_RANKING"
+      }
+    },
+    {
+      "provider_id": "xtb.spgfn2",
+      "exact_version_or_model": "Spin-polarized GFN2-xTB (spGFN2-xTB); implemented in tblite and available through xtb integration. xtb release notes record spin-polarization support from v6.6.1; v6.7.1 is the latest tagged release surfaced at retrieval. Pin exact tblite/xtb build before use.",
+      "element_coverage": {
+        "spGFN_spin_parameter_atomic_number_ranges": [
+          "1–56",
+          "72–86"
+        ],
+        "Cu": true,
+        "Sn": true,
+        "O": true,
+        "coverage_basis": "Cu Z=29 and Sn Z=50 fall inside the reported spin-parameter ranges."
+      },
+      "domain_evidence": [
+        "Peer-reviewed TM90S benchmark: 90 transition-metal complexes spanning 3d/4d/5d elements, charges −4 to +3 and multiplicities 1–6; spGFNn-xTB explicitly adds spin-dependent energy term.",
+        "Published work describes robust fast geometry optimization of transition-metal complexes and conformer screening; this is not specific to Sn coordination."
+      ],
+      "charge_spin_support": {
+        "charge": "Supported in tblite/xtb APIs.",
+        "multiplicity": "tblite ASE API exposes multiplicity; lower-level API exposes uhf; exact mapping must be tested and recorded.",
+        "spin": "Explicit spin-polarization correction/parameter is the defining method extension; not equivalent to every possible broken-symmetry electronic state."
+      },
+      "energy_support": true,
+      "force_support": true,
+      "ase_integration": "tblite.ase.TBLite exposes energy and forces; spin_polarization and multiplicity are documented calculator parameters.",
+      "platform_runtime": "xtb v6.6.1 or newer with tblite spin-polarization support; current release notes show v6.7.1. Python/tblite builds and native dependencies must be pinned; no project install detected.",
+      "license": "LGPL-3.0 for xtb/tblite software; exact packaged parameters and dependencies remain subject to their own notices.",
+      "test_reference_evidence": [
+        {
+          "kind": "published_spin_benchmark",
+          "reference": "https://doi.org/10.1002/jcc.27185",
+          "detail": "TM90S contains 90 HS/LS complexes across 3d, 4d and 5d transition metals, charges −4 to +3, multiplicities 1–6; spGFNn-xTB was introduced to correct standard GFNn's spin-state energy limitation."
+        },
+        {
+          "kind": "published_geometry_use",
+          "reference": "https://doi.org/10.1002/jcc.27185",
+          "detail": "The paper discusses robust fast geometry optimization of transition-metal complexes and metal-organic frameworks; this is precedent, not Cu/Sn supported-cluster validation."
+        }
+      ],
+      "limitations": [
+        "Sn (Z=50) has spin-parameter coverage, but Sn is not a 3d/4d/5d transition metal and the TM90S domain does not establish Sn–O coordination accuracy.",
+        "No direct Cu-20/SnCu-20 reference comparisons for forces or relative energies were found.",
+        "Spin-polarization support does not resolve oxidation state, ligand-field assignment, broken-symmetry coupling or donor topology automatically."
+      ],
+      "pipeline_integration": "No xTB calculator provider is registered in the audited Pipeline runtime.",
+      "status": "PLANNABLE_ONLY",
+      "capability_decisions": {
+        "geometry_search": "CONDITIONAL_GO_EXPLORATORY_ONLY",
+        "local_optimization": "CONDITIONAL_GO_FOR_FIXED_TOPOLOGY_STATE_PREOPT_ONLY",
+        "physical_energy_ranking": "NO_GO_UNTIL_CU_SN_REFERENCE_VALIDATION"
+      }
+    },
+    {
+      "provider_id": "mace.omol0",
+      "exact_version_or_model": "MACE-OMOL-0; checkpoint family mace-omol-0-extra-large (including the published 4M-subset alternative). Official foundation-model release; MACE code v0.3.14+ for model family.",
+      "element_coverage": {
+        "official_model_catalogue": "89 elements listed for the OMOL model family",
+        "dataset": "OMol25 (100M); public species inventory includes Cu (Z=29) and Sn (Z=50)",
+        "Cu": true,
+        "Sn": true,
+        "O": true
+      },
+      "domain_evidence": [
+        "Model catalogue classifies OMOL as molecules, transition metals and cations; trained on OMOL 100M at ωB97M-V/def2-TZVPD.",
+        "OMOL release training config explicitly uses total_charge_key and total_spin_key and graph-level charge/spin embeddings."
+      ],
+      "charge_spin_support": {
+        "charge": "Explicit global total-charge embedding in training; supported in inference through model graph attributes.",
+        "multiplicity": "Global total-spin embedding exists; ensure the model's spin convention matches the project's multiplicity convention before use.",
+        "spin": "Explicit spin embedding; this is materially stronger than ordinary MACE-MP/MACE-MH assumptions."
+      },
+      "energy_support": true,
+      "force_support": true,
+      "ase_integration": "MACE calculators integrate with ASE; energy and forces are normal calculator outputs. Use the model-specific loader/checkpoint and preserve charge/spin attributes.",
+      "platform_runtime": "Python, mace-torch (>=0.3.14 for family), PyTorch; CPU/CUDA device selection; large checkpoints require substantial memory. No project runtime installed/detected.",
+      "license": "Academic Software License (ASL) for model weights; MACE software repository is separately licensed. Confirm ASL scope for intended use and weight redistribution.",
+      "test_reference_evidence": [
+        {
+          "kind": "official_model_evidence",
+          "reference": "https://github.com/ACEsuit/mace-foundations/releases",
+          "detail": "OMOL-0 release states the checkpoint is trained on OMOL 100M with spin and charge embedding; distributed under ASL."
+        },
+        {
+          "kind": "dataset_species",
+          "reference": "https://materials.colabfit.org/id/DS_lcjsp7ctc1hy_0",
+          "detail": "OMol25 validation species inventory explicitly lists Cu and Sn."
+        }
+      ],
+      "limitations": [
+        "Element inclusion and general molecular training do not prove representative Cu/Sn–O donor coordination coverage or force accuracy in this project's ligand/support environment.",
+        "Training reference level ωB97M-V/def2-TZVPD differs from project CP2K PBE-D3(BJ); raw energies are not cross-comparable.",
+        "No retrieved benchmark specifically validates Cu/Sn supported-cluster relative-energy ordering or multiple-spin ordering."
+      ],
+      "pipeline_integration": "No MACE provider/model loader is registered in the audited Pipeline runtime.",
+      "status": "PLANNABLE_ONLY",
+      "capability_decisions": {
+        "geometry_search": "CONDITIONAL_GO_AS_EXPLORATORY_CANDIDATE_GENERATOR",
+        "local_optimization": "CONDITIONAL_GO_AFTER_MATCHED_FORCE_AND_GEOMETRY_BENCHMARK",
+        "physical_energy_ranking": "NO_GO_FOR_PROJECT_RANKING"
+      }
+    },
+    {
+      "provider_id": "mace.polar1",
+      "exact_version_or_model": "MACE-POLAR-1-M (`polar-1-m`, 12 Å receptive field) or MACE-POLAR-1-L (`polar-1-l`, 18 Å). Official docs require mace-torch >=0.3.16 and graph_electrostatics v0.4.4.",
+      "element_coverage": {
+        "official_model_coverage": 83,
+        "dataset": "OMol25 100M; public species inventory includes Cu (Z=29) and Sn (Z=50)",
+        "Cu": true,
+        "Sn": true,
+        "O": true
+      },
+      "domain_evidence": [
+        "MACE-POLAR-1 is trained on OMol25 (100M) at ωB97M-V hybrid DFT level.",
+        "The model adds explicit long-range electrostatics and predicts spin-resolved multipoles; this is relevant to ionic and open-shell coordination chemistry, but does not by itself prove the target coordination domain is covered."
+      ],
+      "charge_spin_support": {
+        "charge": "Global charge constraint enforced by learnable Fukui equilibration; atoms.info['charge'] in documented inference.",
+        "multiplicity": "atoms.info['spin'] documented as number of unpaired electrons + 1 (multiplicity) in inference example.",
+        "spin": "Global spin constraint enforced by learnable Fukui equilibration; spin-resolved atomic multipoles."
+      },
+      "energy_support": true,
+      "force_support": true,
+      "ase_integration": "Dedicated mace.calculators.mace_polar loader; official example returns energy and forces (stress also listed).",
+      "platform_runtime": "mace-torch >=0.3.16, graph_electrostatics v0.4.4, Python/PyTorch; CPU or CUDA supported; checkpoint storage and memory scale with model size. No project runtime installed/detected.",
+      "license": "Model foundation releases identify ASL distribution; verify exact checkpoint and dependency licenses and intended commercial/redistribution rights.",
+      "test_reference_evidence": [
+        {
+          "kind": "official_model_evidence",
+          "reference": "https://mace-docs.readthedocs.io/en/latest/guide/polar_mace.html",
+          "detail": "Official docs describe arbitrary global charge/spin constraints, spin-resolved atomic multipoles, OMol25 100M training, and an ASE energy/force API."
+        },
+        {
+          "kind": "dataset_species",
+          "reference": "https://materials.colabfit.org/id/DS_lcjsp7ctc1hy_0",
+          "detail": "OMol25 validation species inventory explicitly lists Cu and Sn."
+        }
+      ],
+      "limitations": [
+        "Newer architecture and long-range electrostatics improve physical representation but do not guarantee Cu/Sn supported-cluster transferability.",
+        "Training reference differs from the project's PBE-D3(BJ) protocol.",
+        "No retrieved head-to-head Cu/Sn coordination benchmark, matched force test, or project-relative-energy validation.",
+        "Model/API versions and exact checkpoint SHA must be pinned before any use."
+      ],
+      "pipeline_integration": "No MACE provider/model loader is registered in the audited Pipeline runtime.",
+      "status": "PLANNABLE_ONLY",
+      "capability_decisions": {
+        "geometry_search": "CONDITIONAL_GO_AS_HIGH_PRIORITY_EXPLORATORY_CANDIDATE",
+        "local_optimization": "CONDITIONAL_GO_AFTER_MATCHED_FORCE_AND_GEOMETRY_BENCHMARK",
+        "physical_energy_ranking": "NO_GO_FOR_PROJECT_RANKING"
+      }
+    },
+    {
+      "provider_id": "mace.mh1",
+      "exact_version_or_model": "MACE-MH-1; model identifier mh-1; head `omol` is the relevant molecular/organometallic head. MACE release v0.3.15; weights from mace-foundations.",
+      "element_coverage": {
+        "official_model_coverage": 89,
+        "Cu": true,
+        "Sn": true,
+        "O": true
+      },
+      "domain_evidence": [
+        "MACE v0.3.15 release describes OMAT-24 pretraining and six fine-tuning heads including `omol` (ωB97M-VV10), `oc20_usemppbe`, `spice_wB97M`, `rgd1_b3lyp` and others.",
+        "The `omol` head provides molecular/organometallic domain evidence, not a Cu/Sn project-specific validation."
+      ],
+      "charge_spin_support": {
+        "charge": "No sufficient evidence found that the released mh-1 `omol` inference head exposes and was trained with the exact charge conditioning required here; treat as unresolved.",
+        "multiplicity": "No sufficient model-card evidence found for exact spin/multiplicity conditioning for this head; treat as unresolved.",
+        "spin": "Do not assume total-charge/spin support from MACE framework features or LAMMPS tensor-shape fixes."
+      },
+      "energy_support": true,
+      "force_support": true,
+      "ase_integration": "MACE foundation loader supports mh-1 with head selection; MACE calculators provide ASE energy/force interface.",
+      "platform_runtime": "MACE code v0.3.15 or compatible; Python/PyTorch; exact head/model SHA and dependencies must be pinned.",
+      "license": "ASL for MACE foundation weights; check exact model release terms.",
+      "test_reference_evidence": [
+        {
+          "kind": "official_model_release",
+          "reference": "https://github.com/ACEsuit/mace/releases",
+          "detail": "MACE-MH-1 release documents 89 elements, six heads and molecular/organometallic OMOL head."
+        }
+      ],
+      "limitations": [
+        "Charge/spin input semantics for the exact published mh-1/omol head are not established by the reviewed model card; do not infer from general MACE support.",
+        "No specific Cu/Sn coordination force or relative-energy benchmark was retrieved.",
+        "Do not use the default `omat_pbe` head for molecular organometallic coordination merely because it has broad element coverage."
+      ],
+      "pipeline_integration": "No MACE provider/model loader is registered in the audited Pipeline runtime.",
+      "status": "UNVERIFIED",
+      "capability_decisions": {
+        "geometry_search": "NO_GO_UNTIL_CHARGE_SPIN_AND_HEAD_VALIDATION",
+        "local_optimization": "NO_GO_UNTIL_CHARGE_SPIN_AND_HEAD_VALIDATION",
+        "physical_energy_ranking": "NO_GO"
+      }
+    },
+    {
+      "provider_id": "mace.mp0",
+      "exact_version_or_model": "MACE-MP-0 family (e.g. mace_mp medium/large checkpoints); exact checkpoint revision must be pinned when selected.",
+      "element_coverage": {
+        "official_model_coverage": 89,
+        "Cu": true,
+        "Sn": true,
+        "O": true
+      },
+      "domain_evidence": [
+        "MPTrj-trained bulk-crystal model; official documentation describes 1.6M bulk crystals and a materials target domain.",
+        "No molecular/coordination-specific evidence identified for Cu/Sn ligand complexes."
+      ],
+      "charge_spin_support": {
+        "charge": "No project-relevant global charge conditioning established.",
+        "multiplicity": "No project-relevant spin/multiplicity conditioning established.",
+        "spin": "Not suitable for multi-spin molecular coordination workflows based on available model definition."
+      },
+      "energy_support": true,
+      "force_support": true,
+      "ase_integration": "Official MACE ASE calculator support.",
+      "platform_runtime": "Python/PyTorch/MACE; CPU/CUDA.",
+      "license": "MACE-MP foundation weights are listed as MIT in official foundation model catalogue; verify exact checkpoint provenance.",
+      "test_reference_evidence": [
+        {
+          "kind": "official_model_domain",
+          "reference": "https://github.com/ACEsuit/mace-foundations",
+          "detail": "MPTrj dataset contains 1.6M bulk-crystal configurations; domain is materials/bulk."
+        }
+      ],
+      "limitations": [
+        "Bulk-only training domain is not evidence for finite molecular coordination chemistry.",
+        "Element presence of Cu/Sn is not enough to establish ligand bond, oxidation-state, spin or cluster transferability."
+      ],
+      "pipeline_integration": "No MACE provider/model loader is registered in the audited Pipeline runtime.",
+      "status": "UNSUPPORTED",
+      "capability_decisions": {
+        "geometry_search": "NO_GO",
+        "local_optimization": "NO_GO",
+        "physical_energy_ranking": "NO_GO"
+      }
+    },
+    {
+      "provider_id": "mace.off23",
+      "exact_version_or_model": "MACE-OFF23 small/medium/large checkpoints.",
+      "element_coverage": {
+        "official_model_coverage": 10,
+        "Cu": false,
+        "Sn": false,
+        "O": true
+      },
+      "domain_evidence": [
+        "Official model catalogue describes neutral organic chemistry trained on SPICE v1; does not include Cu or Sn."
+      ],
+      "charge_spin_support": {
+        "charge": "Neutral-organic domain only; not a charged metal complex model.",
+        "multiplicity": "No applicable transition-metal multiplicity support.",
+        "spin": "Not applicable to target open-shell Cu/Sn coordination."
+      },
+      "energy_support": true,
+      "force_support": true,
+      "ase_integration": "MACE ASE calculator.",
+      "platform_runtime": "Python/PyTorch/MACE; CPU/CUDA.",
+      "license": "ASL for model weights according to official MACE model catalogue.",
+      "test_reference_evidence": [
+        {
+          "kind": "official_model_domain",
+          "reference": "https://github.com/ACEsuit/mace",
+          "detail": "MACE-OFF23 is listed as a 10-element neutral organic chemistry model."
+        }
+      ],
+      "limitations": [
+        "Cu and Sn are outside the model element domain; cannot be applied to the target system."
+      ],
+      "pipeline_integration": "No MACE provider/model loader is registered in the audited Pipeline runtime.",
+      "status": "UNSUPPORTED",
+      "capability_decisions": {
+        "geometry_search": "NO_GO",
+        "local_optimization": "NO_GO",
+        "physical_energy_ranking": "NO_GO"
+      }
+    },
+    {
+      "provider_id": "xtb.gfn1",
+      "exact_version_or_model": "GFN1-xTB; available in xtb/tblite family. Pin exact package/build at runtime; latest xtb release surfaced is v6.7.1.",
+      "element_coverage": {
+        "atomic_number_range": "GFN1-xTB broad parameter coverage; exact per-element parameter availability must be checked in installed build.",
+        "Cu": true,
+        "Sn": true,
+        "O": true
+      },
+      "domain_evidence": [
+        "GFN1-xTB has precedent for transition-metal geometry exploration, but the cited Cu-ligand benchmark reports larger geometry errors than GFN2-xTB."
+      ],
+      "charge_spin_support": {
+        "charge": "Supported via xtb/tblite.",
+        "multiplicity": "tblite ASE supports multiplicity.",
+        "spin": "Ordinary GFN1-xTB is not spin-polarized; use spGFN1 for explicit spin-dependent energies."
+      },
+      "energy_support": true,
+      "force_support": true,
+      "ase_integration": "tblite ASE calculator exposes energy and forces.",
+      "platform_runtime": "xtb/tblite Fortran library and Python bindings; exact build/version not detected.",
+      "license": "LGPL-3.0 for xtb/tblite software; inspect parameter/dependency notices.",
+      "test_reference_evidence": [
+        {
+          "kind": "published_Cu_geometry",
+          "reference": "https://doi.org/10.1039/D3CY00083D",
+          "detail": "GFN1-xTB reported 0.073 Å Cu–L bond-length MAE and 4.6° L–Cu–L angle MAE on the paper's Cu benchmark set."
+        }
+      ],
+      "limitations": [
+        "No spin-state energy ordering; lower Cu–L bond-length accuracy than GFN2 in the cited limited benchmark.",
+        "No Sn-specific validation."
+      ],
+      "pipeline_integration": "No xTB provider registered in Pipeline.",
+      "status": "PLANNABLE_ONLY",
+      "capability_decisions": {
+        "geometry_search": "LOW_PRIORITY_EXPLORATORY_ONLY",
+        "local_optimization": "CONDITIONAL_PREOPT_ONLY",
+        "physical_energy_ranking": "NO_GO"
+      }
+    }
+  ],
+  "promotion_requirements": [
+    "Pin exact executable/package versions, model weight identifier and SHA-256, model head, API semantics and all runtime dependencies.",
+    "Build a frozen CP2K reference set from existing approved project structures only; do not create new chemistry or submit new calculations within this audit.",
+    "Cover both Cu-20 and SnCu-20, Cu–O and Sn–O donor environments, representative coordination numbers/geometries, charge states and every approved multiplicity.",
+    "Compare metal–donor distances, coordination angles, topology retention, per-atom force RMSE/MAE, optimizer convergence/failure rates and post-preoptimization CP2K reoptimization.",
+    "For physical ranking, compare matched relative energies within the same stoichiometry/charge/state and explicit reaction cycles; quantify rank correlation, pairwise ordering errors and spin-state ordering against the existing CP2K reference.",
+    "Verify model/license terms, redistribution restrictions and target CPU/GPU runtime; no implicit inference from an ASE calculator interface.",
+    "Do not set VERIFIED until owner-approved acceptance criteria and the complete evidence package are reviewed."
+  ],
+  "exclusions": [
+    "No DFT/HPC calculations or experiments were run or submitted.",
+    "No provider source code, registry, approved CP2K protocol or verification status was changed.",
+    "STK placement/construction potentials and heuristic scores are not physical energies."
+  ],
+  "references": {
+    "sources": [
+      {
+        "id": "mace_release_0315",
+        "title": "MACE v0.3.15 release notes (MACE-MH-1)",
+        "url": "https://github.com/ACEsuit/mace/releases",
+        "type": "official_release"
+      },
+      {
+        "id": "mace_foundations",
+        "title": "ACEsuit MACE foundation model catalogue",
+        "url": "https://github.com/ACEsuit/mace-foundations",
+        "type": "official_model_catalogue"
+      },
+      {
+        "id": "mace_omol_release",
+        "title": "MACE-OMOL-0 release; OMOL 100M with charge/spin embeddings; ASL",
+        "url": "https://github.com/ACEsuit/mace-foundations/releases",
+        "type": "official_release"
+      },
+      {
+        "id": "mace_polar_docs",
+        "title": "MACE-POLAR-1 architecture, charge/spin handling, API and runtime requirements",
+        "url": "https://mace-docs.readthedocs.io/en/latest/guide/polar_mace.html",
+        "type": "official_documentation"
+      },
+      {
+        "id": "omol25_species",
+        "title": "OMol25 validation dataset species inventory (Cu and Sn listed)",
+        "url": "https://materials.colabfit.org/id/DS_lcjsp7ctc1hy_0",
+        "type": "dataset_inventory"
+      },
+      {
+        "id": "tblite_ase",
+        "title": "tblite ASE calculator: energy/forces, charge, multiplicity and spin_polarization",
+        "url": "https://tblite.readthedocs.io/en/latest/users/ase.html",
+        "type": "official_documentation"
+      },
+      {
+        "id": "tblite_api",
+        "title": "tblite Python API and GFN2 parameter coverage through Z=86",
+        "url": "https://tblite.readthedocs.io/en/latest/api/python.html",
+        "type": "official_documentation"
+      },
+      {
+        "id": "xtb_release",
+        "title": "Grimme xtb releases (v6.7.1; spin-polarization release history)",
+        "url": "https://github.com/grimme-lab/xtb/releases",
+        "type": "official_release"
+      },
+      {
+        "id": "spgfn_paper",
+        "title": "Neugebauer et al. 2023, spin-polarized GFNn-xTB and TM90S",
+        "url": "https://doi.org/10.1002/jcc.27185",
+        "type": "peer_reviewed_paper"
+      },
+      {
+        "id": "cu_benchmark",
+        "title": "High-throughput computational workflow for ligand discovery in catalysis with the CSD",
+        "url": "https://doi.org/10.1039/D3CY00083D",
+        "type": "peer_reviewed_paper"
+      },
+      {
+        "id": "cp2k_geo",
+        "title": "CP2K geometry and cell optimization manual",
+        "url": "https://manual.cp2k.org/trunk/methods/optimization/geometry.html",
+        "type": "official_documentation"
+      },
+      {
+        "id": "cp2k_troubleshoot",
+        "title": "CP2K troubleshooting: CHARGE/MULTIPLICITY and UKS/LSD",
+        "url": "https://manual.cp2k.org/trunk/getting-started/troubleshooting.html",
+        "type": "official_documentation"
+      },
+      {
+        "id": "mace_repo",
+        "title": "MACE code repository and supported v0.3.x line",
+        "url": "https://github.com/ACEsuit/mace",
+        "type": "official_repository"
+      }
+    ],
+    "repository_files": [
+      {
+        "path": "projects/corr_dft_v4_1/project_profile.json",
+        "url": "https://github.com/Tuzhidingdong/Computation--pipeline/blob/integration/manifest-prepared-input-handoff-20261130/projects/corr_dft_v4_1/project_profile.json"
+      },
+      {
+        "path": "pipeline_contracts/scientific_planning/engines/capability_registry.json",
+        "url": "https://github.com/Tuzhidingdong/Computation--pipeline/blob/integration/manifest-prepared-input-handoff-20261130/pipeline_contracts/scientific_planning/engines/capability_registry.json"
+      },
+      {
+        "path": "pipeline_contracts/scientific_planning/plugin_registry.py",
+        "url": "https://github.com/Tuzhidingdong/Computation--pipeline/blob/integration/manifest-prepared-input-handoff-20261130/pipeline_contracts/scientific_planning/plugin_registry.py"
+      },
+      {
+        "path": "docs/REAL_CP2K_HPC_INTEGRATION.md",
+        "url": "https://github.com/Tuzhidingdong/Computation--pipeline/blob/integration/manifest-prepared-input-handoff-20261130/docs/REAL_CP2K_HPC_INTEGRATION.md"
+      },
+      {
+        "path": "docs/qa/CP2K_DFT_UPSTREAM_SOURCE_AUDIT_20261129.md",
+        "url": "https://github.com/Tuzhidingdong/Computation--pipeline/blob/integration/manifest-prepared-input-handoff-20261130/docs/qa/CP2K_DFT_UPSTREAM_SOURCE_AUDIT_20261129.md"
+      }
+    ]
+  }
+}
