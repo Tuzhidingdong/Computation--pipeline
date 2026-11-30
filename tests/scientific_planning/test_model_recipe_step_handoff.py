@@ -315,7 +315,9 @@ def test_tampered_seed_bytes_block_downstream_acat_invocation(tmp_path, monkeypa
     def tamper_then_resolve(root, recipe_sha, project_run_id, binding):
         manifest = json.loads((root / "step_output_manifest.json").read_text(encoding="utf-8"))
         entry = next(item for item in manifest["outputs"] if item["step_id"] == binding["step_id"])
-        (root / entry["relative_path"]).write_bytes(b"tampered after seed step")
+        output_path = root / entry["relative_path"]
+        original_bytes = output_path.read_bytes()
+        output_path.write_bytes(bytes([original_bytes[0] ^ 0x01]) + original_bytes[1:])
         return original_resolve(root, recipe_sha, project_run_id, binding)
 
     monkeypatch.setattr(adapter, "_resolve_step_output_source", tamper_then_resolve)
