@@ -128,6 +128,7 @@ def _synthetic_recipe(stk) -> dict:
                 {"vertex_id": 3, "placement_id": "L3-site-3", "building_block_id": "L3"},
             ],
             "axial_ligands": [],
+            "required_axial_ligands": [],
         },
     }
 
