@@ -13,6 +13,7 @@ import importlib.metadata
 import importlib.util
 import json
 import math
+import traceback
 from pathlib import Path
 from typing import Any, Literal, NotRequired, TypedDict
 
@@ -1082,6 +1083,9 @@ def build_explicit_coordination_complex(
             "plugin": PLUGIN_ID,
             "status": "FAILED",
             "errors": [f"{type(exc).__name__}: {exc}"],
+            "diagnostics": {
+                "traceback": traceback.format_exc(),
+            },
             "artifacts": [],
             "provenance": {
                 "stk_version": _installed_stk_version(),
