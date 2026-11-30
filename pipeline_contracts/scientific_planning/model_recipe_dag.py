@@ -373,7 +373,17 @@ def validate_model_recipe_dag(
                 dependencies = descriptor.get("dependencies", [])
                 if any(not isinstance(dep, Mapping) or dep.get("status") != "VERIFIED" for dep in dependencies):
                     raise ValueError(f"{step_id} is marked EXECUTABLE with an unverified runtime dependency")
+                if dict(step.get("limits") or {}) != dict(descriptor.get("limits") or {}):
+                    raise ValueError(f"{step_id} execution limits do not match the registered capability descriptor")
 
+        provenance_contract = step.get("provenance_contract")
+        if (
+            not isinstance(provenance_contract, list)
+            or not provenance_contract
+            or len(provenance_contract) != len(set(provenance_contract))
+            or any(not isinstance(item, str) or not item.strip() for item in provenance_contract)
+        ):
+            raise ValueError(f"{step_id}.provenance_contract must declare unique lineage/receipt requirements")
         outputs = step.get("output_bindings")
         if not isinstance(outputs, list) or not outputs:
             raise ValueError(f"{step_id}.output_bindings must contain at least one typed output")
@@ -389,6 +399,10 @@ def validate_model_recipe_dag(
             for field in ("artifact_role", "data_type", "format_id", "schema_version", "candidate_state", "validator_operation_id"):
                 if not isinstance(output.get(field), str) or not output[field].strip():
                     raise ValueError(f"{step_id}.{output_name}.{field} is required")
+            if output.get("provenance_requirements") != provenance_contract:
+                raise ValueError(f"{step_id}.{output_name} provenance_requirements must match the step provenance_contract")
+            if output.get("candidate_state") == "APPROVED":
+                raise ValueError(f"{step_id}.{output_name} cannot be marked APPROVED by the Planner")
             output_index[output_name] = output
         outputs_by_step[step_id] = output_index
         expected = step.get("expected_artifacts")
