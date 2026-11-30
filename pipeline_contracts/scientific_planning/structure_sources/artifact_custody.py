@@ -470,6 +470,25 @@ def _normalise_evidence_ref_candidate(
             if not _is_sha256(digest) or digest.lower() != source_sha256:
                 raise ValueError("EvidenceRef candidate source_hashes must retain the original source-byte SHA-256")
 
+    source_artifact_ids = candidate.get("source_artifact_ids")
+    if source_artifact_ids is not None:
+        if (
+            not isinstance(source_artifact_ids, (list, tuple))
+            or not source_artifact_ids
+            or any(not isinstance(item, str) or not item.strip() for item in source_artifact_ids)
+            or len(source_artifact_ids) != len(set(source_artifact_ids))
+        ):
+            raise ValueError("EvidenceRef candidate.source_artifact_ids must be unique non-empty IDs")
+        if source_hashes is not None and set(source_artifact_ids) != set(source_hashes):
+            raise ValueError("EvidenceRef candidate source_artifact_ids and source_hashes keys must match")
+
+    contract_id = candidate.get("contract_id")
+    contract_version = candidate.get("contract_version")
+    if contract_id is not None and contract_id != "pipeline_contracts.models.EvidenceRef":
+        raise ValueError("EvidenceRef candidate declares an unsupported contract_id")
+    if contract_version is not None and contract_version != "1.0.0":
+        raise ValueError("EvidenceRef candidate declares an unsupported contract_version")
+
     candidate["evidence_id"] = evidence_id.strip()
     candidate["source_locator"] = source_uri
     _canonical_json(candidate)
