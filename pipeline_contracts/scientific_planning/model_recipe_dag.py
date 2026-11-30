@@ -834,6 +834,10 @@ def validate_model_recipe_dag(
             elif source_kind == "ARTIFACT_METADATA":
                 if str(source.get("artifact_id") or "") not in artifacts:
                     raise ValueError(f"{step_id}.{path} does not reference a recipe source Artifact")
+            elif source_kind == "STRUCTURE_REFERENCE":
+                ids = source.get("evidence_ids")
+                if not isinstance(ids, list) or not ids or any(item not in evidence for item in ids):
+                    raise ValueError(f"{step_id}.{path} does not resolve to source-backed lattice/structure reference EvidenceRefs")
             elif source_kind == "OPERATION_DEFAULT":
                 if not step.get("operation_descriptor_ref"):
                     raise ValueError(f"{step_id}.{path} OPERATION_DEFAULT requires a pinned operation descriptor")
