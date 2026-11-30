@@ -1237,7 +1237,21 @@ def plan_model_recipe_from_context(
         ))
         route_status = "PLANNABLE_ONLY"
 
-    if semantic_context is not None:
+    if semantic_context is not None and semantic_context.get("scope_status") == "NOT_SELECTED":
+        # Preserve the established Task 1/Task 2 model-family decision path.
+        # ComponentPlan is activated only after the user records an explicit
+        # target scope; its lower-level compiler still fail-closes on missing
+        # or stale Selection when invoked directly.
+        semantic_component_plan_result = {
+            "status": "WAITING_FOR_STRUCTURE_SELECTION",
+            "component_plan": None,
+            "blockers": [{
+                "code": "STRUCTURE_SELECTION_REQUIRED",
+                "message": "ComponentPlan compilation is deferred until the existing Project Run records an explicit target Selection.",
+            }],
+            "provider": {"status": "NOT_CALLED"},
+        }
+    elif semantic_context is not None:
         from .semantic_component_plan import compile_component_plan
 
         semantic_component_plan_result = compile_component_plan(
