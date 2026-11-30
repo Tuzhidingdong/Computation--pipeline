@@ -8,6 +8,7 @@ import pytest
 
 from pipeline_contracts.project_pipeline import ProjectPipeline, _write_json
 from pipeline_contracts.scientific_planning.manifest_adapter import adapt_manifest_for_scientific_planning
+from pipeline_contracts.scientific_planning.planning_orchestrator import _candidate_topology_review_contract
 from projects.corr_dft_v4_1.model_plugin.review import build_review_package
 
 
@@ -199,5 +200,58 @@ def test_multi_target_parent_requires_independent_child_run_approvals(tmp_path):
             )
         assert pipeline.lifecycle.stage(run_id, "MODEL_APPROVAL")["status"] == "AWAITING_APPROVAL"
         assert pipeline.lifecycle.stage(run_id, "MODEL_ARTIFACT_FREEZE")["status"] == "PENDING"
+    finally:
+        pipeline.close()
+
+def test_topology_contract_requires_confirmed_exact_evidence_and_exact_atom_identity(tmp_path):
+    pipeline, run_id, _structure_path, _pipeline_result = _review_ready_run(tmp_path)
+    try:
+        manifest_path = pipeline._run_root(run_id) / "manifest.json"
+        manifest = pipeline.lifecycle.manifest(run_id)
+        task1 = adapt_manifest_for_scientific_planning(
+            manifest,
+            project_id="synthetic-topology-project",
+            project_run_id=run_id,
+            manifest_sha256=hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+        )
+        refs = task1["evidence_refs"]
+        assert refs
+
+        recipe = {
+            "topology": {
+                "representation": "explicit_bond_graph",
+                "atoms": [
+                    {"atom_id": "Cu1", "element": "Cu"},
+                    {"atom_id": "O1", "element": "O"},
+                ],
+                "bonds": [{"atom1": "Cu1", "atom2": "O1", "kind": "coordination"}],
+            },
+            "validation_contract": {
+                "topology_evidence_status": "CONFIRMED",
+                "topology_source_evidence_refs": refs,
+            },
+        }
+        structure_mapping = {
+            "arrays": {"atom_id": ["Cu1", "O1"]},
+            "species": ["Cu", "O"],
+        }
+        accepted = _candidate_topology_review_contract(recipe, structure_mapping, refs)
+        assert accepted["topology_status"] == "ESTABLISHED"
+        assert accepted["topology_source_evidence_refs"] == refs
+
+        unconfirmed = _candidate_topology_review_contract(recipe, structure_mapping, [])
+        assert unconfirmed["topology_status"] == "NOT_ESTABLISHED"
+        assert unconfirmed["topology_source_evidence_refs"] == []
+
+        mismatched_atoms = _candidate_topology_review_contract(
+            recipe,
+            {"arrays": {"atom_id": ["Cu1", "O2"]}, "species": ["Cu", "O"]},
+            refs,
+        )
+        assert mismatched_atoms["topology_status"] == "NOT_ESTABLISHED"
+        assert any(
+            "do not exactly match" in item
+            for item in mismatched_atoms["topology_review_diagnostics"]
+        )
     finally:
         pipeline.close()
