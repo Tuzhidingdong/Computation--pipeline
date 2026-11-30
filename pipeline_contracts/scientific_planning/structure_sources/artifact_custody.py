@@ -918,6 +918,15 @@ def register_source_bytes(
             f"Data_analysis detected format {verified.format_id!r}, expected {source_format!r}"
         )
 
+    initial_observation_body = {
+        "query_context": query_record,
+        "retrieved_at_utc": retrieved_at,
+        "source_metadata": metadata_record,
+        "source_evidence_ref": evidence,
+    }
+    initial_observation = dict(initial_observation_body)
+    initial_observation["observation_sha256"] = _json_sha256(initial_observation_body)
+
     entry = {
         "source_reference_key": key,
         "source_record_id": record_id,
@@ -931,6 +940,7 @@ def register_source_bytes(
         "source_descriptor": descriptor,
         "source_descriptor_sha256": _json_sha256(descriptor),
         "source_evidence_ref": evidence,
+        "observations": [initial_observation],
         "data_analysis_api": dict(binding.metadata),
         "registration_manifest": {
             "batch_id": manifest.get("batch_id"),
