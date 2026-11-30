@@ -220,13 +220,18 @@ class STKAssemblySpec:
 
         if "axial_ligands" not in recipe or not isinstance(recipe["axial_ligands"], list):
             raise STKBuilderError("axial_ligands must be explicitly declared; omission is not equivalent to none")
+        if "required_axial_ligands" not in recipe or not isinstance(recipe["required_axial_ligands"], list):
+            raise STKBuilderError(
+                "required_axial_ligands must be explicitly declared from the target recipe/evidence; "
+                "an omitted axial component declaration is not equivalent to none"
+            )
         if recipe["axial_ligands"]:
             components = [str(item.get("component", "unknown")) for item in recipe["axial_ligands"] if isinstance(item, Mapping)]
             raise STKBuilderError(
                 "STK_UNSUPPORTED_AXIAL_LIGAND: Paddlewheel provider cannot safely attach axial components "
                 f"({', '.join(components) or 'unspecified'}); target remains blocked"
             )
-        if recipe.get("required_axial_ligands"):
+        if recipe["required_axial_ligands"]:
             required_names = [
                 str(item.get("component", "unknown")) for item in recipe["required_axial_ligands"]
                 if isinstance(item, Mapping)
@@ -566,18 +571,10 @@ def build_stk_candidates(
                 f"{candidate_id}: atom-count mismatch; STK built {len(atoms)}, recipe expects {spec.expected['atom_count']}"
             )
         if composition != dict(spec.expected["composition"]):
-            has_sn_metal = any(
-                str(metal_defs[m["building_block_id"]]["element"]).casefold() == "sn"
-                for m in recipe["metals"]
-            )
-            if has_sn_metal and "H" in spec.expected["composition"]:
-                raise STKBuilderError(
-                    f"{candidate_id}: STK_ASSEMBLY_COMPOSITION_MISMATCH; expected composition includes atoms not "
-                    "provided by the declared building blocks. SnCu-20's H2O component cannot be omitted; "
-                    "an evidenced axial-water extension is not supported by this provider."
-                )
             raise STKBuilderError(
-                f"{candidate_id}: element composition mismatch; STK built {composition}, expected {dict(spec.expected['composition'])}"
+                f"{candidate_id}: element composition mismatch; STK built {composition}, expected {dict(spec.expected['composition'])}. "
+                "Check that every required component, including any source-declared H2O, is explicitly represented; "
+                "axial ligands are not supported by this provider."
             )
         formula = Atoms(numbers=[atom.get_atomic_number() for atom in atoms]).get_chemical_formula(mode="hill")
         if formula != str(spec.expected["formula"]):
