@@ -500,14 +500,3 @@ def test_fragment_seed_must_map_all_atoms_before_any_candidate_output(tmp_path: 
     assert result["status"] == "FAILED", result
     assert result["errors"]
     assert not output.exists()
-
-def test_fragment_seed_must_map_all_atoms_before_any_candidate_output(tmp_path: Path):
-    coordination_recipe = _fragment_seed_recipe(tmp_path)
-    recipe = _planned_recipe(coordination_recipe)
-    contract = recipe["construction_steps"][0]["parameters"]["coordination_complex_recipe"]
-    contract["ligands"][0]["seed_atom_ids"].pop()
-    output = tmp_path / "rejected-incomplete-seed-map"
-    result = execute_model_recipe(recipe, output_dir=output)
-    assert result["status"] == "IMPLEMENTATION_GAP", result
-    assert result["candidate_structures"] == []
-    assert not output.exists()
