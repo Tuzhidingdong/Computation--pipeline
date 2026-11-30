@@ -156,9 +156,9 @@
         "max_icosahedron_shells": { "type": "integer", "minimum": 1 },
         "max_decahedron_p": { "type": "integer", "minimum": 1 },
         "max_decahedron_q": { "type": "integer", "minimum": 1 },
-        "max_decahedron_r": { "type": "integer", "minimum": 1 },
+        "max_decahedron_r": { "type": "integer", "minimum": 0 },
         "max_octahedron_length": { "type": "integer", "minimum": 1 },
-        "max_octahedron_cutoff": { "type": "integer", "minimum": 1 },
+        "max_octahedron_cutoff": { "type": "integer", "minimum": 0 },
         "max_candidates": { "type": "integer", "minimum": 1 },
         "max_constructor_calls": { "type": "integer", "minimum": 1 },
         "max_target_atoms": { "type": "integer", "minimum": 1 }
@@ -245,11 +245,11 @@
         "composition_evidence_id": { "type": "string", "minLength": 1 },
         "count_probe": {
           "type": "object", "additionalProperties": false,
-          "required": ["lattice_constant_angstrom", "meaning", "physical_geometry_generated"],
+          "required": ["lattice_constant_angstrom", "meaning", "coordinates_exported"],
           "properties": {
             "lattice_constant_angstrom": { "type": "number", "exclusiveMinimum": 0 },
             "meaning": { "enum": ["NON_PHYSICAL_UNIT_SCALE_FOR_ATOM_COUNT_ONLY", "SOURCE_BACKED_LATTICE_REFERENCE"] },
-            "physical_geometry_generated": { "const": false }
+            "coordinates_exported": { "const": false }
           }
         },
         "additional_evidence_ids": { "type": "array", "uniqueItems": true, "items": { "type": "string" } }
