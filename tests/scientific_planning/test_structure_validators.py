@@ -6,6 +6,7 @@ import hashlib
 import json
 import runpy
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -20,14 +21,23 @@ def _reader(records: dict[str, bytes]):
     def read_artifact(project_root, artifact_id, expected_sha256=None):
         payload = records[artifact_id]
         digest = hashlib.sha256(payload).hexdigest()
-        return {
-            "artifact_id": artifact_id,
-            "content_bytes": payload,
-            "sha256": digest,
-            "byte_size": len(payload),
-            "read_back_verified": True,
-            "classification": "SYNTHETIC_TEST_API_SEAM",
-        }
+        return SimpleNamespace(
+            artifact_id=artifact_id,
+            content_bytes=payload,
+            sha256=digest,
+            byte_size=len(payload),
+            format_id="sdf",
+            format_metadata={"extension": "sdf", "classification": "SYNTHETIC_TEST_API_SEAM"},
+            read_back_verification={
+                "verified": True,
+                "artifact_id_resolved": True,
+                "opened_through": "SYNTHETIC_TEST_API_SEAM",
+                "sha256_verified": True,
+                "size_verified": True,
+                "sha256": digest,
+                "byte_size": len(payload),
+            },
+        )
     return read_artifact
 
 
@@ -64,7 +74,9 @@ def _source_fragment(payload: bytes, artifact_id: str, fragment_id: str, *,
         "source": {
             "artifact_id": artifact_id,
             "path": f"/synthetic-test-artifacts/{fragment_id}.sdf",
-            "format": "sdf",
+            "format_id": "sdf",
+            "format": {"extension": "sdf", "mime_type": "chemical/x-mdl-sdfile"},
+            "byte_size": len(payload),
             "sha256": hashlib.sha256(payload).hexdigest(),
         },
         "evidence_ref": {
