@@ -331,22 +331,10 @@ def _parse_source_atoms(payload: bytes, source_path: str, format_hint: str | Non
         return [atom.GetSymbol() for atom in molecule.GetAtoms()], {
             "name": "RDKit", "version": version, "license": "BSD-3-Clause",
         }, source_bonds, None
-    try:
-        from ase.io import read as ase_read
-        version = importlib.metadata.version("ase")
-    except (ImportError, importlib.metadata.PackageNotFoundError) as exc:
-        raise _Blocked(f"ASE is required to parse source format {suffix or '<unknown>'!r}") from exc
-    if not suffix:
-        raise _Blocked("source format is missing; no maintained parser can be selected")
-    try:
-        atoms = ase_read(io.StringIO(payload.decode("utf-8")), format=suffix, index=0)
-    except Exception as exc:
-        raise ValueError(f"ASE could not parse source format {suffix!r}: {exc}") from exc
-    # ASE provides maintained coordinate/identity parsing, but this generic
-    # path does not treat interatomic distances as a source-authoritative graph.
-    return atoms.get_chemical_symbols(), {
-        "name": "ASE", "version": version, "license": "LGPL-2.1-or-later",
-    }, None, None
+    raise _Blocked(
+        f"source format {suffix or '<unknown>'!r} is not in the independently tested parser set; "
+        "use RDKit for SDF/MOL or the existing COD/ASE parser for CIF"
+    )
 
 
 def _source_index(atom: Mapping[str, Any], fragment: Mapping[str, Any], position: int) -> int:
@@ -412,7 +400,10 @@ def _source_records(request: Mapping[str, Any], fragments: Sequence[Mapping[str,
         symbols, parser, bonds, source_ids = _parse_source_atoms(payload, str(source.get("path") or ""), str(hint) or None)
         hashes[f"source:{artifact_id}"] = digest
         ids.append(artifact_id)
-        parsed[fragment_id] = {"symbols": symbols, "bonds": bonds, "source_ids": source_ids}
+        parsed[fragment_id] = {
+            "symbols": symbols, "bonds": bonds, "source_ids": source_ids,
+            "parser_name": parser["name"],
+        }
         parser_versions[parser["name"]] = parser["version"]
     return hashes, sorted(set(ids)), parsed, parser_versions
 
@@ -665,6 +656,10 @@ def validate_fragment_atom_provenance(
                 source_index_by_id[source_id] = source_index
             if fragment.get("connectivity_status") == "EXPLICIT":
                 if source_bonds is None:
+                    if source_record.get("parser_name") != "ASE/COD source atom-site parser":
+                        raise _Blocked(
+                            f"FragmentRecord {fragment_id!r} format has no tested source-authoritative graph parser"
+                        )
                     # CIF atom-site coordinates are not a bond graph. An
                     # explicit FragmentRecord graph is accepted only when each
                     # bond points to a supplied source EvidenceRef or an
