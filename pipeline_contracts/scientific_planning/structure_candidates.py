@@ -18,9 +18,11 @@ from typing import Any, Mapping, Sequence, TypedDict
 
 
 COMPONENT_PLAN_SCHEMA_VERSION = "component_plan/1.0.0"
-COMPONENT_PLAN_SCHEMA_SHA256 = "232ce43e4bee106a2726b749c4573273470c35c2"
+COMPONENT_PLAN_SCHEMA_SHA256 = "5b2ae65e2dab4daca66061388e26fb28637db321"
 FRAGMENT_RECORD_SCHEMA_VERSION = "fragment_record/1.0.0"
+FRAGMENT_RECORD_SCHEMA_SHA256 = "PENDING_FRAGMENT_SCHEMA_SHA"
 CANDIDATE_SPACE_SCHEMA_VERSION = "candidate_space/1.0.0"
+CANDIDATE_SPACE_SCHEMA_SHA256 = "651bd6da50ea416e89496b5bc8e3dc1091c6ee93"
 STRUCTURE_CANDIDATE_SET_SCHEMA_VERSION = "structure_candidate_set/1.0.0"
 GENERATOR_ID = "pipeline.structure_candidate_engine"
 GENERATOR_VERSION = "1.0.0"
@@ -333,6 +335,8 @@ def _normalise_fragments(
         evidence_id = evidence_ref.get("evidence_id", evidence_ref.get("id")) if isinstance(evidence_ref, Mapping) else None
         if not isinstance(evidence_id, str) or evidence_id not in evidence:
             raise CandidateGenerationError("UNKNOWN_EVIDENCE_REF", f"{fragment_id} has no resolvable source EvidenceRef")
+        if dict(evidence_ref) != evidence[evidence_id]:
+            raise CandidateGenerationError("UNKNOWN_EVIDENCE_REF", f"{fragment_id} EvidenceRef does not exactly match its ComponentPlan reference")
         # The ComponentPlan EvidenceRef identifies the upstream document/claim;
         # the derived FragmentRecord Artifact has its own, separately verified
         # SHA-256. They are related by parser/extraction provenance, not by
@@ -373,7 +377,7 @@ def _normalise_fragments(
                 raise CandidateGenerationError("FRAGMENT_GRAPH_UNRESOLVED", f"{fragment_id}.{atom_id}.formal_charge must be integer or unknown")
             charge_prov = (
                 _provenance(atom.get("formal_charge_provenance"), evidence=evidence, decisions=decisions,
-                            label=f"{fragment_id}.{atom_id}.formal_charge", fallback_evidence_id=evidence_id)
+                            label=f"{fragment_id}.{atom_id}.formal_charge")
                 if charge is not None else {"evidence_ref_ids": [], "decision_record_ids": []}
             )
             atoms.append({
@@ -404,7 +408,6 @@ def _normalise_fragments(
             bond_prov = _provenance(
                 bond.get("provenance"), evidence=evidence, decisions=decisions,
                 label=f"{fragment_id} internal bond {left}-{right}",
-                fallback_evidence_id=evidence_id,
             )
             order = bond.get("bond_order")
             if isinstance(order, bool) or (
@@ -470,6 +473,47 @@ def _normalise_fragments(
     return fragments
 
 
+def _topology_authority_evidence_ids(plan: Mapping[str, Any], evidence: Mapping[str, Mapping[str, Any]]) -> set[str]:
+    tokens = ("topology", "coordination", "connectivity", "bond", "donor", "fragment", "structure")
+    allowed: set[str] = set()
+    facts = plan.get("source_facts", [])
+    constraints = plan.get("constraints", [])
+    parameter_sources = plan.get("parameter_sources", [])
+    for row in facts if isinstance(facts, list) else []:
+        if not isinstance(row, Mapping):
+            continue
+        field_path = str(row.get("field_path", "")).lower()
+        if any(token in field_path for token in tokens):
+            ids = row.get("evidence_ids", [])
+            if isinstance(ids, list):
+                allowed.update(str(item) for item in ids if isinstance(item, str))
+    for row in constraints if isinstance(constraints, list) else []:
+        if not isinstance(row, Mapping):
+            continue
+        field_path = str(row.get("field_path", "")).lower()
+        if row.get("source_kind") == "EVIDENCE_REF" and any(token in field_path for token in tokens):
+            ids = row.get("evidence_ids", [])
+            source_ref = row.get("source_ref")
+            if isinstance(ids, list) and isinstance(source_ref, str) and source_ref in ids:
+                allowed.add(source_ref)
+    for row in parameter_sources if isinstance(parameter_sources, list) else []:
+        if not isinstance(row, Mapping):
+            continue
+        field_path = str(row.get("parameter_path", "")).lower()
+        source_ref = row.get("source_ref")
+        if row.get("source_kind") == "EVIDENCE_REF" and isinstance(source_ref, str) and any(token in field_path for token in tokens):
+            allowed.add(source_ref)
+    unknown = allowed - set(evidence)
+    if unknown:
+        raise CandidateGenerationError("UNKNOWN_EVIDENCE_REF", f"ComponentPlan topology provenance references unknown EvidenceRefs: {sorted(unknown)}")
+    if not allowed:
+        raise CandidateGenerationError(
+            "TOPOLOGY_PROVENANCE_UNAVAILABLE",
+            "ComponentPlan has no source-backed topology/connectivity/bond/donor constraint to authorize candidate enumeration",
+        )
+    return allowed
+
+
 def _candidate_space(
     supplied: Mapping[str, Any] | None,
     *,
@@ -499,6 +543,7 @@ def _topology_variants(
     evidence: Mapping[str, Mapping[str, Any]],
     decisions: Mapping[str, Mapping[str, Any]],
     limits: Mapping[str, int],
+    authorized_evidence_ids: set[str],
 ) -> list[dict[str, Any]]:
     options = space["topology_options"]
     if len(options) > limits["max_topology_options"]:
@@ -513,6 +558,11 @@ def _topology_variants(
             raise CandidateGenerationError("TOPOLOGY_UNSUPPORTED", f"duplicate topology option_id {option_id!r}")
         option_ids.add(option_id)
         option_prov = _provenance(option.get("provenance"), evidence=evidence, decisions=decisions, label=f"topology option {option_id}")
+        if not set(option_prov["evidence_ref_ids"]).issubset(authorized_evidence_ids):
+            raise CandidateGenerationError(
+                "TOPOLOGY_PROVENANCE_NOT_AUTHORIZED",
+                f"topology option {option_id} uses EvidenceRefs not bound to a ComponentPlan topology constraint",
+            )
         slots = option.get("edge_slots", option.get("coordination_edges"))
         if not isinstance(slots, list) or not slots:
             raise CandidateGenerationError("TOPOLOGY_UNSUPPORTED", f"{option_id} has no explicit edge_slots")
@@ -543,6 +593,11 @@ def _topology_variants(
                 _provenance(slot.get("provenance"), evidence=evidence, decisions=decisions, label=f"topology slot {slot_id}")
                 if slot.get("provenance") is not None else option_prov
             )
+            if not set(slot_prov["evidence_ref_ids"]).issubset(authorized_evidence_ids):
+                raise CandidateGenerationError(
+                    "TOPOLOGY_PROVENANCE_NOT_AUTHORIZED",
+                    f"topology slot {slot_id} uses EvidenceRefs not bound to a ComponentPlan topology constraint",
+                )
             choices.append(donors)
             normalized_slots.append({
                 "slot_id": slot_id,
@@ -986,8 +1041,11 @@ def generate_structure_candidates(
             raise CandidateGenerationError("CANDIDATE_LIMIT_EXCEEDED", "atom count exceeds max_total_atoms")
         space = _candidate_space(candidate_space, plan_id=plan_id, plan_sha=plan_sha)
         candidate_space_sha = _json_sha256(dict(space))
+        authorized_topology_evidence_ids = _topology_authority_evidence_ids(component_plan, evidence)
         topologies = _topology_variants(
-            space, fragments, evidence=evidence, decisions=decisions, limits=normalized_limits,
+            space, fragments, evidence=evidence, decisions=decisions,
+            limits=normalized_limits,
+            authorized_evidence_ids=authorized_topology_evidence_ids,
         )
         electronic_options = _electronic_options(space, evidence=evidence, decisions=decisions)
         if len(topologies) * len(electronic_options) > normalized_limits["max_expanded_candidates"]:
@@ -1115,7 +1173,9 @@ def generate_structure_candidates(
                 candidate_content = {
                     "parent_component_plan_id": plan_id,
                     "parent_component_plan_sha256": plan_sha,
+                    "component_plan_schema_sha256": COMPONENT_PLAN_SCHEMA_SHA256,
                     "candidate_space_sha256": candidate_space_sha,
+                    "candidate_space_schema_sha256": CANDIDATE_SPACE_SCHEMA_SHA256,
                     "target_id": target_id,
                     "component_plan_context": component_plan_context,
                     "source_artifact_refs": artifact_refs,
@@ -1154,6 +1214,8 @@ def generate_structure_candidates(
             "parent_component_plan_id": plan_id,
             "parent_component_plan_sha256": plan_sha,
             "candidate_space_sha256": candidate_space_sha,
+            "component_plan_schema_sha256": COMPONENT_PLAN_SCHEMA_SHA256,
+            "candidate_space_schema_sha256": CANDIDATE_SPACE_SCHEMA_SHA256,
             "source_artifact_refs": artifact_refs,
             "generator": f"{GENERATOR_ID}/{GENERATOR_VERSION}",
             "limits": normalized_limits,
@@ -1175,7 +1237,9 @@ def generate_structure_candidates(
             "candidate_set_sha256": "",
             "parent_component_plan_id": plan_id,
             "parent_component_plan_sha256": plan_sha,
+            "component_plan_schema_sha256": COMPONENT_PLAN_SCHEMA_SHA256,
             "candidate_space_sha256": candidate_space_sha,
+            "candidate_space_schema_sha256": CANDIDATE_SPACE_SCHEMA_SHA256,
             "target_id": target_id,
             "status": "PARTIAL_CANDIDATES_READY" if truncated else "CANDIDATES_READY",
             "candidates": candidates,
@@ -1238,8 +1302,11 @@ def generate_structure_candidates(
 
 __all__ = [
     "CANDIDATE_SPACE_SCHEMA_VERSION",
+    "CANDIDATE_SPACE_SCHEMA_SHA256",
     "COMPONENT_PLAN_SCHEMA_VERSION",
     "COMPONENT_PLAN_SCHEMA_SHA256",
+    "FRAGMENT_RECORD_SCHEMA_SHA256",
+    "FRAGMENT_RECORD_SCHEMA_VERSION",
     "DEFAULT_LIMITS",
     "FRAGMENT_RECORD_SCHEMA_VERSION",
     "STRUCTURE_CANDIDATE_SET_SCHEMA_VERSION",
