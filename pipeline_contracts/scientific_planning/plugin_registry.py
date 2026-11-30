@@ -38,6 +38,22 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
         run_constrained_minima_hopping,
     )
     args = dict(arguments)
+    validator_operations = {
+        "validate_source_structure_provenance",
+        "validate_fragment_atom_provenance",
+        "validate_coordination_topology",
+        "validate_candidate_geometry",
+        "validate_candidate_topology",
+        "validate_geometry_report_lineage",
+        "validate_topology_report_lineage",
+    }
+    if operation in validator_operations:
+        # Import on demand through the existing ModelPluginRegistry dispatch.
+        # This keeps validators independent of Builder optional dependencies and
+        # avoids a second registry/executor or eager parser imports.
+        from . import structure_validators
+        validator = getattr(structure_validators, operation)
+        return validator(args, output_dir=output_dir)
     if operation == "load_structure_model":
         source = args["source"]
         if not isinstance(source, Mapping):
