@@ -137,13 +137,18 @@ class SyntheticDataAnalysisAPI:
 
 def _context(tmp_path: Path):
     data_root = tmp_path / "data-analysis-project"
-    run_root = tmp_path / "pipeline-output" / "run-synthetic-001"
+    project_id = "SYNTHETIC_TEST-project"
+    project_run_id = "SYNTHETIC_TEST-run-001"
+    run_root = tmp_path / "pipeline-output" / project_run_id
     data_root.mkdir()
     run_root.mkdir(parents=True)
-    (run_root / "manifest.json").write_text('{"project_id":"SYNTHETIC_TEST"}\n', encoding="utf-8")
+    (run_root / "manifest.json").write_text(
+        json.dumps({"project": {"project_id": project_id}}) + "\n",
+        encoding="utf-8",
+    )
     context = custody.ProjectRunContext(
-        project_id="SYNTHETIC_TEST-project",
-        project_run_id="SYNTHETIC_TEST-run-001",
+        project_id=project_id,
+        project_run_id=project_run_id,
         data_analysis_project_root=data_root,
         run_root=run_root,
     )
