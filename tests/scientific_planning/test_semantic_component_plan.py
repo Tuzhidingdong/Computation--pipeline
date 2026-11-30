@@ -252,7 +252,12 @@ def test_valid_component_plan_is_typed_evidence_bound_and_hash_stable():
     assert plan["plan_sha256"] == second["component_plan"]["plan_sha256"]
     assert plan["target"]["target_id"] == "SYNTHETIC_TEST-target-001"
     assert plan["composition"] == {"Xx": 1, "Yy": 1}
-    assert plan["source_facts"]
+    assert any(
+        fact["field_path"] == "composition"
+        and fact["value"] == {"Xx": 1, "Yy": 1}
+        and fact["evidence_ids"] == [EVIDENCE["evidence_id"]]
+        for fact in plan["source_facts"]
+    )
     assert plan["source_evidence_refs"] == [EVIDENCE]
     assert plan["candidate_requests"][0]["request_id"] == "candidate-request-001"
     assert plan["provenance"]["selection_sha256"] == context["structure_selection"]["selection_sha256"]
@@ -268,6 +273,123 @@ def test_valid_component_plan_is_typed_evidence_bound_and_hash_stable():
         "protonation_state",
     }
     assert not forbidden.intersection(set(_keys_deep(request_payload)))
+
+
+def test_missing_topology_intent_is_retained_as_a_required_uncertainty_slot():
+    response = _provider_output()
+    response["topology_intent"] = None
+    response["topology_evidence_ids"] = []
+    result = compile_component_plan(
+        _planning_input(), _semantic_context(),
+        operation_descriptors=structure_operation_descriptors("COORDINATION_COMPLEX"),
+        transport=_transport(response),
+    )
+    assert result["component_plan"] is not None
+    plan = result["component_plan"]
+    assert plan["status"] == "BLOCKED"
+    assert any(
+        item["field_path"] == "topology_intent"
+        and item["status"] == "MISSING"
+        and item["required_to_proceed"] is True
+        for item in plan["uncertainty_slots"]
+    )
+
+
+def test_conflicting_confirmed_source_values_are_preserved_and_blocked():
+    planning_input = _planning_input()
+    planning_input["model_requirements"].append({
+        "source_field": "composition",
+        "raw_value": {"Xx": 1, "Yy": 2},
+        "claim_status": "USER_CONFIRMED",
+        "evidence_ids": [EVIDENCE["evidence_id"]],
+    })
+    result = compile_component_plan(
+        planning_input, _semantic_context(),
+        operation_descriptors=structure_operation_descriptors("COORDINATION_COMPLEX"),
+        transport=_transport(),
+    )
+    assert result["component_plan"] is not None
+    plan = result["component_plan"]
+    composition_facts = [
+        item for item in plan["source_facts"]
+        if item["field_path"] == "composition"
+    ]
+    assert {canonical_sha256(item["value"]) for item in composition_facts} == {
+        canonical_sha256({"Xx": 1, "Yy": 1}),
+        canonical_sha256({"Xx": 1, "Yy": 2}),
+    }
+    assert plan["status"] == "BLOCKED"
+    assert any(
+        item["field_path"] == "composition" and item["status"] == "CONFLICTING"
+        for item in plan["uncertainty_slots"]
+    )
+
+
+def test_conflicting_duplicate_evidence_ids_are_rejected_before_provider_call():
+    planning_input = _planning_input()
+    conflicting = deepcopy(EVIDENCE)
+    conflicting["source_sha256"] = "a" * 64
+    planning_input["evidence_refs"].append(conflicting)
+    calls = []
+    result = compile_component_plan(
+        planning_input, _semantic_context(),
+        operation_descriptors=structure_operation_descriptors("COORDINATION_COMPLEX"),
+        transport=_transport(calls=calls),
+    )
+    assert result["component_plan"] is None
+    assert "SEMANTIC_EVIDENCE_CONFLICT" in _codes(result)
+    assert calls == []
+
+
+def test_malformed_extra_provider_field_is_rejected():
+    response = _provider_output()
+    response["unregistered_extra"] = "SYNTHETIC_TEST"
+    result = compile_component_plan(
+        _planning_input(), _semantic_context(),
+        operation_descriptors=structure_operation_descriptors("COORDINATION_COMPLEX"),
+        transport=_transport(response),
+    )
+    assert result["component_plan"] is None
+    assert "SEMANTIC_OUTPUT_INVALID" in _codes(result)
+
+
+def test_atom_specific_text_labels_and_coordinate_tuples_are_rejected():
+    response = _provider_output()
+    response["component_roles"][0]["description"] = (
+        "SYNTHETIC_TEST donor atom O1 is connected at coordinates (0.0, 1.0, 2.0)."
+    )
+    result = compile_component_plan(
+        _planning_input(), _semantic_context(),
+        operation_descriptors=structure_operation_descriptors("COORDINATION_COMPLEX"),
+        transport=_transport(response),
+    )
+    assert result["component_plan"] is None
+    assert "SEMANTIC_OUTPUT_INVALID" in _codes(result)
+
+
+def test_semantic_context_failure_does_not_fall_back_to_legacy_recipe_schema():
+    planning_input = _planning_input()
+    result = plan_model_recipe_from_context(
+        planning_input,
+        semantic_context={
+            "scope_error": "SYNTHETIC_TEST no current Inventory or Selection",
+            "project_profile": {},
+            "profile_sha256": "",
+            "structure_inventory": None,
+            "structure_selection": None,
+        },
+        semantic_transport=_transport(),
+    )
+    recipe = result["model_recipe"]
+    assert recipe is not None
+    validate_object(recipe, "ModelRecipe")
+    assert recipe["schema_version"] == "1.1.0"
+    assert recipe["status"] == "BLOCKED"
+    assert result["component_plan"] is None
+    assert any(
+        item.get("code") in {"SEMANTIC_SCOPE_INVALID", "SEMANTIC_PROFILE_UNAVAILABLE"}
+        for item in result["implementation_gaps"] + result["evidence_gaps"]
+    )
 
 
 def test_missing_explicit_selection_blocks_without_calling_llm():
