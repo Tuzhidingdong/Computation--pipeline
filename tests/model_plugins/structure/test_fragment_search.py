@@ -226,7 +226,7 @@ def test_ase_minima_hopping_preserves_fixed_surface_and_declared_dimer_bond(tmp_
     from ase import Atoms
     from ase.build import fcc110
     from ase.calculators.emt import EMT
-    from ase.io import write
+    from ase.io import read, write
 
     slab = fcc110("Pt", size=(3, 2, 3), vacuum=12.0)
     surface_count = len(slab)
