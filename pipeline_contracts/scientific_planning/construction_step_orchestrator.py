@@ -23,8 +23,21 @@ RECEIPT_SCHEMA_VERSION = "pipeline.construction_step_receipt/1.0.0"
 MAX_STEPS = 32
 _SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 _SHA256 = re.compile(r"^[a-fA-F0-9]{64}$")
-_SUCCESS_STATES = {"SUCCEEDED"}
 _APPROVED_STATES = {"APPROVED", "FROZEN", "SCIENTIFICALLY_APPROVED"}
+_ERROR_STATUS = {
+    "SOURCE_NOT_FOUND": "IMPLEMENTATION_GAP",
+    "SOURCE_TRUNCATED": "IMPLEMENTATION_GAP",
+    "NETWORK_BLOCKED": "IMPLEMENTATION_GAP",
+    "FRAGMENT_GRAPH_UNRESOLVED": "IMPLEMENTATION_GAP",
+    "ASSEMBLY_INPUT_INCOMPLETE": "IMPLEMENTATION_GAP",
+    "TOPOLOGY_UNSUPPORTED": "TOOL_UNAVAILABLE",
+    "PLACEMENT_COLLISION": "FAILED_VALIDATION",
+    "SEARCH_BUDGET_EXHAUSTED": "FAILED_VALIDATION",
+    "CALCULATOR_UNAVAILABLE": "TOOL_UNAVAILABLE",
+    "CALCULATOR_OUT_OF_DOMAIN": "TOOL_UNAVAILABLE",
+    "CANDIDATE_VALIDATION_FAILED": "FAILED_VALIDATION",
+    "DECISION_REQUIRED": "DECISION_REQUIRED",
+}
 
 
 class ConstructionStepError(RuntimeError):
@@ -864,7 +877,9 @@ def orchestrate_model_recipe_dag(
         status = "DECISION_REQUIRED"
     elif any(item.get("code") in {"CALCULATOR_UNAVAILABLE", "CALCULATOR_OUT_OF_DOMAIN", "OPERATION_NOT_VERIFIED", "OPERATION_DESCRIPTOR_MISSING"} for item in diagnostics):
         status = "TOOL_UNAVAILABLE"
-    elif any(item.get("code") in {"SOURCE_NOT_FOUND", "SOURCE_TRUNCATED", "NETWORK_BLOCKED"} for item in diagnostics):
+    elif any(_ERROR_STATUS.get(item.get("code")) == "TOOL_UNAVAILABLE" for item in diagnostics):
+        status = "TOOL_UNAVAILABLE"
+    elif any(_ERROR_STATUS.get(item.get("code")) == "IMPLEMENTATION_GAP" for item in diagnostics):
         status = "IMPLEMENTATION_GAP"
     else:
         status = "FAILED_VALIDATION"
