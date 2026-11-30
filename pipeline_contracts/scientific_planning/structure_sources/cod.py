@@ -495,11 +495,14 @@ def _parse_cif(cif_bytes: bytes, *, expected_formula: str | None = None) -> tupl
         source_site_records = _source_atom_site_records(tags)
         composition, structure_site_checks = _composition_from_atoms(atoms)
         cif_formula = _tag(tags, "_chemical_formula_sum", "_chemical_formula_moiety")
+        formula_fraction_tolerance = 1e-3
         formula_consistency: dict[str, Any] = {
             "status": "MISSING",
             "declared_formula": str(cif_formula) if cif_formula is not None else None,
             "declared_composition": None,
             "atom_site_composition": composition,
+            "comparison_scope": "normalized_elemental_fractions",
+            "normalized_fraction_tolerance": formula_fraction_tolerance,
             "reason": "CIF has no _chemical_formula_sum or _chemical_formula_moiety tag.",
         }
         if cif_formula:
@@ -511,15 +514,21 @@ def _parse_cif(cif_bytes: bytes, *, expected_formula: str | None = None) -> tupl
                     "declared_formula": str(cif_formula),
                     "declared_composition": None,
                     "atom_site_composition": composition,
+                    "comparison_scope": "normalized_elemental_fractions",
+                    "normalized_fraction_tolerance": formula_fraction_tolerance,
                     "reason": str(formula_error),
                 }
             else:
-                formula_matches = _same_stoichiometry(composition, declared_cif_counts)
+                formula_matches = _same_stoichiometry(
+                    composition, declared_cif_counts, tol=formula_fraction_tolerance
+                )
                 formula_consistency = {
                     "status": "MATCH" if formula_matches else "MISMATCH",
                     "declared_formula": str(cif_formula),
                     "declared_composition": declared_cif_counts,
                     "atom_site_composition": composition,
+                    "comparison_scope": "normalized_elemental_fractions",
+                    "normalized_fraction_tolerance": formula_fraction_tolerance,
                     "reason": (
                         "ASE occupancy-derived composition agrees with the CIF formula tag."
                         if formula_matches else
@@ -535,6 +544,13 @@ def _parse_cif(cif_bytes: bytes, *, expected_formula: str | None = None) -> tupl
                 )
 
         cellpar = [float(value) for value in atoms.cell.cellpar()]
+        z_tag = _tag(tags, "_cell_formula_units_z")
+        try:
+            z_value = float(str(z_tag)) if z_tag is not None else None
+        except (TypeError, ValueError, OverflowError):
+            z_value = None
+        if z_value is not None and (not math.isfinite(z_value) or z_value <= 0):
+            z_value = None
         if (
             len(cellpar) != 6
             or not all(math.isfinite(value) for value in cellpar)
@@ -574,6 +590,9 @@ def _parse_cif(cif_bytes: bytes, *, expected_formula: str | None = None) -> tupl
             "atom_site_count": len(source_site_records),
             "structure_atom_count": int(len(atoms)),
             "ase_occupancy_site_count": len(structure_site_checks),
+            "cell_formula_units_z": (
+                int(z_value) if z_value is not None and z_value.is_integer() else z_value
+            ),
             "cell": {
                 "a_angstrom": cellpar[0],
                 "b_angstrom": cellpar[1],
