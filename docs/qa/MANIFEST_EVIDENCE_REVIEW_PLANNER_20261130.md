@@ -9,7 +9,8 @@
 - Required base branch: `integration/manifest-prepared-input-handoff-20261130`
 - Initial implementation checkpoint: `2d196552c6835956a36a716cc89d107f853a7408`
 - Draft PR: [#61](https://github.com/Tuzhidingdong/Computation--pipeline/pull/61)
-- Latest branch head at this report update: `f64b0acadd1f17a1209d805917a76be2382c59a3`
+- Validation head: `c9a3968efe1907710dcf7a4fb304b8b017b790e0` (all implementation, synthetic tests, schema, example and this report before the final result-log update)
+- Validation workflow: [contract-tests run #46352987525](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46352987525) — **success**
 
 ## Files delivered
 
@@ -28,16 +29,15 @@ No files owned by the Issue #46 F/H lanes or other PRs were modified. In particu
 
 The GitHub-backed implementation and source review completed. The isolated container could not resolve `github.com` during the checkout attempt (`Could not resolve host: github.com`). As a result, no local Python test command was executed and no local exit code is claimed.
 
-The following commands are required in the PR Actions environment. The adjacent test paths were checked against the exact base tree. Their results are intentionally marked pending until Actions completes:
+The PR Actions workflow ran the complete repository suite and compile step on validation head `c9a3968efe1907710dcf7a4fb304b8b017b790e0`. The new synthetic test module and Manifest Adapter tests were included in full pytest; the ModelRecipe Planner / Project Model Flow pair also ran in the workflow's dedicated regression step.
 
 | Command | Purpose | Result |
 |---|---|---|
-| `python -m compileall -q pipeline_contracts tests examples` | Syntax compilation for the new module/tests | Pending PR Actions |
-| `python -m pytest -q tests/scientific_planning/test_manifest_evidence_review.py` | New synthetic-only acceptance/regression tests | Pending PR Actions |
-| `python -m pytest -q tests/scientific_planning/test_manifest_adapter.py tests/scientific_planning/test_model_recipe_planner.py` | Adjacent adapter and Planner regressions | Pending PR Actions |
-| `python -m pytest -q` | Full repository suite | Pending PR Actions |
+| `python -m pytest -q` | Full repository suite, including the new Evidence Review tests and Manifest Adapter tests | **Passed: 453 passed, 3 skipped, 6 warnings, 140 subtests passed (14.20s)** |
+| `python -m pytest -q tests/scientific_planning/test_model_recipe_planner.py tests/scientific_planning/test_project_model_flow.py` | Dedicated adjacent Planner / Project Model Flow regressions | **Passed** |
+| `python -m compileall -q pipeline_contracts tests examples` | Syntax compilation for contract modules, tests and examples | **Passed** |
 
-The existing `.github/workflows/contract-tests.yml` workflow runs the full pytest suite and compileall on pull requests touching `pipeline_contracts/**` or `tests/**`. The new branch adds files under both paths and therefore triggers that workflow when the Draft PR is opened.
+The existing `.github/workflows/contract-tests.yml` workflow ran all setup/E2E/mock-contract/Task 4B/ModelRecipe stages successfully, then full pytest and compileall. Run: https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46352987525
 
 ## Synthetic acceptance coverage
 
@@ -62,10 +62,12 @@ The API is standalone and read-only. It does not mutate ProjectLifecycle, create
 
 ## CI result log
 
-- PR Actions workflow URL: pending.
-- New test suite exit code: pending.
-- Adjacent regression exit code: pending.
-- Full pytest exit code: pending.
-- Compileall exit code: pending.
+- PR Actions workflow: [#46352987525](https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46352987525) — **success**.
+- New Evidence Review synthetic test module: passed as part of full pytest; it was not run as a separate isolated command.
+- Manifest Adapter regression tests: included in the passing full pytest suite.
+- ModelRecipe Planner / Project Model Flow targeted stage: passed.
+- Full pytest: exit code 0; **453 passed, 3 skipped, 6 warnings, 140 subtests passed**.
+- Compileall: exit code 0.
+- Three skipped tests are existing environment-gated upstream checks: Data_analysis Artifact custody requires the specified local Data_analysis checkout; optional live CST and Data_analysis integrations require owner-approved source trees. They were reported as skipped, not replaced with mock acceptance.
 
-This report must be updated with the actual run URLs and outcomes after Actions completes; do not interpret pending values as passes.
+This run validated implementation/test head `c9a3968efe1907710dcf7a4fb304b8b017b790e0`. The final commit that updates this result log is documentation-only; no implementation or test files change after the validated head.
