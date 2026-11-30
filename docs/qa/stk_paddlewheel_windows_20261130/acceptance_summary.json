@@ -1,0 +1,16 @@
+{
+  "issue": "Tuzhidingdong/Computation--pipeline#71",
+  "authority_comment": "7270608073",
+  "role": "tester_only",
+  "disposition": "PASS_WITH_SCOPE_LIMITS",
+  "scope": "synthetic public STK Paddlewheel API compatibility only; not CORR chemistry validation",
+  "pin": {"package": "stk", "version": "2026.10.25.0", "python": ">=3.11", "wheel_sha256": "a7eb6c42debb72d21e3889dc8a8a759e6ff76c6b47ff67d9504e1fa2b8ab1201", "sdist_sha256": "fa3bdc7f7df54256821ffc1fd655e3c16eec6e1d18199a2b38b5cfe63750316f", "pypi_attestation_present": false},
+  "environment": {"windows_build": "19044", "python": "3.11.10", "pip": "24.0", "ase": "3.30.0", "rdkit": "2026.9.2", "numpy": "2.4.6", "pip_check": "No broken requirements found"},
+  "source_correspondence": {"installed_python_files": 290, "exact_match": 289, "generated_version_file_diff": "_version.py"},
+  "api": {"metals_vertices": [0, 1], "ligands_vertices": [0, 1, 2, 3], "default_reaction_factory": "DativeReactionFactory", "dative_bond_order": 9},
+  "homogeneous": {"atoms": 46, "elements": {"Fe": 2, "C": 12, "N": 8, "Br": 4, "H": 20}, "dative_metal_N_bonds": 8, "id_range": [0, 45], "readback_max_delta_angstrom": 4.8945163477753795e-09, "seed_sha256": "1c3af42fd17578a9513cba9268a73541e56d692f8a16f93bcb9665517a27b795"},
+  "repeatability": {"sha_equal": true, "id_range_equal": true},
+  "heterogeneous": {"atoms": 58, "elements": {"Fe": 1, "Cu": 1, "C": 16, "N": 8, "Br": 4, "H": 28}, "dative_metal_N_bonds": 8, "id_range": [0, 57], "readback_max_delta_angstrom": 4.91027218885165e-09, "seed_sha256": "528f5260fb3728c1e61eac6c730436518663e74f08fe816ab2441876a4ed2c23"},
+  "axial_h2o": {"status": "API_LIMITATION_CONFIRMED", "error": "IndexError: tuple index out of range", "no_approximation": true},
+  "boundaries": {"corr_structure_built": false, "cp2k_hpc_slurm": "NOT RUN", "source_or_pr_modified": false, "merged": false}
+}

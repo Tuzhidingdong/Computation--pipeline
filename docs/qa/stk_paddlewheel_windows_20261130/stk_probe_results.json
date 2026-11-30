@@ -1,0 +1,155 @@
+{
+  "classification": "SYNTHETIC_STK_PADDLEWHEEL_API_COMPATIBILITY_NOT_CORR",
+  "cases": {
+    "homogeneous_fe_fe": {
+      "label": "homogeneous Fe/Fe + 4 identical bidentate ligands",
+      "classification": "SYNTHETIC_TEST_FIXTURE_NOT_CORR",
+      "num_atoms": 46,
+      "num_bonds": 48,
+      "element_counts": {
+        "Fe": 2,
+        "C": 12,
+        "N": 8,
+        "Br": 4,
+        "H": 20
+      },
+      "metal_atom_indices": [
+        0,
+        1
+      ],
+      "dative_bond_count": 8,
+      "dative_orders": [
+        9
+      ],
+      "dative_metal_to_N_count": 8,
+      "canonical_atom_ids_unique": true,
+      "canonical_atom_id_range": [
+        0,
+        45
+      ],
+      "ase_readback": {
+        "atom_count": 46,
+        "symbols_match": true,
+        "pbc": [
+          false,
+          false,
+          false
+        ],
+        "cell_zero": true,
+        "finite_positions": true,
+        "max_coordinate_delta_angstrom": 4.8945163477753795e-09,
+        "stk_id_array_present": true,
+        "stk_id_readback_match": true,
+        "bb_id_array_present": true
+      },
+      "seed_sha256": "1c3af42fd17578a9513cba9268a73541e56d692f8a16f93bcb9665517a27b795"
+    },
+    "homogeneous_repeat": {
+      "label": "repeat of case 1",
+      "classification": "SYNTHETIC_TEST_FIXTURE_NOT_CORR",
+      "num_atoms": 46,
+      "num_bonds": 48,
+      "element_counts": {
+        "Fe": 2,
+        "C": 12,
+        "N": 8,
+        "Br": 4,
+        "H": 20
+      },
+      "metal_atom_indices": [
+        0,
+        1
+      ],
+      "dative_bond_count": 8,
+      "dative_orders": [
+        9
+      ],
+      "dative_metal_to_N_count": 8,
+      "canonical_atom_ids_unique": true,
+      "canonical_atom_id_range": [
+        0,
+        45
+      ],
+      "ase_readback": {
+        "atom_count": 46,
+        "symbols_match": true,
+        "pbc": [
+          false,
+          false,
+          false
+        ],
+        "cell_zero": true,
+        "finite_positions": true,
+        "max_coordinate_delta_angstrom": 4.8945163477753795e-09,
+        "stk_id_array_present": true,
+        "stk_id_readback_match": true,
+        "bb_id_array_present": true
+      },
+      "seed_sha256": "1c3af42fd17578a9513cba9268a73541e56d692f8a16f93bcb9665517a27b795"
+    },
+    "heterogeneous_fe_cu": {
+      "label": "heterogeneous Fe/Cu + 4 distinct bidentate ligands",
+      "classification": "SYNTHETIC_TEST_FIXTURE_NOT_CORR",
+      "num_atoms": 58,
+      "num_bonds": 60,
+      "element_counts": {
+        "Fe": 1,
+        "Cu": 1,
+        "C": 16,
+        "N": 8,
+        "Br": 4,
+        "H": 28
+      },
+      "metal_atom_indices": [
+        0,
+        1
+      ],
+      "dative_bond_count": 8,
+      "dative_orders": [
+        9
+      ],
+      "dative_metal_to_N_count": 8,
+      "canonical_atom_ids_unique": true,
+      "canonical_atom_id_range": [
+        0,
+        57
+      ],
+      "ase_readback": {
+        "atom_count": 58,
+        "symbols_match": true,
+        "pbc": [
+          false,
+          false,
+          false
+        ],
+        "cell_zero": true,
+        "finite_positions": true,
+        "max_coordinate_delta_angstrom": 4.91027218885165e-09,
+        "stk_id_array_present": true,
+        "stk_id_readback_match": true,
+        "bb_id_array_present": true
+      },
+      "seed_sha256": "528f5260fb3728c1e61eac6c730436518663e74f08fe816ab2441876a4ed2c23"
+    }
+  },
+  "repeatability": {
+    "sha_equal": true,
+    "id_range_equal": true
+  },
+  "heterogeneous_ligands": {
+    "ligand_smiles": [
+      "C=NC/C=N/Br",
+      "C=NC(C)/C=N/Br",
+      "C=NC/C(C)=N/Br",
+      "C=NC(C)/C(C)=N/Br"
+    ],
+    "metal_vertices": {
+      "Fe": 0,
+      "Cu": 1
+    }
+  },
+  "axial_h2o": {
+    "error": "IndexError: tuple index out of range",
+    "status": "API_LIMITATION_CONFIRMED"
+  }
+}

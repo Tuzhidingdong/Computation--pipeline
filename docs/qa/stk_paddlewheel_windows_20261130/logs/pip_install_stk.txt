@@ -1,0 +1,125 @@
+﻿Collecting stk==2026.10.25.0
+  Downloading stk-2026.10.25.0-py3-none-any.whl.metadata (8.2 kB)
+Collecting atomlite (from stk==2026.10.25.0)
+  Downloading atomlite-4.5.0-py3-none-any.whl.metadata (2.7 kB)
+Collecting scipy (from stk==2026.10.25.0)
+  Using cached scipy-1.17.1-cp311-cp311-win_amd64.whl.metadata (60 kB)
+Collecting matplotlib (from stk==2026.10.25.0)
+  Using cached matplotlib-3.11.2-cp311-cp311-win_amd64.whl.metadata (80 kB)
+Collecting pandas (from stk==2026.10.25.0)
+  Using cached pandas-3.1.1-cp311-cp311-win_amd64.whl.metadata (16 kB)
+Collecting pathos (from stk==2026.10.25.0)
+  Downloading pathos-0.3.5-py3-none-any.whl.metadata (11 kB)
+Collecting seaborn (from stk==2026.10.25.0)
+  Downloading seaborn-0.13.2-py3-none-any.whl.metadata (5.4 kB)
+Collecting numpy (from stk==2026.10.25.0)
+  Using cached numpy-2.4.6-cp311-cp311-win_amd64.whl.metadata (6.6 kB)
+Collecting pymongo[srv] (from stk==2026.10.25.0)
+  Downloading pymongo-4.20.2-cp311-cp311-win_amd64.whl.metadata (10 kB)
+Collecting MCHammer (from stk==2026.10.25.0)
+  Downloading mchammer-2026.10.21.0-py3-none-any.whl.metadata (840 bytes)
+Collecting SpinDry (from stk==2026.10.25.0)
+  Downloading spindry-2026.10.21.0-py3-none-any.whl.metadata (729 bytes)
+Collecting vabene (from stk==2026.10.25.0)
+  Downloading vabene-0.0.5.tar.gz (5.3 kB)
+  Installing build dependencies: started
+  Installing build dependencies: finished with status 'done'
+  Getting requirements to build wheel: started
+  Getting requirements to build wheel: finished with status 'done'
+  Preparing metadata (pyproject.toml): started
+  Preparing metadata (pyproject.toml): finished with status 'done'
+Collecting rdkit!=2024.3.5 (from stk==2026.10.25.0)
+  Downloading rdkit-2026.9.2-cp311-cp311-win_amd64.whl.metadata (3.9 kB)
+Collecting Pillow (from rdkit!=2024.3.5->stk==2026.10.25.0)
+  Using cached pillow-13.0.0-cp311-cp311-win_amd64.whl.metadata (9.3 kB)
+Collecting polars (from atomlite->stk==2026.10.25.0)
+  Downloading polars-2.2.0-py3-none-any.whl.metadata (12 kB)
+Collecting contourpy>=1.0.1 (from matplotlib->stk==2026.10.25.0)
+  Using cached contourpy-1.3.3-cp311-cp311-win_amd64.whl.metadata (5.5 kB)
+Collecting cycler>=0.10 (from matplotlib->stk==2026.10.25.0)
+  Using cached cycler-0.12.1-py3-none-any.whl.metadata (3.8 kB)
+Collecting fonttools>=4.28.2 (from matplotlib->stk==2026.10.25.0)
+  Using cached fonttools-4.69.1-cp311-cp311-win_amd64.whl.metadata (150 kB)
+Collecting kiwisolver>=1.3.1 (from matplotlib->stk==2026.10.25.0)
+  Using cached kiwisolver-1.5.1-cp311-cp311-win_amd64.whl.metadata (5.2 kB)
+Collecting packaging>=20.0 (from matplotlib->stk==2026.10.25.0)
+  Using cached packaging-26.4-py3-none-any.whl.metadata (3.5 kB)
+Collecting pyparsing>=3 (from matplotlib->stk==2026.10.25.0)
+  Using cached pyparsing-3.3.3-py3-none-any.whl.metadata (5.9 kB)
+Collecting python-dateutil>=2.7 (from matplotlib->stk==2026.10.25.0)
+  Using cached python_dateutil-4.0.0-py3-none-any.whl.metadata (7.3 kB)
+Collecting networkx (from MCHammer->stk==2026.10.25.0)
+  Using cached networkx-3.6.1-py3-none-any.whl.metadata (6.8 kB)
+Collecting tzdata (from pandas->stk==2026.10.25.0)
+  Using cached tzdata-2026.6-py2.py3-none-any.whl.metadata (1.4 kB)
+Collecting ppft>=1.7.8 (from pathos->stk==2026.10.25.0)
+  Downloading ppft-1.7.8-py3-none-any.whl.metadata (12 kB)
+Collecting dill>=0.4.1 (from pathos->stk==2026.10.25.0)
+  Downloading dill-0.4.1-py3-none-any.whl.metadata (10 kB)
+Collecting pox>=0.3.7 (from pathos->stk==2026.10.25.0)
+  Downloading pox-0.3.7-py3-none-any.whl.metadata (8.0 kB)
+Collecting multiprocess>=0.70.19 (from pathos->stk==2026.10.25.0)
+  Downloading multiprocess-0.70.19-py311-none-any.whl.metadata (7.5 kB)
+python.exe : WARNING: pymongo 4.20.2 does not provide the extra 'srv'
+所在位置 行:1 字符: 263
++ ... ion 2>&1)"; $t=(& $py -m pip install 'stk==2026.10.25.0' 2>&1 | Out-S ...
++                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (WARNING: pymong...the extra 'srv':String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+Collecting dnspython<3.0.0,>=2.7.0 (from pymongo[srv]->stk==2026.10.25.0)
+  Using cached dnspython-2.9.2-py3-none-any.whl.metadata (5.8 kB)
+Collecting polars-runtime-32==2.2.0 (from polars->atomlite->stk==2026.10.25.0)
+  Downloading polars_runtime_32-2.2.0-cp311-abi3-win_amd64.whl.metadata (1.5 kB)
+Downloading stk-2026.10.25.0-py3-none-any.whl (403 kB)
+   -------------------------------------- 403.4/403.4 kB 168.9 kB/s eta 0:00:00
+Downloading rdkit-2026.9.2-cp311-cp311-win_amd64.whl (25.4 MB)
+   ---------------------------------------- 25.4/25.4 MB 107.9 kB/s eta 0:00:00
+Downloading atomlite-4.5.0-py3-none-any.whl (10 kB)
+Using cached matplotlib-3.11.2-cp311-cp311-win_amd64.whl (9.3 MB)
+Using cached numpy-2.4.6-cp311-cp311-win_amd64.whl (12.6 MB)
+Downloading mchammer-2026.10.21.0-py3-none-any.whl (17 kB)
+Using cached pandas-3.1.1-cp311-cp311-win_amd64.whl (11.0 MB)
+Downloading pathos-0.3.5-py3-none-any.whl (82 kB)
+   ---------------------------------------- 82.2/82.2 kB 69.8 kB/s eta 0:00:00
+Using cached scipy-1.17.1-cp311-cp311-win_amd64.whl (36.6 MB)
+Downloading seaborn-0.13.2-py3-none-any.whl (294 kB)
+   --------------------------------------- 294.9/294.9 kB 85.1 kB/s eta 0:00:00
+Downloading spindry-2026.10.21.0-py3-none-any.whl (9.8 kB)
+Using cached contourpy-1.3.3-cp311-cp311-win_amd64.whl (225 kB)
+Using cached cycler-0.12.1-py3-none-any.whl (8.3 kB)
+Downloading dill-0.4.1-py3-none-any.whl (120 kB)
+   --------------------------------------- 120.0/120.0 kB 66.3 kB/s eta 0:00:00
+Using cached dnspython-2.9.2-py3-none-any.whl (360 kB)
+Using cached fonttools-4.69.1-cp311-cp311-win_amd64.whl (1.9 MB)
+Using cached kiwisolver-1.5.1-cp311-cp311-win_amd64.whl (70 kB)
+Downloading multiprocess-0.70.19-py311-none-any.whl (144 kB)
+   --------------------------------------- 144.5/144.5 kB 85.1 kB/s eta 0:00:00
+Using cached packaging-26.4-py3-none-any.whl (140 kB)
+Using cached pillow-13.0.0-cp311-cp311-win_amd64.whl (7.3 MB)
+Downloading pox-0.3.7-py3-none-any.whl (29 kB)
+Downloading ppft-1.7.8-py3-none-any.whl (56 kB)
+   ---------------------------------------- 56.8/56.8 kB 78.4 kB/s eta 0:00:00
+Using cached pyparsing-3.3.3-py3-none-any.whl (126 kB)
+Using cached python_dateutil-4.0.0-py3-none-any.whl (92 kB)
+Using cached networkx-3.6.1-py3-none-any.whl (2.1 MB)
+Downloading polars-2.2.0-py3-none-any.whl (1.0 MB)
+   ---------------------------------------- 1.0/1.0 MB 107.5 kB/s eta 0:00:00
+Downloading polars_runtime_32-2.2.0-cp311-abi3-win_amd64.whl (51.3 MB)
+   ---------------------------------------- 51.3/51.3 MB 50.7 kB/s eta 0:00:00
+Downloading pymongo-4.20.2-cp311-cp311-win_amd64.whl (825 kB)
+   -------------------------------------- 825.9/825.9 kB 110.8 kB/s eta 0:00:00
+Using cached tzdata-2026.6-py2.py3-none-any.whl (348 kB)
+Building wheels for collected packages: vabene
+  Building wheel for vabene (pyproject.toml): started
+  Building wheel for vabene (pyproject.toml): finished with status 'done'
+  Created wheel for vabene: filename=vabene-0.0.5-py3-none-any.whl size=8731 sha256=7c65e46628dcd29c642ca17bd1600d311c29d6d2615f1939fddb6015c97d34bf
+  Stored in directory: c:\users\administrator\appdata\local\pip\cache\wheels\87\7a\a3\ee6c44e50756b7a1cb702b716b1940e7d50297a60b937becb9
+Successfully built vabene
+Installing collected packages: vabene, tzdata, pyparsing, ppft, pox, polars-runtime-32, Pillow, packaging, numpy, networkx, kiwisolver, fonttools, dnspython, dill, cycler, scipy, rdkit, python-dateutil, pymongo, polars, multiprocess, contourpy, pathos, pandas, MCHammer, matplotlib, atomlite, SpinDry, seaborn, stk
+Successfully installed MCHammer-2026.10.21.0 Pillow-13.0.0 SpinDry-2026.10.21.0 atomlite-4.5.0 contourpy-1.3.3 cycler-0.12.1 dill-0.4.1 dnspython-2.9.2 fonttools-4.69.1 kiwisolver-1.5.1 matplotlib-3.11.2 multiprocess-0.70.19 networkx-3.6.1 numpy-2.4.6 packaging-26.4 pandas-3.1.1 pathos-0.3.5 polars-2.2.0 polars-runtime-32-2.2.0 pox-0.3.7 ppft-1.7.8 pymongo-4.20.2 pyparsing-3.3.3 python-dateutil-4.0.0 rdkit-2026.9.2 scipy-1.17.1 seaborn-0.13.2 stk-2026.10.25.0 tzdata-2026.6 vabene-0.0.5
+
+[notice] A new release of pip is available: 24.0 -> 26.3
+[notice] To update, run: F:\cp2k practical\outputs\cp_issue71_20261130\venv311\Scripts\python.exe -m pip install --upgr
+ade pip
+

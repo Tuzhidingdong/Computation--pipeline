@@ -1,0 +1,27 @@
+{
+  "sdist_sha256": "fa3bdc7f7df54256821ffc1fd655e3c16eec6e1d18199a2b38b5cfe63750316f",
+  "installed_python_files": 290,
+  "exact_match": 289,
+  "content_mismatch": 1,
+  "not_in_sdist": 0,
+  "mismatch_examples": [
+    {
+      "file": "_version.py",
+      "installed": "7b5b81643d016a40a58e1934af6b675465f630f374069abc23cce54661db42ff",
+      "sdist": "68fd5510f99a210f0a6fc18e87ff7eefb12569624772f17c2e14c292482ae625"
+    }
+  ],
+  "license_path": "F:\\cp2k practical\\outputs\\cp_issue71_20261130\\venv311\\Lib\\site-packages\\stk-2026.10.25.0.dist-info\\licenses\\LICENSE",
+  "license_sha256": "4a6da3c2cf255cf721c0674f3e0a73dff8674a2aa33d06c7e9f840b05a59937f",
+  "license_first_lines": [
+    "Copyright (c) 2018 Lukas Turcani, Jelfs Materials Group, stk contributors",
+    "",
+    "Permission is hereby granted, free of charge, to any person obtaining a copy",
+    "of this software and associated documentation files (the \"Software\"), to deal",
+    "in the Software without restriction, including without limitation the rights",
+    "to use, copy, modify, merge, publish, distribute, sublicense, and/or sell",
+    "copies of the Software, and to permit persons to whom the Software is",
+    "furnished to do so, subject to the following conditions:"
+  ],
+  "pypi_attestation_field_present": false
+}
