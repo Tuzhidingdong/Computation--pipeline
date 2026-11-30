@@ -407,22 +407,47 @@ def _source_atom_site_records(tags: Mapping[str, Any]) -> list[dict[str, Any]]:
 def _composition_from_atoms(atoms: Any) -> tuple[dict[str, float], list[dict[str, Any]]]:
     symbols = list(atoms.get_chemical_symbols())
     occupancy = atoms.info.get("occupancy", {})
+    # ASE expands asymmetric CIF sites through the space-group operations. Its
+    # occupancy dictionary is indexed by the original site "kind", while the
+    # Atoms object contains one row per expanded atom. Indexing occupancy by the
+    # expanded atom position silently assigns another site's occupancy to later
+    # symmetry mates and corrupts the composition. Map each expanded atom back
+    # through ASE's spacegroup_kinds array before applying fractional occupancy.
+    kinds = atoms.arrays.get("spacegroup_kinds")
+    if kinds is not None and len(kinds) != len(symbols):
+        raise CODParseError(
+            "ASE spacegroup_kinds length does not match the expanded atom count"
+        )
+
     composition: dict[str, float] = {}
     site_checks: list[dict[str, Any]] = []
     for index, dominant_symbol in enumerate(symbols):
-        raw = occupancy.get(str(index), occupancy.get(index)) if isinstance(occupancy, Mapping) else None
+        kind = int(kinds[index]) if kinds is not None else index
+        raw = occupancy.get(str(kind), occupancy.get(kind)) if isinstance(occupancy, Mapping) else None
         site: dict[str, float]
         if isinstance(raw, Mapping):
-            site = {str(key): float(value) for key, value in raw.items() if float(value) > 0}
+            try:
+                site = {
+                    str(key): float(value)
+                    for key, value in raw.items()
+                    if float(value) > 0
+                }
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise CODParseError(
+                    f"invalid occupancy map for expanded atom {index}, source kind {kind}: {raw!r}"
+                ) from exc
         else:
             site = {str(dominant_symbol): 1.0}
         total = sum(site.values())
         for element, amount in site.items():
             if not _ELEMENT_RE.fullmatch(element) or not math.isfinite(amount) or amount <= 0:
-                raise CODParseError(f"invalid occupancy at parsed structure site {index}: {site!r}")
+                raise CODParseError(
+                    f"invalid occupancy at expanded atom {index} (source kind {kind}): {site!r}"
+                )
             composition[element] = composition.get(element, 0.0) + amount
         site_checks.append({
             "site_index": index,
+            "source_site_kind": kind,
             "occupancies": site,
             "occupancy_sum": total,
             "mixed_occupancy": len(site) > 1,
