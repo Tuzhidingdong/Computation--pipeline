@@ -181,6 +181,12 @@
       "title": "MACE code repository and supported v0.3.x line",
       "url": "https://github.com/ACEsuit/mace",
       "type": "official_repository"
+    },
+    {
+      "id": "gfn1_coverage",
+      "title": "Official tblite API: GFN1-xTB parameterization through Z=86",
+      "url": "https://tblite.readthedocs.io/en/latest/api/python.html",
+      "type": "official_documentation"
     }
   ],
   "candidates": [
@@ -558,12 +564,13 @@
       "provider_id": "xtb.gfn1",
       "exact_version_or_model": "GFN1-xTB; available in xtb/tblite family. Pin exact package/build at runtime; latest xtb release surfaced is v6.7.1.",
       "element_coverage": {
-        "atomic_number_range": "GFN1-xTB broad parameter coverage; exact per-element parameter availability must be checked in installed build.",
+        "atomic_number_range": "1–86 (tblite documentation); Cu=29 and Sn=50 are included",
         "Cu": true,
         "Sn": true,
         "O": true
       },
       "domain_evidence": [
+        "Official tblite API documentation describes GFN1-xTB geometry/frequency/non-covalent parameterization for elements up to Z=86; this establishes parameter coverage only, not coordination-domain accuracy.",
         "GFN1-xTB has precedent for transition-metal geometry exploration, but the cited Cu-ligand benchmark reports larger geometry errors than GFN2-xTB."
       ],
       "charge_spin_support": {
