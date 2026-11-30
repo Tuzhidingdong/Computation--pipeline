@@ -150,6 +150,14 @@ class ModelPluginRegistry:
         from pipeline_contracts.model_plugins.structure import structure_operation_descriptors
         return structure_operation_descriptors(model_type)
 
+    def operation_policy_descriptors(self, operation_id: str | None = None) -> list[dict]:
+        from pipeline_contracts.model_plugins.structure import list_operation_descriptors
+        return list_operation_descriptors(operation_id)
+
+    def operation_policy_descriptor(self, operation_id: str, descriptor_version: str | None = None) -> dict:
+        from pipeline_contracts.model_plugins.structure import load_operation_descriptor
+        return load_operation_descriptor(operation_id, descriptor_version)
+
     def query_operations(
         self, model_type: str, *, elements: list[str] | None = None,
         geometry: str | None = None, platform: str | None = None,
