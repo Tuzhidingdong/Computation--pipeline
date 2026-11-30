@@ -51,7 +51,7 @@ class V41PlanRulesTests(unittest.TestCase):
         args = {
             "orientation_scope": "per_catalyst",
             "fragment_spin_resolution": "retain_all_six",
-            "confirmed_by": "SYNTHETIC_TEST owner",
+            "confirmed_by": "Tuzhidingdong",
             "rationale": "SYNTHETIC_TEST: 2026-11-30 approved 15 orientations per catalyst, 30 total, and all six Cu13/Cu20_support/SnCu20_support spin points.",
         }
         first = confirm_v41_resolutions(_manifest(), **args)
