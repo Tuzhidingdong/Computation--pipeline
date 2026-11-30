@@ -90,8 +90,8 @@ _OUTPUT_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
     "required": [
         "component_roles", "topology_intent", "topology_evidence_ids",
-        "allowed_operation_intents", "candidate_requests", "source_facts",
-        "policy_choices", "constraints", "parameter_sources",
+        "allowed_operation_intents", "candidate_requests",
+        "constraints", "parameter_sources",
         "uncertainty_slots", "decision_record_refs",
     ],
     "properties": {
@@ -116,20 +116,6 @@ _OUTPUT_SCHEMA: dict[str, Any] = {
                 "parameter_paths": {"type": "array", "uniqueItems": True, "items": {"type": "string"}},
                 "evidence_ids": {"type": "array", "uniqueItems": True, "items": {"type": "string"}},
             },
-        }},
-        "source_facts": {"type": "array", "maxItems": 128, "items": {
-            "type": "object", "additionalProperties": False,
-            "required": ["field_path", "value", "evidence_ids"],
-            "properties": {
-                "field_path": {"type": "string", "minLength": 1, "maxLength": 200},
-                "value": {},
-                "evidence_ids": {"type": "array", "minItems": 1, "uniqueItems": True, "items": {"type": "string"}},
-            },
-        }},
-        "policy_choices": {"type": "array", "maxItems": 64, "items": {
-            "type": "object", "additionalProperties": False,
-            "required": ["field_path", "value", "policy_ref"],
-            "properties": {"field_path": {"type": "string"}, "value": {}, "policy_ref": {"type": "string", "minLength": 1}},
         }},
         "constraints": {"type": "array", "maxItems": 128, "items": {
             "type": "object", "additionalProperties": False,
@@ -403,7 +389,10 @@ def compile_component_plan(
     except (KeyError, OSError, TypeError, ValueError, RuntimeError) as exc:
         inventory_sha = ""
         selection_sha = ""
-        blockers.append({"code": "SEMANTIC_SCOPE_INVALID", "message": str(exc)})
+        blockers.append({
+            "code": "SEMANTIC_SCOPE_INVALID",
+            "message": str(context.get("scope_error") or exc),
+        })
 
     evidence_refs = planning_input.get("evidence_refs")
     if not isinstance(evidence_refs, list):
@@ -607,11 +596,25 @@ def compile_component_plan(
         for candidate in proposal.get("candidate_requests", []):
             if candidate["operation_id"] not in operation_ids:
                 raise ValueError(f"candidate request uses an operation not currently registered: {candidate['operation_id']}")
+            if any(_is_forbidden_key(token) for value in candidate.get("parameter_paths", []) for token in str(value).split(".")):
+                raise ValueError("candidate request parameter_paths may not identify atomistic or electronic-state fields")
         for choice in proposal.get("policy_choices", []):
             if choice["policy_ref"] not in approved_policy_refs:
                 raise ValueError(f"policy choice references an unapproved or unknown policy: {choice['policy_ref']}")
+        for constraint in proposal.get("constraints", []):
+            kind, ref = constraint["source_kind"], constraint["source_ref"]
+            valid_source = {
+                "EVIDENCE_REF": ref in valid_target_evidence,
+                "APPROVED_POLICY": ref in approved_policy_sha256s,
+                "PROFILE": ref == profile_sha,
+                "INVENTORY": ref == inventory_sha,
+            }.get(kind, False)
+            if not valid_source:
+                raise ValueError(f"constraint source {kind}:{ref} does not resolve to the selected target's verified context")
         for source in proposal.get("parameter_sources", []):
             kind, ref = source["source_kind"], source["source_ref"]
+            if any(_is_forbidden_key(token) for token in str(source["parameter_path"]).split(".")):
+                raise ValueError("parameter_sources may not refer to atomistic or electronic-state fields")
             expected = {
                 "EVIDENCE_REF": ref in evidence_by_id,
                 "APPROVED_DECISION": ref in decision_sha256s,
@@ -654,6 +657,8 @@ def compile_component_plan(
         composition = dict(raw_composition)
 
     uncertainty_slots = deepcopy(proposal.get("uncertainty_slots", []))
+    role_value = str(target.get("role") or "") or None
+    model_family = str(target.get("model_family") or "") or None
     if not composition:
         uncertainty_slots.append({
             "field_path": "target.composition",
@@ -694,8 +699,38 @@ def compile_component_plan(
             "evidence_ids": list(row["evidence_ids"]),
         })
 
-    role_value = str(target.get("role") or "") or None
-    model_family = str(target.get("model_family") or "") or None
+    source_facts = []
+    target_fact_evidence = sorted(valid_target_evidence)
+    if composition and target_fact_evidence:
+        source_facts.append({
+            "field_path": "target.composition",
+            "value": deepcopy(composition),
+            "evidence_ids": target_fact_evidence,
+        })
+    if model_family and target_fact_evidence:
+        source_facts.append({
+            "field_path": "target.model_family",
+            "value": model_family,
+            "evidence_ids": target_fact_evidence,
+        })
+    if role_value and target_fact_evidence:
+        source_facts.append({
+            "field_path": "target.role",
+            "value": role_value,
+            "evidence_ids": target_fact_evidence,
+        })
+    approved_policy_choices = []
+    for choice in context.get("approved_policy_choices", []):
+        if (isinstance(choice, Mapping)
+                and isinstance(choice.get("field_path"), str)
+                and isinstance(choice.get("policy_ref"), str)
+                and choice["policy_ref"] in approved_policy_sha256s
+                and "value" in choice):
+            approved_policy_choices.append({
+                "field_path": str(choice["field_path"]),
+                "value": deepcopy(choice["value"]),
+                "policy_ref": str(choice["policy_ref"]),
+            })
     body: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "plan_id": "",
@@ -708,8 +743,8 @@ def compile_component_plan(
         "topology_intent": proposal.get("topology_intent"),
         "allowed_operation_intents": sorted(set(proposal.get("allowed_operation_intents", []))),
         "candidate_requests": candidate_requests,
-        "source_facts": deepcopy(proposal.get("source_facts", [])),
-        "policy_choices": deepcopy(proposal.get("policy_choices", [])),
+        "source_facts": source_facts,
+        "policy_choices": approved_policy_choices,
         "constraints": deepcopy(proposal.get("constraints", [])),
         "parameter_sources": deepcopy(proposal.get("parameter_sources", [])),
         "uncertainty_slots": uncertainty_slots,
