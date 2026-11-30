@@ -6,6 +6,7 @@ import json
 
 from .spec import ModelSpec
 from .builder import build_candidates
+from .stk_builder import STKAssemblySpec, build_stk_candidates
 from .validation import validate_candidate
 from .artifacts import register_candidate_package
 from .review import build_review_package
@@ -20,10 +21,12 @@ def generate_validate_review(
     structure_writer=None, validator: Callable = validate_candidate,
     preview_renderer=None, data_analysis_project_root: str | Path | None = None,
 ) -> dict:
-    """Run candidate generation through review and stop at the user approval gate.
+    """Run project candidates through generate -> validate -> review -> approval gate.
 
-    Model specs must contain the complete explicit graph and deterministic transforms.
-    The function never creates placeholder coordinates or silently reduces candidates.
+    The legacy coordinate-transform backend remains unchanged. A recipe which explicitly
+    selects builder_backend="stk" is parsed by STKAssemblySpec and dispatched to
+    the separate real-STK provider. Synthetic-only recipes are prohibited from entering
+    the project registration/review route.
     """
     root = Path(output_dir)
     root.mkdir(parents=True, exist_ok=True)
@@ -32,10 +35,24 @@ def generate_validate_review(
     try:
         global_candidate_ids = set()
         for raw_spec in model_specs:
-            spec = ModelSpec.from_mapping(raw_spec)
-            candidates = build_candidates(
-                spec, root / spec.model_id, writer=structure_writer,
-            )
+            backend = raw_spec.get("builder_backend") if isinstance(raw_spec, Mapping) else None
+            if backend == "stk":
+                spec = STKAssemblySpec.from_mapping(raw_spec)
+                if spec.synthetic_test_only:
+                    raise ValueError(
+                        f"{spec.model_id}: SYNTHETIC_TEST_ONLY recipes may call build_stk_candidates "
+                        "for isolated API acceptance but cannot enter Project Artifact registration or review"
+                    )
+                candidates = build_stk_candidates(spec, root / spec.model_id)
+            elif backend in (None, "coordinate_transform", "legacy"):
+                spec = ModelSpec.from_mapping(raw_spec)
+                candidates = build_candidates(
+                    spec, root / spec.model_id, writer=structure_writer,
+                )
+            else:
+                raise ValueError(
+                    f"unsupported builder_backend={backend!r}; refusing silent fallback to coordinate-transform Builder"
+                )
             for candidate in candidates:
                 if candidate.candidate_id in global_candidate_ids:
                     raise ValueError(f"candidate_id must be globally unique across all v4.1 model specs: {candidate.candidate_id}")
@@ -69,7 +86,11 @@ def generate_validate_review(
                 parent_artifact_ids=parent_artifact_ids, project_run_id=project_run_id,
             )
             registrations[candidate.candidate_id] = package
-            coordination = [dict(bond) for bond in spec.bonds if bond.get("kind") == "coordination"]
+            if isinstance(spec, STKAssemblySpec):
+                topology = json.loads(candidate.topology_path.read_text(encoding="utf-8"))
+                coordination = [dict(edge) for edge in topology.get("coordination_edges", [])]
+            else:
+                coordination = [dict(bond) for bond in spec.bonds if bond.get("kind") == "coordination"]
             review_entries.append({
                 "candidate_id": candidate.candidate_id,
                 "validation_report": dict(report),
