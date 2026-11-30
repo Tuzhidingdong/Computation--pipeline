@@ -246,7 +246,7 @@ def test_finite_cluster_component_plan_does_not_require_coordination_topology():
         require_topology=False,
     )
 
-    assert result["component_plan"] is not None
+    assert result["component_plan"] is not None, result
     plan = result["component_plan"]
     validate_component_plan(plan)
     assert plan["model_family"] == "FINITE_CLUSTER"
@@ -278,7 +278,7 @@ def test_finite_cluster_component_plan_survives_missing_operation_descriptor_as_
         require_topology=False,
     )
 
-    assert result["component_plan"] is not None
+    assert result["component_plan"] is not None, result
     plan = result["component_plan"]
     validate_component_plan(plan)
     assert plan["model_family"] == "FINITE_CLUSTER"
@@ -335,7 +335,7 @@ def test_finite_cluster_component_plan_preserves_owner_intake_source_identity():
         require_topology=False,
     )
 
-    assert result["component_plan"] is not None
+    assert result["component_plan"] is not None, result
     validate_component_plan(result["component_plan"])
     provenance = result["component_plan"]["provenance"]
     assert provenance["source_type"] == "owner_intake"
@@ -402,7 +402,7 @@ def test_missing_topology_intent_is_retained_as_a_required_uncertainty_slot():
         operation_descriptors=structure_operation_descriptors("COORDINATION_COMPLEX"),
         transport=_transport(response),
     )
-    assert result["component_plan"] is not None
+    assert result["component_plan"] is not None, result
     plan = result["component_plan"]
     assert plan["status"] == "BLOCKED"
     assert any(
@@ -426,7 +426,7 @@ def test_conflicting_confirmed_source_values_are_preserved_and_blocked():
         operation_descriptors=structure_operation_descriptors("COORDINATION_COMPLEX"),
         transport=_transport(),
     )
-    assert result["component_plan"] is not None
+    assert result["component_plan"] is not None, result
     plan = result["component_plan"]
     composition_facts = [
         item for item in plan["source_facts"]
@@ -547,7 +547,7 @@ def test_atomistic_source_text_is_redacted_before_the_llm_sees_it():
         operation_descriptors=structure_operation_descriptors("COORDINATION_COMPLEX"),
         transport=_transport(calls=calls),
     )
-    assert result["component_plan"] is not None
+    assert result["component_plan"] is not None, result
     payload = calls[0]["user_payload"]
     assert "donor atom O1" not in payload
     assert "Cu1-O2" not in payload
