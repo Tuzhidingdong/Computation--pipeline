@@ -10,6 +10,10 @@ from pipeline_contracts.scientific_planning.finite_cluster_planning import (
     build_finite_cluster_planning_context,
 )
 from pipeline_contracts.scientific_planning.structure_inventory import create_selection_record
+from pipeline_contracts.scientific_planning.model_recipe_planner import plan_model_recipe_from_context
+from pipeline_contracts.scientific_planning.model_recipe_dag import validate_model_recipe_dag
+from pipeline_contracts.scientific_planning.contracts import validate_object
+from pipeline_contracts.model_plugins.structure import structure_operation_descriptors
 
 
 DOCX_SHA = "a" * 64
@@ -233,6 +237,182 @@ def test_candidate_geometry_sidecar_is_written_immutably_with_engine_sha(tmp_pat
     )
     assert replay_ref == sidecar_ref
     assert replay["candidate_set_sidecar_path"] == str(sidecar_path)
+
+
+def test_owner_intake_cu13_reaches_component_plan_candidate_pool_and_model_recipe_dag():
+    pytest.importorskip("pymatgen")
+    pytest.importorskip("ase")
+
+    formula_evidence = {
+        **deepcopy(FORMULA_EVIDENCE),
+        "source_type": "owner_intake",
+        "evidence_id": "SYNTHETIC_TEST-owner-intake-cluster-formula",
+        "source_uri": "SYNTHETIC_TEST-intake.toml",
+        "locator": {"kind": "line", "value": "systems.Cu-20.cluster.formula:17"},
+        "scope": "SYNTHETIC_TEST owner intake formula; not a scientific approval",
+    }
+    family_evidence = {
+        **deepcopy(FORMULA_EVIDENCE),
+        "source_type": "owner_intake",
+        "evidence_id": "SYNTHETIC_TEST-owner-intake-model-family",
+        "source_uri": "SYNTHETIC_TEST-intake.toml",
+        "source_sha256": DOCX_SHA,
+        "locator": {"kind": "line", "value": "model_recipe.model_type:28"},
+        "scope": "SYNTHETIC_TEST owner-confirmed model family",
+    }
+    planning_input = {
+        "schema_version": "manifest-planning-input/v1",
+        "project": {
+            "project_id": "SYNTHETIC_TEST-project",
+            "project_run_id": "SYNTHETIC_TEST-run",
+            "manifest_sha256": MANIFEST_SHA,
+            "frozen_docx_sha256": None,
+            "source_document_sha256": DOCX_SHA,
+            "source_type": "owner_intake",
+        },
+        "provenance": {
+            "manifest_sha256": MANIFEST_SHA,
+            "frozen_docx_sha256": None,
+            "source_document_sha256": DOCX_SHA,
+            "source_type": "owner_intake",
+        },
+        "scientific_goals": [{
+            "record_kind": "field_claim",
+            "field_path": "scientific_goals.scientific_role",
+            "value": "SYNTHETIC_TEST isolated Cu13 cluster component",
+            "claim_status": "USER_CONFIRMED",
+            "evidence_ids": [family_evidence["evidence_id"]],
+        }],
+        "systems": [],
+        "task_intents": [],
+        "model_requirements": [
+            {
+                "record_kind": "field_claim",
+                "source_manifest_path": "claims[1]",
+                "raw_value": "FINITE_CLUSTER",
+                "claim_status": "USER_CONFIRMED",
+                "evidence_ids": [family_evidence["evidence_id"]],
+                "source_field": "model_recipe.model_type",
+                "raw_claim": {
+                    "claim_id": "SYNTHETIC_TEST-family-claim",
+                    "field": "model_recipe.model_type",
+                    "value": "FINITE_CLUSTER",
+                    "status": "USER_CONFIRMED",
+                    "evidence_ids": [family_evidence["evidence_id"]],
+                },
+            },
+            {
+                "record_kind": "field_claim",
+                "source_manifest_path": "claims[2]",
+                "raw_value": "Cu13",
+                "claim_status": "requires_confirmation",
+                "evidence_ids": [formula_evidence["evidence_id"]],
+                "source_field": "systems.Cu-20.cluster.formula",
+                "raw_claim": {
+                    "claim_id": "SYNTHETIC_TEST-explicit-cluster-formula",
+                    "field": "systems.Cu-20.cluster.formula",
+                    "value": "Cu13",
+                    "status": "requires_confirmation",
+                    "evidence_ids": [formula_evidence["evidence_id"]],
+                },
+            },
+        ],
+        "scientific_constraints": [],
+        "method_requirements": [],
+        "evidence_refs": [deepcopy(formula_evidence), deepcopy(family_evidence)],
+        "unresolved_or_unmapped": [],
+    }
+
+    semantic_context = _semantic_context()
+    inventory = semantic_context["structure_inventory"]
+    target = inventory["targets"][0]
+    target["model_family"] = "FINITE_CLUSTER"
+    target["name"] = "SYNTHETIC_TEST Cu13 finite-cluster component"
+    target["role"] = "isolated finite-cluster component"
+    target["composition"] = {"Cu": 13}
+    target["source_evidence_ids"] = [
+        formula_evidence["evidence_id"],
+        family_evidence["evidence_id"],
+    ]
+    target["source_evidence_refs"] = [
+        deepcopy(formula_evidence),
+        deepcopy(family_evidence),
+    ]
+    inventory["provenance"]["source_type"] = "owner_intake"
+    inventory["provenance"]["source_document_sha256"] = DOCX_SHA
+    inventory["provenance"]["frozen_docx_sha256"] = None
+    inventory.pop("inventory_sha256", None)
+    inventory["inventory_sha256"] = canonical_sha256(inventory)
+    semantic_context["structure_selection"] = create_selection_record(
+        inventory,
+        mode="ALL",
+        selected_by="SYNTHETIC_TEST owner",
+        rationale="SYNTHETIC_TEST explicitly selects the isolated cluster component",
+        selection_revision=2,
+    )
+
+    provider_output = {
+        "component_roles": [{
+            "role": "SYNTHETIC_TEST cluster component",
+            "description": "Source-scoped finite-cluster component; no support or atom topology inferred.",
+            "evidence_ids": [formula_evidence["evidence_id"]],
+        }],
+        "topology_intent": None,
+        "topology_evidence_ids": [],
+        "allowed_operation_intents": ["build_finite_metal_cluster"],
+        "candidate_requests": [],
+        "constraints": [],
+        "uncertainty_slots": [],
+        "decision_record_refs": [],
+    }
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        semantic_context=semantic_context,
+        semantic_transport=lambda request: deepcopy(provider_output),
+    )
+
+    assert result["status"] == "PLANNABLE_WITH_UNRESOLVED_CANDIDATES"
+    assert result["candidate_pipeline_result"]["status"] == "CANDIDATES_READY_SHAPE_UNRESOLVED"
+    candidate_set = result["candidate_pipeline_result"]["candidate_set"]
+    assert candidate_set["composition"] == {"Cu": 13}
+    assert candidate_set["requested_atom_count"] == 13
+    assert candidate_set["shape_resolution"]["selected_candidate_ids"] == []
+    assert candidate_set["scientific_approval"] is False
+
+    recipe = result["model_recipe"]
+    validate_object(recipe, "ModelRecipe")
+    assert recipe["schema_version"] == "1.1.0"
+    assert recipe["status"] == "DRAFT"
+    assert recipe["composition"] == {"Cu": 13}
+    assert recipe["topology"] is None
+    assert recipe["validation_contract"]["composition_evidence_status"] == "EXPLICIT_SOURCE_LITERAL_UNCONFIRMED"
+    assert recipe["validation_contract"]["support_assembly_status"] == "PENDING_SOURCE_BACKED_SUPPORT_FRAGMENT_RECORDS"
+    assert recipe["validation_contract"]["candidate_selection_status"] == "NOT_SELECTED"
+    assert [step["step_id"] for step in recipe["construction_steps"]] == [
+        "enumerate-finite-cluster-candidates",
+        "build-finite-cluster",
+    ]
+    assert all(step["execution_status"] == "PLANNABLE_ONLY" for step in recipe["construction_steps"])
+    enum_step, build_step = recipe["construction_steps"]
+    assert enum_step["input_bindings"][0]["source_ref"] == formula_evidence["evidence_id"]
+    assert build_step["input_bindings"][0]["source_ref"] == (
+        "enumerate-finite-cluster-candidates.geometry_candidate_set"
+    )
+    assert build_step["parameters"]["element"] == "Cu"
+    assert build_step["parameters"]["vacuum_padding_per_side_angstrom"] == 15
+    default_row = next(
+        row for row in build_step["parameter_sources"]
+        if row["parameter_path"] == "vacuum_padding_per_side_angstrom"
+    )
+    assert default_row["source_kind"] == "OPERATION_DEFAULT"
+    assert default_row["operation_descriptor_version"] == "1.0.0"
+    assert build_step["operation_descriptor_ref"]["descriptor_version"] == "1.0.0"
+    assert result["candidate_pipeline_result"]["selected_candidate_ids"] == []
+    assert result["candidate_pipeline_result"]["execution_status"] == "NOT_EXECUTED"
+    descriptors = structure_operation_descriptors("FINITE_CLUSTER")
+    validate_model_recipe_dag(recipe, capability_descriptors=descriptors)
+    assert recipe["validation_contract"]["scientific_approval"] is False
 
 
 def test_support_or_complete_model_formula_cannot_drive_cluster_candidates():
