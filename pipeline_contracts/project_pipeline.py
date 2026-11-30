@@ -795,12 +795,14 @@ class ProjectPipeline:
         if not requested.issubset(known):
             raise ValueError("confirmation references an evidence ID outside this Manifest")
 
-        # The same explicit source-confirmation action also updates already
-        # structured records whose complete EvidenceRef set the user selected.
-        # It does not resolve parser-unmapped text, owner/profile fields or
-        # scientific alternatives; those retain their independent review gates.
+        # The same explicit source-confirmation action also updates structured
+        # records and parser-preserved structured fields whose complete EvidenceRef
+        # set the user selected. This confirms only that the exact source excerpt
+        # supports the preserved record; it does not assign missing field semantics,
+        # resolve owner/profile fields or approve scientific alternatives.
         structured_collections = (
             "systems", "models", "tasks", "scientific_constraints", "task_count_claims",
+            "unresolved_structured_fields",
         )
         for collection in structured_collections:
             records = confirmed.get(collection)
