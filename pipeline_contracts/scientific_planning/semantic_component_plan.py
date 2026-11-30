@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Protocol, TypedDict
 import hashlib
 import json
+import math
 import os
 import re
 import ssl
@@ -225,6 +226,108 @@ def _safe_semantic_projection(value: Any) -> Any:
     if isinstance(value, tuple):
         return [_safe_semantic_projection(child) for child in value]
     return deepcopy(value)
+
+
+_SOURCE_FACT_FIELDS = frozenset({
+    "model_type", "model_family", "model_class", "structure_type", "structure",
+    "scientific_role", "model_role", "target_role", "purpose", "research_goal",
+    "research_question", "scientific_goal", "scientific_objective", "objective",
+    "aim", "goal", "model_origin", "origin", "composition",
+    "chemical_composition", "formula", "coordination_mode",
+    "bridging_or_terminal", "bridging_terminal",
+})
+_CONFIRMED_SOURCE_STATUSES = frozenset({
+    "CONFIRMED", "USER_CONFIRMED", "APPROVED_BY_USER", "SOURCE_CONFIRMED",
+})
+
+
+def _collect_source_facts(
+    planning_input: Mapping[str, Any],
+    allowed_evidence_ids: set[str],
+) -> list[dict[str, Any]]:
+    """Project only exact, confirmed Manifest claims with field-level evidence.
+
+    Aggregate Inventory evidence is not treated as proof for every field. Raw
+    topology graphs and electronic-state choices are deliberately excluded.
+    """
+    facts: dict[str, dict[str, Any]] = {}
+
+    def add(field_value: Any, value: Any, status_value: Any, evidence_value: Any) -> None:
+        if not isinstance(field_value, str):
+            return
+        field_path = field_value.strip().rsplit(".", 1)[-1].casefold().replace("-", "_").replace(" ", "_")
+        if field_path not in _SOURCE_FACT_FIELDS or _is_forbidden_key(field_path):
+            return
+        status = str(status_value or "").strip().upper().replace("-", "_").replace(" ", "_")
+        if status not in _CONFIRMED_SOURCE_STATUSES:
+            return
+        if not isinstance(evidence_value, list) or not evidence_value:
+            return
+        evidence_ids = sorted(set(
+            item for item in evidence_value
+            if isinstance(item, str) and item in allowed_evidence_ids
+        ))
+        if len(evidence_ids) != len(set(evidence_value)):
+            return
+        if field_path in {"composition", "chemical_composition"}:
+            if not isinstance(value, Mapping) or not value or any(
+                not isinstance(symbol, str)
+                or not re.fullmatch(r"[A-Z][a-z]?", symbol)
+                or isinstance(count, bool)
+                or not isinstance(count, int)
+                or count < 1
+                for symbol, count in value.items()
+            ):
+                return
+            normalized_value: Any = dict(value)
+        elif field_path == "formula":
+            if not isinstance(value, str) or not value.strip() or len(value) > 200:
+                return
+            normalized_value = value.strip()
+        else:
+            if not isinstance(value, (str, int, float, bool)) or isinstance(value, float) and not math.isfinite(value):
+                return
+            if isinstance(value, str) and (not value.strip() or len(value) > 500):
+                return
+            normalized_value = deepcopy(value)
+        fact = {
+            "field_path": field_path,
+            "value": normalized_value,
+            "evidence_ids": evidence_ids,
+        }
+        facts[canonical_sha256(fact)] = fact
+
+    for group in (
+        "scientific_goals", "systems", "task_intents", "model_requirements",
+        "scientific_constraints", "method_requirements",
+    ):
+        records = planning_input.get(group)
+        if not isinstance(records, list):
+            continue
+        for record in records:
+            if not isinstance(record, Mapping):
+                continue
+            add(
+                record.get("source_field") or record.get("field_path") or record.get("field"),
+                record.get("raw_value", record.get("value", record.get("normalized_value"))),
+                record.get("claim_status", record.get("status")),
+                record.get("evidence_ids"),
+            )
+
+    unresolved = planning_input.get("unresolved_or_unmapped")
+    if isinstance(unresolved, list):
+        for record in unresolved:
+            if not isinstance(record, Mapping) or not isinstance(record.get("raw_value"), Mapping):
+                continue
+            raw_claim = record["raw_value"]
+            add(
+                raw_claim.get("field"),
+                raw_claim.get("value"),
+                raw_claim.get("status"),
+                record.get("evidence_ids") or raw_claim.get("evidence_ids"),
+            )
+
+    return [facts[key] for key in sorted(facts)]
 
 
 def _environment_transport() -> tuple[SemanticTransport | None, list[str]]:
@@ -739,26 +842,7 @@ def compile_component_plan(
             "evidence_ids": list(row["evidence_ids"]),
         })
 
-    source_facts = []
-    target_fact_evidence = sorted(valid_target_evidence)
-    if composition and target_fact_evidence:
-        source_facts.append({
-            "field_path": "target.composition",
-            "value": deepcopy(composition),
-            "evidence_ids": target_fact_evidence,
-        })
-    if model_family and target_fact_evidence:
-        source_facts.append({
-            "field_path": "target.model_family",
-            "value": model_family,
-            "evidence_ids": target_fact_evidence,
-        })
-    if role_value and target_fact_evidence:
-        source_facts.append({
-            "field_path": "target.role",
-            "value": role_value,
-            "evidence_ids": target_fact_evidence,
-        })
+    source_facts = _collect_source_facts(planning_input, valid_target_evidence)
     approved_policy_choices = []
     raw_policy_choices = context.get("approved_policy_choices", [])
     for choice in raw_policy_choices if isinstance(raw_policy_choices, list) else []:
