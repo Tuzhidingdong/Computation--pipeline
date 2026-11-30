@@ -154,6 +154,33 @@ def _run_cli(args):
     return json.loads(output.getvalue())
 
 
+def _approve_source_identity_for_test(pipeline: ProjectPipeline, run_id: str) -> dict:
+    review = pipeline.build_manifest_evidence_review(run_id)
+    package = review.get("package") or {}
+    items = [
+        item for item in package.get("review_items", [])
+        if item.get("field_path") == "source_document.identity"
+        and item.get("category") == "OWNER_CONFIRMATION_REQUIRED"
+        and item.get("blocks_evidence_review") is True
+    ]
+    if len(items) != 1:
+        raise AssertionError(
+            "synthetic fixture expected one explicit Frozen DOCX identity approval item: "
+            + json.dumps({
+                "status": review.get("status"),
+                "gate": review.get("gate"),
+                "diagnostics": review.get("diagnostics"),
+            }, ensure_ascii=False, default=str)
+        )
+    return pipeline.approve_evidence_review_owner(
+        run_id,
+        field_path="source_document.identity",
+        selected_value=items[0]["raw_value"],
+        approved_by="SYNTHETIC_TEST project owner",
+        rationale="SYNTHETIC_TEST: explicitly approve this exact Frozen DOCX identity.",
+    )
+
+
 def _synthetic_model_spec():
     # Fully explicit, test-only two-atom graph. No chemistry is inferred by Pipeline.
     return {
@@ -271,6 +298,13 @@ class ProjectPipelineE2ETests(unittest.TestCase):
                 "--confirmed-by", "test-owner", "--rationale", "Confirm synthetic source evidence",
                 "--changes", '{"decision":"confirm only the synthetic source note"}',
             ])
+            gate_pipeline = ProjectPipeline(state_db, output_root)
+            try:
+                approved_review = _approve_source_identity_for_test(gate_pipeline, run_id)
+                self.assertEqual(approved_review["status"], "EVIDENCE_REVIEW_READY")
+                self.assertEqual(gate_pipeline.lifecycle.stage(run_id, "EVIDENCE_REVIEW")["status"], "COMPLETED")
+            finally:
+                gate_pipeline.close()
             generated = _run_cli([
                 "project", "resume", run_id, "--state-db", str(state_db),
                 "--output-root", str(output_root), "--mode", "mock",
@@ -371,7 +405,14 @@ class ProjectPipelineE2ETests(unittest.TestCase):
                 "--confirmed-by", "test-owner", "--rationale", "Explicit synthetic fixture acknowledgement",
                 "--changes", '{"decision":"confirm test fixture source note; no scientific parameter selected"}',
             ])
-            self.assertEqual(confirmed["stages"][2]["status"], "COMPLETED")
+            self.assertEqual(confirmed["stages"][2]["status"], "BLOCKED")
+            gate_pipeline = ProjectPipeline(state_db, output_root)
+            try:
+                approved_review = _approve_source_identity_for_test(gate_pipeline, run_id)
+                self.assertEqual(approved_review["status"], "EVIDENCE_REVIEW_READY")
+                self.assertEqual(gate_pipeline.lifecycle.stage(run_id, "EVIDENCE_REVIEW")["status"], "COMPLETED")
+            finally:
+                gate_pipeline.close()
 
             first_resume = _run_cli([
                 "project", "resume", run_id, "--state-db", str(state_db),
