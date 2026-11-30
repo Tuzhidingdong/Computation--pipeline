@@ -231,7 +231,21 @@ def test_synthetic_register_readback_is_byte_exact_and_emits_existing_refs(tmp_p
         _kwargs(context, api)["query_context"]["filters"]
     )
     assert entry["source_descriptor"]["license"]["spdx_id"] == "CC0-1.0"
-    assert entry["source_evidence_ref"]["source_sha256"] == result.sha256
+    assert entry["source_evidence_ref"]["source_artifact_ids"] == [result.artifact_id]
+    assert entry["source_evidence_ref"]["source_hashes"] == {result.artifact_id: result.sha256}
+    assert entry["source_evidence_ref"]["source_locator"] == kwargs["source_uri"]
+    assert entry["source_evidence_ref"]["contract_id"] == "pipeline_contracts.models.EvidenceRef"
+    assert entry["source_evidence_ref"]["contract_version"] == "1.0.0"
+    from pipeline_contracts.models import EvidenceRef
+    validated_evidence = EvidenceRef(
+        evidence_id=entry["source_evidence_ref"]["evidence_id"],
+        source_artifact_ids=tuple(entry["source_evidence_ref"]["source_artifact_ids"]),
+        source_hashes=entry["source_evidence_ref"]["source_hashes"],
+        source_locator=entry["source_evidence_ref"]["source_locator"],
+        contract_id=entry["source_evidence_ref"]["contract_id"],
+        contract_version=entry["source_evidence_ref"]["contract_version"],
+    )
+    assert validated_evidence.source_artifact_ids == (result.artifact_id,)
     assert entry["source_descriptor_sha256"] == custody._json_sha256(entry["source_descriptor"])
     assert not list(context.data_analysis_project_root.rglob("*.tmp"))
     assert not list(context.run_root.glob(".*.tmp"))
@@ -381,8 +395,7 @@ def test_synthetic_malformed_evidence_sha_is_rejected(tmp_path):
     kwargs = _kwargs(context, api)
     kwargs["evidence_ref"] = {
         "evidence_id": "SYNTHETIC_TEST-evidence",
-        "source_type": "database",
-        "source_uri": kwargs["source_uri"],
+        "source_locator": kwargs["source_uri"],
         "source_sha256": "f" * 64,
         "locator": {"kind": "record", "value": kwargs["source_record_id"]},
     }
