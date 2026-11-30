@@ -1907,12 +1907,15 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
             if pipeline.lifecycle.stage(run_id, "MODEL_APPROVAL")["status"] == "PENDING":
                 pipeline.lifecycle.transition(run_id, "MODEL_APPROVAL", "AWAITING_APPROVAL",
                                                outputs=outputs)
-    elif not defer_model_generation and review_complete and current_generate_status == "PENDING":
+    elif not defer_model_generation and current_generate_status == "PENDING":
         pipeline.lifecycle.transition(
             run_id, "MODEL_GENERATE", "BLOCKED",
             outputs={"planning_bundle_path": str(out_dir / "planning_bundle.json"),
                      "planning_bundle_sha256": bundle["planning_metadata"]["object_sha256"],
-                     "planning_status": overall, "missing_items": readiness_gaps},
+                     "planning_status": overall, "missing_items": readiness_gaps,
+                     "evidence_review_status": pipeline.lifecycle.stage(
+                         run_id, "EVIDENCE_REVIEW"
+                     )["status"]},
             error=f"Scientific Planning Core status is {overall}; no ModelSpec/CalculationPlan/WorkflowRun was created.",
         )
 
