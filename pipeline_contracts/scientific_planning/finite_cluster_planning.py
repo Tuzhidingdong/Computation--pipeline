@@ -371,7 +371,11 @@ def build_finite_cluster_planning_context(
                             "value_angstrom": float(selected["lattice_constant_angstrom"]),
                             "evidence_ref": {
                                 "evidence_id": evidence_id,
-                                "source_type": evidence.get("source_type") or "database",
+                                "source_type": evidence.get("source_type") or (
+                                    "software_registry"
+                                    if selected.get("source_type") == "ASE_REFERENCE_STATE_DEFAULT"
+                                    else "database"
+                                ),
                                 "source_uri": evidence.get("source_uri") or source_uri,
                                 "source_sha256": source_sha,
                                 "locator": {"kind": "record", "value": record_id},
