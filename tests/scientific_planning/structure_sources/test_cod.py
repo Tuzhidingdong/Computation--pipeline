@@ -18,6 +18,7 @@ from pipeline_contracts.scientific_planning.structure_sources.cod import (
     CODHTTPError,
     CODParseError,
     HTTPResponse,
+    _composition_from_atoms,
     _formula_counts,
     _parse_cif,
     fetch_cod_source_record,
@@ -377,3 +378,44 @@ def test_raw_cif_is_persisted_before_a_later_parse_failure(tmp_path):
     raw_evidence = getattr(caught.value, "raw_cif_artifact")
     assert raw_evidence["sha256"] == hashlib.sha256(raw_cif).hexdigest()
     assert raw_evidence["local_path"] == str(saved.resolve())
+
+
+
+def test_expanded_atoms_use_spacegroup_kind_for_source_occupancy_lookup():
+    class ExpandedAtoms:
+        info = {
+            "occupancy": {
+                "0": {"Cu": 0.5},
+                "1": {"O": 0.75},
+                "2": {"O": 1.0},
+            }
+        }
+        arrays = {
+            # Multiple expanded atoms map back to the same original asymmetric-unit
+            # site. Their expanded atom indices must not be used as occupancy keys.
+            "spacegroup_kinds": [0, 0, 0, 1, 1, 2],
+        }
+
+        @staticmethod
+        def get_chemical_symbols():
+            return ["Cu", "Cu", "Cu", "O", "O", "O"]
+
+    composition, checks = _composition_from_atoms(ExpandedAtoms())
+
+    assert composition == {"Cu": 1.5, "O": 2.5}
+    assert [item["source_site_kind"] for item in checks] == [0, 0, 0, 1, 1, 2]
+    assert [item["occupancy_sum"] for item in checks] == [0.5, 0.5, 0.5, 0.75, 0.75, 1.0]
+
+
+def test_expanded_atom_occupancy_falls_back_to_atom_index_without_spacegroup_kinds():
+    class PlainAtoms:
+        info = {"occupancy": {"0": {"Cu": 0.5}, "1": {"O": 1.0}}}
+        arrays = {}
+
+        @staticmethod
+        def get_chemical_symbols():
+            return ["Cu", "O"]
+
+    composition, checks = _composition_from_atoms(PlainAtoms())
+    assert composition == {"Cu": 0.5, "O": 1.0}
+    assert [item["source_site_kind"] for item in checks] == [0, 1]
