@@ -231,7 +231,14 @@ def _artifact_bytes(
     # The public #104 API accepts expected_sha256; test doubles must expose the
     # same callable contract so TypeErrors inside the adapter are not masked.
     resolved = reader(project_root, artifact_id, expected_sha256=expected)
+    returned_sha = None
+    returned_size = None
+    read_back_verified = None
     if isinstance(resolved, (bytes, bytearray, memoryview)):
+        # Raw bytes are accepted only as an explicit injected test seam; the
+        # production #104 adapter returns a typed Artifact result with identity.
+        if not callable(request.get("artifact_reader")):
+            raise _Blocked("production Artifact reader must return a typed verified Artifact result")
         payload, returned_id = bytes(resolved), artifact_id
     else:
         value = _mapping(resolved)
