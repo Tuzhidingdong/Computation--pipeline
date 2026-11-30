@@ -333,13 +333,28 @@ def _setup_project(tmp_path: Path, *, omit_multiplicity=False,
         if not evidence_ids:
             raise AssertionError("synthetic planning fixture requires a research-question EvidenceRef")
         manifest = pipeline.lifecycle.manifest(run_id)
-        # The compiler's research_question and model_type Claims already carry the exact paragraph EvidenceRefs.
+        manifest = pipeline.lifecycle.manifest(run_id)
+        model_evidence_ids = sorted({
+            str(evidence_id)
+            for record in manifest.get("models", [])
+            if isinstance(record, dict)
+            for evidence_id in (
+                record.get("evidence_ids")
+                if isinstance(record.get("evidence_ids"), list)
+                else [record.get("evidence_id")]
+            )
+            if evidence_id
+        })
+        # Include every exact EvidenceRef used by structured model records in
+        # this explicit confirmation batch; no record is upgraded when even
+        # one of its source IDs is absent from the owner's selected batch.
+        evidence_ids = list(dict.fromkeys([*evidence_ids, *model_evidence_ids]))
         manifest["claims"] = list(manifest.get("claims") or []) + [{
             "claim_id": "SYNTHETIC_TEST-model-type",
             "field": "model_type",
             "value": "MOLECULE",
-            "status": "UNCONFIRMED",
-            "evidence_ids": [evidence_ids[0]],
+            "status": "requires_confirmation",
+            "evidence_ids": sorted(set(evidence_ids)),
             "source_text": "The supplied system is a molecular Cu-O cluster.",
         }]
         manifest["tasks"] = list(manifest.get("tasks") or []) + [{
