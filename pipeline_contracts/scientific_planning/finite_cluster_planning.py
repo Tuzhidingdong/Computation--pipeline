@@ -416,7 +416,7 @@ def build_finite_cluster_planning_context(
                 limits=limits,
                 lattice_reference=lattice_reference_input,
             )
-        except (TypeError, ValueError, RuntimeError) as exc:
+        except (ImportError, TypeError, ValueError, RuntimeError) as exc:
             engine_result = {
                 "status": "CANDIDATE_ENUMERATION_UNAVAILABLE",
                 "candidate_set": None,
