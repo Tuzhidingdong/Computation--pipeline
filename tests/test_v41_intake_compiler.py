@@ -289,7 +289,7 @@ def test_template_pending_field_path_and_scalar_enum_contract(tmp_path):
     assert result.manifest["claims"]
     orientation_claim = next(
         item for item in result.manifest["claims"]
-        if item["field"] == "orientation_scope"
+        if item["field"] == "tasks.WP1.orientation_scope"
     )
     assert orientation_claim["value"] == "across_both_systems"
 
