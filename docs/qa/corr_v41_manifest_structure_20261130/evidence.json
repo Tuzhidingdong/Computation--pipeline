@@ -1,0 +1,68 @@
+{
+  "decision": "BLOCKED_NO_READY_TARGET",
+  "repo": "Tuzhidingdong/Computation--pipeline",
+  "branch": "integration/manifest-prepared-input-handoff-20261130",
+  "head": "8b37fa336ae5aa2a056fe1dc2291ea1a467c7c1c",
+  "docx": {
+    "relative_path": "hyy/CORR_DFT_Computational_Plan_v4.1_Frozen.docx",
+    "sha256": "eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6",
+    "size_bytes": 330696,
+    "unchanged": true
+  },
+  "manifest": {
+    "relative_path": "hyy/CORR_DFT_Computational_Plan_v4.1_Frozen.manifest.json",
+    "sha256": "0b269cff2cb517705241b22145abd375e3abee1b1a8cc4c011d4b659da359f9f",
+    "byte_identical_to_run_copy": true,
+    "source_document_sha_match": true,
+    "compilation_status": "BLOCKED",
+    "counts": {
+      "claims": 205,
+      "evidence": 160,
+      "systems": 2,
+      "tasks": 5
+    },
+    "blocking_diagnostics": [
+      "WP1_ORIENTATION_SCOPE_UNRESOLVED",
+      "WP1_FRAGMENT_SPIN_COUNT_MISMATCH"
+    ]
+  },
+  "project_run_id": "project-ed5a6d26b434403f",
+  "inventory": {
+    "sha256": "8023740077d7a3f43d91c686dca8281eae29869b0bb43c55b97cf15245e5efeb",
+    "status": "INVENTORY_READY",
+    "revision": 1,
+    "target_count": 14,
+    "status_counts": {
+      "MISSING_SOURCE_EVIDENCE": 1,
+      "NEEDS_CLASSIFICATION": 11,
+      "TOOL_UNAVAILABLE": 2
+    },
+    "task1_planning_input_sha256": "3cf5a88086a468b85f0eb83cfeb9d98f6c348b8733ff347307ceb42001f7ae32",
+    "ready_targets": []
+  },
+  "not_run": [
+    "selection_record",
+    "model_recipe",
+    "builder",
+    "structure.extxyz",
+    "ase_readback",
+    "data_analysis_artifact",
+    "structure_preview.png"
+  ],
+  "environment": {
+    "python": "3.12.4",
+    "ase": "3.29.0",
+    "pillow": "10.3.0",
+    "jsonschema": "4.26.0"
+  },
+  "boundaries": {
+    "source_modified": false,
+    "synthetic_used": false,
+    "cp2k": false,
+    "hpc_ssh_slurm": false,
+    "pr37_or_main_modified": false,
+    "original_docx_uploaded": false,
+    "manifest_full_text_uploaded": false
+  }
+}
+

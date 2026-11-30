@@ -1,0 +1,189 @@
+{
+  "project_run_id": "project-ed5a6d26b434403f",
+  "project_id": "corr_dft_v4_1",
+  "status": "BLOCKED",
+  "compilation_status": "BLOCKED",
+  "review_status": "PENDING",
+  "source_lineage": null,
+  "created_at": 1796004657.6557293,
+  "updated_at": 1796004658.031467,
+  "stages": [
+    {
+      "stage": "DOCX_INGEST",
+      "status": "COMPLETED",
+      "error": null,
+      "outputs": {
+        "source_docx": "<WORKSPACE>\\hyy\\_corr_v41_acceptance\\runs\\project-ed5a6d26b434403f\\source\\CORR_DFT_Computational_Plan_v4.1_Frozen.docx",
+        "source_sha256": "eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6",
+        "source_size_bytes": 330696
+      }
+    },
+    {
+      "stage": "PLAN_COMPILE",
+      "status": "BLOCKED",
+      "error": "Blocking compilation/scientific decisions remain unresolved.",
+      "outputs": {
+        "manifest_path": "<WORKSPACE>\\hyy\\_corr_v41_acceptance\\runs\\project-ed5a6d26b434403f\\manifest.json",
+        "manifest_sha256": "0b269cff2cb517705241b22145abd375e3abee1b1a8cc4c011d4b659da359f9f",
+        "diagnostics_path": "<WORKSPACE>\\hyy\\_corr_v41_acceptance\\runs\\project-ed5a6d26b434403f\\compile_diagnostics.json",
+        "blocking_diagnostics": [
+          {
+            "code": "WP1_ORIENTATION_SCOPE_UNRESOLVED",
+            "severity": "error",
+            "field": "tasks.WP1.orientation_scope",
+            "message": "The 15 docking orientations are not scoped as per catalyst or across both systems.",
+            "candidate_values": [
+              "per_catalyst",
+              "across_both_systems"
+            ],
+            "evidence": [
+              {
+                "source": "projects/corr_dft_v4_1/project_profile.json",
+                "field": "tasks.WP1.support_cluster_docking_orientation_count"
+              }
+            ],
+            "blocks_execution": true
+          },
+          {
+            "code": "WP1_FRAGMENT_SPIN_COUNT_MISMATCH",
+            "severity": "error",
+            "field": "tasks.WP1.isolated_fragment_spin_candidate_count",
+            "message": "The explicit isolated-fragment spin list contains 6 candidates, but the WP1 summary states 4. An owner must either retain all detailed candidates or identify exactly four selected candidates; no candidate is inferred.",
+            "detailed_list_count": 6,
+            "summary_count": 4,
+            "candidate_ids": [
+              "Cu13:M2",
+              "Cu13:M4",
+              "Cu13:M6",
+              "Cu20_support:M1",
+              "Cu20_support:M3",
+              "SnCu20_support:M2"
+            ],
+            "allowed_resolutions": [
+              "retain_all_six",
+              "select_four_explicitly"
+            ],
+            "evidence": [
+              {
+                "source": "projects/corr_dft_v4_1/project_profile.json",
+                "field": "tasks.WP1.isolated_fragment_spin_candidates"
+              },
+              {
+                "source": "projects/corr_dft_v4_1/project_profile.json",
+                "field": "tasks.WP1.summary_fragment_single_point_count"
+              }
+            ],
+            "blocks_execution": true
+          }
+        ]
+      }
+    },
+    {
+      "stage": "EVIDENCE_REVIEW",
+      "status": "PENDING",
+      "error": null,
+      "outputs": {}
+    },
+    {
+      "stage": "MODEL_GENERATE",
+      "status": "PENDING",
+      "error": null,
+      "outputs": {}
+    },
+    {
+      "stage": "MODEL_VALIDATE",
+      "status": "PENDING",
+      "error": null,
+      "outputs": {}
+    },
+    {
+      "stage": "MODEL_REVIEW",
+      "status": "PENDING",
+      "error": null,
+      "outputs": {}
+    },
+    {
+      "stage": "MODEL_APPROVAL",
+      "status": "PENDING",
+      "error": null,
+      "outputs": {}
+    },
+    {
+      "stage": "MODEL_ARTIFACT_FREEZE",
+      "status": "PENDING",
+      "error": null,
+      "outputs": {}
+    },
+    {
+      "stage": "CALCULATION_PLAN",
+      "status": "PENDING",
+      "error": null,
+      "outputs": {}
+    },
+    {
+      "stage": "WORKFLOW_EXECUTION",
+      "status": "PENDING",
+      "error": null,
+      "outputs": {}
+    },
+    {
+      "stage": "RESULT_DELIVERY",
+      "status": "PENDING",
+      "error": null,
+      "outputs": {}
+    }
+  ],
+  "blocking_diagnostics": [
+    {
+      "blocks_execution": true,
+      "candidate_values": [
+        "per_catalyst",
+        "across_both_systems"
+      ],
+      "code": "WP1_ORIENTATION_SCOPE_UNRESOLVED",
+      "evidence": [
+        {
+          "field": "tasks.WP1.support_cluster_docking_orientation_count",
+          "source": "projects/corr_dft_v4_1/project_profile.json"
+        }
+      ],
+      "field": "tasks.WP1.orientation_scope",
+      "message": "The 15 docking orientations are not scoped as per catalyst or across both systems.",
+      "severity": "error"
+    },
+    {
+      "allowed_resolutions": [
+        "retain_all_six",
+        "select_four_explicitly"
+      ],
+      "blocks_execution": true,
+      "candidate_ids": [
+        "Cu13:M2",
+        "Cu13:M4",
+        "Cu13:M6",
+        "Cu20_support:M1",
+        "Cu20_support:M3",
+        "SnCu20_support:M2"
+      ],
+      "code": "WP1_FRAGMENT_SPIN_COUNT_MISMATCH",
+      "detailed_list_count": 6,
+      "evidence": [
+        {
+          "field": "tasks.WP1.isolated_fragment_spin_candidates",
+          "source": "projects/corr_dft_v4_1/project_profile.json"
+        },
+        {
+          "field": "tasks.WP1.summary_fragment_single_point_count",
+          "source": "projects/corr_dft_v4_1/project_profile.json"
+        }
+      ],
+      "field": "tasks.WP1.isolated_fragment_spin_candidate_count",
+      "message": "The explicit isolated-fragment spin list contains 6 candidates, but the WP1 summary states 4. An owner must either retain all detailed candidates or identify exactly four selected candidates; no candidate is inferred.",
+      "severity": "error",
+      "summary_count": 4
+    }
+  ],
+  "workflow_run_id": null,
+  "cp2k_input_preparation": null
+}
+
