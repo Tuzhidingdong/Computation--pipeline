@@ -1334,9 +1334,10 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     )
                 self.assertEqual(result["status"], "BLOCKED")
                 self.assertEqual(result["stage"], "EVIDENCE_REVIEW")
-                # The integrated review validates the attached Dossier/DecisionRecord
-                # before Task 1; a stale cross-Run approval never reaches T1/T2/Builder.
-                self.assertEqual(calls, [])
+                # Evidence Review uses the read-only Manifest adapter (T1) to
+                # construct its package, then rejects the stale cross-Run approval.
+                # It must not invoke the Task 2 planner or the Builder/Artifact path.
+                self.assertEqual(calls, ["T1"])
                 self.assertEqual(api.events, [])
                 workflow_count = pipeline.store._db.execute(
                     "SELECT COUNT(*) AS n FROM workflow_runs"
