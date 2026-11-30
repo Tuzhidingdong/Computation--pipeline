@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import json
 
 import pytest
 
@@ -187,6 +188,51 @@ def test_explicit_lattice_structure_uses_offline_resolver_and_binds_its_source()
         for item in result["candidate_set"]["source_evidence_refs"]
     )
     assert result["candidate_set"]["scientific_approval"] is False
+
+
+def test_candidate_geometry_sidecar_is_written_immutably_with_engine_sha(tmp_path):
+    pytest.importorskip("pymatgen")
+    pytest.importorskip("ase")
+    from pipeline_contracts.scientific_planning.planning_orchestrator import (
+        _persist_finite_cluster_candidate_set,
+    )
+
+    planning = build_finite_cluster_planning_context(
+        _planning_input(),
+        _semantic_context(),
+    )
+    candidate_set = planning["candidate_set"]
+    assert candidate_set is not None
+
+    persisted, sidecar_ref = _persist_finite_cluster_candidate_set(
+        tmp_path,
+        {
+            "status": planning["status"],
+            "candidate_set": candidate_set,
+            "candidate_selection": "NOT_SELECTED",
+            "scientific_approval": False,
+        },
+    )
+
+    sidecar_path = tmp_path / "candidate_sets" / (
+        f"{candidate_set['candidate_set_id']}-{candidate_set['candidate_set_sha256']}.json"
+    )
+    assert sidecar_path.is_file()
+    assert json.loads(sidecar_path.read_text(encoding="utf-8")) == candidate_set
+    assert sidecar_ref["semantic_role"] == "FINITE_CLUSTER_GEOMETRY_CANDIDATES"
+    assert sidecar_ref["candidate_set_sha256"] == candidate_set["candidate_set_sha256"]
+    assert sidecar_ref["artifact_sha256"] == canonical_sha256(candidate_set)
+    assert sidecar_ref["selection_status"] == "NOT_SELECTED"
+    assert sidecar_ref["scientific_approval"] is False
+    assert persisted["candidate_set_sidecar_path"] == str(sidecar_path)
+
+    # Replaying the same content must resolve to the same immutable address.
+    replay, replay_ref = _persist_finite_cluster_candidate_set(
+        tmp_path,
+        {"candidate_set": candidate_set, "candidate_selection": "NOT_SELECTED"},
+    )
+    assert replay_ref == sidecar_ref
+    assert replay["candidate_set_sidecar_path"] == str(sidecar_path)
 
 
 def test_support_or_complete_model_formula_cannot_drive_cluster_candidates():
