@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Tuzhidingdong/Computation--pipeline/docs/architecture/schemas/structure-validation-report.schema.json",
+  "title": "StructureValidationReport/1.0.0",
+  "description": "Independent machine-readable verification report. PASS is allowed only after all declared checks complete; unavailable inputs or dependencies are BLOCKED, never PASS.",
+  "type": "object",
+  "required": ["schema_version", "report_id", "validator_id", "validator_version", "operation_id", "status", "input_ids", "input_sha256s", "output_sha256s", "policy_ref", "policy_sha256", "parser_versions", "checks", "violations", "blockers", "warnings", "provenance", "output_report_sha256"],
+  "properties": {
+    "schema_version": {"const": "StructureValidationReport/1.0.0"},
+    "report_id": {"type": "string", "minLength": 1},
+    "validator_id": {"type": "string", "minLength": 1},
+    "validator_version": {"type": "string", "minLength": 1},
+    "operation_id": {"type": "string", "minLength": 1},
+    "status": {"enum": ["PASS", "FAIL", "BLOCKED", "NOT_ASSESSED"]},
+    "candidate_id": {"type": ["string", "null"]},
+    "builder_request_id": {"type": ["string", "null"]},
+    "input_ids": {
+      "type": "object",
+      "required": ["source_artifact_ids", "candidate_id", "builder_request_id"],
+      "properties": {
+        "source_artifact_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+        "candidate_id": {"type": ["string", "null"]},
+        "builder_request_id": {"type": ["string", "null"]}
+      },
+      "additionalProperties": true
+    },
+    "input_sha256s": {"$ref": "#/$defs/shaMap"},
+    "output_sha256s": {"$ref": "#/$defs/shaMap"},
+    "policy_ref": {"type": ["string", "null"]},
+    "policy_sha256": {"$ref": "#/$defs/nullableSha"},
+    "parser_versions": {"type": "object", "additionalProperties": {"type": "string"}},
+    "checks": {"type": "array", "items": {"$ref": "#/$defs/check"}},
+    "violations": {"type": "array", "items": {"$ref": "#/$defs/diagnostic"}},
+    "blockers": {"type": "array", "items": {"$ref": "#/$defs/diagnostic"}},
+    "warnings": {"type": "array", "items": {"type": "string"}},
+    "provenance": {
+      "type": "object",
+      "required": ["validator_id", "validator_version", "source_artifact_ids", "candidate_id", "builder_request_id", "policy_sha256"],
+      "properties": {
+        "validator_id": {"type": "string"},
+        "validator_version": {"type": "string"},
+        "source_artifact_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+        "candidate_id": {"type": ["string", "null"]},
+        "builder_request_id": {"type": ["string", "null"]},
+        "policy_sha256": {"$ref": "#/$defs/nullableSha"}
+      },
+      "additionalProperties": true
+    },
+    "output_report_sha256": {"$ref": "#/$defs/sha"}
+  },
+  "$defs": {
+    "sha": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "nullableSha": {"oneOf": [{"$ref": "#/$defs/sha"}, {"type": "null"}]},
+    "shaMap": {"type": "object", "additionalProperties": {"$ref": "#/$defs/sha"}},
+    "check": {
+      "type": "object",
+      "required": ["check_id", "status", "message"],
+      "properties": {
+        "check_id": {"type": "string", "minLength": 1},
+        "status": {"enum": ["PASS", "FAIL"]},
+        "message": {"type": "string"}
+      },
+      "additionalProperties": true
+    },
+    "diagnostic": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": {"type": "string", "minLength": 1},
+        "message": {"type": "string"}
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}
