@@ -44,7 +44,6 @@ def _source_fragment(payload: bytes, artifact_id: str, fragment_id: str, *,
     for index, atom in enumerate(molecule.GetAtoms()):
         atoms.append({
             "source_atom_id": f"{fragment_id}:atom:{index:03d}",
-            "source_atom_index": index,
             "element": atom.GetSymbol(),
             "formal_charge": atom.GetFormalCharge(),
             "formal_charge_provenance": deepcopy(provenance),
@@ -74,7 +73,11 @@ def _source_fragment(payload: bytes, artifact_id: str, fragment_id: str, *,
             "source_uri": f"synthetic://{fragment_id}",
         },
         "parser": {"name": "RDKit", "version": "runtime-resolved"},
-        "extraction": {"method": "explicit-SDF-atom-order", "version": "1.0.0"},
+        "extraction": {
+            "method": "explicit-SDF-atom-order",
+            "version": "1.0.0",
+            "source_atom_indices": list(range(len(atoms))),
+        },
         "atom_ids": [item["source_atom_id"] for item in atoms],
         "atoms": atoms,
         "connectivity_status": "EXPLICIT",
@@ -518,3 +521,56 @@ def test_validation_report_lineage_reopens_report_and_detects_tampering(tmp_path
         "policy": policy,
     })
     assert tampered["status"] == "FAIL"
+
+
+def test_existing_registry_dispatches_all_independent_validator_operations():
+    from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
+    names = (
+        "validate_source_structure_provenance",
+        "validate_fragment_atom_provenance",
+        "validate_coordination_topology",
+        "validate_candidate_geometry",
+        "validate_candidate_topology",
+        "validate_geometry_report_lineage",
+        "validate_topology_report_lineage",
+    )
+    for name in names:
+        report = MODEL_PLUGIN_REGISTRY.invoke(name, {})
+        assert report["operation_id"] == name
+        assert report["status"] == "BLOCKED"
+        assert report["schema_version"] == validators.VALIDATION_SCHEMA_VERSION
+
+
+def test_registered_validator_contracts_are_verified_without_promoting_providers():
+    from pipeline_contracts.model_plugins.structure import structure_operation_descriptors
+    registered = {
+        "validate_source_structure_provenance",
+        "validate_fragment_atom_provenance",
+        "validate_coordination_topology",
+        "validate_geometry_report_lineage",
+        "validate_topology_report_lineage",
+    }
+    descriptors = structure_operation_descriptors("COORDINATION_COMPLEX")
+    assert descriptors
+    for descriptor in descriptors:
+        assert descriptor["execution_status"] == "PLANNABLE_ONLY"
+        assert descriptor["integration_status"] == "PLANNABLE_ONLY"
+        for output in descriptor.get("output_contract") or []:
+            if output["validator_operation_id"] in registered:
+                assert output["validator_status"] == "VERIFIED"
+            elif output["validator_operation_id"] == "validate_energy_evaluation_receipt":
+                assert output["validator_status"] == "NOT_REGISTERED"
+    assert any(
+        output["validator_operation_id"] == "validate_energy_evaluation_receipt"
+        and output["validator_status"] == "NOT_REGISTERED"
+        for descriptor in descriptors
+        for output in descriptor.get("output_contract") or []
+    )
+
+
+def test_validation_report_schema_is_a_machine_readable_contract():
+    jsonschema = pytest.importorskip("jsonschema")
+    schema_path = Path(__file__).parents[2] / "docs" / "architecture" / "schemas" / "structure-validation-report.schema.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    report = validators.validate_source_structure_provenance({})
+    jsonschema.validate(report, schema)
