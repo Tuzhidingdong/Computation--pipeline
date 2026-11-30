@@ -2167,20 +2167,36 @@ def _semantic_component_context(
     pipeline, run_id: str, manifest: Mapping[str, Any],
     profile_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Load the exact same-Run Profile, Inventory and explicit Selection for Task 2.
+    """Load current same-Run context only after explicit Structure Selection.
 
-    Selection is read-only here: absence is returned as an unresolved input and
-    never repaired by silently selecting ALL or the first target.
+    Initial Task 1/Task 2 model-family decisions predate structure-scope
+    selection in the existing lifecycle. Do not rebuild Task 1 here or change
+    that established decision flow. ComponentPlan compilation is deferred
+    until a persisted Selection Record exists. A present-but-stale Selection
+    is returned as INVALID and is never silently treated as "not selected".
     """
     root = pipeline._run_root(run_id)
+    selection_path = root / "structure_selection.json"
+    if not selection_path.is_file():
+        return {
+            "project_profile": {},
+            "profile_sha256": "",
+            "profile_source": "",
+            "profile_path": None,
+            "structure_inventory": None,
+            "structure_selection": None,
+            "scope_status": "NOT_SELECTED",
+            "scope_error": "Structure Selection has not yet been explicitly persisted; ComponentPlan compilation is deferred until after target selection.",
+        }
+
     try:
-        inventory_result = pipeline.build_structure_inventory(
-            run_id, project_profile_path=profile_path,
-        )
-        inventory = inventory_result.get("inventory")
-        if not isinstance(inventory, Mapping):
-            raise ValueError("ProjectPipeline did not return a Structure Inventory mapping")
+        validated_scope = pipeline.validate_structure_selection(run_id)
+        inventory = validated_scope.get("inventory")
+        selection = validated_scope.get("selection")
+        if not isinstance(inventory, Mapping) or not isinstance(selection, Mapping):
+            raise ValueError("ProjectPipeline did not return a validated Inventory and Selection mapping")
         inventory = dict(inventory)
+        selection = dict(selection)
         inventory_provenance = inventory.get("provenance")
         if not isinstance(inventory_provenance, Mapping):
             raise ValueError("Structure Inventory provenance is missing")
@@ -2205,16 +2221,13 @@ def _semantic_component_context(
             profile_sha = hashlib.sha256(profile_bytes).hexdigest()
             if profile_sha != str(inventory_provenance.get("project_profile_sha256") or "").lower():
                 raise ValueError("retained Project Profile bytes do not match the Inventory SHA")
+            if profile_path is not None:
+                requested_path = Path(profile_path).expanduser().resolve(strict=True)
+                if hashlib.sha256(requested_path.read_bytes()).hexdigest() != profile_sha:
+                    raise ValueError("requested Project Profile does not match the selected Run's retained Profile SHA")
             profile_path_value = str(retained_path)
         else:
             raise ValueError("Structure Inventory does not retain a verifiable Project Profile source")
-
-        selection_path = root / "structure_selection.json"
-        selection = None
-        if selection_path.is_file():
-            validated_scope = pipeline.validate_structure_selection(run_id)
-            inventory = dict(validated_scope["inventory"])
-            selection = dict(validated_scope["selection"])
 
         return {
             "project_profile": profile,
@@ -2223,6 +2236,7 @@ def _semantic_component_context(
             "profile_path": str(profile_path_value) if profile_path_value else None,
             "structure_inventory": inventory,
             "structure_selection": selection,
+            "scope_status": "VALID",
         }
     except (AttributeError, KeyError, OSError, TypeError, ValueError, RuntimeError) as exc:
         return {
@@ -2232,9 +2246,9 @@ def _semantic_component_context(
             "profile_path": None,
             "structure_inventory": None,
             "structure_selection": None,
+            "scope_status": "INVALID",
             "scope_error": f"{type(exc).__name__}: {exc}",
         }
-
 
 def prepare_manifest_model_planning(
     pipeline, run_id: str, *, profile_path: str | Path | None = None,
