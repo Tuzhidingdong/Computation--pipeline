@@ -14,25 +14,28 @@ The public output contract is structure_candidate_set/1.0.0 at docs/architecture
     result = generate_structure_candidates(
         component_plan,
         verified_fragment_records,
-        candidate_space=component_plan.get("allowed_candidate_space"),
+        candidate_space=component_plan_bound_candidate_space,
+        approved_decision_records=approved_decision_records,
         limits={"max_candidates": 16},
     )
 
-ComponentPlan is owned by Issue #96. This module checks the published component_plan/1.0.0 version token and the plan identity/reference surface, but does not publish or shadow its schema. It consumes a plan ID, target ID, source EvidenceRefs, source Artifact refs, approved DecisionRecords, and unresolved slots. candidate_space/1.0.0 is an explicit caller-authorized enumeration of connectivity and donor alternatives. The caller maps only ComponentPlan constraints and approved decisions into that space. Free text and LLM output are not converted into atom-level facts.
+ComponentPlan is owned by Issue #96. The input is the exact ComponentPlan v1.0.0 contract, not an ad-hoc alias: identity is `plan_id` + `plan_sha256`, target identity is `target.target_id`, and only `PLANNED_UNAPPROVED` plans may proceed. The engine recomputes and verifies the canonical body SHA-256 before generating candidates. The consumed upstream schema is pinned by Git blob SHA-1 `5b2ae65e2dab4daca66061388e26fb28637db321`; the byte-for-byte test snapshot is `tests/fixtures/contracts/component_plan.schema.json`. The engine deliberately does not create a competing ComponentPlan schema or mutate #96.
+
+ComponentPlan v1.0.0 does not contain atom-level topology. candidate_space/1.0.0 is therefore a separate, explicit input with `parent_component_plan_id` and `parent_component_plan_sha256` matching the exact validated plan. Its schema is `docs/architecture/schemas/candidate-space.schema.json`, pinned by Git blob SHA-1 `651bd6da50ea416e89496b5bc8e3dc1091c6ee93`. Every topology option must cite EvidenceRefs that are also bound to a ComponentPlan source fact / constraint / parameter-source field whose path explicitly concerns topology, coordination, connectivity, bonds, donors, fragments or structure. A generic source EvidenceRef cannot be repurposed as authority for a new coordination edge. Approved DecisionRecords are supplied separately, and may be used only when their IDs are listed in `ComponentPlan.decision_record_refs` and the existing DecisionRecord schema validates them. A mismatch or absent topology authority blocks generation. Free text, operation intent and an LLM summary are never compiled into atom-level facts.
 
 ## FragmentRecord input contract
 
-The source-normalized FragmentRecord input uses fragment_record/1.0.0. Each record includes:
+The source-normalized FragmentRecord input uses fragment_record/1.0.0. Its schema is `docs/architecture/schemas/fragment-record.schema.json`, pinned by Git blob SHA-1 `cd60ea6808ea6d671a947076f885cd338ea7bde6`. Each record includes:
 - stable fragment ID and role (metal or ligand);
-- locally materialized source Artifact path, Artifact ID and exact SHA-256;
-- a source EvidenceRef whose SHA-256 matches the source bytes and the ComponentPlan reference;
+- locally materialized derived Fragment Artifact path, Artifact ID and exact SHA-256, which must match the ComponentPlan source Artifact ref;
+- the exact upstream EvidenceRef object from ComponentPlan (identity and fields must match). The EvidenceRef's `source_sha256` is the hash of its cited upstream document / source; it is not required to equal the SHA of a derived MOL/SDF/fragment Artifact;
 - parser name/version and extraction method/version;
 - atom IDs in parser/file order and explicit per-atom element identity;
 - an explicit connectivity status and internal bond list;
 - explicitly known bond order and its provenance, or UNKNOWN when not established;
 - explicit ligand donor atom IDs or an explicit metal anchor atom ID.
 
-The engine hashes source bytes before use. It verifies source Artifact ID/SHA and EvidenceRef ID/SHA. It rejects missing files, hash drift, unknown references, duplicated or missing atom IDs, invalid bond endpoints, missing connectivity, and donor IDs not present in the source fragment.
+The engine hashes derived fragment bytes before use and verifies the Artifact ID/SHA against ComponentPlan. It verifies exact EvidenceRef equality and source evidence ID; it does not incorrectly compare an upstream document SHA with a derived fragment-file SHA. Formal-charge, bond and protonation values require their own explicit provenance; the parent fragment EvidenceRef is not used as a blanket fallback for atom-level chemistry. It rejects missing files, hash drift, unknown references, duplicated or missing atom IDs, invalid bond endpoints, missing connectivity, and donor IDs not present in the source fragment.
 
 The parser/extractor remains the producer of FragmentRecords. This engine does not parse CIF, infer covalent graphs from CIF distances, infer ligand graphs from formulae, or derive donors from element proximity. A CIF distance screen remains a discovery descriptor, not a bond or donor assignment.
 
@@ -57,7 +60,7 @@ Candidate identity is derived from canonical JSON content and SHA-256, including
 
 Equivalent graph plus atom map plus electronic-state records are deduplicated. Distinct donor mappings or distinct electronic-state hypotheses remain distinct. No RMSD comparison or geometry-based merging occurs in this layer.
 
-The output includes the original source EvidenceRefs and stable Artifact metadata, generation method/version, deterministic seed status (no randomness is used), configured bounds, rejected-candidate reasons and unresolved slots. Every candidate and candidate set is unapproved.
+The output includes the frozen ComponentPlan and CandidateSpace schema digests, the original source EvidenceRefs and stable Artifact metadata, generation method/version, deterministic seed status (no randomness is used), configured bounds, rejected-candidate reasons and unresolved slots. Every candidate and candidate set is unapproved. The local geometry seed path is excluded from the portable candidate-set content hash; the seed bytes' SHA-256 remains included in the Builder request.
 
 ## Bounds and status semantics
 
@@ -88,7 +91,7 @@ The engine emits a READY_FOR_EXISTING_BUILDER request only when the exact review
 - an SHA-verified geometry seed and a one-to-one, globally unique seed atom ID mapping for every source fragment atom;
 - known formal charge and multiplicity tied to input evidence / approved DecisionRecords, with total charge matching the explicit atom charge sum.
 
-When any required item is absent, the Builder request remains BLOCKED with field-level reasons. It does not fill required PR #84 charge, multiplicity, protonation, SMILES or geometry fields with defaults. The emitted arguments use the reviewed provider's expected mapping: coordination_recipe, source_evidence_refs, decision_records, model_electronic_state and model_composition. The test suite validates the generated coordination_recipe against a byte-for-byte schema snapshot fetched from PR #84; it does not import or modify PR #84 code.
+When any required item is absent, the Builder request remains BLOCKED with field-level reasons. It does not fill required PR #84 charge, multiplicity, protonation, SMILES or geometry fields with defaults. The emitted arguments use the reviewed provider's expected mapping: coordination_recipe, source_evidence_refs, decision_records, model_electronic_state and model_composition. The test suite validates the generated coordination_recipe against a byte-for-byte schema snapshot fetched from PR #84; it does not import or modify PR #84 code. Builder requests include source EvidenceRefs from ComponentPlan and approved DecisionRecords supplied by the caller; they do not manufacture those records.
 
 This is a handoff contract, not Builder execution. PR #87's current parent branch does not integrate the unmerged PR #84 provider. The request remains a typed reference until the provider is deliberately integrated by the existing ModelRecipe / registry / executor lifecycle.
 
@@ -109,7 +112,7 @@ No upstream algorithm is vendored or reimplemented. Candidate enumeration uses P
 
 ## Test scope and safety boundary
 
-Synthetic tests exercise source-byte SHA verification, exact source atom lineage, graph and donor blockers, unknown bond orders, unknown electronic states, deterministic candidate hashes, topology deduplication, configured limits and PR #84 schema conformance. Synthetic records are explicitly labelled; they are not experimental evidence or a scientific structure.
+Synthetic tests validate exact frozen ComponentPlan, CandidateSpace, FragmentRecord, StructureCandidateSet and PR #84 schema snapshots. They exercise source-byte SHA verification, exact EvidenceRef identity, source atom lineage, topology-evidence authority, graph and donor blockers, unknown bond orders, unknown electronic states, approved DecisionRecord scope, deterministic candidate hashes, topology deduplication, configured limits and Builder schema conformance. Synthetic records are explicitly labelled; they are not experimental evidence or a scientific structure.
 
 All candidates remain topology-only and unapproved. No geometry is generated, no calculator or energy ranking is run, no Data_analysis Artifact is registered, no Review/Approval transition occurs, and no DFT/HPC/Slurm work is submitted.
 
