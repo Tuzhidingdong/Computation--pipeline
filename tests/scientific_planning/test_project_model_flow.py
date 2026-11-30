@@ -931,19 +931,11 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
         manifest = {
             "schema_version": "1.0.0",
             "project": {"project_id": "synthetic-project", "source_format": "docx"},
-            "systems": [{
-                "system_id": "SYNTHETIC_TEST-system",
-                "model_type": "MOLECULE",
-                "status": "CONFIRMED",
-                "evidence_ids": [evidence_id],
-            }],
-            "models": [{
-                "model_id": "SYNTHETIC_TEST-molecule",
-                "smiles": "[Cu+2].[O-2]",
-                "random_seed": 7,
-                "status": "CONFIRMED",
-                "evidence_ids": [evidence_id],
-            }],
+            # Inventory targets are declared once in model_targets. The
+            # source Claims below provide Planner inputs without creating
+            # duplicate Inventory targets through systems/models collections.
+            "systems": [],
+            "models": [],
             "method": {},
             "tasks": [{
                 "work_package": "WP1",
@@ -957,13 +949,50 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
                 }],
                 "evidence_ids": [evidence_id],
             }],
-            "claims": [{
-                "claim_id": "SYNTHETIC_TEST-scientific-role",
-                "field": "aim",
-                "value": "Generate a reviewable molecular conformer.",
-                "status": "CONFIRMED",
-                "evidence_ids": [evidence_id],
-            }],
+            "claims": [
+                {
+                    "claim_id": "SYNTHETIC_TEST-scientific-role",
+                    "field": "aim",
+                    "value": "Generate a reviewable molecular conformer.",
+                    "status": "CONFIRMED",
+                    "evidence_ids": [evidence_id],
+                },
+                {
+                    "claim_id": "SYNTHETIC_TEST-model-family",
+                    "field": "model_type",
+                    "value": "MOLECULE",
+                    "status": "CONFIRMED",
+                    "evidence_ids": [evidence_id],
+                },
+                {
+                    "claim_id": "SYNTHETIC_TEST-smiles",
+                    "field": "smiles",
+                    "value": "[Cu+2].[O-2]",
+                    "status": "CONFIRMED",
+                    "evidence_ids": [evidence_id],
+                },
+                {
+                    "claim_id": "SYNTHETIC_TEST-random-seed",
+                    "field": "random_seed",
+                    "value": 7,
+                    "status": "CONFIRMED",
+                    "evidence_ids": [evidence_id],
+                },
+                {
+                    "claim_id": "SYNTHETIC_TEST-composition",
+                    "field": "composition",
+                    "value": {"Cu": 1, "O": 1},
+                    "status": "CONFIRMED",
+                    "evidence_ids": [evidence_id],
+                },
+                {
+                    "claim_id": "SYNTHETIC_TEST-atom-count",
+                    "field": "atom_count",
+                    "value": 2,
+                    "status": "CONFIRMED",
+                    "evidence_ids": [evidence_id],
+                },
+            ],
             "evidence": [{
                 "evidence_id": evidence_id,
                 "source": {"part": "word/document.xml", "paragraph": 1},
