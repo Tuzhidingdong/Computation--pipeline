@@ -47,11 +47,11 @@ The strict policy object requires:
 
 Candidate payloads are additionally capped at 2 MiB. Additional policy keys are rejected.
 
-An optional `deterministic_selection` has exactly `decision_id`, `decision_subject` and `candidate_id`. It is not a free-form rule: the resolver accepts it only when it exactly matches an input DecisionRecord that:
+An optional `deterministic_selection` has exactly `decision_id`, `decision_subject`, `candidate_id` and `applicable_scope`. It is not a free-form rule: the resolver accepts it only when it exactly matches an input DecisionRecord that:
 1. validates against the repository's existing DecisionRecord schema;
 2. has `status=APPROVED_BY_USER`, a non-null `approval_ref`, and a non-null `selected_value`;
 3. has a non-policy-free selection mode (`A_EVIDENCE_OR_APPROVED_FACT` or `B_APPROVED_POLICY`);
-4. selects the same candidate ID and has the exact configured subject and CandidateSet scope.
+4. selects the same candidate ID and has the exact configured subject and CandidateSet scope, and its candidate options exactly cover the current alternatives for that scope.
 
 The resolver never turns a pending DecisionRecord into an approved one. The approved record must also list that candidate among its candidate options. An advisory LLM ordering can never satisfy deterministic selection.
 
