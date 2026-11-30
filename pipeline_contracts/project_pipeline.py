@@ -1072,15 +1072,38 @@ class ProjectPipeline:
             # immutable revision, parent/child and source-EvidenceRef checks pass.
             approved_decisions = []
             decision_rows = self.lifecycle.approved_scientific_decisions_for_revision(run_id)
+            evidence_refs = list(planning_input.get("evidence_refs") or [])
+            refs_by_id = {
+                str(item.get("evidence_id")): item
+                for item in evidence_refs
+                if isinstance(item, Mapping) and item.get("evidence_id")
+            }
             if decision_rows:
                 from .scientific_planning.planning_orchestrator import _lifecycle_decision_to_task2_record
                 for row in decision_rows:
                     record = dict(_lifecycle_decision_to_task2_record(self, run_id, row))
-                    # The helper above validates the actual parent revision and
-                    # approval. This package binds that validated record to the
-                    # exact child Run being reviewed now.
+                    # The helper above validates the actual parent revision,
+                    # immutable Dossier, approval, selected option and every
+                    # source EvidenceRef. Bind that record to this exact child
+                    # Run and expose those already-validated Dossier refs to
+                    # the PR #61 validator; they remain references, not copies
+                    # of literature content or new Evidence registry entries.
                     record["applicable_scope"] = f"Project Run {run_id}"
+                    for ref in record.get("source_evidence_refs", []):
+                        if not isinstance(ref, Mapping) or not ref.get("evidence_id"):
+                            raise ValueError("validated Lifecycle DecisionRecord contains a malformed source EvidenceRef")
+                        evidence_id = str(ref["evidence_id"])
+                        current = refs_by_id.get(evidence_id)
+                        if current is not None:
+                            if canonical_sha256(current) != canonical_sha256(ref):
+                                raise ValueError(
+                                    f"DecisionRecord EvidenceRef {evidence_id!r} conflicts with the current Project Run EvidenceRef"
+                                )
+                            continue
+                        refs_by_id[evidence_id] = dict(ref)
+                        evidence_refs.append(dict(ref))
                     approved_decisions.append(record)
+            planning_input["evidence_refs"] = evidence_refs
             planning_input["approved_decisions"] = approved_decisions
 
             package = build_manifest_evidence_review(
