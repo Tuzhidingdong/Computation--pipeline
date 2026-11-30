@@ -410,11 +410,12 @@ def _profile_projection(
             status = "intake_only"
 
         evidence_id = evidence_ids.get(path)
+        has_profile_mapping = bool(spec.get("profile_path"))
         provenance[path] = {
-            "status": "profile",
-            "source_kind": "profile",
-            "source_path": _PROFILE_SOURCE,
-            "profile_field": path,
+            "status": "profile" if has_profile_mapping else "catalog_only",
+            "source_kind": "profile" if has_profile_mapping else "catalog",
+            "source_path": _PROFILE_SOURCE if has_profile_mapping else "projects/corr_dft_v4_1/intake_field_catalog.json",
+            "profile_field": path if has_profile_mapping else None,
             "evidence_ids": [],
             "reconciliation_status": status,
         }
@@ -448,7 +449,7 @@ def _decision_records(
         status = raw.get("status", "pending")
         if not isinstance(decision, str) or not decision.strip():
             raise V41IntakeCompilationError(f"decision_records[{index}].decision is required")
-        if status not in {"pending", "confirmed", "rejected"}:
+        if not isinstance(status, str) or status not in {"pending", "confirmed", "rejected"}:
             raise V41IntakeCompilationError(f"decision_records[{index}].status must be pending, confirmed or rejected")
         if status == "confirmed":
             if (
@@ -546,10 +547,18 @@ def _resolve_wp1_if_approved(
         or selected != expected_ids
     ):
         return manifest
+    if intake_values.get("tasks.WP1.orientation_scope") != orientation_value:
+        return manifest
+    expected_map = profile["tasks"]["WP1"]["isolated_fragment_spin_candidates"]
+    supplied_map = {
+        fragment: intake_values.get(f"tasks.WP1.isolated_fragment_spin_candidates.{fragment}")
+        for fragment in expected_map
+    }
+    if supplied_map != expected_map:
+        return manifest
     if (
-        intake_values.get("tasks.WP1.orientation_scope", orientation_value) != orientation_value
-        or intake_values.get("tasks.WP1.isolated_fragment_spin_candidates", selected) !=
-        intake_values.get("tasks.WP1.isolated_fragment_spin_candidates", selected)
+        intake_values.get("tasks.WP1.isolated_fragment_spin_candidate_count") != 6
+        or intake_values.get("tasks.WP1.summary_fragment_single_point_count") != 6
     ):
         return manifest
 
@@ -808,16 +817,6 @@ def compile_v41_intake(
                 evidence_ids=[evidence_ids[path]],
             ))
     manifest["unresolved_structured_fields"] = unresolved
-    manifest["unresolved_definitions"].extend(
-        {
-            "field": item["field"], "label": item["field"],
-            "reason": item["reason"], "status": item["status"],
-            "evidence_ids": list(item.get("evidence_ids", [])),
-            "source": deepcopy(item.get("source", {})),
-        }
-        for item in unresolved[len(manifest["unresolved_structured_fields"]) - 0:]
-        if False
-    )
     # Rebuild the unresolved projection after adding owner-decision-pending rows.
     manifest["unresolved_definitions"] = [
         {
