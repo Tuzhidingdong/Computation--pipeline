@@ -17,7 +17,7 @@
 3. 字符串使用双引号；整数写整数；数值写十进制/科学计数法；布尔值只能是 `true` / `false`；数组用方括号；对象只能使用目录/编译器明确规定的成员结构。
 4. 不要把注释里的占位符原样取消注释。不要使用 TOML 不支持的 `null`，也不要使用 `TBD`、空字符串伪装已知值、猜测的零、推断公式/电荷/自旋、合成 atom graph 或猜测坐标。
 5. 字段缺失时保持注释/省略；可以在文件末尾增加 `[[pending_fields]]`，填写准确 `field_path` 和 `reason`。省略字段按目录的 `missing_behavior` 保留 pending 或相应状态。
-6. 需要负责人决定的事项要另建 `[[decision_records]]`，包括 `decision_id`、`decision`、`status`、`confirmed_by`、`rationale`、`evidence_refs`。仅仅把一个值填进 TOML，不等于同意/批准。
+6. 需要负责人决定的事项要另建 `[[decision_records]]`，包括 `decision_id`、`decision`、`status`、`confirmed_by`、`rationale`、`evidence_refs`。其中 `decision` 用 canonical owner field path（例如 `tasks.WP1.orientation_scope`），WP1 spin 保留决策使用既有 Resolver key `wp1_fragment_spin_count_resolution`；决策说明写在 rationale/说明文字中，不将自然语言句子当成 decision 标识。确认记录还应通过 `evidence_refs` 指向已存在的证据 ID。仅仅把一个值填进 TOML，不等于同意/批准。
 
 ## 3. 三类对象必须分开
 
