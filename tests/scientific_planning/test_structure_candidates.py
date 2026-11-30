@@ -411,6 +411,10 @@ def test_blocked_plan_and_unbound_topology_provenance_are_rejected(tmp_path):
 
     plan, fragments, space = _inputs(tmp_path)
     plan["constraints"] = []
+    plan["parameter_sources"] = [
+        item for item in plan["parameter_sources"]
+        if item.get("parameter_path") != "topology_intent"
+    ]
     _rehash_plan(plan)
     _rebind_space(plan, space)
     assert _run(plan, fragments, space)["status"] == "TOPOLOGY_PROVENANCE_UNAVAILABLE"

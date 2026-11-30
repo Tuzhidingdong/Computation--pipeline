@@ -1235,13 +1235,6 @@ def plan_model_recipe_from_context(
         required_capabilities = list(dag_plan_result.get("required_capabilities") or [])
         rejected_capabilities.extend(dag_plan_result.get("rejected_capabilities") or [])
         implementation_gaps.extend(dag_plan_result.get("implementation_gaps") or [])
-        implementation_gaps.append(evidence_gap(
-            "MODEL_RECIPE_DAG_EXECUTOR_NOT_INTEGRATED",
-            "model_recipe.construction_steps",
-            "The existing structure-generation adapter cannot yet resolve typed STEP_OUTPUT bindings, fan-out/fan-in dataflow or per-step DAG receipts.",
-            "Integrate the typed DAG executor and Artifact materialization adapter before any multi-operation Recipe is executable.",
-            evidence_refs,
-        ))
         route_status = "PLANNABLE_ONLY"
 
     if semantic_context is not None and semantic_context.get("scope_status") == "NOT_SELECTED":

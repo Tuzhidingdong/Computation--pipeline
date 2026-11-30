@@ -22,7 +22,7 @@ All source revisions were open Draft PR heads at integration time. Their content
 2. The existing `plan_model_recipe_from_context` compiles ComponentPlan through #96. Optional, caller-supplied source-backed FragmentRecords and candidate_space now flow through the same Manifest/Planner entry point.
 3. New `semantic_candidate_bridge.build_and_resolve_candidates` validates ComponentPlan and #97 StructureCandidateSet, preserves source evidence/artifact references and candidate content SHA-256, then passes normalized candidate IDs/content to #98 CandidateResolver.
 4. The bridge emits candidate records, pending DecisionRecords and PR #84 Builder requests; it does not approve, freeze, write Artifacts or synthesize geometry.
-5. The existing `ModelPluginRegistry` facade now exposes the PR #84 explicit coordination Builder and PR #86 STK/ASE fragment assembly, rigid-body placement and constrained-search callables. The existing #88 typed-DAG executor is routed for ModelRecipe v1.1.0 through that Registry rather than the legacy sequential Builder path.
+5. The existing `ModelPluginRegistry` facade exposes the PR #84 explicit coordination Builder and PR #86 STK/ASE fragment assembly, rigid-body placement and constrained-search callables. The #88 typed-DAG executor is routed for ModelRecipe v1.1.0 through that Registry rather than the legacy sequential Builder path. The executor/registry adapter is therefore integrated; the operations themselves remain `PLANNABLE_ONLY` until their source custody, independent Validators, dependencies and scope evidence are verified.
 
 ## Explicitly not promoted to executable
 

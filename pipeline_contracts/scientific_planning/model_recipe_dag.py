@@ -1238,7 +1238,7 @@ def build_fragment_first_steps(
         "implementation_gaps": implementation_gaps,
         "rejected_capabilities": rejected_capabilities,
         "energy_evaluation_status": "SCHEDULED" if energy_verified else "NOT_SCHEDULED_NO_VERIFIED_CALCULATOR",
-        "dag_execution_adapter_status": "NOT_INTEGRATED",
+        "dag_execution_adapter_status": "INTEGRATED_PLAN_ONLY",
     }
 
 
