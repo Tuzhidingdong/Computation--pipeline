@@ -248,9 +248,41 @@ def _normalise_limits(limits: Mapping[str, Any] | None) -> dict[str, int]:
         result.update(limits)
     for name, cap in _HARD_CAPS.items():
         value = result[name]
-        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= cap:
-            raise ValueError(f"{name} must be an integer from 1 to {cap}")
+        minimum = 0 if name in {"max_decahedron_r", "max_octahedron_cutoff"} else 1
+        if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= cap:
+            raise ValueError(f"{name} must be an integer from {minimum} to {cap}")
     return result
+
+
+def _verify_parsed_composition_record(record: Mapping[str, Any]) -> str | None:
+    """Reparse source claims before enumeration so a mutated mapping cannot alter counts."""
+    evidence_ref, evidence_error = _validate_evidence_ref(record.get("source_evidence_ref"))
+    if evidence_error:
+        return evidence_error
+    if record.get("scope") not in {"cluster", "support", "complete_model"}:
+        return "composition scope is missing or unsupported"
+    raw_formula = record.get("raw_formula")
+    if not isinstance(raw_formula, str) or not raw_formula.strip():
+        return "raw formula literal is missing"
+    reparsed = parse_source_formula_claim({
+        "formula": raw_formula,
+        "scope": record["scope"],
+        "evidence_ref": evidence_ref,
+        "source_field": record.get("source_field") or "formula",
+    })
+    if reparsed.get("status") != "PARSED":
+        return "raw formula cannot be revalidated by the strict parser"
+    for field in (
+        "normalized_formula", "normalized_composition", "total_atom_count",
+        "element", "ordered_elements", "is_alloy",
+    ):
+        if record.get(field) != reparsed.get(field):
+            return f"composition record field {field!r} does not match its source formula"
+    if record.get("source_sha256") != evidence_ref["source_sha256"]:
+        return "composition source SHA does not match its EvidenceRef"
+    if record.get("source_location") != evidence_ref["locator"]:
+        return "composition source location does not match its EvidenceRef locator"
+    return None
 
 
 def _normalise_shape_constraint(value):
@@ -376,6 +408,9 @@ def enumerate_ase_cluster_candidates(
     if composition_record.get("scope") != "cluster":
         return {"status": "SCOPE_NOT_CLUSTER", "candidate_set": None,
                 "errors": ["Only an explicitly scoped cluster composition can drive geometry enumeration."]}
+    composition_error = _verify_parsed_composition_record(composition_record)
+    if composition_error:
+        return {"status": "INVALID_COMPOSITION_RECORD", "candidate_set": None, "errors": [composition_error]}
     composition = composition_record.get("normalized_composition")
     if not isinstance(composition, Mapping) or not composition:
         return {"status": "INVALID_COMPOSITION_RECORD", "candidate_set": None,
@@ -489,6 +524,8 @@ def enumerate_ase_cluster_candidates(
         selected = {"octahedron"}
     else:
         selected = {"icosahedron", "decahedron", "octahedron"}
+        if wulff_parameters is not None:
+            selected.add("wulff")
 
     if "icosahedron" in selected:
         for shells in range(1, checked_limits["max_icosahedron_shells"] + 1):
