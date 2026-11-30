@@ -957,6 +957,37 @@ class ProjectPipeline:
             profile_path=str(profile_path) if profile_path is not None else None,
             builder_routes=plugin_routes(),
         )
+        # A target-scoped child Run may retain nested source records because
+        # they are part of the selected model (e.g. support/cluster/adsorbate).
+        # Project its Inventory to the one exact selected parent record instead
+        # of deleting those scientifically meaningful nested fields from the
+        # Manifest merely to make the child Inventory appear single-target.
+        revision_metadata_path = root / "revision.json"
+        if revision_metadata_path.is_file():
+            revision_metadata = _load_json_mapping(
+                revision_metadata_path, label="Project Run revision metadata",
+            )
+            target_projection = revision_metadata.get("target_scope_projection")
+            if isinstance(target_projection, Mapping):
+                expected_record_sha = str(target_projection.get("source_record_sha256") or "")
+                matches = [
+                    item for item in inventory.get("targets", [])
+                    if isinstance(item, Mapping) and any(
+                        isinstance(source, Mapping)
+                        and source.get("source_type") == "manifest"
+                        and isinstance(source.get("raw_record"), Mapping)
+                        and canonical_sha256(source["raw_record"]) == expected_record_sha
+                        for source in item.get("source_records", [])
+                    )
+                ]
+                if len(matches) != 1:
+                    raise ValueError(
+                        "target-scoped child Inventory must resolve exactly one source record matching its immutable revision projection"
+                    )
+                inventory["targets"] = [dict(matches[0])]
+                inventory["target_count"] = 1
+                inventory.pop("inventory_sha256", None)
+                inventory["inventory_sha256"] = canonical_sha256(inventory)
         revision_root = root / "structure_inventory_revisions"
         revision_root.mkdir(parents=True, exist_ok=True)
         existing_revisions = sorted(revision_root.glob("inventory_revision_*.json"))
@@ -1773,16 +1804,6 @@ class ProjectPipeline:
                     reverse=True,
                 )[0]
                 raw_target = copy.deepcopy(dict(manifest_source["raw_record"]))
-                # The chosen Inventory target is isolated; child targets nested
-                # below it remain separate Inventory rows and are not executed
-                # accidentally through this target's Builder call.
-                for nested_key in (
-                    "targets", "models", "fragments", "clusters", "states", "references",
-                    "reference_molecules", "adsorbed_states", "intermediates",
-                    "complete_model", "complete_structure", "supported_model",
-                    "support", "cluster", "reference", "adsorbate",
-                ):
-                    raw_target.pop(nested_key, None)
                 source_path = str(manifest_source.get("source_path") or "")
                 source_group = source_path.split(".", 1)[0].split("[", 1)[0]
                 destination_group = "models" if source_group == "models" else "systems"
