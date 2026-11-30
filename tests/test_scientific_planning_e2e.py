@@ -110,11 +110,15 @@ def _write_docx(path: Path, *, include_topology: bool = False):
         )
     )
     import xml.sax.saxutils as saxutils
+    paragraphs = [text, "model_type: MOLECULE"]
+    body = "".join(
+        '<w:p><w:r><w:t>' + saxutils.escape(paragraph) + '</w:t></w:r></w:p>'
+        for paragraph in paragraphs
+    )
     xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-        '<w:body><w:p><w:r><w:t>' + saxutils.escape(text) + '</w:t></w:r></w:p>'
-        '<w:sectPr/></w:body></w:document>'
+        '<w:body>' + body + '<w:sectPr/></w:body></w:document>'
     )
     path.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(path, "w") as archive:
@@ -325,17 +329,10 @@ def _setup_project(tmp_path: Path, *, omit_multiplicity=False,
     # than deriving them from a heading or attaching unrelated prose.
     pipeline = ProjectPipeline(state_db, output_root)
     try:
-        if not evidence_ids:
-            raise AssertionError("synthetic planning fixture requires a source EvidenceRef")
+        if len(evidence_ids) < 2:
+            raise AssertionError("synthetic planning fixture requires research-question and model-type EvidenceRefs")
         manifest = pipeline.lifecycle.manifest(run_id)
-        manifest["claims"] = list(manifest.get("claims") or []) + [{
-            "claim_id": "SYNTHETIC_TEST-research-question",
-            "field": "research_question",
-            "value": "Does the explicit Mock planning chain preserve source and Artifact identity?",
-            "status": "CONFIRMED",
-            "evidence_ids": [evidence_ids[0]],
-            "source_text": "research_question: Does the explicit Mock planning chain preserve source and Artifact identity?",
-        }]
+        # The compiler's research_question and model_type Claims already carry the exact paragraph EvidenceRefs.
         manifest["tasks"] = list(manifest.get("tasks") or []) + [{
             "task_id": "SYNTHETIC_TEST-planning-task",
             "name": "Verify the synthetic Cu-O model's planning and provenance chain",
