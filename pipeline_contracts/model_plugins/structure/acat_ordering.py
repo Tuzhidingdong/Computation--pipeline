@@ -16,6 +16,7 @@ import json
 import math
 from pathlib import Path
 import tempfile
+from threading import RLock
 from typing import Any, Mapping
 
 ACAT_VERSION = "2.0.3"
@@ -30,6 +31,7 @@ ALLOWED_SYMMETRIES = {
 MAX_CANDIDATES = 500
 MAX_GROUPS = 30
 MAX_ENUMERATION_ASSIGNMENTS = 100_000
+_ACAT_TRAJECTORY_LOCK = RLock()
 MAX_TRAJECTORY_FRAMES = MAX_CANDIDATES
 MAX_TRAJECTORY_BYTES = 64 * 1024 * 1024
 MAX_WORKING_MEMORY_BYTES = 128 * 1024 * 1024
@@ -267,6 +269,49 @@ def _estimate_generation_budget(
     }
 
 
+
+def _run_acat_generation(generator: Any, max_gen: int) -> None:
+    """Run ACAT and explicitly close its local ASE trajectory writer.
+
+    ACAT 2.0.3 creates the Trajectory writer inside run() but does not close it.
+    Track that writer while the upstream module factory is wrapped so the
+    temporary trajectory can be removed reliably, including on Windows.
+    Adapter calls are serialized while the factory is wrapped.
+    """
+    acat_module = importlib.import_module("acat.build.ordering")
+    trajectory_factory = acat_module.Trajectory
+    opened_trajectories = []
+
+    def tracked_trajectory(*args: Any, **kwargs: Any) -> Any:
+        trajectory = trajectory_factory(*args, **kwargs)
+        opened_trajectories.append(trajectory)
+        return trajectory
+
+    with _ACAT_TRAJECTORY_LOCK:
+        acat_module.Trajectory = tracked_trajectory
+        try:
+            generator.run(
+                max_gen=max_gen,
+                mode="systematic",
+                unique=False,
+                verbose=False,
+            )
+        finally:
+            acat_module.Trajectory = trajectory_factory
+            active_error = __import__("sys").exc_info()[0] is not None
+            close_error = None
+            for trajectory in reversed(opened_trajectories):
+                close = getattr(trajectory, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception as exc:
+                        if close_error is None:
+                            close_error = exc
+            if close_error is not None and not active_error:
+                raise close_error
+
+
 def build_multielement_cluster_orderings(
     arguments: Mapping[str, Any],
     *,
@@ -449,7 +494,7 @@ def build_multielement_cluster_orderings(
         # The preflight bounds the assignment space and maximum raw frame count.
         # Apply WL-equivalent deduplication to independent trajectory frames.
         generation_frame_limit = min(resource_budget["frame_limit"], assignment_count)
-        generator.run(max_gen=generation_frame_limit, mode="systematic", unique=False, verbose=False)
+        _run_acat_generation(generator, generation_frame_limit)
         if not trajectory_path.is_file():
             return _problem("ACAT completed without writing an ordering trajectory")
 
