@@ -117,9 +117,11 @@ The resolved path is never returned as the Artifact identity and is never used a
 }
 ```
 
-`as_fragment_source_ref()` emits the #97 FragmentRecord source shape: Artifact ID, SHA, byte size, format and an opaque `data-analysis-artifact://<Artifact-ID>` locator in the legacy required `path` field. That locator is deliberately not a local file path. A consumer must resolve/open by Artifact ID using the Data_analysis public API.
+`as_fragment_source_ref()` emits the #97 FragmentRecord source shape. Its `path` is obtained only from Data_analysis `resolve_artifact_path(project_root, artifact_id)`, after checking that the result is a regular path contained in the owning Data_analysis project; it is never accepted from the caller. The adapter then reopens by Artifact ID through `open_artifact` and verifies the record SHA/size and returned bytes before exposing the path. #97 can therefore perform its own SHA-256 file read while Artifact identity remains the Artifact ID + SHA-256, not the path.
 
-The callable is available to the existing source resolution route without editing the resolver, Planner, Registry, Manifest or shared Builder files in this isolated lane. The integration hook is: pass the raw CODEntry and its exact query context to `register_cod_entry`; pass its returned ArtifactRef/EvidenceRef to the existing `source_artifact_refs` / FragmentRecord handoff. No ModelRecipe production status is promoted by successful custody registration.
+The typed `VerifiedSourceArtifact` exposes `artifact_id`, `data` / `content_bytes`, `sha256`, `byte_size` / `size_bytes`, `format_id`, `format_metadata` / `format`, `source_class`, `resolved_artifact_path` / `path`, the actual verified `artifact_record` / `verified_record_metadata`, `artifact_ref`, `source_evidence_ref`, the source descriptor and explicit read-back receipt. The `as_structure_candidate_artifact_ref()`, `as_fragment_source_ref()`, `as_fragment_evidence_ref()` and `as_candidate_fragment_source_ref()` helpers emit the existing #97 source/evidence shapes separately (the Candidate fragment source schema is narrower than FragmentRecord.source).
+ 
+The callable is available to the existing source resolution route without editing the resolver, Planner, Registry, Manifest or shared Builder files in this isolated lane. The integration hook is: pass the raw CODEntry and its exact query context to `register_cod_entry`; use the returned verified path only as the #97 FragmentRecord source locator, and pass the Artifact ID + SHA and EvidenceRef through the existing `source_artifact_refs` / FragmentRecord handoff. No ModelRecipe production status is promoted by successful custody registration.
 
 ## Idempotency and failure behavior
 
