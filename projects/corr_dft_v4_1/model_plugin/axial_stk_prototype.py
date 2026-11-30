@@ -136,10 +136,10 @@ def _make_topology(stk, geometry, metal_blocks, ligand_blocks, water_block):
     metal0 = stk.metal_complex.MetalVertex(0, geometry["metal_positions_angstrom"][0])
     metal1 = stk.metal_complex.MetalVertex(1, geometry["metal_positions_angstrom"][1])
     ligand_vertices = tuple(
-        stk.metal_complex.BiDentateLigandVertex(index, position)
+        stk.metal_complex.BiDentateLigandVertex(index + 2, position)
         for index, position in enumerate(geometry["equatorial_ligand_positions_angstrom"])
     )
-    axial_vertex_id = 4
+    axial_vertex_id = 6
     axial_vertex = stk.metal_complex.MonoDentateLigandVertex(
         axial_vertex_id, geometry["axial_site_position_angstrom"]
     )
@@ -403,7 +403,8 @@ def run_synthetic_axial_prototype(output_dir):
             "kind": "documented_custom_stk_metal_complex_subclass",
             "metal_vertices": [{"vertex_id": 0, "element": "Cu"}, {"vertex_id": 1, "element": "Sn"}],
             "equatorial_ligand_vertices": [0, 1, 2, 3],
-            "axial_ligand_vertex": 4,
+            "axial_ligand_vertex_index": 4,
+            "axial_ligand_vertex_id": axial_vertex_id,
             "axial_target_metal_vertex": geometry["axial_metal_vertex"],
             "axial_direction_unit_vector": geometry["axial_direction_unit_vector"],
             "axial_site_position_angstrom": geometry["axial_site_position_angstrom"],
