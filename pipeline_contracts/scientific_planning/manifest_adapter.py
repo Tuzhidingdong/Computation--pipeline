@@ -30,7 +30,7 @@ _METHOD_TERMS = (
     "displacement", "frozen_support",
 )
 _MODEL_TERMS = (
-    "model_type", "model_family", "formula", "composition", "atom_count", "number_of_atoms", "charge",
+    "formula", "composition", "atom_count", "number_of_atoms", "charge",
     "multiplicity", "spin", "motif", "geometry", "coordination",
     "valence_electrons", "cluster_atom_count", "cluster_formula",
     "support_atom_count", "complete_atom_count", "support_motif",
