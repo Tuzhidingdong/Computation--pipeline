@@ -141,7 +141,7 @@ def test_explicit_lattice_structure_uses_offline_resolver_and_binds_its_source()
         **deepcopy(FORMULA_EVIDENCE),
         "evidence_id": "SYNTHETIC_TEST-lattice-structure",
         "source_sha256": DOCX_SHA,
-        "locator": {"kind": "line", "value": "systems.Cu-20.cluster.lattice_structure:6"},
+        "locator": {"kind": "record", "value": "line=6;field=systems.Cu-20.cluster.lattice_structure"},
     }
     semantic_context = _semantic_context()
     target = semantic_context["structure_inventory"]["targets"][0]
@@ -248,7 +248,7 @@ def test_owner_intake_cu13_reaches_component_plan_candidate_pool_and_model_recip
         "source_type": "owner_intake",
         "evidence_id": "SYNTHETIC_TEST-owner-intake-cluster-formula",
         "source_uri": "SYNTHETIC_TEST-intake.toml",
-        "locator": {"kind": "line", "value": "systems.Cu-20.cluster.formula:17"},
+        "locator": {"kind": "record", "value": "line=17;field=systems.Cu-20.cluster.formula"},
         "scope": "SYNTHETIC_TEST owner intake formula; not a scientific approval",
     }
     family_evidence = {
@@ -257,7 +257,7 @@ def test_owner_intake_cu13_reaches_component_plan_candidate_pool_and_model_recip
         "evidence_id": "SYNTHETIC_TEST-owner-intake-model-family",
         "source_uri": "SYNTHETIC_TEST-intake.toml",
         "source_sha256": DOCX_SHA,
-        "locator": {"kind": "line", "value": "model_recipe.model_type:28"},
+        "locator": {"kind": "record", "value": "line=28;field=model_recipe.model_type"},
         "scope": "SYNTHETIC_TEST owner-confirmed model family",
     }
     planning_input = {
@@ -372,7 +372,7 @@ def test_owner_intake_cu13_reaches_component_plan_candidate_pool_and_model_recip
         semantic_transport=lambda request: deepcopy(provider_output),
     )
 
-    assert result["status"] == "PLANNABLE_WITH_UNRESOLVED_CANDIDATES"
+    assert result["status"] == "PLANNABLE_WITH_UNRESOLVED_CANDIDATES", result
     assert result["candidate_pipeline_result"]["status"] == "CANDIDATES_READY_SHAPE_UNRESOLVED"
     candidate_set = result["candidate_pipeline_result"]["candidate_set"]
     assert candidate_set["composition"] == {"Cu": 13}
