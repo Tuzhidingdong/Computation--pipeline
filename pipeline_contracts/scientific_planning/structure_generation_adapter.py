@@ -28,6 +28,7 @@ FAILED_VALIDATION = "FAILED_VALIDATION"
 
 _MODEL_TYPE_CAPABILITY = {
     "FINITE_CLUSTER": "finite metal cluster",
+    "COORDINATION_COMPLEX": "coordination complex",
     "FINITE_METAL_CLUSTER": "finite metal cluster",
     "CLUSTER": "finite metal cluster",
     "MOLECULE": "molecule/conformer",
@@ -61,6 +62,7 @@ _REQUIRED_ARGUMENTS = {
     "build_explicit_solvent_box": ("recipe",),
     "build_neb_initial_path": ("initial_structure", "final_structure", "recipe"),
     "build_finite_metal_cluster": ("shape", "element", "lattice_constant_angstrom", "vacuum_angstrom"),
+    "build_explicit_coordination_complex": ("coordination_recipe",),
 }
 _VALID_PLUGIN_STATUSES = {
     "STRUCTURE_BUILT_FOR_REVIEW",
@@ -247,6 +249,12 @@ def _map_builder_arguments(
             values.pop(alternate, None)
             return value
         return values.pop(alternate, _MISSING)
+
+    if operation == "build_explicit_coordination_complex":
+        coordination_recipe = take("coordination_recipe", "coordination_complex_recipe")
+        if values:
+            return None, f"unsupported coordination-complex parameters: {sorted(values)}"
+        return {"coordination_recipe": coordination_recipe}, None
 
     if operation == "build_supercell":
         source = take("source", "source_artifact_ref")
@@ -526,6 +534,35 @@ def _preflight(recipe: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | N
         if missing:
             diagnostics.append({"code": "BUILDER_INPUTS_INCOMPLETE", "message": f"{step_id}: missing explicit inputs {missing!r}."})
             continue
+        if operation == "build_explicit_coordination_complex":
+            args = dict(args)
+            args.update({
+                "source_evidence_refs": recipe.get("source_evidence_refs"),
+                "decision_records": recipe.get("decision_records", []),
+                "model_electronic_state": recipe.get("electronic_state"),
+                "model_composition": recipe.get("composition"),
+                "model_recipe_context": {
+                    "recipe_id": recipe.get("recipe_id"),
+                    "data_classification": _data_classification(recipe),
+                },
+            })
+            try:
+                from pipeline_contracts.model_plugins.structure.coordination_complex import (
+                    validate_coordination_complex_recipe,
+                )
+                validate_coordination_complex_recipe(
+                    args.get("coordination_recipe"),
+                    source_evidence_refs=args.get("source_evidence_refs"),
+                    decision_records=args.get("decision_records"),
+                    model_electronic_state=args.get("model_electronic_state"),
+                    model_composition=args.get("model_composition"),
+                )
+            except Exception as exc:
+                diagnostics.append({
+                    "code": "COORDINATION_COMPLEX_INPUT_INVALID",
+                    "message": f"{step_id}: {type(exc).__name__}: {exc}",
+                })
+                continue
         if operation == "build_finite_metal_cluster":
             expected_composition = _expected_composition(recipe)
             if isinstance(expected_composition, Mapping):
@@ -951,6 +988,22 @@ def execute_model_recipe(model_recipe: Mapping[str, Any], *, output_dir: str | P
                     actual_builder, version, step["arguments"], source_records,
                     validation or plugin_result.get("validation") or plugin_result.get("geometry_validation"),
                 )
+                if operation == "build_explicit_coordination_complex":
+                    provider_provenance = plugin_result.get("provenance")
+                    provider_validation = plugin_result.get("validation")
+                    if isinstance(provider_provenance, Mapping):
+                        record["builder_provenance"] = _jsonable(provider_provenance)
+                    if isinstance(provider_validation, Mapping):
+                        for field in (
+                            "atom_provenance", "coordination_graph", "input_recipe_sha256",
+                            "source_evidence_bindings", "provider_structure_sha256",
+                            "topology_sidecar_sha256", "scientific_approval",
+                            "artifact_registration",
+                        ):
+                            if field in provider_validation:
+                                record[field] = _jsonable(provider_validation[field])
+                    record["derived_structure_sha256"] = record["sha256"]
+                    record["builder_artifacts"] = _jsonable(plugin_result.get("artifacts", []))
                 records.append(record)
                 step_records.append(record)
                 if not valid:
