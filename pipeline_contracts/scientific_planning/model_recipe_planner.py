@@ -1252,6 +1252,14 @@ def plan_model_recipe_from_context(
                 if isinstance(item, Mapping)
             ]
             rejected_capabilities.extend(query_result.get("rejected") or [])
+            if not semantic_operation_descriptors:
+                implementation_gaps.append(evidence_gap(
+                    "FINITE_CLUSTER_OPERATION_DESCRIPTOR_PENDING",
+                    "model_recipe.construction_steps",
+                    "The existing ModelPluginRegistry has no registered FINITE_CLUSTER operation descriptor. The component and geometry candidate planning path may proceed, but no construction DAG step or operational default is inferred.",
+                    "Consume the versioned FINITE_CLUSTER operation descriptor when its independent policy task is registered; keep vacuum padding in per-side Å and separate from periodic/CP2K MT settings.",
+                    evidence_refs,
+                ))
         except Exception as exc:
             semantic_operation_descriptors = []
             implementation_gaps.append(evidence_gap(
@@ -1336,6 +1344,12 @@ def plan_model_recipe_from_context(
                         ),
                         "composition_record": deepcopy(
                             finite_cluster_result.get("composition_record")
+                        ),
+                        "lattice_reference_result": deepcopy(
+                            finite_cluster_result.get("lattice_reference_result")
+                        ),
+                        "lattice_reference_input": deepcopy(
+                            finite_cluster_result.get("lattice_reference_input")
                         ),
                         "unresolved_component_plan_slots": deepcopy(
                             (finite_handoff.get("component_plan_patch") or {}).get("uncertainty_slots") or []
@@ -1473,7 +1487,9 @@ def plan_model_recipe_from_context(
             construction_steps = list((dag_plan_result or {}).get("construction_steps") or [])
         elif (
             operation and not implementation_gaps
-            and not (model_type == "FINITE_CLUSTER" and (decision_proposals or evidence_gaps))
+            and not (model_type == "FINITE_CLUSTER" and (
+                decision_proposals or evidence_gaps or not semantic_operation_descriptors
+            ))
         ):
             construction_steps.append({
                 "step_id": "construct-model-001",
