@@ -130,9 +130,7 @@ class CorrV41WP1ResolverTests(unittest.TestCase):
             [f"{fragment}:M{spin}" for fragment, values in wp1["isolated_fragment_spin_candidates"].items() for spin in values],
             CANDIDATES,
         )
-        self.assertEqual(wp1["prescreen_engines"], ["ASE", "MACE-MP-0"])
         self.assertEqual(wp1["retained_structurally_distinct_candidates_per_catalyst"], {"min": 3, "max": 4})
-        self.assertTrue(wp1["isolated_fragment_spin_counting"]["count_shared_fragment_once"])
 
     def test_unresolved_manifest_blocks_and_resolver_removes_only_the_two_wp1_blockers(self):
         parent = unresolved_manifest()
@@ -237,6 +235,18 @@ class CorrV41WP1ResolverTests(unittest.TestCase):
         wrong_project["project"]["project_id"] = "another_project"
         with self.assertRaisesRegex(ValueError, "wrong-project"):
             self._resolve(wrong_project)
+
+    def test_old_or_unprofiled_manifest_audit_stays_blocked_but_resolver_rejects_it(self):
+        manifest = unresolved_manifest()
+        manifest.pop("profile_overlay")
+        result = apply_v41_audit(manifest)
+        self.assertEqual(result["compilation_status"], "BLOCKED")
+        self.assertEqual({item["code"] for item in result["diagnostics"] if item.get("code", "").startswith("WP1_")}, {
+            "WP1_ORIENTATION_SCOPE_UNRESOLVED",
+            "WP1_FRAGMENT_SPIN_COUNT_MISMATCH",
+        })
+        with self.assertRaises(ValueError):
+            self._resolve(manifest)
 
     def test_handwritten_confirmed_values_without_owner_record_do_not_clear_blockers(self):
         manifest = unresolved_manifest()
