@@ -318,24 +318,6 @@ def _coerce_value(
             raise V41IntakeCompilationError(
                 f"invalid unit '{actual_unit}' for {path} at line {line}; expected '{expected_unit}'"
             )
-    if expected_type == "object" and isinstance(spec.get("object_schema"), Mapping):
-        member_schema = spec["object_schema"]
-        unknown_members = sorted(set(value) - set(member_schema))
-        missing_members = sorted(set(member_schema) - set(value))
-        if unknown_members or missing_members:
-            raise V41IntakeCompilationError(
-                f"invalid object members for {path} at line {line}; "
-                f"missing={missing_members}, unknown={unknown_members}"
-            )
-        converted = {}
-        for member, member_spec in member_schema.items():
-            if not isinstance(member_spec, Mapping):
-                raise RuntimeError(f"invalid object_schema for {path}.{member}")
-            converted[member], _ = _coerce_value(
-                f"{path}.{member}", value[member], member_spec, line
-            )
-        value = converted
-
     if expected_type == "number" and isinstance(value, float) and not math.isfinite(value):
         raise V41IntakeCompilationError(f"non-finite number for {path} at line {line}")
     if expected_type == "integer" and isinstance(value, float):
@@ -420,7 +402,6 @@ def _profile_projection(
                 or decision.get("value") == intake_value
             )
         )
-        comparable_intake_value = intake_value
         if intake_value is _MISSING:
             status = "profile_only" if profile_value is not _MISSING and profile_value is not None else "both_missing"
         elif profile_value is not _MISSING and profile_value is not None and intake_value != profile_value:
