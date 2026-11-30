@@ -16,6 +16,8 @@ STK_VERSION = "2026.10.25.0"
 STK_WHEEL_SHA256 = "a7eb6c42debb72d21e3889dc8a8a759e6ff76c6b47ff67d9504e1fa2b8ab1201"
 STK_GIT_COMMIT = "40224afeb9ecabfcbb4c420235d5171cd2b2e086"
 PROTOTYPE_CLASSIFICATION = "SYNTHETIC_TEST_ONLY_NOT_CORR"
+AXIAL_LIGAND_VERTEX_INDEX = 4
+AXIAL_LIGAND_VERTEX_ID = 6
 
 
 class AxialPrototypeInputError(ValueError):
@@ -139,8 +141,8 @@ def _make_topology(stk, geometry, metal_blocks, ligand_blocks, water_block):
         stk.metal_complex.BiDentateLigandVertex(index + 2, position)
         for index, position in enumerate(geometry["equatorial_ligand_positions_angstrom"])
     )
-    axial_ligand_vertex_index = 4
-    axial_vertex_id = 6
+    axial_ligand_vertex_index = AXIAL_LIGAND_VERTEX_INDEX
+    axial_vertex_id = AXIAL_LIGAND_VERTEX_ID
     axial_vertex = stk.metal_complex.MonoDentateLigandVertex(
         axial_vertex_id, geometry["axial_site_position_angstrom"]
     )
@@ -403,9 +405,10 @@ def run_synthetic_axial_prototype(output_dir):
         "topology": {
             "kind": "documented_custom_stk_metal_complex_subclass",
             "metal_vertices": [{"vertex_id": 0, "element": "Cu"}, {"vertex_id": 1, "element": "Sn"}],
-            "equatorial_ligand_vertices": [0, 1, 2, 3],
-            "axial_ligand_vertex_index": 4,
-            "axial_ligand_vertex_id": axial_vertex_id,
+            "equatorial_ligand_vertex_indices": [0, 1, 2, 3],
+            "equatorial_ligand_vertex_ids": [2, 3, 4, 5],
+            "axial_ligand_vertex_index": AXIAL_LIGAND_VERTEX_INDEX,
+            "axial_ligand_vertex_id": AXIAL_LIGAND_VERTEX_ID,
             "axial_target_metal_vertex": geometry["axial_metal_vertex"],
             "axial_direction_unit_vector": geometry["axial_direction_unit_vector"],
             "axial_site_position_angstrom": geometry["axial_site_position_angstrom"],
