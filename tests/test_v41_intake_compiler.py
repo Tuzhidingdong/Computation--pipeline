@@ -51,8 +51,8 @@ def _field_id(path: str) -> str:
 def _base(project_lines: str = "") -> str:
     body = textwrap.dedent(project_lines).lstrip()
     prefix = (
-        f'project_id = "{PROJECT_ID}"\\n'
-        f'intake_schema_version = "{SCHEMA_VERSION}"\\n'
+        f'project_id = "{PROJECT_ID}"\n'
+        f'intake_schema_version = "{SCHEMA_VERSION}"\n'
     )
     return prefix + body
 
