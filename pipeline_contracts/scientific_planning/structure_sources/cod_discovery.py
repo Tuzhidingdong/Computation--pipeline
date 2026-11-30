@@ -336,6 +336,14 @@ def _classify_discovery_candidate(
         and reference_sha.lower() == cif_sha256.lower()
     ):
         return "exact_structure_match", "Raw CIF SHA-256 equals an explicit target reference CIF SHA-256."
+    formula_consistency = parsed.get("formula_consistency") or {}
+    formula_status = formula_consistency.get("status")
+    if formula_status in {"MISMATCH", "UNPARSEABLE"}:
+        return (
+            "rejected_candidate",
+            "CIF formula-tag/ASE occupancy composition consistency is "
+            f"{formula_status}: {formula_consistency.get('reason')}",
+        )
     expected = target.get("motif_composition") or {}
     candidate = parsed.get("composition") or {}
     if _same_stoichiometry(candidate, expected):
@@ -658,6 +666,9 @@ def search_corr_v41_discovery(
             hit["cif_retrieval_completed_at_utc"] = _now_utc()
             hit["cif_retrieval_status"] = "FETCH_OR_PARSE_FAILED"
             hit["cif_retrieval_error"] = f"{type(exc).__name__}: {exc}"
+            raw_artifact = getattr(exc, "raw_cif_artifact", None)
+            if isinstance(raw_artifact, Mapping):
+                hit["raw_cif_artifact"] = dict(raw_artifact)
         entries.append(hit)
 
     query_hits = any(item["hits"] for item in query_records)
