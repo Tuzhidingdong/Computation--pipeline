@@ -290,7 +290,11 @@ def test_only_explicit_donor_alternatives_are_enumerated_and_graph_duplicates_re
 def test_candidate_space_limit_is_reported_as_partial_not_as_complete(tmp_path):
     plan, fragments = _inputs(tmp_path)
     option = plan["allowed_candidate_space"]["topology_options"][0]
-    option["edge_slots"][0]["allowed_donor_atom_ids"] = ["o-0", "o-1"]
+    alternative = json.loads(json.dumps(option))
+    alternative["option_id"] = "alternate-bridge-donor-map"
+    alternative["edge_slots"][0]["allowed_donor_atom_ids"] = ["o-1"]
+    alternative["edge_slots"][1]["allowed_donor_atom_ids"] = ["o-0"]
+    plan["allowed_candidate_space"]["topology_options"].append(alternative)
     result = generate_structure_candidates(plan, fragments, limits={"max_candidates": 1})
     assert result["status"] == "PARTIAL_CANDIDATES_READY"
     assert result["generation"]["truncated"] is True
