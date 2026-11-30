@@ -31,6 +31,8 @@ _CONFIRMED = {
     "CONFIRMED", "USER_CONFIRMED", "APPROVED", "SOURCE_CONFIRMED",
     "CONFIRMED_BY_USER", "USER_APPROVED", "OWNER_CONFIRMED",
 }
+_INTAKE_LITERAL_STATUSES = {"REQUIRES_CONFIRMATION", "UNCONFIRMED"}
+
 
 
 def _path_tokens(value: Any) -> list[str]:
@@ -161,9 +163,24 @@ def _claims_for_target(
             if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str)
         )
     claims = []
+    source_provenance = planning_input.get("provenance")
+    source_provenance = source_provenance if isinstance(source_provenance, Mapping) else {}
+    expected_source_type = str(source_provenance.get("source_type") or "document")
+    expected_source_sha = (
+        source_provenance.get("source_document_sha256")
+        or source_provenance.get("frozen_docx_sha256")
+    )
     for row in _record_claims(planning_input):
         if row["status"] not in _CONFIRMED:
-            continue
+            # An explicit TOML field is source evidence for a draft candidate
+            # pool even before it becomes a confirmed scientific decision.
+            # It remains UNAPPROVED and is never promoted to a DecisionRecord.
+            is_unconfirmed_owner_literal = (
+                row["status"] in _INTAKE_LITERAL_STATUSES
+                and expected_source_type == "owner_intake"
+            )
+            if not is_unconfirmed_owner_literal:
+                continue
         field_tokens = _path_tokens(row["field_path"])
         source_tokens = _path_tokens(row["source_manifest_path"])
         tokens = field_tokens or source_tokens
@@ -181,8 +198,10 @@ def _claims_for_target(
         evidence = evidence_by_id[scoped_ids[0]]
         locator = evidence.get("locator")
         if (
-            evidence.get("source_type") != "document"
+            evidence.get("source_type") != expected_source_type
             or not isinstance(evidence.get("source_sha256"), str)
+            or not isinstance(expected_source_sha, str)
+            or evidence.get("source_sha256").lower() != expected_source_sha.lower()
             or not isinstance(locator, Mapping)
             or not locator.get("kind")
             or locator.get("value") in (None, "")
