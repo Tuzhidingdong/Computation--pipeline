@@ -194,6 +194,7 @@ def run_synthetic_axial_prototype(output_dir):
     import numpy as np
     import stk
     from ase import Atoms
+    from ase.data import chemical_symbols
     from ase.io import read, write
 
     installed = metadata.version("stk")
@@ -222,9 +223,14 @@ def run_synthetic_axial_prototype(output_dir):
     # Two intentionally different donor/protonation variants, each used twice.
     neutral = _make_donor_block(stk, "NCCN", atomic_number=7, expected_donors=2)
     deprotonated = _make_donor_block(stk, "[NH-]CC[NH-]", atomic_number=7, expected_donors=2)
-    ligand_blocks = (neutral, deprotonated, neutral.with_position_matrix(
-        position_matrix=neutral.get_position_matrix()
-    ), deprotonated.with_position_matrix(position_matrix=deprotonated.get_position_matrix()))
+    # Build a distinct BuildingBlock object for each placement; do not share
+    # one mutable placement object across topology vertices.
+    ligand_blocks = (
+        neutral,
+        deprotonated,
+        _make_donor_block(stk, "NCCN", atomic_number=7, expected_donors=2),
+        _make_donor_block(stk, "[NH-]CC[NH-]", atomic_number=7, expected_donors=2),
+    )
     # A separate H2O BuildingBlock with the oxygen explicitly selected as donor.
     water = _make_donor_block(stk, "O", atomic_number=8, expected_donors=1)
 
@@ -298,7 +304,7 @@ def run_synthetic_axial_prototype(output_dir):
             "placement_id": placement["placement_id"],
             "role": placement["role"],
             "vertex_id": placement.get("vertex_id"),
-            "element": atom.__class__.__name__,
+            "element": chemical_symbols[atom.get_atomic_number()],
             "formal_charge": int(atom.get_charge()),
         }
         source_block_by_atom[atom.get_id()] = placement
