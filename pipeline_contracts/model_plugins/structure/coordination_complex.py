@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Literal, NotRequired, TypedDict
 
 COORDINATION_RECIPE_SCHEMA_VERSION = "1.0.0"
+BUILDER_OUTPUT_SCHEMA_VERSION = "1.0.0"
 STK_VERSION = "2026.10.25.0"
 STK_GIT_COMMIT = "40224afeb9ecabfcbb4c420235d5171cd2b2e086"
 STK_WHEEL_SHA256 = "a7eb6c42debb72d21e3889dc8a8a759e6ff76c6b47ff67d9504e1fa2b8ab1201"
@@ -662,6 +663,7 @@ def build_explicit_coordination_complex(
     temporary = target.with_name(f".{target.name}.stk-building")
     if target.exists() or topology_path.exists() or temporary.exists():
         return {
+            "schema_version": BUILDER_OUTPUT_SCHEMA_VERSION,
             "plugin": PLUGIN_ID,
             "status": "FAILED",
             "errors": ["Builder output path already exists; existing files are never overwritten"],
@@ -670,6 +672,7 @@ def build_explicit_coordination_complex(
         }
     if not isinstance(arguments, dict) and not hasattr(arguments, "items"):
         return {
+            "schema_version": BUILDER_OUTPUT_SCHEMA_VERSION,
             "plugin": PLUGIN_ID,
             "status": "FAILED",
             "errors": ["Builder arguments must be a mapping"],
@@ -689,6 +692,7 @@ def build_explicit_coordination_complex(
         )
     except Exception as exc:
         return {
+            "schema_version": BUILDER_OUTPUT_SCHEMA_VERSION,
             "plugin": PLUGIN_ID,
             "status": "FAILED",
             "errors": [f"{type(exc).__name__}: {exc}"],
@@ -1019,6 +1023,7 @@ def build_explicit_coordination_complex(
             },
         )
         return {
+            "schema_version": BUILDER_OUTPUT_SCHEMA_VERSION,
             "plugin": PLUGIN_ID,
             "status": "STRUCTURE_BUILT_FOR_REVIEW",
             "structure": structure_mapping,
@@ -1073,6 +1078,7 @@ def build_explicit_coordination_complex(
         target.unlink(missing_ok=True)
         topology_path.unlink(missing_ok=True)
         return {
+            "schema_version": BUILDER_OUTPUT_SCHEMA_VERSION,
             "plugin": PLUGIN_ID,
             "status": "FAILED",
             "errors": [f"{type(exc).__name__}: {exc}"],
