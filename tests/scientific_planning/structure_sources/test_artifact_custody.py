@@ -181,8 +181,10 @@ def _kwargs(context, api, *, payload=SYNTHETIC_CIF, source_record_id="12345"):
 
 def test_synthetic_register_readback_is_byte_exact_and_emits_existing_refs(tmp_path):
     context, fake, api = _context(tmp_path)
+    kwargs = _kwargs(context, api)
     original = bytes(SYNTHETIC_CIF)
-    result = custody.register_source_bytes(**_kwargs(context, api, payload=original))
+    kwargs["source_bytes"] = original
+    result = custody.register_source_bytes(**kwargs)
 
     assert result.data == original
     assert result.content_bytes == original
