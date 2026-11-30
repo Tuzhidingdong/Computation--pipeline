@@ -2172,7 +2172,10 @@ class ProjectPipeline:
         from collections import Counter
 
         from .scientific_planning.bundle import canonical_sha256
-        from .scientific_planning.planning_orchestrator import prepare_manifest_model_planning
+        from .scientific_planning.planning_orchestrator import (
+            _candidate_topology_review_contract,
+            prepare_manifest_model_planning,
+        )
 
         if _stage_status(self.lifecycle, run_id, "EVIDENCE_REVIEW") != "COMPLETED":
             raise RuntimeError("model generation requires completed Manifest evidence review")
@@ -2551,25 +2554,44 @@ class ProjectPipeline:
                 elif isinstance(topology_record, Mapping):
                     supplied_topology = dict(topology_record)
 
-                validation_contract = recipe.get("validation_contract") or {}
-                topology_evidence_status = str(
-                    validation_contract.get("topology_evidence_status") or "NOT_ESTABLISHED"
-                ).upper()
-                topology_confirmed = (
-                    topology_evidence_status == "CONFIRMED"
-                    and isinstance(topology_record, Mapping)
-                    and isinstance(topology_record.get("bonds"), list)
+                # Task 4 is the execution path used by target-scoped child Runs.
+                # Reapply the same evidence + atom-identity contract used by the
+                # non-deferred Planning path; a planner's CONFIRMED flag alone is
+                # not sufficient to establish chemical topology.
+                manifest = self.lifecycle.manifest(run_id)
+                confirmed_evidence_ids = {
+                    str(evidence_id)
+                    for confirmation in manifest.get("confirmations", [])
+                    if isinstance(confirmation, Mapping)
+                    for evidence_id in confirmation.get("evidence_ids", [])
+                    if evidence_id
+                }
+                planning_input = planning_flow.get("planning_input")
+                if not isinstance(planning_input, Mapping):
+                    raise ValueError("Task 1 planning input is required for topology evidence validation")
+                raw_evidence_refs = planning_input.get("evidence_refs")
+                if not isinstance(raw_evidence_refs, list):
+                    raise ValueError("Task 1 planning input evidence_refs must be a list")
+                confirmed_manifest_refs = [
+                    dict(item) for item in raw_evidence_refs
+                    if isinstance(item, Mapping)
+                    and str(item.get("evidence_id") or "") in confirmed_evidence_ids
+                ]
+                topology_contract = _candidate_topology_review_contract(
+                    recipe,
+                    {"arrays": {"atom_id": atom_ids}, "species": symbols},
+                    confirmed_manifest_refs,
                 )
+                topology_evidence_status = str(
+                    topology_contract.get("topology_evidence_status") or "NOT_ESTABLISHED"
+                ).upper()
+                topology_confirmed = topology_contract.get("topology_status") == "ESTABLISHED"
                 if topology_confirmed:
                     topology = dict(topology_record)
+                    topology["source_evidence_refs"] = list(
+                        topology_contract.get("topology_source_evidence_refs") or []
+                    )
                     bonds = topology["bonds"]
-                    for bond in bonds:
-                        if not isinstance(bond, Mapping):
-                            raise ValueError(f"{candidate_id}: source-backed topology bond record is malformed")
-                        first = str(bond.get("atom1") or "")
-                        second = str(bond.get("atom2") or "")
-                        if first not in atom_ids or second not in atom_ids:
-                            raise ValueError(f"{candidate_id}: source-backed topology references an atom_id absent from the structure file")
                     topology_status = "ESTABLISHED"
                 else:
                     # Coordinates do not establish chemical connectivity. A Builder
@@ -2580,6 +2602,9 @@ class ProjectPipeline:
                         "status": "NOT_ESTABLISHED",
                         "bonds": [],
                         "interpretation": "No bond graph is asserted; topology was not inferred from coordinates.",
+                        "validation_diagnostics": list(
+                            topology_contract.get("topology_review_diagnostics") or []
+                        ),
                     }
                     if supplied_topology is not None:
                         topology["unverified_builder_output"] = dict(supplied_topology)
@@ -2621,6 +2646,9 @@ class ProjectPipeline:
                     "builder_validation": dict(validation),
                     "topology_status": topology_status,
                     "topology_evidence_status": topology_evidence_status,
+                    "topology_review_diagnostics": list(
+                        topology_contract.get("topology_review_diagnostics") or []
+                    ),
                     "topology_review_required_before_approval": topology_status != "ESTABLISHED",
                     "validation_scope": (
                         "read-back, file SHA-256, atom count, element composition, finite coordinates and atom identity"
