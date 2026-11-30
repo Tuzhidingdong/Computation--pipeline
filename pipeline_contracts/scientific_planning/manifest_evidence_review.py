@@ -240,6 +240,8 @@ def _validate_evidence_lineage(
     """Verify the Manifest evidence index against existing schema-valid EvidenceRefs."""
     evidence_by_id: dict[str, dict] = {}
     refs_by_id: dict[str, dict] = {}
+    ambiguous_ids: set[str] = set()
+    ambiguous_ref_ids: set[str] = set()
     issues: list[dict] = []
     fatal = False
     raw_evidence = manifest.get("evidence", [])
@@ -273,11 +275,14 @@ def _validate_evidence_lineage(
             fatal = True
             continue
         evidence_id = evidence_id.strip()
+        if evidence_id in ambiguous_ids:
+            continue
         existing = evidence_by_id.get(evidence_id)
         if existing is not None:
             if canonical_sha256(existing) != canonical_sha256(dict(raw)):
                 refs_by_id.pop(evidence_id, None)
                 evidence_by_id.pop(evidence_id, None)
+                ambiguous_ids.add(evidence_id)
                 issues.append({
                     "category": "SOURCE_CONFLICT",
                     "field_path": path,
@@ -342,6 +347,8 @@ def _validate_evidence_lineage(
             fatal = True
             continue
         evidence_id = evidence_id.strip()
+        if evidence_id in ambiguous_ref_ids:
+            continue
         if evidence_id in refs_by_id:
             issues.append({
                 "category": "SOURCE_CONFLICT", "field_path": path,
@@ -350,6 +357,7 @@ def _validate_evidence_lineage(
             })
             fatal = True
             refs_by_id.pop(evidence_id, None)
+            ambiguous_ref_ids.add(evidence_id)
             continue
         try:
             validate_object(raw_ref, "EvidenceRef")
@@ -361,7 +369,8 @@ def _validate_evidence_lineage(
             })
             fatal = True
             continue
-        if raw_ref.get("source_sha256", "").lower() != expected_frozen_docx_sha256:
+        ref_source_sha = raw_ref.get("source_sha256")
+        if not isinstance(ref_source_sha, str) or ref_source_sha.lower() != expected_frozen_docx_sha256:
             issues.append({
                 "category": "SOURCE_CONFLICT", "field_path": path,
                 "raw_value": deepcopy(dict(raw_ref)), "evidence_ids": [evidence_id],
@@ -1148,7 +1157,7 @@ def build_manifest_evidence_review(
         state = {"manifest_status": raw.get("status", "UNCONFIRMED"), "claim_id": raw.get("claim_id")}
         entry = {
             "field_path": field_path, "value": value, "evidence_ids": ids,
-            "raw": deepcopy(dict(raw)), "state": state,
+            "raw": deepcopy(dict(raw)), "state": state, "source_manifest_path": path,
         }
         claim_records.append(entry)
         grouped_claims.setdefault(field_path, []).append(entry)
@@ -1240,7 +1249,7 @@ def build_manifest_evidence_review(
                 extra={
                     "claim_id": record["raw"].get("claim_id"),
                     "claim_status": record["raw"].get("status"),
-                    "source_manifest_path": f"claims[{claims.index(record['raw'])}]" if record["raw"] in claims else "claims",
+                    "source_manifest_path": record["source_manifest_path"],
                     "resolution_status": resolution_status,
                 },
             ))
@@ -1288,13 +1297,23 @@ def build_manifest_evidence_review(
                 blocking = not owner_match
             else:
                 category = "SOURCE_BACKED_FACT"
-                state = {"manifest_status": raw.get("status", "UNCONFIRMED")}
-                why = "Structured record is source-backed, but the source record does not itself establish confirmation or scientific correctness."
-                blocking = True
+                structured_status = str(raw.get("status") or "").upper()
+                is_confirmed = structured_status in _CONFIRMED
+                state = {
+                    "manifest_status": raw.get("status", "UNCONFIRMED"),
+                    "resolution_status": "SOURCE_CONFIRMED" if is_confirmed else "SOURCE_BACKED_UNCONFIRMED",
+                }
+                why = (
+                    "Structured record is explicitly source-confirmed against its exact EvidenceRefs; this confirms the source statement, not scientific correctness."
+                    if is_confirmed else
+                    "Structured record is source-backed, but the source record does not itself establish confirmation or scientific correctness."
+                )
+                blocking = not is_confirmed
             append_item(make_item(
                 category, field_path, value, ids, state, why, blocking=blocking,
                 extra={"source_manifest_path": path, "raw_record": deepcopy(dict(raw))},
             ))
+            seen_paths.add(path)
             if category == "SOURCE_EVIDENCE_MISSING" and _is_science_field(field_path):
                 proposals.append(_proposal_from_candidates(field_path, [], refs_by_id=refs_by_id))
 
@@ -1364,6 +1383,137 @@ def build_manifest_evidence_review(
                     blocking=True,
                 ))
 
+    # Preserve the profile overlay and field-level provenance as separate
+    # owner/source records. A Profile value is not DOCX evidence by itself.
+    profile_overlay = manifest_data.get("profile_overlay")
+    if isinstance(profile_overlay, Mapping):
+        overlay_values = profile_overlay.get("values")
+        if isinstance(overlay_values, Mapping):
+            for field, value in sorted(overlay_values.items(), key=lambda item: str(item[0])):
+                field_path = f"profile_overlay.values.{field}"
+                owner_match = any(
+                    _fields_match(item["field_path"], field_path)
+                    and canonical_sha256(item["selected_value"]) == canonical_sha256(value)
+                    for item in owner_approvals
+                )
+                append_item(make_item(
+                    "OWNER_CONFIRMATION_REQUIRED", field_path, value, [],
+                    {"owner_approval_status": "OWNER_APPROVED" if owner_match else "PENDING",
+                     "profile_version": profile_overlay.get("profile_version")},
+                    "Profile-derived baseline value requires an explicit owner approval bound to the current source lineage; a profile value alone is not approval.",
+                    blocking=not owner_match,
+                    extra={"source_manifest_path": field_path, "profile_source": profile_overlay.get("profile_source")},
+                ))
+
+    profile_provenance = manifest_data.get("profile_field_provenance")
+    if isinstance(profile_provenance, Mapping):
+        for field, raw in sorted(profile_provenance.items(), key=lambda item: str(item[0])):
+            field_path = str(field)
+            if not isinstance(raw, Mapping):
+                append_item(make_item(
+                    "OWNER_CONFIRMATION_REQUIRED", f"profile_field_provenance.{field}",
+                    raw, [], {"owner_approval_status": "PENDING"},
+                    "Profile field provenance is malformed and cannot establish approval.",
+                ))
+                continue
+            ids = _ids(raw.get("evidence_ids"))
+            status = str(raw.get("status") or raw.get("source_kind") or "").casefold()
+            owner_match = any(_fields_match(item["field_path"], field_path) for item in owner_approvals)
+            if status == "docx_evidence":
+                category = "SOURCE_BACKED_FACT" if ids and all(item in refs_by_id for item in ids) else "SOURCE_EVIDENCE_MISSING"
+                blocking = True
+                why = "Profile field provenance points to DOCX evidence; it remains subject to claim confirmation."
+            elif status == "profile":
+                category = "OWNER_CONFIRMATION_REQUIRED"
+                blocking = not owner_match
+                why = "Profile-only field requires an explicit owner approval."
+            elif status == "unresolved":
+                category = "SOURCE_EVIDENCE_MISSING"
+                blocking = True
+                why = "Profile field provenance is explicitly unresolved."
+            else:
+                category = "OWNER_CONFIRMATION_REQUIRED"
+                blocking = not owner_match
+                why = "Absent or unknown profile provenance cannot be promoted to an approved baseline."
+            append_item(make_item(
+                category, field_path, deepcopy(dict(raw)), ids,
+                {"profile_provenance_status": status,
+                 "owner_approval_status": "OWNER_APPROVED" if owner_match else "PENDING"},
+                why, blocking=blocking,
+                extra={"source_manifest_path": f"profile_field_provenance.{field}"},
+            ))
+
+    # Manifest diagnostics are classified by their explicit code/field rather
+    # than silently flattened into generic parser output.
+    diagnostics = manifest_data.get("diagnostics", [])
+    if isinstance(diagnostics, list):
+        for index, raw in enumerate(diagnostics):
+            path = f"diagnostics[{index}]"
+            if not isinstance(raw, Mapping):
+                append_item(make_item(
+                    "SOURCE_EVIDENCE_MISSING", path, raw, [],
+                    {"status": "MALFORMED"},
+                    "Manifest diagnostic is not an object.",
+                ))
+                seen_paths.add(path)
+                continue
+            code = str(raw.get("code") or "").upper()
+            field_path = _field_path(raw, str(raw.get("field") or path))
+            ids = _ids(raw.get("evidence_ids"))
+            if not ids and isinstance(raw.get("evidence"), list):
+                ids = [
+                    str(entry.get("evidence_id"))
+                    for entry in raw["evidence"]
+                    if isinstance(entry, Mapping) and entry.get("evidence_id")
+                ]
+            owner_match = any(_fields_match(item["field_path"], field_path) for item in owner_approvals)
+            if any(token in code for token in ("BUILDER", "TOOL_UNAVAILABLE", "DEPENDENCY_UNAVAILABLE")):
+                category = "TOOL_UNAVAILABLE" if "UNAVAILABLE" in code else "IMPLEMENTATION_GAP"
+                blocking = False
+                downstream = True
+                why = str(raw.get("message") or raw.get("reason") or "Manifest diagnostic identifies an unavailable software capability.")
+            elif any(token in code for token in ("SOURCE_CONFLICT", "EVIDENCE_CONFLICT", "SHA_MISMATCH", "LOCATOR_INVALID")):
+                category = "SOURCE_CONFLICT"
+                blocking = True
+                downstream = False
+                why = str(raw.get("message") or raw.get("reason") or "Manifest diagnostic reports conflicting or unverifiable source lineage.")
+            elif owner_match or _is_owner_field(field_path):
+                category = "OWNER_CONFIRMATION_REQUIRED"
+                blocking = not owner_match
+                downstream = False
+                why = (
+                    "The diagnostic's owner-baseline field is covered by a current owner approval."
+                    if owner_match else
+                    str(raw.get("message") or "This baseline/scope diagnostic requires a recorded owner approval.")
+                )
+            elif _is_science_field(field_path):
+                category = "SCIENTIFIC_DECISION_REQUIRED"
+                blocking = True
+                downstream = False
+                why = str(raw.get("message") or raw.get("reason") or "A scientific planning diagnostic requires evidence comparison or a formal DecisionRecord.")
+            else:
+                category = "SOURCE_EVIDENCE_MISSING"
+                blocking = bool(raw.get("blocks_execution", True))
+                downstream = False
+                why = str(raw.get("message") or raw.get("reason") or "Manifest diagnostic requires source or planning review.")
+            append_item(make_item(
+                category, field_path, dict(raw), ids,
+                {"diagnostic_code": code, "severity": raw.get("severity"),
+                 "owner_approval_status": "OWNER_APPROVED" if owner_match else "PENDING"},
+                why, blocking=blocking, downstream=downstream,
+                required_decision={"type": "APPROVED_BY_USER DecisionRecord", "field_path": field_path}
+                if category == "SCIENTIFIC_DECISION_REQUIRED" else None,
+                required_capability={"diagnostic_code": code}
+                if category in {"IMPLEMENTATION_GAP", "TOOL_UNAVAILABLE"} else None,
+                extra={"source_manifest_path": path},
+            ))
+            seen_paths.add(path)
+            if category == "SCIENTIFIC_DECISION_REQUIRED":
+                proposals.append(_proposal_from_candidates(
+                    field_path, [], refs_by_id=refs_by_id,
+                    question=str(raw.get("message") or f"Resolve the scientific decision for {field_path}."),
+                ))
+
     # Profile reconciliation is its own provenance stream. A conflict is never
     # resolved by silently preferring either the DOCX or the profile.
     reconciliations = manifest_data.get("profile_reconciliation", [])
@@ -1427,7 +1577,10 @@ def build_manifest_evidence_review(
             if not isinstance(raw, Mapping):
                 continue
             source_path = str(raw.get("source_manifest_path") or f"unresolved_or_unmapped[{index}]")
-            if source_path in {"confirmed_resolutions", "project_decision_records"}:
+            if source_path in {
+                "confirmed_resolutions", "project_decision_records",
+                "profile_overlay", "profile_field_provenance",
+            }:
                 continue
             if source_path in seen_paths:
                 continue
