@@ -213,6 +213,8 @@ def _new_item(
         "current_state": dict(current_state or {}),
         "why": why,
     }
+    if required_decision is None and category == "OWNER_CONFIRMATION_REQUIRED":
+        required_decision = {"type": "OWNER_APPROVAL", "field_path": field_path}
     item = {
         "item_id": "review-" + canonical_sha256(identity)[:20],
         "category": category,
