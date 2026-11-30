@@ -223,9 +223,11 @@ def _same_stoichiometry(left: Mapping[str, float], right: Mapping[str, float], *
 
 
 def _tag(tags: Mapping[str, Any], *keys: str) -> Any:
+    # CIF data names are case-insensitive; ASE normalizes parsed tags to lowercase.
+    lowered_tags = {str(name).lower(): value for name, value in tags.items()}
     for key in keys:
-        if key in tags:
-            value = tags[key]
+        value = lowered_tags.get(key.lower())
+        if value is not None:
             if isinstance(value, (list, tuple)):
                 return value[0] if value else None
             return value
