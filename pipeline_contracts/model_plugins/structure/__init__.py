@@ -16,11 +16,17 @@ from .adapters import (
     plugin_routes,
     pymatgen_to_ase,
 )
+from .fragment_search import (
+    assemble_source_backed_fragments,
+    generate_rigid_body_placement_seeds,
+    run_constrained_minima_hopping,
+)
 from .neb import build_neb_initial_path
 from .solvent import build_explicit_solvent_box
 
 __all__ = [
     "ase_to_pymatgen",
+    "assemble_source_backed_fragments",
     "build_adsorbate_candidates",
     "build_finite_metal_cluster",
     "build_explicit_solvent_box",
@@ -29,8 +35,10 @@ __all__ = [
     "build_supercell",
     "find_adsorption_sites",
     "generate_slabs",
+    "generate_rigid_body_placement_seeds",
     "get_model_plugin_route",
     "load_structure_model",
     "plugin_routes",
     "pymatgen_to_ase",
+    "run_constrained_minima_hopping",
 ]
