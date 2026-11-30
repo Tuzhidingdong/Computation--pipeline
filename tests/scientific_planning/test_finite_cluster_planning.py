@@ -140,7 +140,7 @@ def test_explicit_lattice_structure_uses_offline_resolver_and_binds_its_source()
     lattice_evidence = {
         **deepcopy(FORMULA_EVIDENCE),
         "evidence_id": "SYNTHETIC_TEST-lattice-structure",
-        "source_sha256": "e" * 64,
+        "source_sha256": DOCX_SHA,
         "locator": {"kind": "line", "value": "systems.Cu-20.cluster.lattice_structure:6"},
     }
     semantic_context = _semantic_context()
