@@ -1272,42 +1272,11 @@ def plan_model_recipe_from_context(
             operation_descriptors=semantic_operation_descriptors,
             transport=semantic_transport,
         )
-        for blocker in semantic_component_plan_result.get("blockers", []):
-            if not isinstance(blocker, Mapping):
-                continue
-            code = str(blocker.get("code") or "SEMANTIC_COMPILER_BLOCKED")
-            message = str(blocker.get("message") or "The semantic ComponentPlan compiler is blocked.")
-            gap = evidence_gap(
-                code,
-                "model_recipe.component_plan",
-                message,
-                "Resolve the stated semantic input/provider gap; do not substitute rule-based guesses or a legacy ModelRecipe placeholder.",
-                evidence_refs,
-            )
-            if code in {
-                "STRUCTURE_SELECTION_REQUIRED", "STRUCTURE_SELECTION_INVALID",
-                "COMPONENT_PLAN_TARGET_SCOPE_AMBIGUOUS", "SEMANTIC_SCOPE_INVALID",
-                "SEMANTIC_PROFILE_UNAVAILABLE", "SEMANTIC_PROFILE_SHA_INVALID",
-                "SEMANTIC_INPUT_IDENTITY_INCOMPLETE", "SEMANTIC_EVIDENCE_INVALID",
-                "SEMANTIC_EVIDENCE_CONFLICT",
-            }:
-                evidence_gaps.append(gap)
-            else:
-                implementation_gaps.append(gap)
-        component_plan = semantic_component_plan_result.get("component_plan")
-        if isinstance(component_plan, Mapping) and component_plan.get("status") == "BLOCKED":
-            required_slots = [
-                item for item in component_plan.get("uncertainty_slots", [])
-                if isinstance(item, Mapping) and item.get("required_to_proceed")
-            ]
-            if required_slots:
-                evidence_gaps.append(evidence_gap(
-                    "COMPONENT_PLAN_UNRESOLVED_REQUIRED_FIELDS",
-                    "model_recipe.component_plan.uncertainty_slots",
-                    "The semantic compiler retained required missing or conflicting fields as unresolved; no atomistic structure was inferred.",
-                    "Resolve the listed fields with source evidence or the existing explicit DecisionRecord approval flow.",
-                    evidence_refs,
-                ))
+        # ComponentPlan is a separately versioned semantic handoff. It must
+        # not mutate or reseal the existing ModelRecipe / PlanningBundle after
+        # the Task 2 lifecycle has already frozen those objects. Keep compiler
+        # blockers in component_plan_result and its own immutable sidecar.
+
 
     recipe = None
     if model_type is not None and not (len(model_type_options) > 1):
@@ -1465,6 +1434,8 @@ def plan_model_recipe_from_context(
         "implementation_gaps": implementation_gaps,
         "required_capabilities": required_capabilities,
         "rejected_capabilities": rejected_capabilities,
+        "component_plan_result": deepcopy(semantic_component_plan_result)
+        if isinstance(semantic_component_plan_result, Mapping) else None,
         "component_plan": (
             deepcopy(semantic_component_plan_result.get("component_plan"))
             if isinstance(semantic_component_plan_result, Mapping)
