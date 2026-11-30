@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+import warnings
 from unittest.mock import patch
 
 import numpy as np
@@ -156,7 +157,15 @@ class TestOptionalACATOrdering(unittest.TestCase):
             root = Path(temp)
             seed = _seed(root)
             original = read(seed["path"])
-            result = build_multielement_cluster_orderings(_arguments(seed), output_dir=root / "unused")
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always", ResourceWarning)
+                result = build_multielement_cluster_orderings(_arguments(seed), output_dir=root / "unused")
+            writer_warnings = [
+                warning for warning in caught
+                if issubclass(warning.category, ResourceWarning)
+                and "orderings.traj" in str(warning.message)
+            ]
+            self.assertEqual(writer_warnings, [])
             self.assertEqual(result["status"], "CANDIDATES_READY_FOR_REVIEW", result)
             candidates = result["candidates"]
             self.assertGreaterEqual(len(candidates), 2)
@@ -314,7 +323,15 @@ class TestOptionalACATOrdering(unittest.TestCase):
             seed = _seed(root)
             recipe = _recipe(seed)
             output = root / "generated"
-            result = execute_model_recipe(recipe, output_dir=output)
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always", ResourceWarning)
+                result = execute_model_recipe(recipe, output_dir=output)
+            writer_warnings = [
+                warning for warning in caught
+                if issubclass(warning.category, ResourceWarning)
+                and "orderings.traj" in str(warning.message)
+            ]
+            self.assertEqual(writer_warnings, [])
             self.assertEqual(result["status"], "STRUCTURES_BUILT", result["diagnostics"])
             candidates = result["candidate_structures"]
             self.assertGreaterEqual(len(candidates), 2)
