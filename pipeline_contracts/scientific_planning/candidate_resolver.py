@@ -441,8 +441,52 @@ def validate_candidate_resolution_result(result: Mapping[str, Any]) -> None:
     )
     if errors:
         details = [
-            f"{'.'.join(str(part) for part in error.absolute_path) or '
+            (".".join(str(part) for part in error.absolute_path) or "$:") + " " + error.message
+            for error in errors
+        ]
+        raise ValueError("CandidateResolutionResult schema validation failed: " + "; ".join(details))
 
+    candidate_options = result.get("candidate_options", [])
+    candidate_ids = [item["candidate_id"] for item in candidate_options]
+    if len(candidate_ids) != len(set(candidate_ids)):
+        raise ValueError("CandidateResolutionResult contains duplicate candidate IDs")
+    candidate_id_set = set(candidate_ids)
+    ranked_ids = result.get("ranked_candidate_ids", [])
+    if not set(ranked_ids).issubset(candidate_id_set):
+        raise ValueError("CandidateResolutionResult ranks an ID outside the input candidate set")
+    if result.get("status") == "RANKED_ADVISORY" and (len(ranked_ids) != len(candidate_ids) or set(ranked_ids) != candidate_id_set):
+        raise ValueError("a RANKED_ADVISORY result must contain a full permutation of candidate IDs")
+    if not set(result.get("selected_candidate_ids", [])).issubset(candidate_id_set):
+        raise ValueError("CandidateResolutionResult selects an ID outside the input candidate set")
+    if set(result.get("reason_codes_by_candidate", {})) - candidate_id_set:
+        raise ValueError("CandidateResolutionResult reason codes refer to an unknown candidate ID")
+    expected_hashes = {item["candidate_id"]: item["candidate_content_sha256"] for item in candidate_options}
+    if result.get("provenance", {}).get("candidate_content_sha256") != expected_hashes:
+        raise ValueError("CandidateResolutionResult candidate hashes do not match candidate options")
+
+    proposed = result.get("proposed_decision_records", [])
+    requires_decision = bool(proposed)
+    if result.get("requires_decision") is not requires_decision:
+        raise ValueError("requires_decision must match the proposed DecisionRecord list")
+    expected_decision_status = "DECISION_REQUIRED" if requires_decision else "NO_DECISION_REQUIRED"
+    if result.get("decision_status") != expected_decision_status:
+        raise ValueError("decision_status does not match the proposed DecisionRecord list")
+    if requires_decision and result.get("selected_candidate_ids"):
+        raise ValueError("a result with unresolved DecisionRecords cannot select a candidate")
+    for record in proposed:
+        validate_object(record, "DecisionRecord")
+        if (
+            record.get("status") != "AWAITING_USER_APPROVAL"
+            or record.get("selected_value") is not None
+            or record.get("approval_ref") is not None
+            or record.get("requires_user_approval") is not True
+        ):
+            raise ValueError("proposed DecisionRecords must remain pending existing user approval")
+
+    output_material = deepcopy(dict(result))
+    actual_output_sha256 = output_material.get("provenance", {}).pop("output_sha256", None)
+    if actual_output_sha256 != canonical_sha256(output_material):
+        raise ValueError("CandidateResolutionResult output SHA-256 mismatch")
 def resolve_candidate_ids(
     *,
     component_plan_id: str,
