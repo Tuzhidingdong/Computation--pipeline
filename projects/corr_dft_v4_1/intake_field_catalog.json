@@ -2914,8 +2914,11 @@
       "path": "tasks.WP1.orientation_scope",
       "type": "string",
       "unit": null,
-      "allowed_values": null,
-      "description_zh": "15 个初始取向的计数范围，例如 per_catalyst 或 across_both_systems。",
+      "allowed_values": [
+        "per_catalyst",
+        "across_both_systems"
+      ],
+      "description_zh": "明确 WP1 的 15 个初始取向是按每个催化剂分别计数，还是两个体系合计计数。",
       "owner_confirmation_required": true,
       "stage": "planning",
       "applicability": [
