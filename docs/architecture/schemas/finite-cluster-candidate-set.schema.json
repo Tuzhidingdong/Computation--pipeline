@@ -28,9 +28,17 @@
     "scientific_approval"
   ],
   "properties": {
-    "schema_version": { "const": "finite_cluster_candidate_set/1.0.0" },
-    "candidate_set_id": { "type": "string", "pattern": "^finite-cluster-set-[a-f0-9]{20}$" },
-    "candidate_set_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "schema_version": {
+      "const": "finite_cluster_candidate_set/1.0.0"
+    },
+    "candidate_set_id": {
+      "type": "string",
+      "pattern": "^finite-cluster-set-[a-f0-9]{20}$"
+    },
+    "candidate_set_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
     "status": {
       "enum": [
         "CANDIDATES_READY_SHAPE_UNRESOLVED",
@@ -38,46 +46,112 @@
         "NO_EXACT_COUNT_CANDIDATES"
       ]
     },
-    "scope": { "const": "cluster" },
+    "scope": {
+      "const": "cluster"
+    },
     "source_composition": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "scope", "formula_literal", "normalized_formula", "normalized_composition",
-        "total_atom_count", "element", "ordered_elements", "is_alloy",
-        "source_sha256", "source_location", "source_evidence_ref", "parser"
+        "scope",
+        "formula_literal",
+        "normalized_formula",
+        "normalized_composition",
+        "total_atom_count",
+        "element",
+        "ordered_elements",
+        "is_alloy",
+        "source_sha256",
+        "source_location",
+        "source_evidence_ref",
+        "parser"
       ],
       "properties": {
-        "scope": { "const": "cluster" },
-        "formula_literal": { "type": "string", "minLength": 1 },
-        "normalized_formula": { "type": "string", "minLength": 1 },
+        "scope": {
+          "const": "cluster"
+        },
+        "formula_literal": {
+          "type": "string",
+          "minLength": 1
+        },
+        "normalized_formula": {
+          "type": "string",
+          "minLength": 1
+        },
         "normalized_composition": {
           "type": "object",
           "minProperties": 1,
-          "additionalProperties": { "type": "integer", "minimum": 1 }
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          }
         },
-        "total_atom_count": { "type": "integer", "minimum": 1 },
-        "element": { "type": "string", "pattern": "^[A-Z][a-z]?$" },
+        "total_atom_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "element": {
+          "type": "string",
+          "pattern": "^[A-Z][a-z]?$"
+        },
         "ordered_elements": {
-          "type": "array", "minItems": 1, "uniqueItems": true,
-          "items": { "type": "string", "pattern": "^[A-Z][a-z]?$" }
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z][a-z]?$"
+          }
         },
-        "is_alloy": { "const": false },
-        "source_sha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
+        "is_alloy": {
+          "const": false
+        },
+        "source_sha256": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{64}$"
+        },
         "source_location": {
-          "type": "object", "required": ["kind", "value"],
-          "properties": { "kind": { "type": "string" }, "value": {} },
+          "type": "object",
+          "required": [
+            "kind",
+            "value"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "value": {}
+          },
           "additionalProperties": true
         },
         "source_evidence_ref": {
           "type": "object",
-          "required": ["evidence_id", "source_sha256", "locator"],
+          "required": [
+            "evidence_id",
+            "source_sha256",
+            "locator"
+          ],
           "properties": {
-            "evidence_id": { "type": "string", "minLength": 1 },
-            "source_sha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
+            "evidence_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "source_sha256": {
+              "type": "string",
+              "pattern": "^[a-fA-F0-9]{64}$"
+            },
             "locator": {
-              "type": "object", "required": ["kind", "value"],
-              "properties": { "kind": { "type": "string" }, "value": {} },
+              "type": "object",
+              "required": [
+                "kind",
+                "value"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "value": {}
+              },
               "additionalProperties": true
             }
           },
@@ -85,174 +159,429 @@
         },
         "parser": {
           "type": "object",
-          "required": ["name", "element_validator", "version", "strict"],
+          "required": [
+            "name",
+            "element_validator",
+            "version",
+            "strict"
+          ],
           "properties": {
-            "name": { "const": "pymatgen.core.Composition" },
-            "element_validator": { "const": "pymatgen.core.Element" },
-            "version": { "type": "string", "minLength": 1 },
-            "strict": { "const": true }
+            "name": {
+              "const": "pymatgen.core.Composition"
+            },
+            "element_validator": {
+              "const": "pymatgen.core.Element"
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1
+            },
+            "strict": {
+              "const": true
+            }
           },
           "additionalProperties": false
         }
       }
     },
-    "requested_atom_count": { "type": "integer", "minimum": 1 },
-    "formula": { "type": "string", "minLength": 1 },
+    "requested_atom_count": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "formula": {
+      "type": "string",
+      "minLength": 1
+    },
     "composition": {
-      "type": "object", "minProperties": 1,
-      "additionalProperties": { "type": "integer", "minimum": 1 }
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1
+      }
     },
-    "element": { "type": "string", "pattern": "^[A-Z][a-z]?$" },
+    "element": {
+      "type": "string",
+      "pattern": "^[A-Z][a-z]?$"
+    },
     "ordered_elements": {
-      "type": "array", "minItems": 1, "uniqueItems": true,
-      "items": { "type": "string", "pattern": "^[A-Z][a-z]?$" }
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Z][a-z]?$"
+      }
     },
-    "is_alloy": { "const": false },
+    "is_alloy": {
+      "const": false
+    },
     "source_evidence_refs": {
-      "type": "array", "minItems": 1,
+      "type": "array",
+      "minItems": 1,
       "items": {
         "type": "object",
-        "required": ["evidence_id", "source_sha256", "locator"],
+        "required": [
+          "evidence_id",
+          "source_sha256",
+          "locator"
+        ],
         "properties": {
-          "evidence_id": { "type": "string", "minLength": 1 },
-          "source_sha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
-          "locator": { "type": "object", "required": ["kind", "value"] }
+          "evidence_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_sha256": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{64}$"
+          },
+          "locator": {
+            "type": "object",
+            "required": [
+              "kind",
+              "value"
+            ]
+          }
         },
         "additionalProperties": true
       }
     },
     "geometry_candidates": {
       "type": "array",
-      "items": { "$ref": "#/$defs/GeometryCandidate" }
+      "items": {
+        "$ref": "#/$defs/GeometryCandidate"
+      }
     },
     "shape_resolution": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["status", "explicit_shape", "evidence_ref", "selected_candidate_ids", "selection_status"],
+      "required": [
+        "status",
+        "explicit_shape",
+        "evidence_ref",
+        "selected_candidate_ids",
+        "selection_status"
+      ],
       "properties": {
-        "status": { "enum": ["UNRESOLVED", "EXPLICIT_CONSTRAINT_ONLY_NOT_SELECTED"] },
-        "explicit_shape": {
-          "type": ["string", "null"],
+        "status": {
           "enum": [
-            "icosahedron", "decahedron", "octahedron", "cuboctahedron",
-            "truncated_octahedron", "regular_truncated_octahedron",
-            "regular_octahedron", "wulff", null
+            "UNRESOLVED",
+            "EXPLICIT_CONSTRAINT_ONLY_NOT_SELECTED"
           ]
         },
-        "evidence_ref": { "type": ["object", "null"] },
-        "selected_candidate_ids": { "type": "array", "maxItems": 0 },
-        "selection_status": { "const": "NOT_SELECTED" }
+        "explicit_shape": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "icosahedron",
+            "decahedron",
+            "octahedron",
+            "cuboctahedron",
+            "truncated_octahedron",
+            "regular_truncated_octahedron",
+            "regular_octahedron",
+            "wulff",
+            null
+          ]
+        },
+        "evidence_ref": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "selected_candidate_ids": {
+          "type": "array",
+          "maxItems": 0
+        },
+        "selection_status": {
+          "const": "NOT_SELECTED"
+        }
       }
     },
     "limits": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "max_icosahedron_shells", "max_decahedron_p", "max_decahedron_q",
-        "max_decahedron_r", "max_octahedron_length", "max_octahedron_cutoff",
-        "max_candidates", "max_constructor_calls", "max_target_atoms"
+        "max_icosahedron_shells",
+        "max_decahedron_p",
+        "max_decahedron_q",
+        "max_decahedron_r",
+        "max_octahedron_length",
+        "max_octahedron_cutoff",
+        "max_candidates",
+        "max_constructor_calls",
+        "max_target_atoms"
       ],
       "properties": {
-        "max_icosahedron_shells": { "type": "integer", "minimum": 1 },
-        "max_decahedron_p": { "type": "integer", "minimum": 1 },
-        "max_decahedron_q": { "type": "integer", "minimum": 1 },
-        "max_decahedron_r": { "type": "integer", "minimum": 1 },
-        "max_octahedron_length": { "type": "integer", "minimum": 1 },
-        "max_octahedron_cutoff": { "type": "integer", "minimum": 1 },
-        "max_candidates": { "type": "integer", "minimum": 1 },
-        "max_constructor_calls": { "type": "integer", "minimum": 1 },
-        "max_target_atoms": { "type": "integer", "minimum": 1 }
+        "max_icosahedron_shells": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_decahedron_p": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_decahedron_q": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_decahedron_r": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_octahedron_length": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_octahedron_cutoff": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_candidates": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_constructor_calls": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_target_atoms": {
+          "type": "integer",
+          "minimum": 1
+        }
       }
     },
     "generation": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "generator_id", "generator_version", "ase_version", "pymatgen_version",
-        "deterministic", "constructor_calls", "candidate_count", "truncated", "limits",
+        "generator_id",
+        "generator_version",
+        "ase_version",
+        "pymatgen_version",
+        "deterministic",
+        "constructor_calls",
+        "candidate_count",
+        "truncated",
+        "limits",
         "wulff_evidence_ids"
       ],
       "properties": {
-        "generator_id": { "const": "pipeline.finite_cluster_ase_candidates" },
-        "generator_version": { "type": "string" },
-        "ase_version": { "type": "string" },
-        "pymatgen_version": { "type": "string" },
-        "deterministic": { "const": true },
-        "constructor_calls": { "type": "integer", "minimum": 0 },
-        "candidate_count": { "type": "integer", "minimum": 0 },
-        "truncated": { "type": "boolean" },
-        "limits": { "type": "object" },
-        "wulff_evidence_ids": { "type": "array", "uniqueItems": true, "items": { "type": "string" } }
+        "generator_id": {
+          "const": "pipeline.finite_cluster_ase_candidates"
+        },
+        "generator_version": {
+          "type": "string"
+        },
+        "ase_version": {
+          "type": "string"
+        },
+        "pymatgen_version": {
+          "type": "string"
+        },
+        "deterministic": {
+          "const": true
+        },
+        "constructor_calls": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "candidate_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "limits": {
+          "type": "object"
+        },
+        "wulff_evidence_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        }
       }
     },
-    "rejected_candidates": { "type": "array", "items": { "type": "object" } },
+    "rejected_candidates": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
     "unresolved_slots": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["field_path", "status", "reason", "evidence_ids", "required_to_proceed"],
+        "required": [
+          "field_path",
+          "status",
+          "reason",
+          "evidence_ids",
+          "required_to_proceed"
+        ],
         "properties": {
-          "field_path": { "type": "string" },
-          "status": { "enum": ["MISSING", "AMBIGUOUS", "CONFLICTING"] },
-          "reason": { "type": "string" },
-          "evidence_ids": { "type": "array", "items": { "type": "string" } },
-          "required_to_proceed": { "type": "boolean" }
+          "field_path": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "MISSING",
+              "AMBIGUOUS",
+              "CONFLICTING"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "evidence_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "required_to_proceed": {
+            "type": "boolean"
+          }
         },
         "additionalProperties": false
       }
     },
-    "scientific_approval": { "const": false }
+    "scientific_approval": {
+      "const": false
+    }
   },
   "$defs": {
     "GeometryCandidate": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "candidate_id", "candidate_sha256", "fingerprint", "constructor",
-        "constructor_version", "constructor_shape", "parameters", "geometry_family",
-        "formula", "composition", "requested_atom_count", "actual_atom_count",
-        "composition_source_sha256", "composition_evidence_id", "count_probe",
+        "candidate_id",
+        "candidate_sha256",
+        "fingerprint",
+        "constructor",
+        "constructor_version",
+        "constructor_shape",
+        "parameters",
+        "geometry_family",
+        "formula",
+        "composition",
+        "requested_atom_count",
+        "actual_atom_count",
+        "composition_source_sha256",
+        "composition_evidence_id",
+        "count_probe",
         "additional_evidence_ids"
       ],
       "properties": {
-        "candidate_id": { "type": "string", "pattern": "^finite-cluster-[a-f0-9]{20}$" },
-        "candidate_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
-        "fingerprint": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+        "candidate_id": {
+          "type": "string",
+          "pattern": "^finite-cluster-[a-f0-9]{20}$"
+        },
+        "candidate_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "fingerprint": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
         "constructor": {
           "enum": [
-            "ase.cluster.Icosahedron", "ase.cluster.Decahedron",
-            "ase.cluster.Octahedron", "ase.cluster.wulff.wulff_construction"
+            "ase.cluster.Icosahedron",
+            "ase.cluster.Decahedron",
+            "ase.cluster.Octahedron",
+            "ase.cluster.wulff.wulff_construction"
           ]
         },
-        "constructor_version": { "type": "string" },
-        "constructor_shape": { "enum": ["icosahedron", "decahedron", "octahedron", "wulff"] },
-        "parameters": { "type": "object" },
+        "constructor_version": {
+          "type": "string"
+        },
+        "constructor_shape": {
+          "enum": [
+            "icosahedron",
+            "decahedron",
+            "octahedron",
+            "wulff"
+          ]
+        },
+        "parameters": {
+          "type": "object"
+        },
         "geometry_family": {
           "enum": [
-            "icosahedron", "decahedron", "regular_octahedron",
-            "cuboctahedron", "truncated_octahedron",
-            "regular_truncated_octahedron", "wulff"
+            "icosahedron",
+            "decahedron",
+            "regular_octahedron",
+            "cuboctahedron",
+            "truncated_octahedron",
+            "regular_truncated_octahedron",
+            "wulff"
           ]
         },
-        "formula": { "type": "string" },
-        "composition": {
-          "type": "object", "minProperties": 1,
-          "additionalProperties": { "type": "integer", "minimum": 1 }
+        "formula": {
+          "type": "string"
         },
-        "requested_atom_count": { "type": "integer", "minimum": 1 },
-        "actual_atom_count": { "type": "integer", "minimum": 1 },
-        "composition_source_sha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
-        "composition_evidence_id": { "type": "string", "minLength": 1 },
-        "count_probe": {
-          "type": "object", "additionalProperties": false,
-          "required": ["lattice_constant_angstrom", "meaning", "physical_geometry_generated"],
-          "properties": {
-            "lattice_constant_angstrom": { "type": "number", "exclusiveMinimum": 0 },
-            "meaning": { "enum": ["NON_PHYSICAL_UNIT_SCALE_FOR_ATOM_COUNT_ONLY", "SOURCE_BACKED_LATTICE_REFERENCE"] },
-            "physical_geometry_generated": { "const": false }
+        "composition": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
           }
         },
-        "additional_evidence_ids": { "type": "array", "uniqueItems": true, "items": { "type": "string" } }
+        "requested_atom_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "actual_atom_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "composition_source_sha256": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{64}$"
+        },
+        "composition_evidence_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "count_probe": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "lattice_constant_angstrom",
+            "meaning",
+            "physical_geometry_generated"
+          ],
+          "properties": {
+            "lattice_constant_angstrom": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "meaning": {
+              "enum": [
+                "NON_PHYSICAL_UNIT_SCALE_FOR_ATOM_COUNT_ONLY",
+                "SOURCE_BACKED_LATTICE_REFERENCE"
+              ]
+            },
+            "physical_geometry_generated": {
+              "const": false
+            }
+          }
+        },
+        "additional_evidence_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        }
       }
     }
   }
