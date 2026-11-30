@@ -2376,12 +2376,127 @@ class ProjectPipeline:
                         "no_builder_invoked": True, "no_artifact_registered": True,
                     })
                     continue
-                reused_count += 1
                 prior_result = prior_state.get("result") or {}
-                prior_pipeline = prior_result.get("pipeline_result") or {}
                 target_summary = dict(prior_state.get("summary") or {})
-                target_results.append(target_summary)
                 child_run_id = str(prior_state.get("child_project_run_id") or "")
+
+                # A target child initially blocked by Evidence Review is resumable
+                # after its own owner/decision review is completed. Reuse the same
+                # immutable child Run; never create a replacement child or silently
+                # replay a stale BLOCKED result.
+                if target_summary.get("status") == "EVIDENCE_REVIEW_BLOCKED" and child_run_id:
+                    child_review = self.build_manifest_evidence_review(
+                        child_run_id,
+                        capability_routes=config.get("capability_routes"),
+                    )
+                    if child_review.get("status") != "EVIDENCE_REVIEW_READY":
+                        target_summary.update({
+                            "evidence_review_package_id": child_review.get("package_id"),
+                            "evidence_review_package_path": child_review.get("package_path"),
+                            "blocking_diagnostics": child_review.get("diagnostics") or [],
+                            "no_builder_invoked": True,
+                            "no_artifact_registered": True,
+                        })
+                        prior_state["summary"] = target_summary
+                        prior_state["result"] = {
+                            "status": "BLOCKED",
+                            "stage": "EVIDENCE_REVIEW",
+                            "evidence_review": child_review,
+                            "no_builder_invoked": True,
+                            "no_artifact_registered": True,
+                            "workflow_created": False,
+                            "calculation_plan_created": False,
+                        }
+                        _write_json(state_path, prior_state)
+                        target_results.append(target_summary)
+                        reused_count += 1
+                        continue
+
+                    try:
+                        child_docx_stage = self.lifecycle.stage(child_run_id, "DOCX_INGEST")
+                        child_profile_value = (child_docx_stage.get("outputs") or {}).get("project_profile_path")
+                        child_profile_path = Path(str(child_profile_value or ""))
+                        if not child_profile_path.is_file():
+                            raise FileNotFoundError(
+                                "target child Run's retained Project Profile is unavailable for resume"
+                            )
+                        child_inventory = self.build_structure_inventory(
+                            child_run_id, project_profile_path=child_profile_path,
+                        )
+                        child_targets = list(child_inventory["inventory"].get("targets") or [])
+                        if len(child_targets) != 1:
+                            raise ValueError(
+                                f"target projection produced {len(child_targets)} child Inventory rows, expected exactly one"
+                            )
+                        child_target = child_targets[0]
+                        if (
+                            child_target.get("model_family") != target.get("model_family")
+                            or child_target.get("composition") != target.get("composition")
+                            or child_target.get("atom_count") != target.get("atom_count")
+                        ):
+                            raise ValueError(
+                                "resumed child Inventory no longer matches the selected parent's target identity/composition"
+                            )
+                        self.select_structure_targets(
+                            child_run_id, mode="SPECIFIED", target_ids=[child_target["target_id"]],
+                            selected_by=f"Parent Run {run_id} target-scope projection",
+                            rationale=f"Resume target {target_id} after its own Evidence Review became ready; original child Run and source lineage are retained.",
+                            expected_inventory_sha256=child_inventory["inventory_sha256"],
+                            project_profile_path=child_profile_path,
+                        )
+                        prior_result = self.generate_models(
+                            child_run_id, model_config=model_config,
+                            data_analysis_api=data_analysis_api,
+                            preview_renderer=preview_renderer,
+                            project_profile_path=child_profile_path,
+                            data_analysis_project_root=data_analysis_project_root,
+                        )
+                        prior_pipeline = prior_result.get("pipeline_result") or {}
+                        child_candidates = (
+                            prior_pipeline.get("candidate_results", [])
+                            if isinstance(prior_pipeline, Mapping) else []
+                        )
+                        target_summary.update({
+                            "status": prior_result.get("status") or "UNKNOWN",
+                            "child_project_run_id": child_run_id,
+                            "child_pipeline_result_path": prior_result.get("pipeline_result_path"),
+                            "candidate_count": len(child_candidates),
+                            "diagnostics": prior_result.get("diagnostics", []),
+                            "no_builder_invoked": (
+                                prior_pipeline.get("no_builder_invoked")
+                                if isinstance(prior_pipeline, Mapping) else None
+                            ),
+                            "no_artifact_registered": (
+                                prior_pipeline.get("no_artifact_registered")
+                                if isinstance(prior_pipeline, Mapping) else None
+                            ),
+                        })
+                        prior_state["summary"] = target_summary
+                        prior_state["result"] = prior_result
+                        _write_json(state_path, prior_state)
+                    except Exception as exc:
+                        target_summary.update({
+                            "status": "FAILED",
+                            "child_project_run_id": child_run_id,
+                            "diagnostics": [{
+                                "code": "TARGET_SCOPED_CHILD_RESUME_FAILED",
+                                "error_type": type(exc).__name__,
+                                "message": str(exc),
+                            }],
+                            "no_builder_invoked": (
+                                _stage_status(self.lifecycle, child_run_id, "MODEL_GENERATE") == "PENDING"
+                            ),
+                            "no_artifact_registered": True,
+                        })
+                        prior_state["summary"] = target_summary
+                        prior_state["result"] = {"status": "FAILED", "pipeline_result": None}
+                        _write_json(state_path, prior_state)
+                        target_results.append(target_summary)
+                        reused_count += 1
+                        continue
+
+                prior_pipeline = prior_result.get("pipeline_result") or {}
+                target_results.append(target_summary)
                 for candidate in prior_pipeline.get("candidate_results", []):
                     candidate_item = dict(candidate)
                     original_candidate_id = str(candidate_item.get("candidate_id") or "")
@@ -2393,6 +2508,7 @@ class ProjectPipeline:
                         "target_scope_fingerprint": target_fingerprint,
                     })
                     candidate_results.append(candidate_item)
+                reused_count += 1
                 continue
 
             target_summary = {
