@@ -185,10 +185,16 @@ def test_synthetic_register_readback_is_byte_exact_and_emits_existing_refs(tmp_p
     result = custody.register_source_bytes(**_kwargs(context, api, payload=original))
 
     assert result.data == original
+    assert result.content_bytes == original
     assert result.sha256 == sha256(original).hexdigest()
     assert result.byte_size == len(original)
+    assert result.size_bytes == len(original)
     assert result.read_back_verification["verified"] is True
     assert result.read_back_verification["opened_through"] == "data_analysis.artifact_store.open_artifact"
+    assert Path(result.resolved_artifact_path).read_bytes() == original
+    assert result.path == result.resolved_artifact_path
+    assert result.verified_record_metadata["artifact_id"] == result.artifact_id
+    assert result.format["format_id"] == "cif"
     assert result.as_model_recipe_object_ref() == {
         "object_type": "DataAnalysisArtifact",
         "object_id": result.artifact_id,
@@ -197,10 +203,16 @@ def test_synthetic_register_readback_is_byte_exact_and_emits_existing_refs(tmp_p
     }
     fragment_ref = result.as_fragment_source_ref()
     assert fragment_ref["artifact_id"] == result.artifact_id
-    assert fragment_ref["path"] == f"data-analysis-artifact://{result.artifact_id}"
+    assert fragment_ref["path"] == str(fake.paths[result.artifact_id])
+    assert Path(fragment_ref["path"]).read_bytes() == original
     assert fragment_ref["size_bytes"] == len(original)
     assert fragment_ref["format_id"] == "cif"
     assert result.source_evidence_ref["evidence_id"].startswith("SOURCE-")
+    assert result.as_fragment_evidence_ref()["evidence_id"] == result.source_evidence_ref["evidence_id"]
+    assert result.as_structure_candidate_artifact_ref() == {
+        "artifact_id": result.artifact_id,
+        "sha256": result.sha256,
+    }
     assert result.as_candidate_fragment_source_ref() == {
         "artifact_id": result.artifact_id,
         "sha256": result.sha256,
