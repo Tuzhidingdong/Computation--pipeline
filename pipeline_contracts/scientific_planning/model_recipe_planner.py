@@ -1354,6 +1354,7 @@ def plan_model_recipe_from_context(
                 )],
                 "implementation_gaps": implementation_gaps,
                 "required_capabilities": required_capabilities,
+                "rejected_capabilities": rejected_capabilities,
                 "provenance": {
                     "project_id": project_id, "project_run_id": project_run_id,
                     "manifest_sha256": manifest_sha256, "frozen_docx_sha256": frozen_docx_sha256,
@@ -1384,6 +1385,7 @@ def plan_model_recipe_from_context(
         "evidence_gaps": evidence_gaps,
         "implementation_gaps": implementation_gaps,
         "required_capabilities": required_capabilities,
+        "rejected_capabilities": rejected_capabilities,
         "provenance": {
             "project_id": project_id,
             "project_run_id": project_run_id,
