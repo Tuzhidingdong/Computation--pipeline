@@ -214,6 +214,117 @@ def stable_topological_order(steps: Sequence[Mapping[str, Any]]) -> list[str]:
     return ordered
 
 
+def validate_fragment_atom_lineage(
+    source_atom_ids: Sequence[str],
+    fragment_records: Sequence[Mapping[str, Any]],
+    assembled_atom_id_map: Mapping[str, str],
+    *,
+    shared_anchor_source_atom_ids: Sequence[str] = (),
+) -> dict[str, str]:
+    """Validate a source -> fragment -> assembled atom identity map.
+
+    This is a pure receipt-contract validator. It does not generate coordinates,
+    infer bonds, or claim that a fragment provider has executed.
+    """
+    if not isinstance(source_atom_ids, Sequence) or isinstance(source_atom_ids, (str, bytes)):
+        raise TypeError("source_atom_ids must be a sequence")
+    source_ids = [str(item) for item in source_atom_ids]
+    if not source_ids or any(not item.strip() for item in source_ids):
+        raise ValueError("source_atom_ids must be non-empty identifiers")
+    if len(source_ids) != len(set(source_ids)):
+        raise ValueError("source_atom_ids contains duplicate identities")
+    if not isinstance(fragment_records, Sequence) or isinstance(fragment_records, (str, bytes)) or not fragment_records:
+        raise ValueError("fragment_records must be a non-empty sequence")
+    if not isinstance(assembled_atom_id_map, Mapping):
+        raise TypeError("assembled_atom_id_map must be a Mapping")
+
+    shared = {str(item) for item in shared_anchor_source_atom_ids}
+    if not shared.issubset(set(source_ids)):
+        raise ValueError("shared_anchor_source_atom_ids contains an unknown source atom")
+
+    fragment_ids: set[str] = set()
+    fragment_source_occurrences: dict[str, list[str]] = defaultdict(list)
+    fragment_output_refs: set[str] = set()
+    for fragment in fragment_records:
+        if not isinstance(fragment, Mapping):
+            raise ValueError("each fragment record must be a Mapping")
+        fragment_id = fragment.get("fragment_id")
+        if not isinstance(fragment_id, str) or not fragment_id.strip() or fragment_id in fragment_ids:
+            raise ValueError("fragment_id is missing or duplicated")
+        fragment_ids.add(fragment_id)
+
+        fragment_source_ids = fragment.get("source_atom_ids")
+        fragment_atom_ids = fragment.get("fragment_atom_ids")
+        atom_map = fragment.get("source_to_fragment_atom_id_map")
+        if not isinstance(fragment_source_ids, list) or not fragment_source_ids:
+            raise ValueError(f"{fragment_id} must declare source_atom_ids")
+        if not isinstance(fragment_atom_ids, list) or not fragment_atom_ids:
+            raise ValueError(f"{fragment_id} must declare fragment_atom_ids")
+        if not isinstance(atom_map, Mapping):
+            raise ValueError(f"{fragment_id} must declare source_to_fragment_atom_id_map")
+        source_keys = [str(item) for item in fragment_source_ids]
+        fragment_values = [str(item) for item in fragment_atom_ids]
+        if len(source_keys) != len(set(source_keys)) or len(fragment_values) != len(set(fragment_values)):
+            raise ValueError(f"{fragment_id} contains duplicate source or fragment atom IDs")
+        if set(atom_map) != set(source_keys):
+            raise ValueError(f"{fragment_id} source-to-fragment map does not exactly cover its declared source atoms")
+        if set(str(value) for value in atom_map.values()) != set(fragment_values):
+            raise ValueError(f"{fragment_id} fragment atom IDs do not match its source-to-fragment map")
+        if len(set(str(value) for value in atom_map.values())) != len(atom_map):
+            raise ValueError(f"{fragment_id} maps multiple source atoms to one fragment atom")
+        for source_id in source_keys:
+            if source_id not in source_ids:
+                raise ValueError(f"{fragment_id} references unknown source atom {source_id!r}")
+            fragment_source_occurrences[source_id].append(fragment_id)
+            fragment_atom_id = str(atom_map[source_id])
+            fragment_output_refs.add(f"{fragment_id}:{fragment_atom_id}")
+
+    missing = sorted(set(source_ids) - set(fragment_source_occurrences))
+    if missing:
+        raise ValueError(f"fragment decomposition lost source atoms: {missing}")
+    duplicated = sorted(
+        source_id for source_id, owners in fragment_source_occurrences.items()
+        if len(owners) > 1 and source_id not in shared
+    )
+    if duplicated:
+        raise ValueError(f"source atoms are duplicated across fragments without shared-anchor declaration: {duplicated}")
+    undeclared_shared = sorted(
+        source_id for source_id in shared
+        if len(fragment_source_occurrences.get(source_id, [])) < 2
+    )
+    if undeclared_shared:
+        raise ValueError(f"shared anchor declarations are not backed by repeated fragment membership: {undeclared_shared}")
+
+    supplied_refs = set(str(key) for key in assembled_atom_id_map)
+    if supplied_refs != fragment_output_refs:
+        missing_refs = sorted(fragment_output_refs - supplied_refs)
+        extra_refs = sorted(supplied_refs - fragment_output_refs)
+        raise ValueError(
+            f"assembled atom map does not exactly cover fragment atoms; missing={missing_refs}, extra={extra_refs}"
+        )
+    by_source: dict[str, set[str]] = defaultdict(set)
+    for fragment in fragment_records:
+        fragment_id = str(fragment["fragment_id"])
+        for source_id, fragment_atom_id in fragment["source_to_fragment_atom_id_map"].items():
+            reference = f"{fragment_id}:{fragment_atom_id}"
+            assembled_id = assembled_atom_id_map[reference]
+            if not isinstance(assembled_id, str) or not assembled_id.strip():
+                raise ValueError(f"assembled atom ID for {reference!r} is empty")
+            by_source[str(source_id)].add(assembled_id)
+
+    source_to_assembled: dict[str, str] = {}
+    for source_id in source_ids:
+        mapped = by_source.get(source_id, set())
+        if len(mapped) != 1:
+            raise ValueError(
+                f"source atom {source_id!r} maps to multiple or no assembled atom IDs: {sorted(mapped)}"
+            )
+        source_to_assembled[source_id] = next(iter(mapped))
+    if len(set(source_to_assembled.values())) != len(source_to_assembled):
+        raise ValueError("distinct source atoms were collapsed onto the same assembled atom ID")
+    return source_to_assembled
+
+
 def _mapping_index(items: Any, id_field: str) -> dict[str, Mapping[str, Any]]:
     if not isinstance(items, list):
         return {}
@@ -1133,5 +1244,6 @@ __all__ = [
     "MODEL_RECIPE_DAG_VERSION",
     "stable_topological_order",
     "validate_model_recipe_dag",
+    "validate_fragment_atom_lineage",
     "build_fragment_first_steps",
 ]
