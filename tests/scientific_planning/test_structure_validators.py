@@ -322,11 +322,27 @@ def _builder_source_inputs(recipe: dict):
                 item["source_atom_id"] for item in block["atoms"]
                 if item["local_atom_id"] in placement["donor_atom_local_ids"]
             ]
-        fragments.append(_source_fragment(
+        fragment = _source_fragment(
             payload, artifact_id, placement["placement_id"],
             role="metal" if is_metal else "ligand",
             donor_ids=donor_ids,
-        ))
+        )
+        # Preserve the actual STK BuildingBlock local atom IDs as the source
+        # atom identities while keeping the verified SDF file-order index.
+        generated_ids = list(fragment["atom_ids"])
+        building_block_source_ids = [
+            item["source_atom_id"]
+            for item in sorted(block["atoms"], key=lambda item: item["local_atom_id"])
+        ]
+        assert len(generated_ids) == len(building_block_source_ids)
+        source_id_map = dict(zip(generated_ids, building_block_source_ids))
+        for atom in fragment["atoms"]:
+            atom["source_atom_id"] = source_id_map[atom["source_atom_id"]]
+        fragment["atom_ids"] = building_block_source_ids
+        for bond in fragment["bonds"]:
+            bond["atom1_source_atom_id"] = source_id_map[bond["atom1_source_atom_id"]]
+            bond["atom2_source_atom_id"] = source_id_map[bond["atom2_source_atom_id"]]
+        fragments.append(fragment)
     artifact_by_fragment = {
         fragment["fragment_id"]: fragment["source"]["artifact_id"] for fragment in fragments
     }
