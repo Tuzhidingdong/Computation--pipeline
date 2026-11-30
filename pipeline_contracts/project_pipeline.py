@@ -1039,9 +1039,9 @@ class ProjectPipeline:
     def select_structure_targets(
         self, run_id: str, *, mode: str, selected_by: str, rationale: str,
         expected_inventory_sha256: str, target_ids: Sequence[str] = (),
-        project_profile_path: str | Path | None = None,
+        project_profile_path: str | Path | None = None, append: bool = False,
     ) -> dict:
-        """Append an explicit execution-scope Selection Record; never starts a Builder."""
+        """Append or replace an explicit execution-scope Selection Record; never starts a Builder."""
         from .scientific_planning.structure_inventory import create_selection_record
 
         current = self.build_structure_inventory(
@@ -1053,9 +1053,39 @@ class ProjectPipeline:
         revision_root = self._run_root(run_id) / "structure_selections"
         revision_root.mkdir(parents=True, exist_ok=True)
         prior_revisions = sorted(revision_root.glob("selection_revision_*.json"))
+        requested_ids = list(target_ids)
+        if append:
+            if str(mode).upper() != "SPECIFIED":
+                raise ValueError("append selection requires mode='SPECIFIED'; use an explicit replacement for ALL")
+            if prior_revisions:
+                current = self.validate_structure_selection(run_id)["selection"]
+                requested_ids = list(dict.fromkeys(
+                    list(current.get("selected_target_ids") or []) + requested_ids
+                ))
+                if requested_ids == list(current.get("selected_target_ids") or []):
+                    return {
+                        "status": "SELECTION_REUSED",
+                        "project_run_id": run_id,
+                        "selection_path": str(self._run_root(run_id) / "structure_selection.json"),
+                        "revision_path": str(prior_revisions[-1]),
+                        "selection": current,
+                        "selected_targets": [
+                            {
+                                "target_id": item["target_id"], "name": item["name"],
+                                "role": item["role"], "model_family": item.get("model_family"),
+                                "composition": item.get("composition"), "atom_count": item.get("atom_count"),
+                                "status": item.get("status"), "blocking_reasons": item.get("blocking_reasons", []),
+                            }
+                            for item in inventory["targets"] if item["target_id"] in set(requested_ids)
+                        ],
+                        "builder_invoked": False,
+                        "artifact_registered": False,
+                        "idempotent_reuse": True,
+                    }
+            mode = "SPECIFIED"
         revision = int(prior_revisions[-1].stem.rsplit("_", 1)[-1]) + 1 if prior_revisions else 1
         selection = create_selection_record(
-            inventory, mode=mode, target_ids=target_ids,
+            inventory, mode=mode, target_ids=requested_ids,
             selected_by=selected_by, rationale=rationale,
             selection_revision=revision,
         )
@@ -1079,6 +1109,7 @@ class ProjectPipeline:
             "inventory_sha256": inventory["inventory_sha256"],
             "selected_target_ids": selection["selected_target_ids"],
             "excluded_target_ids": selection["excluded_target_ids"],
+            "append": bool(append),
             "scientific_approval": "NOT_GRANTED_BY_SCOPE_SELECTION",
         })
         return {
