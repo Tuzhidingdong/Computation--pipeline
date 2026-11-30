@@ -38,6 +38,12 @@ from pipeline_contracts.scientific_planning.structure_generation_adapter import 
 )
 
 
+pytestmark = pytest.mark.skipif(
+    stk is None or ase is None,
+    reason="optional real-STK acceptance dependencies are installed only in the dedicated Builder workflow",
+)
+
+
 MANIFEST_SHA = "1" * 64
 FROZEN_DOCX_SHA = "2" * 64
 SOURCE_SHA = "3" * 64
