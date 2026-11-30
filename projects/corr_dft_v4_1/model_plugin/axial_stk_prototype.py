@@ -243,6 +243,8 @@ def run_synthetic_axial_prototype(output_dir):
             "placement_id": f"metal-{name}-vertex-{0 if name == 'Cu' else 1}",
             "building_block_id": f"metal-{name}",
             "role": "metal",
+            "vertex_index": 0 if name == "Cu" else 1,
+            "vertex_id": 0 if name == "Cu" else 1,
             "source_atom_ids": _source_atom_labels(name, block),
         }
     ligand_roles = (
@@ -258,14 +260,16 @@ def run_synthetic_axial_prototype(output_dir):
             "building_block_id": block_id,
             "role": "equatorial_ligand",
             "protonation_state": protonation,
-            "vertex_id": index,
+            "vertex_index": index,
+            "vertex_id": index + 2,
             "source_atom_ids": _source_atom_labels(block_id, block),
         }
     placements[id(water)] = {
         "placement_id": "axial-water-at-sn-site",
         "building_block_id": "H2O",
         "role": "axial_ligand",
-        "vertex_id": 4,
+        "vertex_index": AXIAL_LIGAND_VERTEX_INDEX,
+        "vertex_id": AXIAL_LIGAND_VERTEX_ID,
         "donor_element": "O",
         "source_atom_ids": _source_atom_labels("H2O", water),
     }
@@ -306,6 +310,7 @@ def run_synthetic_axial_prototype(output_dir):
             "building_block_id": placement["building_block_id"],
             "placement_id": placement["placement_id"],
             "role": placement["role"],
+            "vertex_index": placement.get("vertex_index"),
             "vertex_id": placement.get("vertex_id"),
             "element": chemical_symbols[atom.get_atomic_number()],
             "formal_charge": int(atom.get_charge()),
