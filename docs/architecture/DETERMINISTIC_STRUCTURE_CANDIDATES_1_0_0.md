@@ -116,3 +116,12 @@ Synthetic tests validate exact frozen ComponentPlan, CandidateSpace, FragmentRec
 
 All candidates remain topology-only and unapproved. No geometry is generated, no calculator or energy ranking is run, no Data_analysis Artifact is registered, no Review/Approval transition occurs, and no DFT/HPC/Slurm work is submitted.
 
+
+
+## Real-source conformance fixture
+
+The focused acceptance suite includes the offline snapshot `tests/fixtures/real_sources/2hb1_B_512.sdf`, sourced from the version-pinned CarsiDock CASF2016 dataset file for PDB entry 2HB1 (ligand model 512, chain B, auth residue 800). The file's V2000 atom/bond tables contain 14 atoms and 14 bonds. A test-only parser preserves atom order and explicit bond orders, computes the exact source-byte SHA-256, and binds it to the ComponentPlan EvidenceRef and source Artifact ref. The fixture has a provenance README alongside the source file.
+
+This real-source fixture is deliberately not a real metal-complex validation case. The Cu anchor and the one selected Cu–O edge are synthetic test inputs; the option is labelled `SYNTHETIC_TEST_ONLY_UNVALIDATED`. Oxygen rows are possible donor-site inputs only, not experimentally established donor assignments. The generated candidate remains `UNAPPROVED_TOPOLOGY_ONLY`, has `geometry.status = NOT_GENERATED`, and its request is blocked from PR #84 because the topology does not meet the Builder's minimum supported metal-placement contract. No PDB connectivity or metal coordination is inferred from a distance.
+
+The separate all-synthetic fixture continues to test deterministic replay, alternate donor enumeration, unknown bond order/electronic state, approval-reference handling, truncation, and exact PR #84 schema conformance. Both kinds of fixture are marked as test inputs; neither is promoted to experimental evidence or a scientific model.
