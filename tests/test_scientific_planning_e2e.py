@@ -99,8 +99,13 @@ def _sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def _write_docx(path: Path):
-    text = "research_note: synthetic planning integration fixture"
+def _write_docx(path: Path, *, include_topology: bool = False):
+    text = (
+        "research_note: synthetic planning integration fixture. "
+        "For this test fixture, atom Cu1 and atom O1 are connected by one Cu-O coordination bond."
+        if include_topology else
+        "research_note: synthetic planning integration fixture"
+    )
     import xml.sax.saxutils as saxutils
     xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -249,7 +254,7 @@ def _make_profile(path: Path, structure_artifact_id: str, structure_sha: str, *,
     return path
 
 def _setup_project(tmp_path: Path, *, omit_multiplicity=False,
-                   manifest_profile_reconciliation=None):
+                   manifest_profile_reconciliation=None, include_topology_evidence=False):
     global _CURRENT_API
     api = PlanningFakeDataAnalysis()
     root = tmp_path
@@ -261,7 +266,9 @@ def _setup_project(tmp_path: Path, *, omit_multiplicity=False,
 
     state_db = root / "state.sqlite"
     output_root = root / "project_runs"
-    source_docx = _write_docx(root / "planning-e2e.docx")
+    source_docx = _write_docx(
+        root / "planning-e2e.docx", include_topology=include_topology_evidence,
+    )
     started, _ = _run_cli([
         "project", "start", str(source_docx), "--project-id", "synthetic-planning-e2e",
         "--compiler", "generic", "--state-db", str(state_db), "--output-root", str(output_root),
@@ -271,6 +278,34 @@ def _setup_project(tmp_path: Path, *, omit_multiplicity=False,
         "project", "review", run_id, "--state-db", str(state_db), "--output-root", str(output_root),
     ])
     evidence_ids = [item["evidence_id"] for item in reviewed["evidence"]]
+    if include_topology_evidence:
+        pipeline = ProjectPipeline(state_db, output_root)
+        try:
+            manifest = pipeline.lifecycle.manifest(run_id)
+            if not evidence_ids:
+                raise AssertionError("topology fixture requires a source Evidence ID")
+            manifest["claims"] = list(manifest.get("claims") or []) + [{
+                "claim_id": "synthetic-copper-oxygen-coordination",
+                "field": "topology",
+                "value": {
+                    "representation": "explicit_bond_graph",
+                    "atoms": [
+                        {"atom_id": "Cu1", "element": "Cu"},
+                        {"atom_id": "O1", "element": "O"},
+                    ],
+                    "bonds": [{"atom1": "Cu1", "atom2": "O1", "kind": "coordination"}],
+                },
+                "status": "CONFIRMED",
+                "evidence_ids": [evidence_ids[0]],
+            }]
+            pipeline.lifecycle.update_manifest(run_id, manifest)
+            manifest_path = output_root / run_id / "manifest.json"
+            manifest_path.write_text(
+                json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+                encoding="utf-8",
+            )
+        finally:
+            pipeline.close()
     if manifest_profile_reconciliation:
         # Add a synthetic unresolved Profile reconciliation while the existing
         # Project Run is still in its Evidence Review window.
@@ -292,6 +327,28 @@ def _setup_project(tmp_path: Path, *, omit_multiplicity=False,
         "--confirmed-by", "synthetic-test-owner", "--rationale", "Confirm test-only source note",
         "--changes", json.dumps({"decision": "confirm synthetic fixture source only"}),
     ])
+    if include_topology_evidence:
+        from pipeline_contracts.scientific_planning.intent_compiler import evidence_refs as manifest_evidence_refs
+        pipeline = ProjectPipeline(state_db, output_root)
+        try:
+            manifest = pipeline.lifecycle.manifest(run_id)
+            refs = manifest_evidence_refs(manifest)
+            topology_refs = [
+                item for item in refs
+                if item.get("evidence_id") == evidence_ids[0]
+            ]
+            if len(topology_refs) != 1:
+                raise AssertionError("topology fixture must resolve one exact confirmed Frozen-DOCX EvidenceRef")
+            profile_data = json.loads(profile_path.read_text(encoding="utf-8"))
+            model = profile_data["scientific_planning"]["model"]
+            model["topology"]["source_evidence_refs"] = topology_refs
+            model["validation_contract"]["topology_evidence_status"] = "CONFIRMED"
+            profile_path.write_text(
+                json.dumps(profile_data, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+                encoding="utf-8",
+            )
+        finally:
+            pipeline.close()
     _CURRENT_API = api
     return api, state_db, output_root, run_id, profile_path, root / "data"
 
@@ -300,7 +357,9 @@ class ScientificPlanningE2ETests(unittest.TestCase):
     def test_e2e_1_plan_approve_and_run_existing_mock_geo_opt_qc_energy_analysis_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            api, state_db, output_root, run_id, profile_path, data_root = _setup_project(root)
+            api, state_db, output_root, run_id, profile_path, data_root = _setup_project(
+                root, include_topology_evidence=True,
+            )
             try:
                 factory = f"{__name__}:build_test_integration"
                 planned, code = _run_cli([
