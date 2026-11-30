@@ -775,6 +775,7 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                         "package_review_items": (approved_review.get("package") or {}).get("review_items", []),
                     }, ensure_ascii=False, default=str),
                 )
+                parent_manifest_after_confirmation = pipeline.lifecycle.manifest(parent_id)
                 pipeline.lifecycle.transition(parent_id, "MODEL_GENERATE", "COMPLETED", outputs={
                     "planner_context_path": str(context_path),
                 })
@@ -810,7 +811,10 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                 self.assertEqual(captured["source_resolutions"][0]["source_evidence_refs"][0]["evidence_id"],
                                  "ev-source-1")
                 self.assertNotEqual(result["new_project_run_id"], parent_id)
-                self.assertEqual(pipeline.lifecycle.manifest(parent_id), manifest)
+                self.assertEqual(
+                    pipeline.lifecycle.manifest(parent_id),
+                    parent_manifest_after_confirmation,
+                )
                 self.assertEqual(
                     _sha(pipeline._run_root(result["new_project_run_id"]) / "source" / "source.docx"),
                     frozen_sha,
@@ -1010,21 +1014,25 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                     str(dossier_path), str(markdown_path), {"decision_count": 1, "evidence_count": 1},
                 )
                 parent_review = pipeline.build_manifest_evidence_review(parent_id)
-                identity_items = [
-                    item for item in (parent_review.get("package") or {}).get("review_items", [])
+                persisted_owner_approvals = list(
+                    (pipeline.lifecycle.stage(parent_id, "EVIDENCE_REVIEW").get("outputs") or {}).get(
+                        "owner_approvals", []
+                    )
+                )
+                identity_approvals = [
+                    item for item in persisted_owner_approvals
                     if item.get("field_path") == "source_document.identity"
-                    and item.get("category") == "OWNER_CONFIRMATION_REQUIRED"
-                    and item.get("blocks_evidence_review") is True
+                    and item.get("status") == "OWNER_APPROVED"
                 ]
-                self.assertEqual(len(identity_items), 1, msg=json.dumps(
-                    parent_review.get("gate") or parent_review.get("diagnostics"), ensure_ascii=False
-                ))
-                pipeline.approve_evidence_review_owner(
-                    parent_id,
-                    field_path="source_document.identity",
-                    selected_value=identity_items[0]["raw_value"],
-                    approved_by="SYNTHETIC_TEST project owner",
-                    rationale="SYNTHETIC_TEST: approve this exact Frozen DOCX identity.",
+                self.assertEqual(len(identity_approvals), 1)
+                self.assertEqual(
+                    identity_approvals[0]["manifest_sha256"],
+                    parent_review["package"]["source_lineage"]["manifest_sha256"],
+                )
+                self.assertEqual(parent_review["status"], "EVIDENCE_REVIEW_BLOCKED")
+                self.assertEqual(
+                    {item["field_path"] for item in parent_review["gate"]["blockers"]},
+                    {"method.spin_resolution", "model.electronic_state.charge"},
                 )
 
                 result = pipeline.approve_scientific_decision(
