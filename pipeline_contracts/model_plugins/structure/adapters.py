@@ -105,7 +105,9 @@ def _fragment_first_operation_descriptors() -> list[dict[str, Any]]:
             "provider": provider,
             "model_families": ["COORDINATION_COMPLEX"],
             "supported_elements": {"status": "NOT_ASSESSED", "elements": []},
-            "geometry_types": ["COORDINATION_COMPLEX"],
+            "geometry_types": [],
+            "geometry_applicability_status": "NOT_ASSESSED",
+            "platform_applicability_status": "NOT_ASSESSED",
             "input_contract": [
                 {"input_name": name, "data_type": "source_or_intermediate_reference", "required": True}
                 for name in inputs
@@ -143,9 +145,19 @@ def _fragment_first_operation_descriptors() -> list[dict[str, Any]]:
         "provider": "No registered applicable calculator",
         "model_families": ["COORDINATION_COMPLEX"],
         "supported_elements": {"status": "NOT_ASSESSED", "elements": []},
-        "geometry_types": ["COORDINATION_COMPLEX"],
-        "input_contract": [{"input_name": "validated_structure", "data_type": "structure", "required": True}],
-        "output_contract": [{"output_name": "physical_energy", "data_type": "physical_energy", "format_id": "application/json", "schema_version": "1.0.0"}],
+        "geometry_types": [],
+        "geometry_applicability_status": "NOT_ASSESSED",
+        "platform_applicability_status": "NOT_ASSESSED",
+        "input_contract": [
+            {"input_name": "validated_candidates", "data_type": "structure_collection", "required": True},
+            {"input_name": "method_electronic_state_evidence", "data_type": "source_evidence_ref", "required": True},
+        ],
+        "output_contract": [{
+            "output_name": "energy_evaluations",
+            "data_type": "energy_evaluation_collection",
+            "format_id": "application/vnd.pipeline.energy-evaluation-collection+json",
+            "schema_version": "1.0.0",
+        }],
         "dependencies": [{"name": "scope-verified calculator", "version": "unknown", "required": True, "status": "NOT_VERIFIED"}],
         "source_evidence_refs": [],
         "source_evidence_status": "NOT_PINNED",
