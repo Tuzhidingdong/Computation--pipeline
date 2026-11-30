@@ -87,7 +87,7 @@ def _approved_decision():
         "selected_value": "candidate-A",
         "source_evidence_refs": [evidence],
         "policy_ref": None,
-        "applicable_scope": "Synthetic test fixture",
+        "applicable_scope": "CandidateSet candidate-set-fixture",
         "candidates": [{
             "candidate_id": "candidate-A",
             "value": "candidate-A",
@@ -268,6 +268,7 @@ def test_only_matching_existing_approved_decision_can_select_candidate():
             "decision_id": decision["decision_id"],
             "decision_subject": "candidate_selection",
             "candidate_id": "candidate-A",
+            "applicable_scope": "CandidateSet candidate-set-fixture",
         },
     )
     result = _resolve(policy=policy, approvals=[decision])
@@ -288,6 +289,7 @@ def test_pending_decision_record_cannot_be_used_as_approval():
             "decision_id": pending["decision_id"],
             "decision_subject": "candidate_selection",
             "candidate_id": "candidate-A",
+            "applicable_scope": "CandidateSet candidate-set-fixture",
         },
     )
     with pytest.raises(CandidateResolverContractError, match="not an explicit final user approval"):
@@ -326,3 +328,19 @@ def test_input_and_output_hashes_are_present_and_stable():
         item["candidate_id"]: item["candidate_content_sha256"]
         for item in first["candidate_options"]
     }
+
+
+def test_approved_decision_from_another_scope_cannot_select_candidate():
+    decision = _approved_decision()
+    decision["applicable_scope"] = "CandidateSet some-other-set"
+    policy = _policy(
+        model_ranking_enabled=False,
+        deterministic_selection={
+            "decision_id": decision["decision_id"],
+            "decision_subject": "candidate_selection",
+            "candidate_id": "candidate-A",
+            "applicable_scope": "CandidateSet candidate-set-fixture",
+        },
+    )
+    with pytest.raises(CandidateResolverContractError, match="does not exactly match"):
+        _resolve(policy=policy, approvals=[decision])
