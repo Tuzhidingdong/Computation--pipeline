@@ -1,0 +1,298 @@
+# CORR DFT v4.1 owner-facing Intake template
+# Encoding: UTF-8. Edit with Windows Notepad; save as .toml (not .txt).
+# Parser: Python 3.11+ standard-library tomllib.
+#
+# IMPORTANT
+# - Only schema metadata below is pre-filled. It is not a scientific input.
+# - All commented examples are instructions, not claims. Uncomment only after
+#   supplying a source-backed value and its unit/scope where applicable.
+# - An omitted field is PENDING under the field-catalog rule. Do not use TOML
+#   null, TBD, guessed zeroes, guessed formulas, invented atom graphs or guessed
+#   coordinates. Use [[pending_fields]] when a reason should be explicit.
+# - Values here do not approve a choice. Record owner decisions separately in
+#   [[decision_records]], with evidence references.
+# - Profile values are not copied into this file. A Profile-only value remains
+#   a separate reference until the owner explicitly reconciles/confirms it.
+
+schema_version = "1.0.0"
+project_id = "corr_dft_v4_1"
+template_version = "1.0.0"
+
+[project]
+# project_name = "<owner-supplied project title>"
+# scientific_role = "<e.g. thermodynamic_selectivity_study; use catalog enum>"
+# model_type = "<model type; use catalog enum>"
+# model_family = "<model family; use catalog enum>"
+# objective = "<specific scientific objective>"
+# owner = "<responsible project owner>"
+# source_document = "<original source filename; do not copy private file content here>"
+
+[scientific_scope]
+# purpose = "<question the calculations are intended to answer>"
+# reaction = "<owner-defined reaction scope>"
+# reaction_intermediate = "<explicit adsorbed intermediate, if applicable>"
+# protonation_products = ["<product-1>", "<product-2>"]
+# thermodynamic_only = <true-or-false>
+# included = ["<explicitly included process/state/task>"]
+# excluded = ["<explicitly excluded process/state/task>"]
+# assumptions = ["<explicit, evidence-backed assumption>"]
+# scope_notes = "<limitations and interpretation boundaries>"
+
+# -----------------------------------------------------------------------------
+# System records. Keep each system ID and object scope explicit.
+# Do not move a cluster formula/count/charge/spin into support or complete_model.
+# The system-level charge/electron count is not a substitute for object-level
+# charge/electron counts. Fill only from owner-confirmed, traceable evidence.
+# -----------------------------------------------------------------------------
+[systems."Cu-20"]
+# system_name = "<owner-defined display name>"
+# system_role = "<role in the study>"
+# charge = <integer; total system charge only if explicitly sourced>
+# explicit_valence_electrons = <integer; state counting convention/source>
+
+[systems."Cu-20".cluster]
+# formula = "<finite cluster formula only>"
+# atom_count = <integer>
+# charge = <integer; cluster object only>
+# electron_count = <integer; cluster object only>
+# multiplicities = [<integer>, ...] # candidate set, not an approved selection
+# source_note = "<formula/count/electronic-state source locator>"
+
+[systems."Cu-20".support]
+# composition = "<support composition only>"
+# motif = "<support motif only; do not use as a cluster formula>"
+# atom_count = <integer>
+# charge = <integer; support object only>
+# electron_count = <integer; support object only>
+# multiplicities = [<integer>, ...] # support-only spin candidates
+# source_note = "<support source locator>"
+
+[systems."Cu-20".complete_model]
+# composition = "<complete cluster + support model composition>"
+# formula = "<complete-model formula only>"
+# atom_count = <integer>
+# charge = <integer; complete model only>
+# electron_count = <integer; complete model only>
+# multiplicities = [<integer>, ...] # complete-model spin candidates
+# source_note = "<complete-model source locator>"
+
+[systems."SnCu-20"]
+# system_name = "<owner-defined display name>"
+# system_role = "<role in the study>"
+# charge = <integer; total system charge only if explicitly sourced>
+# explicit_valence_electrons = <integer; state counting convention/source>
+
+[systems."SnCu-20".cluster]
+# formula = "<finite cluster formula only>"
+# atom_count = <integer>
+# charge = <integer; cluster object only>
+# electron_count = <integer; cluster object only>
+# multiplicities = [<integer>, ...] # candidate set, not an approved selection
+# source_note = "<formula/count/electronic-state source locator>"
+
+[systems."SnCu-20".support]
+# composition = "<support composition only>"
+# motif = "<support motif only; do not use as a cluster formula>"
+# atom_count = <integer>
+# charge = <integer; support object only>
+# electron_count = <integer; support object only>
+# multiplicities = [<integer>, ...] # support-only spin candidates
+# source_note = "<support source locator>"
+
+[systems."SnCu-20".complete_model]
+# composition = "<complete cluster + support model composition>"
+# formula = "<complete-model formula only>"
+# atom_count = <integer>
+# charge = <integer; complete model only>
+# electron_count = <integer; complete model only>
+# multiplicities = [<integer>, ...] # complete-model spin candidates
+# source_note = "<complete-model source locator>"
+
+# -----------------------------------------------------------------------------
+# Calculation method. Record the exact engine/method/basis and numerical units.
+# Do not assume a value from a previous run is the approved current setting.
+# -----------------------------------------------------------------------------
+[method]
+# engine = "<software and execution mode>"
+# version = "<software version/build>"
+# xc = "<exchange-correlation functional>"
+# dispersion = "<dispersion correction and damping>"
+# basis_set = "<basis set>"
+# pseudopotential = "<potential family and element mapping>"
+# cutoff_ry = <number> # Ry
+# rel_cutoff_ry = <number> # Ry
+# periodicity = "<NONE|XYZ|XY|XZ|YZ; use catalog enum>"
+# poisson_solver = "<solver; use catalog enum>"
+# cell_sizes_angstrom = [<x>, <y>, <z>] # Å; declare axis order in method notes
+# vacuum_angstrom = <number> # Å; state axes and reference surfaces
+# spin_polarized = <true-or-false>
+# smearing_method = "<method; use catalog enum>"
+# smearing_temperature_k = <number> # K
+# scf_eps_scf_ha_geometry_optimization = <number> # Ha
+# scf_eps_scf_ha_local_hessian_force = <number> # Ha
+# mixing_method = "<method>"
+# mixing_alpha = <number> # dimensionless, if applicable
+# max_scf_iterations = <integer> # iterations
+# geometry_optimizer = "<optimizer>"
+# force_threshold_ev_per_angstrom = <number> # eV/Å
+# local_hessian_displacement_angstrom = <number> # Å
+# local_hessian_frozen_atoms = [<stable atom IDs>] # atom IDs, not positional guesses
+# che_temperature_k = <number> # K
+# che_potential_v_vs_rhe = <number> # V vs RHE
+# sccs_dielectric = <number> # dimensionless
+# basis_sensitivity = "<basis set and exact comparison scope>"
+# method_notes = "<other method settings and source evidence>"
+
+# -----------------------------------------------------------------------------
+# Work packages. Keep counts and scopes attached to their own WP.
+# A number in one WP is not automatically applicable to another WP.
+# -----------------------------------------------------------------------------
+[tasks.WP1]
+# objective = "<WP1 objective>"
+# support_cluster_docking_orientation_count = <integer> # count
+# orientation_scope = "<per_catalyst|across_both_systems>" # explicit owner choice
+# prescreen_engines = ["<engine-id>"]
+# prescreen_stage = "<stage boundary>"
+# mace_fmax_ev_per_angstrom = <number> # eV/Å
+# retained_structurally_distinct_candidates_per_catalyst = { min = <integer>, max = <integer> }
+# isolated_fragment_spin_candidate_count = <integer> # count of distinct fragment/spin candidates
+# summary_fragment_single_point_count = <integer> # number of summary single-point calculations
+# dependencies = ["<upstream WP/task ID>"]
+# outputs = ["<named output artifact>"]
+# resources = "<resource boundary for WP1>"
+
+[tasks.WP1.fragment_spin_candidates]
+# Cu13 = [<multiplicity>, ...]
+# Cu20_support = [<multiplicity>, ...]
+# SnCu20_support = [<multiplicity>, ...]
+# Each list is a candidate set. The count above and the summary single-point
+# count are separate fields and must be reconciled explicitly. Shared fragments
+# must state whether they are counted once or separately in the WP plan.
+
+[tasks.WP2]
+# objective = "<WP2 objective>"
+# cell_sizes_angstrom = [<x>, <y>, <z>] # Å; WP2-specific scope
+# representative_sncu20_models = <integer> # count
+# dependencies = ["<upstream WP/task ID>"]
+# outputs = ["<named output artifact>"]
+# resources = "<resource boundary for WP2>"
+
+[tasks.WP3]
+# objective = "<WP3 objective>"
+# hcco_candidates_per_catalyst = <integer> # count
+# protonation_products_per_catalyst = <integer> # count
+# gas_references = ["<explicit gas reference ID>"]
+# dependencies = ["<upstream WP/task ID>"]
+# outputs = ["<named output artifact>"]
+# resources = "<resource boundary for WP3>"
+
+[tasks.WP4]
+# objective = "<WP4 objective>"
+# adsorbed_state_hessians = <integer> # count
+# adsorbate_atom_counts_per_catalyst = [<integer>, ...] # atoms; state ordering required
+# total_force_evaluations = <integer> # force evaluations
+# dependencies = ["<upstream WP/task ID>"]
+# outputs = ["<named output artifact>"]
+# resources = "<resource boundary for WP4>"
+
+[tasks.WP5]
+# objective = "<WP5 objective>"
+# sccs_single_points = <integer> # calculations
+# tzv2p_single_points = <integer> # calculations
+# optional_alternative_sn_coordination_models_max = <integer> # models
+# dependencies = ["<upstream WP/task ID>"]
+# outputs = ["<named output artifact>"]
+# resources = "<resource boundary for WP5>"
+
+# -----------------------------------------------------------------------------
+# ModelRecipe construction inputs. A model label/formula/motif is not an
+# atom-indexed graph. Do not infer atom IDs, bonds, donors, charges or geometry.
+# Lattice constants and shape parameters are model-type/applicability specific;
+# they are not universal requirements for finite clusters.
+# -----------------------------------------------------------------------------
+[model_recipe]
+# model_type = "<catalog enum>"
+# model_family = "<catalog enum>"
+# shape = "<shape enum applicable to this model type>"
+# element = "<element symbol or explicit element set>"
+# lattice_constant_angstrom = <number> # Å; only if applicable to this model
+# vacuum_angstrom = <number> # Å; applicable axes and convention required
+# structure_source = "<source Artifact/record reference>"
+# seed_geometry_sha256 = "<64-character SHA-256 if a geometry artifact exists>"
+# shape_parameters = { <catalog-defined shape-specific keys> }
+
+[model_recipe.topology]
+# atom_indexing_convention = "<stable source atom-ID convention>"
+# atoms = [<explicit atom records; see guide>]
+# covalent_bonds = [<explicit atom-ID pairs and bond orders>]
+# coordination_bonds = [<explicit metal/donor atom-ID relations>]
+# donor_atom_ids = [<explicit atom IDs>]
+# formal_charges = [<atom-ID to integer charge records>]
+# spin_candidates = [<explicit object/fragment/multiplicity records>]
+# protonation_states = [<explicit atom-indexed protonation records>]
+# topology_source_refs = ["<EvidenceRef or source Artifact ID>"]
+
+[model_recipe.construction_constraints]
+# coordinate_frame = "<explicit Cartesian frame and units>"
+# coordinates_angstrom = [<atom-ID and x/y/z records; Å>]
+# anchor_atom_ids = [<explicit atom IDs>]
+# frozen_atom_ids = [<explicit atom IDs>]
+# movable_atom_ids = [<explicit atom IDs>]
+# bond_length_constraints_angstrom = [<explicit atom-ID pair and interval records; Å>]
+# angle_constraints_degree = [<explicit atom-ID triplet and interval records; degree>]
+# plane_or_symmetry_constraints = [<explicit constraints>]
+# cluster_support_separation_angstrom = <number> # Å, if defined by source
+# shape_specific_constraints = { <catalog-defined keys> }
+# construction_notes = "<source-backed construction boundary>"
+
+# -----------------------------------------------------------------------------
+# Resource/task boundaries. These describe permitted work, not authorization to
+# execute it. Keep planning inputs separate from runtime receipts/approvals.
+# -----------------------------------------------------------------------------
+[resources]
+# execution_engine = "<scheduler or local engine>"
+# cpu_cores_per_task = <integer> # cores
+# memory_gb_per_task = <number> # GB
+# walltime_minutes_per_task = <integer> # min
+# max_parallel_tasks = <integer> # tasks
+# gpu_policy = "<none|optional|required; use catalog enum>"
+# scratch_storage_gb = <number> # GB
+# permitted_software = ["<software/version>"]
+# prohibited_operations = ["<operation outside approved scope>"]
+# resource_notes = "<allocation and task boundary>"
+
+# Omitted values are pending by catalog rule. These rows add human-readable
+# reasons for high-impact open items; they do not replace the field catalog.
+[[pending_fields]]
+field_path = "tasks.WP1.orientation_scope"
+reason = "待负责人确认：orientation 数量是按每个催化剂计数，还是两个体系合计；不能默认选择。"
+
+[[pending_fields]]
+field_path = "tasks.WP1.fragment_spin_candidates"
+reason = "负责人输入尚未提供。Profile 中的候选集合是独立参考来源，不能复制为本 Intake 的 owner claim。"
+
+[[pending_fields]]
+field_path = "model_recipe.topology"
+reason = "尚无经来源验证的 atom-indexed graph；分子式、结构基元或元素清单不能替代原子编号、键、配位键和 donor IDs。"
+
+[[pending_fields]]
+field_path = "model_recipe.construction_constraints"
+reason = "尚无有来源依据的三维构建约束或坐标；不得猜测几何。"
+
+# DecisionRecord is independent from the value tables. Keep status=pending until
+# the owner makes and signs a decision. Do not fill confirmed_by or claim approval.
+[[decision_records]]
+decision_id = "wp1-orientation-scope"
+decision = "确定 tasks.WP1.orientation_scope 的计数口径。"
+status = "pending"
+confirmed_by = ""
+rationale = ""
+evidence_refs = []
+
+[[decision_records]]
+decision_id = "wp1-fragment-spin-retention"
+decision = "确认 WP1 fragment-spin candidate 的保留集合及其与 summary single-point count 的关系。"
+status = "pending"
+confirmed_by = ""
+rationale = ""
+evidence_refs = []
