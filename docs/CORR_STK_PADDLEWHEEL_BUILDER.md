@@ -42,7 +42,9 @@ The Paddlewheel assembly recipe must specify:
   state, formal charge, exactly two donor atom IDs, source EvidenceRefs,
   atom IDs, distance constraints for every covalent bond, and a coordination
   distance range.
-- `axial_ligands: []` explicitly. Omitting this field is an error.
+- `axial_ligands` and `required_axial_ligands` explicitly. Both must be
+  present even when empty; omitting either is an error. Any non-empty list is
+  currently unsupported and blocks the recipe.
 
 STK expands SMILES with explicit hydrogens before generating coordinates.
 Therefore `atom_ids` must map every resulting STK atom, including the
@@ -80,7 +82,8 @@ A minimal metal/ligand recipe skeleton is:
     "metals": [],
     "ligand_building_blocks": {},
     "ligands": [],
-    "axial_ligands": []
+    "axial_ligands": [],
+    "required_axial_ligands": []
   }
 }
 ```
@@ -121,8 +124,8 @@ does not bypass them.
 
 ## Axial water limitation
 
-This provider currently supports the Paddlewheel core only. Any non-empty
-`axial_ligands` or declared `required_axial_ligands` fails closed with an
+This provider currently supports the Paddlewheel core only. Both `axial_ligands` and `required_axial_ligands` must be explicitly
+declared. Any non-empty list fails closed with an
 explicit unsupported-axial-ligand error. In particular, a SnCu-20 recipe
 requiring an axial H2O component must remain blocked until an evidenced
 axial-water extension is implemented and tested. The builder also compares
