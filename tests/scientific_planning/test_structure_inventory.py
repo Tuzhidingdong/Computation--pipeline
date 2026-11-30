@@ -390,16 +390,7 @@ def test_project_run_inventory_and_user_selection_are_persisted_without_builder_
                 {"evidence_id": "ev-sn", "source": {"paragraph": 3}},
             ],
             "systems": [
-                {
-                    **_target("target-cu", "Cu isolated fragment", "Cu", "ev-cu"),
-                    "support": {
-                        "name": "TiO2 support substructure",
-                        "role": "support_fragment",
-                        "formula": "TiO2",
-                        "atom_count": 3,
-                        "evidence_ids": ["ev-cu"],
-                    },
-                },
+                _target("target-cu", "Cu isolated fragment", "Cu", "ev-cu"),
                 _target("target-sn", "Sn isolated fragment", "Sn", "ev-sn"),
             ],
         }
@@ -522,7 +513,16 @@ def test_target_scoped_orchestrator_isolates_selection_and_reuses_children_on_ap
                 {"evidence_id": "ev-sn", "source": {"paragraph": 3}},
             ],
             "systems": [
-                _target("target-cu", "Cu isolated fragment", "Cu", "ev-cu"),
+                {
+                    **_target("target-cu", "Cu isolated fragment", "Cu", "ev-cu"),
+                    "support": {
+                        "name": "TiO2 support substructure",
+                        "role": "support_fragment",
+                        "formula": "TiO2",
+                        "atom_count": 3,
+                        "evidence_ids": ["ev-cu"],
+                    },
+                },
                 _target("target-sn", "Sn isolated fragment", "Sn", "ev-sn"),
             ],
         }
