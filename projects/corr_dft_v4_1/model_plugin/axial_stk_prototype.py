@@ -139,6 +139,7 @@ def _make_topology(stk, geometry, metal_blocks, ligand_blocks, water_block):
         stk.metal_complex.BiDentateLigandVertex(index + 2, position)
         for index, position in enumerate(geometry["equatorial_ligand_positions_angstrom"])
     )
+    axial_ligand_vertex_index = 4
     axial_vertex_id = 6
     axial_vertex = stk.metal_complex.MonoDentateLigandVertex(
         axial_vertex_id, geometry["axial_site_position_angstrom"]
@@ -170,7 +171,7 @@ def _make_topology(stk, geometry, metal_blocks, ligand_blocks, water_block):
         ligand_blocks[1]: (1,),
         ligand_blocks[2]: (2,),
         ligand_blocks[3]: (3,),
-        water_block: (axial_vertex_id,),
+        water_block: (axial_ligand_vertex_index,),
     }
     reaction_factory = stk.DativeReactionFactory(
         stk.GenericReactionFactory(
@@ -403,7 +404,7 @@ def run_synthetic_axial_prototype(output_dir):
             "kind": "documented_custom_stk_metal_complex_subclass",
             "metal_vertices": [{"vertex_id": 0, "element": "Cu"}, {"vertex_id": 1, "element": "Sn"}],
             "equatorial_ligand_vertices": [0, 1, 2, 3],
-            "axial_ligand_vertex_index": 4,
+            "axial_ligand_vertex_index": axial_ligand_vertex_index,
             "axial_ligand_vertex_id": axial_vertex_id,
             "axial_target_metal_vertex": geometry["axial_metal_vertex"],
             "axial_direction_unit_vector": geometry["axial_direction_unit_vector"],
