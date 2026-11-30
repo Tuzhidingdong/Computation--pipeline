@@ -666,7 +666,6 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                     "schema_version": "1.0.0",
                     "project": {"project_id": "synthetic-source-revision", "source_format": "docx"},
                     "compilation_status": "NEEDS_REVIEW",
-                    "compilation_status": "NEEDS_REVIEW",
                     "systems": [], "models": [], "method": {},
                     "tasks": [{
                         "task_id": "SYNTHETIC_TEST-source-revision-task",
@@ -686,7 +685,7 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                         "file_name": "source.docx", "sha256": frozen_sha,
                         "size_bytes": len(frozen_bytes), "parser": "SYNTHETIC_TEST parser",
                     },
-                    "diagnostics": [], "claims": [], "confirmations": [],
+                    "diagnostics": [], "confirmations": [],
                     "unresolved_definitions": [], "unresolved_structured_fields": [],
                     "evidence": [{
                         "evidence_id": "ev-source-1",
@@ -846,6 +845,13 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                         "status": "requires_confirmation",
                         "evidence_ids": ["ev-approval-docx"],
                         "source_text": "SYNTHETIC_TEST explicit research goal for the approval lifecycle.",
+                    }, {
+                        "claim_id": "SYNTHETIC_TEST-approval-model-type",
+                        "field": "model_type",
+                        "value": "MOLECULE",
+                        "status": "requires_confirmation",
+                        "evidence_ids": ["ev-approval-docx"],
+                        "source_text": "SYNTHETIC_TEST supplied molecular model family.",
                     }],
                     "tasks": [{
                         "task_id": "SYNTHETIC_TEST-approval-task",
