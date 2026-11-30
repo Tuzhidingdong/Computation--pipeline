@@ -1991,7 +1991,6 @@ def build_manifest_evidence_review(
     # nested systems[].clusters[]. Treat only explicitly target-shaped records as
     # scope candidates; ordinary project/system summaries remain Planner input.
     raw_systems = manifest_data.get("systems")
-    target_system_paths: set[str] = set()
     if isinstance(raw_systems, list):
         for index, raw_system in enumerate(raw_systems):
             if not isinstance(raw_system, Mapping):
@@ -1999,11 +1998,9 @@ def build_manifest_evidence_review(
             system_path = f"systems[{index}]"
             if raw_system.get("target_id"):
                 target_entries.append((system_path, raw_system))
-                target_system_paths.add(system_path)
                 continue
             clusters = raw_system.get("clusters")
             if isinstance(clusters, list):
-                target_system_paths.add(system_path)
                 for cluster_index, cluster in enumerate(clusters):
                     target_entries.append((f"{system_path}.clusters[{cluster_index}]", cluster))
 
@@ -2146,7 +2143,7 @@ def build_manifest_evidence_review(
     # deferred until a user selects a target and PR #52 creates its target-local
     # child Run. Do not turn two independently selectable targets into one
     # fabricated global composition/model-family decision.
-    if target_entries:
+    if len(target_entries) > 1:
         planner_result = {
             "status": "IMPLEMENTATION_GAP",
             "model_recipe": None,
