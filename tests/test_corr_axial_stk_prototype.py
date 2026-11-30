@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 
 import pytest
 
@@ -52,7 +53,8 @@ def test_real_stk_axial_water_topology_and_ase_roundtrip(tmp_path):
     pytest.importorskip("numpy")
 
     artifact_dir = os.environ.get("CORR_AXIAL_STK_ACCEPTANCE_ARTIFACT_DIR")
-    output_dir = tmp_path if not artifact_dir else tmp_path / "acceptance-copy"
+    output_dir = tmp_path if not artifact_dir else Path(artifact_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
     result = run_synthetic_axial_prototype(output_dir)
 
     assert result["status"] == "PASS"
