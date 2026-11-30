@@ -429,6 +429,104 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             self.assertEqual(result["diagnostics"][0]["code"], "CANDIDATE_VALIDATION_FAILED")
             self.assertNotIn("optimize_local_geometry", calls)
 
+    def test_dangling_dependency_and_cycle_are_rejected(self):
+        recipe, descriptors, external = _make_fixture()
+        runner, validator, calls = self._runner()
+        recipe["construction_steps"][1]["depends_on"] = ["missing-step"]
+        with tempfile.TemporaryDirectory() as temp:
+            dangling = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=Path(temp) / "dangling",
+                operation_descriptors=descriptors, operation_runner=runner,
+                validator_runner=validator, external_inputs=external, platform="linux",
+            )
+            self.assertEqual(dangling["diagnostics"][0]["code"], "DANGLING_STEP_DEPENDENCY")
+            self.assertEqual(calls, [])
+
+        recipe, descriptors, external = _make_fixture()
+        recipe["construction_steps"][0]["depends_on"] = ["package"]
+        with tempfile.TemporaryDirectory() as temp:
+            cyclic = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=Path(temp) / "cyclic",
+                operation_descriptors=descriptors, operation_runner=runner,
+                validator_runner=validator, external_inputs=external, platform="linux",
+            )
+            self.assertEqual(cyclic["diagnostics"][0]["code"], "CONSTRUCTION_STEP_CYCLE")
+            self.assertEqual(calls, [])
+
+    def test_topology_unsupported_maps_to_tool_unavailable(self):
+        recipe, descriptors, external = _make_fixture()
+        runner, validator, calls = self._runner(fail_operation="run_constrained_global_exploration")
+        with tempfile.TemporaryDirectory() as temp:
+            result = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=Path(temp) / "unsupported-topology",
+                operation_descriptors=descriptors, operation_runner=runner,
+                validator_runner=validator, external_inputs=external, platform="linux",
+            )
+            self.assertEqual(result["status"], "TOOL_UNAVAILABLE")
+            self.assertEqual(result["diagnostics"][0]["code"], "TOPOLOGY_UNSUPPORTED")
+            self.assertNotIn("optimize_local_geometry", calls)
+
+    def test_failed_step_requires_declared_explicit_retry(self):
+        recipe, descriptors, external = _make_fixture()
+        extract = next(item for item in recipe["construction_steps"] if item["step_id"] == "extract")
+        extract["execution_policy"] = {
+            "max_attempts": 2,
+            "retryable_error_codes": ["SOURCE_TRUNCATED"],
+        }
+        calls = []
+        first_attempt = {"failed": False}
+
+        def fail_once(step, inputs, attempt_root):
+            calls.append((step["step_id"], step["operation_id"]))
+            if step["step_id"] == "extract" and not first_attempt["failed"]:
+                first_attempt["failed"] = True
+                return {"status": "FAILED", "error_code": "SOURCE_TRUNCATED", "message": "fixture interrupted source"}
+            binding = step["output_bindings"][0]
+            path = attempt_root / (binding["output_name"] + ".json")
+            path.write_text(json.dumps({"schema_version": "1.0.0"}), encoding="utf-8")
+            return {"status": "SUCCEEDED", "outputs": {
+                binding["output_name"]: {
+                    "path": path.name, "data_type": binding["data_type"],
+                    "format_id": binding["format_id"], "schema_version": binding["schema_version"],
+                    "provenance": _provenance(), "metrics": {"converged": True},
+                }
+            }}
+
+        def validate(binding, output, attempt_root):
+            return {"operation_id": binding["validator_operation_id"], "status": "PASS"}
+
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "retry-run"
+            first = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=output, operation_descriptors=descriptors,
+                operation_runner=fail_once, validator_runner=validate,
+                external_inputs=external, platform="linux",
+            )
+            self.assertEqual(first["diagnostics"][0]["code"], "SOURCE_TRUNCATED")
+            self.assertEqual(calls, [("extract", "extract_source_fragments")])
+
+            blocked_reentry = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=output, operation_descriptors=descriptors,
+                operation_runner=fail_once, validator_runner=validate,
+                external_inputs=external, platform="linux",
+            )
+            self.assertEqual(blocked_reentry["diagnostics"][0]["code"], "SOURCE_TRUNCATED")
+            self.assertEqual(len(calls), 1)
+
+            retried = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=output, operation_descriptors=descriptors,
+                operation_runner=fail_once, validator_runner=validate,
+                external_inputs=external, platform="linux",
+                retry_failed_steps=["extract"],
+            )
+            self.assertEqual(retried["status"], "CANDIDATES_READY_FOR_REVIEW", retried["diagnostics"])
+            self.assertEqual(calls[0], ("extract", "extract_source_fragments"))
+            self.assertEqual(calls[1], ("extract", "extract_source_fragments"))
+            extract_receipts = [
+                item for item in retried["step_receipts"] if item["step_id"] == "extract"
+            ]
+            self.assertEqual(extract_receipts[0]["attempt"], 2)
+
     def test_stale_step_output_sha_is_detected(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -478,7 +576,7 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
                     "artifact_registration": "NOT_PERFORMED",
                 }
                 Path(artifact_dir, "acceptance_report.json").write_text(
-                    json.dumps(report, indent=2, sort_keys=True) + "\\n",
+                    json.dumps(report, indent=2, sort_keys=True) + "\n",
                     encoding="utf-8",
                 )
 
