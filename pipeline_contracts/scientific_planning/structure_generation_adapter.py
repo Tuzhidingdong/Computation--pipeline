@@ -952,7 +952,14 @@ def execute_model_recipe(model_recipe: Mapping[str, Any], *, output_dir: str | P
                 executions.append({"step_id": step["step_id"], "operation": operation, "status": IMPLEMENTATION_GAP, "candidate_count": 0})
                 break
             if plugin_status not in _VALID_PLUGIN_STATUSES:
-                failures.append({"code": "BUILDER_EXECUTION_FAILED", "message": f"{step['step_id']}: {plugin_status or 'UNKNOWN'}; {plugin_result.get('errors') or plugin_result.get('reason')}"})
+                failure_detail = plugin_result.get("errors") or plugin_result.get("reason")
+                provider_diagnostics = plugin_result.get("diagnostics")
+                if isinstance(provider_diagnostics, Mapping) and provider_diagnostics.get("traceback"):
+                    failure_detail = {
+                        "errors": failure_detail,
+                        "provider_traceback": provider_diagnostics["traceback"],
+                    }
+                failures.append({"code": "BUILDER_EXECUTION_FAILED", "message": f"{step['step_id']}: {plugin_status or 'UNKNOWN'}; {failure_detail}"})
                 executions.append({"step_id": step["step_id"], "operation": operation, "status": FAILED_VALIDATION, "candidate_count": 0})
                 break
 
