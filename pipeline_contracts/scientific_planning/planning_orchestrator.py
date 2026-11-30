@@ -2509,6 +2509,10 @@ def prepare_manifest_model_planning(
             raise ValueError("persisted ModelRecipe planner result differs from the current immutable core result")
     else:
         write_immutable_json(core_result_path, core_planner_result)
+    write_immutable_json(
+        planning_directory / "model_recipe_planning_result.json",
+        core_planner_result,
+    )
     return {
         "status": planner_status,
         "planning": planning_result,
