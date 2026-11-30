@@ -6,10 +6,20 @@ from .contracts import (
     validate_bundle,
     validate_object,
 )
+from .semantic_component_plan import (
+    SCHEMA_VERSION as COMPONENT_PLAN_SCHEMA_VERSION,
+    ComponentPlan,
+    compile_component_plan,
+    validate_component_plan,
+)
 
 __all__ = [
     "PLANNING_SCHEMA_VERSION",
     "load_schema",
     "validate_bundle",
     "validate_object",
+    "COMPONENT_PLAN_SCHEMA_VERSION",
+    "ComponentPlan",
+    "compile_component_plan",
+    "validate_component_plan",
 ]
