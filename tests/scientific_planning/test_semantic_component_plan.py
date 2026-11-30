@@ -169,7 +169,7 @@ def _selection(inventory: dict) -> dict:
     )
 
 
-def _semantic_context(*, selection: dict | None = None) -> dict:
+def _semantic_context(*, include_selection: bool = True) -> dict:
     inventory = _inventory()
     return {
         "project_profile": deepcopy(PROFILE),
@@ -177,7 +177,7 @@ def _semantic_context(*, selection: dict | None = None) -> dict:
         "profile_source": "Manifest.profile_overlay.values",
         "profile_path": None,
         "structure_inventory": inventory,
-        "structure_selection": selection if selection is not None else _selection(inventory),
+        "structure_selection": _selection(inventory) if include_selection else None,
     }
 
 
@@ -273,7 +273,7 @@ def test_valid_component_plan_is_typed_evidence_bound_and_hash_stable():
 
 def test_missing_explicit_selection_blocks_without_calling_llm():
     planning_input = _planning_input()
-    context = _semantic_context(selection=None)
+    context = _semantic_context(include_selection=False)
     calls = []
     result = compile_component_plan(
         planning_input, context,
