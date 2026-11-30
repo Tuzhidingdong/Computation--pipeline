@@ -989,12 +989,19 @@ def generate_structure_candidates(
                     )
                     for fragment_id in sorted(key for key, value in fragments.items() if value["role"] == "ligand")
                 }
+                electronic_provenance = _merge_provenance(
+                    electronic["provenance"],
+                    *[
+                        fragments[key]["protonation_state"]["provenance"]
+                        for key in protonation_state_records
+                    ],
+                )
                 electronic_record = {
                     "formal_charge": {"value": electronic["formal_charge"], "status": "UNKNOWN" if electronic["formal_charge"] is None else "SOURCE_OR_APPROVED_INPUT"},
                     "multiplicity": {"value": electronic["multiplicity"], "status": "UNKNOWN" if electronic["multiplicity"] is None else "SOURCE_OR_APPROVED_INPUT"},
                     "oxidation_states": oxidation_state_records,
                     "protonation_states": protonation_state_records,
-                    "provenance": electronic["provenance"],
+                    "provenance": electronic_provenance,
                 }
                 signature = _json_sha256({
                     "atoms": [(item["atom_id"], item["element"], item["fragment_id"], item["source_atom_id"]) for item in atoms],
