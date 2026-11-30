@@ -546,8 +546,15 @@
           "pattern": "^[a-fA-F0-9]{64}$"
         },
         "frozen_docx_sha256": {
+          "type": ["string", "null"],
+          "pattern": "^([a-fA-F0-9]{64})?$"
+        },
+        "source_document_sha256": {
           "type": "string",
           "pattern": "^[a-fA-F0-9]{64}$"
+        },
+        "source_type": {
+          "enum": ["document", "owner_intake"]
         },
         "profile_sha256": {
           "type": "string",
