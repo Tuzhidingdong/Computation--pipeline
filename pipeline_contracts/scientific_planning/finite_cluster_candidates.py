@@ -475,6 +475,8 @@ def enumerate_ase_cluster_candidates(
     count_probe = {
         "lattice_constant_angstrom": lattice, "meaning": lattice_kind,
         "coordinates_exported": False,
+        "lattice_reference_evidence_id": lattice_ref["evidence_id"] if lattice_ref else None,
+        "lattice_reference_source_sha256": lattice_ref["source_sha256"] if lattice_ref else None,
     }
     expected_composition = {symbol: int(composition[symbol])}
     candidates, rejected = [], []
