@@ -402,10 +402,20 @@ def _normalise_evidence_ref(
         raise ValueError("EvidenceRef.evidence_id is required")
     if source_type not in _EVIDENCE_SOURCE_TYPES:
         raise ValueError("EvidenceRef.source_type is not in the existing Pipeline schema")
-    if reference.get("source_sha256", "").lower() != source_sha256:
+    evidence_sha = reference.get("source_sha256")
+    if not _is_sha256(evidence_sha) or evidence_sha.lower() != source_sha256:
         raise ValueError("EvidenceRef source_sha256 must equal the original source-byte SHA-256")
     if reference.get("source_uri", source_uri) != source_uri:
         raise ValueError("EvidenceRef source_uri does not match the registered source URI")
+    captured_at = reference.get("captured_at", retrieved_at_utc)
+    if captured_at is not None:
+        _validate_retrieved_at(captured_at)
+    scope = reference.get("scope")
+    notes = reference.get("notes")
+    if scope is not None and not isinstance(scope, str):
+        raise ValueError("EvidenceRef.scope must be a string")
+    if notes is not None and not isinstance(notes, str):
+        raise ValueError("EvidenceRef.notes must be a string")
     if (
         not isinstance(locator, Mapping)
         or not isinstance(locator.get("kind"), str)
@@ -596,6 +606,9 @@ def read_verified_source_artifact(
         format_metadata = {}
     format_id = record.get("format_id") or format_metadata.get("format_id") or "unknown"
     artifact_schema_version = record.get("schema_version") or "1.0.0"
+    record_source_class = record.get("source_class") or "unknown"
+    if record_source_class not in _SOURCE_CLASSES:
+        raise ArtifactCustodyError("Data_analysis Artifact record has an unsupported source_class")
 
     source_entry = None
     sidecar_sha = None
@@ -622,7 +635,7 @@ def read_verified_source_artifact(
         byte_size=len(payload),
         format_id=str(format_id),
         format_metadata=dict(format_metadata),
-        source_class=str(record.get("source_class") or "unknown"),
+        source_class=str(record_source_class),
         source_record_id=(
             str(source_entry.get("source_record_id")) if source_entry else None
         ),
@@ -860,6 +873,11 @@ def register_cod_entry(
     if not re.fullmatch(r"[0-9]{1,8}", cod_id):
         raise ValueError("COD source record has an invalid COD record ID")
     uri = _normalise_source_uri(source.get("canonical_uri"))
+    raw_uri = raw_artifact.get("uri")
+    if raw_uri is not None and _normalise_source_uri(raw_uri) != uri:
+        raise ValueError("COD raw_cif_artifact URI does not match its canonical source URI")
+    if raw_artifact.get("format_id") not in (None, "cif"):
+        raise ValueError("COD raw_cif_artifact must identify the original CIF format")
     source_sha = sha256(cif_bytes).hexdigest()
     if raw_artifact.get("sha256") != source_sha:
         raise ArtifactCustodyError("CODEntry raw_cif_artifact SHA does not match original cif_bytes")
