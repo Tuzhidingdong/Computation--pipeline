@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
+import json
+from pathlib import Path
 import re
 from typing import Any
 
@@ -231,6 +233,53 @@ def _new_item(
     if extra:
         item.update(_plain(extra))
     return item
+
+
+def _validate_project_manifest_schema(manifest: Mapping[str, Any]) -> list[dict]:
+    """Validate the existing Manifest contract without changing or normalizing it."""
+    schema_path = Path(__file__).resolve().parents[2] / "schemas" / "project_manifest.schema.json"
+    if not schema_path.is_file():
+        return [{
+            "category": "IMPLEMENTATION_GAP",
+            "field_path": "schemas/project_manifest.schema.json",
+            "raw_value": str(schema_path),
+            "evidence_ids": [],
+            "reason": "The existing Project Manifest JSON Schema is unavailable; schema validation cannot be skipped.",
+        }]
+    try:
+        from jsonschema import Draft202012Validator
+    except ImportError:
+        return [{
+            "category": "IMPLEMENTATION_GAP",
+            "field_path": "jsonschema",
+            "raw_value": None,
+            "evidence_ids": [],
+            "reason": "The jsonschema dependency is unavailable; Project Manifest validation cannot be skipped.",
+        }]
+    try:
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        errors = sorted(
+            Draft202012Validator(schema).iter_errors(manifest),
+            key=lambda err: (list(err.absolute_path), err.message),
+        )
+    except Exception as exc:
+        return [{
+            "category": "IMPLEMENTATION_GAP",
+            "field_path": "schemas/project_manifest.schema.json",
+            "raw_value": None,
+            "evidence_ids": [],
+            "reason": f"Existing Project Manifest schema could not be loaded or applied: {type(exc).__name__}: {exc}",
+        }]
+    return [
+        {
+            "category": "SOURCE_EVIDENCE_MISSING",
+            "field_path": "manifest." + ".".join(str(part) for part in error.absolute_path),
+            "raw_value": None,
+            "evidence_ids": [],
+            "reason": "Manifest does not satisfy the existing project_manifest.schema.json: " + error.message,
+        }
+        for error in errors
+    ]
 
 
 def _validate_evidence_lineage(
@@ -945,6 +994,10 @@ def build_manifest_evidence_review(
             "reason": "Planning input's Frozen DOCX SHA-256 does not match the expected source SHA.",
         })
         fatal_integrity = True
+
+    manifest_schema_issues = _validate_project_manifest_schema(manifest_data)
+    integrity_issues.extend(manifest_schema_issues)
+    fatal_integrity = fatal_integrity or bool(manifest_schema_issues)
 
     # Reject malformed collection shapes but retain absent collections for
     # partial-manifest review; a missing source never becomes an empty approval.
