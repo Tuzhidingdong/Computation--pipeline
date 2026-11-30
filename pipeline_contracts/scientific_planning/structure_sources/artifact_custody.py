@@ -547,7 +547,10 @@ def _write_sidecar(context: ProjectRunContext, run_root: Path, body: Mapping[str
     path = run_root / "source_artifact_refs.json"
     if path.is_symlink():
         raise ArtifactCustodyError("refusing to replace a symlinked source-reference sidecar")
-    normalized_body = dict(body)
+    normalized_body = {
+        key: value for key, value in body.items()
+        if key != "sidecar_sha256"
+    }
     normalized_body["entries"] = sorted(
         list(normalized_body.get("entries") or []),
         key=lambda item: str(item.get("source_reference_key") or ""),
