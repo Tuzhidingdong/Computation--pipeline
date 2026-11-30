@@ -278,7 +278,10 @@
           }
         },
         "runtime_adapter_status": {
-          "const": "PENDING_UPSTREAM_SCHEMA_PUBLICATION"
+          "enum": [
+            "PENDING_UPSTREAM_SCHEMA_PUBLICATION",
+            "COMPONENT_PLAN_V1_AND_STRUCTURE_CANDIDATE_SET_V1_ADAPTER"
+          ]
         },
         "lifecycle_handoff": {
           "const": "EXISTING_REVIEW_APPROVAL_FREEZE_ONLY"
