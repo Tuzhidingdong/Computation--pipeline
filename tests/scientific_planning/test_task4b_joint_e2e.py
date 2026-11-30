@@ -491,7 +491,16 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                         preview_renderer=render_geometry_preview,
                         data_analysis_project_root=da_root,
                     )
-                    self.assertEqual(proposal_result["status"], "DECISION_REQUIRED")
+                    self.assertEqual(
+                        proposal_result["status"], "DECISION_REQUIRED",
+                        msg=json.dumps({
+                            "status": proposal_result.get("status"),
+                            "stage": proposal_result.get("stage"),
+                            "diagnostics": proposal_result.get("diagnostics"),
+                            "evidence_review_gate": (proposal_result.get("evidence_review") or {}).get("gate"),
+                            "evidence_review_diagnostics": (proposal_result.get("evidence_review") or {}).get("diagnostics"),
+                        }, ensure_ascii=False, default=str),
+                    )
                     proposals = proposal_result["decision_proposals"]
                     self.assertEqual(len(proposals), 1)
                     self.assertEqual(proposals[0]["subject"], "model_recipe.model_type")
@@ -676,7 +685,16 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                         preview_renderer=render_geometry_preview,
                         data_analysis_project_root=da_root,
                     )
-                    self.assertEqual(generated["status"], "DECISION_REQUIRED")
+                    self.assertEqual(
+                        generated["status"], "DECISION_REQUIRED",
+                        msg=json.dumps({
+                            "status": generated.get("status"),
+                            "stage": generated.get("stage"),
+                            "diagnostics": generated.get("diagnostics"),
+                            "evidence_review_gate": (generated.get("evidence_review") or {}).get("gate"),
+                            "evidence_review_diagnostics": (generated.get("evidence_review") or {}).get("diagnostics"),
+                        }, ensure_ascii=False, default=str),
+                    )
                     self.assertEqual(len(task2_results), 1)
                     task2_result = task2_results[0]
                     task2_proposals = task2_result["decision_proposals"]
@@ -935,7 +953,16 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                         preview_renderer=render_geometry_preview,
                         data_analysis_project_root=da_root,
                     )
-                    self.assertEqual(proposal["status"], "DECISION_REQUIRED")
+                    self.assertEqual(
+                        proposal["status"], "DECISION_REQUIRED",
+                        msg=json.dumps({
+                            "status": proposal.get("status"),
+                            "stage": proposal.get("stage"),
+                            "diagnostics": proposal.get("diagnostics"),
+                            "evidence_review_gate": (proposal.get("evidence_review") or {}).get("gate"),
+                            "evidence_review_diagnostics": (proposal.get("evidence_review") or {}).get("diagnostics"),
+                        }, ensure_ascii=False, default=str),
+                    )
                     flow_status = json.loads(
                         (pipeline._run_root(run_id) / "manifest_model_flow_status.json").read_text(encoding="utf-8")
                     )
