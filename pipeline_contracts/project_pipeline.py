@@ -3413,10 +3413,18 @@ class ProjectPipeline:
                             str(value) for value in inventory_targets[0].get("source_evidence_ids", [])
                             if value
                         }
+                confirmed_docx_evidence_ids = {
+                    str(evidence_id)
+                    for confirmation in manifest.get("confirmations", [])
+                    if isinstance(confirmation, Mapping)
+                    for evidence_id in confirmation.get("evidence_ids", [])
+                    if evidence_id
+                }
                 trusted_refs = {
                     str(item.get("evidence_id")): dict(item)
                     for item in task1.get("evidence_refs", [])
                     if isinstance(item, Mapping) and item.get("evidence_id")
+                    and str(item.get("evidence_id")) in confirmed_docx_evidence_ids
                     and (target_evidence_ids is None or str(item.get("evidence_id")) in target_evidence_ids)
                 }
                 accepted_refs = []
