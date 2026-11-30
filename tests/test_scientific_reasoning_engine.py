@@ -680,6 +680,13 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                         "status": "requires_confirmation",
                         "evidence_ids": ["ev-source-1"],
                         "source_text": "SYNTHETIC_TEST source-backed research object",
+                    }, {
+                        "claim_id": "SYNTHETIC_TEST-source-revision-model-type",
+                        "field": "model_type",
+                        "value": "MOLECULE",
+                        "status": "requires_confirmation",
+                        "evidence_ids": ["ev-source-1"],
+                        "source_text": "SYNTHETIC_TEST source-backed molecular model type",
                     }],
                     "source_document": {
                         "file_name": "source.docx", "sha256": frozen_sha,
@@ -743,9 +750,12 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                     and item.get("category") == "OWNER_CONFIRMATION_REQUIRED"
                     and item.get("blocks_evidence_review") is True
                 ]
-                self.assertEqual(len(identity_items), 1, msg=json.dumps(
-                    parent_review.get("gate") or parent_review.get("diagnostics"), ensure_ascii=False
-                ))
+                self.assertEqual(len(identity_items), 1, msg=json.dumps({
+                    "gate": parent_review.get("gate") or parent_review.get("diagnostics"),
+                    "review_items": (parent_review.get("package") or {}).get("review_items", []),
+                    "owner_approvals": (parent_review.get("package") or {}).get("owner_approvals", []),
+                    "stage_outputs": pipeline.lifecycle.stage(parent_id, "EVIDENCE_REVIEW").get("outputs"),
+                }, ensure_ascii=False, default=str))
                 approved_review = pipeline.approve_evidence_review_owner(
                     parent_id,
                     field_path="source_document.identity",
