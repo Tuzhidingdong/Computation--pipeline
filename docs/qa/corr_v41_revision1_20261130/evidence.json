@@ -1,0 +1,293 @@
+{
+  "decision": "BLOCKED_EVIDENCE_REVIEW_AND_INTERFACE_GAPS",
+  "repo": "Tuzhidingdong/Computation--pipeline",
+  "branch": "integration/manifest-prepared-input-handoff-20261130",
+  "head": "8b37fa336ae5aa2a056fe1dc2291ea1a467c7c1c",
+  "environment": {
+    "python": "3.12.4",
+    "ase": "3.29.0",
+    "pillow": "10.3.0",
+    "jsonschema": "4.26.0"
+  },
+  "original_docx": {
+    "relative_path": "hyy/CORR_DFT_Computational_Plan_v4.1_Frozen.docx",
+    "sha256": "eaa40442835c533833d5328745b07517237ed1df08b7f78fb2fd137b7cff3ef6",
+    "unchanged": true,
+    "size_bytes": 330696
+  },
+  "rev1_docx": {
+    "relative_path": "hyy/CORR_DFT_Computational_Plan_v4.1_Frozen_Rev1.docx",
+    "sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+    "size_bytes": 331499,
+    "change_count": 6,
+    "changed_cells": [
+      {
+        "kind": "cell",
+        "table": 2,
+        "row": 6,
+        "col": 2
+      },
+      {
+        "kind": "cell",
+        "table": 4,
+        "row": 5,
+        "col": 1
+      },
+      {
+        "kind": "cell",
+        "table": 4,
+        "row": 5,
+        "col": 2
+      },
+      {
+        "kind": "cell",
+        "table": 6,
+        "row": 1,
+        "col": 1
+      },
+      {
+        "kind": "cell",
+        "table": 6,
+        "row": 1,
+        "col": 2
+      }
+    ],
+    "revision_note_marked_owner_confirmed": true
+  },
+  "manifest": {
+    "relative_path": "hyy/CORR_DFT_Computational_Plan_v4.1_Frozen_Rev1.manifest.json",
+    "sha256": "60ad9e419d298ec94b0eac16c17b994f2006202662a2b155d3443dc97b29e163",
+    "byte_identical_to_run_copy": true,
+    "source_document_sha_matches_rev1": true,
+    "compilation_status": "BLOCKED",
+    "counts": {
+      "claims": 208,
+      "evidence": 161,
+      "systems": 2,
+      "tasks": 5
+    },
+    "text_checks": {
+      "orientation_15_per_system": true,
+      "orientation_total_30": true,
+      "orientation_mace_only": true,
+      "six_spin_points": true,
+      "no_4_single_points": true,
+      "no_wp1_orientation_blocker": false,
+      "no_wp1_spin_blocker": false
+    },
+    "diagnostics": [
+      "WP1_ORIENTATION_SCOPE_UNRESOLVED",
+      "WP1_FRAGMENT_SPIN_COUNT_MISMATCH"
+    ]
+  },
+  "project_run_id": "project-9c5db4edf8994009",
+  "inventory": {
+    "sha256": "a928d49590fb0e8f4f206e7994faf5aa001eb4f01eec5597b039cc0a786dbda7",
+    "status": "INVENTORY_READY",
+    "target_count": 14,
+    "status_counts": {
+      "MISSING_SOURCE_EVIDENCE": 1,
+      "NEEDS_CLASSIFICATION": 11,
+      "TOOL_UNAVAILABLE": 2
+    },
+    "targets": [
+      {
+        "target_id": "target-cluster-321ffd8734",
+        "name": "cluster",
+        "role": "isolated_fragment",
+        "model_family": "FINITE_CLUSTER",
+        "atom_count": 13,
+        "status": "MISSING_SOURCE_EVIDENCE",
+        "blockers": [
+          "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+          "REQUIRED_BUILDER_PARAMETERS_MISSING"
+        ]
+      },
+      {
+        "target_id": "target-cu-20-7f14d8e82d",
+        "name": "Cu-20",
+        "role": "system_scope",
+        "model_family": null,
+        "atom_count": null,
+        "status": "NEEDS_CLASSIFICATION",
+        "blockers": [
+          "MODEL_FAMILY_NOT_DECLARED"
+        ]
+      },
+      {
+        "target_id": "target-cu-20-8211c47d69",
+        "name": "Cu-20",
+        "role": "complete_supported_model",
+        "model_family": null,
+        "atom_count": 83,
+        "status": "NEEDS_CLASSIFICATION",
+        "blockers": [
+          "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+          "MODEL_FAMILY_NOT_DECLARED"
+        ]
+      },
+      {
+        "target_id": "target-cu-20-84d2537503",
+        "name": "Cu-20",
+        "role": "system_scope",
+        "model_family": null,
+        "atom_count": null,
+        "status": "NEEDS_CLASSIFICATION",
+        "blockers": [
+          "MODEL_FAMILY_NOT_DECLARED"
+        ]
+      },
+      {
+        "target_id": "target-cu-20-support-c84861766f",
+        "name": "Cu-20 support",
+        "role": "support_fragment",
+        "model_family": null,
+        "atom_count": 70,
+        "status": "NEEDS_CLASSIFICATION",
+        "blockers": [
+          "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+          "MODEL_FAMILY_NOT_DECLARED"
+        ]
+      },
+      {
+        "target_id": "target-gas-reference-h2-9dab75a389",
+        "name": "Gas reference H2",
+        "role": "reference_molecule",
+        "model_family": "MOLECULE",
+        "atom_count": 2,
+        "status": "TOOL_UNAVAILABLE",
+        "blockers": [
+          "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+          "BUILDER_UNAVAILABLE"
+        ]
+      },
+      {
+        "target_id": "target-gas-reference-h2cco-4a62af8b10",
+        "name": "Gas reference H2CCO",
+        "role": "reference_molecule",
+        "model_family": "MOLECULE",
+        "atom_count": 5,
+        "status": "TOOL_UNAVAILABLE",
+        "blockers": [
+          "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+          "BUILDER_UNAVAILABLE"
+        ]
+      },
+      {
+        "target_id": "target-h2cco-885f83b487",
+        "name": "*H2CCO",
+        "role": "adsorbed_state",
+        "model_family": null,
+        "atom_count": null,
+        "status": "NEEDS_CLASSIFICATION",
+        "blockers": [
+          "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+          "MODEL_FAMILY_NOT_DECLARED"
+        ]
+      },
+      {
+        "target_id": "target-hcco-dca30a7b62",
+        "name": "*HCCO",
+        "role": "adsorbed_state",
+        "model_family": null,
+        "atom_count": null,
+        "status": "NEEDS_CLASSIFICATION",
+        "blockers": [
+          "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+          "MODEL_FAMILY_NOT_DECLARED"
+        ]
+      },
+      {
+        "target_id": "target-hccoh-53c9110fe1",
+        "name": "*HCCOH",
+        "role": "adsorbed_state",
+        "model_family": null,
+        "atom_count": null,
+        "status": "NEEDS_CLASSIFICATION",
+        "blockers": [
+          "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+          "MODEL_FAMILY_NOT_DECLARED"
+        ]
+      },
+      {
+        "target_id": "target-sncu-20-0b1e2faede",
+        "name": "SnCu-20",
+        "role": "complete_supported_model",
+        "model_family": null,
+        "atom_count": 84,
+        "status": "NEEDS_CLASSIFICATION",
+        "blockers": [
+          "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+          "MODEL_FAMILY_NOT_DECLARED"
+        ]
+      },
+      {
+        "target_id": "target-sncu-20-94c6146e3a",
+        "name": "SnCu-20",
+        "role": "system_scope",
+        "model_family": null,
+        "atom_count": null,
+        "status": "NEEDS_CLASSIFICATION",
+        "blockers": [
+          "MODEL_FAMILY_NOT_DECLARED"
+        ]
+      },
+      {
+        "target_id": "target-sncu-20-d80692360a",
+        "name": "SnCu-20",
+        "role": "system_scope",
+        "model_family": null,
+        "atom_count": null,
+        "status": "NEEDS_CLASSIFICATION",
+        "blockers": [
+          "MODEL_FAMILY_NOT_DECLARED"
+        ]
+      },
+      {
+        "target_id": "target-sncu-20-support-cd594adc29",
+        "name": "SnCu-20 support",
+        "role": "support_fragment",
+        "model_family": null,
+        "atom_count": 71,
+        "status": "NEEDS_CLASSIFICATION",
+        "blockers": [
+          "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+          "MODEL_FAMILY_NOT_DECLARED"
+        ]
+      }
+    ]
+  },
+  "selection": {
+    "sha256": "255f3a501380ba90197adbd3c3376220f8c9ec124d4de2803f7f47232474c95f",
+    "status": "SELECTION_RECORDED",
+    "selected_target_count": 14,
+    "scientific_approval": "NOT_GRANTED_BY_SCOPE_SELECTION",
+    "builder_invoked": false,
+    "artifact_registered": false
+  },
+  "generate_models": {
+    "exit_code": 1,
+    "error": "RuntimeError: model generation requires completed evidence review",
+    "target_scoped_executor_gap_source": "pipeline_contracts/project_pipeline.py:1198-1217"
+  },
+  "not_run": [
+    "mace",
+    "cp2k",
+    "structure.extxyz",
+    "ase_readback",
+    "data_analysis_artifact",
+    "structure_preview.png"
+  ],
+  "boundaries": {
+    "source_modified": false,
+    "profile_modified": false,
+    "confirm_command_used": false,
+    "synthetic_used": false,
+    "cp2k_hpc_slurm": false,
+    "issue39_products_overwritten": false,
+    "pr37_or_pr40_or_main_modified": false,
+    "raw_docx_uploaded": false,
+    "absolute_user_paths_uploaded": false
+  }
+}
+

@@ -1,0 +1,8 @@
+{
+  "command": "python -m pipeline_contracts.cli project generate-models project-9c5db4edf8994009 --state-db <WORKSPACE>\\hyy\\_corr_v41_revision1_acceptance\\workflow.sqlite --output-root <WORKSPACE>\\hyy\\_corr_v41_revision1_acceptance\\runs --integration-factory pipeline_contracts.integrations.data_analysis:build_data_analysis_integration --data-analysis-source-root <WORKSPACE>\\outputs\\corr_v41_revision1_20261130\\da --data-analysis-project-root <WORKSPACE>\\outputs\\part003_ucas_c1_import_20261129\\da_project",
+  "exit_code": 1,
+  "stdout": "",
+  "stderr_tail": "Traceback (most recent call last):\n  File \"<frozen runpy>\", line 198, in _run_module_as_main\n  File \"<frozen runpy>\", line 88, in _run_code\n  File \"<WORKSPACE>\\outputs\\corr_v41_revision1_20261130\\pipeline\\pipeline_contracts\\cli.py\", line 582, in <module>\n    raise SystemExit(main())\n                     ^^^^^^\n  File \"<WORKSPACE>\\outputs\\corr_v41_revision1_20261130\\pipeline\\pipeline_contracts\\cli.py\", line 476, in main\n    return _project_cli(args)\n           ^^^^^^^^^^^^^^^^^^\n  File \"<WORKSPACE>\\outputs\\corr_v41_revision1_20261130\\pipeline\\pipeline_contracts\\cli.py\", line 105, in _project_cli\n    result = pipeline.generate_models(\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"<WORKSPACE>\\outputs\\corr_v41_revision1_20261130\\pipeline\\pipeline_contracts\\project_pipeline.py\", line 1287, in generate_models\n    raise RuntimeError(\"model generation requires completed evidence review\")\nRuntimeError: model generation requires completed evidence review\n",
+  "result": null
+}
+

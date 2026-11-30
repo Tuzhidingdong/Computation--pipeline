@@ -1,0 +1,16 @@
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "<WORKSPACE>\outputs\corr_v41_revision1_20261130\pipeline\pipeline_contracts\cli.py", line 582, in <module>
+    raise SystemExit(main())
+                     ^^^^^^
+  File "<WORKSPACE>\outputs\corr_v41_revision1_20261130\pipeline\pipeline_contracts\cli.py", line 476, in main
+    return _project_cli(args)
+           ^^^^^^^^^^^^^^^^^^
+  File "<WORKSPACE>\outputs\corr_v41_revision1_20261130\pipeline\pipeline_contracts\cli.py", line 105, in _project_cli
+    result = pipeline.generate_models(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<WORKSPACE>\outputs\corr_v41_revision1_20261130\pipeline\pipeline_contracts\project_pipeline.py", line 1287, in generate_models
+    raise RuntimeError("model generation requires completed evidence review")
+RuntimeError: model generation requires completed evidence review
+

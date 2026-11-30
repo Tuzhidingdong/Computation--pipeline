@@ -1,0 +1,251 @@
+{
+  "status": "SELECTION_RECORDED",
+  "project_run_id": "project-9c5db4edf8994009",
+  "selection_path": "<WORKSPACE>\\hyy\\_corr_v41_revision1_acceptance\\runs\\project-9c5db4edf8994009\\structure_selection.json",
+  "revision_path": "<WORKSPACE>\\hyy\\_corr_v41_revision1_acceptance\\runs\\project-9c5db4edf8994009\\structure_selections\\selection_revision_0001.json",
+  "selection": {
+    "schema_version": "structure-selection/v1",
+    "project_id": "corr_dft_v4_1",
+    "project_run_id": "project-9c5db4edf8994009",
+    "selection_revision": 1,
+    "mode": "ALL",
+    "selected_target_ids": [
+      "target-cluster-321ffd8734",
+      "target-cu-20-7f14d8e82d",
+      "target-cu-20-8211c47d69",
+      "target-cu-20-84d2537503",
+      "target-cu-20-support-c84861766f",
+      "target-gas-reference-h2-9dab75a389",
+      "target-gas-reference-h2cco-4a62af8b10",
+      "target-h2cco-885f83b487",
+      "target-hcco-dca30a7b62",
+      "target-hccoh-53c9110fe1",
+      "target-sncu-20-0b1e2faede",
+      "target-sncu-20-94c6146e3a",
+      "target-sncu-20-d80692360a",
+      "target-sncu-20-support-cd594adc29"
+    ],
+    "excluded_target_ids": [],
+    "manifest_sha256": "60ad9e419d298ec94b0eac16c17b994f2006202662a2b155d3443dc97b29e163",
+    "inventory_sha256": "a928d49590fb0e8f4f206e7994faf5aa001eb4f01eec5597b039cc0a786dbda7",
+    "selected_by": "local-windows-agent",
+    "rationale": "Rev1 owner-approved docking/spin decisions require multiple systems and targets; explicit all-target scope recorded for interface diagnostic, scientific approval not granted by scope selection.",
+    "created_at": "2026-11-30T02:40:45.206032+00:00",
+    "scientific_approval": "NOT_GRANTED_BY_SCOPE_SELECTION",
+    "status": "CONFIRMED",
+    "selection_sha256": "255f3a501380ba90197adbd3c3376220f8c9ec124d4de2803f7f47232474c95f"
+  },
+  "selected_targets": [
+    {
+      "target_id": "target-cluster-321ffd8734",
+      "name": "cluster",
+      "role": "isolated_fragment",
+      "model_family": "FINITE_CLUSTER",
+      "composition": {
+        "Cu": 13
+      },
+      "atom_count": 13,
+      "status": "MISSING_SOURCE_EVIDENCE",
+      "blocking_reasons": [
+        "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+        "REQUIRED_BUILDER_PARAMETERS_MISSING"
+      ]
+    },
+    {
+      "target_id": "target-cu-20-7f14d8e82d",
+      "name": "Cu-20",
+      "role": "system_scope",
+      "model_family": null,
+      "composition": null,
+      "atom_count": null,
+      "status": "NEEDS_CLASSIFICATION",
+      "blocking_reasons": [
+        "MODEL_FAMILY_NOT_DECLARED"
+      ]
+    },
+    {
+      "target_id": "target-cu-20-8211c47d69",
+      "name": "Cu-20",
+      "role": "complete_supported_model",
+      "model_family": null,
+      "composition": {
+        "C": 28,
+        "Cu": 15,
+        "H": 20,
+        "O": 20
+      },
+      "atom_count": 83,
+      "status": "NEEDS_CLASSIFICATION",
+      "blocking_reasons": [
+        "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+        "MODEL_FAMILY_NOT_DECLARED"
+      ]
+    },
+    {
+      "target_id": "target-cu-20-84d2537503",
+      "name": "Cu-20",
+      "role": "system_scope",
+      "model_family": null,
+      "composition": null,
+      "atom_count": null,
+      "status": "NEEDS_CLASSIFICATION",
+      "blocking_reasons": [
+        "MODEL_FAMILY_NOT_DECLARED"
+      ]
+    },
+    {
+      "target_id": "target-cu-20-support-c84861766f",
+      "name": "Cu-20 support",
+      "role": "support_fragment",
+      "model_family": null,
+      "composition": {
+        "C": 28,
+        "Cu": 2,
+        "H": 20,
+        "O": 20
+      },
+      "atom_count": 70,
+      "status": "NEEDS_CLASSIFICATION",
+      "blocking_reasons": [
+        "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+        "MODEL_FAMILY_NOT_DECLARED"
+      ]
+    },
+    {
+      "target_id": "target-gas-reference-h2-9dab75a389",
+      "name": "Gas reference H2",
+      "role": "reference_molecule",
+      "model_family": "MOLECULE",
+      "composition": {
+        "H": 2
+      },
+      "atom_count": 2,
+      "status": "TOOL_UNAVAILABLE",
+      "blocking_reasons": [
+        "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+        "BUILDER_UNAVAILABLE"
+      ]
+    },
+    {
+      "target_id": "target-gas-reference-h2cco-4a62af8b10",
+      "name": "Gas reference H2CCO",
+      "role": "reference_molecule",
+      "model_family": "MOLECULE",
+      "composition": {
+        "C": 2,
+        "H": 2,
+        "O": 1
+      },
+      "atom_count": 5,
+      "status": "TOOL_UNAVAILABLE",
+      "blocking_reasons": [
+        "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+        "BUILDER_UNAVAILABLE"
+      ]
+    },
+    {
+      "target_id": "target-h2cco-885f83b487",
+      "name": "*H2CCO",
+      "role": "adsorbed_state",
+      "model_family": null,
+      "composition": null,
+      "atom_count": null,
+      "status": "NEEDS_CLASSIFICATION",
+      "blocking_reasons": [
+        "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+        "MODEL_FAMILY_NOT_DECLARED"
+      ]
+    },
+    {
+      "target_id": "target-hcco-dca30a7b62",
+      "name": "*HCCO",
+      "role": "adsorbed_state",
+      "model_family": null,
+      "composition": null,
+      "atom_count": null,
+      "status": "NEEDS_CLASSIFICATION",
+      "blocking_reasons": [
+        "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+        "MODEL_FAMILY_NOT_DECLARED"
+      ]
+    },
+    {
+      "target_id": "target-hccoh-53c9110fe1",
+      "name": "*HCCOH",
+      "role": "adsorbed_state",
+      "model_family": null,
+      "composition": null,
+      "atom_count": null,
+      "status": "NEEDS_CLASSIFICATION",
+      "blocking_reasons": [
+        "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+        "MODEL_FAMILY_NOT_DECLARED"
+      ]
+    },
+    {
+      "target_id": "target-sncu-20-0b1e2faede",
+      "name": "SnCu-20",
+      "role": "complete_supported_model",
+      "model_family": null,
+      "composition": {
+        "C": 28,
+        "Cu": 14,
+        "H": 20,
+        "O": 21,
+        "Sn": 1
+      },
+      "atom_count": 84,
+      "status": "NEEDS_CLASSIFICATION",
+      "blocking_reasons": [
+        "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+        "MODEL_FAMILY_NOT_DECLARED"
+      ]
+    },
+    {
+      "target_id": "target-sncu-20-94c6146e3a",
+      "name": "SnCu-20",
+      "role": "system_scope",
+      "model_family": null,
+      "composition": null,
+      "atom_count": null,
+      "status": "NEEDS_CLASSIFICATION",
+      "blocking_reasons": [
+        "MODEL_FAMILY_NOT_DECLARED"
+      ]
+    },
+    {
+      "target_id": "target-sncu-20-d80692360a",
+      "name": "SnCu-20",
+      "role": "system_scope",
+      "model_family": null,
+      "composition": null,
+      "atom_count": null,
+      "status": "NEEDS_CLASSIFICATION",
+      "blocking_reasons": [
+        "MODEL_FAMILY_NOT_DECLARED"
+      ]
+    },
+    {
+      "target_id": "target-sncu-20-support-cd594adc29",
+      "name": "SnCu-20 support",
+      "role": "support_fragment",
+      "model_family": null,
+      "composition": {
+        "C": 28,
+        "Cu": 1,
+        "H": 20,
+        "O": 21,
+        "Sn": 1
+      },
+      "atom_count": 71,
+      "status": "NEEDS_CLASSIFICATION",
+      "blocking_reasons": [
+        "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+        "MODEL_FAMILY_NOT_DECLARED"
+      ]
+    }
+  ],
+  "builder_invoked": false,
+  "artifact_registered": false
+}
+

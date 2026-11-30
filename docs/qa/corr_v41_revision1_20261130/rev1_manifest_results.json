@@ -1,0 +1,51 @@
+{
+  "command": "python -m pipeline_contracts.cli project start <WORKSPACE>\\hyy\\CORR_DFT_Computational_Plan_v4.1_Frozen_Rev1.docx --project-id corr_dft_v4_1 --compiler corr_dft_v4_1 --state-db <WORKSPACE>\\hyy\\_corr_v41_revision1_acceptance\\workflow.sqlite --output-root <WORKSPACE>\\hyy\\_corr_v41_revision1_acceptance\\runs",
+  "exit_code": 2,
+  "project_run_id": "project-9c5db4edf8994009",
+  "rev1_docx": {
+    "path": "<WORKSPACE>\\hyy\\CORR_DFT_Computational_Plan_v4.1_Frozen_Rev1.docx",
+    "sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+    "expected": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+    "match": true
+  },
+  "manifest": {
+    "run_path": "<WORKSPACE>\\hyy\\_corr_v41_revision1_acceptance\\runs\\project-9c5db4edf8994009\\manifest.json",
+    "run_sha256": "60ad9e419d298ec94b0eac16c17b994f2006202662a2b155d3443dc97b29e163",
+    "sibling_path": "<WORKSPACE>\\hyy\\CORR_DFT_Computational_Plan_v4.1_Frozen_Rev1.manifest.json",
+    "sibling_sha256": "60ad9e419d298ec94b0eac16c17b994f2006202662a2b155d3443dc97b29e163",
+    "byte_identical": true,
+    "source_document_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+    "source_matches_rev1": true,
+    "compilation_status": "BLOCKED",
+    "counts": {
+      "claims": 208,
+      "evidence": 161,
+      "systems": 2,
+      "tasks": 5
+    },
+    "diagnostics": [
+      {
+        "code": "WP1_ORIENTATION_SCOPE_UNRESOLVED",
+        "severity": "error",
+        "field": "tasks.WP1.orientation_scope",
+        "blocks_execution": true
+      },
+      {
+        "code": "WP1_FRAGMENT_SPIN_COUNT_MISMATCH",
+        "severity": "error",
+        "field": "tasks.WP1.isolated_fragment_spin_candidate_count",
+        "blocks_execution": true
+      }
+    ],
+    "text_checks": {
+      "orientation_15_per_system": true,
+      "orientation_total_30": true,
+      "orientation_mace_only": true,
+      "six_spin_points": true,
+      "no_4_single_points": true,
+      "no_wp1_orientation_blocker": false,
+      "no_wp1_spin_blocker": false
+    }
+  }
+}
+
