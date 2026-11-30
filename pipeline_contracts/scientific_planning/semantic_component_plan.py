@@ -263,12 +263,13 @@ def _collect_source_facts(
             return
         if not isinstance(evidence_value, list) or not evidence_value:
             return
-        evidence_ids = sorted(set(
-            item for item in evidence_value
-            if isinstance(item, str) and item in allowed_evidence_ids
-        ))
-        if len(evidence_ids) != len(set(evidence_value)):
+        raw_evidence_ids = list(evidence_value)
+        if any(
+            not isinstance(item, str) or item not in allowed_evidence_ids
+            for item in raw_evidence_ids
+        ):
             return
+        evidence_ids = sorted(set(raw_evidence_ids))
         if field_path in {"composition", "chemical_composition"}:
             if not isinstance(value, Mapping) or not value or any(
                 not isinstance(symbol, str)
