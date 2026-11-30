@@ -666,7 +666,11 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                     "schema_version": "1.0.0",
                     "project": {"project_id": "synthetic-source-revision", "source_format": "docx"},
                     "compilation_status": "NEEDS_REVIEW",
-                    "systems": [], "models": [], "method": {},
+                    "systems": [], "models": [{
+                        "model_type": "MOLECULE",
+                        "status": "UNCONFIRMED",
+                        "evidence_ids": ["ev-source-1"],
+                    }], "method": {},
                     "tasks": [{
                         "task_id": "SYNTHETIC_TEST-source-revision-task",
                         "name": "Verify source-resolution lineage for the synthetic research object",
@@ -827,7 +831,11 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                     "schema_version": "1.0.0",
                     "project": {"project_id": "synthetic-approval", "source_format": "docx"},
                     "compilation_status": "NEEDS_REVIEW",
-                    "systems": [], "models": [], "method": {}, "tasks": [],
+                    "systems": [], "models": [{
+                        "model_type": "MOLECULE",
+                        "status": "UNCONFIRMED",
+                        "evidence_ids": ["ev-approval-docx"],
+                    }], "method": {}, "tasks": [],
                     "source_document": {
                         "file_name": "synthetic-frozen.docx",
                         "sha256": frozen_sha,
@@ -919,9 +927,12 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                     and item.get("category") == "OWNER_CONFIRMATION_REQUIRED"
                     and item.get("blocks_evidence_review") is True
                 ]
-                self.assertEqual(len(identity_items), 1, msg=json.dumps(
-                    parent_review.get("gate") or parent_review.get("diagnostics"), ensure_ascii=False
-                ))
+                self.assertEqual(len(identity_items), 1, msg=json.dumps({
+                    "gate": parent_review.get("gate") or parent_review.get("diagnostics"),
+                    "result_keys": sorted(parent_review.keys()),
+                    "package_review_items": (parent_review.get("package") or {}).get("review_items", []),
+                    "stage_outputs": pipeline.lifecycle.stage(parent_id, "EVIDENCE_REVIEW").get("outputs"),
+                }, ensure_ascii=False, default=str))
                 pipeline.approve_evidence_review_owner(
                     parent_id,
                     field_path="source_document.identity",
