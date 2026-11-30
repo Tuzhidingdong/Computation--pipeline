@@ -299,7 +299,7 @@ def test_finite_cluster_component_plan_preserves_owner_intake_source_identity():
         "source_type": "owner_intake",
         "source_uri": "SYNTHETIC_TEST-intake.toml",
         "source_sha256": DOCX_SHA,
-        "locator": {"kind": "line", "value": "systems.Cu-20.cluster.formula:17"},
+        "locator": {"kind": "record", "value": "line=17;field=systems.Cu-20.cluster.formula"},
     })
     planning_input["evidence_refs"] = [owner_evidence]
     planning_input["project"]["frozen_docx_sha256"] = None
