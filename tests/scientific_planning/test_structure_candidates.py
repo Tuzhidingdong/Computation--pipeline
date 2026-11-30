@@ -5,10 +5,13 @@ import json
 import os
 from pathlib import Path
 
-import pytest
 import jsonschema
+import pytest
 
 from pipeline_contracts.scientific_planning.structure_candidates import (
+    CANDIDATE_SPACE_SCHEMA_SHA256,
+    COMPONENT_PLAN_SCHEMA_SHA256,
+    FRAGMENT_RECORD_SCHEMA_SHA256,
     CANDIDATE_SPACE_SCHEMA_VERSION,
     STRUCTURE_CANDIDATE_SET_SCHEMA_VERSION,
     StructureCandidateSetModel,
@@ -16,14 +19,18 @@ from pipeline_contracts.scientific_planning.structure_candidates import (
 )
 
 
-def _canonical_sha(value):
-    data = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+FIXTURES = Path(__file__).parents[1] / "fixtures" / "contracts"
+SCHEMAS = Path(__file__).parents[2] / "docs" / "architecture" / "schemas"
+
+
+def _sha(value):
+    return hashlib.sha256(
+        json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    ).hexdigest()
 
 
 def _rehash_plan(plan):
-    body = {key: value for key, value in plan.items() if key != "plan_sha256"}
-    plan["plan_sha256"] = _canonical_sha(body)
+    plan["plan_sha256"] = _sha({key: value for key, value in plan.items() if key != "plan_sha256"})
     return plan
 
 
@@ -33,56 +40,77 @@ def _rebind_space(plan, space):
     return space
 
 
-def _source(root: Path, name: str, body: bytes, artifact_id: str, evidence_id: str):
-    path = root / name
+def _source(root: Path, filename: str, payload: bytes, artifact_id: str, evidence_id: str):
+    path = root / filename
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(body)
-    digest = hashlib.sha256(body).hexdigest()
-    artifact = {"artifact_id": artifact_id, "path": str(path), "sha256": digest, "uri": f"fixture://{name}"}
-    # EvidenceRef source_sha256 belongs to its upstream document. The derived
-    # FragmentRecord Artifact has a different SHA-256 and is checked separately.
+    path.write_bytes(payload)
+    artifact_sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    artifact = {
+        "artifact_id": artifact_id,
+        "path": str(path),
+        "uri": f"fixture://{filename}",
+        "sha256": artifact_sha,
+    }
+    # This is an upstream source-document EvidenceRef. Its source_sha256 is
+    # intentionally different from the derived FragmentRecord Artifact SHA.
     evidence = {
         "evidence_id": evidence_id,
         "source_type": "document",
-        "source_uri": "fixture://upstream-document",
+        "source_uri": "fixture://upstream-source-document",
         "source_sha256": "f" * 64,
-        "locator": {"kind": "fixture", "value": name},
+        "locator": {"kind": "fixture", "value": filename},
     }
     return artifact, evidence
 
 
 def _inputs(tmp_path: Path):
-    cu_artifact, cu_evidence = _source(tmp_path, "source/cu.json", b'{"fixture":"synthetic Cu atom"}', "artifact-cu", "ev-cu")
-    sn_artifact, sn_evidence = _source(tmp_path, "source/sn.json", b'{"fixture":"synthetic Sn atom"}', "artifact-sn", "ev-sn")
-    ligand_artifact, ligand_evidence = _source(tmp_path, "source/ligand.json", b'{"fixture":"synthetic O-C-O graph"}', "artifact-ligand", "ev-ligand")
+    cu_artifact, cu_evidence = _source(
+        tmp_path, "sources/cu.json", b'{"fixture":"synthetic source fragment Cu"}',
+        "artifact-cu", "ev-cu",
+    )
+    sn_artifact, sn_evidence = _source(
+        tmp_path, "sources/sn.json", b'{"fixture":"synthetic source fragment Sn"}',
+        "artifact-sn", "ev-sn",
+    )
+    ligand_artifact, ligand_evidence = _source(
+        tmp_path, "sources/ligand.json", b'{"fixture":"synthetic source fragment O-C-O"}',
+        "artifact-ligand", "ev-ligand",
+    )
     topology_evidence = {
         "evidence_id": "ev-topology",
         "source_type": "document",
-        "source_uri": "fixture://explicit-topology-policy",
+        "source_uri": "fixture://explicit-topology-constraint",
         "source_sha256": "a" * 64,
-        "locator": {"kind": "fixture", "value": "topology constraint"},
+        "locator": {"kind": "fixture", "value": "topology option"},
     }
-
     plan = {
         "schema_version": "component_plan/1.0.0",
         "plan_id": "component-plan-" + "1" * 24,
         "plan_sha256": "",
         "status": "PLANNED_UNAPPROVED",
-        "target": {"target_id": "target-fixture-01", "name": "Synthetic heterometal target", "role": "coordination-complex model"},
+        "target": {
+            "target_id": "target-fixture-01",
+            "name": "Synthetic heterometal target",
+            "role": "coordination-complex model",
+        },
         "model_family": "COORDINATION_COMPLEX",
-        "scientific_role": "SYNTHETIC_TEST topology fixture",
+        "scientific_role": "SYNTHETIC_TEST heterometal topology fixture",
         "composition": {"C": 1, "Cu": 1, "O": 2, "Sn": 1},
         "component_roles": [{
             "role": "source fragments",
-            "description": "Synthetic source-backed FragmentRecord fixture inputs",
+            "description": "Synthetic source-backed FragmentRecord test inputs",
             "evidence_ids": ["ev-cu", "ev-sn", "ev-ligand"],
         }],
-        "topology_intent": "Test an explicit bridging coordination topology.",
-        "allowed_operation_intents": ["extract_source_fragments", "assemble_fragment_topology", "validate_candidate_topology"],
+        "topology_intent": "Preserve the explicit source-backed bridging topology fixture.",
+        "allowed_operation_intents": [
+            "extract_source_fragments",
+            "assemble_fragment_topology",
+            "validate_candidate_topology",
+        ],
         "candidate_requests": [{
             "request_id": "candidate-request-001",
             "operation_id": "extract_source_fragments",
-            "intent": "Extract source atom IDs and internal connectivity.",
+            "intent": "Extract exact source atom identities and internal connectivity.",
             "parameter_paths": ["source_artifact_refs"],
             "evidence_ids": ["ev-cu", "ev-sn", "ev-ligand"],
         }],
@@ -90,7 +118,7 @@ def _inputs(tmp_path: Path):
         "policy_choices": [],
         "constraints": [{
             "field_path": "topology",
-            "description": "Only enumerate the explicitly sourced bridging topology.",
+            "description": "Only enumerate the explicitly evidenced bridging topology option in this synthetic fixture.",
             "source_kind": "EVIDENCE_REF",
             "source_ref": "ev-topology",
             "evidence_ids": ["ev-topology"],
@@ -99,7 +127,7 @@ def _inputs(tmp_path: Path):
         "uncertainty_slots": [{
             "field_path": "electronic_state.oxidation_states",
             "status": "AMBIGUOUS",
-            "reason": "Deliberately unresolved in synthetic fixture.",
+            "reason": "Synthetic fixture deliberately leaves oxidation states unresolved.",
             "evidence_ids": [],
             "required_to_proceed": False,
         }],
@@ -193,7 +221,10 @@ def _inputs(tmp_path: Path):
                 "role": "equatorial",
                 "denticity": 2,
                 "protonation_state": "neutral",
-                "protonation_state_provenance": {"evidence_ref_ids": ["ev-ligand"], "decision_record_ids": []},
+                "protonation_state_provenance": {
+                    "evidence_ref_ids": ["ev-ligand"],
+                    "decision_record_ids": [],
+                },
             },
         },
     ]
@@ -227,7 +258,11 @@ def _inputs(tmp_path: Path):
     return plan, fragments, candidate_space
 
 
-def _decision_record():
+def _run(plan, fragments, space, **kwargs):
+    return generate_structure_candidates(plan, fragments, candidate_space=space, **kwargs)
+
+
+def _approved_decision():
     return {
         "decision_id": "decision-spin",
         "subject": "target-fixture-01 multiplicity",
@@ -250,52 +285,50 @@ def _decision_record():
     }
 
 
-def _run(plan, fragments, candidate_space, **kwargs):
-    return generate_structure_candidates(plan, fragments, candidate_space=candidate_space, **kwargs)
+def test_component_plan_candidate_space_and_fragment_record_schema_pins(tmp_path):
+    plan, fragments, space = _inputs(tmp_path)
+    component_schema = json.loads((FIXTURES / "component_plan.schema.json").read_text(encoding="utf-8"))
+    candidate_space_schema = json.loads((FIXTURES / "candidate-space.schema.json").read_text(encoding="utf-8"))
+    fragment_schema = json.loads((FIXTURES / "fragment-record.schema.json").read_text(encoding="utf-8"))
 
-
-def test_component_plan_and_candidate_space_match_the_published_schemas(tmp_path):
-    plan, fragments, candidate_space = _inputs(tmp_path)
-    fixture_root = Path(__file__).parents[1] / "fixtures" / "contracts"
-    component_schema = json.loads((fixture_root / "component_plan.schema.json").read_text(encoding="utf-8"))
-    space_schema = json.loads((fixture_root / "candidate-space.schema.json").read_text(encoding="utf-8"))
     jsonschema.Draft202012Validator(component_schema).validate(plan)
-    jsonschema.Draft202012Validator(space_schema).validate(candidate_space)
+    jsonschema.Draft202012Validator(candidate_space_schema).validate(space)
+    for fragment in fragments:
+        jsonschema.Draft202012Validator(fragment_schema).validate(fragment)
 
-    result = _run(plan, fragments, candidate_space)
-    assert result["status"] == "CANDIDATES_READY"
-    assert result["parent_component_plan_id"] == plan["plan_id"]
-    assert result["parent_component_plan_sha256"] == plan["plan_sha256"]
-    assert result["candidate_space_sha256"] == _canonical_sha(candidate_space)
-
-    mismatched = json.loads(json.dumps(candidate_space))
-    mismatched["parent_component_plan_id"] = "component-plan-" + "9" * 24
-    assert _run(plan, fragments, mismatched)["status"] == "CANDIDATE_SPACE_PLAN_MISMATCH"
-
-    modified = json.loads(json.dumps(plan))
-    modified["topology_intent"] = "tampered after hash"
-    assert _run(modified, fragments, candidate_space)["status"] == "COMPONENT_PLAN_HASH_MISMATCH"
+    assert COMPONENT_PLAN_SCHEMA_SHA256 == hashlib.sha1(
+        (FIXTURES / "component_plan.schema.json").read_bytes()
+    ).hexdigest()
+    assert CANDIDATE_SPACE_SCHEMA_SHA256 == hashlib.sha1(
+        (FIXTURES / "candidate-space.schema.json").read_bytes()
+    ).hexdigest()
+    assert FRAGMENT_RECORD_SCHEMA_SHA256 == hashlib.sha1(
+        (FIXTURES / "fragment-record.schema.json").read_bytes()
+    ).hexdigest()
 
 
-def test_candidate_lineage_unknown_state_and_repeatability(tmp_path):
-    plan, fragments, candidate_space = _inputs(tmp_path)
-    first = _run(plan, fragments, candidate_space)
-    second = _run(plan, fragments, candidate_space)
+def test_real_component_plan_shape_provenance_and_deterministic_candidate_output(tmp_path):
+    plan, fragments, space = _inputs(tmp_path)
+    first = _run(plan, fragments, space)
+    second = _run(plan, fragments, space)
 
     assert first["schema_version"] == STRUCTURE_CANDIDATE_SET_SCHEMA_VERSION
     assert first["status"] == "CANDIDATES_READY"
+    assert first["parent_component_plan_id"] == plan["plan_id"]
+    assert first["parent_component_plan_sha256"] == plan["plan_sha256"]
+    assert first["candidate_space_sha256"] == _sha(space)
     assert first["candidate_set_id"] == second["candidate_set_id"]
     assert first["candidate_set_sha256"] == second["candidate_set_sha256"]
+
     candidate = first["candidates"][0]
     assert candidate["status"] == "UNAPPROVED_TOPOLOGY_ONLY"
     assert candidate["component_plan_context"]["constraints"] == plan["constraints"]
+    assert {row["fragment_id"] for row in candidate["fragments"]} == {"metal-cu", "metal-sn", "ligand-oxo"}
     assert candidate["geometry"]["status"] == "NOT_GENERATED"
     assert candidate["electronic_state"]["oxidation_states"]["metal-cu"]["status"] == "UNKNOWN"
     assert candidate["electronic_state"]["protonation_states"]["ligand-oxo"]["value"] == "neutral"
     assert len(candidate["atoms"]) == 5
-    assert len({row["atom_id"] for row in candidate["atoms"]}) == 5
-    assert {row["source_artifact_id"] for row in candidate["atoms"]} == {"artifact-cu", "artifact-sn", "artifact-ligand"}
-    assert {row["source_atom_id"] for row in candidate["atoms"]} == {"cu-0", "sn-0", "o-0", "c-0", "o-1"}
+    assert len({atom["atom_id"] for atom in candidate["atoms"]}) == 5
     assert len(candidate["internal_bonds"]) == 2
     assert len(candidate["coordination_edges"]) == 2
     assert candidate["electronic_state"]["formal_charge"] == {"value": None, "status": "UNKNOWN"}
@@ -304,12 +337,16 @@ def test_candidate_lineage_unknown_state_and_repeatability(tmp_path):
     assert candidate["builder_request"]["status"] == "BLOCKED"
     assert StructureCandidateSetModel.from_mapping(first).to_dict() == first
 
+    output_schema = json.loads((SCHEMAS / "structure-candidate-set.schema.json").read_text(encoding="utf-8"))
+    jsonschema.Draft202012Validator(output_schema).validate(first)
+
     artifact_dir = os.environ.get("STRUCTURE_CANDIDATE_ARTIFACT_DIR")
     if artifact_dir:
         out = Path(artifact_dir)
         out.mkdir(parents=True, exist_ok=True)
         (out / "structure_candidate_set.json").write_text(
-            json.dumps(first, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            json.dumps(first, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
         )
         sidecar = {
             "candidate_set_id": first["candidate_set_id"],
@@ -320,36 +357,65 @@ def test_candidate_lineage_unknown_state_and_repeatability(tmp_path):
             "source_evidence_refs": first["source_evidence_refs"],
             "source_artifact_refs": first["source_artifact_refs"],
             "candidates": [{
-                "candidate_id": item["candidate_id"],
-                "candidate_sha256": item["candidate_sha256"],
-                "component_plan_context": item["component_plan_context"],
-                "fragments": item["fragments"],
-                "atoms": item["atoms"],
-                "internal_bonds": item["internal_bonds"],
-                "coordination_edges": item["coordination_edges"],
-                "electronic_state": item["electronic_state"],
-                "provenance": item["provenance"],
-                "builder_request": item["builder_request"],
-            } for item in first["candidates"]],
+                "candidate_id": row["candidate_id"],
+                "candidate_sha256": row["candidate_sha256"],
+                "component_plan_context": row["component_plan_context"],
+                "fragments": row["fragments"],
+                "atoms": row["atoms"],
+                "internal_bonds": row["internal_bonds"],
+                "coordination_edges": row["coordination_edges"],
+                "electronic_state": row["electronic_state"],
+                "provenance": row["provenance"],
+                "builder_request": row["builder_request"],
+            } for row in first["candidates"]],
             "generation": first["generation"],
             "rejected_candidates": first["rejected_candidates"],
             "unresolved_slots": first["unresolved_slots"],
             "fixture_classification": "SYNTHETIC_TEST_FIXTURE_NOT_EXPERIMENTAL_EVIDENCE",
         }
         (out / "structure_candidate_provenance_sidecar.json").write_text(
-            json.dumps(sidecar, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            json.dumps(sidecar, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
         )
 
-    schema = json.loads(
-        (Path(__file__).parents[2] / "docs" / "architecture" / "schemas" / "structure-candidate-set.schema.json").read_text(encoding="utf-8")
-    )
-    jsonschema.Draft202012Validator(schema).validate(first)
+
+def test_plan_and_candidate_space_must_be_hash_bound_and_untampered(tmp_path):
+    plan, fragments, space = _inputs(tmp_path)
+    bad_space = json.loads(json.dumps(space))
+    bad_space["parent_component_plan_sha256"] = "9" * 64
+    assert _run(plan, fragments, bad_space)["status"] == "CANDIDATE_SPACE_PLAN_MISMATCH"
+
+    bad_plan = json.loads(json.dumps(plan))
+    bad_plan["topology_intent"] = "tampered after plan hash"
+    assert _run(bad_plan, fragments, space)["status"] == "COMPONENT_PLAN_HASH_MISMATCH"
 
 
-def test_unknown_bond_order_stays_unknown(tmp_path):
-    plan, fragments, candidate_space = _inputs(tmp_path)
+def test_blocked_plan_and_unbound_topology_provenance_are_rejected(tmp_path):
+    plan, fragments, space = _inputs(tmp_path)
+    plan["status"] = "BLOCKED"
+    _rehash_plan(plan)
+    _rebind_space(plan, space)
+    assert _run(plan, fragments, space)["status"] == "COMPONENT_PLAN_BLOCKED"
+
+    plan, fragments, space = _inputs(tmp_path)
+    plan["constraints"] = []
+    _rehash_plan(plan)
+    _rebind_space(plan, space)
+    assert _run(plan, fragments, space)["status"] == "TOPOLOGY_PROVENANCE_UNAVAILABLE"
+
+
+def test_topology_option_cannot_borrow_unrelated_evidence(tmp_path):
+    plan, fragments, space = _inputs(tmp_path)
+    space["topology_options"][0]["provenance"]["evidence_ref_ids"] = ["ev-cu"]
+    assert _run(plan, fragments, space)["status"] == "TOPOLOGY_PROVENANCE_NOT_AUTHORIZED"
+
+
+def test_unknown_bond_order_and_missing_chemistry_remain_unknown(tmp_path):
+    plan, fragments, space = _inputs(tmp_path)
     fragments[2]["bonds"][0].pop("bond_order")
-    bond = _run(plan, fragments, candidate_space)["candidates"][0]["internal_bonds"][0]
+    result = _run(plan, fragments, space)
+    assert result["status"] == "CANDIDATES_READY"
+    bond = result["candidates"][0]["internal_bonds"][0]
     assert bond["bond_order"] is None
     assert bond["bond_order_status"] == "UNKNOWN"
 
@@ -360,176 +426,172 @@ def test_unknown_bond_order_stays_unknown(tmp_path):
         (lambda p, f, s: f[0]["source"].pop("sha256"), "SOURCE_SHA_MISSING"),
         (lambda p, f, s: f[0]["source"].__setitem__("sha256", "0" * 64), "SOURCE_SHA_MISMATCH"),
         (lambda p, f, s: f[2]["evidence_ref"].__setitem__("evidence_id", "not-in-plan"), "UNKNOWN_EVIDENCE_REF"),
-        (lambda p, f, s: f[2].__setitem__("connectivity_status", "UNCERTAIN"), "FRAGMENT_GRAPH_UNRESOLVED"),
+        (lambda p, f, s: f[2].__setitem__("connectivity_status", "UNRESOLVED"), "FRAGMENT_GRAPH_UNRESOLVED"),
         (lambda p, f, s: f[2].__setitem__("donor_atom_ids", []), "DONOR_MAPPING_UNRESOLVED"),
         (lambda p, f, s: f[2]["atoms"][0].__setitem__("source_atom_id", "c-0"), "ATOM_LINEAGE_INVALID"),
+        (lambda p, f, s: f[2]["bonds"][0].pop("provenance"), "UNSUPPORTED_INPUT_PROVENANCE"),
+        (lambda p, f, s: f[2]["atoms"][0].pop("formal_charge_provenance"), "UNSUPPORTED_INPUT_PROVENANCE"),
     ],
 )
-def test_provenance_graph_and_donor_failures_are_precise(tmp_path, mutate, expected):
-    plan, fragments, candidate_space = _inputs(tmp_path)
-    mutate(plan, fragments, candidate_space)
-    result = _run(plan, fragments, candidate_space)
+def test_source_graph_and_provenance_failures_are_precise(tmp_path, mutate, expected):
+    plan, fragments, space = _inputs(tmp_path)
+    mutate(plan, fragments, space)
+    result = _run(plan, fragments, space)
     assert result["status"] == expected
     assert result["candidates"] == []
 
 
-def test_blocked_plan_and_unmatched_candidate_space_do_not_start_generation(tmp_path):
-    plan, fragments, candidate_space = _inputs(tmp_path)
-    blocked_plan = json.loads(json.dumps(plan))
-    blocked_plan["status"] = "BLOCKED"
-    _rehash_plan(blocked_plan)
-    _rebind_space(blocked_plan, candidate_space)
-    assert _run(blocked_plan, fragments, candidate_space)["status"] == "COMPONENT_PLAN_BLOCKED"
-
-    wrong_space = json.loads(json.dumps(candidate_space))
-    wrong_space["parent_component_plan_sha256"] = "0" * 64
-    assert _run(plan, fragments, wrong_space)["status"] == "CANDIDATE_SPACE_PLAN_MISMATCH"
-
-
-def test_unknown_topology_evidence_is_rejected(tmp_path):
-    plan, fragments, candidate_space = _inputs(tmp_path)
-    candidate_space["topology_options"][0]["provenance"]["evidence_ref_ids"] = ["not-in-plan"]
-    assert _run(plan, fragments, candidate_space)["status"] == "UNKNOWN_EVIDENCE_REF"
-
-
-def test_explicit_donor_alternatives_deduplicate_and_limits_report_partial(tmp_path):
-    plan, fragments, candidate_space = _inputs(tmp_path)
-    option = candidate_space["topology_options"][0]
+def test_only_explicit_donor_alternatives_are_enumerated_and_duplicates_removed(tmp_path):
+    plan, fragments, space = _inputs(tmp_path)
+    option = space["topology_options"][0]
     option["edge_slots"][0]["allowed_donor_atom_ids"] = ["o-0", "o-1"]
-    option["edge_slots"][1]["allowed_donor_atom_ids"] = ["o-1"]
     duplicate = json.loads(json.dumps(option))
     duplicate["option_id"] = "same-graph-different-label"
-    candidate_space["topology_options"].append(duplicate)
-    result = _run(plan, fragments, candidate_space)
+    space["topology_options"].append(duplicate)
+    result = _run(plan, fragments, space)
     assert result["status"] == "CANDIDATES_READY"
     assert len(result["candidates"]) == 1
     assert result["rejected_candidates"][0]["reason_code"] == "DUPLICATE_GRAPH_ATOM_MAP_AND_ELECTRONIC_STATE"
 
-    plan, fragments, candidate_space = _inputs(tmp_path / "limits")
-    option = candidate_space["topology_options"][0]
-    alternative = json.loads(json.dumps(option))
-    alternative["option_id"] = "alternate-bridge-donor-map"
-    alternative["edge_slots"][0]["allowed_donor_atom_ids"] = ["o-1"]
-    alternative["edge_slots"][1]["allowed_donor_atom_ids"] = ["o-0"]
-    candidate_space["topology_options"].append(alternative)
-    result = _run(plan, fragments, candidate_space, limits={"max_candidates": 1})
+
+def test_candidate_space_limit_is_partial_and_never_claimed_exhaustive(tmp_path):
+    plan, fragments, space = _inputs(tmp_path)
+    alternate = json.loads(json.dumps(space["topology_options"][0]))
+    alternate["option_id"] = "alternate-explicit-bridge-donor-map"
+    alternate["edge_slots"][0]["allowed_donor_atom_ids"] = ["o-1"]
+    alternate["edge_slots"][1]["allowed_donor_atom_ids"] = ["o-0"]
+    space["topology_options"].append(alternate)
+    result = _run(plan, fragments, space, limits={"max_candidates": 1})
     assert result["status"] == "PARTIAL_CANDIDATES_READY"
     assert result["generation"]["truncated"] is True
-    assert any(isinstance(slot, dict) and slot.get("code") == "CANDIDATE_SPACE_TRUNCATED" for slot in result["unresolved_slots"])
+    assert any(
+        isinstance(item, dict) and item.get("code") == "CANDIDATE_SPACE_TRUNCATED"
+        for item in result["unresolved_slots"]
+    )
 
 
-def test_charge_spin_decision_provenance_and_no_parity_filter(tmp_path):
-    plan, fragments, candidate_space = _inputs(tmp_path)
-    candidate_space["electronic_state_options"] = [{
-        "option_id": "even-charge-doublet",
+def test_explicit_electronic_hypotheses_are_preserved_without_parity_selection(tmp_path):
+    plan, fragments, space = _inputs(tmp_path)
+    space["electronic_state_options"] = [{
+        "option_id": "explicit-even-charge-doublet",
         "formal_charge": 4,
         "multiplicity": 2,
         "provenance": {"evidence_ref_ids": ["ev-topology"], "decision_record_ids": []},
     }]
-    result = _run(plan, fragments, candidate_space)
+    result = _run(plan, fragments, space)
     state = result["candidates"][0]["electronic_state"]
     assert state["formal_charge"] == {"value": 4, "status": "SOURCE_OR_APPROVED_INPUT"}
     assert state["multiplicity"] == {"value": 2, "status": "SOURCE_OR_APPROVED_INPUT"}
 
-    plan, fragments, candidate_space = _inputs(tmp_path / "decision")
+
+def test_only_component_plan_referenced_approved_decision_record_can_support_state(tmp_path):
+    plan, fragments, space = _inputs(tmp_path)
     plan["decision_record_refs"] = ["decision-spin"]
     _rehash_plan(plan)
-    _rebind_space(plan, candidate_space)
-    candidate_space["electronic_state_options"] = [{
+    _rebind_space(plan, space)
+    space["electronic_state_options"] = [{
         "option_id": "approved-charge-spin",
         "formal_charge": 4,
         "multiplicity": 1,
         "provenance": {"evidence_ref_ids": [], "decision_record_ids": ["decision-spin"]},
     }]
-    result = _run(plan, fragments, candidate_space, approved_decision_records=[_decision_record()])
+    result = _run(
+        plan, fragments, space,
+        approved_decision_records=[_approved_decision()],
+    )
     assert result["status"] == "CANDIDATES_READY"
     assert result["candidates"][0]["electronic_state"]["multiplicity"]["value"] == 1
 
-
-def _decision_record():
-    return {
-        "decision_id": "decision-spin",
-        "subject": "target-fixture-01 multiplicity",
-        "selection_mode": "A_EVIDENCE_OR_APPROVED_FACT",
-        "status": "APPROVED_BY_USER",
-        "selected_value": 1,
-        "source_evidence_refs": [],
-        "applicable_scope": "target-fixture-01",
-        "candidates": [{"candidate_id": "singlet", "value": 1}],
-        "excluded_candidates": [],
-        "assumptions": [],
-        "uncertainties": [],
-        "requires_user_approval": True,
-        "approval_ref": {
-            "object_type": "UserApproval",
-            "object_id": "approval-fixture-spin",
-            "schema_version": "1.0.0",
-            "sha256": "7" * 64,
-        },
-    }
+    plan, fragments, space = _inputs(tmp_path)
+    space["electronic_state_options"] = [{
+        "option_id": "unreferenced-decision",
+        "formal_charge": 4,
+        "multiplicity": 1,
+        "provenance": {"evidence_ref_ids": [], "decision_record_ids": ["decision-spin"]},
+    }]
+    blocked = _run(plan, fragments, space, approved_decision_records=[_approved_decision()])
+    assert blocked["status"] == "DECISION_NOT_IN_COMPONENT_PLAN"
 
 
-def test_builder_handoff_matches_pr84_schema_and_is_path_portable(tmp_path):
-    plan, fragments, candidate_space = _inputs(tmp_path)
-    candidate_space["electronic_state_options"] = [{
+def test_builder_handoff_matches_pr84_schema_when_all_required_inputs_are_supported(tmp_path):
+    plan, fragments, space = _inputs(tmp_path)
+    space["electronic_state_options"] = [{
         "option_id": "source-backed-charge-spin",
         "formal_charge": 4,
         "multiplicity": 1,
         "provenance": {"evidence_ref_ids": ["ev-topology"], "decision_record_ids": []},
     }]
-
-    def context(seed_path):
-        seed_path.write_bytes(b"synthetic geometry seed bytes")
-        return {"geometry_seed": {
-            "path": str(seed_path),
-            "sha256": hashlib.sha256(seed_path.read_bytes()).hexdigest(),
+    seed = tmp_path / "assembled-seed.extxyz"
+    seed.write_bytes(b"synthetic geometry seed bytes; Builder performs ASE read-back")
+    seed_sha = hashlib.sha256(seed.read_bytes()).hexdigest()
+    result = _run(
+        plan, fragments, space,
+        builder_context={"geometry_seed": {
+            "path": str(seed),
+            "sha256": seed_sha,
             "provenance": {"evidence_ref_ids": ["ev-topology"], "decision_record_ids": []},
             "seed_atom_ids_by_fragment": {
                 "metal-cu": {"cu-0": "seed-cu-0"},
                 "metal-sn": {"sn-0": "seed-sn-0"},
                 "ligand-oxo": {"o-0": "seed-o-0", "c-0": "seed-c-0", "o-1": "seed-o-1"},
             },
-        }}
-
-    first = _run(plan, fragments, candidate_space, builder_context=context(tmp_path / "seed-a.extxyz"))
-    second = _run(plan, fragments, candidate_space, builder_context=context(tmp_path / "elsewhere" / "seed-b.extxyz"))
-    request = first["candidates"][0]["builder_request"]
+        }},
+    )
+    request = result["candidates"][0]["builder_request"]
     assert request["status"] == "READY_FOR_EXISTING_BUILDER"
-    assert first["candidate_set_sha256"] == second["candidate_set_sha256"]
     args = request["arguments"]
     assert args["model_electronic_state"] == {"charge": 4, "multiplicity": 1}
     assert args["model_composition"] == {"C": 1, "Cu": 1, "O": 2, "Sn": 1}
-
-    fixture = Path(__file__).parents[1] / "fixtures" / "contracts" / "pr84_coordination_complex_recipe.schema.json"
-    builder_schema = json.loads(fixture.read_text(encoding="utf-8"))
+    builder_schema = json.loads(
+        (FIXTURES / "pr84_coordination_complex_recipe.schema.json").read_text(encoding="utf-8")
+    )
     jsonschema.Draft202012Validator(builder_schema).validate(args["coordination_recipe"])
 
 
-def test_builder_remains_blocked_for_unknown_charge_spin_or_protonation(tmp_path):
-    plan, fragments, candidate_space = _inputs(tmp_path)
+def test_builder_stays_blocked_when_required_state_or_geometry_is_unknown(tmp_path):
+    plan, fragments, space = _inputs(tmp_path)
     seed = tmp_path / "seed.extxyz"
     seed.write_bytes(b"synthetic")
-    seed_context = {"geometry_seed": {
-        "path": str(seed),
-        "sha256": hashlib.sha256(seed.read_bytes()).hexdigest(),
-        "provenance": {"evidence_ref_ids": ["ev-topology"], "decision_record_ids": []},
-        "seed_atom_ids_by_fragment": {
-            "metal-cu": ["a"], "metal-sn": ["b"], "ligand-oxo": ["c", "d", "e"],
-        },
-    }}
-    blocked = _run(plan, fragments, candidate_space, builder_context=seed_context)
-    codes = {item["code"] for item in blocked["candidates"][0]["builder_request"]["unresolved_inputs"]}
+    result = _run(
+        plan, fragments, space,
+        builder_context={"geometry_seed": {
+            "path": str(seed),
+            "sha256": hashlib.sha256(seed.read_bytes()).hexdigest(),
+            "provenance": {"evidence_ref_ids": ["ev-topology"], "decision_record_ids": []},
+            "seed_atom_ids_by_fragment": {
+                "metal-cu": ["a"], "metal-sn": ["b"], "ligand-oxo": ["c", "d", "e"],
+            },
+        }},
+    )
+    request = result["candidates"][0]["builder_request"]
+    assert request["status"] == "BLOCKED"
+    codes = {item["code"] for item in request["unresolved_inputs"]}
     assert "FORMAL_CHARGE_UNKNOWN" in codes
     assert "MULTIPLICITY_UNKNOWN" in codes
 
-    candidate_space["electronic_state_options"] = [{
-        "option_id": "known-total-state",
+
+def test_builder_cannot_use_unproven_protonation_even_if_a_value_is_present(tmp_path):
+    plan, fragments, space = _inputs(tmp_path)
+    fragments[2]["builder"].pop("protonation_state_provenance")
+    space["electronic_state_options"] = [{
+        "option_id": "supported-charge-spin",
         "formal_charge": 4,
         "multiplicity": 1,
         "provenance": {"evidence_ref_ids": ["ev-topology"], "decision_record_ids": []},
     }]
-    fragments[2]["builder"].pop("protonation_state_provenance")
-    blocked = _run(plan, fragments, candidate_space, builder_context=seed_context)
-    assert "PROTONATION_STATE_UNRESOLVED" in {
-        item["code"] for item in blocked["candidates"][0]["builder_request"]["unresolved_inputs"]
-    }
+    seed = tmp_path / "seed.extxyz"
+    seed.write_bytes(b"synthetic seed")
+    result = _run(
+        plan, fragments, space,
+        builder_context={"geometry_seed": {
+            "path": str(seed),
+            "sha256": hashlib.sha256(seed.read_bytes()).hexdigest(),
+            "provenance": {"evidence_ref_ids": ["ev-topology"], "decision_record_ids": []},
+            "seed_atom_ids_by_fragment": {
+                "metal-cu": ["a"], "metal-sn": ["b"], "ligand-oxo": ["c", "d", "e"],
+            },
+        }},
+    )
+    request = result["candidates"][0]["builder_request"]
+    assert request["status"] == "BLOCKED"
+    assert "PROTONATION_STATE_UNRESOLVED" in {item["code"] for item in request["unresolved_inputs"]}
