@@ -111,14 +111,14 @@ _OUTPUT_SCHEMA: dict[str, Any] = {
         }},
         "topology_intent": {"type": ["string", "null"], "maxLength": 2000},
         "topology_evidence_ids": {"type": "array", "uniqueItems": True, "items": {"type": "string"}},
-        "allowed_operation_intents": {"type": "array", "uniqueItems": True, "maxItems": 32, "items": {"type": "string"}},
+        "allowed_operation_intents": {"type": "array", "uniqueItems": True, "maxItems": 32, "items": {"type": "string", "maxLength": 100}},
         "candidate_requests": {"type": "array", "maxItems": 32, "items": {
             "type": "object", "additionalProperties": False,
             "required": ["operation_id", "intent", "parameter_paths", "evidence_ids"],
             "properties": {
                 "operation_id": {"type": "string"},
                 "intent": {"type": "string", "minLength": 1, "maxLength": 1000},
-                "parameter_paths": {"type": "array", "uniqueItems": True, "items": {"type": "string"}},
+                "parameter_paths": {"type": "array", "maxItems": 64, "uniqueItems": True, "items": {"type": "string", "minLength": 1, "maxLength": 160}},
                 "evidence_ids": {"type": "array", "minItems": 1, "uniqueItems": True, "items": {"type": "string"}},
             },
         }},
@@ -126,7 +126,7 @@ _OUTPUT_SCHEMA: dict[str, Any] = {
             "type": "object", "additionalProperties": False,
             "required": ["field_path", "description", "source_kind", "source_ref", "evidence_ids"],
             "properties": {
-                "field_path": {"type": "string", "minLength": 1},
+                "field_path": {"type": "string", "minLength": 1, "maxLength": 200},
                 "description": {"type": "string", "minLength": 1, "maxLength": 1000},
                 "source_kind": {"enum": ["EVIDENCE_REF", "APPROVED_POLICY", "PROFILE", "INVENTORY"]},
                 "source_ref": {"type": "string", "minLength": 1},
@@ -137,7 +137,7 @@ _OUTPUT_SCHEMA: dict[str, Any] = {
             "type": "object", "additionalProperties": False,
             "required": ["field_path", "status", "reason", "evidence_ids", "required_to_proceed"],
             "properties": {
-                "field_path": {"type": "string", "minLength": 1},
+                "field_path": {"type": "string", "minLength": 1, "maxLength": 200},
                 "status": {"enum": ["MISSING", "AMBIGUOUS", "CONFLICTING"]},
                 "reason": {"type": "string", "minLength": 1, "maxLength": 1000},
                 "evidence_ids": {"type": "array", "uniqueItems": True, "items": {"type": "string"}},
@@ -351,8 +351,8 @@ def _environment_transport() -> tuple[SemanticTransport | None, list[str]]:
     if missing:
         return None, missing
     parsed = urllib.parse.urlparse(endpoint)
-    if parsed.scheme != "https" or not parsed.netloc:
-        return None, ["PIPELINE_SEMANTIC_LLM_ENDPOINT must be an HTTPS URL"]
+    if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
+        return None, ["PIPELINE_SEMANTIC_LLM_ENDPOINT must be an HTTPS URL without embedded credentials"]
     if any(ord(char) < 32 for char in endpoint + model):
         return None, ["provider endpoint/model contains control characters"]
 
@@ -375,7 +375,15 @@ def _environment_transport() -> tuple[SemanticTransport | None, list[str]]:
             "Accept": "application/json",
         }, method="POST")
         context = ssl.create_default_context()
-        with urllib.request.urlopen(req, timeout=30, context=context) as response:
+        class _NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        opener = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=context),
+            _NoRedirect(),
+        )
+        with opener.open(req, timeout=30) as response:
             raw = response.read(131073)
             if len(raw) > 131072:
                 raise ValueError("semantic provider response exceeds 128 KiB")
@@ -535,6 +543,13 @@ def compile_component_plan(
             blockers.append({"code": "SEMANTIC_DECISION_NOT_APPROVED", "message": "Only finalized APPROVED_BY_USER DecisionRecords may enter semantic context."})
             continue
         decision_id = str(decision.get("decision_id"))
+        existing_decision = decision_records_by_id.get(decision_id)
+        if existing_decision is not None and existing_decision != dict(decision):
+            blockers.append({
+                "code": "SEMANTIC_DECISION_CONFLICT",
+                "message": f"DecisionRecord {decision_id!r} has conflicting approved definitions.",
+            })
+            continue
         decision_ids.add(decision_id)
         decision_records_by_id[decision_id] = dict(decision)
 
@@ -606,10 +621,10 @@ def compile_component_plan(
             "message": "Selected Inventory target cites EvidenceRefs absent from the current Manifest planning input.",
             "missing_evidence_ids": missing_target_evidence,
         })
-    if target.get("evidence_status") == "NOT_VERIFIED":
+    if not target_ref_ids or target.get("evidence_status") != "VERIFIED":
         return _blocked({
             "code": "SEMANTIC_TARGET_EVIDENCE_UNVERIFIED",
-            "message": "Selected Inventory target does not have a complete, verifiable source EvidenceRef set.",
+            "message": "Selected Inventory target has no complete, verifiable source EvidenceRef set.",
         })
     valid_target_evidence = target_evidence_ids
     input_artifacts = []
@@ -745,8 +760,17 @@ def compile_component_plan(
         for candidate in proposal.get("candidate_requests", []):
             if candidate["operation_id"] not in operation_ids:
                 raise ValueError(f"candidate request uses an operation not currently registered: {candidate['operation_id']}")
-            if any(_is_forbidden_key(token) for value in candidate.get("parameter_paths", []) for token in str(value).split(".")):
-                raise ValueError("candidate request parameter_paths may not identify atomistic or electronic-state fields")
+            for value in candidate.get("parameter_paths", []):
+                path_value = str(value)
+                parts = path_value.split(".")
+                if (
+                    not re.fullmatch(r"[A-Za-z0-9_.-]{1,160}", path_value)
+                    or "/" in path_value or "\\" in path_value
+                    or any(part in {"", ".", ".."} for part in parts)
+                ):
+                    raise ValueError("candidate request parameter_paths must be bounded dotted field paths, not arbitrary paths or commands")
+                if any(_is_forbidden_key(token) for token in parts):
+                    raise ValueError("candidate request parameter_paths may not identify atomistic or electronic-state fields")
         for constraint in proposal.get("constraints", []):
             kind, ref = constraint["source_kind"], constraint["source_ref"]
             valid_source = {
