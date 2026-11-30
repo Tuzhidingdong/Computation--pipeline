@@ -880,7 +880,7 @@ class ProjectPipeline:
         return {**self.status(run_id), "evidence_review": evidence_review}
 
     def _inherit_source_identity_owner_approvals(self, parent_run_id: str, child_run_id: str) -> list[dict]:
-        """Carry only an explicit approval of the identical Frozen DOCX into a direct child Run."""
+        """Rebind only unchanged source-identity/Profile-baseline approvals to a direct child Run."""
         from .scientific_planning.bundle import canonical_sha256
 
         parent_stage = self.lifecycle.stage(parent_run_id, "EVIDENCE_REVIEW")
@@ -917,22 +917,63 @@ class ProjectPipeline:
         ):
             return []
 
+        parent_overlay = parent_manifest.get("profile_overlay")
+        child_overlay = child_manifest.get("profile_overlay")
+        parent_overlay = parent_overlay if isinstance(parent_overlay, Mapping) else {}
+        child_overlay = child_overlay if isinstance(child_overlay, Mapping) else {}
+        parent_profile_values = parent_overlay.get("values")
+        child_profile_values = child_overlay.get("values")
+        parent_profile_values = parent_profile_values if isinstance(parent_profile_values, Mapping) else {}
+        child_profile_values = child_profile_values if isinstance(child_profile_values, Mapping) else {}
+        same_profile_identity = (
+            parent_overlay.get("source_kind") == "profile"
+            and child_overlay.get("source_kind") == "profile"
+            and str(parent_overlay.get("profile_source") or "") == str(child_overlay.get("profile_source") or "")
+            and str(parent_overlay.get("profile_version") or "") == str(child_overlay.get("profile_version") or "")
+            and bool(parent_overlay.get("profile_version"))
+        )
+
         inherited = []
-        for raw in parent_outputs.get("owner_approvals", []) if isinstance(parent_outputs.get("owner_approvals"), list) else []:
+        parent_approvals = parent_outputs.get("owner_approvals", [])
+        for raw in parent_approvals if isinstance(parent_approvals, list) else []:
             if not isinstance(raw, Mapping):
                 continue
             if (
                 str(raw.get("project_run_id") or "") != parent_run_id
-                or raw.get("field_path") != "source_document.identity"
                 or str(raw.get("status") or "").upper() != "OWNER_APPROVED"
                 or str(raw.get("manifest_sha256") or "").lower() != parent_sha
                 or str(raw.get("frozen_docx_sha256") or "").lower() != parent_docx_sha
-                or canonical_sha256(raw.get("selected_value")) != canonical_sha256({
-                    "file_name": parent_source.get("file_name"),
-                    "sha256": parent_docx_sha,
-                })
             ):
                 continue
+
+            field_path = str(raw.get("field_path") or "")
+            selected_value = raw.get("selected_value")
+            if field_path == "source_document.identity":
+                expected_value = {
+                    "file_name": parent_source.get("file_name"),
+                    "sha256": parent_docx_sha,
+                }
+                if canonical_sha256(selected_value) != canonical_sha256(expected_value):
+                    continue
+                source_kind = "inherited_source_identity"
+            elif field_path.startswith("profile_overlay.values.") and same_profile_identity:
+                profile_field = field_path[len("profile_overlay.values."):]
+                if (
+                    not profile_field
+                    or profile_field not in parent_profile_values
+                    or profile_field not in child_profile_values
+                    or canonical_sha256(parent_profile_values[profile_field])
+                       != canonical_sha256(child_profile_values[profile_field])
+                    or canonical_sha256(selected_value)
+                       != canonical_sha256(child_profile_values[profile_field])
+                ):
+                    continue
+                source_kind = "inherited_profile_baseline"
+            else:
+                # Scientific decisions, target scope, arbitrary Manifest edits and
+                # unrelated Owner approvals are never implicitly carried to a child.
+                continue
+
             record = dict(raw)
             record["manifest_sha256"] = child_sha
             record["frozen_docx_sha256"] = child_docx_sha
@@ -940,11 +981,12 @@ class ProjectPipeline:
             record["approval_id"] = "inherited-owner-" + canonical_sha256({
                 "parent_project_run_id": parent_run_id,
                 "child_project_run_id": child_run_id,
+                "field_path": field_path,
                 "parent_approval_id": raw.get("approval_id"),
                 "manifest_sha256": child_sha,
                 "frozen_docx_sha256": child_docx_sha,
             })[:20]
-            record["source_kind"] = "project_lifecycle.EVIDENCE_REVIEW.inherited_source_identity"
+            record["source_kind"] = f"project_lifecycle.EVIDENCE_REVIEW.{source_kind}"
             record["inherited_from_project_run_id"] = parent_run_id
             record["inherited_from_approval_id"] = str(raw.get("approval_id") or "")
             inherited.append(record)
