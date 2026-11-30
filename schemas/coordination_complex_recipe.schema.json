@@ -52,8 +52,20 @@
           "required": ["path", "sha256"],
           "properties": {
             "path": { "type": "string", "minLength": 1 },
-            "sha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" }
+            "sha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" },
+            "artifact_id": { "type": "string", "minLength": 1 },
+            "artifact_sha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" }
           },
+          "allOf": [
+            {
+              "if": { "required": ["artifact_id"] },
+              "then": { "required": ["artifact_sha256"] }
+            },
+            {
+              "if": { "required": ["artifact_sha256"] },
+              "then": { "required": ["artifact_id"] }
+            }
+          ],
           "additionalProperties": false
         },
         "evidence_binding": { "$ref": "#/$defs/EvidenceBinding" }
