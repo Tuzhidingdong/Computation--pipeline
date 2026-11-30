@@ -727,7 +727,7 @@ def build_structure_inventory(
                 if isinstance(source_field, str) else []
             )
             scoped_parent = ".".join(field_parts[:-1]) if len(field_parts) >= 3 else ""
-            normalise_scope_path = lambda value: re.sub(r"\\[\\d+\\]", "", str(value)).removeprefix("project_profile.").removeprefix("manifest.")
+            normalise_scope_path = lambda value: re.sub(r"\[\d+\]", "", str(value)).removeprefix("project_profile.").removeprefix("manifest.")
             source_paths = {
                 normalise_scope_path(source.get("source_path") or "")
                 for source in target["source_records"] if isinstance(source, Mapping)
