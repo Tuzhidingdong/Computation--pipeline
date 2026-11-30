@@ -372,7 +372,20 @@ def test_owner_intake_cu13_reaches_component_plan_candidate_pool_and_model_recip
         semantic_transport=lambda request: deepcopy(provider_output),
     )
 
-    assert result["status"] == "PLANNABLE_WITH_UNRESOLVED_CANDIDATES", result
+    assert result["status"] == "PLANNABLE_WITH_UNRESOLVED_CANDIDATES", {
+        "status": result.get("status"),
+        "recipe_schema": (result.get("model_recipe") or {}).get("schema_version"),
+        "recipe_status": (result.get("model_recipe") or {}).get("status"),
+        "construction_steps": (result.get("model_recipe") or {}).get("construction_steps"),
+        "component_plan_status": result.get("component_plan_status"),
+        "component_plan_result": result.get("component_plan_result"),
+        "candidate_pipeline_result": result.get("candidate_pipeline_result"),
+        "evidence_gaps": [
+            (item.get("code"), item.get("field_path"), item.get("message"))
+            for item in result.get("evidence_gaps", [])
+        ],
+        "implementation_gaps": result.get("implementation_gaps"),
+    }
     assert result["candidate_pipeline_result"]["status"] == "CANDIDATES_READY_SHAPE_UNRESOLVED"
     candidate_set = result["candidate_pipeline_result"]["candidate_set"]
     assert candidate_set["composition"] == {"Cu": 13}
