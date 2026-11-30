@@ -1,0 +1,6 @@
+﻿1_Cu20_support_motif C28 H20 Cu2 O20 status= NO_MATCH_FOUND http= 200 total= 0 returned= 0 truncated= False ids= [] 
+2_organic_ligand C7 H5 O5 status= NETWORK_BLOCKED http= None total= None returned= None truncated= None ids= [] URLError: <urlopen error [WinError 10054] 远程主机强迫关闭了一个现有的连接。>
+3_SnCu20_support_motif C28 H20 Cu O21 Sn status= NO_MATCH_FOUND http= 200 total= 0 returned= 0 truncated= False ids= [] 
+4_SnCu20_ligand_1 C7 H5 O5 status= NO_MATCH_FOUND http= 200 total= 0 returned= 0 truncated= False ids= [] 
+5_SnCu20_ligand_2 C7 H4 O5 status= NO_MATCH_FOUND http= 200 total= 0 returned= 0 truncated= False ids= [] 
+

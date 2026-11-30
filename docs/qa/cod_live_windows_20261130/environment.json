@@ -1,0 +1,37 @@
+{
+  "issue": "Tuzhidingdong/Computation--pipeline#75",
+  "role": "tester_only",
+  "connector_pr": 72,
+  "connector_branch": "feat/cod-experimental-structure-source-20261130",
+  "connector_sha": "fd93c41bd5d33c80016292b2379ff748a8c1cdd4",
+  "connector_status": "detached worktree, git status --porcelain empty, no commits",
+  "evidence_base_sha": "8b37fa336ae5aa2a056fe1dc2291ea1a467c7c1c",
+  "windows": "Windows 10 Enterprise G build 19044",
+  "python": "3.11.10",
+  "venv": "F:\\cp2k practical\\outputs\\cp_issue75_20261130\\venv311 (new, clean)",
+  "ase": "3.30.0",
+  "cod_http_client": "Python stdlib urllib (per requirements-cod-source.txt)",
+  "mofstructure": "NOT INSTALLED: pip install mofstructure==0.1.9.1 failed building pyzeo wheel",
+  "cod_endpoint": "https://www.crystallography.net/cod/result",
+  "cif_endpoint": "https://www.crystallography.net/cod/<COD_ID>.cif",
+  "pagination": "CLIENT_SIDE_SLICING_ONLY; COD REST documentation does not specify page/offset",
+  "queries": [
+    {"formula": "C28 H20 Cu2 O20", "status": "NO_MATCH_FOUND"},
+    {"formula": "C7 H5 O5", "status": "NO_MATCH_FOUND", "note": "transient WinError 10054 then HTTP 200 [] on retry"},
+    {"formula": "C28 H20 Cu O21 Sn", "status": "NO_MATCH_FOUND"},
+    {"formula": "C7 H5 O5", "status": "NO_MATCH_FOUND"},
+    {"formula": "C7 H4 O5", "status": "NO_MATCH_FOUND"}
+  ],
+  "cif_retrieval_cap": 30,
+  "cif_retrieved": 0,
+  "cod_hits": 0,
+  "overall_status": "NO_MATCH_FOUND",
+  "boundaries": {
+    "source_modified": false,
+    "pr_modified": false,
+    "pr_merged": false,
+    "cp2k_hpc_slurm": "NOT RUN",
+    "artifact_registered": false,
+    "analogue_substitution": false
+  }
+}

@@ -1,0 +1,13 @@
+﻿[
+  {
+    "attempt": 1,
+    "utc": "2026-11-30T07:27:41.863572+00:00",
+    "url": "https://www.crystallography.net/cod/result?format=json&formula=C7%20H5%20O5",
+    "status": "OK",
+    "http_status": 200,
+    "response_bytes": 4,
+    "json_parse": "OK",
+    "record_count": 0
+  }
+]
+

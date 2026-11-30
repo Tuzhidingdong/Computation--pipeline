@@ -1,0 +1,139 @@
+{
+  "schema_version": "1.0.0",
+  "project_id": "corr_dft_v4_1",
+  "source_database": "Crystallography Open Database",
+  "targets": [
+    {
+      "system_id": "Cu-20",
+      "support_motif": "[Cu2(C7H5O5)4]^0",
+      "motif_formula": "C28 H20 Cu2 O20",
+      "motif_composition": {
+        "Cu": 2.0,
+        "C": 28.0,
+        "H": 20.0,
+        "O": 20.0
+      },
+      "ligand_compositions": [
+        {
+          "formula": "C7 H5 O5",
+          "multiplicity": 4,
+          "composition": {
+            "C": 7.0,
+            "H": 5.0,
+            "O": 5.0
+          }
+        }
+      ],
+      "declared_source": "projects/corr_dft_v4_1/project_profile.json",
+      "name_or_smarts_available": false
+    },
+    {
+      "system_id": "SnCu-20",
+      "support_motif": "[CuSn(C7H5O5)2(C7H4O5)2(H2O)]^0",
+      "motif_formula": "C28 H20 Cu O21 Sn",
+      "motif_composition": {
+        "Cu": 1.0,
+        "Sn": 1.0,
+        "C": 28.0,
+        "H": 20.0,
+        "O": 21.0
+      },
+      "ligand_compositions": [
+        {
+          "formula": "C7 H5 O5",
+          "multiplicity": 2,
+          "composition": {
+            "C": 7.0,
+            "H": 5.0,
+            "O": 5.0
+          }
+        },
+        {
+          "formula": "C7 H4 O5",
+          "multiplicity": 2,
+          "composition": {
+            "C": 7.0,
+            "H": 4.0,
+            "O": 5.0
+          }
+        }
+      ],
+      "declared_source": "projects/corr_dft_v4_1/project_profile.json",
+      "name_or_smarts_available": false
+    }
+  ],
+  "queries": [
+    {
+      "system_id": "Cu-20",
+      "query_kind": "motif_formula",
+      "formula": "C28 H20 Cu2 O20",
+      "query_url": "https://www.crystallography.net/cod/result?format=json&formula=C28%20H20%20Cu2%20O20",
+      "cod_result_count": 0,
+      "returned_count": 0,
+      "truncated_at_client_limit": false,
+      "hits": [],
+      "status": "NO_MATCH_FOUND",
+      "pagination": "CLIENT_SIDE_SLICING_ONLY; COD REST documentation does not specify server page/offset parameters"
+    },
+    {
+      "system_id": "Cu-20",
+      "query_kind": "ligand_composition",
+      "formula": "C7 H5 O5",
+      "query_url": "https://www.crystallography.net/cod/result?format=json&formula=C7%20H5%20O5",
+      "cod_result_count": 0,
+      "returned_count": 0,
+      "truncated_at_client_limit": false,
+      "hits": [],
+      "status": "NO_MATCH_FOUND",
+      "pagination": "CLIENT_SIDE_SLICING_ONLY; COD REST documentation does not specify server page/offset parameters"
+    },
+    {
+      "system_id": "SnCu-20",
+      "query_kind": "motif_formula",
+      "formula": "C28 H20 Cu O21 Sn",
+      "query_url": "https://www.crystallography.net/cod/result?format=json&formula=C28%20H20%20Cu%20O21%20Sn",
+      "cod_result_count": 0,
+      "returned_count": 0,
+      "truncated_at_client_limit": false,
+      "hits": [],
+      "status": "NO_MATCH_FOUND",
+      "pagination": "CLIENT_SIDE_SLICING_ONLY; COD REST documentation does not specify server page/offset parameters"
+    },
+    {
+      "system_id": "SnCu-20",
+      "query_kind": "ligand_composition",
+      "formula": "C7 H5 O5",
+      "query_url": "https://www.crystallography.net/cod/result?format=json&formula=C7%20H5%20O5",
+      "cod_result_count": 0,
+      "returned_count": 0,
+      "truncated_at_client_limit": false,
+      "hits": [],
+      "status": "NO_MATCH_FOUND",
+      "pagination": "CLIENT_SIDE_SLICING_ONLY; COD REST documentation does not specify server page/offset parameters"
+    },
+    {
+      "system_id": "SnCu-20",
+      "query_kind": "ligand_composition",
+      "formula": "C7 H4 O5",
+      "query_url": "https://www.crystallography.net/cod/result?format=json&formula=C7%20H4%20O5",
+      "cod_result_count": 0,
+      "returned_count": 0,
+      "truncated_at_client_limit": false,
+      "hits": [],
+      "status": "NO_MATCH_FOUND",
+      "pagination": "CLIENT_SIDE_SLICING_ONLY; COD REST documentation does not specify server page/offset parameters"
+    }
+  ],
+  "entries": [],
+  "overall_status": "NO_MATCH_FOUND",
+  "ligand_name_and_smarts_queries": {
+    "status": "SKIPPED_NOT_PRESENT_IN_DECLARED_SOURCE_EVIDENCE",
+    "reason": "The frozen v4.1 project profile declares ligand formulas but no ligand name, atom graph, SMILES or substructure; no identity is inferred from formula."
+  },
+  "safety": {
+    "analogue_substitution_authorized": false,
+    "scientific_approval_granted": false,
+    "synthetic_coordinates_created": false,
+    "csd_accessed": false
+  }
+}

@@ -1,0 +1,58 @@
+﻿{
+  "query_count": 5,
+  "queries": [
+    {
+      "formula": "C28 H20 Cu2 O20",
+      "url": "https://www.crystallography.net/cod/result?format=json&formula=C28%20H20%20Cu2%20O20",
+      "cod_result_count": 0,
+      "returned_count": 0,
+      "truncated": false,
+      "status": "NO_MATCH_FOUND"
+    },
+    {
+      "formula": "C7 H5 O5",
+      "url": "https://www.crystallography.net/cod/result?format=json&formula=C7%20H5%20O5",
+      "cod_result_count": 0,
+      "returned_count": 0,
+      "truncated": false,
+      "status": "NO_MATCH_FOUND"
+    },
+    {
+      "formula": "C28 H20 Cu O21 Sn",
+      "url": "https://www.crystallography.net/cod/result?format=json&formula=C28%20H20%20Cu%20O21%20Sn",
+      "cod_result_count": 0,
+      "returned_count": 0,
+      "truncated": false,
+      "status": "NO_MATCH_FOUND"
+    },
+    {
+      "formula": "C7 H5 O5",
+      "url": "https://www.crystallography.net/cod/result?format=json&formula=C7%20H5%20O5",
+      "cod_result_count": 0,
+      "returned_count": 0,
+      "truncated": false,
+      "status": "NO_MATCH_FOUND"
+    },
+    {
+      "formula": "C7 H4 O5",
+      "url": "https://www.crystallography.net/cod/result?format=json&formula=C7%20H4%20O5",
+      "cod_result_count": 0,
+      "returned_count": 0,
+      "truncated": false,
+      "status": "NO_MATCH_FOUND"
+    }
+  ],
+  "unique_hit_count": 0,
+  "keys": [
+    "entries",
+    "ligand_name_and_smarts_queries",
+    "overall_status",
+    "project_id",
+    "queries",
+    "safety",
+    "schema_version",
+    "source_database",
+    "targets"
+  ]
+}
+
