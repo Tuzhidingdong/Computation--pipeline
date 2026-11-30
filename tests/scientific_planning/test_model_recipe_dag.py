@@ -12,6 +12,7 @@ from pipeline_contracts.scientific_planning.model_recipe_dag import (
     MODEL_RECIPE_DAG_VERSION,
     build_fragment_first_steps,
     stable_topological_order,
+    validate_fragment_atom_lineage,
     validate_model_recipe_dag,
 )
 from pipeline_contracts.model_plugins.structure import structure_operation_descriptors
@@ -437,3 +438,81 @@ def test_missing_registered_provider_prunes_downstream_steps_without_dangling_de
     assert "assemble-fragments" not in planned
     assert "multi-start" not in planned
     assert "global-search" not in planned
+
+
+def _synthetic_fragment_lineage():
+    return (
+        ["source-a1", "source-a2", "source-a3", "source-a4"],
+        [
+            {
+                "fragment_id": "fragment-A",
+                "source_atom_ids": ["source-a1", "source-a2", "source-a3"],
+                "fragment_atom_ids": ["fragment-A1", "fragment-A2", "fragment-A3"],
+                "source_to_fragment_atom_id_map": {
+                    "source-a1": "fragment-A1",
+                    "source-a2": "fragment-A2",
+                    "source-a3": "fragment-A3",
+                },
+            },
+            {
+                "fragment_id": "fragment-B",
+                "source_atom_ids": ["source-a3", "source-a4"],
+                "fragment_atom_ids": ["fragment-B1", "fragment-B2"],
+                "source_to_fragment_atom_id_map": {
+                    "source-a3": "fragment-B1",
+                    "source-a4": "fragment-B2",
+                },
+            },
+        ],
+        {
+            "fragment-A:fragment-A1": "assembled-a1",
+            "fragment-A:fragment-A2": "assembled-a2",
+            "fragment-A:fragment-A3": "assembled-a3",
+            "fragment-B:fragment-B1": "assembled-a3",
+            "fragment-B:fragment-B2": "assembled-a4",
+        },
+    )
+
+
+def test_source_fragment_assembly_lineage_preserves_every_atom_and_declared_shared_anchor():
+    source_ids, fragments, assembled_map = _synthetic_fragment_lineage()
+    result = validate_fragment_atom_lineage(
+        source_ids,
+        fragments,
+        assembled_map,
+        shared_anchor_source_atom_ids=["source-a3"],
+    )
+    assert result == {
+        "source-a1": "assembled-a1",
+        "source-a2": "assembled-a2",
+        "source-a3": "assembled-a3",
+        "source-a4": "assembled-a4",
+    }
+
+
+def test_fragment_lineage_rejects_atom_loss():
+    source_ids, fragments, assembled_map = _synthetic_fragment_lineage()
+    fragments[1]["source_atom_ids"] = ["source-a4"]
+    fragments[1]["fragment_atom_ids"] = ["fragment-B2"]
+    fragments[1]["source_to_fragment_atom_id_map"] = {"source-a4": "fragment-B2"}
+    del assembled_map["fragment-B1:fragment-B1"]
+    with pytest.raises(ValueError, match="lost source atoms"):
+        validate_fragment_atom_lineage(source_ids, fragments, assembled_map)
+
+
+def test_fragment_lineage_rejects_undeclared_duplicate_anchor():
+    source_ids, fragments, assembled_map = _synthetic_fragment_lineage()
+    with pytest.raises(ValueError, match="duplicated across fragments"):
+        validate_fragment_atom_lineage(source_ids, fragments, assembled_map)
+
+
+def test_fragment_lineage_rejects_duplicate_assembled_atom_identity():
+    source_ids, fragments, assembled_map = _synthetic_fragment_lineage()
+    assembled_map["fragment-A:fragment-A2"] = "assembled-a1"
+    with pytest.raises(ValueError, match="distinct source atoms were collapsed"):
+        validate_fragment_atom_lineage(
+            source_ids,
+            fragments,
+            assembled_map,
+            shared_anchor_source_atom_ids=["source-a3"],
+        )
