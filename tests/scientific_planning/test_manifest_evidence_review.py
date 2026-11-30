@@ -152,7 +152,7 @@ def _decision_record(ref: dict, selected_value: str = "MOLECULE") -> dict:
         "selected_value": selected_value,
         "source_evidence_refs": [deepcopy(ref)],
         "policy_ref": None,
-        "applicable_scope": "SYNTHETIC_TEST Project Run",
+        "applicable_scope": f"Project Run {PROJECT_RUN_ID}",
         "candidates": [
             {
                 "candidate_id": "candidate-molecule",
