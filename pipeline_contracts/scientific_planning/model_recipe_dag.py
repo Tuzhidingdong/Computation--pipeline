@@ -201,9 +201,22 @@ def _mapping_index(items: Any, id_field: str) -> dict[str, Mapping[str, Any]]:
         return {}
     result: dict[str, Mapping[str, Any]] = {}
     for item in items:
-        if isinstance(item, Mapping) and item.get(id_field):
-            result[str(item[id_field])] = item
+        if not isinstance(item, Mapping) or not item.get(id_field):
+            continue
+        identifier = str(item[id_field])
+        if identifier in result:
+            raise ValueError(f"duplicate {id_field} reference: {identifier}")
+        result[identifier] = item
     return result
+
+
+def _parameter_value(parameters: Mapping[str, Any], path: str) -> Any:
+    current: Any = parameters
+    for part in path.split("."):
+        if not isinstance(current, Mapping) or part not in current:
+            raise ValueError(f"parameter source path {path!r} does not resolve in step.parameters")
+        current = current[part]
+    return current
 
 
 def validate_model_recipe_dag(
@@ -235,10 +248,13 @@ def validate_model_recipe_dag(
 
     evidence = _mapping_index(recipe.get("source_evidence_refs"), "evidence_id")
     decisions = _mapping_index(recipe.get("decision_records"), "decision_id")
-    artifacts = {}
+    artifacts: dict[str, Mapping[str, Any]] = {}
     for key in ("input_artifact_refs", "source_artifact_refs"):
-        for ref in _mapping_index(recipe.get(key), "object_id").values():
-            artifacts[str(ref["object_id"])] = ref
+        for object_id, ref in _mapping_index(recipe.get(key), "object_id").items():
+            existing = artifacts.get(object_id)
+            if existing is not None and dict(existing) != dict(ref):
+                raise ValueError(f"conflicting Data_analysis Artifact ObjectRefs share object_id {object_id!r}")
+            artifacts[object_id] = ref
 
     descriptor_index: dict[tuple[str, str, str, str], Mapping[str, Any]] = {}
     if capability_descriptors is not None:
@@ -252,6 +268,8 @@ def validate_model_recipe_dag(
                 str(descriptor.get("provider_id") or ""),
             )
             if all(key):
+                if key in descriptor_index:
+                    raise ValueError(f"ambiguous registered capability descriptor identity: {key!r}")
                 descriptor_index[key] = descriptor
 
     steps_by_id = {str(step["step_id"]): step for step in steps}
@@ -305,8 +323,12 @@ def validate_model_recipe_dag(
             output_index[output_name] = output
         outputs_by_step[step_id] = output_index
         expected = step.get("expected_artifacts")
-        if not isinstance(expected, list) or set(expected) != set(output_index):
-            raise ValueError(f"{step_id}.expected_artifacts must match output_names exactly")
+        if (
+            not isinstance(expected, list)
+            or len(expected) != len(set(expected))
+            or set(expected) != set(output_index)
+        ):
+            raise ValueError(f"{step_id}.expected_artifacts must match output_names exactly without duplicates")
 
     for step in steps:
         step_id = str(step["step_id"])
@@ -350,13 +372,19 @@ def validate_model_recipe_dag(
                 artifact = artifacts.get(binding["source_ref"])
                 if artifact is None:
                     raise ValueError(f"{step_id} references an unregistered Data_analysis Artifact {binding['source_ref']!r}")
+                if artifact.get("object_type") != "DataAnalysisArtifact":
+                    raise ValueError(f"{step_id} source_ref does not identify a DataAnalysisArtifact ObjectRef")
                 expected_sha = binding.get("expected_sha256")
                 if not isinstance(expected_sha, str) or expected_sha.lower() != str(artifact.get("sha256") or "").lower():
                     raise ValueError(f"{step_id} Artifact SHA-256 does not match the recipe ObjectRef")
                 expected_format = binding.get("expected_format_id")
+                if not isinstance(expected_format, str) or not expected_format.strip():
+                    raise ValueError(f"{step_id} Artifact reference binding requires an explicit reference format")
                 artifact_format = artifact.get("format_id")
                 if artifact_format is not None and expected_format != artifact_format:
                     raise ValueError(f"{step_id} Artifact format does not match its ObjectRef")
+                if step.get("execution_status") == "EXECUTABLE" and expected_format == "UNDECLARED":
+                    raise ValueError(f"{step_id} cannot execute with an undeclared Artifact input format")
             elif kind == "MANIFEST_EVIDENCE":
                 if binding["source_ref"] not in evidence:
                     raise ValueError(f"{step_id} references unknown Manifest EvidenceRef {binding['source_ref']!r}")
@@ -395,6 +423,20 @@ def validate_model_recipe_dag(
             value_sha = source.get("value_sha256")
             if not isinstance(value_sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", value_sha):
                 raise ValueError(f"{step_id}.{path} requires a SHA-256 of the parameter value")
+            from .bundle import canonical_sha256
+            parameter_value = _parameter_value(step.get("parameters") or {}, path)
+            if canonical_sha256(parameter_value) != value_sha.lower():
+                raise ValueError(f"{step_id}.{path} parameter value SHA-256 does not match the declared source")
+
+        parameters = step.get("parameters") or {}
+        if not isinstance(parameters, Mapping):
+            raise ValueError(f"{step_id}.parameters must be an object")
+        for parameter_name in parameters:
+            if not any(
+                source_path == parameter_name or source_path.startswith(parameter_name + ".")
+                for source_path in parameter_paths
+            ):
+                raise ValueError(f"{step_id}.{parameter_name} has no parameter_sources provenance")
 
         validators = step.get("validators")
         if not isinstance(validators, list):
@@ -639,8 +681,8 @@ def build_fragment_first_steps(
                         "input_name": input_name,
                         "source_kind": "DATA_ANALYSIS_ARTIFACT",
                         "source_ref": str(artifact_ref["object_id"]),
-                        "data_type": "structure_artifact",
-                        "expected_format_id": str(artifact_ref.get("format_id") or "UNDECLARED"),
+                        "data_type": "registered_artifact_reference",
+                        "expected_format_id": "application/vnd.pipeline.data-analysis-artifact-ref+json",
                         "expected_sha256": str(artifact_ref.get("sha256") or ""),
                     })
             elif source_kind == "MANIFEST_EVIDENCE":
