@@ -174,7 +174,7 @@ class WorkflowTests(unittest.TestCase):
                 if existing_job_id is None:
                     self.submits+=1
                     details={"remote_workdir":"/opaque/runs/abc123","submission_time":"2026-11-27T00:00:00Z",
-                             "input_hashes":{"cp2k.inp":"a"*64}}
+                             "backend_id":"beilong","input_hashes":{"cp2k.inp":"a"*64}}
                     on_submission_intent(details)
                     on_job_submitted("98765",details)
                 return ExecutionResult("RUNNING",job_id=existing_job_id or "98765",
@@ -192,6 +192,12 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(ctl.resume(rid,plan),"RUNNING")
             self.assertEqual(adapter.submits,1)
             self.assertEqual(adapter.existing, [None,"98765"])
+            records=store.job_records_for_task(rid,first["task_id"])
+            self.assertEqual(len(records),1)
+            self.assertEqual(records[0]["scheduler_job_id"],"98765")
+            self.assertEqual(records[0]["status"],"RUNNING")
+            self.assertFalse(records[0]["manifest_ready"])
+            self.assertEqual(runtime["job_record_id"],records[0]["job_record_id"])
 
     def test_cli_preflight_reports_missing_real_runtime_without_submission(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -210,5 +216,93 @@ class WorkflowTests(unittest.TestCase):
         raw=plan.as_dict(); raw["structure"]["path"]="different.xyz"
         second=compile_initial_tasks(CalculationPlan.from_mapping(raw))[0]
         self.assertNotEqual(first["task_id"],second["task_id"])
+
+    def test_real_completed_job_without_ready_manifest_blocks_downstream_analysis(self):
+        class MissingManifestAdapter:
+            execution_mode="real"
+            def preflight(self,task): return {"ready":True}
+            def execute(self,task,existing_job_id=None,*,on_submission_intent=None,on_job_submitted=None,**kwargs):
+                details={"backend_id":"beilong","remote_workdir":"/work/no-manifest"}
+                if existing_job_id is None:
+                    on_submission_intent(details)
+                    on_job_submitted("90001",details)
+                return ExecutionResult(
+                    "COMPLETED",job_id=existing_job_id or "90001",
+                    scheduler_state="COMPLETED",application_exit_code=0,
+                    output_artifacts=({"artifact_id":"ART-OUTPUT","sha256":"a"*64,"kind":"cp2k_output"},),
+                    converged=True,execution_mode="real",runtime={},
+                )
+            def analyze(self,task,artifacts):
+                raise AssertionError("Data_analysis must not run without a ready Job Manifest")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store=WorkflowStore(Path(tmp)/"state.sqlite"); self.addCleanup(store.close)
+            plan=example_plan(); adapter=MissingManifestAdapter()
+            ctl=WorkflowController(store,adapter); run_id=ctl.create(plan)
+            self.assertEqual(ctl.run(run_id,plan),"FAILED")
+            task=store.tasks(run_id)[0]
+            self.assertEqual(task["status"],"FAILED_PERMANENT")
+            self.assertEqual(len(store.tasks(run_id)),1)
+            record=store.job_record_for_task(run_id,task["task_id"])
+            self.assertEqual(record["status"],"ARTIFACTS_INCOMPLETE")
+            self.assertFalse(record["manifest_ready"])
+            events=[item["event"] for item in store.events(run_id)]
+            self.assertIn("JOB_ARTIFACT_MANIFEST_BLOCKED",events)
+
+    def test_real_job_with_complete_manifest_but_missing_source_lineage_is_blocked(self):
+        class CompleteManifestMissingLineageAdapter:
+            execution_mode="real"
+            def preflight(self,task): return {"ready":True}
+            def execute(self,task,existing_job_id=None,*,runtime_state=None,on_submission_intent=None,on_job_submitted=None,**kwargs):
+                details={"backend_id":"beilong","remote_workdir":"/work/lineage-gap"}
+                record_id=on_submission_intent(details)
+                on_job_submitted("90002",details)
+                reference={
+                    "job_record_id":record_id,
+                    "scheduler_job_id":"90002",
+                    "workflow_run_id":runtime_state["workflow_run_id"],
+                    "project_run_id":runtime_state.get("project_run_id"),
+                    "task_id":task["task_id"],
+                    "stage_id":task["stage_id"],
+                    "backend_id":"beilong",
+                }
+                members=[
+                    {
+                        "artifact_id":"ART-INPUT-90002","sha256":"a"*64,
+                        "format_id":"xyz","role":"structure","size_bytes":10,
+                        "parent_artifact_ids":[],"direction":"input",
+                        "job_reference":reference,
+                    },
+                    {
+                        "artifact_id":"ART-OUTPUT-90002","sha256":"b"*64,
+                        "format_id":"cp2k_output","role":"cp2k_output","size_bytes":20,
+                        "parent_artifact_ids":["ART-INPUT-90002"],"direction":"output",
+                        "job_reference":reference,
+                    },
+                ]
+                return ExecutionResult(
+                    "COMPLETED",job_id="90002",scheduler_state="COMPLETED",
+                    application_exit_code=0,
+                    output_artifacts=({"artifact_id":"ART-OUTPUT-90002","sha256":"b"*64,"kind":"cp2k_output"},),
+                    converged=True,execution_mode="real",
+                    runtime={"job_artifacts":members,"expected_job_output_roles":["cp2k_output"]},
+                )
+            def analyze(self,task,artifacts):
+                raise AssertionError("Data_analysis must not run without complete source lineage")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store=WorkflowStore(Path(tmp)/"state.sqlite"); self.addCleanup(store.close)
+            plan=example_plan()
+            ctl=WorkflowController(store,CompleteManifestMissingLineageAdapter())
+            run_id=ctl.create(plan)
+            self.assertEqual(ctl.run(run_id,plan),"FAILED")
+            task=store.tasks(run_id)[0]
+            record=store.job_record_for_task(run_id,task["task_id"])
+            self.assertTrue(record["manifest_ready"])
+            self.assertFalse(record["provenance_complete"])
+            self.assertFalse(record["job_record_ready"])
+            self.assertIn("manifest_id (not exposed by the current Project Manifest lifecycle)",record["missing_lineage"])
+            self.assertEqual(task["status"],"FAILED_PERMANENT")
+            self.assertIn("JOB_ARTIFACT_MANIFEST_BLOCKED",[x["event"] for x in store.events(run_id)])
 
 if __name__=="__main__": unittest.main()

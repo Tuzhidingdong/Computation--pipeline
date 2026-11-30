@@ -77,7 +77,13 @@ def load_data_analysis_api() -> SimpleNamespace:
     missing = [name for name, function in required.items() if not callable(function)]
     if missing:
         raise RuntimeError(f"Data_analysis DFT API is missing callable(s): {', '.join(missing)}")
-    return SimpleNamespace(**required)
+    return SimpleNamespace(
+        **required,
+        # Optional read-only lookup used to freeze complete same-Job manifests.
+        # Older Data_analysis installations remain usable, but cannot mark a
+        # manifest ready without this official registry record API.
+        load_artifact_record=getattr(artifact_store, "load_artifact_record", None),
+    )
 
 
 def _local_artifact_path(

@@ -588,8 +588,19 @@ class RealCP2KWorkflowAdapter:
             "cp2k_input_artifact_id": derived_input_ref.artifact_id,
             "cp2k_input_sha256": derived_input_ref.sha256,
             "registered_input_artifacts": [
-                {"artifact_id": ref.artifact_id, "sha256": ref.sha256, "uri": ref.uri, "format_id": ref.format_id}
-                for ref in input_refs
+                {
+                    "artifact_id": ref.artifact_id, "sha256": ref.sha256,
+                    "uri": ref.uri, "format_id": ref.format_id,
+                    "role": (
+                        "optimized_structure"
+                        if task["operation"] == "cp2k.energy" and index == 0
+                        else "structure" if index == 0 else "cp2k_input"
+                    ),
+                    "size_bytes": ref.size_bytes,
+                    "parent_artifact_ids": list(ref.parent_artifact_ids) if ref.parent_artifact_ids else None,
+                    "direction": "input",
+                }
+                for index, ref in enumerate(input_refs)
             ],
             "local_files": staged,
             "output_files": output_files,
@@ -774,9 +785,15 @@ class RealCP2KWorkflowAdapter:
             "cp2k_input_artifact_id": input_ref.artifact_id,
             "cp2k_input_sha256": input_ref.sha256,
             "registered_input_artifacts": [
-                {"artifact_id": ref.artifact_id, "sha256": ref.sha256,
-                 "uri": ref.uri, "format_id": ref.format_id}
-                for ref in (structure_ref, input_ref)
+                {
+                    "artifact_id": ref.artifact_id, "sha256": ref.sha256,
+                    "uri": ref.uri, "format_id": ref.format_id,
+                    "role": "structure" if index == 0 else "cp2k_input",
+                    "size_bytes": ref.size_bytes,
+                    "parent_artifact_ids": list(ref.parent_artifact_ids) if ref.parent_artifact_ids else None,
+                    "direction": "input",
+                }
+                for index, ref in enumerate((structure_ref, input_ref))
             ],
             "local_files": local_files,
             "output_files": output_files,
@@ -862,6 +879,93 @@ class RealCP2KWorkflowAdapter:
             uri=resolved.as_uri(), source_system="Data_analysis",
         )
 
+    def _registered_job_artifact(self, reference: Mapping[str, Any], *, role: str, direction: str) -> dict[str, Any]:
+        """Build a manifest member only from a registered Artifact record and its verified bytes."""
+        loader = getattr(self.da_api, "load_artifact_record", None)
+        if not callable(loader):
+            raise RealWorkflowUnavailable(
+                "Data_analysis official load_artifact_record API is unavailable; Job Manifest cannot be frozen"
+            )
+        artifact_id = str(reference.get("artifact_id") or "")
+        if not artifact_id:
+            raise RealWorkflowUnavailable("registered Job Artifact descriptor has no Artifact ID")
+        record = loader(str(self.da_project_root), artifact_id)
+        if not isinstance(record, Mapping) or record.get("artifact_id") != artifact_id:
+            raise RealWorkflowUnavailable(f"Data_analysis registry record identity mismatch for {artifact_id}")
+        registry_sha = str(record.get("sha256") or "").lower()
+        expected_sha = str(reference.get("sha256") or "").lower()
+        if not registry_sha or registry_sha != expected_sha:
+            raise RealWorkflowUnavailable(f"Data_analysis registry SHA-256 mismatch for {artifact_id}")
+        format_id = record.get("format_id")
+        size_bytes = record.get("size_bytes")
+        if not isinstance(format_id, str) or not format_id.strip():
+            raise RealWorkflowUnavailable(f"Data_analysis registry has no exact format_id for {artifact_id}")
+        if reference.get("format_id") not in (None, format_id):
+            raise RealWorkflowUnavailable(f"registered Artifact format differs from the Pipeline reference for {artifact_id}")
+        if type(size_bytes) is not int or size_bytes < 0:
+            raise RealWorkflowUnavailable(f"Data_analysis registry has no valid size_bytes for {artifact_id}")
+        if reference.get("size_bytes") is not None and reference.get("size_bytes") != size_bytes:
+            raise RealWorkflowUnavailable(f"registered Artifact size differs from the Pipeline reference for {artifact_id}")
+        parents = record.get("parent_artifact_ids", [])
+        if not isinstance(parents, list) or any(not isinstance(item, str) or not item.strip() for item in parents):
+            raise RealWorkflowUnavailable(f"Data_analysis registry has invalid parent_artifact_ids for {artifact_id}")
+        reference_parents = reference.get("parent_artifact_ids")
+        if reference_parents is not None and sorted(reference_parents) != sorted(parents):
+            raise RealWorkflowUnavailable(f"registered Artifact parents differ from the Pipeline reference for {artifact_id}")
+        parents = sorted(parents)
+        resolved = Path(self.da.resolve_artifact_path(ArtifactRef(artifact_id=artifact_id))).resolve(strict=True)
+        if not resolved.is_file() or resolved.stat().st_size != size_bytes:
+            raise RealWorkflowUnavailable(f"registered Job Artifact size verification failed for {artifact_id}")
+        if _sha(resolved).lower() != registry_sha:
+            raise RealWorkflowUnavailable(f"registered Job Artifact byte SHA-256 verification failed for {artifact_id}")
+        return {
+            "artifact_id": artifact_id,
+            "sha256": registry_sha,
+            "format_id": format_id,
+            "role": role,
+            "size_bytes": size_bytes,
+            "parent_artifact_ids": list(parents),
+            "direction": direction,
+        }
+
+    @staticmethod
+    def _job_artifact_role(role: str) -> str:
+        return {"slurm_stdout": "stdout", "slurm_stderr": "stderr"}.get(role, role)
+
+    def _build_job_artifact_members(
+        self, prepared: Mapping[str, Any], outputs: tuple[Mapping[str, Any], ...] | list[Mapping[str, Any]],
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        members: list[dict[str, Any]] = []
+        for reference in prepared.get("registered_input_artifacts") or ():
+            role = str(reference.get("role") or "")
+            if not role or reference.get("direction") != "input":
+                raise RealWorkflowUnavailable("registered input Artifact is missing its explicit semantic role/direction")
+            members.append(self._registered_job_artifact(reference, role=role, direction="input"))
+        for output in outputs:
+            source_role = str(output.get("kind") or "")
+            role = self._job_artifact_role(source_role)
+            if not role:
+                raise RealWorkflowUnavailable("registered output Artifact has no explicit semantic role")
+            members.append(self._registered_job_artifact(output, role=role, direction="output"))
+        expected = [
+            self._job_artifact_role(str(role))
+            for role in (prepared.get("output_files") or {}).keys()
+        ]
+        return members, expected
+
+    def _job_reference(self, job_id: str, task: Mapping[str, Any], runtime_state: Mapping[str, Any] | None):
+        from .models import JobReference
+
+        state = dict(runtime_state or {})
+        stage_id = task.get("stage_id")
+        return JobReference(
+            str(job_id), str(task["task_id"]), self.backend_id,
+            job_record_id=state.get("job_record_id"),
+            workflow_run_id=state.get("workflow_run_id"),
+            project_run_id=state.get("project_run_id"),
+            stage_id=str(stage_id) if stage_id else None,
+        )
+
     def execute(
         self,
         task: Mapping[str, Any],
@@ -877,9 +981,7 @@ class RealCP2KWorkflowAdapter:
             manifest = self._hpc_manifest(task, prepared)
             if existing_job_id:
                 prepared, manifest = self._rehydrate_job_context(task, {**prepared, **dict(runtime_state or {})}, existing_job_id)
-                job = __import__("pipeline_contracts.models", fromlist=["JobReference"]).JobReference(
-                    str(existing_job_id), str(task["task_id"]), self.backend_id
-                )
+                job = self._job_reference(existing_job_id, task, runtime_state)
             else:
                 # If the persisted run already contains a submission intent but no Job
                 # ID, reconcile that intent; never create another remote directory or sbatch.
@@ -892,9 +994,7 @@ class RealCP2KWorkflowAdapter:
                     found = self.hpc.reconcile_submission(workdir, str(intent.get("submission_time") or ""))
                     if not found:
                         raise SubmissionUnknown(workdir, "submission could not be reconciled; no duplicate sbatch attempted")
-                    job = __import__("pipeline_contracts.models", fromlist=["JobReference"]).JobReference(
-                        found, str(task["task_id"]), self.backend_id
-                    )
+                    job = self._job_reference(found, task, intent)
                     if on_job_submitted:
                         on_job_submitted(found, {**intent, "remote_workdir": workdir})
                 else:
@@ -913,9 +1013,10 @@ class RealCP2KWorkflowAdapter:
                     }
                     if on_submission_intent:
                         on_submission_intent(details)
-                    job = self.hpc.submit(
+                    submitted = self.hpc.submit(
                         manifest, on_submission_intent=None, on_job_submitted=on_job_submitted
                     )
+                    job = self._job_reference(submitted.job_id, task, runtime_state)
             self.hpc.attach_task(manifest, str(prepared.get("remote_workdir") or (runtime_state or {}).get("remote_workdir")))
             status = self.hpc.get_status(job)
             if status.state in {__import__("pipeline_contracts.models", fromlist=["HpcState"]).HpcState.SUBMITTED,
@@ -1044,11 +1145,27 @@ class RealCP2KWorkflowAdapter:
                 job.job_id, success=True, marker="PROGRAM ENDED AT; CST OUTPUT CHECK PASSED",
                 result_files=local_result_files, stdout_path=stdout_remote, stderr_path=stderr_remote,
             )
+            job_artifact_members: list[dict[str, Any]] = []
+            expected_job_output_roles: list[str] = []
+            job_artifact_manifest_error = None
+            try:
+                job_artifact_members, expected_job_output_roles = self._build_job_artifact_members(
+                    prepared, outputs,
+                )
+            except Exception as exc:
+                # Preserve the calculation result, but do not report a ready manifest
+                # when any registered member lacks authoritative registry evidence.
+                job_artifact_manifest_error = f"{type(exc).__name__}: {exc}"
             return ExecutionResult(
                 status="COMPLETED", job_id=job.job_id, scheduler_state=record.scheduler_state,
                 application_exit_code=0, output_artifacts=tuple(outputs), converged=converged,
                 qc={"cst": dict(validation), "scientific_qc": "not_assessed"},
-                diagnostics=(), execution_mode="real", runtime={**prepared, "remote_workdir": prepared.get("remote_workdir"), "job_id": job.job_id},
+                diagnostics=(), execution_mode="real", runtime={
+                    **prepared, "remote_workdir": prepared.get("remote_workdir"), "job_id": job.job_id,
+                    "job_artifacts": job_artifact_members,
+                    "expected_job_output_roles": expected_job_output_roles,
+                    "job_artifact_manifest_error": job_artifact_manifest_error,
+                },
             )
         except SubmissionUnknown:
             raise
@@ -1066,12 +1183,44 @@ class RealCP2KWorkflowAdapter:
 
     def analyze(self, task: Mapping[str, Any], artifacts: tuple[Mapping[str, Any], ...]) -> ExecutionResult:
         try:
+            job_record_id = task.get("_job_record_id")
+            job_artifacts = tuple(dict(item) for item in (task.get("_job_artifacts") or ()))
+            job_manifest_sha256 = task.get("_job_artifact_manifest_sha256")
+            job_reference = dict(task.get("_job_reference") or {})
+            producer_provenance = dict(task.get("_job_producer_provenance") or {})
+            if not job_record_id or not job_artifacts or not job_manifest_sha256:
+                raise RealWorkflowUnavailable(
+                    "Data_analysis requires a ready stable Job Record and its complete same-Job Artifact Manifest"
+                )
+            if job_reference.get("job_record_id") != job_record_id:
+                raise RealWorkflowUnavailable("Data_analysis Job Record reference does not match the selected Job Record ID")
+            if not producer_provenance:
+                raise RealWorkflowUnavailable("Data_analysis Job Record source provenance is missing")
             cp2k_output = next((x for x in artifacts if x.get("kind") == "cp2k_output"), None)
             if cp2k_output is None:
                 raise RealWorkflowUnavailable("Data_analysis requires the registered CP2K output Artifact")
+            output_member = next(
+                (
+                    item for item in job_artifacts
+                    if item.get("artifact_id") == cp2k_output.get("artifact_id")
+                    and item.get("direction") == "output"
+                    and item.get("role") == "cp2k_output"
+                ),
+                None,
+            )
+            if output_member is None:
+                raise RealWorkflowUnavailable(
+                    "CP2K output Artifact is not a registered output member of the same-Job Manifest"
+                )
+            if str(output_member.get("sha256") or "").lower() != str(cp2k_output.get("sha256") or "").lower():
+                raise RealWorkflowUnavailable("CP2K output SHA-256 differs from the same-Job Manifest member")
             artifact = ArtifactRef(
-                artifact_id=str(cp2k_output["artifact_id"]), sha256=str(cp2k_output["sha256"]),
-                format_id="cp2k_output", source_system="Data_analysis",
+                artifact_id=str(output_member["artifact_id"]),
+                sha256=str(output_member["sha256"]),
+                format_id=str(output_member["format_id"]),
+                source_system="Data_analysis",
+                size_bytes=output_member["size_bytes"],
+                parent_artifact_ids=tuple(output_member["parent_artifact_ids"]),
             )
             context = self._prepared.get(str(task["task_id"]), {})
             structure_id = context.get("structure_artifact_id")
@@ -1094,6 +1243,11 @@ class RealCP2KWorkflowAdapter:
                     "environment": {"cp2k_version": str(task.get("tool_version"))},
                 },
                 upstream_job_reference=str(task.get("_upstream_job_reference") or ""),
+                job_record_id=task.get("_job_record_id"),
+                job_artifacts=tuple(dict(item) for item in (task.get("_job_artifacts") or ())),
+                job_artifact_manifest_sha256=job_manifest_sha256,
+                job_reference=job_reference,
+                producer_provenance=producer_provenance,
             )
             outcome = self.da.analyze(request)
             successful = outcome.status in {TaskStatus.SUCCEEDED, TaskStatus.WARNING}

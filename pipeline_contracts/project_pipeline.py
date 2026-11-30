@@ -3405,7 +3405,9 @@ class ProjectPipeline:
                     raise RuntimeError(
                         "WORKFLOW_EXECUTION is RUNNING without a durable Workflow Run ID; refusing duplicate creation"
                     )
-                workflow_run_id = controller.create(plan)
+                workflow_run_id = controller.create(
+                    plan, job_context=self.lifecycle.job_record_context(run_id, plan),
+                )
 
             handoff["workflow_run_id"] = workflow_run_id
             task_row = self.store.task(workflow_run_id, str(task["task_id"]))

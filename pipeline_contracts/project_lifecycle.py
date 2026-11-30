@@ -154,6 +154,48 @@ class ProjectLifecycle:
                 return item
         raise KeyError(f"{run_id}:{name}")
 
+    def job_record_context(self, run_id: str, plan: CalculationPlan) -> dict:
+        """Capture only source-backed Project Run lineage for each scheduler Job."""
+        project_manifest = self.manifest(run_id)
+        source_document = project_manifest.get("source_document")
+        source_document = source_document if isinstance(source_document, Mapping) else {}
+        docx_outputs = self.stage(run_id, "DOCX_INGEST")["outputs"]
+        compile_outputs = self.stage(run_id, "PLAN_COMPILE")["outputs"]
+        approval_outputs = self.stage(run_id, "MODEL_APPROVAL")["outputs"]
+        freeze_outputs = self.stage(run_id, "MODEL_ARTIFACT_FREEZE")["outputs"]
+        manifest_sha = (
+            compile_outputs.get("manifest_sha256")
+            or docx_outputs.get("resolved_manifest_sha256")
+        )
+        manifest_id = (
+            compile_outputs.get("manifest_id")
+            or docx_outputs.get("manifest_id")
+            or project_manifest.get("manifest_id")
+        )
+        model_artifact_id = (
+            freeze_outputs.get("artifact_id")
+            or approval_outputs.get("artifact_id")
+        )
+        model_artifact_sha = (
+            freeze_outputs.get("structure_sha256")
+            or freeze_outputs.get("sha256")
+            or approval_outputs.get("structure_sha256")
+        )
+        return {
+            "project_run_id": run_id,
+            "manifest_id": manifest_id,
+            "manifest_sha256": manifest_sha,
+            "source_document_sha256": (
+                docx_outputs.get("source_sha256")
+                or docx_outputs.get("frozen_docx_sha256")
+                or source_document.get("sha256")
+            ),
+            "calculation_plan_id": plan.plan_id,
+            "calculation_plan_sha256": plan.sha256,
+            "model_artifact_id": model_artifact_id,
+            "model_artifact_sha256": model_artifact_sha,
+        }
+
     def transition(self, run_id: str, stage: str, status: str, *,
                    inputs: Mapping[str, Any] | None = None,
                    outputs: Mapping[str, Any] | None = None, error: str | None = None):
@@ -354,7 +396,9 @@ class ProjectLifecycle:
                 or plan.structure.get("sha256") != record.get("structure_sha256")):
             raise ValueError("CalculationPlan must reference the exact approved Artifact ID and SHA-256")
         plan.require_valid()
-        workflow_run_id = controller.create(plan)
+        workflow_run_id = controller.create(
+            plan, job_context=self.job_record_context(run_id, plan),
+        )
         self.transition(run_id, "CALCULATION_PLAN", "COMPLETED", outputs={
             "workflow_run_id": workflow_run_id, "plan_id": plan.plan_id,
             "plan_sha256": plan.sha256,

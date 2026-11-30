@@ -26,6 +26,22 @@ class FakeDataAnalysisAPI:
         self.intake_index = 0
         self.derived_index = 0
         self.reader_available = True
+        self.records = {}
+
+    def _save_record(self, artifact_id, path, format_id, parent_artifact_ids=()):
+        path = Path(path).resolve()
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.records[artifact_id] = {
+            "artifact_id": artifact_id,
+            "sha256": digest,
+            "format_id": format_id,
+            "size_bytes": path.stat().st_size,
+            "parent_artifact_ids": list(parent_artifact_ids),
+        }
+
+    def load_artifact_record(self, project_root, artifact_id):
+        self.events.append(("load_artifact_record", artifact_id))
+        return dict(self.records[artifact_id])
 
     def list_dft_readers(self, format_id=None):
         return [{
@@ -48,6 +64,14 @@ class FakeDataAnalysisAPI:
         self.intake_index += 1
         artifact_id = "ART-STRUCT" if self.intake_index == 1 else f"ART-OUTPUT-{self.intake_index}"
         self.paths[artifact_id] = Path(input_path).resolve()
+        received = str(received_from or "")
+        if "output:cp2k_output" in received:
+            format_id = "cp2k_output"
+        elif "output:optimized_structure" in received:
+            format_id = "extxyz"
+        else:
+            format_id = "xyz"
+        self._save_record(artifact_id, input_path, format_id)
         return {"artifact_ids": [artifact_id], "failures": []}
 
     def register_derived_artifact(self, project_root, file_path, *, source_artifact_ids, format_id, provenance):
@@ -57,6 +81,7 @@ class FakeDataAnalysisAPI:
         artifact_id = f"ART-CP2K-INPUT-{self.derived_index}"
         self.events.append(("register_derived_artifact", tuple(source_artifact_ids), format_id))
         self.paths[artifact_id] = path
+        self._save_record(artifact_id, path, format_id, source_artifact_ids)
         return {"artifact_id": artifact_id, "sha256": digest}
 
 
@@ -298,6 +323,19 @@ def make_runtime(root, project_root, skill_root):
     }
 
 
+def source_job_context(plan):
+    return {
+        "project_run_id": "project-run-test-001",
+        "manifest_id": "manifest-test-001",
+        "manifest_sha256": "c" * 64,
+        "source_document_sha256": "d" * 64,
+        "calculation_plan_id": plan.plan_id,
+        "calculation_plan_sha256": plan.sha256,
+        "model_artifact_id": "ART-MODEL-TEST-001",
+        "model_artifact_sha256": "a" * 64,
+    }
+
+
 class RealWorkflowArtifactLifecycleTests(unittest.TestCase):
     def test_preflight_blocks_before_hpc_when_data_analysis_reader_is_unavailable(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -416,7 +454,7 @@ class RealWorkflowArtifactLifecycleTests(unittest.TestCase):
             store = WorkflowStore(root / "workflow.sqlite")
             try:
                 controller = WorkflowController(store, adapter)
-                run_id = controller.create(plan)
+                run_id = controller.create(plan, job_context=source_job_context(plan))
                 with _install_fake_ase():
                     final = controller.run(run_id, plan)
                 self.assertEqual(final, "COMPLETED", json.dumps(controller.report(run_id)["tasks"], default=str))
@@ -452,7 +490,7 @@ class RealWorkflowArtifactLifecycleTests(unittest.TestCase):
                 data_analysis_adapter=da,hpc_backend=hpc,data_analysis_api=api)
             store=WorkflowStore(root/"workflow.sqlite")
             try:
-                ctl=WorkflowController(store,adapter); run_id=ctl.create(plan)
+                ctl=WorkflowController(store,adapter); run_id=ctl.create(plan, job_context=source_job_context(plan))
                 with _install_fake_ase():
                     self.assertEqual(ctl.run(run_id,plan),"RUNNING")
                     first=store.tasks(run_id)[0]
@@ -585,8 +623,60 @@ class RealWorkflowArtifactLifecycleTests(unittest.TestCase):
             event_names = [x[0] for x in events]
             self.assertLess(event_names.index("register_inputs"), event_names.index("resolve_artifact_path"))
 
+            from pipeline_contracts.job_records import build_job_artifact_manifest
+
+            job_reference = {
+                "job_record_id": "jobrec-test-654321",
+                "scheduler_job_id": "654321",
+                "workflow_run_id": "wf-test-654321",
+                "project_run_id": "project-test-654321",
+                "task_id": "geo-opt-task",
+                "stage_id": "relax",
+                "backend_id": "ucas",
+            }
+            manifest, manifest_sha256 = build_job_artifact_manifest(
+                job_reference,
+                [
+                    {
+                        "artifact_id": "ART-STRUCT-TEST",
+                        "sha256": "a" * 64,
+                        "format_id": "xyz",
+                        "role": "structure",
+                        "size_bytes": 10,
+                        "parent_artifact_ids": [],
+                        "direction": "input",
+                    },
+                    {
+                        "artifact_id": registered.artifact_id,
+                        "sha256": registered.sha256,
+                        "format_id": "cp2k_output",
+                        "role": "cp2k_output",
+                        "size_bytes": output.stat().st_size,
+                        "parent_artifact_ids": [],
+                        "direction": "output",
+                    },
+                ],
+            )
             result = adapter.analyze(
-                {"task_id": "energy-task", "tool_version": "2025.2", "_upstream_job_reference": "654321"},
+                {
+                    "task_id": "energy-task",
+                    "tool_version": "2025.2",
+                    "_upstream_job_reference": "654321",
+                    "_job_record_id": job_reference["job_record_id"],
+                    "_job_artifacts": manifest["artifacts"],
+                    "_job_artifact_manifest_sha256": manifest_sha256,
+                    "_job_reference": job_reference,
+                    "_job_producer_provenance": {
+                        "project_run_id": "project-test-654321",
+                        "manifest_id": "manifest-test-654321",
+                        "manifest_sha256": "c" * 64,
+                        "source_document_sha256": "d" * 64,
+                        "calculation_plan_id": plan.plan_id,
+                        "calculation_plan_sha256": plan.sha256,
+                        "model_artifact_id": "ART-MODEL-TEST",
+                        "model_artifact_sha256": "a" * 64,
+                    },
+                },
                 ({"artifact_id": registered.artifact_id, "sha256": registered.sha256, "kind": "cp2k_output"},),
             )
             self.assertEqual(result.status, "COMPLETED")
