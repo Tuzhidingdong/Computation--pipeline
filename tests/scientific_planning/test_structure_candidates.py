@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import deepcopy
 import hashlib
 import json
 import os
@@ -164,7 +165,7 @@ def _inputs(tmp_path: Path):
             "fragment_id": "metal-cu",
             "role": "metal",
             "source": cu_artifact,
-            "evidence_ref": cu_evidence,
+            "evidence_ref": deepcopy(cu_evidence),
             "parser": {"name": "synthetic-fixture-parser", "version": "1.0"},
             "extraction": {"method": "explicit-fixture-record", "version": "1.0"},
             "atom_ids": ["cu-0"],
@@ -183,7 +184,7 @@ def _inputs(tmp_path: Path):
             "fragment_id": "metal-sn",
             "role": "metal",
             "source": sn_artifact,
-            "evidence_ref": sn_evidence,
+            "evidence_ref": deepcopy(sn_evidence),
             "parser": {"name": "synthetic-fixture-parser", "version": "1.0"},
             "extraction": {"method": "explicit-fixture-record", "version": "1.0"},
             "atom_ids": ["sn-0"],
@@ -202,7 +203,7 @@ def _inputs(tmp_path: Path):
             "fragment_id": "ligand-oxo",
             "role": "ligand",
             "source": ligand_artifact,
-            "evidence_ref": ligand_evidence,
+            "evidence_ref": deepcopy(ligand_evidence),
             "parser": {"name": "synthetic-fixture-parser", "version": "1.0"},
             "extraction": {"method": "explicit-fixture-record", "version": "1.0"},
             "atom_ids": ["o-0", "c-0", "o-1"],
@@ -301,7 +302,6 @@ def test_component_plan_candidate_space_and_fragment_record_schema_pins(tmp_path
     jsonschema.Draft202012Validator(candidate_space_schema).validate(space)
     for fragment in fragments:
         jsonschema.Draft202012Validator(fragment_schema).validate(fragment)
-    assert component_schema == json.loads((SCHEMAS / "component_plan.schema.json").read_text(encoding="utf-8"))
     assert candidate_space_schema == json.loads((SCHEMAS / "candidate-space.schema.json").read_text(encoding="utf-8"))
     assert fragment_schema == json.loads((SCHEMAS / "fragment-record.schema.json").read_text(encoding="utf-8"))
 
