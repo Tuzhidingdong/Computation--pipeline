@@ -512,6 +512,16 @@ def compile_component_plan(
         str(item.get("operation_id")) for item in operation_descriptors
         if isinstance(item, Mapping) and item.get("operation_id") in _OPERATION_WHITELIST
     }
+    if not operation_ids:
+        blockers.append({
+            "code": "SEMANTIC_OPERATION_REGISTRY_EMPTY",
+            "message": "No currently registered operation descriptor matches the ComponentPlan operation whitelist.",
+        })
+        return _blocked(*blockers, details={
+            "project_id": project_id, "project_run_id": project_run_id,
+            "manifest_sha256": manifest_sha, "inventory_sha256": inventory_sha,
+            "selection_sha256": selection_sha,
+        })
     profile_source = str(context.get("profile_source") or "PROJECT_PROFILE")
     selection_sha = str(selection["selection_sha256"])
     inventory_sha = str(inventory["inventory_sha256"])
@@ -524,7 +534,13 @@ def compile_component_plan(
         "available_operation_ids": sorted(operation_ids),
         "approved_policy_refs": sorted(approved_policy_refs),
     }
-    _scan_injection(input_payload)
+    try:
+        _scan_injection(input_payload)
+    except ValueError as exc:
+        return _blocked({
+            "code": "SEMANTIC_PROMPT_INJECTION_REJECTED",
+            "message": str(exc),
+        })
     encoded_payload = json.dumps(input_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
     if len(encoded_payload.encode("utf-8")) > 196608:
         return _blocked({"code": "SEMANTIC_INPUT_TOO_LARGE", "message": "Bounded semantic context exceeds 192 KiB; reduce retained context without removing provenance."})
