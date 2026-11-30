@@ -475,6 +475,9 @@ def validate_candidate_resolution_result(result: Mapping[str, Any]) -> None:
         raise ValueError("a result with unresolved DecisionRecords cannot select a candidate")
     for record in proposed:
         validate_object(record, "DecisionRecord")
+        proposed_candidate_ids = [item["candidate_id"] for item in record.get("candidates", [])]
+        if len(proposed_candidate_ids) != len(set(proposed_candidate_ids)) or not set(proposed_candidate_ids).issubset(candidate_id_set):
+            raise ValueError("proposed DecisionRecord candidate options must be unique IDs from the input candidate set")
         if (
             record.get("status") != "AWAITING_USER_APPROVAL"
             or record.get("selected_value") is not None
@@ -487,6 +490,8 @@ def validate_candidate_resolution_result(result: Mapping[str, Any]) -> None:
     actual_output_sha256 = output_material.get("provenance", {}).pop("output_sha256", None)
     if actual_output_sha256 != canonical_sha256(output_material):
         raise ValueError("CandidateResolutionResult output SHA-256 mismatch")
+
+
 def resolve_candidate_ids(
     *,
     component_plan_id: str,
