@@ -1167,11 +1167,6 @@ def plan_model_recipe_from_context(
             operation_parameter_sources["evaluate_physical_energy"] = deepcopy(
                 coordination_value_sources.get("method_fingerprint", [])
             )
-        operation_parameter_sources = {
-            "assemble_fragment_topology": [
-                item for rows in coordination_parameter_sources.values() for item in rows
-            ]
-        }
         if include_source_discovery and composition_is_normalized:
             # Element filters are a lossless projection of the confirmed count
             # map. No ligand name, SMARTS, donor pattern or topology is invented.
@@ -1210,10 +1205,18 @@ def plan_model_recipe_from_context(
             ),
             method_context_confirmed=(
                 isinstance(method_fingerprint, Mapping)
+                and bool(coordination_value_sources.get("method_fingerprint"))
                 and isinstance(charge, int) and not isinstance(charge, bool)
                 and isinstance(multiplicity, int) and not isinstance(multiplicity, bool)
                 and multiplicity > 0 and bool(electronic_refs)
             ),
+            method_evidence_ids=list(dict.fromkeys(
+                [
+                    str(identifier)
+                    for source in coordination_value_sources.get("method_fingerprint", [])
+                    for identifier in source.get("evidence_ids", [])
+                ] + [str(item["evidence_id"]) for item in electronic_refs]
+            )),
         )
         required_capabilities = list(dag_plan_result.get("required_capabilities") or [])
         rejected_capabilities.extend(dag_plan_result.get("rejected_capabilities") or [])
@@ -1311,6 +1314,7 @@ def plan_model_recipe_from_context(
                     "rejected_capabilities": deepcopy(rejected_capabilities),
                     "candidate_state": "UNAPPROVED; existing Review/Approval lifecycle required",
                     "requested_geometry_type": coordination_values.get("geometry_type"),
+                    "execution_platform": planning_input.get("execution_platform") or planning_input.get("platform"),
                     "planner_execution_policy": "PLAN_ONLY; no Builder, optimizer, calculator, Artifact registration or approval is invoked",
                 } if model_type == "COORDINATION_COMPLEX" else {}),
             },
