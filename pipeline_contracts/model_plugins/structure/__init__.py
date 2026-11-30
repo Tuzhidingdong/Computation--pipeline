@@ -15,6 +15,7 @@ from .adapters import (
     load_structure_model,
     plugin_routes,
     pymatgen_to_ase,
+    structure_operation_descriptors,
 )
 from .neb import build_neb_initial_path
 from .solvent import build_explicit_solvent_box
@@ -33,4 +34,5 @@ __all__ = [
     "load_structure_model",
     "plugin_routes",
     "pymatgen_to_ase",
+    "structure_operation_descriptors",
 ]
