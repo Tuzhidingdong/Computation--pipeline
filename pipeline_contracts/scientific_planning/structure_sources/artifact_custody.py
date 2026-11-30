@@ -135,8 +135,17 @@ class VerifiedSourceArtifact:
             "format": dict(self.format_metadata),
             "source_class": self.source_class,
             "source_record_id": self.source_record_id,
-            "evidence_ref": dict(self.source_evidence_ref or {}),
         }
+
+    def as_candidate_fragment_source_ref(self) -> dict[str, str]:
+        """Return the strict #97 Candidate fragment.source shape."""
+        result = {
+            "artifact_id": self.artifact_id,
+            "sha256": self.sha256,
+        }
+        if self.source_uri is not None:
+            result["uri"] = self.source_uri
+        return result
 
 
 def _canonical_json(value: Any) -> str:
