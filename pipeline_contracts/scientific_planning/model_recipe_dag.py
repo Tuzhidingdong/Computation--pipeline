@@ -313,6 +313,23 @@ def validate_model_recipe_dag(
                 raise ValueError(f"{step_id} capability operation_version does not match the registered descriptor")
             if recipe.get("model_type") not in (descriptor.get("model_families") or []):
                 raise ValueError(f"{step_id} capability descriptor does not declare the ModelRecipe model family")
+            descriptor_outputs = descriptor.get("output_contract") or []
+            for output in step.get("output_bindings") or []:
+                matches = [
+                    item for item in descriptor_outputs
+                    if isinstance(item, Mapping) and item.get("output_name") == output.get("output_name")
+                ]
+                if len(matches) != 1:
+                    raise ValueError(f"{step_id}.{output.get('output_name')} does not resolve to one registered output contract")
+                descriptor_output = matches[0]
+                for field in ("data_type", "format_id", "schema_version", "validator_operation_id"):
+                    if output.get(field) != descriptor_output.get(field):
+                        raise ValueError(f"{step_id}.{output.get('output_name')} {field} does not match the registered output contract")
+                if (
+                    step.get("execution_status") == "EXECUTABLE"
+                    and descriptor_output.get("validator_status") != "VERIFIED"
+                ):
+                    raise ValueError(f"{step_id}.{output.get('output_name')} lacks an independently verified output validator")
             if step.get("execution_status") == "EXECUTABLE":
                 if (
                     descriptor.get("integration_status") != "VERIFIED_FOR_SCOPE"
