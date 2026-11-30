@@ -294,6 +294,10 @@ def validate_model_recipe_dag(
             raise ValueError(f"{step_id} capability_ref does not resolve to one registered operation descriptor")
         if key in descriptor_index:
             descriptor = descriptor_index[key]
+            if capability_ref["operation_version"] != descriptor.get("operation_version"):
+                raise ValueError(f"{step_id} capability operation_version does not match the registered descriptor")
+            if recipe.get("model_type") not in (descriptor.get("model_families") or []):
+                raise ValueError(f"{step_id} capability descriptor does not declare the ModelRecipe model family")
             if step.get("execution_status") == "EXECUTABLE":
                 if (
                     descriptor.get("integration_status") != "VERIFIED_FOR_SCOPE"
@@ -302,6 +306,14 @@ def validate_model_recipe_dag(
                     or descriptor.get("applicability_status") != "VERIFIED"
                 ):
                     raise ValueError(f"{step_id} is marked EXECUTABLE without verified capability, license and applicability")
+                supported = descriptor.get("supported_elements") or {}
+                composition = recipe.get("composition") or {}
+                requested_elements = set(composition) if isinstance(composition, Mapping) else set()
+                declared_elements = set(supported.get("elements") or [])
+                if supported.get("status") != "VERIFIED" or not requested_elements.issubset(declared_elements):
+                    raise ValueError(f"{step_id} is marked EXECUTABLE without verified element coverage")
+                if recipe.get("model_type") not in (descriptor.get("geometry_types") or []):
+                    raise ValueError(f"{step_id} is marked EXECUTABLE for an unverified geometry/model family")
                 dependencies = descriptor.get("dependencies", [])
                 if any(not isinstance(dep, Mapping) or dep.get("status") != "VERIFIED" for dep in dependencies):
                     raise ValueError(f"{step_id} is marked EXECUTABLE with an unverified runtime dependency")
