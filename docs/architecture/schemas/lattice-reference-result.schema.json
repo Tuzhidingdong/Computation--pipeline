@@ -1,0 +1,351 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Tuzhidingdong/Computation--pipeline/blob/main/docs/architecture/schemas/lattice-reference-result.schema.json",
+  "title": "LatticeReferenceResult/1.0.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "result_type",
+    "status",
+    "request",
+    "selected_reference",
+    "candidates",
+    "rejected_candidates",
+    "pending_reasons",
+    "requires_explicit_resolution",
+    "provenance"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "result_type": {
+      "const": "LatticeReferenceResult"
+    },
+    "status": {
+      "enum": [
+        "RESOLVED",
+        "AMBIGUOUS",
+        "PENDING"
+      ]
+    },
+    "request": {
+      "$ref": "#/$defs/request"
+    },
+    "selected_reference": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/candidate"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "candidates": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/candidate"
+      }
+    },
+    "rejected_candidates": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "pending_reasons": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "requires_explicit_resolution": {
+      "type": "boolean"
+    },
+    "provenance": {
+      "$ref": "#/$defs/provenance"
+    }
+  },
+  "$defs": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "element",
+        "crystal_structure",
+        "phase",
+        "temperature_kelvin",
+        "temperature_tolerance_kelvin",
+        "method_context",
+        "target_constructor",
+        "requires_single_lattice"
+      ],
+      "properties": {
+        "element": {
+          "type": "string",
+          "pattern": "^[A-Z][a-z]?$"
+        },
+        "crystal_structure": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "phase": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "temperature_kelvin": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0
+        },
+        "temperature_tolerance_kelvin": {
+          "type": "number",
+          "minimum": 0
+        },
+        "method_context": {
+          "type": "object"
+        },
+        "target_constructor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requires_single_lattice": {
+          "type": "boolean"
+        }
+      }
+    },
+    "cell": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "a",
+        "b",
+        "c",
+        "alpha",
+        "beta",
+        "gamma",
+        "length_unit",
+        "angle_unit"
+      ],
+      "properties": {
+        "a": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "b": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "c": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "alpha": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "exclusiveMaximum": 180
+        },
+        "beta": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "exclusiveMaximum": 180
+        },
+        "gamma": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "exclusiveMaximum": 180
+        },
+        "length_unit": {
+          "const": "angstrom"
+        },
+        "angle_unit": {
+          "const": "degree"
+        }
+      }
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "candidate_id",
+        "candidate_sha256",
+        "source_type",
+        "source_priority",
+        "reference_semantics",
+        "element",
+        "phase",
+        "crystal_structure",
+        "temperature_kelvin",
+        "lattice_parameters",
+        "lattice_constant_angstrom",
+        "method_context",
+        "method_compatibility",
+        "source",
+        "parser_or_dataset_version",
+        "space_group"
+      ],
+      "properties": {
+        "candidate_id": {
+          "type": "string"
+        },
+        "candidate_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "source_type": {
+          "enum": [
+            "PROJECT_REGISTRY_REFERENCE",
+            "APPROVED_PROJECT_DECISION",
+            "COMPUTED_BULK_REFERENCE",
+            "COD_EXPERIMENTAL_REFERENCE",
+            "ASE_REFERENCE_STATE_DEFAULT"
+          ]
+        },
+        "source_priority": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reference_semantics": {
+          "type": "string"
+        },
+        "element": {
+          "type": "string",
+          "pattern": "^[A-Z][a-z]?$"
+        },
+        "phase": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "crystal_structure": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "temperature_kelvin": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "lattice_parameters": {
+          "$ref": "#/$defs/cell"
+        },
+        "lattice_constant_angstrom": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0
+        },
+        "method_context": {
+          "type": "object"
+        },
+        "method_compatibility": {
+          "type": "string"
+        },
+        "source": {
+          "type": "object",
+          "required": [
+            "database",
+            "record_id",
+            "source_sha256"
+          ],
+          "properties": {
+            "database": {
+              "type": "string"
+            },
+            "record_id": {
+              "type": "string"
+            },
+            "source_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        },
+        "parser_or_dataset_version": {
+          "type": "object"
+        },
+        "space_group": {
+          "type": "object"
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "resolver_version",
+        "source_priorities",
+        "selection_rule",
+        "input_snapshot_sha256",
+        "source_snapshot_sha256",
+        "pinned_data_snapshot_sha256",
+        "cod_cache_record_sha256",
+        "ase_version",
+        "network_accessed",
+        "cache_mode",
+        "result_sha256"
+      ],
+      "properties": {
+        "resolver_version": {
+          "const": "1.0.0"
+        },
+        "source_priorities": {
+          "type": "object"
+        },
+        "selection_rule": {
+          "type": "string"
+        },
+        "input_snapshot_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "source_snapshot_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "pinned_data_snapshot_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "cod_cache_record_sha256": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "ase_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "network_accessed": {
+          "const": false
+        },
+        "cache_mode": {
+          "const": "OFFLINE_READ_ONLY"
+        },
+        "result_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    }
+  }
+}
