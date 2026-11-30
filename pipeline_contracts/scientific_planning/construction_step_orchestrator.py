@@ -316,12 +316,21 @@ def _descriptor_blockers(
         not isinstance(item, Mapping) or item.get("status") != "VERIFIED" for item in dependencies
     ):
         blockers.append("one or more runtime dependencies are not verified")
-    required_limits = descriptor.get("required_limit_fields") or []
+    required_limits = descriptor.get("required_limit_fields")
     limits = descriptor.get("limits")
-    if not isinstance(limits, Mapping) or not required_limits or any(
-        not _positive_limit(limits.get(name)) for name in required_limits
+    parameters = step.get("parameters") or {}
+    if (
+        not isinstance(required_limits, list)
+        or not isinstance(limits, Mapping)
+        or any(not _positive_limit(limits.get(name)) for name in required_limits)
     ):
         blockers.append("bounded execution limits are absent or invalid")
+    elif not isinstance(parameters, Mapping) or any(
+        not _positive_limit(parameters.get(name))
+        or float(parameters.get(name)) > float(limits[name])
+        for name in required_limits
+    ):
+        blockers.append("step parameters do not declare positive limits within the provider's verified budget")
     output_contract = descriptor.get("output_contract")
     declared_outputs = {item.get("output_name"): item for item in output_contract if isinstance(item, Mapping)} if isinstance(output_contract, list) else {}
     output_bindings = step.get("output_bindings")
@@ -364,7 +373,11 @@ def _descriptor_blockers(
     return blockers
 
 
-def _validate_calculator(step: Mapping[str, Any], descriptor: Mapping[str, Any]) -> None:
+def _validate_calculator(
+    step: Mapping[str, Any],
+    descriptor: Mapping[str, Any],
+    recipe: Mapping[str, Any],
+) -> None:
     if descriptor.get("requires_calculator_forces") is not True:
         return
     parameters = step.get("parameters") or {}
@@ -375,6 +388,28 @@ def _validate_calculator(step: Mapping[str, Any], descriptor: Mapping[str, Any])
         raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: calculator scope is not verified.", status="BLOCKED")
     if calculator.get("force_support") is not True:
         raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: global/local search requires verified forces.", status="BLOCKED")
+
+    composition = recipe.get("composition")
+    requested_elements = set(composition) if isinstance(composition, Mapping) else set()
+    calculator_elements = calculator.get("supported_elements")
+    if not isinstance(calculator_elements, list) or not requested_elements.issubset(set(calculator_elements)):
+        raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: calculator element coverage is not verified for the requested composition.", status="BLOCKED")
+    families = calculator.get("supported_model_families")
+    if not isinstance(families, list) or recipe.get("model_type") not in families:
+        raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: calculator chemical/model-family domain is not verified.", status="BLOCKED")
+
+    electronic_state = recipe.get("electronic_state")
+    if not isinstance(electronic_state, Mapping):
+        raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: explicit charge/spin context is missing.", status="BLOCKED")
+    charge = electronic_state.get("charge")
+    multiplicity = electronic_state.get("multiplicity")
+    if isinstance(charge, bool) or not isinstance(charge, int) or isinstance(multiplicity, bool) or not isinstance(multiplicity, int):
+        raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: explicit integer charge and multiplicity are required for calculator execution.", status="BLOCKED")
+    if charge not in (calculator.get("supported_charges") or []) or multiplicity not in (calculator.get("supported_multiplicities") or []):
+        raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: calculator charge/spin handling is not verified for this recipe.", status="BLOCKED")
+    for evidence_key in ("scope_evidence_sha256", "reference_comparison_sha256"):
+        if not isinstance(calculator.get(evidence_key), str) or not _SHA256.fullmatch(calculator[evidence_key]):
+            raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: calculator {evidence_key} is missing or invalid.", status="BLOCKED")
     if calculator.get("reference_comparison_status") != "PASSED":
         raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: representative reference comparison has not passed.", status="BLOCKED")
     if not isinstance(calculator.get("method_fingerprint"), Mapping) or not calculator["method_fingerprint"]:
@@ -592,7 +627,7 @@ def _preflight_all(
                 f"{step_id}: operation is not executable: " + "; ".join(blockers),
                 status="BLOCKED",
             )
-        _validate_calculator(step, descriptor)
+        _validate_calculator(step, descriptor, recipe)
         _step_parameter_sources(step)
         descriptors[step_id] = descriptor
     # STEP_OUTPUT must reference a declared dependency and an output declared by that producer.
