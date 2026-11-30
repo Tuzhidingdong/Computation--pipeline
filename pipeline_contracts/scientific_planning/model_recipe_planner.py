@@ -1803,7 +1803,12 @@ def plan_model_recipe_from_context(
                         and isinstance(candidate_pipeline_result.get("lattice_reference_result"), Mapping)
                         else "PENDING"
                     ),
-                } if model_type == "FINITE_CLUSTER" else {}),
+                } if model_type == "FINITE_CLUSTER" and isinstance(finite_cluster_dag_result, Mapping) and finite_cluster_dag_result.get("construction_steps") else ({
+                    "construction_scope": "ISOLATED_FINITE_METAL_CLUSTER_INTERMEDIATE_ONLY",
+                    "support_assembly_status": "NOT_PROVIDED_BY_FINITE_CLUSTER_BUILDER",
+                    "topology_status": "NOT_EVALUATED_BY_FINITE_CLUSTER_BUILDER",
+                    "builder_parameter_evidence_refs": deepcopy(parameter_sources),
+                } if model_type == "FINITE_CLUSTER" else {})),
                 **({
                     "workflow_profile": "FRAGMENT_FIRST_COORDINATION_COMPLEX",
                     "energy_evaluation_status": (dag_plan_result or {}).get("energy_evaluation_status", "NOT_SCHEDULED"),
