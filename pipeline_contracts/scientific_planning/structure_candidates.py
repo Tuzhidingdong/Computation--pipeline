@@ -543,7 +543,6 @@ def _normalise_fragments(
                 "value": None,
                 "status": "UNKNOWN",
                 "provenance": {"evidence_ref_ids": [], "decision_record_ids": []},
-                "unproven_value_present": isinstance(protonation, str) and bool(protonation.strip()),
             }
         fragments[fragment_id] = {
             "fragment_id": fragment_id,
