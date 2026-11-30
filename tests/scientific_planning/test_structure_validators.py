@@ -177,9 +177,21 @@ def _candidate_from_fragments(fragments: list[dict], *,
     return candidate, atom_id_by_source
 
 
+def _rehash_candidate(candidate: dict):
+    excluded = {"candidate_id", "candidate_sha256", "status", "approval", "builder_request"}
+    content = {key: value for key, value in candidate.items() if key not in excluded}
+    digest = validators.canonical_sha256(content)
+    candidate["candidate_sha256"] = digest
+    candidate["candidate_id"] = f"candidate-{digest[:20]}"
+    return candidate
+
+
 def test_real_1xp0_sdf_raw_bytes_and_source_atom_graph_are_independently_reopened(tmp_path):
     pytest.importorskip("rdkit")
     payload = SOURCE_FIXTURE.read_bytes()
+    assert len(payload) == 4703
+    blob_sha1 = hashlib.sha1(b"blob " + str(len(payload)).encode("ascii") + b"\0" + payload).hexdigest()
+    assert blob_sha1 == "0673de52d93f4a5bd5d4df9132d9c78fcf8ae29a"
     artifact_id = "SYNTHETIC_TEST-ArtifactRef-1XP0"
     fragment = _source_fragment(payload, artifact_id, "1XP0-ligand")
     candidate, _ = _candidate_from_fragments([fragment])
@@ -249,6 +261,23 @@ def test_raw_source_tampering_wrong_sha_atom_loss_and_source_bond_mismatch_fail(
         "fragment_records": [wrong_graph], "candidate": candidate,
     })
     assert graph_report["status"] == "FAIL"
+
+    wrong_element = deepcopy(fragment)
+    wrong_element["atoms"][0]["element"] = "Zn"
+    element_report = validators.validate_fragment_atom_provenance({
+        "project_root": str(tmp_path), "artifact_reader": _reader({artifact_id: payload}),
+        "fragment_records": [wrong_element], "candidate": candidate,
+    })
+    assert element_report["status"] == "FAIL"
+
+    duplicate = deepcopy(candidate)
+    duplicate["atoms"].append(deepcopy(duplicate["atoms"][0]))
+    _rehash_candidate(duplicate)
+    duplicate_report = validators.validate_fragment_atom_provenance({
+        "project_root": str(tmp_path), "artifact_reader": _reader({artifact_id: payload}),
+        "fragment_records": [fragment], "candidate": duplicate,
+    })
+    assert duplicate_report["status"] == "FAIL"
 
 
 def _actual_builder_result(tmp_path: Path):
@@ -368,6 +397,50 @@ def test_actual_stk_builder_output_is_independently_checked_against_source_candi
     assert report["input_ids"]["source_artifact_ids"]
     assert report["output_sha256s"]["builder_structure"]
 
+    geometry_report = validators.validate_candidate_geometry({
+        "candidate": candidate,
+        "builder_output": builder,
+        "structure_path": str(structure_path),
+        "sidecar_path": str(sidecar_path),
+        "expected_structure_sha256": hashlib.sha256(structure_path.read_bytes()).hexdigest(),
+        "expected_geometry": {
+            "cell_angstrom": [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
+            "pbc": [False, False, False],
+        },
+        "geometry_policy": {
+            "policy_id": "SYNTHETIC_TEST-builder-geometry",
+            "version": "1.0.0",
+            "coordinate_unit": "angstrom",
+            "cell_angstrom": [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
+            "pbc": [False, False, False],
+            "minimum_separations": [],
+        },
+    })
+    assert geometry_report["status"] == "PASS", geometry_report["violations"]
+
+    wrong_donor = deepcopy(candidate)
+    edge = wrong_donor["coordination_edges"][0]
+    source_fragment = next(item for item in fragments if item["fragment_id"] == edge["ligand_fragment_id"])
+    non_donor = next(
+        item["source_atom_id"] for item in source_fragment["atoms"]
+        if item["source_atom_id"] not in source_fragment["donor_atom_ids"]
+    )
+    edge["source_donor_atom_id"] = non_donor
+    edge["donor_atom_id"] = next(
+        item["atom_id"] for item in wrong_donor["atoms"]
+        if item["fragment_id"] == edge["ligand_fragment_id"] and item["source_atom_id"] == non_donor
+    )
+    _rehash_candidate(wrong_donor)
+    wrong_donor_report = validators.validate_coordination_topology({
+        "project_root": str(tmp_path),
+        "artifact_reader": _reader(payloads),
+        "fragment_records": fragments,
+        "candidate": wrong_donor,
+        "structure_path": str(structure_path),
+        "sidecar_path": str(sidecar_path),
+    })
+    assert wrong_donor_report["status"] == "FAIL"
+
     # A false Builder PASS cannot override the changed sidecar graph bytes.
     sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
     sidecar["coordination_graph"]["edges"][0]["ligand_atom_id"] = "forged-donor-id"
@@ -436,6 +509,8 @@ def test_geometry_policy_uses_periodic_minimum_image_and_blocks_missing_policy(t
         "candidate": candidate,
         "structure_path": str(path),
         "expected_structure_sha256": digest,
+        "expected_output_atom_ids": ["a", "b"],
+        "expected_output_elements": ["H", "H"],
         "expected_geometry": {"cell_angstrom": cell, "pbc": [True, True, True]},
     }
     blocked = validators.validate_candidate_geometry(common)
@@ -455,6 +530,36 @@ def test_geometry_policy_uses_periodic_minimum_image_and_blocks_missing_policy(t
     assert failed["status"] == "FAIL"
     clash = next(item for item in failed["violations"] if item["code"] == "GEOMETRY_CLASH_POLICY_VIOLATION")
     assert clash["observed"] == pytest.approx(0.4, abs=1e-6)
+
+
+def test_geometry_rejects_non_finite_coordinates(tmp_path):
+    pytest.importorskip("numpy")
+    cell = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+    path = tmp_path / "non-finite.extxyz"
+    digest = _write_extxyz(
+        path, [[float("nan"), 0.0, 0.0]], cell=cell, pbc=[False, False, False],
+        atom_ids=["a"], symbols=["H"],
+    )
+    candidate = _simple_candidate(["a"], ["H"])
+    policy = {
+        "policy_id": "SYNTHETIC_TEST-finite-coordinate-check",
+        "version": "1.0.0",
+        "coordinate_unit": "angstrom",
+        "cell_angstrom": cell,
+        "pbc": [False, False, False],
+        "minimum_separations": [],
+    }
+    report = validators.validate_candidate_geometry({
+        "candidate": candidate,
+        "structure_path": str(path),
+        "expected_structure_sha256": digest,
+        "expected_output_atom_ids": ["a"],
+        "expected_output_elements": ["H"],
+        "expected_geometry": {"cell_angstrom": cell, "pbc": [False, False, False]},
+        "geometry_policy": policy,
+    })
+    assert report["status"] == "FAIL"
+    assert any("non-finite" in item["message"] for item in report["violations"])
 
 
 def test_declared_bonded_pair_is_exempt_from_explicit_geometry_clash_policy(tmp_path):
@@ -479,6 +584,8 @@ def test_declared_bonded_pair_is_exempt_from_explicit_geometry_clash_policy(tmp_
         "candidate": candidate,
         "structure_path": str(path),
         "expected_structure_sha256": digest,
+        "expected_output_atom_ids": ["a", "b"],
+        "expected_output_elements": ["H", "H"],
         "expected_geometry": {"cell_angstrom": cell, "pbc": [False, False, False]},
         "geometry_policy": policy,
     })
@@ -586,3 +693,55 @@ def test_validation_report_schema_is_a_machine_readable_contract():
     schema = json.loads(schema_path.read_text(encoding="utf-8"))
     report = validators.validate_source_structure_provenance({})
     jsonschema.validate(report, schema)
+
+
+def test_declared_disconnected_source_components_remain_valid_without_invented_edges(tmp_path):
+    pytest.importorskip("rdkit")
+    np = pytest.importorskip("numpy")
+    from rdkit import Chem
+    from ase import Atoms
+    from ase.io import write
+
+    molecule = Chem.MolFromSmiles("C.O")
+    assert molecule is not None
+    molecule = Chem.AddHs(molecule)
+    payload = (Chem.MolToMolBlock(molecule) + "\n").encode("utf-8")
+    artifact_id = "SYNTHETIC_TEST-disconnected-source-artifact"
+    fragment = _source_fragment(payload, artifact_id, "disconnected-source-fragment")
+    candidate, _ = _candidate_from_fragments([fragment])
+    symbols = [item["element"] for item in candidate["atoms"]]
+    positions = np.asarray([[float(i) * 3.0, 0.0, 0.0] for i in range(len(symbols))])
+    output_ids = [item["atom_id"] for item in candidate["atoms"]]
+    structure_path = tmp_path / "disconnected.extxyz"
+    structure = Atoms(symbols=symbols, positions=positions, pbc=False)
+    structure.set_array("atom_id", np.asarray(output_ids, dtype=str))
+    write(str(structure_path), structure, format="extxyz")
+    structure_sha = hashlib.sha256(structure_path.read_bytes()).hexdigest()
+    sidecar_path = tmp_path / "disconnected_topology.json"
+    sidecar = {
+        "coordination_graph": {"edges": []},
+        "source_atom_mapping": [
+            {
+                "output_atom_index": index,
+                "output_atom_id": atom["atom_id"],
+                "source_artifact_id": atom["source_artifact_id"],
+                "source_atom_id": atom["source_atom_id"],
+                "element": atom["element"],
+            }
+            for index, atom in enumerate(candidate["atoms"])
+        ],
+        "derived_structure": {"sha256": structure_sha, "atom_count": len(structure)},
+    }
+    sidecar_path.write_text(json.dumps(sidecar, sort_keys=True), encoding="utf-8")
+    report = validators.validate_coordination_topology({
+        "project_root": str(tmp_path),
+        "artifact_reader": _reader({artifact_id: payload}),
+        "fragment_records": [fragment],
+        "candidate": candidate,
+        "structure_path": str(structure_path),
+        "sidecar_path": str(sidecar_path),
+        "topology_policy": {"policy_id": "SYNTHETIC_TEST-disconnected-fragments", "version": "1.0.0"},
+    })
+    assert report["status"] == "PASS", report["violations"]
+    assert candidate["coordination_edges"] == []
+    assert "disconnected" not in " ".join(item["message"].lower() for item in report["violations"])
