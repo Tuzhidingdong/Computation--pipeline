@@ -12,6 +12,7 @@ import importlib.metadata
 import importlib.util
 import json
 import math
+import os
 from pathlib import Path
 import re
 from typing import Any, Mapping
@@ -382,7 +383,9 @@ def _finite_cluster_preflight_error(arguments: Mapping[str, Any], recipe: Mappin
             if isinstance(energy, bool) or not isinstance(energy, (int, float)) or not math.isfinite(float(energy)) or float(energy) <= 0:
                 return "Wulff surface energies must be positive finite values in eV/angstrom^2"
 
-    expected = _expected_composition(recipe)
+    expected = arguments.get("expected_composition")
+    if expected is None:
+        expected = _expected_composition(recipe)
     if expected is None and shape != "wulff":
         return "target_definition.expected_composition must explicitly state the unary element/count for this shape"
     if expected is not None:
@@ -394,7 +397,19 @@ def _finite_cluster_preflight_error(arguments: Mapping[str, Any], recipe: Mappin
     return None
 
 
-def _preflight(recipe: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | None, list[dict[str, str]]]:
+def _preflight(
+    recipe: Mapping[str, Any],
+    *,
+    project_run_id: str | None = None,
+) -> tuple[list[dict[str, Any]], str | None, list[dict[str, str]]]:
+    contract = recipe.get("validation_contract")
+    declared_run_id = contract.get("project_run_id") if isinstance(contract, Mapping) else None
+    if project_run_id and declared_run_id and project_run_id != declared_run_id:
+        return [], FAILED_VALIDATION, [{
+            "code": "PROJECT_RUN_OWNER_MISMATCH",
+            "message": "Runtime Project Run ID differs from ModelRecipe.validation_contract.project_run_id.",
+        }]
+    run_owner = project_run_id or declared_run_id
     recipe_status = recipe.get("status")
     if isinstance(recipe_status, str) and recipe_status.upper() in {
         "BLOCKED", "DECISION_REQUIRED", "IMPLEMENTATION_GAP", "TOOL_UNAVAILABLE", "DRAFT"
@@ -457,6 +472,8 @@ def _preflight(recipe: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | N
         if mapping_error or not isinstance(args, Mapping):
             diagnostics.append({"code": "BUILDER_ARGUMENTS_INVALID", "message": f"{step_id}: {mapping_error or 'Builder arguments could not be mapped'}."})
             continue
+        args = dict(args)
+        step_output_ref = None
 
         if operation == _ACAT_OPERATION:
             expected_composition = _expected_composition(recipe)
@@ -467,8 +484,101 @@ def _preflight(recipe: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | N
             if not isinstance(expected_composition, Mapping) or len(expected_composition) < 2:
                 diagnostics.append({"code": "ACAT_MULTI_ELEMENT_COMPOSITION_REQUIRED", "message": f"{step_id}: ACAT ordering requires the canonical ModelRecipe composition to be an exact multi-element map."})
                 continue
-            args = dict(args)
             args["composition"] = dict(expected_composition)
+
+            seed_template = args.get("seed_template")
+            raw_binding = seed_template.get("step_output_ref") if isinstance(seed_template, Mapping) else None
+            if isinstance(raw_binding, Mapping):
+                producer_id = raw_binding.get("step_id")
+                candidate_id = raw_binding.get("candidate_id")
+                role = raw_binding.get("role")
+                format_id = raw_binding.get("format_id")
+                producer = next((item for item in planned if item.get("step_id") == producer_id), None)
+                if not isinstance(producer_id, str) or not _safe_id(producer_id) or producer is None:
+                    diagnostics.append({"code": "STEP_OUTPUT_PRODUCER_INVALID", "message": f"{step_id}: step_output_ref must name an earlier successfully planned construction step."})
+                    continue
+                if not isinstance(candidate_id, str) or not _safe_id(candidate_id):
+                    diagnostics.append({"code": "STEP_OUTPUT_CANDIDATE_INVALID", "message": f"{step_id}: step_output_ref requires one explicit safe candidate_id."})
+                    continue
+                if role != "candidate_structure" or format_id != "extxyz":
+                    diagnostics.append({"code": "STEP_OUTPUT_CONTRACT_INVALID", "message": f"{step_id}: ACAT seed binding requires role='candidate_structure' and format_id='extxyz'."})
+                    continue
+                expected_digest = raw_binding.get("sha256")
+                if expected_digest is not None and (
+                    not isinstance(expected_digest, str)
+                    or not re.fullmatch(r"[0-9a-fA-F]{64}", expected_digest)
+                ):
+                    diagnostics.append({"code": "STEP_OUTPUT_SHA_INVALID", "message": f"{step_id}: optional step_output_ref.sha256 must be a 64-character SHA-256."})
+                    continue
+                expected_size = raw_binding.get("size_bytes")
+                if expected_size is not None and (
+                    isinstance(expected_size, bool) or not isinstance(expected_size, int) or expected_size < 0
+                ):
+                    diagnostics.append({"code": "STEP_OUTPUT_SIZE_INVALID", "message": f"{step_id}: optional step_output_ref.size_bytes must be a non-negative integer."})
+                    continue
+                binding_owner = raw_binding.get("project_run_id")
+                if not isinstance(run_owner, str) or not run_owner.strip():
+                    diagnostics.append({"code": "STEP_OUTPUT_RUN_OWNER_MISSING", "message": f"{step_id}: step-output handoff requires an explicit Project Run owner."})
+                    continue
+                if binding_owner is not None and binding_owner != run_owner:
+                    diagnostics.append({"code": "STEP_OUTPUT_RUN_OWNER_MISMATCH", "message": f"{step_id}: step_output_ref Project Run owner differs from the current ModelRecipe."})
+                    continue
+                step_output_ref = {
+                    "step_id": producer_id,
+                    "candidate_id": candidate_id,
+                    "role": role,
+                    "format_id": format_id,
+                    "project_run_id": run_owner,
+                }
+                if expected_digest is not None:
+                    step_output_ref["sha256"] = expected_digest.lower()
+                if expected_size is not None:
+                    step_output_ref["size_bytes"] = expected_size
+                args["seed_template"] = {"step_output_ref": dict(step_output_ref)}
+            else:
+                artifact_id = seed_template.get("artifact_id") if isinstance(seed_template, Mapping) else None
+                artifact_sha = seed_template.get("artifact_sha256") if isinstance(seed_template, Mapping) else None
+                supplied_sha = seed_template.get("sha256") if isinstance(seed_template, Mapping) else None
+                synthetic_fixture = (
+                    _data_classification(recipe).upper() == "SYNTHETIC"
+                    and isinstance(artifact_id, str)
+                    and artifact_id.startswith("synthetic:")
+                    and isinstance(seed_template, Mapping)
+                    and _is_resolved_source(seed_template)
+                    and isinstance(artifact_sha, str)
+                    and supplied_sha.lower() == artifact_sha.lower()
+                )
+                if synthetic_fixture:
+                    # Existing isolated ACAT fixtures deliberately use a labelled
+                    # synthetic local seed. This is not an accepted production Artifact.
+                    args["seed_template"] = {
+                        "path": seed_template["path"],
+                        "sha256": supplied_sha,
+                        "artifact_id": artifact_id,
+                        "artifact_sha256": artifact_sha,
+                    }
+                else:
+                    if (
+                        not isinstance(artifact_id, str) or not artifact_id.strip()
+                        or not isinstance(artifact_sha, str)
+                        or not re.fullmatch(r"[0-9a-fA-F]{64}", artifact_sha)
+                        or (supplied_sha is not None and (
+                            not isinstance(supplied_sha, str)
+                            or not re.fullmatch(r"[0-9a-fA-F]{64}", supplied_sha)
+                            or supplied_sha.lower() != artifact_sha.lower()
+                        ))
+                    ):
+                        diagnostics.append({"code": "ACAT_SEED_ARTIFACT_IDENTITY_INVALID", "message": f"{step_id}: production ACAT seeds require a registered Data_analysis Artifact ID and matching 64-character SHA-256."})
+                        continue
+                    if not isinstance(run_owner, str) or not run_owner.strip():
+                        diagnostics.append({"code": "ACAT_SEED_RUN_OWNER_MISSING", "message": f"{step_id}: registered seed Artifacts require an explicit Project Run owner."})
+                        continue
+                    # Caller paths and caller metadata are intentionally discarded.
+                    args["seed_template"] = {
+                        "artifact_id": artifact_id,
+                        "artifact_sha256": artifact_sha.lower(),
+                        "sha256": artifact_sha.lower(),
+                    }
 
         declarations = _capability_declarations(recipe, raw_step, raw_parameters)
         if operation == _V41_OPERATION:
@@ -545,26 +655,19 @@ def _preflight(recipe: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | N
             diagnostics.append({"code": "BUILDER_INPUTS_INCOMPLETE", "message": f"{step_id}: missing explicit inputs {missing!r}."})
             continue
         if operation == "build_finite_metal_cluster":
-            expected_composition = _expected_composition(recipe)
+            expected_composition = args.get("expected_composition")
+            if expected_composition is None:
+                expected_composition = _expected_composition(recipe)
             if isinstance(expected_composition, Mapping):
-                args = dict(args)
                 args["expected_composition"] = dict(expected_composition)
             issue = _finite_cluster_preflight_error(args, recipe)
             if issue:
                 diagnostics.append({"code": "FINITE_CLUSTER_INPUTS_INVALID", "message": f"{step_id}: {issue}."})
                 continue
         unresolved = []
-        if operation == _ACAT_OPERATION:
-            seed_template = args.get("seed_template")
-            if (
-                not _is_resolved_source(seed_template)
-                or not isinstance(seed_template.get("artifact_id"), str)
-                or not seed_template.get("artifact_id").strip()
-                or not isinstance(seed_template.get("artifact_sha256"), str)
-                or seed_template.get("sha256", "").lower() != seed_template.get("artifact_sha256", "").lower()
-            ):
-                diagnostics.append({"code": "ACAT_SEED_TEMPLATE_IDENTITY_INVALID", "message": f"{step_id}: ACAT requires a path/SHA-verified seed_template with paired Artifact ID and matching Artifact SHA-256."})
-                continue
+        # ACAT seed paths are resolved only at execution time: step outputs are
+        # re-read from the persisted Pipeline manifest; existing Artifacts go
+        # through the pinned Data_analysis resolver by ID.
         if operation in {"build_supercell", "generate_slabs"} and not _is_resolved_source(args.get("source")):
             unresolved.append("source_artifact_ref")
         elif operation == "build_adsorbate_candidates" and not _is_resolved_source(args.get("slab_source")):
@@ -593,7 +696,7 @@ def _preflight(recipe: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | N
                 "code": "BUILDER_UNAVAILABLE",
                 "message": f"{step_id}: {route.get('reason') or route.get('provider') or 'selected Builder route is unavailable or does not register this operation'}.",
             }]
-        planned.append({
+        planned_step = {
             "step_id": step_id, "operation": operation, "operation_id": operation,
             "capability": capability, "builder_id": raw_step.get("builder_id") or operation,
             "arguments": dict(args), "inputs": list(raw_step.get("inputs") or []),
@@ -602,7 +705,10 @@ def _preflight(recipe: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | N
                 "provider": route.get("provider"), "entrypoint": route.get("entrypoint"),
                 "dependencies": route.get("dependencies"), "status": route.get("status"),
             },
-        })
+        }
+        if step_output_ref is not None:
+            planned_step["input_step_output_ref"] = dict(step_output_ref)
+        planned.append(planned_step)
 
     if diagnostics:
         if any(item["code"] in {"BUILDER_NOT_REGISTERED", "STRUCTURE_ROUTE_MISMATCH"} for item in diagnostics):
@@ -722,6 +828,8 @@ def _normalise_file(source: Path, destination: Path, candidate_id: str) -> dict[
             raise ValueError("ASE read-back changed element identity/order.")
         if before.pbc.tolist() != after.pbc.tolist():
             raise ValueError("ASE read-back changed periodic boundary conditions.")
+        if not (abs(before.cell.array - after.cell.array) <= 1e-10).all():
+            raise ValueError("ASE read-back changed cell vectors.")
         if not (abs(before.positions - after.positions) <= 1e-10).all():
             raise ValueError("ASE read-back changed Cartesian coordinates.")
         if _ensure_atom_ids(before, candidate_id) != _ensure_atom_ids(after, candidate_id):
@@ -731,6 +839,7 @@ def _normalise_file(source: Path, destination: Path, candidate_id: str) -> dict[
         "path": str(destination.resolve()),
         "format_id": "extxyz",
         "sha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
+        "size_bytes": destination.stat().st_size,
         "atom_count": len(first),
         "composition": dict(sorted(Counter(first.get_chemical_symbols()).items())),
         "atom_ids": _ensure_atom_ids(first, candidate_id),
@@ -766,7 +875,10 @@ def _make_candidate(
     sources: list[dict[str, str]], validation: Any = None, topology_path: Path | None = None,
 ) -> tuple[dict[str, Any], bool]:
     info = _normalise_file(source_path, destination, candidate_id)
-    expected = _expected_composition(recipe)
+    step_arguments = step.get("arguments") if isinstance(step.get("arguments"), Mapping) else {}
+    expected = step_arguments.get("expected_composition")
+    if expected is None:
+        expected = _expected_composition(recipe)
     composition_ok = True
     if expected is not None:
         try:
@@ -789,6 +901,9 @@ def _make_candidate(
         "path": info["path"],
         "format_id": info["format_id"],
         "sha256": info["sha256"],
+        "size_bytes": info["size_bytes"],
+        "output_role": "candidate_structure",
+        "project_run_id": step.get("project_run_id"),
         "atom_count": info["atom_count"],
         "composition": info["composition"],
         "atom_ids": info["atom_ids"],
@@ -880,33 +995,320 @@ def _execute_v41(step: Mapping[str, Any], root: Path, recipe: Mapping[str, Any])
     return records, failures
 
 
-def execute_model_recipe(model_recipe: Mapping[str, Any], *, output_dir: str | Path) -> dict:
-    """Execute each explicit ModelRecipe construction step using registered builders.
 
-    Standard ModelRecipe steps select a registered route by operation_id and
-    supply Builder parameters through the schema's parameters Mapping. Legacy
-    custom recipes remain accepted through operation/builder_id and arguments.
-    The v4.1 ASE Builder remains a separately gated legacy/custom route.
+def _sha256_path(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _contained_pipeline_file(root: Path, supplied: str | Path) -> tuple[Path, str]:
+    base = root.resolve(strict=True)
+    candidate = Path(supplied)
+    lexical = Path(os.path.abspath(candidate if candidate.is_absolute() else base / candidate))
+    try:
+        relative = lexical.relative_to(base)
+    except ValueError as exc:
+        raise ValueError("step output path escapes the Project Run directory") from exc
+    current = base
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError("step output path contains a symlink")
+    resolved = lexical.resolve(strict=True)
+    if not resolved.is_relative_to(base) or not resolved.is_file():
+        raise ValueError("step output is not a regular file contained by the Project Run")
+    return resolved, relative.as_posix()
+
+
+def _write_step_output_manifest(
+    root: Path,
+    recipe_sha256: str,
+    project_run_id: str | None,
+    output_entries: list[dict[str, Any]],
+) -> tuple[Path, str]:
+    manifest_path = root / "step_output_manifest.json"
+    payload = {
+        "schema_version": "1.0.0",
+        "manifest_type": "PipelineStepOutputManifest",
+        "recipe_sha256": recipe_sha256,
+        "project_run_id": project_run_id,
+        "outputs": output_entries,
+    }
+    temporary = manifest_path.with_name(manifest_path.name + ".tmp")
+    if temporary.is_symlink():
+        raise ValueError("step output manifest temporary path must not be a symlink")
+    try:
+        temporary.write_text(
+            json.dumps(_jsonable(payload), ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        temporary.replace(manifest_path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return manifest_path, _sha256_path(manifest_path)
+
+
+def _step_output_entries(
+    root: Path,
+    step: Mapping[str, Any],
+    step_records: list[dict[str, Any]],
+    project_run_id: str | None,
+) -> list[dict[str, Any]]:
+    entries: list[dict[str, Any]] = []
+    for record in step_records:
+        path, relative = _contained_pipeline_file(root, record["path"])
+        digest = _sha256_path(path)
+        size_bytes = path.stat().st_size
+        if digest.lower() != str(record.get("sha256") or "").lower():
+            raise ValueError(f"step {step['step_id']} output SHA-256 changed before custody registration")
+        if size_bytes != record.get("size_bytes"):
+            raise ValueError(f"step {step['step_id']} output size changed before custody registration")
+        if record.get("format_id") != "extxyz":
+            raise ValueError("step handoff currently accepts only extxyz candidate structures")
+        if record.get("validation", {}).get("status") != "PASS":
+            raise ValueError("failed or incomplete candidate structures cannot be published as step outputs")
+        entries.append({
+            "step_id": str(step["step_id"]),
+            "candidate_id": str(record["candidate_id"]),
+            "role": "candidate_structure",
+            "format_id": "extxyz",
+            "relative_path": relative,
+            "size_bytes": size_bytes,
+            "sha256": digest,
+            "project_run_id": project_run_id,
+            "validation_status": "PASS",
+        })
+    return entries
+
+
+def _resolve_step_output_source(
+    root: Path,
+    recipe_sha256: str,
+    project_run_id: str,
+    binding: Mapping[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    manifest_path = root / "step_output_manifest.json"
+    if not manifest_path.is_file() or manifest_path.is_symlink():
+        raise ValueError("the prior step has no persisted step_output_manifest.json")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if (
+        not isinstance(manifest, Mapping)
+        or manifest.get("manifest_type") != "PipelineStepOutputManifest"
+        or manifest.get("recipe_sha256") != recipe_sha256
+        or manifest.get("project_run_id") != project_run_id
+    ):
+        raise ValueError("persisted step output manifest belongs to a different Recipe or Project Run")
+    outputs = manifest.get("outputs")
+    if not isinstance(outputs, list):
+        raise ValueError("persisted step output manifest has no output list")
+    matches = [
+        item for item in outputs
+        if isinstance(item, Mapping)
+        and item.get("step_id") == binding.get("step_id")
+        and item.get("candidate_id") == binding.get("candidate_id")
+    ]
+    if len(matches) != 1:
+        raise ValueError("step_output_ref does not resolve to exactly one persisted candidate")
+    entry = dict(matches[0])
+    if (
+        entry.get("role") != binding.get("role")
+        or entry.get("format_id") != binding.get("format_id")
+        or entry.get("project_run_id") != project_run_id
+        or entry.get("validation_status") != "PASS"
+    ):
+        raise ValueError("persisted step output role, format, validation, or Project Run owner is incompatible")
+    if binding.get("sha256") is not None and str(binding["sha256"]).lower() != str(entry.get("sha256") or "").lower():
+        raise ValueError("step_output_ref SHA-256 differs from the persisted output")
+    if binding.get("size_bytes") is not None and binding["size_bytes"] != entry.get("size_bytes"):
+        raise ValueError("step_output_ref size_bytes differs from the persisted output")
+
+    relative = entry.get("relative_path")
+    if not isinstance(relative, str) or not relative or "\\" in relative:
+        raise ValueError("persisted step output path is missing or unsafe")
+    parsed = Path(relative)
+    if parsed.is_absolute() or any(part in {"", ".", ".."} for part in parsed.parts):
+        raise ValueError("persisted step output path is not a safe relative path")
+    path, normalized_relative = _contained_pipeline_file(root, root / parsed)
+    if normalized_relative != relative:
+        raise ValueError("persisted step output path is not canonical")
+    size_bytes = path.stat().st_size
+    digest = _sha256_path(path)
+    if size_bytes != entry.get("size_bytes"):
+        raise ValueError("persisted step output size_bytes changed before downstream use")
+    if digest.lower() != str(entry.get("sha256") or "").lower():
+        raise ValueError("persisted step output SHA-256 changed before downstream use")
+
+    # ACAT's existing public adapter expects a paired source ID/hash. This
+    # transient identifier is explicitly Pipeline-owned and is stripped from
+    # Data_analysis Artifact lineage before any receipt is persisted.
+    transient_id = "PIPELINE-STEP-OUTPUT-" + digest[:24].upper()
+    source = {
+        "path": str(path),
+        "sha256": digest,
+        "artifact_id": transient_id,
+        "artifact_sha256": digest,
+        "object_type": "PipelineStepOutput",
+    }
+    return source, entry
+
+
+def _sanitize_step_output_plugin_result(
+    plugin_result: Mapping[str, Any],
+    source: Mapping[str, Any],
+    binding: Mapping[str, Any],
+    manifest_entry: Mapping[str, Any],
+) -> None:
+    transient_id = source.get("artifact_id")
+    transient_path = source.get("path")
+    handoff = {
+        "step_id": binding.get("step_id"),
+        "candidate_id": binding.get("candidate_id"),
+        "role": binding.get("role"),
+        "format_id": binding.get("format_id"),
+        "relative_path": manifest_entry.get("relative_path"),
+        "size_bytes": manifest_entry.get("size_bytes"),
+        "sha256": manifest_entry.get("sha256"),
+        "project_run_id": manifest_entry.get("project_run_id"),
+    }
+
+    def visit(value: Any) -> None:
+        if isinstance(value, dict):
+            if value.get("artifact_id") == transient_id:
+                value.pop("artifact_id", None)
+                value.pop("artifact_sha256", None)
+                value["step_output_ref"] = handoff
+            if value.get("input_template_artifact_id") == transient_id:
+                value.pop("input_template_artifact_id", None)
+                value["input_step_output"] = handoff
+            if value.get("input_template_path") == transient_path:
+                value.pop("input_template_path", None)
+            for child in list(value.values()):
+                visit(child)
+        elif isinstance(value, list):
+            for child in value:
+                visit(child)
+
+    visit(plugin_result)
+
+
+def execute_model_recipe(
+    model_recipe: Mapping[str, Any],
+    *,
+    output_dir: str | Path,
+    project_run_id: str | None = None,
+    data_analysis_api: Any = None,
+    data_analysis_project_root: str | Path | None = None,
+    data_analysis_source_root: str | Path | None = None,
+) -> dict:
+    """Execute an explicit ModelRecipe with verified inter-step Artifact custody.
+
+    Data_analysis seed Artifacts are resolved by their registered ID through the
+    pinned public resolver. Outputs passed between Recipe steps are written to an
+    owner-bound manifest and re-verified from disk immediately before use.
     """
     if not isinstance(model_recipe, Mapping):
-        return {"status": FAILED_VALIDATION, "candidate_structures": [], "provenance": {},
-                "diagnostics": [{"code": "INVALID_MODEL_RECIPE", "message": "model_recipe must be a Mapping."}]}
+        return {
+            "status": FAILED_VALIDATION,
+            "candidate_structures": [],
+            "provenance": {},
+            "diagnostics": [{
+                "code": "INVALID_MODEL_RECIPE",
+                "message": "model_recipe must be a Mapping.",
+            }],
+        }
 
     recipe_sha256 = _recipe_sha(model_recipe)
-    plan, blocked_status, diagnostics = _preflight(model_recipe)
+    contract = model_recipe.get("validation_contract")
+    declared_run_id = contract.get("project_run_id") if isinstance(contract, Mapping) else None
+    if project_run_id and declared_run_id and project_run_id != declared_run_id:
+        return {
+            "status": FAILED_VALIDATION,
+            "candidate_structures": [],
+            "provenance": {"recipe_sha256": recipe_sha256},
+            "diagnostics": [{
+                "code": "PROJECT_RUN_OWNER_MISMATCH",
+                "message": "Runtime Project Run ID differs from ModelRecipe.validation_contract.project_run_id.",
+            }],
+        }
+    run_owner = project_run_id or declared_run_id
+    plan, blocked_status, diagnostics = _preflight(
+        model_recipe, project_run_id=run_owner
+    )
     if blocked_status:
-        return {"status": blocked_status, "candidate_structures": [],
-                "provenance": {
-                    "recipe_id": model_recipe.get("recipe_id"),
-                    "recipe_sha256": recipe_sha256,
-                    "source_artifacts": _source_artifacts(
-                        model_recipe.get("input_artifact_refs", []),
-                        model_recipe.get("source_artifact_refs", []),
-                    ),
-                },
-                "diagnostics": diagnostics}
+        return {
+            "status": blocked_status,
+            "candidate_structures": [],
+            "provenance": {
+                "recipe_id": model_recipe.get("recipe_id"),
+                "recipe_sha256": recipe_sha256,
+                "project_run_id": run_owner,
+                "source_artifacts": _source_artifacts(
+                    model_recipe.get("input_artifact_refs", []),
+                    model_recipe.get("source_artifact_refs", []),
+                ),
+            },
+            "diagnostics": diagnostics,
+        }
 
     root = Path(output_dir).expanduser().resolve()
+    # Resolve all existing Data_analysis seed Artifacts before creating output.
+    # A labelled synthetic plugin fixture is retained only for the existing
+    # ACAT unit fixture; it is never represented as official Artifact custody.
+    try:
+        for step in plan:
+            step["project_run_id"] = run_owner
+            if step.get("operation") != _ACAT_OPERATION or step.get("input_step_output_ref"):
+                continue
+            seed = step["arguments"].get("seed_template")
+            if (
+                isinstance(seed, Mapping)
+                and isinstance(seed.get("artifact_id"), str)
+                and seed["artifact_id"].startswith("synthetic:")
+                and _data_classification(model_recipe).upper() == "SYNTHETIC"
+            ):
+                step["resolved_seed_template"] = dict(seed)
+                continue
+            artifact_root = data_analysis_project_root or os.environ.get(
+                "PIPELINE_DATA_ANALYSIS_PROJECT_ROOT"
+            )
+            if not artifact_root:
+                from pipeline_contracts.integrations.data_analysis import DataAnalysisIntegrationUnavailable
+                raise DataAnalysisIntegrationUnavailable(
+                    "set data_analysis_project_root or PIPELINE_DATA_ANALYSIS_PROJECT_ROOT to the existing Data_analysis project"
+                )
+            from pipeline_contracts.scientific_planning.plugin_registry import (
+                resolve_data_analysis_artifact_source,
+            )
+            step["resolved_seed_template"] = resolve_data_analysis_artifact_source(
+                artifact_id=str(seed["artifact_id"]),
+                expected_sha256=str(seed["artifact_sha256"]),
+                project_root=artifact_root,
+                project_run_id=str(run_owner),
+                data_analysis_api=data_analysis_api,
+                data_analysis_source_root=data_analysis_source_root,
+                expected_role="structure",
+                expected_format_id="extxyz",
+            )
+    except Exception as exc:
+        from pipeline_contracts.integrations.data_analysis import DataAnalysisIntegrationUnavailable
+        unavailable = isinstance(exc, DataAnalysisIntegrationUnavailable)
+        return {
+            "status": TOOL_UNAVAILABLE if unavailable else FAILED_VALIDATION,
+            "candidate_structures": [],
+            "provenance": {
+                "recipe_id": model_recipe.get("recipe_id"),
+                "recipe_sha256": recipe_sha256,
+                "project_run_id": run_owner,
+            },
+            "diagnostics": [{
+                "code": "DATA_ANALYSIS_ARTIFACT_API_UNAVAILABLE" if unavailable else "DATA_ANALYSIS_SEED_ARTIFACT_INVALID",
+                "message": f"{type(exc).__name__}: {exc}",
+            }],
+        }
+
     if root.exists() and (not root.is_dir() or any(root.iterdir())):
         steps = model_recipe.get("construction_steps")
         is_acat_only = (
@@ -922,71 +1324,156 @@ def execute_model_recipe(model_recipe: Mapping[str, Any], *, output_dir: str | P
                 saved_sha = (saved.get("provenance") or {}).get("recipe_sha256")
                 valid_saved = saved.get("status") == STRUCTURES_BUILT and saved_sha == recipe_sha256
                 for candidate in saved.get("candidate_structures") or []:
-                    candidate_path = Path(candidate.get("path") or "").expanduser().resolve()
+                    candidate_path, _ = _contained_pipeline_file(root, candidate.get("path") or "")
                     if (
                         not valid_saved
-                        or root not in candidate_path.parents
-                        or not candidate_path.is_file()
-                        or hashlib.sha256(candidate_path.read_bytes()).hexdigest() != candidate.get("sha256")
+                        or _sha256_path(candidate_path) != candidate.get("sha256")
+                        or candidate_path.stat().st_size != candidate.get("size_bytes")
                     ):
                         valid_saved = False
                         break
                 if valid_saved and saved.get("candidate_structures"):
                     saved.setdefault("provenance", {})["idempotent_reuse"] = True
                     saved["provenance"]["receipt_path"] = str(receipt)
-                    saved["provenance"]["receipt_sha256"] = hashlib.sha256(receipt.read_bytes()).hexdigest()
+                    saved["provenance"]["receipt_sha256"] = _sha256_path(receipt)
                     return saved
             except Exception:
                 pass
-        return {"status": FAILED_VALIDATION, "candidate_structures": [],
-                "provenance": {"recipe_id": model_recipe.get("recipe_id")},
-                "diagnostics": [{"code": "OUTPUT_DIRECTORY_NOT_EMPTY", "message": "output_dir is non-empty and does not contain a verifiable receipt for this exact ACAT recipe; existing files are never overwritten."}]}
+        return {
+            "status": FAILED_VALIDATION,
+            "candidate_structures": [],
+            "provenance": {
+                "recipe_id": model_recipe.get("recipe_id"),
+                "recipe_sha256": recipe_sha256,
+                "project_run_id": run_owner,
+            },
+            "diagnostics": [{
+                "code": "OUTPUT_DIRECTORY_NOT_EMPTY",
+                "message": "output_dir is non-empty and does not contain a verifiable receipt for this exact ACAT recipe; existing files are never overwritten.",
+            }],
+        }
 
     root.mkdir(parents=True, exist_ok=True)
-    records, executions, failures = [], [], []
+    records: list[dict[str, Any]] = []
+    executions: list[dict[str, Any]] = []
+    failures: list[dict[str, str]] = []
+    manifest_entries: list[dict[str, Any]] = []
+    manifest_path: Path | None = None
+    manifest_sha256: str | None = None
     overall_gap = False
+
     for step in plan:
         step["recipe_sha256"] = recipe_sha256
+        step["project_run_id"] = run_owner
         step_dir = root / step["step_id"]
         step_dir.mkdir(parents=True, exist_ok=True)
         operation = step["operation"]
+
         if operation == _V41_OPERATION:
             step_records, step_failures = _execute_v41(step, root, model_recipe)
             records.extend(step_records)
             failures.extend(step_failures)
-            executions.append({
-                "step_id": step["step_id"], "operation": operation,
+            execution = {
+                "step_id": step["step_id"],
+                "operation": operation,
                 "builder_id": "v41_ase_explicit_atom_graph",
                 "builder_version": step_records[0]["builder_version"] if step_records else "unknown",
                 "candidate_count": len(step_records),
                 "parameters": _jsonable(step["arguments"]),
-                "status": "PASS" if not step_failures else FAILED_VALIDATION,
-            })
+                "status": "PASS" if step_records and not step_failures else FAILED_VALIDATION,
+            }
+            executions.append(execution)
+            if step_failures or not step_records:
+                break
+            try:
+                produced = _step_output_entries(root, step, step_records, run_owner)
+                manifest_entries.extend(produced)
+                manifest_path, manifest_sha256 = _write_step_output_manifest(
+                    root, recipe_sha256, run_owner, manifest_entries
+                )
+                execution["output_bindings"] = produced
+            except Exception as exc:
+                failures.append({
+                    "code": "STEP_OUTPUT_CUSTODY_FAILED",
+                    "message": f"{step['step_id']}: {type(exc).__name__}: {exc}",
+                })
+                break
             continue
+
+        handoff_source = None
+        handoff_entry = None
+        invoke_arguments = json.loads(json.dumps(_jsonable(step["arguments"])))
+        binding = step.get("input_step_output_ref")
+        if binding is not None:
+            try:
+                handoff_source, handoff_entry = _resolve_step_output_source(
+                    root, recipe_sha256, str(run_owner), binding
+                )
+                invoke_arguments["seed_template"] = handoff_source
+            except Exception as exc:
+                failures.append({
+                    "code": "STEP_OUTPUT_BINDING_INVALID",
+                    "message": f"{step['step_id']}: {type(exc).__name__}: {exc}",
+                })
+                executions.append({
+                    "step_id": step["step_id"],
+                    "operation": operation,
+                    "status": FAILED_VALIDATION,
+                    "candidate_count": 0,
+                    "input_step_output": dict(binding),
+                })
+                break
+        elif step.get("resolved_seed_template") is not None:
+            invoke_arguments["seed_template"] = dict(step["resolved_seed_template"])
+
+        step_records: list[dict[str, Any]] = []
+        step_success = False
         try:
-            plugin_result = MODEL_PLUGIN_REGISTRY.invoke(operation, step["arguments"], output_dir=step_dir)
+            plugin_result = MODEL_PLUGIN_REGISTRY.invoke(
+                operation, invoke_arguments, output_dir=step_dir
+            )
             if not isinstance(plugin_result, Mapping):
                 raise TypeError("registered Builder returned a non-Mapping result")
             plugin_status = str(plugin_result.get("status") or "").upper()
             if plugin_status == "NEEDS_DECISION":
                 overall_gap = True
-                failures.append({"code": "BUILDER_INPUT_GAP", "message": f"{step['step_id']}: {plugin_result.get('decision_required')}"})
-                executions.append({"step_id": step["step_id"], "operation": operation, "status": IMPLEMENTATION_GAP, "candidate_count": 0})
+                failures.append({
+                    "code": "BUILDER_INPUT_GAP",
+                    "message": f"{step['step_id']}: {plugin_result.get('decision_required')}",
+                })
+                executions.append({
+                    "step_id": step["step_id"],
+                    "operation": operation,
+                    "status": IMPLEMENTATION_GAP,
+                    "candidate_count": 0,
+                })
                 break
             if plugin_status not in _VALID_PLUGIN_STATUSES:
-                failures.append({"code": "BUILDER_EXECUTION_FAILED", "message": f"{step['step_id']}: {plugin_status or 'UNKNOWN'}; {plugin_result.get('errors') or plugin_result.get('reason')}"})
-                executions.append({"step_id": step["step_id"], "operation": operation, "status": FAILED_VALIDATION, "candidate_count": 0})
+                failures.append({
+                    "code": "BUILDER_EXECUTION_FAILED",
+                    "message": f"{step['step_id']}: {plugin_status or 'UNKNOWN'}; {plugin_result.get('errors') or plugin_result.get('reason')}",
+                })
+                executions.append({
+                    "step_id": step["step_id"],
+                    "operation": operation,
+                    "status": FAILED_VALIDATION,
+                    "candidate_count": 0,
+                })
                 break
 
-            source_records = _source_artifacts(
-                model_recipe.get("input_artifact_refs", []),
-                model_recipe.get("source_artifact_refs", []),
-                step["arguments"], plugin_result,
-            )
             outputs = _plugin_output_sources(operation, plugin_result, step_dir)
             if not outputs:
                 raise ValueError("Builder did not return a readable atomic structure file or structure Mapping.")
-            step_records = []
+            if handoff_source is not None and handoff_entry is not None:
+                _sanitize_step_output_plugin_result(
+                    plugin_result, handoff_source, binding, handoff_entry
+                )
+            source_records = _source_artifacts(
+                model_recipe.get("input_artifact_refs", []),
+                model_recipe.get("source_artifact_refs", []),
+                step["arguments"],
+                plugin_result,
+            )
             version = _builder_version(operation, plugin_result)
             actual_builder = str(plugin_result.get("plugin") or step["builder_id"])
             for index, (returned_id, source_path, mapping, validation) in enumerate(outputs, start=1):
@@ -994,44 +1481,92 @@ def execute_model_recipe(model_recipe: Mapping[str, Any], *, output_dir: str | P
                 if not _safe_id(candidate_id):
                     raise ValueError(f"Builder returned unsafe candidate_id {candidate_id!r}")
                 candidate_path = step_dir / "candidate-records" / f"{candidate_id}.extxyz"
-                if mapping is not None:
-                    from pipeline_contracts.model_plugins.structure.core import atoms_from_mapping
-                    from ase.io import write
-                    atoms = atoms_from_mapping(mapping)
-                    _ensure_atom_ids(atoms, candidate_id)
-                    temporary = step_dir / "candidate-records" / f".{candidate_id}.builder-output.extxyz"
-                    temporary.parent.mkdir(parents=True, exist_ok=True)
-                    write(str(temporary), atoms, format="extxyz")
-                    source_path = temporary
-                if source_path is None or not source_path.is_file():
-                    raise ValueError(f"Builder candidate {candidate_id} has no structure file.")
-                record, valid = _make_candidate(
-                    candidate_id, source_path, candidate_path, model_recipe, step,
-                    actual_builder, version, step["arguments"], source_records,
-                    validation or plugin_result.get("validation") or plugin_result.get("geometry_validation"),
+                temporary: Path | None = None
+                try:
+                    if mapping is not None:
+                        from pipeline_contracts.model_plugins.structure.core import atoms_from_mapping
+                        from ase.io import write
+                        atoms = atoms_from_mapping(mapping)
+                        _ensure_atom_ids(atoms, candidate_id)
+                        temporary = step_dir / "candidate-records" / f".{candidate_id}.builder-output.extxyz"
+                        temporary.parent.mkdir(parents=True, exist_ok=True)
+                        if temporary.exists() or temporary.is_symlink():
+                            raise FileExistsError("temporary Builder mapping file already exists")
+                        write(str(temporary), atoms, format="extxyz")
+                        source_path = temporary
+                    if source_path is None or not source_path.is_file():
+                        raise ValueError(f"Builder candidate {candidate_id} has no structure file.")
+                    record, valid = _make_candidate(
+                        candidate_id, source_path, candidate_path, model_recipe, step,
+                        actual_builder, version, step["arguments"], source_records,
+                        validation or plugin_result.get("validation") or plugin_result.get("geometry_validation"),
+                    )
+                    if handoff_entry is not None:
+                        record["input_step_output"] = dict(handoff_entry)
+                    records.append(record)
+                    step_records.append(record)
+                    if not valid:
+                        failures.append({
+                            "code": "CANDIDATE_VALIDATION_FAILED",
+                            "message": f"{candidate_id}: composition or Builder validation failed; downstream steps are blocked.",
+                        })
+                        break
+                finally:
+                    if temporary is not None:
+                        temporary.unlink(missing_ok=True)
+
+            step_success = bool(step_records) and len(step_records) == len(outputs) and all(
+                item.get("validation", {}).get("status") == "PASS" for item in step_records
+            )
+            output_bindings: list[dict[str, Any]] = []
+            if step_success:
+                output_bindings = _step_output_entries(
+                    root, step, step_records, run_owner
                 )
-                records.append(record)
-                step_records.append(record)
-                if not valid:
-                    failures.append({"code": "CANDIDATE_VALIDATION_FAILED", "message": f"{candidate_id}: composition or Builder validation failed."})
-            executions.append({
-                "step_id": step["step_id"], "operation": operation,
+                manifest_entries.extend(output_bindings)
+                manifest_path, manifest_sha256 = _write_step_output_manifest(
+                    root, recipe_sha256, run_owner, manifest_entries
+                )
+            execution = {
+                "step_id": step["step_id"],
+                "operation": operation,
                 "operation_id": step.get("operation_id", operation),
-                "capability": step["capability"], "builder_id": actual_builder,
-                "builder_version": version, "candidate_count": len(step_records),
+                "capability": step["capability"],
+                "builder_id": actual_builder,
+                "builder_version": version,
+                "candidate_count": len(step_records),
                 "parameters": _jsonable(step["arguments"]),
                 "inputs": _jsonable(step.get("inputs", [])),
                 "expected_artifacts": _jsonable(step.get("expected_artifacts", [])),
                 "recipe_sha256": recipe_sha256,
+                "project_run_id": run_owner,
                 "random_seed": _find_seed(step["arguments"]) if _find_seed(step["arguments"]) is not _MISSING else None,
                 "source_artifacts": source_records,
+                "input_step_output": dict(handoff_entry) if handoff_entry is not None else None,
+                "output_bindings": output_bindings,
                 "route": _jsonable(step.get("route", {})),
                 "plugin_provenance": _jsonable(plugin_result.get("provenance", {})),
-                "status": "PASS" if step_records and all(x["validation"]["status"] == "PASS" for x in step_records) else FAILED_VALIDATION,
-            })
+                "status": "PASS" if step_success else FAILED_VALIDATION,
+            }
+            executions.append(execution)
+            if not step_success:
+                if not failures:
+                    failures.append({
+                        "code": "STEP_OUTPUT_INCOMPLETE",
+                        "message": f"{step['step_id']}: no complete validated candidate output was produced; downstream steps are blocked.",
+                    })
+                break
         except Exception as exc:
-            failures.append({"code": "BUILDER_ADAPTER_FAILED", "message": f"{step['step_id']}: {type(exc).__name__}: {exc}"})
-            executions.append({"step_id": step["step_id"], "operation": operation, "status": FAILED_VALIDATION, "candidate_count": 0})
+            failures.append({
+                "code": "BUILDER_ADAPTER_FAILED",
+                "message": f"{step['step_id']}: {type(exc).__name__}: {exc}",
+            })
+            executions.append({
+                "step_id": step["step_id"],
+                "operation": operation,
+                "status": FAILED_VALIDATION,
+                "candidate_count": len(step_records),
+            })
             break
 
     if overall_gap:
@@ -1048,19 +1583,26 @@ def execute_model_recipe(model_recipe: Mapping[str, Any], *, output_dir: str | P
             "recipe_id": model_recipe.get("recipe_id"),
             "recipe_sha256": recipe_sha256,
             "recipe_schema_version": model_recipe.get("schema_version"),
+            "project_run_id": run_owner,
             "data_classification": _data_classification(model_recipe),
             "source_artifacts": _source_artifacts(
                 model_recipe.get("input_artifact_refs", []),
                 model_recipe.get("source_artifact_refs", []),
             ),
             "builder_executions": executions,
+            "step_output_manifest_path": str(manifest_path) if manifest_path else None,
+            "step_output_manifest_sha256": manifest_sha256,
+            "step_output_count": len(manifest_entries),
             "artifact_registration": "NOT_PERFORMED; Data_analysis registration belongs to the downstream handoff task",
             "scientific_boundary": "Builder coordinates and structures are derived data, not DOCX Evidence, scientific decisions, or approval.",
         },
         "diagnostics": failures,
     }
     receipt = root / "structure_generation_receipt.json"
-    receipt.write_text(json.dumps(_jsonable(result), ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    receipt.write_text(
+        json.dumps(_jsonable(result), ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
     result["provenance"]["receipt_path"] = str(receipt)
-    result["provenance"]["receipt_sha256"] = hashlib.sha256(receipt.read_bytes()).hexdigest()
+    result["provenance"]["receipt_sha256"] = _sha256_path(receipt)
     return result

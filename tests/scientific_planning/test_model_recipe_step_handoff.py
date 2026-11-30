@@ -460,7 +460,7 @@ def test_real_pinned_data_analysis_artifact_resolver_integration(tmp_path):
         derived_path,
         source_artifact_ids=parent["artifact_ids"],
         format_id="extxyz",
-        source_class="computational_output",
+        source_class="other",
         parser_id="synthetic-seed-writer",
         parser_version="1.0.0",
         provenance={"artifact_role": "structure", "project_run_id": RUN_ID},

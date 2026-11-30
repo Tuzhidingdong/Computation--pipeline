@@ -1015,6 +1015,7 @@ def plan_model_recipe_from_context(
             ],
             "validation_contract": {
                 "execution_status": "NOT_EXECUTED",
+                "project_run_id": project_run_id,
                 "composition_evidence_status": "CONFIRMED" if composition is not None and composition_refs else "NOT_ESTABLISHED",
                 "topology_evidence_status": "CONFIRMED" if topology is not None and topology_refs else "NOT_ESTABLISHED",
                 "geometry_status": "NOT_GENERATED",
