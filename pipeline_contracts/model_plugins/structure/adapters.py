@@ -135,6 +135,67 @@ def _fragment_first_operation_descriptors() -> list[dict[str, Any]]:
         "candidate_clusters": "candidate_cluster_collection",
         "energy_evaluations": "energy_evaluation_collection",
     }
+    provenance_requirements = {
+        "discover_standard_structure_sources": [
+            "source_evidence_ref_ids", "query_filter_value_sha256",
+            "source_database_record_id", "source_artifact_sha256",
+        ],
+        "resolve_source_artifacts": [
+            "source_artifact_object_id", "source_artifact_sha256",
+            "parser_name_version", "normalized_structure_sha256",
+            "readback_validation_report_sha256", "atom_inventory",
+        ],
+        "extract_source_fragments": [
+            "source_artifact_object_id", "source_artifact_sha256",
+            "source_atom_ids", "fragment_atom_ids", "source_to_fragment_atom_id_map",
+            "anchor_atom_ids", "donor_atom_ids", "fragment_internal_connectivity",
+            "fragment_graph_sha256",
+        ],
+        "assemble_fragment_topology": [
+            "parent_fragment_ids", "source_to_assembled_atom_id_maps",
+            "preserved_fragment_internal_edges", "approved_coordination_edges",
+            "anchor_atom_ids", "donor_atom_ids", "assembly_transform_ids",
+            "assembled_graph_sha256",
+        ],
+        "generate_multi_start_configurations": [
+            "parent_seed_id", "placement_id", "recipe_sha256", "deterministic_random_seed",
+            "rigid_body_transform", "preserved_constraints_sha256", "output_structure_sha256",
+        ],
+        "audit_declared_invariants": [
+            "input_structure_sha256", "invariant_policy_ref", "invariant_ids",
+            "validator_version", "per_invariant_results", "audit_receipt_sha256",
+        ],
+        "run_constrained_global_exploration": [
+            "input_ensemble_sha256", "search_algorithm_version", "deterministic_random_seed",
+            "max_candidates", "max_iterations", "calculator_capability_ref",
+            "constraint_set_sha256", "search_receipt_sha256",
+        ],
+        "optimize_local_geometry": [
+            "input_structure_sha256", "output_structure_sha256",
+            "calculator_capability_ref", "method_fingerprint_sha256",
+            "charge", "multiplicity", "convergence_status", "optimization_receipt_sha256",
+        ],
+        "validate_candidate_geometry": [
+            "input_structure_sha256", "validator_id_version",
+            "geometry_check_ids", "per_check_results", "violations",
+            "validation_report_sha256",
+        ],
+        "validate_candidate_topology": [
+            "input_structure_sha256", "expected_graph_sha256", "candidate_graph_sha256",
+            "source_to_candidate_atom_id_map", "expected_coordination_edges",
+            "observed_coordination_edges", "validation_report_sha256",
+        ],
+        "cluster_topology_consistent_candidates": [
+            "candidate_structure_sha256s", "canonical_graph_hashes",
+            "geometry_alignment_method", "geometry_similarity_threshold",
+            "cluster_assignments", "retained_candidate_ids", "clustering_receipt_sha256",
+        ],
+        "package_review_candidates": [
+            "recipe_sha256", "candidate_ids", "source_artifact_sha256s",
+            "construction_receipt_sha256s", "validation_report_sha256s",
+            "candidate_approval_status", "review_package_sha256",
+        ],
+    }
     descriptors: list[dict[str, Any]] = []
     for operation_id, operation_type, provider_id, provider, inputs, output_name, data_type, format_id, reason, dependencies in rows:
         validator_operation_id = validator_operations[operation_id]
@@ -171,6 +232,7 @@ def _fragment_first_operation_descriptors() -> list[dict[str, Any]]:
                 "schema_version": "1.0.0",
                 "validator_operation_id": validator_operation_id,
                 "validator_status": "NOT_REGISTERED",
+                "provenance_requirements": provenance_requirements[operation_id],
             }],
             "dependencies": [
                 {"name": item, "version": "unknown", "required": True, "status": "NOT_VERIFIED"}
@@ -214,6 +276,12 @@ def _fragment_first_operation_descriptors() -> list[dict[str, Any]]:
             "schema_version": "1.0.0",
             "validator_operation_id": "validate_energy_evaluation_receipt",
             "validator_status": "NOT_REGISTERED",
+            "provenance_requirements": [
+                "input_structure_sha256", "calculator_capability_ref",
+                "calculator_version", "method_fingerprint_sha256", "charge", "multiplicity",
+                "energy_value", "energy_unit", "convergence_status",
+                "calculation_receipt_sha256",
+            ],
         }],
         "dependencies": [{"name": "scope-verified calculator", "version": "unknown", "required": True, "status": "NOT_VERIFIED"}],
         "source_evidence_refs": [],
