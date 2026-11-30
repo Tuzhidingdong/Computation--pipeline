@@ -4,10 +4,11 @@ from collections import Counter
 from copy import deepcopy
 import hashlib
 import importlib
+import inspect
 import json
 import re
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from .bundle import canonical_sha256, object_index, seal_object, write_immutable_json
 from .contracts import PLANNING_SCHEMA_VERSION, validate_bundle, validate_object
@@ -2163,10 +2164,104 @@ def _approved_decision_consumption_error(planner_result: Mapping[str, Any],
     return None
 
 
+def _semantic_component_context(
+    pipeline, run_id: str, manifest: Mapping[str, Any],
+    profile_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Load current same-Run context only after explicit Structure Selection.
+
+    Initial Task 1/Task 2 model-family decisions predate structure-scope
+    selection in the existing lifecycle. Do not rebuild Task 1 here or change
+    that established decision flow. ComponentPlan compilation is deferred
+    until a persisted Selection Record exists. A present-but-stale Selection
+    is returned as INVALID and is never silently treated as "not selected".
+    """
+    root = pipeline._run_root(run_id)
+    selection_path = root / "structure_selection.json"
+    if not selection_path.is_file():
+        return {
+            "project_profile": {},
+            "profile_sha256": "",
+            "profile_source": "",
+            "profile_path": None,
+            "structure_inventory": None,
+            "structure_selection": None,
+            "scope_status": "NOT_SELECTED",
+            "scope_error": "Structure Selection has not yet been explicitly persisted; ComponentPlan compilation is deferred until after target selection.",
+        }
+
+    try:
+        validated_scope = pipeline.validate_structure_selection(run_id)
+        inventory = validated_scope.get("inventory")
+        selection = validated_scope.get("selection")
+        if not isinstance(inventory, Mapping) or not isinstance(selection, Mapping):
+            raise ValueError("ProjectPipeline did not return a validated Inventory and Selection mapping")
+        inventory = dict(inventory)
+        selection = dict(selection)
+        inventory_provenance = inventory.get("provenance")
+        if not isinstance(inventory_provenance, Mapping):
+            raise ValueError("Structure Inventory provenance is missing")
+
+        profile_source = str(inventory_provenance.get("project_profile_source") or "")
+        profile_path_value = inventory_provenance.get("project_profile_path")
+        if profile_source == "Manifest.profile_overlay.values":
+            overlay = manifest.get("profile_overlay")
+            overlay = overlay if isinstance(overlay, Mapping) else {}
+            embedded = overlay.get("values")
+            if not isinstance(embedded, Mapping):
+                raise ValueError("Manifest embedded Project Profile values are unavailable")
+            profile = dict(embedded)
+            profile_sha = canonical_sha256(profile)
+        elif isinstance(profile_path_value, str) and profile_path_value.strip():
+            retained_path = Path(profile_path_value).expanduser().resolve(strict=True)
+            profile_bytes = retained_path.read_bytes()
+            profile = json.loads(profile_bytes.decode("utf-8"))
+            if not isinstance(profile, Mapping):
+                raise ValueError("retained Project Profile must be a JSON object")
+            profile = dict(profile)
+            profile_sha = hashlib.sha256(profile_bytes).hexdigest()
+            if profile_sha != str(inventory_provenance.get("project_profile_sha256") or "").lower():
+                raise ValueError("retained Project Profile bytes do not match the Inventory SHA")
+            if profile_path is not None:
+                requested_path = Path(profile_path).expanduser().resolve(strict=True)
+                if hashlib.sha256(requested_path.read_bytes()).hexdigest() != profile_sha:
+                    raise ValueError("requested Project Profile does not match the selected Run's retained Profile SHA")
+            profile_path_value = str(retained_path)
+        else:
+            raise ValueError("Structure Inventory does not retain a verifiable Project Profile source")
+
+        return {
+            "project_profile": profile,
+            "profile_sha256": profile_sha,
+            "profile_source": profile_source,
+            "profile_path": str(profile_path_value) if profile_path_value else None,
+            "structure_inventory": inventory,
+            "structure_selection": selection,
+            "scope_status": "VALID",
+        }
+    except (AttributeError, KeyError, OSError, TypeError, ValueError, RuntimeError) as exc:
+        return {
+            "project_profile": {},
+            "profile_sha256": "",
+            "profile_source": "",
+            "profile_path": None,
+            "structure_inventory": None,
+            "structure_selection": None,
+            "scope_status": "INVALID",
+            "scope_error": f"{type(exc).__name__}: {exc}",
+        }
+
 def prepare_manifest_model_planning(
     pipeline, run_id: str, *, profile_path: str | Path | None = None,
     data_analysis_api=None, data_analysis_project_root: str | Path | None = None,
     capability_routes: Mapping[str, Any] | None = None,
+    semantic_transport=None,
+    fragment_records: Sequence[Mapping[str, Any]] | None = None,
+    candidate_space: Mapping[str, Any] | None = None,
+    candidate_limits: Mapping[str, Any] | None = None,
+    builder_context: Mapping[str, Any] | None = None,
+    resolver_policy: Mapping[str, Any] | None = None,
+    ranking_provider=None,
 ) -> dict:
     """Run Task 1 -> Task 2 and persist the existing seven-object PlanningBundle.
 
@@ -2274,6 +2369,12 @@ def prepare_manifest_model_planning(
     # the independent Task 2 implementation is not yet present.
     write_immutable_json(run_root / "manifest_planning_input.json", planning_input)
 
+    # Load the current Project Profile, immutable target Inventory and explicit
+    # Selection before semantic compilation. Do not select ALL automatically.
+    semantic_context = _semantic_component_context(
+        pipeline, run_id, manifest, profile_path=profile_path,
+    )
+
     recipe_planner = _load_required_model_flow_function(
         "pipeline_contracts.scientific_planning.model_recipe_planner",
         "plan_model_recipe_from_context",
@@ -2291,12 +2392,56 @@ def prepare_manifest_model_planning(
             "planning_input_sha256": canonical_sha256(planning_input),
             "manifest_sha256": manifest_sha,
         }
-    planner_result = recipe_planner(
-        planning_input, capability_routes=capability_routes, approved_decisions=approved_decisions,
+    planner_kwargs = {
+        "capability_routes": capability_routes,
+        "approved_decisions": approved_decisions,
+    }
+    # The public Task 2 API now accepts semantic context; preserve compatibility
+    # with established injected/third-party planners that still expose the
+    # original signature. Do not catch a TypeError raised inside the Planner.
+    try:
+        planner_parameters = inspect.signature(recipe_planner).parameters
+    except (TypeError, ValueError):
+        planner_parameters = {}
+    accepts_extra_kwargs = any(
+        parameter.kind == inspect.Parameter.VAR_KEYWORD
+        for parameter in planner_parameters.values()
     )
+    if "semantic_context" in planner_parameters or accepts_extra_kwargs:
+        planner_kwargs["semantic_context"] = semantic_context
+    if "semantic_transport" in planner_parameters or accepts_extra_kwargs:
+        planner_kwargs["semantic_transport"] = semantic_transport
+    optional_candidate_inputs = {
+        "fragment_records": fragment_records,
+        "candidate_space": candidate_space,
+        "candidate_limits": candidate_limits,
+        "builder_context": builder_context,
+        "resolver_policy": resolver_policy,
+        "ranking_provider": ranking_provider,
+    }
+    for name, value in optional_candidate_inputs.items():
+        if value is not None and (name in planner_parameters or accepts_extra_kwargs):
+            planner_kwargs[name] = value
+    planner_result = recipe_planner(planning_input, **planner_kwargs)
     if not isinstance(planner_result, Mapping):
         raise TypeError("Task 2 ModelRecipe planner must return a Mapping")
     planner_result = dict(planner_result)
+    component_plan_result = planner_result.get("component_plan_result")
+    if isinstance(component_plan_result, Mapping):
+        component_plan_result = dict(component_plan_result)
+    else:
+        component_plan_result = None
+    # The original PlanningBundle and ModelRecipe result are immutable. Keep
+    # the semantic ComponentPlan as a separate, SHA-addressed handoff so a
+    # post-selection compile can never rewrite a previously frozen Task 2 file.
+    core_planner_result = {
+        key: deepcopy(value)
+        for key, value in planner_result.items()
+        if key not in {
+            "component_plan_result", "component_plan", "component_plan_status",
+            "component_plan_sha256", "semantic_provider",
+        }
+    }
     if approved_decisions:
         application_error = _approved_decision_consumption_error(planner_result, approved_decisions)
         if application_error:
@@ -2341,12 +2486,46 @@ def prepare_manifest_model_planning(
         data_analysis_api=data_analysis_api,
         data_analysis_project_root=data_analysis_project_root,
         manifest_planning_input=planning_input,
-        model_recipe_planner_result=planner_result,
+        model_recipe_planner_result=core_planner_result,
         decision_overrides=planning_decision_overrides,
         defer_model_generation=True,
     )
     planning_directory = Path(planning_result["planning_directory"])
-    write_immutable_json(planning_directory / "model_recipe_planning_result.json", planner_result)
+    component_plan_path = None
+    component_plan_result_path = None
+    component_plan = (
+        dict(component_plan_result["component_plan"])
+        if isinstance(component_plan_result, Mapping)
+        and isinstance(component_plan_result.get("component_plan"), Mapping)
+        else None
+    )
+    component_plan_directory = run_root / "component_plans"
+    if component_plan is not None:
+        component_plan_directory.mkdir(parents=True, exist_ok=True)
+        component_plan_path = component_plan_directory / (
+            f"{component_plan['plan_id']}-{component_plan['plan_sha256']}.json"
+        )
+        write_immutable_json(component_plan_path, component_plan)
+        component_plan_path = str(component_plan_path)
+    if isinstance(component_plan_result, Mapping):
+        component_plan_directory.mkdir(parents=True, exist_ok=True)
+        component_plan_result_sha256 = canonical_sha256(component_plan_result)
+        component_plan_result_path = component_plan_directory / (
+            f"result-{component_plan_result_sha256}.json"
+        )
+        write_immutable_json(component_plan_result_path, component_plan_result)
+        component_plan_result_path = str(component_plan_result_path)
+    # plan_project_run normally persists the core result while constructing
+    # the PlanningBundle. Some established injected planning adapters only
+    # return a planning directory; create the immutable core file once in that
+    # case. If it already exists, verify equality instead of overwriting it.
+    core_result_path = planning_directory / "model_recipe_planning_result.json"
+    if core_result_path.is_file():
+        persisted_core_result = json.loads(core_result_path.read_text(encoding="utf-8"))
+        if canonical_sha256(persisted_core_result) != canonical_sha256(core_planner_result):
+            raise ValueError("persisted ModelRecipe planner result differs from the current immutable core result")
+    else:
+        write_immutable_json(core_result_path, core_planner_result)
     return {
         "status": planner_status,
         "planning": planning_result,
@@ -2359,4 +2538,19 @@ def prepare_manifest_model_planning(
             str((recipe.get("planning_metadata") or {}).get("object_sha256"))
             if isinstance(recipe, Mapping) else None
         ),
+        "component_plan_result": component_plan_result,
+        "component_plan_result_path": component_plan_result_path,
+        "component_plan_result_sha256": (
+            canonical_sha256(component_plan_result)
+            if isinstance(component_plan_result, Mapping) else None
+        ),
+        "component_plan": component_plan,
+        "component_plan_path": component_plan_path,
+        "component_plan_sha256": (
+            str(component_plan.get("plan_sha256"))
+            if isinstance(component_plan, Mapping) else None
+        ),
+        "semantic_provider": deepcopy(
+            component_plan_result.get("provider") or {"status": "NOT_REQUESTED"}
+        ) if isinstance(component_plan_result, Mapping) else {"status": "NOT_REQUESTED"},
     }

@@ -32,6 +32,10 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
         load_structure_model, build_explicit_solvent_box, build_neb_initial_path,
         build_supercell, generate_slabs, find_adsorption_sites, build_adsorbate_candidates,
         build_molecule_conformer_from_smiles, build_finite_metal_cluster,
+        build_explicit_coordination_complex,
+        assemble_source_backed_fragments,
+        generate_rigid_body_placement_seeds,
+        run_constrained_minima_hopping,
     )
     args = dict(arguments)
     if operation == "load_structure_model":
@@ -54,6 +58,39 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
         mapping.setdefault("plugin", "ase.structure_loader")
         mapping.setdefault("plugin_schema_version", "1.0.0")
         return mapping
+    if operation == "build_explicit_coordination_complex":
+        if output_dir is None:
+            raise ValueError("explicit coordination-complex generation requires an explicit output directory")
+        output = Path(output_dir) / "stk_coordination_complex.extxyz"
+        context = args.get("model_recipe_context")
+        context = dict(context) if isinstance(context, Mapping) else {}
+        args["model_recipe_context"] = {
+            "recipe_id": context.get("recipe_id"),
+            "data_classification": context.get("data_classification", "UNSPECIFIED"),
+        }
+        return build_explicit_coordination_complex(args, output_path=output)
+    if operation == "assemble_fragment_topology":
+        if output_dir is None:
+            raise ValueError("source-backed STK fragment assembly requires an explicit output directory")
+        recipe = args.get("recipe") if isinstance(args.get("recipe"), Mapping) else args
+        return assemble_source_backed_fragments(recipe, output_dir)
+    if operation == "generate_multi_start_configurations":
+        if output_dir is None:
+            raise ValueError("rigid-body placement requires an explicit output directory")
+        return generate_rigid_body_placement_seeds(
+            args["structure_source"], args["topology"], output_dir,
+            placement_count=args["placement_count"],
+            random_seed=args["random_seed"],
+            minimum_nonbonded_distance_angstrom=args["minimum_nonbonded_distance_angstrom"],
+        )
+    if operation == "run_constrained_global_exploration":
+        if output_dir is None:
+            raise ValueError("constrained global exploration requires an explicit output directory")
+        return run_constrained_minima_hopping(
+            args["structure_source"], args["topology"], args["config"], output_dir,
+            calculator=args["calculator"],
+            calculator_provenance=args["calculator_provenance"],
+        )
     if operation == "build_finite_metal_cluster":
         if output_dir is None:
             raise ValueError("finite metal cluster generation requires an explicit output directory")
@@ -104,10 +141,51 @@ def plugin_capability_status(route: Mapping[str, Any]) -> str:
 
 
 class ModelPluginRegistry:
-    """Single runtime registry facade for the existing Agent C structure plugins."""
+    """Single registry facade for existing structure routes and operation declarations."""
 
     def route(self, model_type: str) -> dict:
         return structure_route(model_type)
+
+    def operation_descriptors(self, model_type: str | None = None) -> list[dict]:
+        from pipeline_contracts.model_plugins.structure import structure_operation_descriptors
+        return structure_operation_descriptors(model_type)
+
+    def query_operations(
+        self, model_type: str, *, elements: list[str] | None = None,
+        geometry: str | None = None, platform: str | None = None,
+    ) -> dict:
+        """Return applicable declarations and explicit rejection reasons.
+
+        Unknown applicability is not treated as a match. PLANNABLE_ONLY routes
+        remain visible as blocked candidates, never as executable providers.
+        """
+        descriptors = self.operation_descriptors(model_type)
+        selected, rejected = [], []
+        for descriptor in descriptors:
+            reasons = []
+            families = descriptor.get("model_families") or []
+            if model_type not in families:
+                reasons.append("model family is not declared")
+            supported = descriptor.get("supported_elements") or {}
+            if elements:
+                declared = set(supported.get("elements") or [])
+                if supported.get("status") != "VERIFIED" or not set(elements).issubset(declared):
+                    reasons.append("element applicability is not verified for the requested elements")
+            geometries = descriptor.get("geometry_types") or []
+            if geometry and geometry not in geometries:
+                reasons.append(f"geometry {geometry!r} is not declared")
+            platforms = descriptor.get("platforms") or []
+            if platform and (platforms == ["NOT_ASSESSED"] or platform not in platforms):
+                reasons.append(f"platform applicability for {platform!r} is not verified")
+            if reasons:
+                rejected.append({
+                    "operation_id": descriptor.get("operation_id"),
+                    "capability_id": descriptor.get("capability_id"),
+                    "reason": "; ".join(reasons),
+                })
+            else:
+                selected.append(dict(descriptor))
+        return {"selected": selected, "rejected": rejected}
 
     def invoke(self, operation: str, arguments: Mapping[str, Any],
                output_dir: str | Path | None = None) -> dict:

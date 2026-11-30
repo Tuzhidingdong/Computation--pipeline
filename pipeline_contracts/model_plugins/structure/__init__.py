@@ -1,8 +1,4 @@
-"""Reusable, algorithm-backed structure preparation plugins.
-
-The package is intentionally not imported by ProjectPipeline. Agent B can bind
-these pure Mapping-in/Mapping-out entry points to ModelRecipe after review.
-"""
+"""Reusable structure preparation and fragment-first providers."""
 from .adapters import (
     ase_to_pymatgen,
     build_adsorbate_candidates,
@@ -15,12 +11,30 @@ from .adapters import (
     load_structure_model,
     plugin_routes,
     pymatgen_to_ase,
+    structure_operation_descriptors,
 )
 from .neb import build_neb_initial_path
 from .solvent import build_explicit_solvent_box
+from .coordination_complex import (
+    CoordinationComplexBuildResult,
+    CoordinationComplexInputError,
+    CoordinationComplexRecipe,
+    build_explicit_coordination_complex,
+    validate_coordination_complex_recipe,
+)
+from .fragment_search import (
+    assemble_source_backed_fragments,
+    generate_rigid_body_placement_seeds,
+    run_constrained_minima_hopping,
+)
 
 __all__ = [
+    "CoordinationComplexBuildResult",
+    "CoordinationComplexInputError",
+    "CoordinationComplexRecipe",
     "ase_to_pymatgen",
+    "assemble_source_backed_fragments",
+    "build_explicit_coordination_complex",
     "build_adsorbate_candidates",
     "build_finite_metal_cluster",
     "build_explicit_solvent_box",
@@ -29,8 +43,12 @@ __all__ = [
     "build_supercell",
     "find_adsorption_sites",
     "generate_slabs",
+    "generate_rigid_body_placement_seeds",
     "get_model_plugin_route",
     "load_structure_model",
     "plugin_routes",
     "pymatgen_to_ase",
+    "run_constrained_minima_hopping",
+    "structure_operation_descriptors",
+    "validate_coordination_complex_recipe",
 ]

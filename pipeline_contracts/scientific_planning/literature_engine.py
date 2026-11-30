@@ -347,12 +347,47 @@ def _task2_planning_result(pipeline, run_id, manifest, bundle):
     if not isinstance(result, Mapping):
         raise ValueError("Task 2 planner result is not a JSON object")
 
-    # The Task 4 flow record intentionally embeds the returned Task 2 result as
-    # well as pointing to its immutable file. Require them to describe the same
-    # canonical payload; neither copy silently takes precedence.
+    # The Task 4 flow embeds the full Task 2 return value. The immutable
+    # ModelRecipe planning file intentionally stores only the core result;
+    # ComponentPlan and compiler diagnostics are separate SHA-addressed
+    # sidecars so a post-selection semantic pass cannot rewrite a frozen
+    # PlanningBundle. Compare the immutable core projection, then verify the
+    # semantic result/plan sidecars independently.
     flow_result = flow.get("model_recipe_planner_result")
-    if isinstance(flow_result, Mapping) and canonical_sha256(flow_result) != canonical_sha256(result):
-        raise ValueError("Task 2 result file differs from Task 4's recorded planner result")
+    if isinstance(flow_result, Mapping):
+        semantic_keys = {
+            "component_plan_result", "component_plan", "component_plan_status",
+            "component_plan_sha256", "semantic_provider",
+        }
+        flow_core_result = {
+            key: value for key, value in flow_result.items()
+            if key not in semantic_keys
+        }
+        if canonical_sha256(flow_core_result) != canonical_sha256(result):
+            raise ValueError("Task 2 core result file differs from Task 4's recorded planner result")
+
+        semantic_result = flow_result.get("component_plan_result")
+        if isinstance(semantic_result, Mapping):
+            semantic_sha = canonical_sha256(semantic_result)
+            semantic_path = run_root / "component_plans" / f"result-{semantic_sha}.json"
+            if not semantic_path.is_file():
+                raise ValueError("Recorded ComponentPlan result sidecar is missing")
+            persisted_semantic_result = json.loads(semantic_path.read_text(encoding="utf-8"))
+            if canonical_sha256(persisted_semantic_result) != semantic_sha:
+                raise ValueError("ComponentPlan result sidecar SHA-256 does not match the Task 4 flow record")
+            semantic_plan = semantic_result.get("component_plan")
+            if isinstance(semantic_plan, Mapping):
+                from .semantic_component_plan import validate_component_plan
+                validate_component_plan(semantic_plan)
+                semantic_plan_path = (
+                    run_root / "component_plans"
+                    / f"{semantic_plan['plan_id']}-{semantic_plan['plan_sha256']}.json"
+                )
+                if not semantic_plan_path.is_file():
+                    raise ValueError("Recorded ComponentPlan payload file is missing")
+                persisted_plan = json.loads(semantic_plan_path.read_text(encoding="utf-8"))
+                if canonical_sha256(persisted_plan) != canonical_sha256(semantic_plan):
+                    raise ValueError("ComponentPlan payload file differs from the Task 4 flow record")
     context_proposals = context.get("model_recipe_decision_proposals")
     proposals = result.get("decision_proposals") or []
     if context_proposals is not None and canonical_sha256(context_proposals) != canonical_sha256(proposals):

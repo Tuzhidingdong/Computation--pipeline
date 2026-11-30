@@ -1,0 +1,574 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Tuzhidingdong/Computation--pipeline/blob/main/schemas/component_plan.schema.json",
+  "title": "ComponentPlan",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "plan_id",
+    "plan_sha256",
+    "status",
+    "target",
+    "model_family",
+    "scientific_role",
+    "composition",
+    "component_roles",
+    "topology_intent",
+    "allowed_operation_intents",
+    "candidate_requests",
+    "source_facts",
+    "policy_choices",
+    "constraints",
+    "parameter_sources",
+    "uncertainty_slots",
+    "decision_record_refs",
+    "source_evidence_refs",
+    "source_artifact_refs",
+    "provenance"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "component_plan/1.0.0"
+    },
+    "plan_id": {
+      "type": "string",
+      "pattern": "^component-plan-[a-f0-9]{24}$"
+    },
+    "plan_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "status": {
+      "enum": [
+        "PLANNED_UNAPPROVED",
+        "BLOCKED"
+      ]
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target_id",
+        "name",
+        "role"
+      ],
+      "properties": {
+        "target_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "model_family": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "scientific_role": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "composition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^[A-Z][a-z]?$"
+          },
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "component_roles": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "role",
+          "description",
+          "evidence_ids"
+        ],
+        "properties": {
+          "role": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "evidence_ids": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "topology_intent": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 2000
+    },
+    "allowed_operation_intents": {
+      "type": "array",
+      "uniqueItems": true,
+      "maxItems": 32,
+      "items": {
+        "enum": [
+          "discover_standard_structure_sources",
+          "resolve_source_artifacts",
+          "extract_source_fragments",
+          "assemble_fragment_topology",
+          "generate_multi_start_configurations",
+          "audit_declared_invariants",
+          "run_constrained_global_exploration",
+          "optimize_local_geometry",
+          "validate_candidate_geometry",
+          "validate_candidate_topology",
+          "cluster_topology_consistent_candidates",
+          "package_review_candidates"
+        ]
+      }
+    },
+    "candidate_requests": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_id",
+          "operation_id",
+          "intent",
+          "parameter_paths",
+          "evidence_ids"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "pattern": "^candidate-request-[0-9]{3}$"
+          },
+          "operation_id": {
+            "enum": [
+              "discover_standard_structure_sources",
+              "resolve_source_artifacts",
+              "extract_source_fragments",
+              "assemble_fragment_topology",
+              "generate_multi_start_configurations",
+              "audit_declared_invariants",
+              "run_constrained_global_exploration",
+              "optimize_local_geometry",
+              "validate_candidate_geometry",
+              "validate_candidate_topology",
+              "cluster_topology_consistent_candidates",
+              "package_review_candidates"
+            ]
+          },
+          "intent": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "parameter_paths": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            }
+          },
+          "evidence_ids": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "source_facts": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "field_path",
+          "value",
+          "evidence_ids"
+        ],
+        "properties": {
+          "field_path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "value": {},
+          "evidence_ids": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "policy_choices": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "field_path",
+          "value",
+          "policy_ref"
+        ],
+        "properties": {
+          "field_path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "value": {},
+          "policy_ref": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "constraints": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "field_path",
+          "description",
+          "source_kind",
+          "source_ref",
+          "evidence_ids"
+        ],
+        "properties": {
+          "field_path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "source_kind": {
+            "enum": [
+              "EVIDENCE_REF",
+              "APPROVED_POLICY",
+              "PROFILE",
+              "INVENTORY"
+            ]
+          },
+          "source_ref": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evidence_ids": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "parameter_sources": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "parameter_path",
+          "source_kind",
+          "source_ref",
+          "source_sha256",
+          "value_sha256"
+        ],
+        "properties": {
+          "parameter_path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "source_kind": {
+            "enum": [
+              "EVIDENCE_REF",
+              "APPROVED_DECISION",
+              "APPROVED_POLICY",
+              "ARTIFACT_METADATA",
+              "PROFILE",
+              "INVENTORY"
+            ]
+          },
+          "source_ref": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_sha256": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{64}$"
+          },
+          "value_sha256": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{64}$"
+          }
+        }
+      }
+    },
+    "uncertainty_slots": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "field_path",
+          "status",
+          "reason",
+          "evidence_ids",
+          "required_to_proceed"
+        ],
+        "properties": {
+          "field_path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "status": {
+            "enum": [
+              "MISSING",
+              "AMBIGUOUS",
+              "CONFLICTING"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "evidence_ids": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required_to_proceed": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "decision_record_refs": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "source_evidence_refs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "evidence_id",
+          "source_type",
+          "source_sha256",
+          "locator"
+        ],
+        "properties": {
+          "evidence_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_type": {
+            "enum": [
+              "user_statement",
+              "document",
+              "literature",
+              "artifact",
+              "software_manual",
+              "software_registry",
+              "approved_policy",
+              "experiment",
+              "database",
+              "other"
+            ]
+          },
+          "source_uri": {
+            "type": "string"
+          },
+          "source_sha256": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{64}$"
+          },
+          "locator": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "value"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "page",
+                  "section",
+                  "paragraph",
+                  "table",
+                  "figure",
+                  "record",
+                  "file",
+                  "uri",
+                  "fixture",
+                  "other"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "captured_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "source_artifact_refs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "artifact_id",
+          "sha256"
+        ],
+        "properties": {
+          "artifact_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{64}$"
+          }
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id",
+        "project_run_id",
+        "manifest_sha256",
+        "frozen_docx_sha256",
+        "profile_sha256",
+        "inventory_sha256",
+        "selection_sha256",
+        "input_context_sha256",
+        "compiler"
+      ],
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "project_run_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "manifest_sha256": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{64}$"
+        },
+        "frozen_docx_sha256": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{64}$"
+        },
+        "profile_sha256": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{64}$"
+        },
+        "inventory_sha256": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{64}$"
+        },
+        "selection_sha256": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{64}$"
+        },
+        "input_context_sha256": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{64}$"
+        },
+        "compiler": {
+          "const": "pipeline.semantic_component_plan/1.0.0"
+        }
+      }
+    }
+  }
+}

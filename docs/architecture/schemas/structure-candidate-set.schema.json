@@ -1,0 +1,839 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Tuzhidingdong/Computation--pipeline/docs/architecture/schemas/structure-candidate-set.schema.json",
+  "title": "StructureCandidateSet v1.0.0",
+  "description": "Deterministic unapproved topology candidates from a validated ComponentPlan and source-backed fragment records. Does not validate scientific correctness or geometry.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "candidate_set_id",
+    "candidate_set_sha256",
+    "parent_component_plan_id",
+    "parent_component_plan_sha256",
+    "target_id",
+    "status",
+    "candidates",
+    "source_evidence_refs",
+    "source_artifact_refs",
+    "generation",
+    "rejected_candidates",
+    "unresolved_slots",
+    "component_plan_schema_blob_sha",
+    "candidate_space_schema_blob_sha",
+    "fragment_record_schema_blob_sha"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "structure_candidate_set/1.0.0"
+    },
+    "candidate_set_id": {
+      "type": "string"
+    },
+    "candidate_set_sha256": {
+      "type": "string"
+    },
+    "parent_component_plan_id": {
+      "type": "string"
+    },
+    "parent_component_plan_sha256": {
+      "type": "string"
+    },
+    "target_id": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string",
+      "minLength": 1
+    },
+    "candidates": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Candidate"
+      }
+    },
+    "source_evidence_refs": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "source_artifact_refs": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "generation": {
+      "$ref": "#/$defs/Generation"
+    },
+    "rejected_candidates": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "unresolved_slots": {
+      "type": "array"
+    },
+    "approval": {
+      "$ref": "#/$defs/Unapproved"
+    },
+    "candidate_space_sha256": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "component_plan_schema_blob_sha": {
+      "type": "string",
+      "pattern": "^[a-fA-F0-9]{40}$"
+    },
+    "candidate_space_schema_blob_sha": {
+      "type": "string",
+      "pattern": "^[a-fA-F0-9]{40}$"
+    },
+    "fragment_record_schema_blob_sha": {
+      "type": "string",
+      "pattern": "^[a-fA-F0-9]{40}$"
+    }
+  },
+  "$defs": {
+    "Provenance": {
+      "type": "object",
+      "required": [
+        "evidence_ref_ids",
+        "decision_record_ids"
+      ],
+      "properties": {
+        "evidence_ref_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        },
+        "decision_record_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "UncertainValue": {
+      "type": "object",
+      "required": [
+        "value",
+        "status"
+      ],
+      "properties": {
+        "value": {
+          "type": [
+            "integer",
+            "string",
+            "number",
+            "null",
+            "boolean",
+            "object",
+            "array"
+          ]
+        },
+        "status": {
+          "enum": [
+            "UNKNOWN",
+            "SOURCE_OR_APPROVED_INPUT"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Atom": {
+      "type": "object",
+      "required": [
+        "atom_id",
+        "element",
+        "fragment_id",
+        "source_artifact_id",
+        "source_atom_id",
+        "formal_charge",
+        "formal_charge_provenance"
+      ],
+      "properties": {
+        "atom_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "element": {
+          "type": "string",
+          "pattern": "^[A-Z][a-z]?$"
+        },
+        "fragment_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_artifact_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_atom_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "formal_charge": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "formal_charge_provenance": {
+          "$ref": "#/$defs/Provenance"
+        }
+      },
+      "additionalProperties": false
+    },
+    "InternalBond": {
+      "type": "object",
+      "required": [
+        "atom1_id",
+        "atom2_id",
+        "fragment_id",
+        "kind",
+        "bond_order",
+        "bond_order_status",
+        "provenance"
+      ],
+      "properties": {
+        "atom1_id": {
+          "type": "string"
+        },
+        "atom2_id": {
+          "type": "string"
+        },
+        "fragment_id": {
+          "type": "string"
+        },
+        "kind": {
+          "const": "fragment_internal"
+        },
+        "bond_order": {
+          "type": [
+            "integer",
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "bond_order_status": {
+          "enum": [
+            "SOURCE_OR_APPROVED_INPUT",
+            "UNKNOWN"
+          ]
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        }
+      },
+      "additionalProperties": false
+    },
+    "CoordinationEdge": {
+      "type": "object",
+      "required": [
+        "edge_id",
+        "metal_fragment_id",
+        "metal_atom_id",
+        "ligand_fragment_id",
+        "donor_atom_id",
+        "source_metal_atom_id",
+        "source_donor_atom_id",
+        "coordination_mode",
+        "provenance"
+      ],
+      "properties": {
+        "edge_id": {
+          "type": "string"
+        },
+        "metal_fragment_id": {
+          "type": "string"
+        },
+        "metal_atom_id": {
+          "type": "string"
+        },
+        "ligand_fragment_id": {
+          "type": "string"
+        },
+        "donor_atom_id": {
+          "type": "string"
+        },
+        "source_metal_atom_id": {
+          "type": "string"
+        },
+        "source_donor_atom_id": {
+          "type": "string"
+        },
+        "coordination_mode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Candidate": {
+      "type": "object",
+      "required": [
+        "candidate_id",
+        "candidate_sha256",
+        "status",
+        "parent_component_plan_id",
+        "parent_component_plan_sha256",
+        "candidate_space_sha256",
+        "component_plan_context",
+        "target_id",
+        "source_artifact_refs",
+        "source_evidence_refs",
+        "topology_option_id",
+        "electronic_state_option_id",
+        "atoms",
+        "internal_bonds",
+        "coordination_edges",
+        "composition",
+        "electronic_state",
+        "provenance",
+        "approval",
+        "builder_request",
+        "fragments",
+        "geometry",
+        "component_plan_schema_blob_sha",
+        "candidate_space_schema_blob_sha",
+        "fragment_record_schema_blob_sha"
+      ],
+      "properties": {
+        "candidate_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "candidate_sha256": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{64}$"
+        },
+        "status": {
+          "const": "UNAPPROVED_TOPOLOGY_ONLY"
+        },
+        "parent_component_plan_id": {
+          "type": "string"
+        },
+        "parent_component_plan_sha256": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{64}$"
+        },
+        "target_id": {
+          "type": "string"
+        },
+        "source_artifact_refs": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "source_evidence_refs": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "topology_option_id": {
+          "type": "string"
+        },
+        "electronic_state_option_id": {
+          "type": "string"
+        },
+        "atoms": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/Atom"
+          }
+        },
+        "internal_bonds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InternalBond"
+          }
+        },
+        "coordination_edges": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/CoordinationEdge"
+          }
+        },
+        "composition": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "electronic_state": {
+          "type": "object",
+          "required": [
+            "formal_charge",
+            "multiplicity",
+            "oxidation_states",
+            "protonation_states",
+            "provenance"
+          ],
+          "properties": {
+            "formal_charge": {
+              "$ref": "#/$defs/UncertainValue"
+            },
+            "multiplicity": {
+              "$ref": "#/$defs/UncertainValue"
+            },
+            "oxidation_states": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/UncertainValue"
+              }
+            },
+            "protonation_states": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/UncertainValue"
+              }
+            },
+            "provenance": {
+              "$ref": "#/$defs/Provenance"
+            }
+          },
+          "additionalProperties": false
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        },
+        "approval": {
+          "$ref": "#/$defs/Unapproved"
+        },
+        "builder_request": {
+          "type": "object",
+          "required": [
+            "operation_id",
+            "provider_id",
+            "contract",
+            "status",
+            "arguments",
+            "unresolved_inputs"
+          ],
+          "properties": {
+            "operation_id": {
+              "const": "build_explicit_coordination_complex"
+            },
+            "provider_id": {
+              "type": "string"
+            },
+            "contract": {
+              "type": "object"
+            },
+            "status": {
+              "enum": [
+                "BLOCKED",
+                "READY_FOR_EXISTING_BUILDER"
+              ]
+            },
+            "arguments": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "unresolved_inputs": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "fragments": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "fragment_id",
+              "role",
+              "source",
+              "evidence_ref_id",
+              "parser",
+              "extraction",
+              "source_atom_ids",
+              "donor_atom_ids",
+              "metal_anchor_atom_id",
+              "internal_bond_count",
+              "protonation_state",
+              "provenance"
+            ],
+            "properties": {
+              "fragment_id": {
+                "type": "string"
+              },
+              "role": {
+                "enum": [
+                  "metal",
+                  "ligand"
+                ]
+              },
+              "source": {
+                "type": "object",
+                "required": [
+                  "artifact_id",
+                  "sha256"
+                ],
+                "properties": {
+                  "artifact_id": {
+                    "type": "string"
+                  },
+                  "uri": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[a-fA-F0-9]{64}$"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "evidence_ref_id": {
+                "type": "string"
+              },
+              "parser": {
+                "type": "object"
+              },
+              "extraction": {
+                "type": "object"
+              },
+              "source_atom_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "donor_atom_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "metal_anchor_atom_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "internal_bond_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "protonation_state": {
+                "$ref": "#/$defs/FragmentProtonationState"
+              },
+              "provenance": {
+                "$ref": "#/$defs/Provenance"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "geometry": {
+          "type": "object",
+          "required": [
+            "status",
+            "coordinate_source"
+          ],
+          "properties": {
+            "status": {
+              "const": "NOT_GENERATED"
+            },
+            "coordinate_source": {
+              "const": "NOT_APPLICABLE_TOPOLOGY_ONLY"
+            }
+          },
+          "additionalProperties": false
+        },
+        "candidate_space_sha256": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{64}$"
+        },
+        "component_plan_context": {
+          "type": "object",
+          "required": [
+            "status",
+            "model_family",
+            "scientific_role",
+            "composition",
+            "component_roles",
+            "topology_intent",
+            "allowed_operation_intents",
+            "candidate_requests",
+            "source_facts",
+            "policy_choices",
+            "constraints",
+            "parameter_sources",
+            "uncertainty_slots",
+            "decision_record_refs",
+            "provenance"
+          ],
+          "properties": {
+            "status": {
+              "const": "PLANNED_UNAPPROVED"
+            },
+            "model_family": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "scientific_role": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "composition": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "component_roles": {
+              "type": "array"
+            },
+            "topology_intent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "allowed_operation_intents": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "candidate_requests": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "source_facts": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "policy_choices": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "constraints": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "parameter_sources": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "uncertainty_slots": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "decision_record_refs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "provenance": {
+              "type": "object"
+            }
+          },
+          "additionalProperties": false
+        },
+        "component_plan_schema_blob_sha": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{40}$"
+        },
+        "candidate_space_schema_blob_sha": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{40}$"
+        },
+        "fragment_record_schema_blob_sha": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{40}$"
+        }
+      },
+      "additionalProperties": true
+    },
+    "Generation": {
+      "type": "object",
+      "required": [
+        "generator_id",
+        "generator_version",
+        "method",
+        "deterministic",
+        "deterministic_seed",
+        "seed_status"
+      ],
+      "properties": {
+        "generator_id": {
+          "type": "string"
+        },
+        "generator_version": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "deterministic": {
+          "const": true
+        },
+        "deterministic_seed": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "seed_status": {
+          "enum": [
+            "NOT_APPLICABLE_NO_RANDOMNESS",
+            "EXPLICIT_SEED"
+          ]
+        },
+        "limits": {
+          "type": "object"
+        },
+        "expanded_combination_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "candidate_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": true
+    },
+    "Unapproved": {
+      "type": "object",
+      "required": [
+        "scientific_approval",
+        "approval_status"
+      ],
+      "properties": {
+        "scientific_approval": {
+          "const": false
+        },
+        "approval_status": {
+          "const": "NOT_APPROVED"
+        }
+      },
+      "additionalProperties": false
+    },
+    "FragmentProtonationState": {
+      "type": "object",
+      "required": [
+        "value",
+        "status",
+        "provenance"
+      ],
+      "properties": {
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "UNKNOWN",
+            "SOURCE_OR_APPROVED_INPUT"
+          ]
+        },
+        "provenance": {
+          "$ref": "#/$defs/Provenance"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "CANDIDATES_READY",
+              "PARTIAL_CANDIDATES_READY"
+            ]
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "required": [
+          "candidate_space_sha256"
+        ],
+        "properties": {
+          "candidate_set_id": {
+            "type": "string",
+            "pattern": "^candidate-set-[a-f0-9]{20}$"
+          },
+          "candidate_set_sha256": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{64}$"
+          },
+          "parent_component_plan_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "parent_component_plan_sha256": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{64}$"
+          },
+          "target_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "candidate_space_sha256": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{64}$"
+          }
+        }
+      }
+    }
+  ]
+}

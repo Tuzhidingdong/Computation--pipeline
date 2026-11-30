@@ -53,6 +53,12 @@ def validate_object(value: Mapping[str, Any], object_type: str) -> None:
     if object_type not in load_schema().get("$defs", {}):
         raise ValueError(f"unknown Scientific Planning schema definition: {object_type}")
     _validate(value, object_type)
+    if object_type == "ModelRecipe" and value.get("schema_version") == "1.1.0":
+        # Keep the existing JSON Schema as the structural contract; the DAG
+        # validator adds cross-step reference/type checks that JSON Schema
+        # cannot express. v1.0.0 recipes retain their original semantics.
+        from .model_recipe_dag import validate_model_recipe_dag
+        validate_model_recipe_dag(value)
 
 
 __all__ = ["PLANNING_SCHEMA_VERSION", "load_schema", "schema_path", "validate_bundle", "validate_object"]
