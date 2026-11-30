@@ -330,9 +330,20 @@ class ProjectPipeline:
         return self.start_from_compilation(source, project_id=project_id,
                                            compilation=compilation, compiler=compiler)
 
+    def start_intake(self, intake_path: str | Path, *,
+                     project_profile_path: str | Path | None = None) -> dict:
+        """Create a normal CORR v4.1 Project Run from a retained TOML intake file."""
+        source = Path(intake_path).expanduser().resolve(strict=True)
+        from projects.corr_dft_v4_1.intake_compiler import compile_v41_intake
+        compilation = compile_v41_intake(source, profile_path=project_profile_path)
+        return self.start_from_compilation(
+            source, project_id="corr_dft_v4_1", compilation=compilation,
+            compiler="corr_dft_v4_1_toml",
+        )
+
     def start_from_compilation(self, source_path: str | Path, *, project_id: str,
                                compilation: CompilationResult, compiler: str) -> dict:
-        """Persist a compilation result; also used by the extracted-block E2E fixture."""
+        """Persist a compiled DOCX or TOML source as an immutable Project Run."""
         source = Path(source_path).expanduser().resolve(strict=True)
         source_hash = _sha256(source)
         manifest = dict(compilation.manifest)
@@ -341,6 +352,7 @@ class ProjectPipeline:
             "file_name": source.name, "size_bytes": source.stat().st_size,
             "sha256": source_hash, "compiler": compiler,
         })
+        source_type = str((manifest.get("project") or {}).get("source_format") or "docx").lower()
         run_id = self.lifecycle.create(project_id, manifest)
         root = self._run_root(run_id)
         root.mkdir(parents=True, exist_ok=False)
@@ -348,14 +360,25 @@ class ProjectPipeline:
         source_copy.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, source_copy)
         if _sha256(source_copy) != source_hash:
-            raise ValueError("retained Frozen DOCX copy failed SHA-256 verification")
+            raise ValueError("retained source document copy failed SHA-256 verification")
         manifest_path = write_manifest(manifest, root / "manifest.json")
         manifest_hash = _sha256(manifest_path)
         diagnostics_path = _write_json(root / "compile_diagnostics.json",
                                        list(manifest.get("diagnostics", [])))
+        source_outputs = {
+            "source_file": str(source_copy),
+            "source_type": source_type,
+            "source_sha256": source_hash,
+            "source_size_bytes": source.stat().st_size,
+        }
+        if source_type == "docx":
+            source_outputs["source_docx"] = str(source_copy)
+        elif source_type == "toml":
+            source_outputs["source_toml"] = str(source_copy)
+        else:
+            raise ValueError(f"unsupported Project Run source_format: {source_type!r}")
         self.lifecycle.transition(run_id, "DOCX_INGEST", "COMPLETED",
-            outputs={"source_docx": str(source_copy), "source_sha256": source_hash,
-                     "source_size_bytes": source.stat().st_size})
+            outputs=source_outputs)
         blocking = [item for item in manifest.get("diagnostics", [])
                     if item.get("blocks_execution")]
         if blocking or manifest.get("compilation_status") == "BLOCKED":
@@ -827,7 +850,7 @@ class ProjectPipeline:
         docx_stage = self.lifecycle.stage(run_id, "DOCX_INGEST")
         compile_stage = self.lifecycle.stage(run_id, "PLAN_COMPILE")
         if docx_stage.get("status") != "COMPLETED":
-            raise RuntimeError("Structure Inventory requires the same Project Run's completed DOCX_INGEST source record")
+            raise RuntimeError("Structure Inventory requires the same Project Run's completed source-ingest record")
         if compile_stage.get("status") not in {"COMPLETED", "BLOCKED"}:
             raise RuntimeError("Structure Inventory requires a persisted Manifest from PLAN_COMPILE")
 
@@ -843,17 +866,20 @@ class ProjectPipeline:
             raise ValueError("retained Manifest project identity does not match its Project Run")
 
         docx_outputs = docx_stage.get("outputs") or {}
-        docx_value = docx_outputs.get("source_docx")
-        if not isinstance(docx_value, str) or not docx_value.strip():
-            raise ValueError("DOCX_INGEST has no retained Frozen DOCX path; source bytes cannot be verified")
-        docx_path = Path(docx_value).expanduser().resolve(strict=True)
-        frozen_docx_sha = _sha256(docx_path)
-        expected_docx_sha = str(docx_outputs.get("source_sha256") or "").lower()
-        manifest_docx_sha = str((manifest.get("source_document") or {}).get("sha256") or "").lower()
-        if not expected_docx_sha or frozen_docx_sha != expected_docx_sha:
-            raise ValueError("retained Frozen DOCX bytes do not match the Project Run DOCX_INGEST SHA")
-        if not manifest_docx_sha or frozen_docx_sha != manifest_docx_sha:
-            raise ValueError("retained Frozen DOCX bytes do not match Manifest.source_document.sha256")
+        source_format = str((manifest.get("project") or {}).get("source_format") or "docx").lower()
+        source_key = "source_docx" if source_format == "docx" else "source_toml"
+        source_value = docx_outputs.get(source_key) or docx_outputs.get("source_file")
+        if not isinstance(source_value, str) or not source_value.strip():
+            raise ValueError(f"Project Run has no retained {source_format} source path")
+        source_path = Path(source_value).expanduser().resolve(strict=True)
+        source_document_sha = _sha256(source_path)
+        expected_source_sha = str(docx_outputs.get("source_sha256") or "").lower()
+        manifest_source_sha = str((manifest.get("source_document") or {}).get("sha256") or "").lower()
+        if not expected_source_sha or source_document_sha != expected_source_sha:
+            raise ValueError("retained source bytes do not match the Project Run source-ingest SHA")
+        if not manifest_source_sha or source_document_sha != manifest_source_sha:
+            raise ValueError("retained source bytes do not match Manifest.source_document.sha256")
+        frozen_docx_sha = source_document_sha if source_format == "docx" else None
 
         lineage_path = root / "source_lineage.json"
         if lineage_path.is_file():
@@ -861,11 +887,15 @@ class ProjectPipeline:
             if (lineage.get("project_run_id") != run_id
                     or lineage.get("project_id") != project_id):
                 raise ValueError("Project Run source_lineage identity does not match this Run")
-            lineage_docx_sha = str(
-                (((lineage.get("created_from") or {}).get("frozen_docx") or {}).get("sha256") or "")
-            ).lower()
-            if lineage_docx_sha != frozen_docx_sha:
-                raise ValueError("Project Run source_lineage Frozen DOCX SHA does not match retained bytes")
+            lineage_source = (
+                (lineage.get("created_from") or {}).get("frozen_docx")
+                or (lineage.get("created_from") or {}).get("source_document")
+                or (lineage.get("created_from") or {}).get("toml_intake")
+                or {}
+            )
+            lineage_source_sha = str(lineage_source.get("sha256") or "").lower()
+            if lineage_source_sha and lineage_source_sha != source_document_sha:
+                raise ValueError("Project Run source_lineage source SHA does not match retained bytes")
 
         profile_path = None
         if project_profile_path is not None:
@@ -942,18 +972,27 @@ class ProjectPipeline:
         )
         task1_identity = task1.get("project") or {}
         task1_provenance = task1.get("provenance") or {}
+        task1_source_sha = str(
+            task1_provenance.get("source_document_sha256")
+            or task1_provenance.get("frozen_docx_sha256") or ""
+        ).lower()
         if (task1.get("schema_version") != "manifest-planning-input/v1"
                 or task1_identity.get("project_id") != project_id
                 or task1_identity.get("project_run_id") != run_id
                 or str(task1_provenance.get("manifest_sha256") or "").lower() != manifest_sha
-                or str(task1_provenance.get("frozen_docx_sha256") or "").lower() != frozen_docx_sha):
-            raise ValueError("Task 1 planning input does not preserve exact Project/Run/Manifest/DOCX identity")
+                or task1_source_sha != source_document_sha
+                or (source_format == "docx"
+                    and str(task1_provenance.get("frozen_docx_sha256") or "").lower() != frozen_docx_sha)):
+            raise ValueError("Task 1 planning input does not preserve exact Project/Run/Manifest/source identity")
 
         from pipeline_contracts.model_plugins.structure import plugin_routes
         inventory = build_structure_inventory(
             manifest, profile, task1, project_id=project_id, project_run_id=run_id,
-            manifest_sha256=manifest_sha, frozen_docx_sha256=frozen_docx_sha,
-            profile_sha256=profile_sha, profile_source=profile_origin,
+            manifest_sha256=manifest_sha, profile_sha256=profile_sha,
+            frozen_docx_sha256=frozen_docx_sha,
+            source_document_sha256=source_document_sha,
+            source_document_type=("docx" if source_format == "docx" else "toml_intake"),
+            profile_source=profile_origin,
             profile_path=str(profile_path) if profile_path is not None else None,
             builder_routes=plugin_routes(),
         )
@@ -1007,7 +1046,9 @@ class ProjectPipeline:
             "profile_origin": profile_origin,
             "profile_sha256": profile_sha,
             "manifest_sha256": manifest_sha,
-            "frozen_docx_sha256": frozen_docx_sha,
+            "source_document_sha256": source_document_sha,
+            "source_document_type": ("docx" if source_format == "docx" else "toml_intake"),
+            **({"frozen_docx_sha256": source_document_sha} if source_format == "docx" else {}),
             "task1_planning_input_sha256": inventory["provenance"]["task1_planning_input_sha256"],
         }
         self.store.event(
@@ -1119,13 +1160,18 @@ class ProjectPipeline:
         provenance = inventory.get("provenance") or {}
         docx_stage = self.lifecycle.stage(run_id, "DOCX_INGEST")
         docx_outputs = docx_stage.get("outputs") or {}
-        docx_value = docx_outputs.get("source_docx")
-        if not isinstance(docx_value, str) or not docx_value.strip():
-            raise ValueError("current Project Run has no retained Frozen DOCX path")
-        current_docx_sha = _sha256(Path(docx_value).expanduser().resolve(strict=True))
-        if (current_docx_sha != str(provenance.get("frozen_docx_sha256") or "").lower()
-                or current_docx_sha != str(docx_outputs.get("source_sha256") or "").lower()):
-            raise ValueError("Structure Selection is stale: the retained Frozen DOCX SHA changed")
+        source_type = str(provenance.get("source_document_type") or "docx")
+        source_key = "source_docx" if source_type == "docx" else "source_toml"
+        source_value = docx_outputs.get(source_key) or docx_outputs.get("source_file")
+        if not isinstance(source_value, str) or not source_value.strip():
+            raise ValueError("current Project Run has no retained source-document path")
+        current_source_sha = _sha256(Path(source_value).expanduser().resolve(strict=True))
+        expected_source_sha = str(
+            provenance.get("source_document_sha256") or provenance.get("frozen_docx_sha256") or ""
+        ).lower()
+        if (current_source_sha != expected_source_sha
+                or current_source_sha != str(docx_outputs.get("source_sha256") or "").lower()):
+            raise ValueError("Structure Selection is stale: the retained source-document SHA changed")
 
         profile_path_value = provenance.get("project_profile_path")
         if isinstance(profile_path_value, str) and profile_path_value:
