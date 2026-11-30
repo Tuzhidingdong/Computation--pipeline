@@ -3213,7 +3213,8 @@ class ProjectPipeline:
         }
 
     def approve_model(self, run_id: str, *, candidate_id: str, approver: str,
-                      approved: bool, approval_record_path: str | Path | None = None) -> dict:
+                      approved: bool, approval_record_path: str | Path | None = None,
+                      topology_review: Mapping[str, Any] | None = None) -> dict:
         if approved is not True:
             raise ValueError("only an explicit affirmative approval is supported; no implicit approval")
         stage = self.lifecycle.stage(run_id, "MODEL_APPROVAL")
@@ -3221,6 +3222,54 @@ class ProjectPipeline:
             raise RuntimeError("project is not awaiting explicit model approval")
         result_path = Path(stage["outputs"]["pipeline_result"])
         pipeline_result = _load_json(result_path)
+        if pipeline_result.get("planning_mode") == "target_scoped_children":
+            candidate = next((
+                item for item in pipeline_result.get("candidate_results", [])
+                if item.get("candidate_id") == candidate_id
+            ), None)
+            if candidate is None:
+                raise KeyError(f"unknown target-scoped model candidate {candidate_id!r}")
+            child_run_id = str(candidate.get("target_project_run_id") or "")
+            child_candidate_id = str(candidate.get("child_candidate_id") or "")
+            if not child_run_id or not child_candidate_id:
+                raise ValueError("target-scoped candidate has no immutable child Run/candidate identity")
+            child_record = self.approve_model(
+                child_run_id, candidate_id=child_candidate_id, approver=approver,
+                approved=True, topology_review=topology_review,
+            )
+            child_stage = self.lifecycle.stage(child_run_id, "MODEL_APPROVAL")
+            child_result_path = Path(child_stage["outputs"].get("pipeline_result") or "").resolve(strict=True)
+            child_result = _load_json(child_result_path)
+            child_candidate = next((
+                item for item in child_result.get("candidate_results", [])
+                if item.get("candidate_id") == child_candidate_id
+            ), None)
+            if isinstance(child_candidate, Mapping):
+                candidate["validation_report"] = dict(child_candidate.get("validation_report") or {})
+                if child_candidate.get("topology_review"):
+                    candidate["topology_review"] = dict(child_candidate["topology_review"])
+            pipeline_result["approved_candidate_id"] = candidate_id
+            pipeline_result["approved_target_project_run_id"] = child_run_id
+            _write_json(result_path, pipeline_result)
+            self.lifecycle.freeze_approval(run_id, child_record)
+            freeze_outputs = self.lifecycle.stage(run_id, "MODEL_ARTIFACT_FREEZE")["outputs"]
+            freeze_outputs.update({
+                "approval_record": str(child_stage["outputs"].get("approval_record") or ""),
+                "approval_record_sha256": str(child_stage["outputs"].get("approval_record_sha256") or ""),
+                "target_project_run_id": child_run_id,
+                "target_id": candidate.get("target_id"),
+                "child_candidate_id": child_candidate_id,
+            })
+            self.lifecycle.transition(run_id, "MODEL_ARTIFACT_FREEZE", "COMPLETED",
+                                      outputs=freeze_outputs)
+            return {
+                **child_record,
+                "parent_project_run_id": run_id,
+                "target_project_run_id": child_run_id,
+                "target_id": candidate.get("target_id"),
+                "aggregate_candidate_id": candidate_id,
+            }
+
         record_path = Path(approval_record_path) if approval_record_path else self._run_root(run_id) / "approval" / "approval_record.json"
         record_path.parent.mkdir(parents=True, exist_ok=True)
         if pipeline_result.get("planning_mode") == "scientific_planning_core":
@@ -3229,21 +3278,124 @@ class ProjectPipeline:
                               if item.get("candidate_id") == candidate_id), None)
             if candidate is None:
                 raise KeyError(f"unknown Planning Core model candidate {candidate_id!r}")
+            validation_report = dict(candidate.get("validation_report") or {})
+            topology_status = str(validation_report.get("topology_status") or "NOT_ESTABLISHED").upper()
+            topology_review_path = None
+            topology_review_sha256 = None
+            if topology_status != "ESTABLISHED":
+                if not isinstance(topology_review, Mapping):
+                    raise RuntimeError(
+                        "candidate topology is NOT_ESTABLISHED; approval is blocked. "
+                        "Supply an evidence-backed topology_review with status='NOT_APPLICABLE' "
+                        "only when the target genuinely has no applicable bond topology."
+                    )
+                if str(topology_review.get("status") or "").upper() != "NOT_APPLICABLE":
+                    raise ValueError("user topology review may only resolve this gate as NOT_APPLICABLE; it cannot assert ESTABLISHED without trusted source topology")
+                if str(topology_review.get("reviewed_by") or "").strip() != str(approver).strip():
+                    raise ValueError("topology review reviewer must match the explicit model approver")
+                rationale = str(topology_review.get("rationale") or "").strip()
+                supplied_refs = topology_review.get("evidence_refs")
+                if not rationale or not isinstance(supplied_refs, list) or not supplied_refs:
+                    raise ValueError("NOT_APPLICABLE topology review requires a rationale and exact source EvidenceRefs")
+
+                from .scientific_planning.manifest_adapter import adapt_manifest_for_scientific_planning
+                from .scientific_planning.contracts import validate_object
+                manifest_path = (self._run_root(run_id) / "manifest.json").resolve(strict=True)
+                manifest = _load_json_mapping(manifest_path, label="Project Run Manifest")
+                run_info = self.lifecycle.run_info(run_id)
+                task1 = adapt_manifest_for_scientific_planning(
+                    manifest,
+                    project_id=str(run_info["project_id"]),
+                    project_run_id=run_id,
+                    manifest_sha256=_sha256(manifest_path),
+                )
+                trusted_refs = {
+                    str(item.get("evidence_id")): dict(item)
+                    for item in task1.get("evidence_refs", [])
+                    if isinstance(item, Mapping) and item.get("evidence_id")
+                }
+                accepted_refs = []
+                seen_refs = set()
+                for raw_ref in supplied_refs:
+                    if not isinstance(raw_ref, Mapping):
+                        raise TypeError("topology review evidence_refs must contain EvidenceRef objects")
+                    ref = dict(raw_ref)
+                    validate_object(ref, "EvidenceRef")
+                    evidence_id = str(ref.get("evidence_id") or "")
+                    if not evidence_id or evidence_id in seen_refs or trusted_refs.get(evidence_id) != ref:
+                        raise ValueError("topology review EvidenceRef is not an exact, unique EvidenceRef from this Frozen DOCX Manifest")
+                    seen_refs.add(evidence_id)
+                    accepted_refs.append(ref)
+                topology_review_record = {
+                    "schema_version": "1.0.0",
+                    "status": "NOT_APPLICABLE",
+                    "project_run_id": run_id,
+                    "candidate_id": candidate_id,
+                    "reviewed_by": str(approver).strip(),
+                    "rationale": rationale,
+                    "manifest_sha256": _sha256(manifest_path),
+                    "structure_sha256": str(candidate.get("structure_sha256") or ""),
+                    "evidence_refs": accepted_refs,
+                    "decision_boundary": "User-confirmed topology non-applicability; no bonds inferred from coordinates.",
+                }
+                from .scientific_planning.bundle import canonical_sha256
+                topology_review_record["record_sha256"] = canonical_sha256(topology_review_record)
+                topology_review_path_obj = (
+                    self._run_root(run_id) / "model_review" / "topology_reviews"
+                    / (re.sub(r"[^A-Za-z0-9_.-]", "_", candidate_id) + ".json")
+                )
+                if topology_review_path_obj.exists():
+                    existing = _load_json_mapping(topology_review_path_obj, label="persisted topology review")
+                    if existing != topology_review_record:
+                        raise FileExistsError("a different immutable topology review already exists for this candidate")
+                else:
+                    _write_json(topology_review_path_obj, topology_review_record)
+                topology_review_path = str(topology_review_path_obj)
+                topology_review_sha256 = _sha256(topology_review_path_obj)
+                validation_report["topology_status"] = "NOT_APPLICABLE"
+                validation_report["topology_evidence_status"] = "USER_CONFIRMED_NOT_APPLICABLE"
+                validation_report["topology_review_required_before_approval"] = False
+                validation_report["topology_review_record_sha256"] = topology_review_sha256
+                candidate["validation_report"] = validation_report
+                candidate["topology_review"] = {
+                    "path": topology_review_path,
+                    "sha256": topology_review_sha256,
+                    "status": "NOT_APPLICABLE",
+                    "evidence_ids": sorted(seen_refs),
+                }
+                package_path_value = pipeline_result.get("review_package_path")
+                if package_path_value and Path(package_path_value).is_file():
+                    review_package = _load_json(package_path_value)
+                    for review_candidate in review_package.get("candidates", []):
+                        if review_candidate.get("candidate_id") == candidate_id:
+                            review_candidate["validation_report"] = validation_report
+                            review_candidate["topology_review"] = candidate["topology_review"]
+                    _write_json(package_path_value, review_package)
+                    pipeline_result["review_package"] = review_package
+                _write_json(result_path, pipeline_result)
+            elif topology_review is not None:
+                raise ValueError("topology_review is accepted only for a candidate whose topology is NOT_ESTABLISHED")
             record = create_approval_record(
                 record_path, approver=approver, candidate_id=candidate_id,
                 artifact_ref=candidate["artifact_ref"], structure_path=candidate["structure_path"],
-                validation_report=candidate["validation_report"], approved=True,
+                validation_report=validation_report, approved=True,
             )
             self.lifecycle.freeze_approval(run_id, record)
             freeze_outputs = self.lifecycle.stage(run_id, "MODEL_ARTIFACT_FREEZE")["outputs"]
             freeze_outputs.update({
                 "approval_record": str(record_path),
                 "approval_record_sha256": _sha256(record_path),
+                **({
+                    "topology_review_record": topology_review_path,
+                    "topology_review_sha256": topology_review_sha256,
+                } if topology_review_path else {}),
             })
             self.lifecycle.transition(run_id, "MODEL_ARTIFACT_FREEZE", "COMPLETED",
                                       outputs=freeze_outputs)
             return record
 
+        if topology_review is not None:
+            raise ValueError("topology_review is supported only by the Manifest-first scientific planning flow")
         record = approve_candidate(
             pipeline_result, candidate_id, approver=approver,
             approval_record_path=record_path, lifecycle=self.lifecycle,
