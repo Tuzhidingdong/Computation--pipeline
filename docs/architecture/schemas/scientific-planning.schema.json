@@ -972,8 +972,7 @@
               "operation_id",
               "inputs",
               "parameters",
-              "expected_artifacts",
-              "provenance_contract"
+              "expected_artifacts"
             ],
             "properties": {
               "step_id": {
@@ -1410,7 +1409,8 @@
                     "limits",
                     "execution_policy",
                     "execution_status",
-                    "blocked_reasons"
+                    "blocked_reasons",
+                    "provenance_contract"
                   ]
                 }
               }
