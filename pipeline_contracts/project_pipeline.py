@@ -835,8 +835,12 @@ class ProjectPipeline:
         child_sha = _sha256(child_manifest_path)
         parent_docx_stage = self.lifecycle.stage(parent_run_id, "DOCX_INGEST")
         child_docx_stage = self.lifecycle.stage(child_run_id, "DOCX_INGEST")
-        parent_docx = Path(str((parent_docx_stage.get("outputs") or {}).get("source_docx") or ""))
-        child_docx = Path(str((child_docx_stage.get("outputs") or {}).get("source_docx") or ""))
+        parent_docx_outputs = parent_docx_stage.get("outputs") or {}
+        child_docx_outputs = child_docx_stage.get("outputs") or {}
+        if str(child_docx_outputs.get("parent_project_run_id") or "") != parent_run_id:
+            return []
+        parent_docx = Path(str(parent_docx_outputs.get("source_docx") or ""))
+        child_docx = Path(str(child_docx_outputs.get("source_docx") or ""))
         if not parent_docx.is_file() or not child_docx.is_file():
             return []
         parent_docx_sha = _sha256(parent_docx)
