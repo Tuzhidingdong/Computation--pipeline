@@ -998,6 +998,7 @@ def plan_model_recipe_from_context(
                 "execution_status": "NOT_EXECUTED",
                 "composition_evidence_status": "CONFIRMED" if composition is not None and composition_refs else "NOT_ESTABLISHED",
                 "topology_evidence_status": "CONFIRMED" if topology is not None and topology_refs else "NOT_ESTABLISHED",
+                "topology_source_evidence_refs": deepcopy(topology_refs),
                 "geometry_status": "NOT_GENERATED",
                 "required_checks": ["element_identity", "composition", "atom_mapping", "geometry_readback", "topology_consistency"],
                 "scientific_review_required": True,
