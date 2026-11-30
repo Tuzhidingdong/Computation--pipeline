@@ -420,9 +420,12 @@ def _profile_projection(
                 or decision.get("value") == intake_value
             )
         )
+        comparable_intake_value = intake_value
+        if path == "tasks.WP1.orientation_scope" and isinstance(intake_value, Mapping):
+            comparable_intake_value = intake_value.get("mode", _MISSING)
         if intake_value is _MISSING:
             status = "profile_only" if profile_value is not _MISSING and profile_value is not None else "both_missing"
-        elif profile_value is not _MISSING and profile_value is not None and intake_value != profile_value:
+        elif profile_value is not _MISSING and profile_value is not None and comparable_intake_value != profile_value:
             status = "conflict"
         elif spec.get("owner_confirmation_required", False) and not decision_confirms_value:
             status = "owner_decision_pending"
@@ -692,9 +695,16 @@ def compile_v41_intake(
     if not isinstance(raw_pending, list):
         raise V41IntakeCompilationError("pending_fields must be an array of TOML tables")
     for index, item in enumerate(raw_pending):
-        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
-            raise V41IntakeCompilationError(f"pending_fields[{index}].path is required")
-        path = item["path"]
+        if not isinstance(item, dict):
+            raise V41IntakeCompilationError(f"pending_fields[{index}] must be a TOML table")
+        field_path = item.get("field_path", item.get("path"))
+        if not isinstance(field_path, str) or not field_path.strip():
+            raise V41IntakeCompilationError(f"pending_fields[{index}].field_path is required")
+        if "field_path" in item and "path" in item:
+            raise V41IntakeCompilationError(
+                f"pending_fields[{index}] must use field_path, not both field_path and path"
+            )
+        path = field_path
         if path not in catalog_fields:
             raise V41IntakeCompilationError(f"pending_fields[{index}] references unknown field: {path}")
         reason = item.get("reason", "Owner explicitly marked this field pending.")
