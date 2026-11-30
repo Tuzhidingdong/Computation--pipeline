@@ -931,7 +931,11 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                     "gate": parent_review.get("gate") or parent_review.get("diagnostics"),
                     "result_keys": sorted(parent_review.keys()),
                     "package_review_items": (parent_review.get("package") or {}).get("review_items", []),
+                    "owner_approvals": (parent_review.get("package") or {}).get("owner_approvals", []),
                     "stage_outputs": pipeline.lifecycle.stage(parent_id, "EVIDENCE_REVIEW").get("outputs"),
+                    "manifest_confirmations": pipeline.lifecycle.manifest(parent_id).get("confirmations", []),
+                    "confirmed_resolutions": pipeline.lifecycle.manifest(parent_id).get("confirmed_resolutions"),
+                    "project_decision_records": pipeline.lifecycle.manifest(parent_id).get("project_decision_records"),
                 }, ensure_ascii=False, default=str))
                 pipeline.approve_evidence_review_owner(
                     parent_id,
