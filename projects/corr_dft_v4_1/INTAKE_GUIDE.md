@@ -34,7 +34,7 @@
 
 目录将以下字段分别编码，不能互相替代：
 - `tasks.WP1.orientation_count`：取向数量。
-- `tasks.WP1.orientation_scope`：独立 scope 对象。语义上需明确每个催化剂（`per_catalyst`）或两个体系合计（`across_both_systems`），但当前目录只声明类型为 object，没有声明 object 成员键。不得将其写成裸字符串；等 #113 明确对象成员结构后再填。
+- `tasks.WP1.orientation_scope`：字符串枚举，只允许 `per_catalyst`（每个催化剂分别计数）或 `across_both_systems`（两个体系合计计数）。填写该值只记录 Intake 声明；仍须由独立 `DecisionRecord` 记录确认人、理由和证据，不能把字段填写等同于 Owner 批准。
 - `tasks.WP1.isolated_fragment_spin_candidates.Cu13`、`.Cu20_support`、`.SnCu20_support`：三个 fragment 自旋候选数组，分开记录。
 - `tasks.WP1.isolated_fragment_spin_candidate_count`：候选项总数。
 - `tasks.WP1.summary_fragment_single_point_count`：摘要中的 single-point 计算数量。候选总数不自动等于计算数量；共享 fragment 是否计一次、如何分配，须有明确的任务计划/DecisionRecord。
@@ -260,7 +260,7 @@
 | `tasks.WP1.isolated_fragment_spin_candidates.SnCu20_support` | SnCu-20 support 独立片段的多重度候选。 | 整数数组 (`integer_array`) | — | — | 是 | 规划 (`planning`) | ["work_package:WP1"] | pending（信息待补；部分 Intake 仍应编译） | `tasks.WP1.isolated_fragment_spin_candidates.SnCu20_support` / ["work_package"] |
 | `tasks.WP1.mace_fmax_ev_per_angstrom` | 字段 tasks.WP1.mace_fmax_ev_per_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。 | 数值 (`number`) | eV/Å | — | 是 | 规划 (`planning`) | ["work_package:WP1"] | pending（信息待补；部分 Intake 仍应编译） | `tasks.WP1.mace_fmax_ev_per_angstrom` / ["work_package"] |
 | `tasks.WP1.orientation_count` | WP1 cluster-support 初始取向数量；scope 必须单独填写。 | 整数 (`integer`) | orientations | — | 是 | 规划 (`planning`) | ["work_package:WP1"] | pending（信息待补；部分 Intake 仍应编译） | `tasks.WP1.support_cluster_docking_orientation_count` / ["work_package"] |
-| `tasks.WP1.orientation_scope` | 15 个初始取向的计数范围，例如 per_catalyst 或 across_both_systems。 | 对象 (`object`) | — | — | 是 | 规划 (`planning`) | ["work_package:WP1"] | pending（信息待补；部分 Intake 仍应编译） | `tasks.WP1.orientation_scope` / ["work_package"] |
+| `tasks.WP1.orientation_scope` | 15 个初始取向的计数范围。 | 字符串 (`string`) | — | ["per_catalyst","across_both_systems"] | 是 | 规划 (`planning`) | ["work_package:WP1"] | pending（信息待补；部分 Intake 仍应编译） | `tasks.WP1.orientation_scope` / ["work_package"] |
 | `tasks.WP1.retained_structurally_distinct_candidates_per_catalyst` | 字段 tasks.WP1.retained_structurally_distinct_candidates_per_catalyst 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。 | 对象 (`object`) | — | — | 是 | 规划 (`planning`) | ["work_package:WP1"] | pending（信息待补；部分 Intake 仍应编译） | `tasks.WP1.retained_structurally_distinct_candidates_per_catalyst` / ["work_package"] |
 | `tasks.WP1.summary_fragment_single_point_count` | WP1 摘要中声明的片段单点计算数量，不自动等于已批准执行数。 | 整数 (`integer`) | — | — | 是 | 规划 (`planning`) | ["work_package:WP1"] | pending（信息待补；部分 Intake 仍应编译） | `tasks.WP1.summary_fragment_single_point_count` / ["work_package"] |
 | `tasks.WP2.cell_sizes_angstrom` | 字段 tasks.WP2.cell_sizes_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。 | 整数数组 (`integer_array`) | Å | — | 是 | 规划 (`planning`) | ["work_package:WP2"] | pending（信息待补；部分 Intake 仍应编译） | `tasks.WP2.cell_sizes_angstrom` / ["work_package"] |
