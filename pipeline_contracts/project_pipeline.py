@@ -809,7 +809,6 @@ class ProjectPipeline:
 
     def build_structure_inventory(
         self, run_id: str, *, project_profile_path: str | Path | None = None,
-        task1_planning_input: Mapping[str, Any] | None = None,
     ) -> dict:
         """Create/read the current Project Run's SHA-bound structure inventory.
 
@@ -934,18 +933,13 @@ class ProjectPipeline:
             if dict(overlay["values"]) != dict(profile):
                 raise ValueError("selected Project Profile does not exactly match the retained Manifest Profile overlay")
 
-        # Reuse the exact Task 1 input already produced by the current planning
-        # entry when supplied. Inventory construction must not call Manifest
-        # Adapter a second time in the same Task 1 -> Task 2 transaction.
-        if task1_planning_input is None:
-            task1 = adapt_manifest_for_scientific_planning(
-                manifest, project_id=project_id, project_run_id=run_id,
-                manifest_sha256=manifest_sha,
-            )
-        else:
-            if not isinstance(task1_planning_input, Mapping):
-                raise TypeError("task1_planning_input must be a Mapping")
-            task1 = dict(task1_planning_input)
+        # Rebuild Task 1 from the exact current Manifest SHA, or verify the cached
+        # result against this Run before reusing it. This is read-only with respect
+        # to chemistry and does not promote unconfirmed claims.
+        task1 = adapt_manifest_for_scientific_planning(
+            manifest, project_id=project_id, project_run_id=run_id,
+            manifest_sha256=manifest_sha,
+        )
         task1_identity = task1.get("project") or {}
         task1_provenance = task1.get("provenance") or {}
         if (task1.get("schema_version") != "manifest-planning-input/v1"
