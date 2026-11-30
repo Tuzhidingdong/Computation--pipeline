@@ -1,0 +1,47 @@
+{
+  "issue": "Tuzhidingdong/Computation--pipeline#38",
+  "result": "BLOCKED_EVIDENCE_NOT_ACCESSIBLE",
+  "acceptance_rerun": false,
+  "source_commits": {
+    "pipeline_head": "8b37fa336ae5aa2a056fe1dc2291ea1a467c7c1c",
+    "pr_base": "29bb11cbf6ab20f5ca8857ff85f3fdf5d13515b4",
+    "data_analysis_pinned": "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11",
+    "chem_scitoolkit_pinned": "fcdb0405b0336a50bab46947039a700505a2a00a"
+  },
+  "checks": [
+    {"id": 1, "scope": "workspace text files", "target": "PREFLIGHT_READY / LOCAL_PREPARED_INPUT_VERIFIED", "found": "runbook docs, unit tests and issue-analysis text only", "acceptance_report_found": false},
+    {"id": 2, "scope": "workspace files", "target": "runs/<PROJECT_RUN_ID>/cp2k_input_preparation.json", "found": false},
+    {"id": 3, "scope": "local pipeline git objects", "target": "evidence branch or dangling QA report commit", "found": false},
+    {"id": 4, "scope": "local sqlite workflow databases", "target": "cp2k_input artifact / preparation receipt / frozen plan stages", "found": false},
+    {"id": 5, "scope": "existing adjacent Windows QA reports", "target": "prepared-input PASS stage", "found": false, "note": "stages are BLOCKED or NOT RUN"},
+    {"id": 6, "scope": "GitHub API (branches, PRs, comments, code search, gists, Data_analysis repo)", "target": "issue #38 PASS evidence", "found": false, "note": "only owner confirmation comment exists"},
+    {"id": 7, "scope": "local temporary/session directories", "target": "acceptance evidence file", "found": false}
+  ],
+  "required_values": {
+    "project_run_id": "NOT_AVAILABLE",
+    "plan_id": "NOT_AVAILABLE",
+    "plan_canonical_sha256": "NOT_AVAILABLE",
+    "plan_on_disk_sha256": "NOT_AVAILABLE",
+    "approved_structure_artifact_id": "NOT_AVAILABLE",
+    "approved_structure_artifact_sha256": "NOT_AVAILABLE",
+    "cp2k_input_artifact_id": "NOT_AVAILABLE",
+    "cp2k_input_artifact_sha256": "NOT_AVAILABLE",
+    "checkout_sha_verification": "NOT_AVAILABLE",
+    "command_and_exit_code": "NOT_AVAILABLE",
+    "top_level_status": "NOT_AVAILABLE",
+    "top_level_workflow_run_created": "NOT_AVAILABLE",
+    "top_level_submission_authorized": "NOT_AVAILABLE",
+    "nested_status": "NOT_AVAILABLE",
+    "nested_ready": "NOT_AVAILABLE",
+    "nested_ssh_or_scp_opened": "NOT_AVAILABLE",
+    "nested_scheduler_submission": "NOT_AVAILABLE",
+    "before_after_counts": "NOT_AVAILABLE",
+    "basis_and_potential_hashes": "NOT_AVAILABLE"
+  },
+  "prohibited_operations_performed": false,
+  "source_or_config_changes": false,
+  "workflow_run_created": false,
+  "artifact_registered": false,
+  "hpc_or_scheduler_contacted": false,
+  "secrets_or_absolute_paths_included": false
+}
