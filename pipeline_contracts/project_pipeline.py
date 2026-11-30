@@ -1611,12 +1611,21 @@ class ProjectPipeline:
         profile_value = project_profile_path or inventory.get("provenance", {}).get("project_profile_path")
         if not profile_value:
             profile_value = (docx_stage.get("outputs") or {}).get("project_profile_path")
-        if not profile_value:
-            raise ValueError("target-scoped execution requires a retained Project Profile path")
-        parent_profile_path = Path(profile_value).expanduser().resolve(strict=True)
-        parent_profile = _load_json_mapping(parent_profile_path, label="parent Project Profile")
-        parent_profile_sha = _sha256(parent_profile_path)
         expected_profile_sha = str(inventory.get("provenance", {}).get("project_profile_sha256") or "")
+        if profile_value:
+            parent_profile_path = Path(profile_value).expanduser().resolve(strict=True)
+            parent_profile = _load_json_mapping(parent_profile_path, label="parent Project Profile")
+            parent_profile_sha = _sha256(parent_profile_path)
+        else:
+            overlay = parent_manifest.get("profile_overlay")
+            embedded_profile = overlay.get("values") if isinstance(overlay, Mapping) else None
+            if not isinstance(embedded_profile, Mapping):
+                raise ValueError(
+                    "target-scoped execution requires the retained Project Profile file "
+                    "or exact Manifest.profile_overlay.values"
+                )
+            parent_profile = copy.deepcopy(dict(embedded_profile))
+            parent_profile_sha = canonical_sha256(parent_profile)
         if expected_profile_sha and parent_profile_sha != expected_profile_sha:
             raise ValueError("parent Project Profile SHA differs from the selected Inventory")
 
@@ -3391,10 +3400,24 @@ class ProjectPipeline:
                     project_run_id=run_id,
                     manifest_sha256=_sha256(manifest_path),
                 )
+                target_evidence_ids = None
+                inventory_path = self._run_root(run_id) / "structure_inventory.json"
+                if inventory_path.is_file():
+                    inventory = _load_json_mapping(inventory_path, label="candidate Structure Inventory")
+                    inventory_targets = [
+                        item for item in inventory.get("targets", [])
+                        if isinstance(item, Mapping)
+                    ]
+                    if len(inventory_targets) == 1:
+                        target_evidence_ids = {
+                            str(value) for value in inventory_targets[0].get("source_evidence_ids", [])
+                            if value
+                        }
                 trusted_refs = {
                     str(item.get("evidence_id")): dict(item)
                     for item in task1.get("evidence_refs", [])
                     if isinstance(item, Mapping) and item.get("evidence_id")
+                    and (target_evidence_ids is None or str(item.get("evidence_id")) in target_evidence_ids)
                 }
                 accepted_refs = []
                 seen_refs = set()
