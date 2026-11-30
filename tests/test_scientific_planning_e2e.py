@@ -1022,12 +1022,12 @@ class TestScientificReasoningVerticalSliceE2E(unittest.TestCase):
         """Actual ProjectPipeline/WorkflowStore lifecycle; all literature, Skill and Data_analysis adapters are synthetic."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            target_field = "model_recipe.model_type"
+            target_field = "method.dispersion"
             issue = {
                 "code": "METHOD_PARAMETER_MISSING",
                 "field_path": target_field,
                 "status": "UNRESOLVED",
-                "message": "The project has not selected between two declared synthetic dispersion policies.",
+                "message": "The Project Run has not selected between two declared synthetic dispersion policies.",
                 "evidence_ids": [],
             }
             api, state_db, output_root, run_id, profile_path, data_root = _setup_project(root)
