@@ -1,0 +1,42 @@
+name: Deterministic structure candidate acceptance
+
+on:
+  push:
+    branches:
+      - "feat/deterministic-chemistry-candidates-20261130"
+  pull_request:
+    paths:
+      - "pipeline_contracts/scientific_planning/structure_candidates.py"
+      - "docs/architecture/schemas/structure-candidate-set.schema.json"
+      - "tests/scientific_planning/test_structure_candidates.py"
+      - "tests/fixtures/contracts/pr84_coordination_complex_recipe.schema.json"
+      - ".github/workflows/structure-candidate-acceptance.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  candidate-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install focused test dependencies
+        run: python -m pip install pytest jsonschema
+      - name: Run candidate, provenance and PR84 schema conformance tests
+        env:
+          STRUCTURE_CANDIDATE_ARTIFACT_DIR: \${{ runner.temp }}/structure-candidate-evidence
+        run: python -m pytest -q tests/scientific_planning/test_structure_candidates.py
+      - name: Compile candidate engine and tests
+        run: python -m compileall -q pipeline_contracts/scientific_planning/structure_candidates.py tests/scientific_planning/test_structure_candidates.py
+      - name: Upload machine-readable candidate and provenance sidecar
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: structure-candidate-set-and-provenance
+          path: \${{ runner.temp }}/structure-candidate-evidence/
+          if-no-files-found: warn
