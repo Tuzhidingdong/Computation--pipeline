@@ -419,3 +419,26 @@ def test_expanded_atom_occupancy_falls_back_to_atom_index_without_spacegroup_kin
     composition, checks = _composition_from_atoms(PlainAtoms())
     assert composition == {"Cu": 0.5, "O": 1.0}
     assert [item["source_site_kind"] for item in checks] == [0, 1]
+
+
+
+def test_cif_formula_rounding_tolerance_accepts_small_refinement_difference():
+    pytest.importorskip("ase")
+    cif = ORDERED_CIF.replace(
+        b"_chemical_formula_sum 'Cu O'",
+        b"_chemical_formula_sum 'Cu O1.001'",
+    )
+    _, parsed, _ = _parse_cif(cif)
+    assert parsed["formula_consistency"]["status"] == "MATCH"
+    assert parsed["formula_consistency"]["normalized_fraction_tolerance"] == 1e-3
+    assert parsed["cell_formula_units_z"] is None
+
+
+def test_cif_formula_material_disagreement_remains_a_mismatch():
+    pytest.importorskip("ase")
+    cif = ORDERED_CIF.replace(
+        b"_chemical_formula_sum 'Cu O'",
+        b"_chemical_formula_sum 'Cu O2'",
+    )
+    _, parsed, _ = _parse_cif(cif)
+    assert parsed["formula_consistency"]["status"] == "MISMATCH"
