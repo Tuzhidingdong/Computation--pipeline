@@ -46,6 +46,8 @@ _KNOWN_MANIFEST_KEYS = {
     "unresolved_structured_fields", "field_provenance", "profile_overlay",
     "profile_field_provenance", "profile_reconciliation", "evidence",
     "diagnostics", "compilation_status", "source_document", "confirmations",
+    "intake_source", "intake_decision_records", "confirmed_resolutions",
+    "project_decision_records", "wp1_plan",
 }
 
 
@@ -118,17 +120,24 @@ def _locator(evidence: Mapping[str, Any]) -> dict[str, str] | None:
 
 def _build_evidence_refs(
     manifest: Mapping[str, Any],
-    frozen_docx_sha256: str | None,
+    source_type: str,
+    source_sha256: str | None,
 ) -> tuple[list[dict], dict[str, dict], list[dict]]:
+    """Build EvidenceRefs using the actual source kind and exact source bytes."""
     refs: list[dict] = []
     refs_by_id: dict[str, dict] = {}
     ambiguous_ids: set[str] = set()
     unresolved: list[dict] = []
     raw_evidence = manifest.get("evidence")
     evidence_items = raw_evidence if isinstance(raw_evidence, list) else []
+    intake_source = manifest.get("intake_source")
+    intake_source = intake_source if isinstance(intake_source, Mapping) else {}
     source_document = manifest.get("source_document")
     source_document = source_document if isinstance(source_document, Mapping) else {}
-    source_uri = source_document.get("file_name")
+    source_uri = (
+        intake_source.get("file_name") if source_type == "owner_intake"
+        else source_document.get("file_name")
+    )
     source_uri = source_uri if isinstance(source_uri, str) and source_uri.strip() else None
 
     for index, raw in enumerate(evidence_items):
@@ -158,11 +167,29 @@ def _build_evidence_refs(
                 "evidence_ids": [evidence_id],
             })
             continue
-        if frozen_docx_sha256 is None:
+        if source_sha256 is None:
             unresolved.append({
                 "source_manifest_path": path,
                 "raw_value": deepcopy(dict(raw)),
-                "reason": "Frozen DOCX SHA-256 is missing or invalid; EvidenceRef source_sha256 cannot be asserted.",
+                "reason": f"{'Frozen DOCX SHA-256' if source_type == 'document' else 'Owner Intake TOML SHA-256'} is missing or invalid; EvidenceRef source_sha256 cannot be asserted.",
+                "evidence_ids": [evidence_id],
+            })
+            continue
+        declared_type = raw.get("source_type")
+        if declared_type is not None and declared_type != source_type:
+            unresolved.append({
+                "source_manifest_path": path,
+                "raw_value": deepcopy(dict(raw)),
+                "reason": "Evidence source_type does not match the Manifest's retained source document.",
+                "evidence_ids": [evidence_id],
+            })
+            continue
+        declared_sha = raw.get("source_sha256")
+        if declared_sha is not None and str(declared_sha).lower() != source_sha256.lower():
+            unresolved.append({
+                "source_manifest_path": path,
+                "raw_value": deepcopy(dict(raw)),
+                "reason": "Evidence source SHA-256 does not match the retained source bytes.",
                 "evidence_ids": [evidence_id],
             })
             continue
@@ -171,22 +198,25 @@ def _build_evidence_refs(
             unresolved.append({
                 "source_manifest_path": path,
                 "raw_value": deepcopy(dict(raw)),
-                "reason": "No verifiable DOCX paragraph/table or explicit locator is present; no locator was fabricated.",
+                "reason": ("No verifiable DOCX paragraph/table or explicit locator is present; no locator was fabricated." if source_type == "document" else "No verifiable Owner Intake TOML field locator is present; no locator was fabricated."),
                 "evidence_ids": [evidence_id],
             })
             continue
 
         ref = {
             "evidence_id": evidence_id,
-            "source_type": "document",
-            "source_sha256": frozen_docx_sha256,
+            "source_type": source_type,
+            "source_sha256": source_sha256.lower(),
             "locator": locator,
         }
         if source_uri:
             ref["source_uri"] = source_uri
         block_kind = raw.get("block_kind")
         if isinstance(block_kind, str) and block_kind:
-            ref["scope"] = "Frozen DOCX source block"
+            ref["scope"] = (
+                "Owner TOML Intake field" if source_type == "owner_intake"
+                else "Frozen DOCX source block"
+            )
             ref["notes"] = f"Manifest evidence block kind: {block_kind}"
         existing = refs_by_id.get(evidence_id)
         if existing is not None:
@@ -205,7 +235,6 @@ def _build_evidence_refs(
         refs.append(ref)
 
     return refs, refs_by_id, unresolved
-
 
 def _record(
     path: str,
@@ -250,9 +279,31 @@ def _claim_key(claim: Mapping[str, Any]) -> tuple:
 def _field_category(field: Any) -> str | None:
     if not isinstance(field, str) or not field.strip():
         return None
+    raw = field.strip().replace("-", "_")
+    parts = [part.casefold() for part in raw.split(".") if part]
+    if len(parts) > 1:
+        root = parts[0]
+        leaf = parts[-1]
+        if root == "tasks":
+            return "task_intents"
+        if root == "method":
+            return "method_requirements"
+        if root == "scientific_scope":
+            return "scientific_constraints"
+        if root == "topology_requirements" or root == "model_recipe":
+            return "model_requirements"
+        if root == "systems":
+            return "systems" if leaf in _SYSTEM_FIELDS else "model_requirements"
+        if root == "project":
+            if leaf in _GOAL_FIELDS:
+                return "scientific_goals"
+            if leaf in {"scientific_role", "model_type", "model_family"}:
+                return "model_requirements"
+            if leaf in _MODEL_TERMS:
+                return "model_requirements"
     key = re.sub(
         r"_+", "_",
-        re.sub(r"[^a-z0-9_]+", "", field.casefold().replace("-", "_").replace(" ", "_")),
+        re.sub(r"[^a-z0-9_]+", "", raw.casefold().replace(" ", "_")),
     ).strip("_")
     if key in _GOAL_FIELDS:
         return "scientific_goals"
@@ -309,11 +360,24 @@ def adapt_manifest_for_scientific_planning(
 
     source_document = manifest.get("source_document")
     source_document = source_document if isinstance(source_document, Mapping) else {}
-    frozen_docx_sha256 = _sha256(
-        source_document.get("sha256"), "source_document.sha256", required=False
+    intake_source = manifest.get("intake_source")
+    intake_source = intake_source if isinstance(intake_source, Mapping) else {}
+    source_type = (
+        str(intake_source.get("source_type") or "owner_intake")
+        if intake_source else "document"
     )
+    source_sha256 = _sha256(
+        intake_source.get("sha256") if intake_source else source_document.get("sha256"),
+        "intake_source.sha256" if intake_source else "source_document.sha256",
+        required=False,
+    )
+    if source_type == "owner_intake" and not intake_source:
+        raise ValueError("owner_intake source_type requires a retained intake_source record")
+    if source_type not in {"document", "owner_intake"}:
+        raise ValueError(f"unsupported retained Manifest source_type: {source_type}")
+    frozen_docx_sha256 = source_sha256 if source_type == "document" else None
     evidence_refs, evidence_by_id, unresolved = _build_evidence_refs(
-        manifest, frozen_docx_sha256
+        manifest, source_type, source_sha256
     )
 
     groups: dict[str, list[dict]] = {
@@ -558,7 +622,10 @@ def adapt_manifest_for_scientific_planning(
         "provenance": {
             "manifest_sha256": manifest_sha256,
             "frozen_docx_sha256": frozen_docx_sha256,
+            "source_document_sha256": source_sha256,
+            "source_type": source_type,
             "source_document": deepcopy(dict(source_document)),
+            "intake_source": deepcopy(dict(intake_source)),
             "manifest_schema_version": deepcopy(manifest.get("schema_version")),
             "compilation_status": deepcopy(manifest.get("compilation_status")),
             "confirmations": deepcopy(manifest.get("confirmations")),
@@ -572,6 +639,10 @@ def adapt_manifest_for_scientific_planning(
         "method_requirements": groups["method_requirements"],
         "evidence_refs": evidence_refs,
         "source_context": source_context,
+        "owner_decision_records": {
+            "intake": deepcopy(manifest.get("intake_decision_records", [])),
+            "resolved": deepcopy(manifest.get("project_decision_records", [])),
+        },
         "unresolved_or_unmapped": unresolved,
     }
 
