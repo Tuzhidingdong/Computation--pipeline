@@ -1554,7 +1554,7 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     )
                     child_run_id = approval["new_project_run_id"]
                     self.assertEqual(
-                        approval["planning_status"], "BLOCKED",
+                        approval["planning_status"], "BLOCKED_EVIDENCE_REVIEW",
                         msg=json.dumps({
                             "planning_status": approval.get("planning_status"),
                             "planning_revision": approval.get("planning_revision"),
@@ -1562,8 +1562,16 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     )
                     self.assertEqual(
                         approval["planning_revision"]["stage"],
-                        "APPROVED_DECISION_APPLICATION",
+                        "EVIDENCE_REVIEW",
                     )
+                    approval_review = approval["planning_revision"]["evidence_review"]
+                    self.assertTrue(any(
+                        item.get("category") == "SOURCE_CONFLICT"
+                        and item.get("field_path") == "model_recipe.model_type"
+                        for item in approval_review["gate"]["blockers"]
+                    ))
+                    self.assertTrue(approval["planning_revision"]["no_builder_invoked"])
+                    self.assertTrue(approval["planning_revision"]["no_artifact_registered"])
                     self.assertEqual(calls, ["T1", "T2"])
 
                     calls.clear()
@@ -1575,7 +1583,12 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     )
 
                 self.assertEqual(result["status"], "BLOCKED")
-                self.assertEqual(result["stage"], "APPROVED_DECISION_APPLICATION")
+                self.assertEqual(result["stage"], "EVIDENCE_REVIEW")
+                self.assertTrue(any(
+                    item.get("category") == "SOURCE_CONFLICT"
+                    and item.get("field_path") == "model_recipe.model_type"
+                    for item in result["evidence_review"]["gate"]["blockers"]
+                ))
                 self.assertEqual(calls, ["T1", "T2"])
                 self.assertEqual(api.events, [])
                 self.assertEqual(api.registrations, [])
