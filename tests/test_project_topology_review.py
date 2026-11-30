@@ -169,3 +169,35 @@ def test_review_package_keeps_unestablished_topology_visible_without_inventing_b
     assert package["candidates"][0]["topology_status"] == "NOT_ESTABLISHED"
     assert package["unresolved_scientific_definitions"][0]["candidate_id"] == candidate["candidate_id"]
     assert "no bonds were inferred from coordinates" in package["unresolved_scientific_definitions"][0]["reason"]
+
+
+def test_multi_target_parent_requires_independent_child_run_approvals(tmp_path):
+    pipeline, run_id, _structure_path, pipeline_result = _review_ready_run(tmp_path)
+    try:
+        pipeline_result["planning_mode"] = "target_scoped_children"
+        pipeline_result["candidate_results"] = [
+            {
+                "candidate_id": "aggregate-cu",
+                "target_id": "target-cu",
+                "target_project_run_id": "child-run-cu",
+                "child_candidate_id": "candidate-cu",
+            },
+            {
+                "candidate_id": "aggregate-sn",
+                "target_id": "target-sn",
+                "target_project_run_id": "child-run-sn",
+                "child_candidate_id": "candidate-sn",
+            },
+        ]
+        stage = pipeline.lifecycle.stage(run_id, "MODEL_APPROVAL")
+        result_path = Path(stage["outputs"]["pipeline_result"])
+        result_path.write_text(json.dumps(pipeline_result, ensure_ascii=False, indent=2), encoding="utf-8")
+        with pytest.raises(RuntimeError, match="Approve each candidate on its child Project Run"):
+            pipeline.approve_model(
+                run_id, candidate_id="aggregate-cu",
+                approver="synthetic-reviewer", approved=True,
+            )
+        assert pipeline.lifecycle.stage(run_id, "MODEL_APPROVAL")["status"] == "AWAITING_APPROVAL"
+        assert pipeline.lifecycle.stage(run_id, "MODEL_ARTIFACT_FREEZE")["status"] == "PENDING"
+    finally:
+        pipeline.close()
