@@ -23,18 +23,23 @@ from .core import (
 
 def plugin_routes() -> dict[str, dict[str, Any]]:
     """Return capability routes without silently substituting another algorithm."""
+    import importlib.metadata
     import importlib.util
     ase_available = importlib.util.find_spec("ase") is not None
     rdkit_available = importlib.util.find_spec("rdkit") is not None
     pymatgen_available = importlib.util.find_spec("pymatgen") is not None
-    stk_available = importlib.util.find_spec("stk") is not None
+    try:
+        stk_version = importlib.metadata.version("stk")
+    except importlib.metadata.PackageNotFoundError:
+        stk_version = None
+    stk_available = stk_version == "2026.10.25.0"
     return {
         "coordination complex": {
             "status": "SUPPORTED" if stk_available and ase_available else "UNSUPPORTED",
             "provider": "STK documented custom MetalComplex topology API + ASE extxyz",
             "entrypoint": "build_explicit_coordination_complex",
             "dependencies": ["stk==2026.10.25.0", "ase>=3.23"],
-            "reason": None if stk_available and ase_available else "The pinned STK package and ASE are both required.",
+            "reason": None if stk_available and ase_available else f"Requires stk==2026.10.25.0 and ASE; installed STK version is {stk_version!r}.",
         },
         "finite metal cluster": {
             "status": "SUPPORTED" if ase_available else "UNSUPPORTED",
