@@ -83,6 +83,10 @@ def test_partial_intake_compiles_to_manifest_with_source_sha_evidence_and_pendin
     assert all(item["source"]["line"] > 0 for item in manifest["evidence"])
     assert any(item["field"] == "topology_requirements.explicit_atom_ids"
                for item in manifest["unresolved_structured_fields"])
+    assert all(
+        item.get("field_path") == item.get("field")
+        for item in manifest["unresolved_structured_fields"]
+    )
     reconciliation = {item["field"]: item for item in manifest["profile_reconciliation"]}
     assert reconciliation["project.scientific_role"]["status"] == "owner_decision_pending"
     assert reconciliation["method.cutoff_ry"]["status"] == "profile_only"
