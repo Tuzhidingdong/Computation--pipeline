@@ -110,7 +110,7 @@ _OUTPUT_SCHEMA: dict[str, Any] = {
             },
         }},
         "topology_intent": {"type": ["string", "null"], "maxLength": 2000},
-        "topology_evidence_ids": {"type": "array", "minItems": 1, "uniqueItems": True, "items": {"type": "string"}},
+        "topology_evidence_ids": {"type": "array", "uniqueItems": True, "items": {"type": "string"}},
         "allowed_operation_intents": {"type": "array", "uniqueItems": True, "maxItems": 32, "items": {"type": "string"}},
         "candidate_requests": {"type": "array", "maxItems": 32, "items": {
             "type": "object", "additionalProperties": False,
@@ -633,10 +633,10 @@ def compile_component_plan(
         str(x) for x in context.get("approved_policy_refs", []) if isinstance(x, str)
     ).union(approved_policy_sha256s)
     decision_sha256s = {}
-    for raw in approved_decisions:
-        decision = raw.get("decision_record") if isinstance(raw, Mapping) and isinstance(raw.get("decision_record"), Mapping) else raw
-        if isinstance(decision, Mapping) and decision.get("decision_id"):
-            decision_sha256s[str(decision["decision_id"])] = canonical_sha256(dict(decision))
+    decision_sha256s = {
+        decision_id: canonical_sha256(record)
+        for decision_id, record in decision_records_by_id.items()
+    }
     selection_sha = str(selection["selection_sha256"])
     inventory_sha = str(inventory["inventory_sha256"])
     operation_ids = {
@@ -735,6 +735,8 @@ def compile_component_plan(
         topology_ids = proposal.get("topology_evidence_ids", [])
         if proposal.get("topology_intent") and not topology_ids:
             raise ValueError("topology_intent must cite at least one selected-target EvidenceRef")
+        if not proposal.get("topology_intent") and topology_ids:
+            raise ValueError("topology_evidence_ids cannot be supplied without topology_intent")
         if any(not isinstance(x, str) or x not in valid_target_evidence for x in topology_ids):
             raise ValueError("topology_intent contains an EvidenceRef ID outside the selected target's verified evidence")
         cited_ids.update(topology_ids)
@@ -830,6 +832,30 @@ def compile_component_plan(
         })
 
     source_facts = _collect_source_facts(planning_input, valid_target_evidence)
+    source_values_by_field: dict[str, dict[str, list[str]]] = {}
+    for fact in source_facts:
+        field_path = str(fact["field_path"])
+        value_sha = canonical_sha256(fact["value"])
+        source_values_by_field.setdefault(field_path, {}).setdefault(value_sha, []).extend(
+            fact["evidence_ids"]
+        )
+    conflict_slots = []
+    for field_path, value_groups in sorted(source_values_by_field.items()):
+        if len(value_groups) > 1:
+            evidence_ids = sorted({
+                evidence_id
+                for ids in value_groups.values()
+                for evidence_id in ids
+            })
+            conflict_slots.append({
+                "field_path": field_path,
+                "status": "CONFLICTING",
+                "reason": "Multiple distinct user-confirmed source values exist for this field; the compiler preserves both and does not choose one.",
+                "evidence_ids": evidence_ids,
+                "required_to_proceed": True,
+            })
+    if conflict_slots:
+        uncertainty_slots.extend(conflict_slots)
     scientific_role = next((
         str(fact["value"]) for fact in source_facts
         if fact.get("field_path") in {"scientific_role", "model_role", "target_role"}
