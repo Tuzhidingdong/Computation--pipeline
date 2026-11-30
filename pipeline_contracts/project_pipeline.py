@@ -789,9 +789,39 @@ class ProjectPipeline:
         confirmed["confirmations"][-1]["changes"] = dict(changes)
         confirmed["confirmations"][-1]["recorded_at_unix"] = time.time()
         # Evidence IDs must remain references to the original DOCX evidence set.
-        known = {item.get("evidence_id") for item in manifest.get("evidence", [])}
-        if not set(evidence_ids).issubset(known):
+        known = {str(item.get("evidence_id")) for item in manifest.get("evidence", [])
+                 if isinstance(item, Mapping) and item.get("evidence_id")}
+        requested = {str(value) for value in evidence_ids}
+        if not requested.issubset(known):
             raise ValueError("confirmation references an evidence ID outside this Manifest")
+
+        # The same explicit source-confirmation action also updates already
+        # structured records whose complete EvidenceRef set the user selected.
+        # It does not resolve parser-unmapped text, owner/profile fields or
+        # scientific alternatives; those retain their independent review gates.
+        structured_collections = (
+            "systems", "models", "tasks", "scientific_constraints", "task_count_claims",
+        )
+        for collection in structured_collections:
+            records = confirmed.get(collection)
+            if not isinstance(records, list):
+                continue
+            for record in records:
+                if not isinstance(record, dict):
+                    continue
+                raw_ids = record.get("evidence_ids")
+                if not isinstance(raw_ids, list):
+                    single_id = record.get("evidence_id")
+                    raw_ids = [single_id] if single_id else []
+                record_ids = {str(value) for value in raw_ids if value}
+                if record_ids and record_ids.issubset(known) and record_ids.issubset(requested):
+                    record["status"] = "CONFIRMED"
+                    record["source_confirmation"] = {
+                        "confirmed_by": confirmer,
+                        "rationale": rationale,
+                        "evidence_ids": sorted(record_ids),
+                        "recorded_at_unix": confirmed["confirmations"][-1]["recorded_at_unix"],
+                    }
         self.lifecycle.update_manifest(run_id, confirmed)
         path = _write_json(self._run_root(run_id) / "manifest.json", confirmed)
         self.lifecycle.transition(
