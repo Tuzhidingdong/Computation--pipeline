@@ -241,6 +241,8 @@ def validate_coordination_complex_recipe(
 
     geometry = recipe["geometry"]
     geometry_source = geometry["geometry_source"]
+    if geometry_source == "EXPLICIT_COORDINATES" and "seed_structure" in geometry:
+        raise CoordinationComplexInputError("EXPLICIT_COORDINATES cannot also declare a fragment seed structure")
     seed_atoms = None
     seed_source_record = None
     seed_atom_index_by_id: dict[str, int] = {}
@@ -567,7 +569,7 @@ def build_explicit_coordination_complex(
     arguments: Any,
     *,
     output_path: str | Path,
-) -> dict[str, Any]:
+) -> CoordinationComplexBuildResult:
     """Construct one explicitly described coordination complex for review."""
     target = Path(output_path).expanduser().resolve()
     topology_path = target.with_name(target.stem + "_topology.json")
@@ -867,7 +869,7 @@ def build_explicit_coordination_complex(
         first_positions = np.asarray(constructed.get_position_matrix(), dtype=float)
         repeat_delta = float(np.max(np.abs(repeated_positions - first_positions))) if first_positions.size else 0.0
         if not math.isfinite(repeat_delta) or repeat_delta > 1e-7:
-            raise CoordinationComplexInputError(f"identical explicit inputs were not reproducible; maximum coordinate delta {repeat_delta}")
+            raise CoordinationComplexInputError(f"identical recipe/geometry inputs were not reproducible; maximum coordinate delta {repeat_delta}")
 
         temporary.replace(target)
         output_sha = sha256_file(target)
@@ -946,6 +948,8 @@ def build_explicit_coordination_complex(
                 "coordination_graph_match": True,
                 "source_atom_mapping_complete": True,
                 "repeatability_max_coordinate_delta_angstrom": repeat_delta,
+                "geometry_source": validated["resolved_geometry"]["geometry_source"],
+                "geometry_seed": validated["resolved_geometry"]["seed_source"],
                 "atom_provenance": atom_provenance,
                 "coordination_graph": coordination_graph,
                 "input_recipe_sha256": recipe_sha,
