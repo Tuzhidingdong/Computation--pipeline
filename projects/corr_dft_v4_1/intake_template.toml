@@ -212,7 +212,7 @@ system_id = "SnCu-20" # fixed scope identifier; not a chemical claim
 # mace_fmax_ev_per_angstrom = <数值>
 # tasks.WP1.orientation_count [integer] — WP1 cluster-support 初始取向数量；scope 必须单独填写。; unit=orientations; owner_confirmation=是; stage=planning; applicability=["work_package:WP1"]; missing=pending
 # orientation_count = <整数>
-# tasks.WP1.orientation_scope [object] — 15 个初始取向的计数范围，例如 per_catalyst 或 across_both_systems。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP1"]; missing=pending
+# tasks.WP1.orientation_scope [string] — 15 个初始取向的计数范围；仅允许 per_catalyst 或 across_both_systems。字段填写不等于 Owner 决策批准。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP1"]; missing=pending; allowed=["per_catalyst","across_both_systems"]
 # Catalog type is object, but it does not define member keys. Keep omitted/pending until #113 publishes the exact object shape; semantic choices discussed in #108 are per_catalyst / across_both_systems. Do not write a bare string.
 # tasks.WP1.retained_structurally_distinct_candidates_per_catalyst [object] — 字段 tasks.WP1.retained_structurally_distinct_candidates_per_catalyst 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。; unit=无; owner_confirmation=是; stage=planning; applicability=["work_package:WP1"]; missing=pending
 # retained_structurally_distinct_candidates_per_catalyst = { <目录/编译器明确定义的键> = <值> }
@@ -459,7 +459,7 @@ system_id = "SnCu-20" # fixed scope identifier; not a chemical claim
 # ---------------------------------------------------------------------------
 [[pending_fields]]
 field_path = "tasks.WP1.orientation_scope"
-reason = "字段目录声明为 object，但当前目录未定义成员键；等待 #113 编译器明确 object 形状。语义选择不得猜测。"
+reason = "Owner 尚未在 per_catalyst（每个催化剂分别计数）与 across_both_systems（两个体系合计计数）之间作出并记录选择；不得自动猜选。填入字段值后仍需独立 DecisionRecord 确认。"
 
 [[pending_fields]]
 field_path = "tasks.WP1.isolated_fragment_spin_candidate_count"
