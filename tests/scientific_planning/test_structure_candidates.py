@@ -29,6 +29,12 @@ def _sha(value):
     ).hexdigest()
 
 
+def _git_blob_sha(path: Path):
+    data = path.read_bytes()
+    header = f"blob {len(data)}\\0".encode("ascii")
+    return hashlib.sha1(header + data).hexdigest()
+
+
 def _rehash_plan(plan):
     plan["plan_sha256"] = _sha({key: value for key, value in plan.items() if key != "plan_sha256"})
     return plan
@@ -296,15 +302,9 @@ def test_component_plan_candidate_space_and_fragment_record_schema_pins(tmp_path
     for fragment in fragments:
         jsonschema.Draft202012Validator(fragment_schema).validate(fragment)
 
-    assert COMPONENT_PLAN_SCHEMA_SHA256 == hashlib.sha1(
-        (FIXTURES / "component_plan.schema.json").read_bytes()
-    ).hexdigest()
-    assert CANDIDATE_SPACE_SCHEMA_SHA256 == hashlib.sha1(
-        (FIXTURES / "candidate-space.schema.json").read_bytes()
-    ).hexdigest()
-    assert FRAGMENT_RECORD_SCHEMA_SHA256 == hashlib.sha1(
-        (FIXTURES / "fragment-record.schema.json").read_bytes()
-    ).hexdigest()
+    assert COMPONENT_PLAN_SCHEMA_SHA256 == _git_blob_sha(FIXTURES / "component_plan.schema.json")
+    assert CANDIDATE_SPACE_SCHEMA_SHA256 == _git_blob_sha(FIXTURES / "candidate-space.schema.json")
+    assert FRAGMENT_RECORD_SCHEMA_SHA256 == _git_blob_sha(FIXTURES / "fragment-record.schema.json")
 
 
 def test_real_component_plan_shape_provenance_and_deterministic_candidate_output(tmp_path):
