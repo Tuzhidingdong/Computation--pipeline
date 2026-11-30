@@ -55,7 +55,7 @@ class CODHashMismatch(CODError):
 
 
 class CODFormulaMismatch(CODError):
-    """Raised when CIF site composition disagrees with the declared formula."""
+    """Raised when parsed CIF composition disagrees with an explicit expected formula."""
 
 
 class CODNetworkError(CODError):
@@ -198,16 +198,38 @@ def _deduplicate_records(records: Iterable[Mapping[str, Any]]) -> list[dict[str,
 
 
 def _formula_counts(formula: str) -> dict[str, float]:
-    """Parse a CIF/motif formula with ASE's established chemical formula parser."""
+    """Parse ordinary and fractional CIF formulas without losing source coefficients."""
     try:
         from ase.formula import Formula
     except ImportError as exc:
         raise ImportError("COD CIF parsing requires ASE; install requirements-cod-source.txt") from exc
+    text = re.sub(r"\s+", "", str(formula).strip().strip("'\""))
     try:
-        counts = Formula(re.sub(r"\s+", "", str(formula).strip().strip("'\""))).count()
-    except Exception as exc:
-        raise CODParseError(f"could not parse chemical formula {formula!r}: {exc}") from exc
-    return {str(element): float(amount) for element, amount in counts.items() if float(amount) > 0}
+        counts = Formula(text).count()
+        return {
+            str(element): float(amount)
+            for element, amount in counts.items()
+            if float(amount) > 0
+        }
+    except Exception as ase_error:
+        # ASE's formula parser does not accept all fractional empirical formulas
+        # used by COD (for example, C5.14 Cu O5.27). Accept only a complete,
+        # simple element/count tokenization as a conservative fallback.
+        token_pattern = re.compile(r"([A-Z][a-z]?)(\d+(?:\.\d+)?|\.\d+)?")
+        tokens = list(token_pattern.finditer(text))
+        if tokens and "".join(match.group(0) for match in tokens) == text:
+            fallback: dict[str, float] = {}
+            for match in tokens:
+                element = match.group(1)
+                amount = float(match.group(2) or 1.0)
+                if not _ELEMENT_RE.fullmatch(element) or not math.isfinite(amount) or amount <= 0:
+                    break
+                fallback[element] = fallback.get(element, 0.0) + amount
+            else:
+                return fallback
+        raise CODParseError(
+            f"could not parse chemical formula {formula!r}: {ase_error}"
+        ) from ase_error
 
 
 def _hill_formula(counts: Mapping[str, float]) -> str:
@@ -448,13 +470,37 @@ def _parse_cif(cif_bytes: bytes, *, expected_formula: str | None = None) -> tupl
         source_site_records = _source_atom_site_records(tags)
         composition, structure_site_checks = _composition_from_atoms(atoms)
         cif_formula = _tag(tags, "_chemical_formula_sum", "_chemical_formula_moiety")
+        formula_consistency: dict[str, Any] = {
+            "status": "MISSING",
+            "declared_formula": str(cif_formula) if cif_formula is not None else None,
+            "declared_composition": None,
+            "atom_site_composition": composition,
+            "reason": "CIF has no _chemical_formula_sum or _chemical_formula_moiety tag.",
+        }
         if cif_formula:
-            declared_cif_counts = _formula_counts(str(cif_formula))
-            if not _same_stoichiometry(composition, declared_cif_counts):
-                raise CODFormulaMismatch(
-                    "CIF atom-site occupancies disagree with _chemical_formula_sum: "
-                    f"sites={_hill_formula(composition)!r}, tag={str(cif_formula)!r}"
-                )
+            try:
+                declared_cif_counts = _formula_counts(str(cif_formula))
+            except CODParseError as formula_error:
+                formula_consistency = {
+                    "status": "UNPARSEABLE",
+                    "declared_formula": str(cif_formula),
+                    "declared_composition": None,
+                    "atom_site_composition": composition,
+                    "reason": str(formula_error),
+                }
+            else:
+                formula_matches = _same_stoichiometry(composition, declared_cif_counts)
+                formula_consistency = {
+                    "status": "MATCH" if formula_matches else "MISMATCH",
+                    "declared_formula": str(cif_formula),
+                    "declared_composition": declared_cif_counts,
+                    "atom_site_composition": composition,
+                    "reason": (
+                        "ASE occupancy-derived composition agrees with the CIF formula tag."
+                        if formula_matches else
+                        "ASE occupancy-derived composition disagrees with the CIF formula tag; structure is retained for inspection but cannot pass candidate screening."
+                    ),
+                }
         if expected_formula:
             expected_counts = _formula_counts(expected_formula)
             if not _same_stoichiometry(composition, expected_counts):
@@ -522,6 +568,7 @@ def _parse_cif(cif_bytes: bytes, *, expected_formula: str | None = None) -> tupl
             "ase_occupancy_sites": structure_site_checks,
             "structure_block_count": len(images),
             "cif_formula_tag": str(cif_formula) if cif_formula is not None else None,
+            "formula_consistency": formula_consistency,
             "parser": {"id": COD_PARSER_ID, "version": parser_version},
         }
         output = StringIO()
@@ -771,16 +818,38 @@ class CODClient:
         cif_bytes, cif_url, cif_receipt = self.fetch_cif_with_receipt(
             cod_id, expected_sha256=expected_sha256
         )
-        atoms, parsed, structure_bytes = _parse_cif(cif_bytes, expected_formula=expected_formula)
         cif_sha = _sha256(cif_bytes)
-        structure_sha = _sha256(structure_bytes)
         raw_path: Path | None = None
         structure_path: Path | None = None
         if output_dir is not None:
             root = Path(output_dir).expanduser().resolve()
             raw_path = root / "raw_cif" / f"{cod_id}.cif"
-            structure_path = root / "parsed_structures" / f"{cod_id}.extxyz"
             _atomic_write(raw_path, cif_bytes)
+
+        try:
+            atoms, parsed, structure_bytes = _parse_cif(cif_bytes, expected_formula=expected_formula)
+        except Exception as exc:
+            # Preserve the authoritative original bytes even when CIF/ASE parsing fails.
+            # The discovery report can then link the exact source and hash to the error.
+            try:
+                setattr(exc, "raw_cif_artifact", {
+                    "artifact_id": f"COD-CIF:{cod_id}",
+                    "format_id": "cif",
+                    "media_type": "chemical/x-cif",
+                    "uri": cif_url,
+                    "sha256": cif_sha,
+                    "byte_count": len(cif_bytes),
+                    "local_path": str(raw_path) if raw_path else None,
+                    "registration_status": "EXTERNAL_SOURCE_NOT_REGISTERED",
+                    "retrieval_receipt": cif_receipt,
+                })
+            except Exception:
+                pass
+            raise
+
+        structure_sha = _sha256(structure_bytes)
+        if output_dir is not None:
+            structure_path = root / "parsed_structures" / f"{cod_id}.extxyz"
             _atomic_write(structure_path, structure_bytes)
 
         evidence_id = f"COD-CIF-{cod_id}-{cif_sha[:16]}"
