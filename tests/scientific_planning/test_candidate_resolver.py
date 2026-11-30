@@ -143,6 +143,7 @@ def test_valid_ranking_is_advisory_and_emits_schema_valid_pending_decision():
     assert result["ranked_candidate_ids"] == ["candidate-B", "candidate-A"]
     assert result["selected_candidate_ids"] == []
     assert result["requires_decision"] is True
+    assert result["decision_status"] == "DECISION_REQUIRED"
     assert result["proposed_decision_records"][0]["status"] == "AWAITING_USER_APPROVAL"
     assert result["proposed_decision_records"][0]["selected_value"] is None
     assert result["proposed_decision_records"][0]["requires_user_approval"] is True
@@ -273,6 +274,7 @@ def test_only_matching_existing_approved_decision_can_select_candidate():
 
     assert result["selected_candidate_ids"] == ["candidate-A"]
     assert result["requires_decision"] is False
+    assert result["decision_status"] == "NO_DECISION_REQUIRED"
     assert result["proposed_decision_records"] == []
     assert result["status"] == "DETERMINISTIC_ONLY"
 
