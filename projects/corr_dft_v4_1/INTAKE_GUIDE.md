@@ -27,7 +27,7 @@
 | `project_id` | 项目标识，string | 固定 `corr_dft_v4_1` | 否，模板元数据 | intake / 全项目 | 错误项目属于输入错误 |
 | `template_version` | 模板版本，string | 当前 `1.0.0` | 否，模板元数据 | intake / 全项目 | 按目录版本规则处理 |
 | `project.*` | 项目名称、科学角色、模型类型/家族、研究目标、负责人、来源文件标识等 | string 或目录声明的类型；枚举以目录为准 | 通常是 | intake/planning / 全项目 | pending 或阶段性 blocker，以目录为准 |
-| `scientific_scope.*` | 研究目的、反应/中间体/产物、热力学范围、包含/排除事项和假设 | string、boolean、string_array；化学表达必须有来源 | 是（科学边界） | planning / 全项目 | pending；执行前需要的边界字段才成为阶段 blocker |
+| `scientific_scope.*`（包括 `scientific_scope.prohibited`）| 研究目的、反应/中间体/产物、热力学范围、禁止事项和假设 | string、boolean、string_array；化学表达必须有来源 | 是（科学边界） | planning / 全项目 | pending；执行前需要的边界字段才成为阶段 blocker |
 | `systems."<system-id>".*` | Cu-20 或 SnCu-20 系统级标识、总电荷、电子数等 | integer/number/string；电荷为 e，电子数为 count | 是 | planning / 对应 system_id | pending；不从其他对象继承 |
 | `systems."<system-id>".cluster.*` | 有限团簇本身的 formula、atom_count、charge、electron_count、multiplicities | 公式无单位；原子/电子为 count；电荷为 e；multiplicity 为正整数候选数组 | 是 | planning/selection / 对应系统的 cluster | pending；不得用 support 或 complete_model 代填 |
 | `systems."<system-id>".support.*` | 支撑体组成/结构基元、atom_count、charge、electron_count、multiplicities | 组成/基元为 string；count；电荷为 e；multiplicity 候选数组 | 是 | planning/selection / 对应系统的 support | pending；不得把 support motif 当 cluster formula |
@@ -37,11 +37,11 @@
 | `method.cutoff_ry`, `method.rel_cutoff_ry` | 网格截断能 | Ry，正数 | 是 | calculation / GPW 等适用方法 | pending；到计算阶段再阻塞 |
 | `method.periodicity`, `method.poisson_solver` | 周期性和 Poisson 求解器 | 目录枚举；不能把 NONE 当成通用默认 | 是 | calculation / 模型类型相关 | pending；到计算阶段再阻塞 |
 | `method.cell_sizes_angstrom`, `method.vacuum_angstrom` | 晶胞尺寸/真空层与轴向约定 | Å；必须说明 x/y/z 或适用方向 | 是 | construction/calculation / 适用模型 | pending；只对需要 cell/vacuum 的模型适用 |
-| `method.spin_polarized`, `method.smearing_method`, `method.smearing_temperature_k`, `method.mixing_*`, `method.max_scf_iterations` | 自旋极化、展宽、混合和 SCF 设置 | boolean/string/number/integer；温度 K；迭代 count | 是 | calculation / 相应电子结构任务 | pending；到计算阶段再阻塞 |
-| `method.scf_eps_scf_ha_*` | 不同任务阶段的 SCF 收敛阈值 | Ha，正数；几何优化与 Hessian/力任务分开记录 | 是 | calculation / 对应 task scope | pending；不得把不同阶段阈值合并 |
+| `method.spin_polarized`, `method.smearing_method`, `method.smearing_temperature_K`, `method.mixing_*`, `method.max_scf_iterations` | 自旋极化、展宽、混合和 SCF 设置 | boolean/string/number/integer；温度 K；迭代 count | 是 | calculation / 相应电子结构任务 | pending；到计算阶段再阻塞 |
+| `method.scf_eps_scf_ha.geometry_optimization`, `method.scf_eps_scf_ha.local_hessian_force` | 不同任务阶段的 SCF 收敛阈值 | Ha，正数；几何优化与 Hessian/力任务分开记录 | 是 | calculation / 对应 task scope | pending；不得把不同阶段阈值合并 |
 | `method.geometry_optimizer`, `method.force_threshold_ev_per_angstrom` | 几何优化器和力收敛阈值 | string；eV/Å，正数 | 是 | calculation / 优化任务 | pending；到计算阶段再阻塞 |
-| `method.local_hessian_*` | Hessian 位移和冻结原子等设置 | Å；稳定 atom IDs；boolean | 是 | calculation / Hessian 子任务 | pending；到 Hessian 阶段再阻塞 |
-| `method.che.*`, `method.sccs_dielectric`, `method.basis_sensitivity` | CHE 温度/电位、介电常数、基组敏感性 | K、V vs RHE、无量纲、string | 是 | calculation/reporting / 对应分析 | pending；只在所选分析适用时成为 blocker |
+| `method.local_hessian.displacement_angstrom`, `method.local_hessian.frozen_support_and_Cu13` | Hessian 位移和冻结原子等设置 | Å；稳定 atom IDs；boolean | 是 | calculation / Hessian 子任务 | pending；到 Hessian 阶段再阻塞 |
+| `method.che.temperature_K`, `method.che.potential_v_vs_rhe`, `method.sccs_dielectric`, `method.basis_sensitivity` | CHE 温度/电位、介电常数、基组敏感性 | K、V vs RHE、无量纲、string | 是 | calculation/reporting / 对应分析 | pending；只在所选分析适用时成为 blocker |
 | `tasks.WP1.support_cluster_docking_orientation_count` | WP1 docking orientation 数量 | integer，count | 是 | planning/selection / WP1 + system scope | pending；WP1 执行前 blocker |
 | `tasks.WP1.orientation_scope` | orientation 数量口径 | `per_catalyst` 或 `across_both_systems`（最终以目录 enum 为准） | **必须** | planning/selection / WP1；scope 不得丢失 | pending；WP1 blocker，不能静默默认 |
 | `tasks.WP1.fragment_spin_candidates` | 按 fragment 分组的 isolated-fragment multiplicity 候选 | object；fragment ID → integer array；正整数 | 是，且需独立 DecisionRecord | selection / WP1 + fragment scope | pending；不能将 Profile 候选自动当 owner approval |
