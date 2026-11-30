@@ -2078,6 +2078,26 @@ class ProjectPipeline:
         root.mkdir(parents=True, exist_ok=True)
         flow_status_path = root / "manifest_model_flow_status.json"
 
+        # Multi-target Inventory always enters the target-isolated orchestration,
+        # including SPECIFIED selections containing only one target from a larger
+        # Inventory. It must run before the ordinary single-target idempotency path.
+        inventory_path = root / "structure_inventory.json"
+        selection_path = root / "structure_selection.json"
+        if inventory_path.is_file() and selection_path.is_file():
+            selected_scope = self.validate_structure_selection(run_id)
+            inventory_target_count = len(selected_scope["inventory"].get("targets") or [])
+            selected_target_count = len(selected_scope["selection"].get("selected_target_ids") or [])
+            if inventory_target_count > 1 or selected_target_count > 1:
+                return self._generate_target_scoped_manifest_candidates(
+                    run_id,
+                    model_config=model_config,
+                    data_analysis_api=data_analysis_api,
+                    preview_renderer=preview_renderer,
+                    project_profile_path=project_profile_path,
+                    data_analysis_project_root=data_analysis_project_root,
+                    scope=selected_scope,
+                )
+
         # Once a review package is awaiting approval, repeat invocations are reads,
         # not a second Builder execution or a second set of Data_analysis Artifacts.
         approval_stage = self.lifecycle.stage(run_id, "MODEL_APPROVAL")
