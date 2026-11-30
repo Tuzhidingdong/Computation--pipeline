@@ -948,6 +948,7 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                     approved_by="SYNTHETIC_TEST project owner",
                     rationale="SYNTHETIC_TEST: approve this exact Frozen DOCX identity.",
                 )
+                parent_manifest_after_source_confirmation = pipeline.lifecycle.manifest(parent_id)
 
                 dossier = {
                     "schema_version": "1.0",
@@ -1062,8 +1063,14 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                 self.assertEqual(result["planning_revision"]["stage"], "EVIDENCE_REVIEW")
                 self.assertTrue(result["planning_revision"]["no_builder_invoked"])
                 self.assertTrue(result["planning_revision"]["no_artifact_registered"])
-                self.assertEqual(pipeline.lifecycle.manifest(parent_id), manifest)
-                self.assertEqual(pipeline.lifecycle.manifest(child_id), manifest)
+                self.assertEqual(
+                    pipeline.lifecycle.manifest(parent_id),
+                    parent_manifest_after_source_confirmation,
+                )
+                self.assertEqual(
+                    pipeline.lifecycle.manifest(child_id),
+                    parent_manifest_after_source_confirmation,
+                )
                 child_stages = {x["stage"]: x for x in pipeline.lifecycle.stages(child_id)}
                 self.assertEqual(child_stages["EVIDENCE_REVIEW"]["status"], "BLOCKED")
                 self.assertEqual(child_stages["MODEL_GENERATE"]["status"], "PENDING")
