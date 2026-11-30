@@ -586,6 +586,16 @@ def test_target_scoped_orchestrator_isolates_selection_and_reuses_children_on_ap
             expected_inventory_sha256=inventory_result["inventory_sha256"],
             project_profile_path=profile_path,
         )
+        for legacy_config in ({"model_specs": [{}]}, {"plugin_config": {}}):
+            with pytest.raises(
+                ValueError,
+                match="target-scoped generation requires Manifest-first ModelRecipe planning",
+            ):
+                pipeline.generate_models(
+                    run_id, model_config=legacy_config,
+                    data_analysis_api=object(), preview_renderer=None,
+                    project_profile_path=profile_path,
+                )
         calls = []
 
         def blocked_child(child_run_id, **kwargs):
