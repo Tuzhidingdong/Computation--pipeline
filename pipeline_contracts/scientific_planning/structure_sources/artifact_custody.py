@@ -16,7 +16,11 @@ import os
 from pathlib import Path
 import re
 import tempfile
-from typing import Any, BinaryIO, Callable, Mapping
+from typing import TYPE_CHECKING, Any, BinaryIO, Callable, Mapping
+
+if TYPE_CHECKING:
+    from .cod import CODEntry
+    from .cod_discovery import CODDiscoverySearchResult
 from urllib.parse import urlparse
 import uuid
 
@@ -850,9 +854,9 @@ def register_source_bytes(
 
 
 def register_cod_entry(
-    entry: Any,
+    entry: CODEntry,
     *,
-    query_context: Any,
+    query_context: CODDiscoverySearchResult | Mapping[str, Any],
     project_context: ProjectRunContext,
     api: DataAnalysisAPI | None = None,
     max_source_bytes: int = DEFAULT_MAX_SOURCE_BYTES,
