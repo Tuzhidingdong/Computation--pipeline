@@ -416,6 +416,211 @@ def test_topology_option_cannot_borrow_unrelated_evidence(tmp_path):
     assert _run(plan, fragments, space)["status"] == "TOPOLOGY_PROVENANCE_NOT_AUTHORIZED"
 
 
+
+def test_real_pdb_derived_sdf_fixture_preserves_34_atoms_37_bonds_and_source_lineage(tmp_path):
+    fixture = Path(__file__).parents[1] / "fixtures" / "source-backed" / "1XP0_ligand.sdf"
+    raw = fixture.read_bytes()
+    raw_text = raw.decode("utf-8")
+    ligand_sha = hashlib.sha256(raw).hexdigest()
+    assert raw_text.startswith("1XP0_VDN_A_201\n")
+    assert "Coordinates from PDB:1XP0:A:201 Model:1" in raw_text
+
+    lines = raw_text.splitlines()
+    atom_count, bond_count = int(lines[3][0:3]), int(lines[3][3:6])
+    assert (atom_count, bond_count) == (34, 37)
+    ligand_id = "pdb-1xp0-A-201"
+    atom_ids = [f"{ligand_id}-atom-{i:03d}" for i in range(1, atom_count + 1)]
+    atoms = [
+        {"source_atom_id": atom_id, "element": line[31:34].strip(), "formal_charge": None}
+        for atom_id, line in zip(atom_ids, lines[4:4 + atom_count])
+    ]
+    donor_id = atom_ids[13]
+    assert atoms[13]["element"] == "N"
+
+    bonds = []
+    for line in lines[4 + atom_count:4 + atom_count + bond_count]:
+        atom1, atom2, order = int(line[0:3]), int(line[3:6]), int(line[6:9])
+        assert 1 <= atom1 <= atom_count and 1 <= atom2 <= atom_count and atom1 != atom2
+        bonds.append({
+            "atom1_source_atom_id": atom_ids[atom1 - 1],
+            "atom2_source_atom_id": atom_ids[atom2 - 1],
+            "bond_order": order,
+            "provenance": {"evidence_ref_ids": ["ev-1xp0-ligand"], "decision_record_ids": []},
+        })
+
+    metal_path = tmp_path / "synthetic-cu.json"
+    metal_bytes = b'{"fixture":"synthetic Cu test partner only"}'
+    metal_path.write_bytes(metal_bytes)
+    metal_sha = hashlib.sha256(metal_bytes).hexdigest()
+    metal_evidence = {
+        "evidence_id": "ev-synthetic-cu",
+        "source_type": "other",
+        "source_uri": "fixture://synthetic-cu",
+        "source_sha256": "1" * 64,
+        "locator": {"kind": "fixture", "value": "synthetic single-Cu test partner"},
+    }
+    ligand_evidence = {
+        "evidence_id": "ev-1xp0-ligand",
+        "source_type": "document",
+        "source_uri": "https://github.com/rdkit/rdkit/blob/b7bd112ceaa1c6b3dcbf001f42751dca7c47f5e9/Code/GraphMol/Depictor/test_data/1XP0_ligand.sdf",
+        "source_sha256": ligand_sha,
+        "locator": {"kind": "record", "value": "PDB 1XP0 chain A residue 201 model 1"},
+    }
+    donor_mapping_evidence = {
+        "evidence_id": "ev-test-only-donor-map",
+        "source_type": "user_statement",
+        "source_uri": "fixture://test-only-donor-map",
+        "source_sha256": "2" * 64,
+        "locator": {"kind": "fixture", "value": "test-only selection of SDF source atom 14 (N14); not a scientific coordination assignment"},
+    }
+    metal_artifact = {
+        "artifact_id": "artifact-synthetic-cu",
+        "path": str(metal_path),
+        "sha256": metal_sha,
+        "uri": "fixture://synthetic-cu",
+    }
+    ligand_artifact = {
+        "artifact_id": "artifact-1xp0-sdf",
+        "path": str(fixture),
+        "sha256": ligand_sha,
+        "uri": ligand_evidence["source_uri"],
+    }
+    plan = {
+        "schema_version": "component_plan/1.0.0",
+        "plan_id": "component-plan-" + "b" * 24,
+        "plan_sha256": "",
+        "status": "PLANNED_UNAPPROVED",
+        "target": {"target_id": "source-fixture-1xp0", "name": "PDB-derived SDF parser fixture", "role": "test only"},
+        "model_family": "COORDINATION_COMPLEX",
+        "scientific_role": "SYNTHETIC_TEST source-backed ligand graph parsing",
+        "composition": None,
+        "component_roles": [
+            {"role": "ligand", "description": "PDB 1XP0 A:201 ligand SDF", "evidence_ids": ["ev-1xp0-ligand"]},
+            {"role": "synthetic test metal", "description": "One-atom synthetic Cu harness component", "evidence_ids": ["ev-synthetic-cu"]},
+        ],
+        "topology_intent": "Test-only explicit mapping from synthetic Cu to one named source atom.",
+        "allowed_operation_intents": ["extract_source_fragments", "assemble_fragment_topology"],
+        "candidate_requests": [{
+            "request_id": "candidate-request-001",
+            "operation_id": "extract_source_fragments",
+            "intent": "Preserve source SDF atom order and explicit internal bond table.",
+            "parameter_paths": ["source_artifact_refs"],
+            "evidence_ids": ["ev-1xp0-ligand"],
+        }],
+        "source_facts": [],
+        "policy_choices": [],
+        "constraints": [{
+            "field_path": "topology.donor_mapping",
+            "description": "Test-only donor map to source atom 14 (N14), not a scientific donor conclusion.",
+            "source_kind": "EVIDENCE_REF",
+            "source_ref": "ev-test-only-donor-map",
+            "evidence_ids": ["ev-test-only-donor-map"],
+        }],
+        "parameter_sources": [],
+        "uncertainty_slots": [
+            {"field_path": "electronic_state.formal_charge", "status": "MISSING", "reason": "Not assigned by this source-graph fixture.", "evidence_ids": [], "required_to_proceed": False},
+            {"field_path": "electronic_state.multiplicity", "status": "MISSING", "reason": "Not assigned by this source-graph fixture.", "evidence_ids": [], "required_to_proceed": False},
+        ],
+        "decision_record_refs": [],
+        "source_evidence_refs": [metal_evidence, ligand_evidence, donor_mapping_evidence],
+        "source_artifact_refs": [
+            {"artifact_id": metal_artifact["artifact_id"], "sha256": metal_sha},
+            {"artifact_id": ligand_artifact["artifact_id"], "sha256": ligand_sha},
+        ],
+        "provenance": {
+            "project_id": "SYNTHETIC_TEST-real-source-fixture",
+            "project_run_id": "SYNTHETIC_TEST-real-source-fixture-run",
+            "manifest_sha256": "3" * 64,
+            "frozen_docx_sha256": "4" * 64,
+            "profile_sha256": "5" * 64,
+            "inventory_sha256": "6" * 64,
+            "selection_sha256": "7" * 64,
+            "input_context_sha256": "8" * 64,
+            "compiler": "pipeline.semantic_component_plan/1.0.0",
+        },
+    }
+    _rehash_plan(plan)
+
+    fragments = [
+        {
+            "schema_version": "fragment_record/1.0.0",
+            "fragment_id": "synthetic-cu",
+            "role": "metal",
+            "source": metal_artifact,
+            "evidence_ref": metal_evidence,
+            "parser": {"name": "synthetic-one-atom-fixture", "version": "1.0"},
+            "extraction": {"method": "synthetic-harness", "version": "1.0"},
+            "atoms": [{"source_atom_id": "cu-0", "element": "Cu", "formal_charge": None}],
+            "atom_ids": ["cu-0"],
+            "connectivity_status": "EXPLICIT",
+            "bonds": [],
+            "donor_atom_ids": [],
+            "metal_anchor_atom_id": "cu-0",
+            "builder": {},
+        },
+        {
+            "schema_version": "fragment_record/1.0.0",
+            "fragment_id": ligand_id,
+            "role": "ligand",
+            "source": ligand_artifact,
+            "evidence_ref": ligand_evidence,
+            "parser": {"name": "MDL-V2000", "version": "1.0"},
+            "extraction": {"method": "explicit-atom-and-bond-table", "version": "1.0"},
+            "atoms": atoms,
+            "atom_ids": atom_ids,
+            "connectivity_status": "EXPLICIT",
+            "bonds": bonds,
+            "donor_atom_ids": [donor_id],
+            "builder": {},
+        },
+    ]
+    space = {
+        "schema_version": CANDIDATE_SPACE_SCHEMA_VERSION,
+        "parent_component_plan_id": plan["plan_id"],
+        "parent_component_plan_sha256": plan["plan_sha256"],
+        "topology_options": [{
+            "option_id": "test-only-cu-to-source-atom-14",
+            "coordination_mode": "test_fixture_only",
+            "provenance": {"evidence_ref_ids": ["ev-test-only-donor-map"], "decision_record_ids": []},
+            "edge_slots": [{
+                "slot_id": "test-only-cu-to-source-atom-14",
+                "metal_fragment_id": "synthetic-cu",
+                "metal_atom_id": "cu-0",
+                "ligand_fragment_id": ligand_id,
+                "allowed_donor_atom_ids": [donor_id],
+            }],
+        }],
+    }
+
+    fragment_schema = json.loads((FIXTURES / "fragment-record.schema.json").read_text(encoding="utf-8"))
+    for fragment in fragments:
+        jsonschema.Draft202012Validator(fragment_schema).validate(fragment)
+
+    result = _run(plan, fragments, space)
+    assert result["status"] == "CANDIDATES_READY"
+    candidate = result["candidates"][0]
+    assert len(candidate["atoms"]) == 35
+    assert len(candidate["internal_bonds"]) == 37
+    assert len(candidate["coordination_edges"]) == 1
+    assert candidate["coordination_edges"][0]["source_donor_atom_id"] == donor_id
+    assert candidate["electronic_state"]["formal_charge"]["status"] == "UNKNOWN"
+    assert candidate["electronic_state"]["multiplicity"]["status"] == "UNKNOWN"
+    assert candidate["builder_request"]["status"] == "BLOCKED"
+    assert candidate["approval"]["scientific_approval"] is False
+    real_fragment = next(row for row in candidate["fragments"] if row["fragment_id"] == ligand_id)
+    assert real_fragment["source"]["sha256"] == ligand_sha
+    assert real_fragment["source_atom_ids"] == atom_ids
+    assert real_fragment["internal_bond_count"] == 37
+
+    artifact_dir = os.environ.get("STRUCTURE_CANDIDATE_ARTIFACT_DIR")
+    if artifact_dir:
+        output = Path(artifact_dir)
+        output.mkdir(parents=True, exist_ok=True)
+        (output / "source_backed_structure_candidate_set.json").write_text(
+            json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+
 def test_unknown_bond_order_and_missing_chemistry_remain_unknown(tmp_path):
     plan, fragments, space = _inputs(tmp_path)
     fragments[2]["bonds"][0].pop("bond_order")
@@ -712,143 +917,3 @@ def _parse_v2000_test_fixture(path: Path, *, evidence_id: str):
     }
 
 
-def test_real_pdb_2hb1_ligand_source_file_sha_atom_order_and_graph_are_preserved(tmp_path):
-    real_sdf = Path(__file__).parents[1] / "fixtures" / "real_sources" / "2hb1_B_512.sdf"
-    real_bytes = real_sdf.read_bytes()
-    real_sha = hashlib.sha256(real_bytes).hexdigest()
-    raw, synthetic_fragments, _ = _inputs(tmp_path / "seed-plan")
-    topology_evidence = deepcopy(raw["source_evidence_refs"][-1])
-
-    cu_artifact, cu_evidence = _source(
-        tmp_path, "real-fixture/cu.synthetic.txt",
-        b"SYNTHETIC_TEST Cu anchor only; not experimental evidence.",
-        "artifact-synthetic-cu", "ev-synthetic-cu",
-    )
-    real_uri = (
-        "https://raw.githubusercontent.com/carbonsilicon-ai/CarsiDock/"
-        "502cb8f4b769402be628ad001f727a8b21a56cf9/data/casf2016/2hb1_ligand.sdf"
-    )
-    real_evidence = {
-        "evidence_id": "ev-pdb-2hb1-ligand-512",
-        "source_type": "document",
-        "source_uri": real_uri,
-        "source_sha256": real_sha,
-        "locator": {
-            "kind": "PDB_ENTRY",
-            "value": "2HB1 ligand model 512, chain B, auth residue 800",
-        },
-    }
-    real_artifact = {
-        "artifact_id": "artifact-pdb-2hb1-ligand-512",
-        "sha256": real_sha,
-    }
-    plan = raw
-    plan["scientific_role"] = (
-        "SYNTHETIC_TEST: preserve a real PDB-derived ligand graph; "
-        "the Cu anchor and Cu-O edge below are synthetic and unvalidated."
-    )
-    plan["composition"] = {"Br": 1, "C": 7, "Cu": 1, "O": 5, "S": 1}
-    plan["component_roles"] = [{
-        "role": "real PDB-derived ligand fragment plus synthetic Cu test anchor",
-        "description": "Source lineage regression; not a chemically asserted Cu complex.",
-        "evidence_ids": ["ev-pdb-2hb1-ligand-512", "ev-synthetic-cu"],
-    }]
-    plan["candidate_requests"] = [{
-        "request_id": "candidate-request-real-source-fixture",
-        "operation_id": "extract_source_fragments",
-        "intent": "Preserve the PDB-derived V2000 atom and bond tables without assigning experimental metal coordination.",
-        "parameter_paths": ["source_artifact_refs"],
-        "evidence_ids": ["ev-pdb-2hb1-ligand-512", "ev-synthetic-cu"],
-    }]
-    plan["source_evidence_refs"] = [
-        cu_evidence,
-        real_evidence,
-        topology_evidence,
-    ]
-    plan["source_artifact_refs"] = [
-        {"artifact_id": cu_artifact["artifact_id"], "sha256": cu_artifact["sha256"]},
-        real_artifact,
-    ]
-    _rehash_plan(plan)
-
-    cu_fragment = {
-        "schema_version": "fragment_record/1.0.0",
-        "fragment_id": "synthetic-cu-anchor",
-        "role": "metal",
-        "source": cu_artifact,
-        "evidence_ref": deepcopy(cu_evidence),
-        "parser": {"name": "synthetic-fixture-record", "version": "1.0"},
-        "extraction": {"method": "explicit-synthetic-test-atom", "version": "1.0"},
-        "atoms": [{"source_atom_id": "cu-0", "element": "Cu", "formal_charge": None}],
-        "atom_ids": ["cu-0"],
-        "connectivity_status": "EXPLICIT",
-        "bonds": [],
-        "donor_atom_ids": [],
-        "metal_anchor_atom_id": "cu-0",
-    }
-    ligand_fragment = _parse_v2000_test_fixture(
-        real_sdf,
-        evidence_id="ev-pdb-2hb1-ligand-512",
-    )
-    fragments = [cu_fragment, ligand_fragment]
-    fragment_schema = json.loads(
-        (FIXTURES / "fragment-record.schema.json").read_text(encoding="utf-8")
-    )
-    for fragment in fragments:
-        jsonschema.Draft202012Validator(fragment_schema).validate(fragment)
-
-    space = {
-        "schema_version": CANDIDATE_SPACE_SCHEMA_VERSION,
-        "parent_component_plan_id": plan["plan_id"],
-        "parent_component_plan_sha256": plan["plan_sha256"],
-        "topology_options": [{
-            "option_id": "synthetic-test-only-cu-to-ligand-oxygen",
-            "coordination_mode": "SYNTHETIC_TEST_ONLY_UNVALIDATED",
-            "provenance": {
-                "evidence_ref_ids": ["ev-topology"],
-                "decision_record_ids": [],
-            },
-            "edge_slots": [{
-                "slot_id": "synthetic-cu-to-pdb-ligand-o7",
-                "metal_fragment_id": "synthetic-cu-anchor",
-                "metal_atom_id": "cu-0",
-                "ligand_fragment_id": "pdb-2hb1-ligand-512",
-                "allowed_donor_atom_ids": ["atom-7"],
-            }],
-        }],
-    }
-    result = _run(plan, fragments, space)
-    assert result["status"] == "CANDIDATES_READY"
-    assert len(result["candidates"]) == 1
-    candidate = result["candidates"][0]
-    assert candidate["status"] == "UNAPPROVED_TOPOLOGY_ONLY"
-    assert candidate["approval"]["scientific_approval"] is False
-    assert candidate["geometry"]["status"] == "NOT_GENERATED"
-    assert len(candidate["atoms"]) == 15
-    assert len(candidate["internal_bonds"]) == 14
-    assert len(candidate["coordination_edges"]) == 1
-    assert candidate["coordination_edges"][0]["coordination_mode"] == "SYNTHETIC_TEST_ONLY_UNVALIDATED"
-    assert candidate["coordination_edges"][0]["source_donor_atom_id"] == "atom-7"
-    assert candidate["builder_request"]["status"] == "BLOCKED"
-    assert any(
-        item["code"] == "BUILDER_TOPOLOGY_UNSUPPORTED"
-        for item in candidate["builder_request"]["unresolved_inputs"]
-    )
-    ligand_atoms = [atom for atom in candidate["atoms"] if atom["fragment_id"] == "pdb-2hb1-ligand-512"]
-    assert [atom["source_atom_id"] for atom in ligand_atoms] == [
-        f"atom-{index}" for index in range(1, 15)
-    ]
-    assert sum(atom["element"] == "O" for atom in ligand_atoms) == 5
-    assert all(atom["formal_charge"] is None for atom in ligand_atoms)
-    artifact_ref = next(
-        item for item in candidate["source_artifact_refs"]
-        if item["artifact_id"] == "artifact-pdb-2hb1-ligand-512"
-    )
-    assert artifact_ref["sha256"] == real_sha
-    assert candidate["provenance"]["evidence_ref_ids"] == [
-        "ev-pdb-2hb1-ligand-512", "ev-synthetic-cu", "ev-topology"
-    ]
-    output_schema = json.loads(
-        (SCHEMAS / "structure-candidate-set.schema.json").read_text(encoding="utf-8")
-    )
-    jsonschema.Draft202012Validator(output_schema).validate(result)
