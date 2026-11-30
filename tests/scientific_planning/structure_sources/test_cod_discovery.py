@@ -17,6 +17,7 @@ from pipeline_contracts.scientific_planning.structure_sources.cod_discovery impo
     CODDiscoveryClient,
     CODQuerySpec,
     search_corr_v41_discovery,
+    _classify_discovery_candidate,
 )
 
 
@@ -246,3 +247,27 @@ def test_names_and_smarts_are_run_only_when_source_fields_exist(tmp_path):
     assert report["ligand_substructure_search"]["status"] == "READY"
     assert any(q["query_kind"] == "source_backed_free_text" for q in report["queries"])
     assert any(q["query_kind"] == "source_backed_ligand_smarts" for q in report["queries"])
+
+
+
+def test_formula_tag_mismatch_cannot_be_promoted_to_a_composition_candidate():
+    target = {
+        "system_id": "Cu-20",
+        "motif_composition": {"Cu": 1.0, "C": 1.0, "O": 1.0},
+    }
+    parsed = {
+        "composition": {"Cu": 1.0, "C": 1.0, "O": 1.0},
+        "element_set": ["C", "Cu", "O"],
+        "formula_consistency": {
+            "status": "MISMATCH",
+            "reason": "declared formula and atom-site composition disagree",
+        },
+    }
+    category, reason = _classify_discovery_candidate(
+        target,
+        parsed,
+        {"metal_sites": []},
+        "f" * 64,
+    )
+    assert category == "rejected_candidate"
+    assert "MISMATCH" in reason
