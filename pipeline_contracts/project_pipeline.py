@@ -1142,6 +1142,79 @@ class ProjectPipeline:
         """Append or replace an explicit execution-scope Selection Record; never starts a Builder."""
         from .scientific_planning.structure_inventory import create_selection_record
 
+        # A frozen Run must be checked against its retained immutable Inventory
+        # before invoking build_structure_inventory(), which may persist a new
+        # revision when mutable source inputs have changed.
+        if _stage_status(self.lifecycle, run_id, "MODEL_ARTIFACT_FREEZE") == "COMPLETED":
+            frozen_scope = self.validate_structure_selection(run_id)
+            frozen_inventory = frozen_scope["inventory"]
+            frozen_selection = frozen_scope["selection"]
+            if str(expected_inventory_sha256 or "").lower() != frozen_inventory["inventory_sha256"]:
+                raise ValueError(
+                    "expected_inventory_sha256 does not match the frozen Inventory; "
+                    "start a new Project Run for changed source inputs"
+                )
+            all_ids = [str(item["target_id"]) for item in frozen_inventory.get("targets", [])]
+            mode = str(mode).upper()
+            if isinstance(target_ids, (str, bytes)) or not isinstance(target_ids, Sequence):
+                raise ValueError("target_ids must be a sequence of target ID strings")
+            requested_ids = list(target_ids)
+            if append:
+                if mode != "SPECIFIED":
+                    raise ValueError("append selection requires mode='SPECIFIED'; use an explicit replacement for ALL")
+                requested_ids = list(dict.fromkeys(
+                    list(frozen_selection.get("selected_target_ids") or []) + requested_ids
+                ))
+                mode = "SPECIFIED"
+            if mode == "ALL":
+                if requested_ids:
+                    raise ValueError("ALL selection must not also supply target_ids")
+                proposed_ids = all_ids
+            elif mode == "SPECIFIED":
+                if not requested_ids:
+                    raise ValueError("SPECIFIED selection requires one or more target_ids")
+                if any(not isinstance(value, str) or not value for value in requested_ids):
+                    raise ValueError("target_ids must be non-empty strings")
+                if len(requested_ids) != len(set(requested_ids)):
+                    raise ValueError("target_ids must be unique")
+                unknown = sorted(set(requested_ids) - set(all_ids))
+                if unknown:
+                    raise ValueError(f"unknown target_ids: {unknown}")
+                proposed_ids = [value for value in all_ids if value in set(requested_ids)]
+            else:
+                raise ValueError("selection mode must be ALL or SPECIFIED")
+            if set(proposed_ids) != set(frozen_selection.get("selected_target_ids") or []):
+                raise RuntimeError(
+                    "Structure selection is immutable after MODEL_ARTIFACT_FREEZE; "
+                    "start a new Project Run to change selected targets"
+                )
+            revision_root = self._run_root(run_id) / "structure_selections"
+            prior_revisions = sorted(revision_root.glob("selection_revision_*.json"))
+            if not prior_revisions:
+                raise RuntimeError(
+                    "MODEL_ARTIFACT_FREEZE is complete but no retained Selection revision exists"
+                )
+            selected = set(frozen_selection.get("selected_target_ids") or [])
+            return {
+                "status": "SELECTION_REUSED",
+                "project_run_id": run_id,
+                "selection_path": str(self._run_root(run_id) / "structure_selection.json"),
+                "revision_path": str(prior_revisions[-1]),
+                "selection": dict(frozen_selection),
+                "selected_targets": [
+                    {
+                        "target_id": item["target_id"], "name": item["name"],
+                        "role": item["role"], "model_family": item.get("model_family"),
+                        "composition": item.get("composition"), "atom_count": item.get("atom_count"),
+                        "status": item.get("status"), "blocking_reasons": item.get("blocking_reasons", []),
+                    }
+                    for item in frozen_inventory["targets"] if item["target_id"] in selected
+                ],
+                "builder_invoked": False,
+                "artifact_registered": False,
+                "idempotent_reuse": True,
+            }
+
         current = self.build_structure_inventory(
             run_id, project_profile_path=project_profile_path,
         )
