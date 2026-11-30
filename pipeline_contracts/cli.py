@@ -46,7 +46,7 @@ def _runtime_path(plan, supplied):
 def _project_cli(args) -> int:
     from .project_pipeline import ProjectPipeline, load_integration_factory
 
-    if args.project_action in {"structure-inventory", "select-structures"}:
+    if args.project_action in {"structure-inventory", "select-structures", "evidence-review", "approve-evidence-owner"}:
         state_db = Path(args.state_db).expanduser()
         output_root = Path(args.output_root).expanduser()
         if not state_db.is_file():
@@ -76,6 +76,21 @@ def _project_cli(args) -> int:
         elif args.project_action == "structure-inventory":
             result = pipeline.build_structure_inventory(
                 args.project_run_id, project_profile_path=args.project_profile,
+            )
+        elif args.project_action == "evidence-review":
+            result = pipeline.build_manifest_evidence_review(args.project_run_id)
+        elif args.project_action == "approve-evidence-owner":
+            try:
+                selected_value = json.loads(args.selected_value_json)
+            except json.JSONDecodeError as exc:
+                raise ValueError("--selected-value-json must contain valid JSON") from exc
+            result = pipeline.approve_evidence_review_owner(
+                args.project_run_id,
+                field_path=args.field_path,
+                selected_value=selected_value,
+                approved_by=args.approved_by,
+                rationale=args.rationale,
+                evidence_ids=args.evidence_id or [],
             )
         elif args.project_action == "select-structures":
             if not args.confirm_selection:
@@ -320,6 +335,23 @@ def main(argv=None):
         "structure-inventory",
         help="extract a SHA-bound read-only target inventory from one retained Project Run; invokes no Builder",
     )
+    for name in ("evidence-review", "approve-evidence-owner"):
+        p=project_sub.add_parser(
+            name,
+            help=("build and persist the exact Manifest/Frozen-DOCX Evidence Review package" if name == "evidence-review"
+                  else "record an explicit owner approval for an exact blocking Evidence Review item"),
+        )
+        p.add_argument("project_run_id")
+        p.add_argument("--state-db", required=True)
+        p.add_argument("--output-root", required=True)
+        if name == "approve-evidence-owner":
+            p.add_argument("--field-path", required=True)
+            p.add_argument("--selected-value-json", required=True,
+                           help="JSON value copied exactly from the current package review_items[].raw_value")
+            p.add_argument("--approved-by", required=True)
+            p.add_argument("--rationale", required=True)
+            p.add_argument("--evidence-id", action="append", default=[],
+                           help="optional exact EvidenceRef ID; repeat for multiple references")
     p.add_argument("project_run_id")
     p.add_argument("--state-db", required=True)
     p.add_argument("--output-root", required=True)
