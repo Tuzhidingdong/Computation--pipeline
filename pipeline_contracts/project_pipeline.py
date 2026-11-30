@@ -3981,6 +3981,7 @@ class ProjectPipeline:
                                            profile_path: str | Path | None = None,
                                            data_analysis_api=None,
                                            data_analysis_project_root: str | Path | None = None) -> dict:
+        from .scientific_planning.bundle import canonical_sha256
         """Automatically recompile source-resolved issues in a new immutable Project Run."""
         parent = self.lifecycle.run_info(run_id)
         stages = {x["stage"]: x for x in self.lifecycle.stages(run_id)}
