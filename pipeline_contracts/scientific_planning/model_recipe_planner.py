@@ -1562,7 +1562,7 @@ def plan_model_recipe_from_context(
                     capability_descriptors=operation_descriptors,
                 )
             else:
-                from .model_recipe_dag import validate_operation_descriptor_provenance
+                from pipeline_contracts.model_plugins.structure.operation_policy import validate_operation_descriptor_provenance
                 validate_operation_descriptor_provenance(recipe)
         except (TypeError, ValueError) as exc:
             return {
