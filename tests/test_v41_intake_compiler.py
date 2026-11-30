@@ -293,7 +293,7 @@ def test_template_pending_field_path_and_scalar_enum_contract(tmp_path):
 
     bad = _write(tmp_path, _base("""
         [tasks.WP1]
-        orientation_scope = { mode = "neither" }
+        orientation_scope = "neither"
     """))
     with pytest.raises(V41IntakeCompilationError, match="allowed values"):
         compile_v41_intake(bad)
