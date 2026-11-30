@@ -1,8 +1,8 @@
 # ACAT ordering hardening — Lane I QA record
 
-**Branch:** `fix/acat-ordering-resource-bounds-20261130`  
-**Base:** Lane H `integration/manifest-acat-ordering-handoff-20261130` at `96893deb504d9055847ed340714f142ba1b66bff`  
-**Target:** Lane H branch / PR #48  
+- **Branch:** `fix/acat-ordering-resource-bounds-20261130`
+- **Base:** Lane H `integration/manifest-acat-ordering-handoff-20261130` at `96893deb504d9055847ed340714f142ba1b66bff`
+- **Target:** Lane H branch / PR #48
 **Scope:** ACAT ordering implementation, its dedicated tests, and this report only.
 
 ## Changes
