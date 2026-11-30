@@ -110,7 +110,7 @@ def _write_docx(path: Path, *, include_topology: bool = False):
         )
     )
     import xml.sax.saxutils as saxutils
-    paragraphs = [text, "model_type: MOLECULE"]
+    paragraphs = [text]
     body = "".join(
         '<w:p><w:r><w:t>' + saxutils.escape(paragraph) + '</w:t></w:r></w:p>'
         for paragraph in paragraphs
@@ -329,8 +329,8 @@ def _setup_project(tmp_path: Path, *, omit_multiplicity=False,
     # than deriving them from a heading or attaching unrelated prose.
     pipeline = ProjectPipeline(state_db, output_root)
     try:
-        if len(evidence_ids) < 2:
-            raise AssertionError("synthetic planning fixture requires research-question and model-type EvidenceRefs")
+        if not evidence_ids:
+            raise AssertionError("synthetic planning fixture requires a research-question EvidenceRef")
         manifest = pipeline.lifecycle.manifest(run_id)
         # The compiler's research_question and model_type Claims already carry the exact paragraph EvidenceRefs.
         manifest["tasks"] = list(manifest.get("tasks") or []) + [{
@@ -434,7 +434,33 @@ def _declare_scientific_decision_gap(
         json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
         encoding="utf-8",
     )
+    # The earlier source-document owner approval is correctly stale after
+    # changing the Manifest bytes. Remove that old fixture approval, then record
+    # a fresh explicit approval against the new exact Manifest/Frozen DOCX pair.
+    stage = pipeline.lifecycle.stage(project_run_id, "EVIDENCE_REVIEW")
+    stage_outputs = dict(stage.get("outputs") or {})
+    stage_outputs["owner_approvals"] = []
+    pipeline.lifecycle.transition(
+        project_run_id, "EVIDENCE_REVIEW", "BLOCKED",
+        inputs=stage.get("inputs") or {}, outputs=stage_outputs,
+        error="SYNTHETIC_TEST Manifest changed; re-approve the exact source identity.",
+    )
     result = pipeline.build_manifest_evidence_review(project_run_id)
+    identity_items = [
+        item for item in (result.get("package") or {}).get("review_items", [])
+        if item.get("field_path") == "source_document.identity"
+        and item.get("category") == "OWNER_CONFIRMATION_REQUIRED"
+        and item.get("blocks_evidence_review") is True
+    ]
+    if len(identity_items) != 1:
+        raise AssertionError("SYNTHETIC_TEST expected one current source identity approval item")
+    result = pipeline.approve_evidence_review_owner(
+        project_run_id,
+        field_path="source_document.identity",
+        selected_value=identity_items[0]["raw_value"],
+        approved_by="SYNTHETIC_TEST project owner",
+        rationale="SYNTHETIC_TEST: re-approve this exact Frozen DOCX identity after the Manifest update.",
+    )
     blockers = result.get("gate", {}).get("blockers", [])
     if (
         result.get("status") != "EVIDENCE_REVIEW_BLOCKED"
@@ -996,7 +1022,7 @@ class TestScientificReasoningVerticalSliceE2E(unittest.TestCase):
         """Actual ProjectPipeline/WorkflowStore lifecycle; all literature, Skill and Data_analysis adapters are synthetic."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            target_field = "method.approved_profile_fields.dispersion"
+            target_field = "model_recipe.model_type"
             issue = {
                 "code": "METHOD_PARAMETER_MISSING",
                 "field_path": target_field,
@@ -1007,7 +1033,6 @@ class TestScientificReasoningVerticalSliceE2E(unittest.TestCase):
             api, state_db, output_root, run_id, profile_path, data_root = _setup_project(root)
             profile = json.loads(profile_path.read_text(encoding="utf-8"))
             planning = profile["scientific_planning"]
-            planning["method"]["approved_profile_fields"].pop("dispersion", None)
             planning["scientific_decisions"] = [{
                 "field_path": target_field,
                 "declared_by": "synthetic vertical-slice acceptance fixture",
@@ -1046,7 +1071,7 @@ class TestScientificReasoningVerticalSliceE2E(unittest.TestCase):
                 )
                 self.assertEqual(_sha(parent_source), parent_source_sha)
                 self.assertEqual(
-                    pipeline.lifecycle.stage(run_id, "EVIDENCE_REVIEW")["status"], "COMPLETED"
+                    pipeline.lifecycle.stage(run_id, "EVIDENCE_REVIEW")["status"], "BLOCKED"
                 )
                 parent_plan = pipeline.plan_scientific(
                     run_id, profile_path=profile_path, data_analysis_api=api,
@@ -1317,7 +1342,6 @@ class TestScientificReasoningVerticalSliceE2E(unittest.TestCase):
                     negative_profile_path.read_text(encoding="utf-8")
                 )
                 negative_planning = negative_profile["scientific_planning"]
-                negative_planning["method"]["approved_profile_fields"].pop("dispersion", None)
                 negative_planning["scientific_decisions"] = [{
                     "field_path": target_field,
                     "declared_by": "synthetic vertical-slice no-executor fixture",
