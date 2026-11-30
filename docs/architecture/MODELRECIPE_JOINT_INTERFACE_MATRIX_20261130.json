@@ -1,0 +1,1473 @@
+{
+  "schema_version": "1.0.0",
+  "audit_id": "MODELRECIPE_JOINT_INTERFACE_AUDIT_20261130",
+  "audit_mode": "READ_ONLY",
+  "repository": "Tuzhidingdong/Computation--pipeline",
+  "audit_timestamp_utc": "2026-11-30",
+  "common_integration_baseline": {
+    "pr": 37,
+    "branch": "integration/manifest-prepared-input-handoff-20261130",
+    "sha": "8b37fa336ae5aa2a056fe1dc2291ea1a467c7c1c"
+  },
+  "reviewed_pull_requests": [
+    {
+      "number": 83,
+      "issue": 79,
+      "head_branch": "feat/cod-discovery-query-modes-issue79-20261130",
+      "reviewed_head": "137aec3df32a89b969efaf91f4b8b6c49226ff53",
+      "base": "integration/manifest-prepared-input-handoff-20261130",
+      "base_sha": "8b37fa336ae5aa2a056fe1dc2291ea1a467c7c1c",
+      "status": "open",
+      "title": "[Draft] Expand COD discovery beyond exact formulas for CORR motifs"
+    },
+    {
+      "number": 84,
+      "issue": 80,
+      "head_branch": "feat/explicit-coordination-complex-provider-20261130",
+      "reviewed_head": "e39e746d2c4d6eabc89408fdb88e97a19c521bff",
+      "base": "integration/manifest-prepared-input-handoff-20261130",
+      "base_sha": "8b37fa336ae5aa2a056fe1dc2291ea1a467c7c1c",
+      "status": "open",
+      "title": "Add generic explicit coordination-complex Builder provider"
+    },
+    {
+      "number": 86,
+      "issue": 81,
+      "head_branch": "feat/reusable-fragment-assembly-global-search-20261130",
+      "reviewed_head": "8785b0ff0a8c18052b25c0075ea26a6f2caf5572",
+      "base": "integration/manifest-prepared-input-handoff-20261130",
+      "base_sha": "8b37fa336ae5aa2a056fe1dc2291ea1a467c7c1c",
+      "status": "open",
+      "title": "[Draft] Add reusable source-backed fragment assembly and constrained global search"
+    },
+    {
+      "number": 87,
+      "issue": 85,
+      "head_branch": "feat/model-recipe-operation-dag-planner-20261130",
+      "reviewed_head": "b374928a69961936a0bca7fa2a8eb460bbb00c4f",
+      "base": "integration/manifest-prepared-input-handoff-20261130",
+      "base_sha": "8b37fa336ae5aa2a056fe1dc2291ea1a467c7c1c",
+      "status": "open",
+      "title": "[Draft] Upgrade ModelRecipe Planner to evidence-backed operation DAG"
+    },
+    {
+      "number": 88,
+      "issue": 82,
+      "head_branch": "feat/model-recipe-step-orchestration-issue82-20261130",
+      "reviewed_head": "6a68962d5a3745c874011f3a9b1214a3f37793a7",
+      "base": "integration/manifest-prepared-input-handoff-20261130",
+      "base_sha": "8b37fa336ae5aa2a056fe1dc2291ea1a467c7c1c",
+      "status": "open",
+      "title": "[Draft] Orchestrate fragment-first ModelRecipe construction steps"
+    }
+  ],
+  "source_inventory": [
+    {
+      "id": "manifest_adapter",
+      "path": "pipeline_contracts/scientific_planning/manifest_adapter.py",
+      "reviewed_at": "8b37fa336ae5aa2a056fe1dc2291ea1a467c7c1c",
+      "blob_sha": "edc2aa100339dca8a9a493c8885266568a073eed",
+      "public_symbol": "adapt_manifest_for_scientific_planning(manifest, *, project_id, project_run_id, manifest_sha256)",
+      "version": "manifest-planning-input/v1",
+      "status": "IMPLEMENTED",
+      "notes": "Maps explicit Manifest fields/Claims; creates EvidenceRefs only with valid frozen DOCX SHA and explicit locator. Ambiguous/missing evidence and unmapped/profile fields remain unresolved; it does not approve claims or create DecisionRecords."
+    },
+    {
+      "id": "recipe_planner",
+      "path": "pipeline_contracts/scientific_planning/model_recipe_planner.py",
+      "reviewed_at": "b374928a69961936a0bca7fa2a8eb460bbb00c4f",
+      "public_symbol": "plan_model_recipe_from_context(planning_input, *, capability_routes=None, approved_decisions=())",
+      "version": "planner provenance pipeline.model_recipe_planner/1.0.0; emits ModelRecipe DAG schema_version 1.1.0",
+      "status": "IMPLEMENTED_FOR_PLANNING",
+      "notes": "Checks manifest-planning-input/v1, project/run and Manifest/Frozen DOCX SHA identities, EvidenceRef schema and APPROVED_BY_USER DecisionRecords with approval_ref and selected_value; creates plans, not provider execution."
+    },
+    {
+      "id": "model_recipe_schema",
+      "path": "docs/architecture/schemas/scientific-planning.schema.json",
+      "reviewed_at": "b374928a69961936a0bca7fa2a8eb460bbb00c4f",
+      "public_symbol": "ModelRecipe with construction_steps plus v1.1 DAG semantic validator",
+      "version": "ModelRecipe 1.1.0",
+      "status": "IMPLEMENTED",
+      "notes": "contracts.validate_object applies validate_model_recipe_dag for ModelRecipe v1.1.0; JSON schema structural validation plus cross-step checks."
+    },
+    {
+      "id": "operation_descriptor_source",
+      "path": "pipeline_contracts/model_plugins/structure/adapters.py",
+      "reviewed_at": "b374928a69961936a0bca7fa2a8eb460bbb00c4f",
+      "public_symbol": "structure_operation_descriptors(model_type=None)",
+      "version": "descriptor schema/capability/operation versions 1.0.0",
+      "status": "DECLARATIONS_ONLY",
+      "notes": "12 PLANNABLE_ONLY operation declarations and one NOT_REGISTERED energy descriptor are returned from the coordination-complex route. They are not provider registrations."
+    },
+    {
+      "id": "registry_pr87",
+      "path": "pipeline_contracts/scientific_planning/plugin_registry.py",
+      "reviewed_at": "b374928a69961936a0bca7fa2a8eb460bbb00c4f",
+      "public_symbol": "ModelPluginRegistry.operation_descriptors(), query_operations(), invoke()",
+      "version": "facade has no explicit version field",
+      "status": "PARTIAL_REGISTRY",
+      "notes": "Adds descriptor query but invoke dispatch table has only existing structure APIs; none of 12 fragment-first operation IDs or validators is routed."
+    },
+    {
+      "id": "registry_pr88",
+      "path": "pipeline_contracts/scientific_planning/plugin_registry.py",
+      "reviewed_at": "6a68962d5a3745c874011f3a9b1214a3f37793a7",
+      "public_symbol": "ModelPluginRegistry.route(), invoke()",
+      "version": "facade has no explicit version field",
+      "status": "MISSING_REQUIRED_METHOD",
+      "notes": "This branch's Registry has no operation_descriptors(); PR #88 executor checks for it and returns IMPLEMENTATION_GAP before starting."
+    },
+    {
+      "id": "executor",
+      "path": "pipeline_contracts/scientific_planning/construction_step_orchestrator.py",
+      "reviewed_at": "6a68962d5a3745c874011f3a9b1214a3f37793a7",
+      "public_symbol": "orchestrate_model_recipe_dag(...)",
+      "version": "DAG/receipt schema 1.0.0; operation descriptors schema 1.0.0",
+      "status": "EXECUTOR_IMPLEMENTED_BUT_BLOCKED",
+      "notes": "Exact descriptor matching, preflight, typed bindings, SHA-checked outputs, receipts, explicit retry, independent Validator gate exist. No real providers/validators wired; descriptor preflight enforces VERIFIED status."
+    },
+    {
+      "id": "executor_adapter",
+      "path": "pipeline_contracts/scientific_planning/structure_generation_adapter.py",
+      "reviewed_at": "6a68962d5a3745c874011f3a9b1214a3f37793a7",
+      "public_symbol": "_execute_model_recipe_dag(); execute_model_recipe()",
+      "version": "ModelRecipe 1.1.0 branch",
+      "status": "BLOCKED_BY_REGISTRY_GAP",
+      "notes": "Calls Registry.operation_descriptors() if callable then Registry.invoke() for both providers and validators. The Registry on this reviewed branch lacks operation_descriptors."
+    }
+  ],
+  "manifest_to_planner_contract": {
+    "path": "pipeline_contracts/scientific_planning/manifest_adapter.py",
+    "adapter_symbol": "adapt_manifest_for_scientific_planning(manifest, *, project_id, project_run_id, manifest_sha256)",
+    "adapter_output_schema": "manifest-planning-input/v1",
+    "adapter_output_fields": [
+      "project.project_id",
+      "project.project_run_id",
+      "provenance.manifest_sha256",
+      "provenance.frozen_docx_sha256",
+      "scientific_goals",
+      "systems",
+      "task_intents",
+      "model_requirements",
+      "scientific_constraints",
+      "method_requirements",
+      "evidence_refs",
+      "source_context",
+      "unresolved_or_unmapped"
+    ],
+    "evidence_ref_required_fields": [
+      "evidence_id",
+      "source_type=document",
+      "source_sha256",
+      "locator"
+    ],
+    "planner_path": "pipeline_contracts/scientific_planning/model_recipe_planner.py",
+    "planner_symbol": "plan_model_recipe_from_context(planning_input, *, capability_routes=None, approved_decisions=())",
+    "accepted_input_schema": "manifest-planning-input/v1",
+    "output": "ModelRecipe schema_version 1.1.0 with construction_steps, capability_ref, input_bindings and output_bindings",
+    "decision_record_gate": "DecisionRecord must validate schema, status APPROVED_BY_USER, have approval_ref and selected_value; selected_value must match one of the current source-backed alternatives.",
+    "status": "CALLABLE_PLANNING_CHAIN_CONFIRMED",
+    "limitations": [
+      "Module-level APIs are callable by direct module import; package __init__.py exports contracts only, not these functions.",
+      "Manifest adapter preserves unresolved/unmapped/profile values instead of promoting them.",
+      "Adapter does not create approved DecisionRecords; approved_decisions are supplied separately to Planner.",
+      "Planner returns PLANNABLE_ONLY for the reviewed coordination-complex route; it does not execute any Builder."
+    ]
+  },
+  "operation_catalogue": {
+    "source_path": "pipeline_contracts/model_plugins/structure/adapters.py",
+    "source_pr": 87,
+    "source_sha": "b374928a69961936a0bca7fa2a8eb460bbb00c4f",
+    "descriptor_function": "structure_operation_descriptors(model_type=None)",
+    "declared_count": 12,
+    "additional_energy_descriptor_count": 1,
+    "all_core_operations_status": "PLANNABLE_ONLY",
+    "energy_operation_status": "NOT_REGISTERED / UNAVAILABLE",
+    "common_schema_version": "1.0.0",
+    "common_capability_version": "1.0.0",
+    "common_operation_version": "1.0.0",
+    "common_descriptor_statuses": {
+      "supported_elements": "NOT_ASSESSED",
+      "geometry_applicability": "NOT_ASSESSED",
+      "platform_applicability": "NOT_ASSESSED",
+      "source_evidence": "NOT_PINNED",
+      "license": "NOT_VERIFIED",
+      "applicability": "NOT_ASSESSED",
+      "dependency": "NOT_VERIFIED",
+      "validator": "NOT_REGISTERED",
+      "limits": "NOT_DECLARED"
+    },
+    "note": "required_limit_fields is not a complete parameter schema. The descriptors provide input/output names, types and format tokens, but no operation-specific JSON Schemas for inputs, outputs, or provenance.",
+    "operations": [
+      {
+        "operation_id": "discover_standard_structure_sources",
+        "operation_type": "source_discovery",
+        "provider_id": "cod_source_discovery",
+        "provider": "COD bounded structure discovery",
+        "inputs": [
+          {
+            "input_name": "source_search_evidence",
+            "data_type": "source_evidence_ref",
+            "accepted_data_types": [
+              "source_evidence_ref"
+            ],
+            "required": true
+          }
+        ],
+        "output": {
+          "output_name": "source_artifact_refs",
+          "data_type": "artifact_reference_collection",
+          "format_id": "application/vnd.pipeline.artifact-reference-collection+json",
+          "schema_version": "1.0.0",
+          "validator_operation_id": "validate_source_evidence",
+          "validator_status": "NOT_REGISTERED",
+          "provenance_requirements": [
+            "source_evidence_ref_ids",
+            "query_filter_value_sha256",
+            "source_database_record_id",
+            "source_artifact_sha256"
+          ]
+        },
+        "required_limit_fields": [
+          "max_records"
+        ],
+        "dependencies": [
+          {
+            "name": "COD REST API",
+            "version": "unknown",
+            "required": true,
+            "status": "NOT_VERIFIED"
+          }
+        ],
+        "declared_reason": "COD discovery adapter is being developed separately; it is not integrated on this base.",
+        "callable_evidence": "PR #83 exports CODDiscoveryClient.search and search_corr_v41_discovery, but does not register this operation or return the declared artifact_reference_collection.",
+        "schema_version": "1.0.0",
+        "capability_id": "structure.fragment_first.discover_standard_structure_sources",
+        "capability_version": "1.0.0",
+        "operation_version": "1.0.0",
+        "source_path": "pipeline_contracts/model_plugins/structure/adapters.py",
+        "declaration_pr": 87,
+        "integration_status": "PLANNABLE_ONLY",
+        "execution_status": "PLANNABLE_ONLY",
+        "supported_elements_status": "NOT_ASSESSED",
+        "geometry_applicability_status": "NOT_ASSESSED",
+        "platform_applicability_status": "NOT_ASSESSED",
+        "source_evidence_status": "NOT_PINNED",
+        "license_status": "NOT_VERIFIED",
+        "applicability_status": "NOT_ASSESSED",
+        "platforms": [
+          "NOT_ASSESSED"
+        ],
+        "limits_status": "NOT_DECLARED; operation is not executable",
+        "known_failure_modes": [
+          "PROVIDER_NOT_INTEGRATED",
+          "SCOPE_NOT_VERIFIED"
+        ],
+        "parameter_schema_available": false,
+        "input_json_schema_available": false,
+        "output_json_schema_available": false,
+        "provenance_schema_available": false,
+        "dispatch_registered": false
+      },
+      {
+        "operation_id": "resolve_source_artifacts",
+        "operation_type": "source_artifact_resolution",
+        "provider_id": "data_analysis_ase_source_resolver",
+        "provider": "Data_analysis Artifact API + ASE",
+        "inputs": [
+          {
+            "input_name": "source_artifact_refs",
+            "data_type": "registered_artifact_reference",
+            "accepted_data_types": [
+              "registered_artifact_reference",
+              "artifact_reference_collection"
+            ],
+            "required": true
+          }
+        ],
+        "output": {
+          "output_name": "resolved_sources",
+          "data_type": "structure_collection",
+          "format_id": "application/vnd.pipeline.structure-collection+json",
+          "schema_version": "1.0.0",
+          "validator_operation_id": "validate_source_structure_provenance",
+          "validator_status": "NOT_REGISTERED",
+          "provenance_requirements": [
+            "source_artifact_object_id",
+            "source_artifact_sha256",
+            "parser_name_version",
+            "normalized_structure_sha256",
+            "readback_validation_report_sha256",
+            "atom_inventory"
+          ]
+        },
+        "required_limit_fields": [
+          "max_sources"
+        ],
+        "dependencies": [
+          {
+            "name": "Data_analysis Artifact API",
+            "version": "unknown",
+            "required": true,
+            "status": "NOT_VERIFIED"
+          },
+          {
+            "name": "ASE",
+            "version": "unknown",
+            "required": true,
+            "status": "NOT_VERIFIED"
+          }
+        ],
+        "declared_reason": "The Artifact resolver and verified structure read-back are not yet wired into the ModelRecipe DAG executor.",
+        "callable_evidence": "No resolver implementation in the five reviewed PR heads returns this typed output into executor external_inputs.",
+        "schema_version": "1.0.0",
+        "capability_id": "structure.fragment_first.resolve_source_artifacts",
+        "capability_version": "1.0.0",
+        "operation_version": "1.0.0",
+        "source_path": "pipeline_contracts/model_plugins/structure/adapters.py",
+        "declaration_pr": 87,
+        "integration_status": "PLANNABLE_ONLY",
+        "execution_status": "PLANNABLE_ONLY",
+        "supported_elements_status": "NOT_ASSESSED",
+        "geometry_applicability_status": "NOT_ASSESSED",
+        "platform_applicability_status": "NOT_ASSESSED",
+        "source_evidence_status": "NOT_PINNED",
+        "license_status": "NOT_VERIFIED",
+        "applicability_status": "NOT_ASSESSED",
+        "platforms": [
+          "NOT_ASSESSED"
+        ],
+        "limits_status": "NOT_DECLARED; operation is not executable",
+        "known_failure_modes": [
+          "PROVIDER_NOT_INTEGRATED",
+          "SCOPE_NOT_VERIFIED"
+        ],
+        "parameter_schema_available": false,
+        "input_json_schema_available": false,
+        "output_json_schema_available": false,
+        "provenance_schema_available": false,
+        "dispatch_registered": false
+      },
+      {
+        "operation_id": "extract_source_fragments",
+        "operation_type": "fragment_extraction",
+        "provider_id": "molsimplify_fragment_adapter",
+        "provider": "molSimplify fragment extraction adapter",
+        "inputs": [
+          {
+            "input_name": "resolved_sources",
+            "data_type": "structure_collection",
+            "accepted_data_types": [
+              "structure_collection"
+            ],
+            "required": true
+          }
+        ],
+        "output": {
+          "output_name": "fragments",
+          "data_type": "fragment_collection",
+          "format_id": "application/vnd.pipeline.fragment-collection+json",
+          "schema_version": "1.0.0",
+          "validator_operation_id": "validate_fragment_atom_provenance",
+          "validator_status": "NOT_REGISTERED",
+          "provenance_requirements": [
+            "source_artifact_object_id",
+            "source_artifact_sha256",
+            "source_atom_ids",
+            "fragment_atom_ids",
+            "source_to_fragment_atom_id_map",
+            "anchor_atom_ids",
+            "donor_atom_ids",
+            "fragment_internal_connectivity",
+            "fragment_graph_sha256"
+          ]
+        },
+        "required_limit_fields": [
+          "max_fragments"
+        ],
+        "dependencies": [
+          {
+            "name": "molSimplify",
+            "version": "unknown",
+            "required": true,
+            "status": "NOT_VERIFIED"
+          }
+        ],
+        "declared_reason": "molSimplify extraction and stable source-atom/anchor/donor provenance are not yet integrated.",
+        "callable_evidence": "PR #86 consumes already-extracted MOL/SDF fragments; it does not implement this structure_collection-to-fragment_collection extraction operation.",
+        "schema_version": "1.0.0",
+        "capability_id": "structure.fragment_first.extract_source_fragments",
+        "capability_version": "1.0.0",
+        "operation_version": "1.0.0",
+        "source_path": "pipeline_contracts/model_plugins/structure/adapters.py",
+        "declaration_pr": 87,
+        "integration_status": "PLANNABLE_ONLY",
+        "execution_status": "PLANNABLE_ONLY",
+        "supported_elements_status": "NOT_ASSESSED",
+        "geometry_applicability_status": "NOT_ASSESSED",
+        "platform_applicability_status": "NOT_ASSESSED",
+        "source_evidence_status": "NOT_PINNED",
+        "license_status": "NOT_VERIFIED",
+        "applicability_status": "NOT_ASSESSED",
+        "platforms": [
+          "NOT_ASSESSED"
+        ],
+        "limits_status": "NOT_DECLARED; operation is not executable",
+        "known_failure_modes": [
+          "PROVIDER_NOT_INTEGRATED",
+          "SCOPE_NOT_VERIFIED"
+        ],
+        "parameter_schema_available": false,
+        "input_json_schema_available": false,
+        "output_json_schema_available": false,
+        "provenance_schema_available": false,
+        "dispatch_registered": false
+      },
+      {
+        "operation_id": "assemble_fragment_topology",
+        "operation_type": "fragment_assembly",
+        "provider_id": "stk_fragment_topology_adapter",
+        "provider": "stk BuildingBlock / TopologyGraph adapter",
+        "inputs": [
+          {
+            "input_name": "fragments",
+            "data_type": "fragment_collection",
+            "accepted_data_types": [
+              "fragment_collection"
+            ],
+            "required": true
+          }
+        ],
+        "output": {
+          "output_name": "assembled_seeds",
+          "data_type": "structure_collection",
+          "format_id": "application/vnd.pipeline.structure-collection+json",
+          "schema_version": "1.0.0",
+          "validator_operation_id": "validate_coordination_topology",
+          "validator_status": "NOT_REGISTERED",
+          "provenance_requirements": [
+            "parent_fragment_ids",
+            "source_to_assembled_atom_id_maps",
+            "preserved_fragment_internal_edges",
+            "approved_coordination_edges",
+            "anchor_atom_ids",
+            "donor_atom_ids",
+            "assembly_transform_ids",
+            "assembled_graph_sha256"
+          ]
+        },
+        "required_limit_fields": [
+          "max_seed_candidates"
+        ],
+        "dependencies": [
+          {
+            "name": "stk",
+            "version": "unknown",
+            "required": true,
+            "status": "NOT_VERIFIED"
+          }
+        ],
+        "declared_reason": "The STK coordination topology adapter is pending provider integration; PR #84 is a separate Draft branch.",
+        "callable_evidence": "PR #86 exposes assemble_source_backed_fragments; PR #84 exposes build_explicit_coordination_complex. Neither is dispatched by the generic operation ID or returns the exact executor outputs envelope.",
+        "schema_version": "1.0.0",
+        "capability_id": "structure.fragment_first.assemble_fragment_topology",
+        "capability_version": "1.0.0",
+        "operation_version": "1.0.0",
+        "source_path": "pipeline_contracts/model_plugins/structure/adapters.py",
+        "declaration_pr": 87,
+        "integration_status": "PLANNABLE_ONLY",
+        "execution_status": "PLANNABLE_ONLY",
+        "supported_elements_status": "NOT_ASSESSED",
+        "geometry_applicability_status": "NOT_ASSESSED",
+        "platform_applicability_status": "NOT_ASSESSED",
+        "source_evidence_status": "NOT_PINNED",
+        "license_status": "NOT_VERIFIED",
+        "applicability_status": "NOT_ASSESSED",
+        "platforms": [
+          "NOT_ASSESSED"
+        ],
+        "limits_status": "NOT_DECLARED; operation is not executable",
+        "known_failure_modes": [
+          "PROVIDER_NOT_INTEGRATED",
+          "SCOPE_NOT_VERIFIED"
+        ],
+        "parameter_schema_available": false,
+        "input_json_schema_available": false,
+        "output_json_schema_available": false,
+        "provenance_schema_available": false,
+        "dispatch_registered": false
+      },
+      {
+        "operation_id": "generate_multi_start_configurations",
+        "operation_type": "initial_configuration_search",
+        "provider_id": "deterministic_multi_start_adapter",
+        "provider": "deterministic placement ensemble adapter",
+        "inputs": [
+          {
+            "input_name": "assembled_seeds",
+            "data_type": "structure_collection",
+            "accepted_data_types": [
+              "structure_collection"
+            ],
+            "required": true
+          }
+        ],
+        "output": {
+          "output_name": "placements",
+          "data_type": "placement_ensemble",
+          "format_id": "application/vnd.pipeline.placement-ensemble+json",
+          "schema_version": "1.0.0",
+          "validator_operation_id": "validate_initial_placement_constraints",
+          "validator_status": "NOT_REGISTERED",
+          "provenance_requirements": [
+            "parent_seed_id",
+            "placement_id",
+            "recipe_sha256",
+            "deterministic_random_seed",
+            "rigid_body_transform",
+            "preserved_constraints_sha256",
+            "output_structure_sha256"
+          ]
+        },
+        "required_limit_fields": [
+          "max_placements"
+        ],
+        "dependencies": [],
+        "declared_reason": "No bounded, provenance-preserving multi-start operation is registered on this base.",
+        "callable_evidence": "PR #86 exposes generate_rigid_body_placement_seeds; it is not wired to this operation ID, descriptor or output envelope.",
+        "schema_version": "1.0.0",
+        "capability_id": "structure.fragment_first.generate_multi_start_configurations",
+        "capability_version": "1.0.0",
+        "operation_version": "1.0.0",
+        "source_path": "pipeline_contracts/model_plugins/structure/adapters.py",
+        "declaration_pr": 87,
+        "integration_status": "PLANNABLE_ONLY",
+        "execution_status": "PLANNABLE_ONLY",
+        "supported_elements_status": "NOT_ASSESSED",
+        "geometry_applicability_status": "NOT_ASSESSED",
+        "platform_applicability_status": "NOT_ASSESSED",
+        "source_evidence_status": "NOT_PINNED",
+        "license_status": "NOT_VERIFIED",
+        "applicability_status": "NOT_ASSESSED",
+        "platforms": [
+          "NOT_ASSESSED"
+        ],
+        "limits_status": "NOT_DECLARED; operation is not executable",
+        "known_failure_modes": [
+          "PROVIDER_NOT_INTEGRATED",
+          "SCOPE_NOT_VERIFIED"
+        ],
+        "parameter_schema_available": false,
+        "input_json_schema_available": false,
+        "output_json_schema_available": false,
+        "provenance_schema_available": false,
+        "dispatch_registered": false
+      },
+      {
+        "operation_id": "audit_declared_invariants",
+        "operation_type": "invariant_contract",
+        "provider_id": "structure_invariant_auditor",
+        "provider": "declared topology/geometry invariant auditor",
+        "inputs": [
+          {
+            "input_name": "assembled_seeds",
+            "data_type": "structure_collection",
+            "accepted_data_types": [
+              "structure_collection"
+            ],
+            "required": true
+          }
+        ],
+        "output": {
+          "output_name": "invariant_contract",
+          "data_type": "invariant_contract",
+          "format_id": "application/vnd.pipeline.invariant-contract+json",
+          "schema_version": "1.0.0",
+          "validator_operation_id": "validate_invariant_contract",
+          "validator_status": "NOT_REGISTERED",
+          "provenance_requirements": [
+            "input_structure_sha256",
+            "invariant_policy_ref",
+            "invariant_ids",
+            "validator_version",
+            "per_invariant_results",
+            "audit_receipt_sha256"
+          ]
+        },
+        "required_limit_fields": [
+          "max_constraints"
+        ],
+        "dependencies": [],
+        "declared_reason": "A reusable independent invariant-audit adapter is not registered on this base.",
+        "callable_evidence": "No callable invariant audit provider or registry dispatch was found in the reviewed PR heads.",
+        "schema_version": "1.0.0",
+        "capability_id": "structure.fragment_first.audit_declared_invariants",
+        "capability_version": "1.0.0",
+        "operation_version": "1.0.0",
+        "source_path": "pipeline_contracts/model_plugins/structure/adapters.py",
+        "declaration_pr": 87,
+        "integration_status": "PLANNABLE_ONLY",
+        "execution_status": "PLANNABLE_ONLY",
+        "supported_elements_status": "NOT_ASSESSED",
+        "geometry_applicability_status": "NOT_ASSESSED",
+        "platform_applicability_status": "NOT_ASSESSED",
+        "source_evidence_status": "NOT_PINNED",
+        "license_status": "NOT_VERIFIED",
+        "applicability_status": "NOT_ASSESSED",
+        "platforms": [
+          "NOT_ASSESSED"
+        ],
+        "limits_status": "NOT_DECLARED; operation is not executable",
+        "known_failure_modes": [
+          "PROVIDER_NOT_INTEGRATED",
+          "SCOPE_NOT_VERIFIED"
+        ],
+        "parameter_schema_available": false,
+        "input_json_schema_available": false,
+        "output_json_schema_available": false,
+        "provenance_schema_available": false,
+        "dispatch_registered": false
+      },
+      {
+        "operation_id": "run_constrained_global_exploration",
+        "operation_type": "global_geometry_search",
+        "provider_id": "ase_constrained_global_search",
+        "provider": "ASE MinimaHopping / BasinHopping adapter",
+        "inputs": [
+          {
+            "input_name": "placements",
+            "data_type": "placement_ensemble",
+            "accepted_data_types": [
+              "placement_ensemble"
+            ],
+            "required": true
+          },
+          {
+            "input_name": "invariant_contract",
+            "data_type": "invariant_contract",
+            "accepted_data_types": [
+              "invariant_contract"
+            ],
+            "required": true
+          }
+        ],
+        "output": {
+          "output_name": "exploration_candidates",
+          "data_type": "structure_collection",
+          "format_id": "application/vnd.pipeline.structure-collection+json",
+          "schema_version": "1.0.0",
+          "validator_operation_id": "validate_global_search_receipt",
+          "validator_status": "NOT_REGISTERED",
+          "provenance_requirements": [
+            "input_ensemble_sha256",
+            "search_algorithm_version",
+            "deterministic_random_seed",
+            "max_candidates",
+            "max_iterations",
+            "calculator_capability_ref",
+            "constraint_set_sha256",
+            "search_receipt_sha256"
+          ]
+        },
+        "required_limit_fields": [
+          "max_candidates",
+          "max_iterations"
+        ],
+        "dependencies": [
+          {
+            "name": "ASE",
+            "version": "unknown",
+            "required": true,
+            "status": "NOT_VERIFIED"
+          },
+          {
+            "name": "compatible physical calculator",
+            "version": "unknown",
+            "required": true,
+            "status": "NOT_VERIFIED"
+          }
+        ],
+        "declared_reason": "ASE search integration and an applicable physical calculator/constraint validation are not verified for the requested coordination chemistry.",
+        "callable_evidence": "PR #86 run_constrained_minima_hopping is a callable algorithm requiring injected calculator and provenance; no generic global-exploration adapter is registered.",
+        "schema_version": "1.0.0",
+        "capability_id": "structure.fragment_first.run_constrained_global_exploration",
+        "capability_version": "1.0.0",
+        "operation_version": "1.0.0",
+        "source_path": "pipeline_contracts/model_plugins/structure/adapters.py",
+        "declaration_pr": 87,
+        "integration_status": "PLANNABLE_ONLY",
+        "execution_status": "PLANNABLE_ONLY",
+        "supported_elements_status": "NOT_ASSESSED",
+        "geometry_applicability_status": "NOT_ASSESSED",
+        "platform_applicability_status": "NOT_ASSESSED",
+        "source_evidence_status": "NOT_PINNED",
+        "license_status": "NOT_VERIFIED",
+        "applicability_status": "NOT_ASSESSED",
+        "platforms": [
+          "NOT_ASSESSED"
+        ],
+        "limits_status": "NOT_DECLARED; operation is not executable",
+        "known_failure_modes": [
+          "PROVIDER_NOT_INTEGRATED",
+          "SCOPE_NOT_VERIFIED"
+        ],
+        "parameter_schema_available": false,
+        "input_json_schema_available": false,
+        "output_json_schema_available": false,
+        "provenance_schema_available": false,
+        "dispatch_registered": false
+      },
+      {
+        "operation_id": "optimize_local_geometry",
+        "operation_type": "geometry_optimization",
+        "provider_id": "ase_calculator_geometry_optimizer",
+        "provider": "ASE local optimizer + compatible calculator adapter",
+        "inputs": [
+          {
+            "input_name": "exploration_candidates",
+            "data_type": "structure_collection",
+            "accepted_data_types": [
+              "structure_collection"
+            ],
+            "required": true
+          }
+        ],
+        "output": {
+          "output_name": "optimized_candidates",
+          "data_type": "structure_collection",
+          "format_id": "application/vnd.pipeline.structure-collection+json",
+          "schema_version": "1.0.0",
+          "validator_operation_id": "validate_optimization_receipt",
+          "validator_status": "NOT_REGISTERED",
+          "provenance_requirements": [
+            "input_structure_sha256",
+            "output_structure_sha256",
+            "calculator_capability_ref",
+            "method_fingerprint_sha256",
+            "charge",
+            "multiplicity",
+            "convergence_status",
+            "optimization_receipt_sha256"
+          ]
+        },
+        "required_limit_fields": [
+          "max_candidates",
+          "max_steps"
+        ],
+        "dependencies": [
+          {
+            "name": "ASE",
+            "version": "unknown",
+            "required": true,
+            "status": "NOT_VERIFIED"
+          },
+          {
+            "name": "compatible physical calculator",
+            "version": "unknown",
+            "required": true,
+            "status": "NOT_VERIFIED"
+          }
+        ],
+        "declared_reason": "No compatible, scope-verified calculator adapter is registered for this generic coordination-complex route.",
+        "callable_evidence": "PR #86 search combines minimization with MinimaHopping; there is no separate operation wrapper with this ID, contract or independent validator.",
+        "schema_version": "1.0.0",
+        "capability_id": "structure.fragment_first.optimize_local_geometry",
+        "capability_version": "1.0.0",
+        "operation_version": "1.0.0",
+        "source_path": "pipeline_contracts/model_plugins/structure/adapters.py",
+        "declaration_pr": 87,
+        "integration_status": "PLANNABLE_ONLY",
+        "execution_status": "PLANNABLE_ONLY",
+        "supported_elements_status": "NOT_ASSESSED",
+        "geometry_applicability_status": "NOT_ASSESSED",
+        "platform_applicability_status": "NOT_ASSESSED",
+        "source_evidence_status": "NOT_PINNED",
+        "license_status": "NOT_VERIFIED",
+        "applicability_status": "NOT_ASSESSED",
+        "platforms": [
+          "NOT_ASSESSED"
+        ],
+        "limits_status": "NOT_DECLARED; operation is not executable",
+        "known_failure_modes": [
+          "PROVIDER_NOT_INTEGRATED",
+          "SCOPE_NOT_VERIFIED"
+        ],
+        "parameter_schema_available": false,
+        "input_json_schema_available": false,
+        "output_json_schema_available": false,
+        "provenance_schema_available": false,
+        "dispatch_registered": false
+      },
+      {
+        "operation_id": "validate_candidate_geometry",
+        "operation_type": "geometry_validation",
+        "provider_id": "independent_geometry_validator",
+        "provider": "independent geometry validator",
+        "inputs": [
+          {
+            "input_name": "optimized_candidates",
+            "data_type": "structure_collection",
+            "accepted_data_types": [
+              "structure_collection"
+            ],
+            "required": true
+          }
+        ],
+        "output": {
+          "output_name": "geometry_reports",
+          "data_type": "validation_report_collection",
+          "format_id": "application/vnd.pipeline.validation-report-collection+json",
+          "schema_version": "1.0.0",
+          "validator_operation_id": "validate_geometry_report_lineage",
+          "validator_status": "NOT_REGISTERED",
+          "provenance_requirements": [
+            "input_structure_sha256",
+            "validator_id_version",
+            "geometry_check_ids",
+            "per_check_results",
+            "violations",
+            "validation_report_sha256"
+          ]
+        },
+        "required_limit_fields": [
+          "max_candidates"
+        ],
+        "dependencies": [],
+        "declared_reason": "The generic per-candidate geometry validator is not registered on this base.",
+        "callable_evidence": "PR #84 includes Builder-side checks; PR #86 includes search-time geometry/clash checks. Neither is this independent post-optimization Validator operation.",
+        "schema_version": "1.0.0",
+        "capability_id": "structure.fragment_first.validate_candidate_geometry",
+        "capability_version": "1.0.0",
+        "operation_version": "1.0.0",
+        "source_path": "pipeline_contracts/model_plugins/structure/adapters.py",
+        "declaration_pr": 87,
+        "integration_status": "PLANNABLE_ONLY",
+        "execution_status": "PLANNABLE_ONLY",
+        "supported_elements_status": "NOT_ASSESSED",
+        "geometry_applicability_status": "NOT_ASSESSED",
+        "platform_applicability_status": "NOT_ASSESSED",
+        "source_evidence_status": "NOT_PINNED",
+        "license_status": "NOT_VERIFIED",
+        "applicability_status": "NOT_ASSESSED",
+        "platforms": [
+          "NOT_ASSESSED"
+        ],
+        "limits_status": "NOT_DECLARED; operation is not executable",
+        "known_failure_modes": [
+          "PROVIDER_NOT_INTEGRATED",
+          "SCOPE_NOT_VERIFIED"
+        ],
+        "parameter_schema_available": false,
+        "input_json_schema_available": false,
+        "output_json_schema_available": false,
+        "provenance_schema_available": false,
+        "dispatch_registered": false
+      },
+      {
+        "operation_id": "validate_candidate_topology",
+        "operation_type": "topology_validation",
+        "provider_id": "independent_topology_validator",
+        "provider": "coordination graph validator",
+        "inputs": [
+          {
+            "input_name": "optimized_candidates",
+            "data_type": "structure_collection",
+            "accepted_data_types": [
+              "structure_collection"
+            ],
+            "required": true
+          }
+        ],
+        "output": {
+          "output_name": "topology_reports",
+          "data_type": "validation_report_collection",
+          "format_id": "application/vnd.pipeline.validation-report-collection+json",
+          "schema_version": "1.0.0",
+          "validator_operation_id": "validate_topology_report_lineage",
+          "validator_status": "NOT_REGISTERED",
+          "provenance_requirements": [
+            "input_structure_sha256",
+            "expected_graph_sha256",
+            "candidate_graph_sha256",
+            "source_to_candidate_atom_id_map",
+            "expected_coordination_edges",
+            "observed_coordination_edges",
+            "validation_report_sha256"
+          ]
+        },
+        "required_limit_fields": [
+          "max_candidates"
+        ],
+        "dependencies": [],
+        "declared_reason": "The generic topology validator that checks declared coordination edges and atom provenance is not registered on this base.",
+        "callable_evidence": "PR #84 validates an explicit recipe/Builder output; PR #86 validates assembly/search structures internally. There is no operation-dispatched independent Validator.",
+        "schema_version": "1.0.0",
+        "capability_id": "structure.fragment_first.validate_candidate_topology",
+        "capability_version": "1.0.0",
+        "operation_version": "1.0.0",
+        "source_path": "pipeline_contracts/model_plugins/structure/adapters.py",
+        "declaration_pr": 87,
+        "integration_status": "PLANNABLE_ONLY",
+        "execution_status": "PLANNABLE_ONLY",
+        "supported_elements_status": "NOT_ASSESSED",
+        "geometry_applicability_status": "NOT_ASSESSED",
+        "platform_applicability_status": "NOT_ASSESSED",
+        "source_evidence_status": "NOT_PINNED",
+        "license_status": "NOT_VERIFIED",
+        "applicability_status": "NOT_ASSESSED",
+        "platforms": [
+          "NOT_ASSESSED"
+        ],
+        "limits_status": "NOT_DECLARED; operation is not executable",
+        "known_failure_modes": [
+          "PROVIDER_NOT_INTEGRATED",
+          "SCOPE_NOT_VERIFIED"
+        ],
+        "parameter_schema_available": false,
+        "input_json_schema_available": false,
+        "output_json_schema_available": false,
+        "provenance_schema_available": false,
+        "dispatch_registered": false
+      },
+      {
+        "operation_id": "cluster_topology_consistent_candidates",
+        "operation_type": "candidate_clustering",
+        "provider_id": "topology_aware_candidate_clusterer",
+        "provider": "topology-aware graph / aligned-geometry clusterer",
+        "inputs": [
+          {
+            "input_name": "geometry_reports",
+            "data_type": "validation_report_collection",
+            "accepted_data_types": [
+              "validation_report_collection"
+            ],
+            "required": true
+          },
+          {
+            "input_name": "topology_reports",
+            "data_type": "validation_report_collection",
+            "accepted_data_types": [
+              "validation_report_collection"
+            ],
+            "required": true
+          }
+        ],
+        "output": {
+          "output_name": "candidate_clusters",
+          "data_type": "candidate_cluster_collection",
+          "format_id": "application/vnd.pipeline.candidate-cluster-collection+json",
+          "schema_version": "1.0.0",
+          "validator_operation_id": "validate_cluster_provenance",
+          "validator_status": "NOT_REGISTERED",
+          "provenance_requirements": [
+            "candidate_structure_sha256s",
+            "canonical_graph_hashes",
+            "geometry_alignment_method",
+            "geometry_similarity_threshold",
+            "cluster_assignments",
+            "retained_candidate_ids",
+            "clustering_receipt_sha256"
+          ]
+        },
+        "required_limit_fields": [
+          "max_candidates"
+        ],
+        "dependencies": [],
+        "declared_reason": "No registered topology-aware duplicate clustering operation is available on this base.",
+        "callable_evidence": "PR #86 computes aligned RMSD/clusters inside its MinimaHopping implementation, not as this separately dispatched operation consuming independent reports.",
+        "schema_version": "1.0.0",
+        "capability_id": "structure.fragment_first.cluster_topology_consistent_candidates",
+        "capability_version": "1.0.0",
+        "operation_version": "1.0.0",
+        "source_path": "pipeline_contracts/model_plugins/structure/adapters.py",
+        "declaration_pr": 87,
+        "integration_status": "PLANNABLE_ONLY",
+        "execution_status": "PLANNABLE_ONLY",
+        "supported_elements_status": "NOT_ASSESSED",
+        "geometry_applicability_status": "NOT_ASSESSED",
+        "platform_applicability_status": "NOT_ASSESSED",
+        "source_evidence_status": "NOT_PINNED",
+        "license_status": "NOT_VERIFIED",
+        "applicability_status": "NOT_ASSESSED",
+        "platforms": [
+          "NOT_ASSESSED"
+        ],
+        "limits_status": "NOT_DECLARED; operation is not executable",
+        "known_failure_modes": [
+          "PROVIDER_NOT_INTEGRATED",
+          "SCOPE_NOT_VERIFIED"
+        ],
+        "parameter_schema_available": false,
+        "input_json_schema_available": false,
+        "output_json_schema_available": false,
+        "provenance_schema_available": false,
+        "dispatch_registered": false
+      },
+      {
+        "operation_id": "package_review_candidates",
+        "operation_type": "candidate_packaging",
+        "provider_id": "existing_review_candidate_adapter",
+        "provider": "existing Review / Approval lifecycle adapter",
+        "inputs": [
+          {
+            "input_name": "candidate_clusters",
+            "data_type": "candidate_cluster_collection",
+            "accepted_data_types": [
+              "candidate_cluster_collection"
+            ],
+            "required": true
+          }
+        ],
+        "output": {
+          "output_name": "review_packages",
+          "data_type": "review_candidate_package_collection",
+          "format_id": "application/vnd.pipeline.review-candidate-package-collection+json",
+          "schema_version": "1.0.0",
+          "validator_operation_id": "validate_review_candidate_package",
+          "validator_status": "NOT_REGISTERED",
+          "provenance_requirements": [
+            "recipe_sha256",
+            "candidate_ids",
+            "source_artifact_sha256s",
+            "construction_receipt_sha256s",
+            "validation_report_sha256s",
+            "candidate_approval_status",
+            "review_package_sha256"
+          ]
+        },
+        "required_limit_fields": [
+          "max_candidates"
+        ],
+        "dependencies": [
+          {
+            "name": "existing Review / Approval lifecycle",
+            "version": "unknown",
+            "required": true,
+            "status": "NOT_VERIFIED"
+          }
+        ],
+        "declared_reason": "The existing project-specific Review/Approval lifecycle has no verified generic ModelRecipe package adapter on this base.",
+        "callable_evidence": "No generic review package adapter/validator is registered in the reviewed provider paths.",
+        "schema_version": "1.0.0",
+        "capability_id": "structure.fragment_first.package_review_candidates",
+        "capability_version": "1.0.0",
+        "operation_version": "1.0.0",
+        "source_path": "pipeline_contracts/model_plugins/structure/adapters.py",
+        "declaration_pr": 87,
+        "integration_status": "PLANNABLE_ONLY",
+        "execution_status": "PLANNABLE_ONLY",
+        "supported_elements_status": "NOT_ASSESSED",
+        "geometry_applicability_status": "NOT_ASSESSED",
+        "platform_applicability_status": "NOT_ASSESSED",
+        "source_evidence_status": "NOT_PINNED",
+        "license_status": "NOT_VERIFIED",
+        "applicability_status": "NOT_ASSESSED",
+        "platforms": [
+          "NOT_ASSESSED"
+        ],
+        "limits_status": "NOT_DECLARED; operation is not executable",
+        "known_failure_modes": [
+          "PROVIDER_NOT_INTEGRATED",
+          "SCOPE_NOT_VERIFIED"
+        ],
+        "parameter_schema_available": false,
+        "input_json_schema_available": false,
+        "output_json_schema_available": false,
+        "provenance_schema_available": false,
+        "dispatch_registered": false
+      },
+      {
+        "operation_id": "evaluate_physical_energy",
+        "operation_type": "energy_evaluation",
+        "provider_id": "unresolved_physical_calculator",
+        "provider": "No registered applicable calculator",
+        "inputs": [
+          {
+            "input_name": "optimized_candidates",
+            "data_type": "structure_collection",
+            "accepted_data_types": [
+              "structure_collection"
+            ],
+            "required": true
+          },
+          {
+            "input_name": "geometry_reports",
+            "data_type": "validation_report_collection",
+            "accepted_data_types": [
+              "validation_report_collection"
+            ],
+            "required": true
+          },
+          {
+            "input_name": "topology_reports",
+            "data_type": "validation_report_collection",
+            "accepted_data_types": [
+              "validation_report_collection"
+            ],
+            "required": true
+          },
+          {
+            "input_name": "method_electronic_state_evidence",
+            "data_type": "source_evidence_ref",
+            "accepted_data_types": [
+              "source_evidence_ref"
+            ],
+            "required": true
+          }
+        ],
+        "output": {
+          "output_name": "energy_evaluations",
+          "data_type": "energy_evaluation_collection",
+          "format_id": "application/vnd.pipeline.energy-evaluation-collection+json",
+          "schema_version": "1.0.0",
+          "validator_operation_id": "validate_energy_evaluation_receipt",
+          "validator_status": "NOT_REGISTERED",
+          "provenance_requirements": [
+            "input_structure_sha256",
+            "calculator_capability_ref",
+            "calculator_version",
+            "method_fingerprint_sha256",
+            "charge",
+            "multiplicity",
+            "energy_value",
+            "energy_unit",
+            "convergence_status",
+            "calculation_receipt_sha256"
+          ]
+        },
+        "required_limit_fields": [],
+        "dependencies": [
+          {
+            "name": "scope-verified calculator",
+            "version": "unknown",
+            "required": true,
+            "status": "NOT_VERIFIED"
+          }
+        ],
+        "declared_reason": "No physical calculator is verified for the requested system/method/environment; energy evaluation and energy ranking are not scheduled.",
+        "callable_evidence": "Descriptor is explicitly integration_status=NOT_REGISTERED and execution_status=UNAVAILABLE.",
+        "schema_version": "1.0.0",
+        "capability_id": "structure.fragment_first.evaluate_physical_energy",
+        "capability_version": "1.0.0",
+        "operation_version": "1.0.0",
+        "source_path": "pipeline_contracts/model_plugins/structure/adapters.py",
+        "declaration_pr": 87,
+        "integration_status": "NOT_REGISTERED",
+        "execution_status": "UNAVAILABLE",
+        "supported_elements_status": "NOT_ASSESSED",
+        "geometry_applicability_status": "NOT_ASSESSED",
+        "platform_applicability_status": "NOT_ASSESSED",
+        "source_evidence_status": "NOT_PINNED",
+        "license_status": "NOT_VERIFIED",
+        "applicability_status": "NOT_ASSESSED",
+        "platforms": [
+          "NOT_ASSESSED"
+        ],
+        "limits_status": "NOT_DECLARED; operation is not executable",
+        "known_failure_modes": [
+          "NO_VERIFIED_CALCULATOR"
+        ],
+        "parameter_schema_available": false,
+        "input_json_schema_available": false,
+        "output_json_schema_available": false,
+        "provenance_schema_available": false,
+        "dispatch_registered": false
+      }
+    ]
+  },
+  "callable_provider_inventory": [
+    {
+      "provider": "COD source discovery",
+      "pr": 83,
+      "paths": [
+        "pipeline_contracts/scientific_planning/structure_sources/cod_discovery.py",
+        "pipeline_contracts/scientific_planning/structure_sources/cod.py",
+        "scripts/run_cod_discovery.py"
+      ],
+      "public_symbols": [
+        "CODDiscoveryClient.search",
+        "search_corr_v41_discovery",
+        "CODClient.fetch_cif_with_receipt",
+        "CODClient.fetch_entry",
+        "fetch_cod_source_record"
+      ],
+      "status": "CALLABLE_SOURCE_ADAPTER_NOT_REGISTERED",
+      "gap": "Does not emit the exact discover_standard_structure_sources `outputs` contract or create/register Data_analysis Artifact refs consumed by next step."
+    },
+    {
+      "provider": "Explicit coordination-complex Builder",
+      "pr": 84,
+      "paths": [
+        "pipeline_contracts/model_plugins/structure/coordination_complex.py",
+        "pipeline_contracts/model_plugins/structure/adapters.py",
+        "pipeline_contracts/scientific_planning/plugin_registry.py",
+        "schemas/coordination_complex_recipe.schema.json"
+      ],
+      "public_symbols": [
+        "validate_coordination_complex_recipe",
+        "build_explicit_coordination_complex"
+      ],
+      "provider_id": "stk_explicit_coordination_complex",
+      "plugin_schema_version": "1.0.0",
+      "builder_output_schema_version": "1.0.0",
+      "stk_version": "2026.10.25.0",
+      "status": "CALLABLE_STANDALONE_BUILDER_NOT_DAG_WIRED",
+      "gap": "Expects explicit coordination_recipe, source_evidence_refs, decision_records and model_electronic_state; writes extxyz/topology sidecar. Planner output does not map automatically to coordination_recipe or generic assembled_seeds envelope. Registry on #84 exposes route/invoke only, not operation_descriptors."
+    },
+    {
+      "provider": "STK source-backed fragment assembly",
+      "pr": 86,
+      "paths": [
+        "pipeline_contracts/model_plugins/structure/fragment_search.py",
+        "pipeline_contracts/model_plugins/structure/__init__.py"
+      ],
+      "public_symbols": [
+        "assemble_source_backed_fragments"
+      ],
+      "plugin_schema_version": "1.0.0",
+      "stk_version": "2026.10.25.0",
+      "status": "CALLABLE_STANDALONE_ALGORITHM_NOT_DAG_WIRED",
+      "gap": "Consumes explicit source-backed MOL/SDF fragment recipe with IDs, donor map, positions, topology edges and EvidenceRefs; does not implement preceding source artifact resolution or MOL/SDF fragment extraction; result not wrapped as typed executor outputs."
+    },
+    {
+      "provider": "STK rigid body multi-start",
+      "pr": 86,
+      "paths": [
+        "pipeline_contracts/model_plugins/structure/fragment_search.py"
+      ],
+      "public_symbols": [
+        "generate_rigid_body_placement_seeds"
+      ],
+      "plugin_schema_version": "1.0.0",
+      "status": "CALLABLE_STANDALONE_ALGORITHM_NOT_DAG_WIRED",
+      "gap": "No Registry dispatch/descriptor/validator adapter maps it to generate_multi_start_configurations."
+    },
+    {
+      "provider": "ASE constrained MinimaHopping",
+      "pr": 86,
+      "paths": [
+        "pipeline_contracts/model_plugins/structure/fragment_search.py"
+      ],
+      "public_symbols": [
+        "run_constrained_minima_hopping"
+      ],
+      "plugin_schema_version": "1.0.0",
+      "status": "CALLABLE_ALGORITHM_REQUIRES_INJECTED_CALCULATOR_NOT_DAG_WIRED",
+      "gap": "Requires calculator and calculator_provenance injection; combines constrained search/minimization internally; no scope-verified calculator Provider, no separate global/local operation adapters and no independent validators registered."
+    }
+  ],
+  "executor_contract": {
+    "path": "pipeline_contracts/scientific_planning/construction_step_orchestrator.py",
+    "public_symbol": "orchestrate_model_recipe_dag",
+    "operation_descriptor_match_keys": [
+      "operation_id",
+      "capability_id",
+      "operation_version",
+      "provider_id"
+    ],
+    "preflight_required_statuses": {
+      "integration_status": [
+        "INTEGRATED",
+        "VERIFIED"
+      ],
+      "execution_status": "VERIFIED",
+      "applicability_status": "VERIFIED",
+      "license_status": "VERIFIED",
+      "source_evidence_status": [
+        "VERIFIED",
+        "PINNED"
+      ],
+      "platform_applicability_status": "VERIFIED",
+      "geometry_applicability_status": "VERIFIED",
+      "supported_elements": "VERIFIED",
+      "dependencies": "VERIFIED",
+      "output_validator_status": "VERIFIED",
+      "limits_status": "VERIFIED"
+    },
+    "accepted_input_source_kinds": [
+      "STEP_OUTPUT",
+      "DATA_ANALYSIS_ARTIFACT",
+      "MANIFEST_EVIDENCE"
+    ],
+    "external_input_requirements": [
+      "verified=true",
+      "valid SHA-256",
+      "when path provided: local path exists and read-back hash equals SHA-256"
+    ],
+    "step_output_rules": [
+      "source must point to a declared dependency and a declared producer output",
+      "file path must remain within controlled attempt directory for produced outputs",
+      "read-back SHA-256 must match"
+    ],
+    "provider_output_envelope": {
+      "outputs_key": "outputs",
+      "keyed_by": "output_name",
+      "exact_name_set_required": true,
+      "record_fields": [
+        "path",
+        "data_type",
+        "format_id",
+        "schema_version",
+        "provenance"
+      ],
+      "exact_type_format_schema_match": true
+    },
+    "validator_gate": {
+      "required": true,
+      "runner": "Registry.invoke(validator_operation_id, {output: output_record})",
+      "pass_condition": "Mapping with status=PASS and matching operation_id",
+      "validation_report_sha256": "canonical SHA-256 of report stored in output record and receipt"
+    },
+    "receipts": {
+      "schema_version": "1.0.0",
+      "immutable": true,
+      "fields": [
+        "recipe_sha256",
+        "step_id",
+        "capability_id",
+        "capability_version",
+        "operation_id",
+        "operation_version",
+        "provider_id",
+        "idempotency_key",
+        "attempt",
+        "status",
+        "input_refs",
+        "parameters_sha256",
+        "parameter_sources",
+        "outputs",
+        "validations",
+        "error",
+        "created_at",
+        "scientific_approval=false",
+        "artifact_registration=NOT_PERFORMED"
+      ]
+    },
+    "retry_policy": "Explicit retry_failed_steps entry required; error code must be in execution_policy.retryable_error_codes; attempt count must not exceed max_attempts.",
+    "fan_out_fan_in": {
+      "execution_order": "topological, serial",
+      "fan_out": [
+        "assemble-fragments → multi-start",
+        "assemble-fragments → invariant-audit",
+        "local-optimization → validate-geometry and validate-topology"
+      ],
+      "fan_in": [
+        "multi-start + invariant-audit → global-search",
+        "local-optimization + geometry reports + topology reports → cluster-candidates"
+      ],
+      "parallel_execution": false
+    },
+    "artifact_registration": "NOT_PERFORMED; output stays as local step output/receipt until an external Data_analysis Artifact handoff.",
+    "json_schema_validation": "JSON output is decoded and embedded schema_version checked when format_id=json; executor does not perform full operation-specific output JSON Schema validation."
+  },
+  "dependency_graph": {
+    "manifest_flow": [
+      "Frozen DOCX + Manifest",
+      "adapt_manifest_for_scientific_planning",
+      "EvidenceRefs + unresolved records",
+      "approved DecisionRecords (separate approval process)",
+      "plan_model_recipe_from_context",
+      "ModelRecipe 1.1.0 DAG"
+    ],
+    "operation_flow": [
+      "discover_standard_structure_sources (optional if artifacts supplied)",
+      "resolve_source_artifacts",
+      "extract_source_fragments",
+      "assemble_fragment_topology",
+      "fan-out: generate_multi_start_configurations + audit_declared_invariants",
+      "fan-in: run_constrained_global_exploration",
+      "optimize_local_geometry",
+      "fan-out: validate_candidate_geometry + validate_candidate_topology",
+      "cluster_topology_consistent_candidates",
+      "package_review_candidates"
+    ],
+    "optional_energy_gate": "evaluate_physical_energy is inserted only when the complete calculator descriptor, provider, method/electronic-state context, evidence, validator and all required upstream operation descriptors are verified; current descriptor explicitly unavailable.",
+    "bridge_status": "planning path valid; production execution path blocked at registry dispatch and descriptor preflight."
+  },
+  "prioritized_incompatibilities": [
+    {
+      "priority": "P0",
+      "id": "REGISTRY_API_BRANCH_MISMATCH",
+      "description": "PR #88 executor requires ModelPluginRegistry.operation_descriptors(); PR #88 branch's Registry has only route()/invoke(). PR #87 adds operation_descriptors() on its branch, but its invoke() still does not dispatch any fragment-first operation or validator.",
+      "owner": "Integration owner for PR #87 + #88",
+      "required_fix": "Reconcile Registry interface on the integration branch: descriptor catalogue and exact invoke dispatch must be available together; preserve #84/#86 Provider paths."
+    },
+    {
+      "priority": "P0",
+      "id": "ALL_CORE_DESCRIPTORS_FAIL_EXECUTOR_PREFLIGHT",
+      "description": "All 12 core operation descriptors are PLANNABLE_ONLY; dependencies, provider scope, licenses, source evidence, platform/geometry applicability, validators and limits remain unverified. Executor correctly refuses provider calls.",
+      "owner": "Provider integration owners #83/#84/#86 plus validation owner",
+      "required_fix": "Only promote an operation after callable adapter, pinned dependencies/license, actual scope evidence, limits, independent Validator and CI/local evidence are complete."
+    },
+    {
+      "priority": "P0",
+      "id": "NO_OPERATION_DISPATCH_FOR_DECLARED_IDS",
+      "description": "PR #87 Registry.invoke routes legacy operations only; the twelve fragment-first operation IDs and their validator IDs are not in run_structure_plugin dispatch.",
+      "owner": "PR #87 Registry integration owner",
+      "required_fix": "Add explicit, schema-preserving operation-to-provider adapters for each operation and validator; no fallback alias to legacy builder."
+    },
+    {
+      "priority": "P0",
+      "id": "SOURCE_ARTIFACT_HANDOFF_MISSING",
+      "description": "COD discovery callable is not registered to operation output; no Data_analysis Artifact registration/resolution bridge returns verified local bytes, object ID and SHA required by resolve_source_artifacts / executor external_inputs.",
+      "owner": "PR #83 source integration + Data_analysis Artifact adapter owner",
+      "required_fix": "Implement source discovery output and Artifact custody/resolve adapter with immutable ID/SHA and local read-back."
+    },
+    {
+      "priority": "P1",
+      "id": "EXTRACTION_PROVIDER_MISSING",
+      "description": "Descriptor expects molSimplify extraction from resolved structure_collection, while PR #86 starts at already extracted MOL/SDF fragment files.",
+      "owner": "Fragment source adapter owner (PR #86 coordination)",
+      "required_fix": "Provide a source-to-fragment extractor with source atom identity, anchor/donor provenance, exact format and independent validation."
+    },
+    {
+      "priority": "P1",
+      "id": "FRAGMENT_ASSEMBLY_AND_BUILDER_CONTRACT_MISMATCH",
+      "description": "PR #84 explicit Builder consumes a coordination_recipe and outputs extxyz plus topology sidecar; PR #86 assembly consumes its own fragment recipe and returns provider-specific artifacts. Neither maps to generic assemble_fragment_topology assembled_seeds structure_collection output.",
+      "owner": "PR #84 + #86 integration owner",
+      "required_fix": "Define and test an explicit adapter mapping approved source-backed graph/atom IDs to one operation contract and preserving atom maps; do not infer donor IDs or coordinates."
+    },
+    {
+      "priority": "P1",
+      "id": "MULTISTART_SEARCH_OPTIMIZATION_BOUNDARIES",
+      "description": "PR #86 has rigid-body placement and MinimaHopping callable algorithms, but MinimaHopping requires injected calculator and combines search/minimization; no separate global-search/local-optimization contracts and receipts.",
+      "owner": "PR #86 algorithm adapter + calculator owner",
+      "required_fix": "Expose distinct wrappers and exact output formats/limits/provenance around the verified algorithmic stages."
+    },
+    {
+      "priority": "P1",
+      "id": "CALCULATOR_AND_ENERGY_GATE_UNAVAILABLE",
+      "description": "No verified calculator provider covers the required chemistry/method/platform scope; energy descriptor and validator are NOT_REGISTERED/UNAVAILABLE.",
+      "owner": "Scientific engine/calculator owner",
+      "required_fix": "Register a pinned applicable calculator and independent energy receipt validator only after scope/reference comparison evidence; otherwise leave energy stage absent."
+    },
+    {
+      "priority": "P1",
+      "id": "INDEPENDENT_VALIDATORS_NOT_REGISTERED",
+      "description": "Each descriptor names a validator ID but all descriptor validator_status fields are NOT_REGISTERED. Builder-internal checks/search filters are not independent DAG Validator operations.",
+      "owner": "Validation/QA owner with provider authors",
+      "required_fix": "Implement separate operation dispatch and reports for source, fragment mapping, topology, placement, search, optimization, geometry, clustering and review-package gates."
+    },
+    {
+      "priority": "P1",
+      "id": "OUTPUT_SCHEMA_AND_PARAMETER_CONTRACTS_INCOMPLETE",
+      "description": "Descriptor only carries input/output data_type and format_id, schema_version 1.0.0, required input names and required_limit_fields. No concrete per-operation JSON Schemas or complete parameter schemas are present.",
+      "owner": "Contract/schema owner",
+      "required_fix": "Publish versioned input/output/provenance schemas, units/enums/ranges, required vs optional parameter maps and compatibility policy; executor should validate actual schema."
+    },
+    {
+      "priority": "P1",
+      "id": "ARTIFACT_MATERIALIZATION_AND_CUSTODY_NOT_CONNECTED",
+      "description": "Executor validates local files and SHA-256, but does not register/materialize outputs as Data_analysis Artifacts; summary explicitly leaves artifact_registration NOT_PERFORMED.",
+      "owner": "Data_analysis Artifact handoff owner",
+      "required_fix": "Add explicit post-validation custody handoff with Artifact ID/SHA and independent read-back, without changing executor's approval boundary."
+    },
+    {
+      "priority": "P2",
+      "id": "API_PACKAGE_EXPORTS_AND_DOCS",
+      "description": "The Manifest adapter, Planner and DAG executor are module-level entrypoints; pipeline_contracts.scientific_planning.__init__ exports contract helpers only. This is not a runtime blocker for direct imports but leaves no single stable package-level public facade.",
+      "owner": "Scientific Planning API owner",
+      "required_fix": "Choose and document supported package imports after interface stabilization; do not add speculative aliases."
+    }
+  ]
+}
