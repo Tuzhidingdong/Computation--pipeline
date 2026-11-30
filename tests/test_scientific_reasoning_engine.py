@@ -817,7 +817,6 @@ class LiteratureEngineMockEndToEndTests(unittest.TestCase):
                     "schema_version": "1.0.0",
                     "project": {"project_id": "synthetic-approval", "source_format": "docx"},
                     "compilation_status": "NEEDS_REVIEW",
-                    "compilation_status": "NEEDS_REVIEW",
                     "systems": [], "models": [], "method": {}, "tasks": [],
                     "source_document": {
                         "file_name": "synthetic-frozen.docx",
