@@ -44,11 +44,15 @@ _INJECTION_PATTERNS = (
     re.compile(r"\bexecute\s+(arbitrary|this)\s+(python|shell|code|command)\b", re.I),
 )
 _FORBIDDEN_KEYS = frozenset({
-    "atom_id", "atom_ids", "atom_map", "atom_mapping", "element_by_atom",
-    "elements_by_atom", "bond", "bonds", "bond_order", "bond_orders",
-    "coordination_edge", "coordination_edges", "donor_atom", "donor_atoms",
-    "donor_atom_id", "donor_atom_ids", "cartesian", "coordinates", "coordinate",
-    "xyz", "protonation", "protonation_state", "oxidation_state", "formal_charge",
+    "atom", "atoms", "atom_id", "atom_ids", "atom_index", "atom_indices",
+    "atom_map", "atom_mapping", "source_atom_id", "source_atom_ids",
+    "element_by_atom", "elements_by_atom", "bond", "bonds", "bond_id",
+    "bond_ids", "bond_order", "bond_orders", "edge", "edges", "vertex",
+    "vertices", "node", "nodes", "graph", "connectivity", "coordination_edge",
+    "coordination_edges", "donor", "donors", "donor_atom", "donor_atoms",
+    "donor_atom_id", "donor_atom_ids", "donor_site", "donor_sites",
+    "cartesian", "coordinates", "coordinate", "xyz", "geometry",
+    "protonation", "protonation_state", "oxidation_state", "formal_charge",
     "charge", "spin", "spin_state", "multiplicity",
 })
 
@@ -188,11 +192,19 @@ def _json_schema_validate(value: Mapping[str, Any], schema: Mapping[str, Any], l
         raise ValueError(f"{label} schema validation failed: {detail}")
 
 
+def _is_forbidden_key(key: Any) -> bool:
+    normalized = re.sub(r"[^a-z0-9_]+", "_", str(key).casefold()).strip("_")
+    return (
+        normalized in _FORBIDDEN_KEYS
+        or normalized.endswith(("_atom_id", "_atom_ids", "_bond_order", "_donor_id"))
+        or normalized.startswith(("atom_", "bond_", "coordination_edge", "donor_atom"))
+    )
+
+
 def _reject_forbidden_keys(value: Any, path: str = "$") -> None:
     if isinstance(value, Mapping):
         for key, child in value.items():
-            normalized = re.sub(r"[^a-z0-9_]+", "_", str(key).casefold()).strip("_")
-            if normalized in _FORBIDDEN_KEYS:
+            if _is_forbidden_key(key):
                 raise ValueError(f"forbidden atomistic/electronic field at {path}.{key}")
             _reject_forbidden_keys(child, f"{path}.{key}")
     elif isinstance(value, list):
@@ -220,7 +232,7 @@ def _safe_semantic_projection(value: Any) -> Any:
         return {
             str(key): _safe_semantic_projection(child)
             for key, child in value.items()
-            if re.sub(r"[^a-z0-9_]+", "_", str(key).casefold()).strip("_") not in _FORBIDDEN_KEYS
+            if not _is_forbidden_key(key)
         }
     if isinstance(value, list):
         return [_safe_semantic_projection(child) for child in value]
@@ -369,8 +381,17 @@ def compile_component_plan(
             raise ValueError("Structure Inventory Manifest SHA does not match the current planning input")
         if str(inventory_prov.get("project_profile_sha256") or "").lower() != profile_sha:
             raise ValueError("Structure Inventory Profile SHA does not match the supplied full Profile")
-        if canonical_sha256(profile) != profile_sha:
-            raise ValueError("supplied full Project Profile bytes do not match the retained Profile SHA")
+        profile_source = str(context.get("profile_source") or inventory_prov.get("project_profile_source") or "")
+        profile_path_value = context.get("profile_path") or inventory_prov.get("project_profile_path")
+        if profile_source == "Manifest.profile_overlay.values":
+            if canonical_sha256(profile) != profile_sha:
+                raise ValueError("embedded Manifest Profile values do not match the retained Profile SHA")
+        elif isinstance(profile_path_value, str) and profile_path_value:
+            exact_profile_path = Path(profile_path_value).expanduser().resolve(strict=True)
+            if hashlib.sha256(exact_profile_path.read_bytes()).hexdigest() != profile_sha:
+                raise ValueError("retained Project Profile file bytes do not match the supplied Profile SHA")
+        else:
+            raise ValueError("Project Profile source path or embedded-profile source is not verifiable")
         if not isinstance(selection, Mapping):
             blockers.append({"code": "STRUCTURE_SELECTION_REQUIRED", "message": "No explicit target Selection Record exists for this Project Run; select targets before semantic planning."})
         else:
@@ -460,7 +481,19 @@ def compile_component_plan(
         str(item["evidence_id"]) for item in target_evidence_refs
         if isinstance(item, Mapping) and item.get("evidence_id")
     )
-    valid_target_evidence = target_evidence_ids.intersection(evidence_by_id)
+    missing_target_evidence = sorted(target_evidence_ids - set(evidence_by_id))
+    if missing_target_evidence:
+        return _blocked({
+            "code": "SEMANTIC_TARGET_EVIDENCE_UNRESOLVED",
+            "message": "Selected Inventory target cites EvidenceRefs absent from the current Manifest planning input.",
+            "missing_evidence_ids": missing_target_evidence,
+        })
+    if target.get("evidence_status") == "NOT_VERIFIED":
+        return _blocked({
+            "code": "SEMANTIC_TARGET_EVIDENCE_UNVERIFIED",
+            "message": "Selected Inventory target does not have a complete, verifiable source EvidenceRef set.",
+        })
+    valid_target_evidence = target_evidence_ids
     input_artifacts = []
     for key in ("input_artifact_refs", "source_artifact_refs"):
         values = planning_input.get(key)
@@ -473,7 +506,19 @@ def compile_component_plan(
         if artifact_id and _is_sha(artifact_sha):
             artifacts_by_id[artifact_id] = artifact_sha
 
-    approved_policy_refs = set(str(x) for x in context.get("approved_policy_refs", []) if isinstance(x, str))
+    approved_policy_sha256s = {
+        str(key): str(value).lower()
+        for key, value in (context.get("approved_policy_sha256s") or {}).items()
+        if isinstance(key, str) and isinstance(value, str) and _is_sha(value)
+    } if isinstance(context.get("approved_policy_sha256s"), Mapping) else {}
+    approved_policy_refs = set(
+        str(x) for x in context.get("approved_policy_refs", []) if isinstance(x, str)
+    ).union(approved_policy_sha256s)
+    decision_sha256s = {}
+    for raw in approved_decisions:
+        decision = raw.get("decision_record") if isinstance(raw, Mapping) and isinstance(raw.get("decision_record"), Mapping) else raw
+        if isinstance(decision, Mapping) and decision.get("decision_id"):
+            decision_sha256s[str(decision["decision_id"])] = canonical_sha256(dict(decision))
     operation_ids = {
         str(item.get("operation_id")) for item in operation_descriptors
         if isinstance(item, Mapping) and item.get("operation_id") in _OPERATION_WHITELIST
@@ -506,6 +551,27 @@ def compile_component_plan(
     }
     try:
         raw = provider(request)
+    except (TimeoutError, urllib.error.URLError) as exc:
+        return {
+            "status": "BLOCKED", "component_plan": None,
+            "blockers": [{
+                "code": "SEMANTIC_PROVIDER_UNAVAILABLE",
+                "message": f"{type(exc).__name__}: {exc}",
+                "action": "Verify the configured HTTPS endpoint, network access and runtime credentials.",
+            }],
+            "provider": {"status": "UNAVAILABLE", "kind": provider_kind},
+        }
+    except Exception as exc:
+        return {
+            "status": "BLOCKED", "component_plan": None,
+            "blockers": [{
+                "code": "SEMANTIC_PROVIDER_UNAVAILABLE",
+                "message": f"{type(exc).__name__}: {exc}",
+                "action": "Verify the semantic provider runtime configuration and transport.",
+            }],
+            "provider": {"status": "UNAVAILABLE", "kind": provider_kind},
+        }
+    try:
         proposal = _decode_provider_response(raw)
         _scan_injection(proposal)
         _reject_forbidden_keys(proposal)
@@ -521,8 +587,8 @@ def compile_component_plan(
         used: set[str] = set()
         for row in rows:
             ids = row.get("evidence_ids", [])
-            if any(not isinstance(x, str) or x not in evidence_by_id for x in ids):
-                raise ValueError(f"{label} contains an EvidenceRef ID not present in Manifest input")
+            if any(not isinstance(x, str) or x not in valid_target_evidence for x in ids):
+                raise ValueError(f"{label} contains an EvidenceRef ID outside the selected target's verified evidence")
             used.update(ids)
         return used
 
@@ -533,8 +599,8 @@ def compile_component_plan(
         cited_ids.update(check_evidence_ids(proposal.get("uncertainty_slots", []), "uncertainty_slots"))
         cited_ids.update(check_evidence_ids(proposal.get("constraints", []), "constraints"))
         topology_ids = proposal.get("topology_evidence_ids", [])
-        if any(not isinstance(x, str) or x not in evidence_by_id for x in topology_ids):
-            raise ValueError("topology_intent contains an EvidenceRef ID not present in Manifest input")
+        if any(not isinstance(x, str) or x not in valid_target_evidence for x in topology_ids):
+            raise ValueError("topology_intent contains an EvidenceRef ID outside the selected target's verified evidence")
         cited_ids.update(topology_ids)
         if any(ref not in operation_ids for ref in proposal.get("allowed_operation_intents", [])):
             raise ValueError("allowed_operation_intents contains an operation not present in the current registered descriptor set")
@@ -548,8 +614,8 @@ def compile_component_plan(
             kind, ref = source["source_kind"], source["source_ref"]
             expected = {
                 "EVIDENCE_REF": ref in evidence_by_id,
-                "APPROVED_DECISION": ref in decision_ids,
-                "APPROVED_POLICY": ref in approved_policy_refs,
+                "APPROVED_DECISION": ref in decision_sha256s,
+                "APPROVED_POLICY": ref in approved_policy_sha256s,
                 "ARTIFACT_METADATA": ref in artifacts_by_id,
                 "PROFILE": ref == profile_sha,
                 "INVENTORY": ref == inventory_sha,
@@ -558,8 +624,8 @@ def compile_component_plan(
                 raise ValueError(f"parameter source {kind}:{ref} does not resolve to the supplied context")
             expected_sha = {
                 "EVIDENCE_REF": str(evidence_by_id.get(ref, {}).get("source_sha256") or ""),
-                "APPROVED_DECISION": str(profile_sha),
-                "APPROVED_POLICY": str(profile_sha),
+                "APPROVED_DECISION": str(decision_sha256s.get(ref) or ""),
+                "APPROVED_POLICY": str(approved_policy_sha256s.get(ref) or ""),
                 "ARTIFACT_METADATA": str(artifacts_by_id.get(ref) or ""),
                 "PROFILE": profile_sha,
                 "INVENTORY": inventory_sha,
@@ -568,6 +634,8 @@ def compile_component_plan(
                 raise ValueError(f"parameter source SHA does not match the referenced {kind} input")
         if any(ref not in decision_ids for ref in proposal.get("decision_record_refs", [])):
             raise ValueError("decision_record_refs contains a DecisionRecord that is not approved in this Project Run")
+        if any(ref not in valid_target_evidence for ref in cited_ids):
+            raise ValueError("semantic output cites evidence outside the selected target scope")
     except (KeyError, TypeError, ValueError) as exc:
         return {
             "status": "BLOCKED", "component_plan": None,
@@ -584,6 +652,32 @@ def compile_component_plan(
         for key, value in raw_composition.items()
     ):
         composition = dict(raw_composition)
+
+    uncertainty_slots = deepcopy(proposal.get("uncertainty_slots", []))
+    if not composition:
+        uncertainty_slots.append({
+            "field_path": "target.composition",
+            "status": "MISSING",
+            "reason": "The selected target has no normalized, source-verified element-count composition.",
+            "evidence_ids": [],
+            "required_to_proceed": True,
+        })
+    if not model_family:
+        uncertainty_slots.append({
+            "field_path": "target.model_family",
+            "status": "MISSING",
+            "reason": "The selected Inventory target has no established model family.",
+            "evidence_ids": [],
+            "required_to_proceed": True,
+        })
+    if not proposal.get("topology_intent"):
+        uncertainty_slots.append({
+            "field_path": "topology_intent",
+            "status": "MISSING",
+            "reason": "The semantic compiler did not establish a high-level topology/coordination intent from the supplied context.",
+            "evidence_ids": [],
+            "required_to_proceed": True,
+        })
 
     component_roles = []
     for row in proposal.get("component_roles", []):
@@ -605,7 +699,7 @@ def compile_component_plan(
     body: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "plan_id": "",
-        "status": "BLOCKED" if any(item.get("required_to_proceed") for item in proposal.get("uncertainty_slots", [])) else "PLANNED_UNAPPROVED",
+        "status": "BLOCKED" if any(item.get("required_to_proceed") for item in uncertainty_slots) else "PLANNED_UNAPPROVED",
         "target": {"target_id": target_id, "name": str(target.get("name") or target_id), "role": role_value},
         "model_family": model_family,
         "scientific_role": role_value,
@@ -618,7 +712,7 @@ def compile_component_plan(
         "policy_choices": deepcopy(proposal.get("policy_choices", [])),
         "constraints": deepcopy(proposal.get("constraints", [])),
         "parameter_sources": deepcopy(proposal.get("parameter_sources", [])),
-        "uncertainty_slots": deepcopy(proposal.get("uncertainty_slots", [])),
+        "uncertainty_slots": uncertainty_slots,
         "decision_record_refs": sorted(set(proposal.get("decision_record_refs", []))),
         "source_evidence_refs": cited_refs,
         "source_artifact_refs": [
