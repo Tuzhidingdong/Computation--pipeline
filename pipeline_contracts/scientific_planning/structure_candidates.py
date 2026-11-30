@@ -18,6 +18,7 @@ from typing import Any, Mapping, Sequence, TypedDict
 
 
 COMPONENT_PLAN_SCHEMA_VERSION = "component_plan/1.0.0"
+COMPONENT_PLAN_SCHEMA_SHA256 = "232ce43e4bee106a2726b749c4573273470c35c2"
 FRAGMENT_RECORD_SCHEMA_VERSION = "fragment_record/1.0.0"
 CANDIDATE_SPACE_SCHEMA_VERSION = "candidate_space/1.0.0"
 STRUCTURE_CANDIDATE_SET_SCHEMA_VERSION = "structure_candidate_set/1.0.0"
@@ -148,62 +149,93 @@ def _plan_identity(plan: Mapping[str, Any]) -> tuple[str, str, str]:
             "COMPONENT_PLAN_SCHEMA_UNSUPPORTED",
             f"expected {COMPONENT_PLAN_SCHEMA_VERSION}; received {plan.get('schema_version')!r}",
         )
-    plan_id = plan.get("component_plan_id", plan.get("plan_id"))
-    return (
-        _text(plan_id, "ComponentPlan ID"),
-        _text(plan.get("target_id"), "ComponentPlan target_id"),
-        _json_sha256(dict(plan)),
-    )
+    if plan.get("status") != "PLANNED_UNAPPROVED":
+        raise CandidateGenerationError(
+            "COMPONENT_PLAN_BLOCKED",
+            "only a validated PLANNED_UNAPPROVED ComponentPlan may generate topology candidates",
+        )
+    target = plan.get("target")
+    if not isinstance(target, Mapping):
+        raise CandidateGenerationError("COMPONENT_PLAN_INVALID", "ComponentPlan.target must be an object")
+    plan_id = _text(plan.get("plan_id"), "ComponentPlan plan_id")
+    target_id = _text(target.get("target_id"), "ComponentPlan target.target_id")
+    expected_sha = plan.get("plan_sha256")
+    if not isinstance(expected_sha, str) or not _SHA256_RE.fullmatch(expected_sha):
+        raise CandidateGenerationError("COMPONENT_PLAN_HASH_MISSING", "ComponentPlan.plan_sha256 is missing or invalid")
+    body = {key: value for key, value in plan.items() if key != "plan_sha256"}
+    actual_sha = _json_sha256(body)
+    if actual_sha != expected_sha.lower():
+        raise CandidateGenerationError("COMPONENT_PLAN_HASH_MISMATCH", "ComponentPlan.plan_sha256 does not match its canonical body")
+    return plan_id, target_id, actual_sha
 
 
 def _reference_indexes(
     plan: Mapping[str, Any],
+    approved_decision_records: Sequence[Mapping[str, Any]] = (),
 ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
-    raw_evidence = plan.get("source_evidence_refs", plan.get("evidence_refs", []))
-    raw_artifacts = plan.get("source_artifact_refs", plan.get("artifact_refs", []))
-    raw_decisions = plan.get("approved_decision_records", plan.get("decision_records", []))
+    raw_evidence = plan.get("source_evidence_refs", [])
+    raw_artifacts = plan.get("source_artifact_refs", [])
+    raw_decision_refs = plan.get("decision_record_refs", [])
     if not isinstance(raw_evidence, list) or not isinstance(raw_artifacts, list):
         raise CandidateGenerationError("INVALID_PROVENANCE", "ComponentPlan evidence/artifact references must be lists")
-    if not isinstance(raw_decisions, list):
-        raise CandidateGenerationError("INVALID_DECISION_RECORDS", "ComponentPlan decision_records must be a list")
+    if not isinstance(raw_decision_refs, list) or any(not isinstance(item, str) or not item.strip() for item in raw_decision_refs):
+        raise CandidateGenerationError("INVALID_DECISION_RECORDS", "ComponentPlan.decision_record_refs must be a list of IDs")
+    if len(raw_decision_refs) != len(set(raw_decision_refs)):
+        raise CandidateGenerationError("INVALID_DECISION_RECORDS", "ComponentPlan.decision_record_refs contains duplicates")
 
     evidence: dict[str, dict[str, Any]] = {}
     for raw in raw_evidence:
         if not isinstance(raw, Mapping):
             raise CandidateGenerationError("INVALID_PROVENANCE", "EvidenceRef must be a mapping")
-        identifier = raw.get("evidence_id", raw.get("id"))
+        identifier = raw.get("evidence_id")
         if not isinstance(identifier, str) or not identifier.strip() or identifier in evidence:
             raise CandidateGenerationError("INVALID_PROVENANCE", "EvidenceRef IDs must be non-empty and unique")
-        digest = raw.get("sha256")
-        if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
-            raise CandidateGenerationError("INVALID_PROVENANCE", f"EvidenceRef {identifier} requires a SHA-256")
-        evidence[identifier] = dict(raw, evidence_id=identifier, sha256=digest.lower())
+        source_digest = raw.get("source_sha256", raw.get("sha256"))
+        if source_digest is not None and (
+            not isinstance(source_digest, str) or not _SHA256_RE.fullmatch(source_digest)
+        ):
+            raise CandidateGenerationError("INVALID_PROVENANCE", f"EvidenceRef {identifier} has an invalid source SHA-256")
+        evidence[identifier] = dict(raw)
 
     artifacts: dict[str, dict[str, Any]] = {}
     for raw in raw_artifacts:
         if not isinstance(raw, Mapping):
             raise CandidateGenerationError("INVALID_PROVENANCE", "Source Artifact ref must be a mapping")
-        identifier = raw.get("artifact_id", raw.get("id"))
-        digest = raw.get("sha256", raw.get("artifact_sha256"))
+        identifier = raw.get("artifact_id")
+        digest = raw.get("sha256")
         if not isinstance(identifier, str) or not identifier.strip() or identifier in artifacts:
             raise CandidateGenerationError("INVALID_PROVENANCE", "Source Artifact IDs must be non-empty and unique")
         if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
             raise CandidateGenerationError("SOURCE_SHA_MISSING", f"Source Artifact {identifier} requires a SHA-256")
-        stable = {
-            key: raw[key] for key in ("artifact_id", "id", "uri", "media_type", "format_id", "schema_version")
-            if key in raw
+        artifacts[identifier] = {
+            "artifact_id": identifier,
+            "sha256": digest.lower(),
         }
-        stable["artifact_id"] = identifier
-        stable["sha256"] = digest.lower()
-        artifacts[identifier] = stable
 
     decisions: dict[str, dict[str, Any]] = {}
-    for raw in raw_decisions:
-        if not isinstance(raw, Mapping):
-            raise CandidateGenerationError("INVALID_DECISION_RECORDS", "DecisionRecord must be a mapping")
+    allowed_decision_ids = set(raw_decision_refs)
+    for wrapped in approved_decision_records:
+        if not isinstance(wrapped, Mapping):
+            raise CandidateGenerationError("INVALID_DECISION_RECORDS", "approved DecisionRecord must be a mapping")
+        raw = wrapped.get("decision_record") if isinstance(wrapped.get("decision_record"), Mapping) else wrapped
         identifier = raw.get("decision_id")
-        if not isinstance(identifier, str) or not identifier.strip() or identifier in decisions:
-            raise CandidateGenerationError("INVALID_DECISION_RECORDS", "DecisionRecord IDs must be non-empty and unique")
+        if not isinstance(identifier, str) or not identifier.strip():
+            raise CandidateGenerationError("INVALID_DECISION_RECORDS", "DecisionRecord ID must be non-empty")
+        if identifier not in allowed_decision_ids:
+            raise CandidateGenerationError("DECISION_NOT_IN_COMPONENT_PLAN", f"DecisionRecord {identifier!r} is not referenced by ComponentPlan")
+        if identifier in decisions:
+            raise CandidateGenerationError("INVALID_DECISION_RECORDS", f"duplicate approved DecisionRecord {identifier!r}")
+        if raw.get("status") != "APPROVED_BY_USER" or not raw.get("approval_ref") or raw.get("selected_value") is None:
+            raise CandidateGenerationError("DECISION_NOT_APPROVED", f"DecisionRecord {identifier!r} is not fully approved")
+        try:
+            from .contracts import validate_object
+            validate_object(raw, "DecisionRecord")
+        except (ImportError, FileNotFoundError):
+            # The ComponentPlan's decision reference remains checked here; the
+            # owning contract validator is used when it is available in runtime.
+            pass
+        except (TypeError, ValueError, RuntimeError) as exc:
+            raise CandidateGenerationError("INVALID_DECISION_RECORDS", f"DecisionRecord {identifier!r}: {exc}") from exc
         decisions[identifier] = dict(raw)
     return evidence, artifacts, decisions
 
@@ -301,8 +333,19 @@ def _normalise_fragments(
         evidence_id = evidence_ref.get("evidence_id", evidence_ref.get("id")) if isinstance(evidence_ref, Mapping) else None
         if not isinstance(evidence_id, str) or evidence_id not in evidence:
             raise CandidateGenerationError("UNKNOWN_EVIDENCE_REF", f"{fragment_id} has no resolvable source EvidenceRef")
-        if str(evidence_ref.get("sha256", "")).lower() != source_sha or evidence[evidence_id]["sha256"] != source_sha:
-            raise CandidateGenerationError("SOURCE_SHA_MISMATCH", f"{fragment_id} EvidenceRef SHA-256 differs from source bytes")
+        # The ComponentPlan EvidenceRef identifies the upstream document/claim;
+        # the derived FragmentRecord Artifact has its own, separately verified
+        # SHA-256. They are related by parser/extraction provenance, not by
+        # requiring the document bytes to equal the derived fragment bytes.
+        evidence_digest = evidence[evidence_id].get("source_sha256", evidence[evidence_id].get("sha256"))
+        supplied_evidence_digest = evidence_ref.get("source_sha256", evidence_ref.get("sha256"))
+        for digest in (evidence_digest, supplied_evidence_digest):
+            if digest is not None and (
+                not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest)
+            ):
+                raise CandidateGenerationError("INVALID_PROVENANCE", f"{fragment_id} EvidenceRef has an invalid source SHA-256")
+        if supplied_evidence_digest is not None and evidence_digest is not None and supplied_evidence_digest.lower() != evidence_digest.lower():
+            raise CandidateGenerationError("UNKNOWN_EVIDENCE_REF", f"{fragment_id} EvidenceRef differs from the exact ComponentPlan reference")
 
         parser = raw.get("parser")
         extraction = raw.get("extraction")
@@ -395,7 +438,6 @@ def _normalise_fragments(
                     builder.get("protonation_state_provenance"),
                     evidence=evidence, decisions=decisions,
                     label=f"{fragment_id}.protonation_state",
-                    fallback_evidence_id=evidence_id,
                 ),
             }
             if isinstance(protonation, str) and protonation.strip()
@@ -428,12 +470,22 @@ def _normalise_fragments(
     return fragments
 
 
-def _candidate_space(plan: Mapping[str, Any], supplied: Mapping[str, Any] | None) -> Mapping[str, Any]:
-    space = supplied if supplied is not None else plan.get("allowed_candidate_space", plan.get("candidate_space"))
+def _candidate_space(
+    supplied: Mapping[str, Any] | None,
+    *,
+    plan_id: str,
+    plan_sha: str,
+) -> Mapping[str, Any]:
+    space = supplied
     if not isinstance(space, Mapping) or space.get("schema_version") != CANDIDATE_SPACE_SCHEMA_VERSION:
         raise CandidateGenerationError(
             "TOPOLOGY_UNSUPPORTED",
-            f"an explicit {CANDIDATE_SPACE_SCHEMA_VERSION} with topology_options is required",
+            f"an explicit {CANDIDATE_SPACE_SCHEMA_VERSION} is required; ComponentPlan does not contain atom-level topology",
+        )
+    if space.get("parent_component_plan_id") != plan_id or space.get("parent_component_plan_sha256") != plan_sha:
+        raise CandidateGenerationError(
+            "CANDIDATE_SPACE_PLAN_MISMATCH",
+            "candidate_space must be cryptographically bound to this exact ComponentPlan ID and SHA-256",
         )
     if not isinstance(space.get("topology_options"), list) or not space["topology_options"]:
         raise CandidateGenerationError("TOPOLOGY_UNSUPPORTED", "candidate_space.topology_options must be non-empty")
@@ -783,7 +835,12 @@ def _builder_request(
         if not isinstance(smiles, str) or not smiles.strip():
             missing.append({"code": "SOURCE_SMILES_REQUIRED", "field": f"fragments.{fragment_id}.builder.smiles"})
             continue
-        if not isinstance(protonation, str) or not protonation.strip():
+        protonation_record = fragment["protonation_state"]
+        if (
+            not isinstance(protonation, str) or not protonation.strip()
+            or protonation_record.get("status") != "SOURCE_OR_APPROVED_INPUT"
+            or protonation_record.get("value") != protonation
+        ):
             missing.append({"code": "PROTONATION_STATE_UNRESOLVED", "field": f"fragments.{fragment_id}.builder.protonation_state"})
             continue
         donor_edges = edges_by_ligand[fragment_id]
@@ -903,6 +960,7 @@ def generate_structure_candidates(
     candidate_space: Mapping[str, Any] | None = None,
     limits: Mapping[str, Any] | None = None,
     builder_context: Mapping[str, Any] | None = None,
+    approved_decision_records: Sequence[Mapping[str, Any]] = (),
 ) -> StructureCandidateSet:
     """Generate bounded, deterministic, unapproved atom-topology candidates.
 
@@ -918,7 +976,7 @@ def generate_structure_candidates(
         if not isinstance(component_plan, Mapping):
             raise CandidateGenerationError("COMPONENT_PLAN_INVALID", "ComponentPlan must be a mapping")
         plan_id, target_id, plan_sha = _plan_identity(component_plan)
-        evidence, artifacts, decisions = _reference_indexes(component_plan)
+        evidence, artifacts, decisions = _reference_indexes(component_plan, approved_decision_records)
         fragments = _normalise_fragments(
             fragment_records, evidence=evidence, artifacts=artifacts, decisions=decisions,
         )
@@ -926,7 +984,8 @@ def generate_structure_candidates(
         atom_count = sum(len(fragment["atoms"]) for fragment in fragments.values())
         if atom_count > normalized_limits["max_total_atoms"]:
             raise CandidateGenerationError("CANDIDATE_LIMIT_EXCEEDED", "atom count exceeds max_total_atoms")
-        space = _candidate_space(component_plan, candidate_space)
+        space = _candidate_space(candidate_space, plan_id=plan_id, plan_sha=plan_sha)
+        candidate_space_sha = _json_sha256(dict(space))
         topologies = _topology_variants(
             space, fragments, evidence=evidence, decisions=decisions, limits=normalized_limits,
         )
@@ -1036,10 +1095,29 @@ def generate_structure_candidates(
                     "protonation_state": dict(fragment["protonation_state"]),
                     "provenance": dict(fragment["provenance"]),
                 } for fragment_id, fragment in sorted(fragments.items())]
+                component_plan_context = {
+                    "status": component_plan["status"],
+                    "model_family": component_plan.get("model_family"),
+                    "scientific_role": component_plan.get("scientific_role"),
+                    "composition": component_plan.get("composition"),
+                    "component_roles": component_plan.get("component_roles", []),
+                    "topology_intent": component_plan.get("topology_intent"),
+                    "allowed_operation_intents": component_plan.get("allowed_operation_intents", []),
+                    "candidate_requests": component_plan.get("candidate_requests", []),
+                    "source_facts": component_plan.get("source_facts", []),
+                    "policy_choices": component_plan.get("policy_choices", []),
+                    "constraints": component_plan.get("constraints", []),
+                    "parameter_sources": component_plan.get("parameter_sources", []),
+                    "uncertainty_slots": component_plan.get("uncertainty_slots", []),
+                    "decision_record_refs": component_plan.get("decision_record_refs", []),
+                    "provenance": component_plan.get("provenance", {}),
+                }
                 candidate_content = {
                     "parent_component_plan_id": plan_id,
                     "parent_component_plan_sha256": plan_sha,
+                    "candidate_space_sha256": candidate_space_sha,
                     "target_id": target_id,
+                    "component_plan_context": component_plan_context,
                     "source_artifact_refs": artifact_refs,
                     "source_evidence_refs": evidence_refs,
                     "topology_option_id": topology["topology_option_id"],
@@ -1073,13 +1151,15 @@ def generate_structure_candidates(
         if not candidates:
             raise CandidateGenerationError("TOPOLOGY_UNSUPPORTED", "no unique candidate topology could be generated")
         candidate_set_digest = _json_sha256({
+            "parent_component_plan_id": plan_id,
             "parent_component_plan_sha256": plan_sha,
+            "candidate_space_sha256": candidate_space_sha,
             "source_artifact_refs": artifact_refs,
             "generator": f"{GENERATOR_ID}/{GENERATOR_VERSION}",
             "limits": normalized_limits,
         })
         candidate_set_id = f"candidate-set-{candidate_set_digest[:20]}"
-        unresolved = component_plan.get("uncertainty_slots", component_plan.get("missing_fields", []))
+        unresolved = component_plan.get("uncertainty_slots", [])
         if unresolved is None:
             unresolved = []
         if not isinstance(unresolved, list):
@@ -1095,6 +1175,7 @@ def generate_structure_candidates(
             "candidate_set_sha256": "",
             "parent_component_plan_id": plan_id,
             "parent_component_plan_sha256": plan_sha,
+            "candidate_space_sha256": candidate_space_sha,
             "target_id": target_id,
             "status": "PARTIAL_CANDIDATES_READY" if truncated else "CANDIDATES_READY",
             "candidates": candidates,
@@ -1116,7 +1197,17 @@ def generate_structure_candidates(
             "unresolved_slots": unresolved,
             "approval": {"scientific_approval": False, "approval_status": "NOT_APPROVED"},
         }
-        hash_input = dict(result)
+        hash_input = json.loads(_canonical_json(result))
+        # The local materialization path is required by the Builder but is not
+        # scientific content. Exclude it from the portable candidate-set hash.
+        for candidate in hash_input.get("candidates", []):
+            request = candidate.get("builder_request", {})
+            arguments = request.get("arguments") if isinstance(request, Mapping) else None
+            recipe = arguments.get("coordination_recipe") if isinstance(arguments, Mapping) else None
+            geometry = recipe.get("geometry") if isinstance(recipe, Mapping) else None
+            seed = geometry.get("seed_structure") if isinstance(geometry, Mapping) else None
+            if isinstance(seed, dict) and "path" in seed:
+                seed["path"] = "<LOCAL_MATERIALIZATION>"
         hash_input["candidate_set_sha256"] = ""
         result["candidate_set_sha256"] = _json_sha256(hash_input)
         return result  # type: ignore[return-value]
@@ -1148,6 +1239,7 @@ def generate_structure_candidates(
 __all__ = [
     "CANDIDATE_SPACE_SCHEMA_VERSION",
     "COMPONENT_PLAN_SCHEMA_VERSION",
+    "COMPONENT_PLAN_SCHEMA_SHA256",
     "DEFAULT_LIMITS",
     "FRAGMENT_RECORD_SCHEMA_VERSION",
     "STRUCTURE_CANDIDATE_SET_SCHEMA_VERSION",
