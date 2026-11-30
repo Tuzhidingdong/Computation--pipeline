@@ -91,6 +91,10 @@ class SemanticTransport(Protocol):
     def __call__(self, request: Mapping[str, Any]) -> Any: ...
 
 
+class SemanticProviderResponseError(ValueError):
+    """The HTTPS request succeeded, but the provider response was unusable."""
+
+
 _OUTPUT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
@@ -426,8 +430,11 @@ def _environment_transport() -> tuple[SemanticTransport | None, list[str]]:
         with opener.open(req, timeout=30) as response:
             raw = response.read(131073)
             if len(raw) > 131072:
-                raise ValueError("semantic provider response exceeds 128 KiB")
-        decoded = json.loads(raw.decode("utf-8"))
+                raise SemanticProviderResponseError("semantic provider response exceeds 128 KiB")
+        try:
+            decoded = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise SemanticProviderResponseError("semantic provider returned invalid UTF-8 JSON") from exc
         return decoded
 
     return transport, []
@@ -822,6 +829,12 @@ def compile_component_plan(
     }
     try:
         raw = provider(request)
+    except SemanticProviderResponseError as exc:
+        return {
+            "status": "BLOCKED", "component_plan": None,
+            "blockers": [{"code": "SEMANTIC_OUTPUT_INVALID", "message": str(exc)}],
+            "provider": {"status": "FAILED", "kind": provider_kind},
+        }
     except (TimeoutError, urllib.error.URLError) as exc:
         return {
             "status": "BLOCKED", "component_plan": None,
