@@ -336,7 +336,7 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
                     "output_name": "geometry_candidate_set",
                     "data_type": "finite_cluster_candidate_set",
                     "format_id": "application/vnd.pipeline.finite-cluster-candidate-set+json",
-                    "schema_version": "1.0.0",
+                    "schema_version": "finite_cluster_candidate_set/1.0.0",
                     "validator_operation_id": "validate_finite_cluster_candidate_set",
                     "validator_status": "VERIFIED",
                     "provenance_requirements": [
