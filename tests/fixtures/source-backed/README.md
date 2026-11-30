@@ -13,4 +13,4 @@ The SDF header records ligand `1XP0_VDN_A_201`, states that the coordinates were
 
 This is a source-backed parser/lineage fixture, **not** a claim that this ligand is chemically compatible with a metal site in the target project. A single N atom is designated as a test-only allowed donor solely to exercise the explicit donor-map pathway. The donor designation is not a scientific conclusion, and the synthetic Cu partner is only a harness component. No geometry optimization or scientific approval occurs.
 
-The fixture is redistributed under the upstream BSD 3-Clause terms. The upstream copyright and license text are available at the immutable `rdkit/rdkit/license.txt` path.
+The fixture is redistributed under the upstream BSD 3-Clause terms. The complete upstream copyright notice, conditions and disclaimer are retained beside the fixture in `RDKit_LICENSE.txt`.
