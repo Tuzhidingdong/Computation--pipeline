@@ -32,6 +32,7 @@ _OWNER_FIELD_TOKENS = {
     "file", "filename", "source_document", "version", "budget",
     "baseline", "profile", "orientation_scope", "project_scope",
     "fragment_spin_count_resolution", "selected_fragment_spin_candidates",
+    "isolated_fragment_spin_candidate_count",
 }
 _SCIENCE_FIELD_TOKENS = {
     "model", "model_type", "model_family", "geometry", "shape",
@@ -1683,6 +1684,37 @@ def build_manifest_evidence_review(
                     if isinstance(entry, Mapping) and entry.get("evidence_id")
                 ]
             owner_match = any(_fields_match(item["field_path"], field_path) for item in owner_approvals)
+            if code == "WP1_FRAGMENT_SPIN_COUNT_MISMATCH":
+                mode_approval = next((
+                    item for item in owner_approvals
+                    if item["field_path"].endswith("wp1_fragment_spin_count_resolution")
+                ), None)
+                selected_approval = next((
+                    item for item in owner_approvals
+                    if item["field_path"].endswith("wp1_selected_fragment_spin_candidates")
+                ), None)
+                mode = mode_approval.get("selected_value") if mode_approval else None
+                selected = selected_approval.get("selected_value") if selected_approval else None
+                candidate_ids = raw.get("candidate_ids")
+                candidate_ids = candidate_ids if isinstance(candidate_ids, list) else []
+                if mode == "retain_all_six":
+                    spin_resolution_valid = (
+                        len(candidate_ids) == 6
+                        and isinstance(selected, list)
+                        and selected == candidate_ids
+                    )
+                elif mode == "select_four_explicitly":
+                    spin_resolution_valid = (
+                        isinstance(selected, list)
+                        and len(selected) == 4
+                        and len(set(selected)) == 4
+                        and set(selected).issubset(set(candidate_ids))
+                    )
+                else:
+                    spin_resolution_valid = False
+                owner_match = bool(
+                    mode_approval and selected_approval and spin_resolution_valid
+                )
             if any(token in code for token in ("BUILDER", "TOOL_UNAVAILABLE", "DEPENDENCY_UNAVAILABLE")):
                 category = "TOOL_UNAVAILABLE" if "UNAVAILABLE" in code else "IMPLEMENTATION_GAP"
                 blocking = False
