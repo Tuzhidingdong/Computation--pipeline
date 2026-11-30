@@ -4,6 +4,7 @@ from collections import Counter
 from copy import deepcopy
 import hashlib
 import importlib
+import inspect
 import json
 import re
 from pathlib import Path
@@ -2385,13 +2386,26 @@ def prepare_manifest_model_planning(
             "planning_input_sha256": canonical_sha256(planning_input),
             "manifest_sha256": manifest_sha,
         }
-    planner_result = recipe_planner(
-        planning_input,
-        capability_routes=capability_routes,
-        approved_decisions=approved_decisions,
-        semantic_context=semantic_context,
-        semantic_transport=semantic_transport,
+    planner_kwargs = {
+        "capability_routes": capability_routes,
+        "approved_decisions": approved_decisions,
+    }
+    # The public Task 2 API now accepts semantic context; preserve compatibility
+    # with established injected/third-party planners that still expose the
+    # original signature. Do not catch a TypeError raised inside the Planner.
+    try:
+        planner_parameters = inspect.signature(recipe_planner).parameters
+    except (TypeError, ValueError):
+        planner_parameters = {}
+    accepts_extra_kwargs = any(
+        parameter.kind == inspect.Parameter.VAR_KEYWORD
+        for parameter in planner_parameters.values()
     )
+    if "semantic_context" in planner_parameters or accepts_extra_kwargs:
+        planner_kwargs["semantic_context"] = semantic_context
+    if "semantic_transport" in planner_parameters or accepts_extra_kwargs:
+        planner_kwargs["semantic_transport"] = semantic_transport
+    planner_result = recipe_planner(planning_input, **planner_kwargs)
     if not isinstance(planner_result, Mapping):
         raise TypeError("Task 2 ModelRecipe planner must return a Mapping")
     planner_result = dict(planner_result)
