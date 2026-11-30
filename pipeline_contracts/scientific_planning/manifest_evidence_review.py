@@ -1547,7 +1547,41 @@ def build_manifest_evidence_review(
                 and canonical_sha256(approval["selected_value"]) == canonical_sha256(value)
                 for approval in owner_approvals
             )
-            if not source_valid:
+            accepted_decision = next((
+                item for item in approved_decisions
+                if _fields_match(str(item.get("subject") or ""), field_path)
+            ), None)
+            unresolved_science_definition = (
+                collection == "unresolved_definitions" and _is_science_field(field_path)
+            )
+            if unresolved_science_definition and accepted_decision is not None:
+                category = "SCIENTIFIC_DECISION_REQUIRED"
+                state = {
+                    "manifest_status": raw.get("status", "UNRESOLVED"),
+                    "decision_status": "APPROVED_BY_USER",
+                    "decision_record_id": accepted_decision.get("decision_id"),
+                    "resolution_status": "APPROVED_BY_USER",
+                }
+                why = (
+                    "This unresolved scientific definition is resolved by the exact child-Run "
+                    "APPROVED_BY_USER DecisionRecord. Its immutable Dossier, selected option, "
+                    "direct parent lineage and source EvidenceRefs were validated before review."
+                )
+                blocking = False
+            elif unresolved_science_definition:
+                category = "SCIENTIFIC_DECISION_REQUIRED"
+                state = {
+                    "manifest_status": raw.get("status", "UNRESOLVED"),
+                    "decision_status": "PENDING",
+                    "resolution_status": "SCIENTIFIC_DECISION_PENDING",
+                }
+                why = (
+                    "This is an unresolved scientific definition, not a source-backed fact. "
+                    "It requires literature/evidence comparison and an explicit Decision Dossier "
+                    "approval; no value is inferred from the missing field."
+                )
+                blocking = True
+            elif not source_valid:
                 category = "SOURCE_EVIDENCE_MISSING"
                 state = {"manifest_status": raw.get("status", "UNRESOLVED")}
                 why = "Structured record lacks a complete, current EvidenceRef set; its meaning and source cannot be confirmed."
@@ -1577,7 +1611,7 @@ def build_manifest_evidence_review(
                 extra={"source_manifest_path": path, "raw_record": deepcopy(dict(raw))},
             ))
             seen_paths.add(path)
-            if category == "SOURCE_EVIDENCE_MISSING" and _is_science_field(field_path):
+            if category in {"SOURCE_EVIDENCE_MISSING", "SCIENTIFIC_DECISION_REQUIRED"} and _is_science_field(field_path):
                 proposal = _proposal_from_candidates(field_path, [], refs_by_id=refs_by_id)
                 proposal["evidence_ids"] = list(ids)
                 proposal["source_evidence_refs"] = [
