@@ -160,11 +160,29 @@ class StructureCandidateSetModel:
         required = (
             "candidate_set_id", "candidate_set_sha256",
             "parent_component_plan_id", "parent_component_plan_sha256",
+            "component_plan_schema_blob_sha", "candidate_space_sha256",
+            "candidate_space_schema_blob_sha", "fragment_record_schema_blob_sha",
             "target_id", "status", "candidates", "generation",
         )
         missing = [name for name in required if name not in value]
         if missing:
             raise ValueError(f"StructureCandidateSet missing required fields: {missing}")
+        pinned_schema_blobs = {
+            "component_plan_schema_blob_sha": COMPONENT_PLAN_SCHEMA_BLOB_SHA,
+            "candidate_space_schema_blob_sha": CANDIDATE_SPACE_SCHEMA_BLOB_SHA,
+            "fragment_record_schema_blob_sha": FRAGMENT_RECORD_SCHEMA_BLOB_SHA,
+        }
+        mismatched = {
+            name: value.get(name) for name, expected in pinned_schema_blobs.items()
+            if value.get(name) != expected
+        }
+        if mismatched:
+            raise ValueError(f"StructureCandidateSet schema blob pins do not match this model: {mismatched}")
+        if value.get("status") in {"CANDIDATES_READY", "PARTIAL_CANDIDATES_READY"}:
+            for name in ("candidate_set_sha256", "parent_component_plan_sha256", "candidate_space_sha256"):
+                digest = value.get(name)
+                if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
+                    raise ValueError(f"StructureCandidateSet {name} must be a SHA-256 for a ready result")
         return cls(dict(value))
 
     def to_dict(self) -> dict[str, Any]:
@@ -1390,6 +1408,11 @@ __all__ = [
     "DEFAULT_LIMITS",
     "STRUCTURE_CANDIDATE_SET_SCHEMA_VERSION",
     "CandidateGenerationError",
+    "CandidateAtom",
+    "CandidateBond",
+    "CoordinationEdge",
+    "Provenance",
+    "StructureCandidate",
     "StructureCandidateSet",
     "StructureCandidateSetModel",
     "generate_structure_candidates",
