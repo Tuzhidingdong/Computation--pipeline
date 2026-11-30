@@ -402,6 +402,28 @@ def _preflight(recipe: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | N
             "message": f"ModelRecipe status {recipe_status!r} is not executable.",
         }]
 
+    if recipe.get("schema_version") == "1.1.0":
+        # The legacy executor does not yet resolve STEP_OUTPUT bindings,
+        # materialize branch/fan-in dataflow, or emit per-step DAG receipts.
+        # Never fall back to the old sequential loop for a typed DAG.
+        try:
+            from .contracts import validate_object
+            validate_object(recipe, "ModelRecipe")
+        except (TypeError, ValueError) as exc:
+            return [], FAILED_VALIDATION, [{
+                "code": "MODEL_RECIPE_DAG_INVALID",
+                "message": str(exc),
+            }]
+        return [], IMPLEMENTATION_GAP, [{
+            "code": "MODEL_RECIPE_DAG_EXECUTOR_NOT_INTEGRATED",
+            "message": (
+                "ModelRecipe v1.1.0 passed schema/semantic validation, but the current "
+                "structure-generation executor does not yet materialize typed STEP_OUTPUT "
+                "bindings or persist per-step DAG receipts. No provider or filesystem side "
+                "effect was started."
+            ),
+        }]
+
     steps = recipe.get("construction_steps")
     if not isinstance(steps, list) or not steps:
         return [], IMPLEMENTATION_GAP, [{
