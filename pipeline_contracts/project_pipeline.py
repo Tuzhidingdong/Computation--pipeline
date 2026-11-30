@@ -1098,9 +1098,33 @@ class ProjectPipeline:
         revision_root = self._run_root(run_id) / "structure_selections"
         revision_root.mkdir(parents=True, exist_ok=True)
         prior_revisions = sorted(revision_root.glob("selection_revision_*.json"))
+        mode = str(mode).upper()
         requested_ids = list(target_ids)
+
+        def reuse_selection(selection: Mapping[str, Any]) -> dict:
+            selected = set(selection.get("selected_target_ids") or [])
+            return {
+                "status": "SELECTION_REUSED",
+                "project_run_id": run_id,
+                "selection_path": str(self._run_root(run_id) / "structure_selection.json"),
+                "revision_path": str(prior_revisions[-1]),
+                "selection": dict(selection),
+                "selected_targets": [
+                    {
+                        "target_id": item["target_id"], "name": item["name"],
+                        "role": item["role"], "model_family": item.get("model_family"),
+                        "composition": item.get("composition"), "atom_count": item.get("atom_count"),
+                        "status": item.get("status"), "blocking_reasons": item.get("blocking_reasons", []),
+                    }
+                    for item in inventory["targets"] if item["target_id"] in selected
+                ],
+                "builder_invoked": False,
+                "artifact_registered": False,
+                "idempotent_reuse": True,
+            }
+
         if append:
-            if str(mode).upper() != "SPECIFIED":
+            if mode != "SPECIFIED":
                 raise ValueError("append selection requires mode='SPECIFIED'; use an explicit replacement for ALL")
             if prior_revisions:
                 current = self.validate_structure_selection(run_id)["selection"]
@@ -1108,25 +1132,7 @@ class ProjectPipeline:
                     list(current.get("selected_target_ids") or []) + requested_ids
                 ))
                 if requested_ids == list(current.get("selected_target_ids") or []):
-                    return {
-                        "status": "SELECTION_REUSED",
-                        "project_run_id": run_id,
-                        "selection_path": str(self._run_root(run_id) / "structure_selection.json"),
-                        "revision_path": str(prior_revisions[-1]),
-                        "selection": current,
-                        "selected_targets": [
-                            {
-                                "target_id": item["target_id"], "name": item["name"],
-                                "role": item["role"], "model_family": item.get("model_family"),
-                                "composition": item.get("composition"), "atom_count": item.get("atom_count"),
-                                "status": item.get("status"), "blocking_reasons": item.get("blocking_reasons", []),
-                            }
-                            for item in inventory["targets"] if item["target_id"] in set(requested_ids)
-                        ],
-                        "builder_invoked": False,
-                        "artifact_registered": False,
-                        "idempotent_reuse": True,
-                    }
+                    return reuse_selection(current)
             mode = "SPECIFIED"
         if mode == "SPECIFIED" and set(requested_ids) == {
             str(item.get("target_id")) for item in inventory.get("targets", [])
@@ -1135,6 +1141,26 @@ class ProjectPipeline:
             # Selection schema intentionally forbids a redundant full SPECIFIED list.
             mode = "ALL"
             requested_ids = []
+
+        if _stage_status(self.lifecycle, run_id, "MODEL_ARTIFACT_FREEZE") == "COMPLETED":
+            if not prior_revisions:
+                raise RuntimeError(
+                    "MODEL_ARTIFACT_FREEZE is complete but no retained Selection exists; "
+                    "refusing to create a new Selection lineage"
+                )
+            frozen_selection = self.validate_structure_selection(run_id)["selection"]
+            proposed_ids = (
+                [str(item.get("target_id")) for item in inventory.get("targets", [])]
+                if mode == "ALL" else list(requested_ids)
+            )
+            if mode not in {"ALL", "SPECIFIED"}:
+                raise ValueError("selection mode must be ALL or SPECIFIED")
+            if set(proposed_ids) == set(frozen_selection.get("selected_target_ids") or []):
+                return reuse_selection(frozen_selection)
+            raise RuntimeError(
+                "Structure selection is immutable after MODEL_ARTIFACT_FREEZE; "
+                "start a new Project Run to change selected targets"
+            )
         revision = int(prior_revisions[-1].stem.rsplit("_", 1)[-1]) + 1 if prior_revisions else 1
         selection = create_selection_record(
             inventory, mode=mode, target_ids=requested_ids,
@@ -2193,7 +2219,10 @@ class ProjectPipeline:
         from collections import Counter
 
         from .scientific_planning.bundle import canonical_sha256
-        from .scientific_planning.planning_orchestrator import prepare_manifest_model_planning
+        from .scientific_planning.planning_orchestrator import (
+            _candidate_topology_review_contract,
+            prepare_manifest_model_planning,
+        )
 
         if _stage_status(self.lifecycle, run_id, "EVIDENCE_REVIEW") != "COMPLETED":
             raise RuntimeError("model generation requires completed Manifest evidence review")
@@ -2572,25 +2601,44 @@ class ProjectPipeline:
                 elif isinstance(topology_record, Mapping):
                     supplied_topology = dict(topology_record)
 
-                validation_contract = recipe.get("validation_contract") or {}
-                topology_evidence_status = str(
-                    validation_contract.get("topology_evidence_status") or "NOT_ESTABLISHED"
-                ).upper()
-                topology_confirmed = (
-                    topology_evidence_status == "CONFIRMED"
-                    and isinstance(topology_record, Mapping)
-                    and isinstance(topology_record.get("bonds"), list)
+                # Task 4 is the execution path used by target-scoped child Runs.
+                # Reapply the same evidence + atom-identity contract used by the
+                # non-deferred Planning path; a planner's CONFIRMED flag alone is
+                # not sufficient to establish chemical topology.
+                manifest = self.lifecycle.manifest(run_id)
+                confirmed_evidence_ids = {
+                    str(evidence_id)
+                    for confirmation in manifest.get("confirmations", [])
+                    if isinstance(confirmation, Mapping)
+                    for evidence_id in confirmation.get("evidence_ids", [])
+                    if evidence_id
+                }
+                planning_input = planning_flow.get("planning_input")
+                if not isinstance(planning_input, Mapping):
+                    raise ValueError("Task 1 planning input is required for topology evidence validation")
+                raw_evidence_refs = planning_input.get("evidence_refs")
+                if not isinstance(raw_evidence_refs, list):
+                    raise ValueError("Task 1 planning input evidence_refs must be a list")
+                confirmed_manifest_refs = [
+                    dict(item) for item in raw_evidence_refs
+                    if isinstance(item, Mapping)
+                    and str(item.get("evidence_id") or "") in confirmed_evidence_ids
+                ]
+                topology_contract = _candidate_topology_review_contract(
+                    recipe,
+                    {"arrays": {"atom_id": atom_ids}, "species": symbols},
+                    confirmed_manifest_refs,
                 )
+                topology_evidence_status = str(
+                    topology_contract.get("topology_evidence_status") or "NOT_ESTABLISHED"
+                ).upper()
+                topology_confirmed = topology_contract.get("topology_status") == "ESTABLISHED"
                 if topology_confirmed:
                     topology = dict(topology_record)
+                    topology["source_evidence_refs"] = list(
+                        topology_contract.get("topology_source_evidence_refs") or []
+                    )
                     bonds = topology["bonds"]
-                    for bond in bonds:
-                        if not isinstance(bond, Mapping):
-                            raise ValueError(f"{candidate_id}: source-backed topology bond record is malformed")
-                        first = str(bond.get("atom1") or "")
-                        second = str(bond.get("atom2") or "")
-                        if first not in atom_ids or second not in atom_ids:
-                            raise ValueError(f"{candidate_id}: source-backed topology references an atom_id absent from the structure file")
                     topology_status = "ESTABLISHED"
                 else:
                     # Coordinates do not establish chemical connectivity. A Builder
@@ -2601,6 +2649,9 @@ class ProjectPipeline:
                         "status": "NOT_ESTABLISHED",
                         "bonds": [],
                         "interpretation": "No bond graph is asserted; topology was not inferred from coordinates.",
+                        "validation_diagnostics": list(
+                            topology_contract.get("topology_review_diagnostics") or []
+                        ),
                     }
                     if supplied_topology is not None:
                         topology["unverified_builder_output"] = dict(supplied_topology)
