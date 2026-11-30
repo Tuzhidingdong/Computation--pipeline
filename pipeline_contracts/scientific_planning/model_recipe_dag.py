@@ -565,31 +565,56 @@ def build_fragment_first_steps(
     values_by_operation = dict(parameter_values or {})
     sources_by_operation = dict(parameter_sources or {})
 
+    required_elements = set(requested_elements or [])
+
+    def descriptor_is_scope_verified(descriptor: Mapping[str, Any]) -> bool:
+        supported = descriptor.get("supported_elements") or {}
+        declared = set(supported.get("elements") or [])
+        dependencies = descriptor.get("dependencies") or []
+        contract_outputs = descriptor.get("output_contract") or []
+        return bool(
+            descriptor.get("integration_status") == "VERIFIED_FOR_SCOPE"
+            and descriptor.get("execution_status") in {"AVAILABLE", "EXECUTABLE"}
+            and descriptor.get("license_status") == "VERIFIED"
+            and descriptor.get("applicability_status") == "VERIFIED"
+            and descriptor.get("source_evidence_status") == "VERIFIED"
+            and bool(descriptor.get("source_evidence_refs"))
+            and supported.get("status") == "VERIFIED"
+            and required_elements.issubset(declared)
+            and descriptor.get("geometry_applicability_status") == "VERIFIED"
+            and (geometry_type is None or geometry_type in set(descriptor.get("geometry_types") or []))
+            and descriptor.get("platform_applicability_status") == "VERIFIED"
+            and (platform is None or platform in set(descriptor.get("platforms") or []))
+            and all(isinstance(dep, Mapping) and dep.get("status") == "VERIFIED" for dep in dependencies)
+            and len(contract_outputs) == 1
+            and contract_outputs[0].get("validator_status") == "VERIFIED"
+        )
+
     energy_descriptors = by_operation.get("evaluate_physical_energy", [])
     energy = energy_descriptors[0] if len(energy_descriptors) == 1 else None
-    supported_elements = (energy or {}).get("supported_elements") or {}
-    declared_elements = set(supported_elements.get("elements") or [])
-    required_elements = set(requested_elements or [])
-    energy_geometry_types = set((energy or {}).get("geometry_types") or [])
-    energy_platforms = set((energy or {}).get("platforms") or [])
-    energy_dependencies = (energy or {}).get("dependencies") or []
+    energy_output_contracts = (energy or {}).get("output_contract") or []
     energy_verified = bool(
         energy
-        and energy.get("integration_status") == "VERIFIED_FOR_SCOPE"
-        and energy.get("execution_status") in {"AVAILABLE", "EXECUTABLE"}
-        and energy.get("license_status") == "VERIFIED"
-        and energy.get("applicability_status") == "VERIFIED"
-        and energy.get("source_evidence_status") == "VERIFIED"
-        and bool(energy.get("source_evidence_refs"))
-        and supported_elements.get("status") == "VERIFIED"
-        and required_elements.issubset(declared_elements)
-        and energy.get("geometry_applicability_status") == "VERIFIED"
-        and (geometry_type is None or geometry_type in energy_geometry_types)
-        and energy.get("platform_applicability_status") == "VERIFIED"
-        and (platform is None or platform in energy_platforms)
+        and descriptor_is_scope_verified(energy)
+        and energy.get("capability_id")
+        and energy.get("source_evidence_refs")
         and bool(method_context_confirmed)
-        and all(isinstance(dep, Mapping) and dep.get("status") == "VERIFIED" for dep in energy_dependencies)
+        and len(energy_output_contracts) == 1
+        and energy_output_contracts[0].get("output_name") == "energy_evaluations"
+        and energy_output_contracts[0].get("data_type") == "energy_evaluation_collection"
+        and energy_output_contracts[0].get("format_id") == "application/vnd.pipeline.energy-evaluation-collection+json"
+        and energy_output_contracts[0].get("validator_operation_id") == "validate_energy_evaluation_receipt"
+        and energy_output_contracts[0].get("validator_status") == "VERIFIED"
     )
+    if energy_verified:
+        required_operations = [item["operation_id"] for item in _STAGE_SPECS]
+        if include_discovery:
+            required_operations.insert(0, "discover_standard_structure_sources")
+        for required_operation in required_operations:
+            candidates = by_operation.get(required_operation, [])
+            if len(candidates) != 1 or not descriptor_is_scope_verified(candidates[0]):
+                energy_verified = False
+                break
 
     specs = [deepcopy(item) for item in _STAGE_SPECS]
     if not include_discovery:
@@ -769,7 +794,7 @@ def build_fragment_first_steps(
         input_bindings: list[dict[str, Any]] = []
         input_specs = list(spec["inputs"])
         if operation_id == "resolve_source_artifacts" and not include_discovery:
-            input_specs = [("source_artifact", "DATA_ANALYSIS_ARTIFACT", None)]
+            input_specs = [("source_artifact_refs", "DATA_ANALYSIS_ARTIFACT", None)]
         for input_name, source_kind, source_ref in input_specs:
             if source_kind == "STEP_OUTPUT":
                 producer_id, output_name = str(source_ref).split(".", 1)
@@ -811,7 +836,7 @@ def build_fragment_first_steps(
                         "source_kind": "MANIFEST_EVIDENCE",
                         "source_ref": evidence_id,
                         "data_type": "source_evidence_ref",
-                        "expected_format_id": "application/json",
+                        "expected_format_id": "application/vnd.pipeline.evidence-ref+json",
                     })
 
         params = deepcopy(values_by_operation.get(operation_id) or {})
