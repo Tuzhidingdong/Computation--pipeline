@@ -1392,7 +1392,7 @@ def plan_model_recipe_from_context(
             "source_evidence_refs": evidence_refs,
             "pipeline_decision_ids": [item["decision_id"] for item in decision_records],
             "builder_derived_data": "NONE; no builder is invoked by this planner",
-            "planner": "pipeline.model_recipe_planner/1.0.0",
+            "planner": f"pipeline.model_recipe_planner/{MODEL_RECIPE_DAG_VERSION if model_type == 'COORDINATION_COMPLEX' else '1.0.0'}",
             "planning_input_sha256": canonical_sha256(planning_input),
         },
     }
