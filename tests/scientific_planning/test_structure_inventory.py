@@ -571,10 +571,11 @@ def test_target_scoped_orchestrator_isolates_selection_and_reuses_children_on_ap
         child_manifest = pipeline.lifecycle.manifest(child_id)
         assert len(child_manifest["systems"]) == 1
         assert child_manifest["systems"][0]["name"] == "Cu isolated fragment"
-        projection = child_manifest["target_scope_projection"]
+        projection = json.loads((pipeline._run_root(child_id) / "revision.json").read_text(encoding="utf-8"))["target_scope_projection"]
         assert projection["parent_project_run_id"] == run_id
         assert projection["parent_manifest_sha256"] == hashlib.sha256(manifest_path.read_bytes()).hexdigest()
         assert projection["parent_inventory_sha256"] == inventory["inventory_sha256"]
+        assert {item["evidence_id"] for item in child_manifest["evidence"]} == {"ev-cu"}
         assert pipeline.store._db.execute("SELECT COUNT(*) FROM workflow_runs").fetchone()[0] == 0
 
         reused = pipeline._generate_target_scoped_manifest_candidates(
