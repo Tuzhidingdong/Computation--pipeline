@@ -30,6 +30,14 @@ ALLOWED_SYMMETRIES = {
 MAX_CANDIDATES = 500
 MAX_GROUPS = 30
 MAX_ENUMERATION_ASSIGNMENTS = 100_000
+MAX_TRAJECTORY_FRAMES = MAX_CANDIDATES
+MAX_TRAJECTORY_BYTES = 64 * 1024 * 1024
+MAX_WORKING_MEMORY_BYTES = 128 * 1024 * 1024
+TRAJECTORY_FRAME_FIXED_BYTES = 4 * 1024
+TRAJECTORY_BYTES_PER_ATOM = 512
+RETAINED_FRAME_FIXED_BYTES = 16 * 1024
+RETAINED_FRAME_BYTES_PER_ATOM = 2 * 1024
+RETAINED_FRAME_BYTES_PER_ATOM_PAIR = 64
 
 
 def _iter_trajectory_frames(path: Path):
@@ -138,6 +146,125 @@ def _count_group_assignments(group_sizes: list[int], totals: tuple[int, ...], li
         return total
 
     return count(0, totals)
+
+
+def _bounded_binomial(n: int, k: int, limit: int) -> int:
+    """Return min(C(n, k), limit + 1) without constructing an unbounded integer."""
+    if n < 0 or k < 0 or k > n or limit < 0:
+        return limit + 1
+    k = min(k, n - k)
+    result = 1
+    for index in range(1, k + 1):
+        result = result * (n - k + index) // index
+        if result > limit:
+            return limit + 1
+    return result
+
+
+def _count_site_assignment_upper_bound(
+    eligible_site_count: int,
+    eligible_counts: Mapping[str, int],
+    limit: int = MAX_ENUMERATION_ASSIGNMENTS,
+) -> int:
+    """Bound ACAT group assignments by all exact element assignments to sites.
+
+    Treating every eligible site as an independent singleton can only increase
+    the number of assignments relative to ACAT's indivisible symmetry groups.
+    The result saturates at limit + 1, avoiding huge intermediate integers.
+    """
+    counts = list(eligible_counts.values())
+    if (
+        eligible_site_count < 1
+        or not counts
+        or any(isinstance(value, bool) or not isinstance(value, int) or value < 1 for value in counts)
+        or sum(counts) != eligible_site_count
+        or limit < 1
+    ):
+        return limit + 1
+
+    remaining = eligible_site_count
+    assignments = 1
+    for count in counts[:-1]:
+        factor = _bounded_binomial(remaining, count, limit // assignments)
+        if factor > limit // assignments:
+            return limit + 1
+        assignments *= factor
+        remaining -= count
+    return assignments
+
+
+def _estimate_generation_budget(
+    atom_count: int,
+    eligible_site_count: int,
+    eligible_counts: Mapping[str, int],
+    max_candidates: int,
+) -> dict[str, Any]:
+    """Fail-closed preflight for assignment search, trajectory disk and RAM."""
+    assignment_upper_bound = _count_site_assignment_upper_bound(
+        eligible_site_count, eligible_counts
+    )
+    if assignment_upper_bound > MAX_ENUMERATION_ASSIGNMENTS:
+        return {
+            "accepted": False,
+            "reason": (
+                "pre-generation resource budget rejected: conservative exact-site "
+                f"assignment upper bound exceeds {MAX_ENUMERATION_ASSIGNMENTS}"
+            ),
+            "assignment_upper_bound": assignment_upper_bound,
+        }
+
+    frame_limit = min(max_candidates, assignment_upper_bound, MAX_TRAJECTORY_FRAMES)
+    estimated_bytes_per_frame = (
+        TRAJECTORY_FRAME_FIXED_BYTES + TRAJECTORY_BYTES_PER_ATOM * atom_count
+    )
+    estimated_trajectory_bytes = frame_limit * estimated_bytes_per_frame
+    # Account for retained ASE snapshots, per-candidate mappings and a dense
+    # worst-case neighbor graph used by the WL comparator. Python integers make
+    # these estimates overflow-safe even for adversarial atom counts.
+    estimated_memory_per_frame = (
+        RETAINED_FRAME_FIXED_BYTES
+        + RETAINED_FRAME_BYTES_PER_ATOM * atom_count
+        + RETAINED_FRAME_BYTES_PER_ATOM_PAIR * atom_count * atom_count
+    )
+    estimated_working_memory_bytes = frame_limit * estimated_memory_per_frame
+
+    if frame_limit < 1:
+        return {
+            "accepted": False,
+            "reason": "pre-generation resource budget rejected: no exact assignments are available",
+            "assignment_upper_bound": assignment_upper_bound,
+        }
+    if estimated_trajectory_bytes > MAX_TRAJECTORY_BYTES:
+        return {
+            "accepted": False,
+            "reason": (
+                "pre-generation resource budget rejected: estimated trajectory "
+                f"{estimated_trajectory_bytes} bytes exceeds {MAX_TRAJECTORY_BYTES} bytes"
+            ),
+            "assignment_upper_bound": assignment_upper_bound,
+        }
+    if estimated_working_memory_bytes > MAX_WORKING_MEMORY_BYTES:
+        return {
+            "accepted": False,
+            "reason": (
+                "pre-generation resource budget rejected: estimated working memory "
+                f"{estimated_working_memory_bytes} bytes exceeds {MAX_WORKING_MEMORY_BYTES} bytes"
+            ),
+            "assignment_upper_bound": assignment_upper_bound,
+        }
+
+    return {
+        "accepted": True,
+        "assignment_upper_bound": assignment_upper_bound,
+        "frame_limit": frame_limit,
+        "estimated_bytes_per_frame": estimated_bytes_per_frame,
+        "estimated_trajectory_bytes": estimated_trajectory_bytes,
+        "max_trajectory_bytes": MAX_TRAJECTORY_BYTES,
+        "estimated_memory_per_frame": estimated_memory_per_frame,
+        "estimated_working_memory_bytes": estimated_working_memory_bytes,
+        "max_working_memory_bytes": MAX_WORKING_MEMORY_BYTES,
+        "max_trajectory_frames": MAX_TRAJECTORY_FRAMES,
+    }
 
 
 def build_multielement_cluster_orderings(
@@ -249,6 +376,16 @@ def build_multielement_cluster_orderings(
     if len(eligible_counts) < 2:
         return _problem("eligible sites must admit at least two elements; no multi-element ordering would be generated")
 
+    # This is deliberately before importing/constructing the ACAT generator and
+    # before creating a temporary directory or trajectory. The singleton-site
+    # multinomial is a conservative upper bound on assignments ACAT can see
+    # after symmetry-equivalent sites are grouped.
+    resource_budget = _estimate_generation_budget(
+        len(seed_atoms), len(indices), eligible_counts, max_candidates
+    )
+    if not resource_budget.get("accepted"):
+        return _problem(resource_budget.get("reason", "pre-generation resource budget rejected"))
+
     # Preserve source atom identity if present; otherwise establish a stable,
     # explicit identity from the verified template SHA and original atom index.
     if "atom_id" in seed_atoms.arrays:
@@ -307,9 +444,10 @@ def build_multielement_cluster_orderings(
         # ACAT 2.0.3's run(unique=True) stores repeated references to one
         # mutable Atoms object in its internal de-duplication list. That makes
         # later candidates compare against the same mutated object and vanish.
-        # Enumerate every bounded systematic assignment, then apply ACAT's own
-        # WL graph comparator to independent trajectory snapshots here.
-        generator.run(max_gen=assignment_count, mode="systematic", unique=False, verbose=False)
+        # The preflight bounds the assignment space and maximum raw frame count.
+        # Apply WL-equivalent deduplication to independent trajectory frames.
+        generation_frame_limit = min(resource_budget["frame_limit"], assignment_count)
+        generator.run(max_gen=generation_frame_limit, mode="systematic", unique=False, verbose=False)
         if not trajectory_path.is_file():
             return _problem("ACAT completed without writing an ordering trajectory")
 
@@ -322,6 +460,10 @@ def build_multielement_cluster_orderings(
         frames_seen = 0
         for frame_index, frame in frames:
             frames_seen = frame_index
+            if frame_index > generation_frame_limit:
+                return _problem(
+                    "ACAT wrote more trajectory frames than the preflight max_gen resource bound"
+                )
             if len(frame) != len(indices):
                 return _problem("ACAT candidate atom count differs from the eligible-site template")
             if frame.get_chemical_symbols() == eligible.get_chemical_symbols():
@@ -436,6 +578,9 @@ def build_multielement_cluster_orderings(
                 "status": "PASS",
                 "candidate_count": len(candidates),
                 "systematic_assignment_space": assignment_count,
+                "raw_trajectory_frame_limit": generation_frame_limit,
+                "raw_trajectory_frames_seen": frames_seen,
+                "resource_budget": resource_budget,
                 "symmetry_group_count": len(groups),
                 "exact_composition_checked_for_every_candidate": True,
                 "seed_geometry_preserved": True,
@@ -462,7 +607,12 @@ def build_multielement_cluster_orderings(
                     "max_candidates": max_candidates,
                     "unique": True,
                     "acat_run_unique_flag": False,
-                    "unique_deduplication": "ACAT_WLGraphComparator_on_independent_trajectory_frames",
+                    "unique_deduplication": (
+                        "WL-equivalent deduplication using ACAT WLGraphComparator "
+                        "on independent trajectory frames; not exact graph-isomorphism proof"
+                    ),
+                    "deduplication_semantics": "WL-equivalent",
+                    "max_gen": generation_frame_limit,
                     "max_groups": MAX_GROUPS,
                     "max_systematic_assignments": MAX_ENUMERATION_ASSIGNMENTS,
                     "random_seed": None,
@@ -472,8 +622,10 @@ def build_multielement_cluster_orderings(
                     [int(indices[local_index]) for local_index in group] for group in groups
                 ],
                 "systematic_assignment_space": assignment_count,
-                "systematic_assignments_generated": assignment_count,
+                "systematic_assignments_requested": generation_frame_limit,
+                "systematic_assignments_generated": frames_seen,
                 "candidate_frames_examined_for_unique_bound": frames_seen,
+                "resource_budget": resource_budget,
                 "asap3_used": False,
                 "scientific_boundary": (
                     "Chemical-site ordering only. No seed geometry construction, coordinate relaxation, "
