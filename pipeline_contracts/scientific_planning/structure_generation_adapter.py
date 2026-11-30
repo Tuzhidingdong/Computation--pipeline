@@ -227,7 +227,9 @@ def _declared_capability_matches(
 
 
 def _map_builder_arguments(
-    operation: str, raw_parameters: Mapping[str, Any]
+    operation: str,
+    raw_parameters: Mapping[str, Any],
+    operation_descriptor_ref: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any] | None, str | None]:
     values = dict(raw_parameters)
     nested = values.pop("arguments", _MISSING)
@@ -240,6 +242,47 @@ def _map_builder_arguments(
         values = dict(nested)
     for key in reserved:
         values.pop(key, None)
+
+    # Recipe parameter names are stable/canonical. Builder keyword names are
+    # adapter contracts and are resolved only from the exact pinned descriptor.
+    if operation == "build_finite_metal_cluster":
+        if isinstance(operation_descriptor_ref, Mapping):
+            from pipeline_contracts.model_plugins.structure.operation_policy import (
+                load_operation_descriptor,
+                operation_descriptor_ref as make_descriptor_ref,
+            )
+            version = operation_descriptor_ref.get("descriptor_version")
+            if not isinstance(version, str) or not version:
+                return None, "finite-cluster operation_descriptor_ref requires descriptor_version"
+            try:
+                descriptor = load_operation_descriptor(operation, version)
+            except (LookupError, TypeError, ValueError) as exc:
+                return None, f"could not load pinned finite-cluster operation descriptor: {exc}"
+            if make_descriptor_ref(descriptor) != dict(operation_descriptor_ref):
+                return None, "finite-cluster operation_descriptor_ref does not match the registered descriptor"
+            contract = descriptor.get("parameter_contract")
+            if not isinstance(contract, Mapping):
+                return None, "pinned finite-cluster descriptor has no parameter_contract"
+            for recipe_parameter, parameter_contract in contract.items():
+                if not isinstance(parameter_contract, Mapping):
+                    return None, f"descriptor parameter contract for {recipe_parameter!r} is invalid"
+                builder_parameter = parameter_contract.get("builder_parameter")
+                if not isinstance(builder_parameter, str) or not builder_parameter:
+                    return None, f"descriptor parameter contract for {recipe_parameter!r} has no Builder keyword"
+                if recipe_parameter not in values:
+                    continue
+                recipe_value = values.pop(recipe_parameter)
+                if builder_parameter in values and values[builder_parameter] != recipe_value:
+                    return None, (
+                        f"canonical Recipe parameter {recipe_parameter!r} conflicts with "
+                        f"Builder keyword {builder_parameter!r}"
+                    )
+                values[builder_parameter] = recipe_value
+        elif "vacuum_padding_per_side_angstrom" in values:
+            return None, (
+                "canonical vacuum_padding_per_side_angstrom requires a pinned "
+                "operation_descriptor_ref to resolve its Builder keyword"
+            )
 
     def take(primary: str, alternate: str) -> Any:
         if primary in values:
@@ -464,7 +507,9 @@ def _preflight(recipe: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | N
         if not isinstance(raw_parameters, Mapping):
             diagnostics.append({"code": "BUILDER_ARGUMENTS_MISSING", "message": f"{step_id}: parameters/arguments must be a Mapping."})
             continue
-        args, mapping_error = _map_builder_arguments(operation, raw_parameters)
+        args, mapping_error = _map_builder_arguments(
+            operation, raw_parameters, raw_step.get("operation_descriptor_ref")
+        )
         if mapping_error or not isinstance(args, Mapping):
             diagnostics.append({"code": "BUILDER_ARGUMENTS_INVALID", "message": f"{step_id}: {mapping_error or 'Builder arguments could not be mapped'}."})
             continue
@@ -902,8 +947,14 @@ def _execute_model_recipe_dag(
             if input_name in arguments and arguments[input_name] != record:
                 raise ValueError(f"input binding {input_name!r} conflicts with an explicit step parameter")
             arguments[input_name] = dict(record)
+        operation = str(step["operation_id"])
+        builder_arguments, mapping_error = _map_builder_arguments(
+            operation, arguments, step.get("operation_descriptor_ref")
+        )
+        if mapping_error or not isinstance(builder_arguments, Mapping):
+            raise ValueError(mapping_error or "Builder arguments could not be mapped")
         return MODEL_PLUGIN_REGISTRY.invoke(
-            str(step["operation_id"]), arguments, output_dir=step_dir
+            operation, dict(builder_arguments), output_dir=step_dir
         )
 
     def invoke_validator(output_binding, output_record, step_dir):
