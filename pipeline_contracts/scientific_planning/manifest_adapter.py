@@ -41,7 +41,7 @@ _TASK_COUNT_TERMS = ("count", "number", "total", "candidate", "orientation", "st
 _CONSTRAINT_TERMS = ("constraint", "prohibited", "forbidden", "must_not", "excluded")
 
 _KNOWN_MANIFEST_KEYS = {
-    "schema_version", "project", "sections", "systems", "models", "method",
+    "schema_version", "project", "sections", "systems", "models", "model_targets", "method",
     "tasks", "task_count_claims", "dependencies", "input_outputs", "resources",
     "scientific_constraints", "claims", "unresolved_definitions",
     "unresolved_structured_fields", "field_provenance", "profile_overlay",
