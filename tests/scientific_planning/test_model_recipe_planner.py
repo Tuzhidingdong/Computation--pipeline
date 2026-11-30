@@ -362,6 +362,8 @@ def test_mapping_valued_composition_topology_and_builder_parameters_are_preserve
     recipe = result["model_recipe"]
     assert recipe["composition"] == {"Cu": 1, "Sn": 1}
     assert recipe["topology"] == {"description": "source-backed bulk connectivity not yet normalized"}
+    assert recipe["validation_contract"]["topology_evidence_status"] == "CONFIRMED"
+    assert recipe["validation_contract"]["topology_source_evidence_refs"] == [_evidence()]
     parameters = recipe["construction_steps"][0]["parameters"]
     assert parameters["source_artifact_ref"]["object_id"] == "synthetic-bulk-artifact"
     assert parameters["miller_index"] == [1, 1, 1]
