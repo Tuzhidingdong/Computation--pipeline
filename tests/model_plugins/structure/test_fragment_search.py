@@ -55,7 +55,7 @@ def _write_stk_fragment_sources(root: Path):
         ("cu", make_metal("Cu")),
         ("sn", make_metal("Sn")),
         ("ligand-a", stk.BuildingBlock(smiles="NCCN")),
-        ("ligand-b", stk.BuildingBlock(smiles="NCCN")),
+        ("ligand-b", stk.BuildingBlock(smiles="NCC(C)N")),
     ):
         path = root / f"{fragment_id}.mol"
         writer.write(block, str(path))
@@ -322,3 +322,12 @@ def test_ase_minima_hopping_preserves_fixed_surface_and_declared_dimer_bond(tmp_
     for minimum in result["minima"]:
         assert minimum["fixed_atoms_preserved"]
         assert minimum["topology_preserved"]
+        assert minimum["atom_identity_mapping"] in {
+            "verified_in_trajectory",
+            "rebound_from_verified_input_atom_index_order",
+        }
+        saved_minimum = read(str(output / minimum["path"]))
+        assert np.array_equal(
+            saved_minimum.arrays["atom_id"],
+            np.asarray(atom_ids, dtype=str),
+        )

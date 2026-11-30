@@ -287,6 +287,7 @@ def assemble_source_backed_fragments(
         return decision_result("output_dir already exists; no files are overwritten", plugin=plugin)
     try:
         stk, stk_version = _load_stk()
+        import numpy as np
         (
             fragments,
             by_id,
@@ -302,6 +303,91 @@ def assemble_source_backed_fragments(
         metal_blocks = {}
         ligand_blocks = {}
         block_records = {}
+
+        class SourceDrivenBiDentateLigandVertex(
+            stk.metal_complex.BiDentateLigandVertex
+        ):
+            """Use STK placement, with a deterministic fallback for a collinear core."""
+
+            def place_building_block(self, building_block, edges):
+                centered = building_block.with_centroid(
+                    position=self._position,
+                    atom_ids=building_block.get_placer_ids(),
+                )
+                functional_groups = tuple(centered.get_functional_groups())
+                if len(functional_groups) != 2:
+                    raise FragmentRecipeError(
+                        "bidentate STK building block must expose exactly two functional groups"
+                    )
+                fg0, fg1 = functional_groups
+                fg0_position = centered.get_centroid(fg0.get_placer_ids())
+                fg1_position = centered.get_centroid(fg1.get_placer_ids())
+                edge_positions = [edge.get_position() for edge in edges]
+                if len(edge_positions) != 2:
+                    raise FragmentRecipeError(
+                        "bidentate STK placement requires exactly two explicit topology edges"
+                    )
+                donor_axis = fg1_position - fg0_position
+                target_axis = edge_positions[1] - edge_positions[0]
+                if (
+                    np.linalg.norm(donor_axis) <= 1e-10
+                    or np.linalg.norm(target_axis) <= 1e-10
+                ):
+                    raise FragmentRecipeError(
+                        "bidentate placement has a zero-length donor or metal-edge axis"
+                    )
+                aligned = centered.with_rotation_between_vectors(
+                    start=donor_axis,
+                    target=target_axis,
+                    origin=centered.get_centroid(),
+                )
+                placer_centroid = aligned.get_centroid(
+                    atom_ids=aligned.get_placer_ids(),
+                )
+                core_centroid = aligned.get_centroid(
+                    atom_ids=aligned.get_core_atom_ids(),
+                )
+                core_to_placer = placer_centroid - core_centroid
+                aligned_fg0, aligned_fg1 = tuple(
+                    aligned.get_centroid(fg.get_placer_ids())
+                    for fg in aligned.get_functional_groups()
+                )
+                fg_vector = aligned_fg1 - aligned_fg0
+                fg_norm2 = float(np.dot(fg_vector, fg_vector))
+                if fg_norm2 <= 1e-20:
+                    raise FragmentRecipeError(
+                        "bidentate donor positions collapse to one coordinate"
+                    )
+                projection = fg_vector * (
+                    float(np.dot(core_to_placer, fg_vector)) / fg_norm2
+                )
+                radial = core_to_placer - projection
+                if float(np.linalg.norm(radial)) > 1e-10:
+                    # Preserve STK's documented default orientation whenever it
+                    # has a well-defined source-derived radial direction.
+                    return super().place_building_block(building_block, edges)
+
+                # A symmetric/linear chelate can have its core centroid exactly
+                # on the donor axis. STK's default then normalizes a zero vector.
+                # Choose a deterministic perpendicular direction and align only
+                # within the donor-axis normal plane, preserving both donor sites.
+                donor_unit = fg_vector / np.linalg.norm(fg_vector)
+                basis = np.eye(3)[int(np.argmin(np.abs(donor_unit)))]
+                radial = np.cross(donor_unit, basis)
+                radial /= np.linalg.norm(radial)
+                edge_centroid = sum(edge_positions) / len(edge_positions)
+                target = edge_centroid - self._position
+                target = target - donor_unit * float(np.dot(target, donor_unit))
+                if float(np.linalg.norm(target)) > 1e-10:
+                    aligned = aligned.with_rotation_between_vectors(
+                        start=radial,
+                        target=target,
+                        origin=aligned.get_centroid(),
+                    )
+                return aligned.with_centroid(
+                    position=self._position,
+                    atom_ids=aligned.get_placer_ids(),
+                ).get_position_matrix()
 
         for slot, fragment in enumerate(metal_fragments):
             base = fragment["base_block"]
@@ -342,7 +428,7 @@ def assemble_source_backed_fragments(
                     vertex_id, fragment["site_position_angstrom"]
                 )
             else:
-                vertex = stk.metal_complex.BiDentateLigandVertex(
+                vertex = SourceDrivenBiDentateLigandVertex(
                     vertex_id, fragment["site_position_angstrom"]
                 )
             ligand_vertices[fragment["fragment_id"]] = vertex
@@ -687,7 +773,7 @@ def assemble_source_backed_fragments(
                 "license": "MIT",
                 "topology_api": "custom stk.metal_complex.MetalComplex subclass, MetalVertex, MonoDentateLigandVertex/BiDentateLigandVertex, Edge",
                 "reaction": "DativeReactionFactory + GenericReactionFactory; dative bond order 9",
-                "positioning": "explicit recipe site positions and STK building-block placement; no physical optimization",
+                "positioning": "explicit recipe site positions and STK building-block placement; deterministic perpendicular fallback for degenerate bidentate source frames; no physical optimization",
                 "source_atom_mapping": "STK AtomInfo.get_building_block/get_building_block_atom mapped to user-declared source atom IDs",
             },
             "geometry_check": {
@@ -1261,12 +1347,39 @@ def run_constrained_minima_hopping(
             frames = [frames]
         representatives = []
         minima_records = []
+        source_identity_arrays = {
+            name: atoms.arrays[name].copy()
+            for name in (
+                "atom_id", "fragment_id", "source_atom_id", "fragment_role",
+                "source_building_block_index", "source_local_atom_index",
+            )
+            if name in atoms.arrays
+        }
+        expected_numbers = atoms.get_atomic_numbers().copy()
         for index, frame in enumerate(frames):
-            if "atom_id" not in frame.arrays or not np.array_equal(
-                frame.arrays["atom_id"].astype(str),
-                np.asarray([record["atom_id"] for record in atom_records], dtype=str),
+            if len(frame) != len(atoms) or not np.array_equal(
+                frame.get_atomic_numbers(), expected_numbers
             ):
-                raise RuntimeError(f"ASE minima frame {index} lost source atom IDs")
+                raise RuntimeError(
+                    f"ASE minima frame {index} changed atom count, elements, or atom-index order"
+                )
+            if not np.allclose(frame.cell.array, atoms.cell.array, atol=1e-8, rtol=0.0):
+                raise RuntimeError(f"ASE minima frame {index} changed the source cell")
+            if not np.array_equal(frame.pbc, atoms.pbc):
+                raise RuntimeError(f"ASE minima frame {index} changed source periodic-boundary flags")
+            identity_mapping_source = "verified_in_trajectory"
+            for array_name, source_values in source_identity_arrays.items():
+                if array_name in frame.arrays:
+                    if not np.array_equal(frame.arrays[array_name], source_values):
+                        raise RuntimeError(
+                            f"ASE minima frame {index} changed source identity array {array_name}"
+                        )
+                else:
+                    # ASE's .traj format does not serialize arbitrary custom
+                    # arrays. Rebind only after proving the original atom-index
+                    # order by count, element numbers, cell and PBC is unchanged.
+                    frame.new_array(array_name, source_values.copy())
+                    identity_mapping_source = "rebound_from_verified_input_atom_index_order"
             frame.calc = calculator
             energy = float(frame.get_potential_energy())
             forces = np.asarray(frame.get_forces(), dtype=float)
@@ -1348,6 +1461,7 @@ def run_constrained_minima_hopping(
                 "cluster_id": cluster_id,
                 "duplicate_of": duplicate_of,
                 "aligned_rmsd_to_cluster_angstrom": rmsd_to_cluster,
+                "atom_identity_mapping": identity_mapping_source,
                 "status": "UNAPPROVED_REVIEW_ONLY" if accepted_for_review else "RETAINED_REJECTED_DIAGNOSTIC",
                 "rejection_reasons": reasons,
             })
