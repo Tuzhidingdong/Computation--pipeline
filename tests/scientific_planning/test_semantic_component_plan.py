@@ -565,6 +565,25 @@ def test_orchestrator_passes_full_same_run_profile_inventory_and_selection(tmp_p
     assert context["structure_selection"]["selection_sha256"] == selection["selection_sha256"]
 
 
+def test_existing_task2_decision_flow_defers_component_plan_until_selection():
+    calls = []
+    result = plan_model_recipe_from_context(
+        _planning_input(),
+        semantic_context={
+            "scope_status": "NOT_SELECTED",
+            "project_profile": {},
+            "profile_sha256": "",
+            "structure_inventory": None,
+            "structure_selection": None,
+        },
+        semantic_transport=_transport(calls=calls),
+    )
+    assert result["component_plan"] is None
+    assert result["component_plan_status"] == "WAITING_FOR_STRUCTURE_SELECTION"
+    assert result["semantic_provider"]["status"] == "NOT_CALLED"
+    assert calls == []
+
+
 def test_manifest_adapter_and_existing_model_recipe_planner_share_component_plan_contract():
     planning_input = _planning_input()
     result = plan_model_recipe_from_context(
