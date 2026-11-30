@@ -219,11 +219,11 @@ def _normalise_policy(policy: Mapping[str, Any]) -> dict[str, Any]:
             raise CandidateResolverContractError("resolver_policy.deterministic_selection must be an object")
         _exact_keys(
             selection,
-            {"decision_id", "decision_subject", "candidate_id"},
+            {"decision_id", "decision_subject", "candidate_id", "applicable_scope"},
             set(),
             "resolver_policy.deterministic_selection",
         )
-        for name in ("decision_id", "decision_subject", "candidate_id"):
+        for name in ("decision_id", "decision_subject", "candidate_id", "applicable_scope"):
             _text(selection[name], f"resolver_policy.deterministic_selection.{name}")
         value["deterministic_selection"] = dict(selection)
     return value
@@ -305,12 +305,18 @@ def _selection_from_approved_record(
         )
     if (
         decision.get("subject") != selection["decision_subject"]
+        or decision.get("applicable_scope") != selection["applicable_scope"]
         or decision.get("selected_value") != candidate_id
         or decision.get("status") != "APPROVED_BY_USER"
         or not decision.get("approval_ref")
+        or candidate_id not in {
+            item.get("candidate_id")
+            for item in decision.get("candidates", [])
+            if isinstance(item, Mapping)
+        }
     ):
         raise CandidateResolverContractError(
-            "deterministic_selection does not exactly match the existing approved DecisionRecord"
+            "deterministic_selection does not exactly match the existing approved DecisionRecord and its candidate options"
         )
     return candidate_id, selection["decision_subject"]
 
@@ -435,12 +441,258 @@ def validate_candidate_resolution_result(result: Mapping[str, Any]) -> None:
     )
     if errors:
         details = [
-            f"{'.'.join(str(part) for part in error.absolute_path) or '$'}: {error.message}"
+            f"{'.'.join(str(part) for part in error.absolute_path) or '
+
+def resolve_candidate_ids(
+    *,
+    component_plan_id: str,
+    component_plan_sha256: str,
+    candidate_set_id: str,
+    candidate_set_sha256: str,
+    candidate_records: Sequence[Mapping[str, Any]],
+    evidence_refs: Sequence[Mapping[str, Any]],
+    approved_decision_records: Sequence[Mapping[str, Any]],
+    unresolved_scientific_slots: Sequence[Mapping[str, Any]],
+    resolver_policy: Mapping[str, Any],
+    provider: CandidateRankingProvider | None = None,
+    resolver_id: str = "bounded-candidate-id-resolver",
+    resolver_version: str = "1.0.0",
+    model_id: str | None = None,
+) -> dict[str, Any]:
+    """Rank only supplied candidate IDs and bridge unresolved choices to DecisionRecords.
+
+    candidate_records is the resolver's normalized adapter input. It contains
+    candidate_id, content and content_sha256. The raw #96/#97 adapters are
+    intentionally pending publication of those upstream schemas.
+    """
+    component_plan_id = _text(component_plan_id, "component_plan_id")
+    component_plan_sha256 = _sha256(component_plan_sha256, "component_plan_sha256")
+    candidate_set_id = _text(candidate_set_id, "candidate_set_id")
+    candidate_set_sha256 = _sha256(candidate_set_sha256, "candidate_set_sha256")
+    resolver_id = _text(resolver_id, "resolver_id")
+    resolver_version = _text(resolver_version, "resolver_version")
+    if model_id is not None:
+        model_id = _text(model_id, "model_id")
+
+    policy = _normalise_policy(resolver_policy)
+    candidates, candidate_hashes = _normalise_candidate_records(
+        candidate_records, policy["max_candidates"]
+    )
+    candidate_ids = [item["candidate_id"] for item in candidates]
+    candidate_id_set = set(candidate_ids)
+    evidence_by_id = _normalise_evidence_refs(evidence_refs)
+    approved_by_id = _normalise_approved_decisions(approved_decision_records, evidence_by_id)
+    slots = _normalise_slots(
+        unresolved_scientific_slots,
+        candidate_id_set,
+        set(evidence_by_id),
+        policy["max_unresolved_slots"],
+    )
+    selected_id, approved_subject = _selection_from_approved_record(policy, approved_by_id, candidate_id_set)
+
+    remaining_slots = [item for item in slots if item["slot_id"] != approved_subject]
+    if len(candidate_ids) > 1 and selected_id is None and not remaining_slots:
+        remaining_slots = [{
+            "slot_id": "candidate_selection",
+            "question": "Which candidate ID, if any, represents the intended scientifically permissible alternative?",
+            "candidate_ids": list(candidate_ids),
+            "evidence_ids": [],
+        }]
+
+    input_material = {
+        "component_plan_id": component_plan_id,
+        "component_plan_sha256": component_plan_sha256,
+        "candidate_set_id": candidate_set_id,
+        "candidate_set_sha256": candidate_set_sha256,
+        "candidate_content_sha256": candidate_hashes,
+        "evidence_refs": list(evidence_by_id.values()),
+        "approved_decision_ids": sorted(approved_by_id),
+        "unresolved_scientific_slots": remaining_slots,
+        "resolver_policy": policy,
+        "resolver_id": resolver_id,
+        "resolver_version": resolver_version,
+    }
+    input_sha256 = canonical_sha256(input_material)
+
+    availability_status = "DISABLED_BY_POLICY"
+    resolver_status = "DETERMINISTIC_ONLY"
+    ranked_ids: list[str] = []
+    reason_codes: dict[str, list[str]] = {}
+    rationale_ids: set[str] = set()
+    provider_response_sha256: str | None = None
+    unavailable_reason: str | None = None
+
+    if policy["model_ranking_enabled"]:
+        if provider is None:
+            availability_status = "PROVIDER_NOT_CONFIGURED"
+            resolver_status = "BLOCKED"
+            unavailable_reason = "Model ranking is enabled by policy but no provider is configured."
+        else:
+            request = {
+                "operation": RESOLVER_OPERATION,
+                "candidate_ids": list(candidate_ids),
+                "candidates": deepcopy(candidates),
+                "evidence_refs": deepcopy(list(evidence_by_id.values())),
+                "allowed_operations": list(policy["allowed_operations"]),
+                "output_contract": {
+                    "ranked_candidate_ids": "permutation of candidate_ids",
+                    "reason_codes_by_candidate": sorted(_ALLOWED_REASON_CODES),
+                    "evidence_ids_by_candidate": "input EvidenceRef.evidence_id values only",
+                },
+            }
+            try:
+                raw_response = provider(deepcopy(request), timeout_seconds=float(policy["timeout_seconds"]))
+                try:
+                    provider_response_sha256 = canonical_sha256(raw_response)
+                except (TypeError, ValueError):
+                    provider_response_sha256 = None
+                ranked_ids, reason_codes, citations = _validate_provider_response(
+                    raw_response, candidate_ids, set(evidence_by_id)
+                )
+                rationale_ids = {
+                    evidence_id for values in citations.values() for evidence_id in values
+                }
+                availability_status = "AVAILABLE"
+                resolver_status = "RANKED_ADVISORY"
+            except TimeoutError:
+                availability_status = "PROVIDER_TIMEOUT"
+                resolver_status = "BLOCKED"
+                unavailable_reason = "Candidate ranking provider exceeded the policy timeout."
+                ranked_ids, reason_codes = [], {}
+            except CandidateResolverContractError as exc:
+                availability_status = "MALFORMED_PROVIDER_RESPONSE"
+                resolver_status = "BLOCKED"
+                unavailable_reason = str(exc)
+                ranked_ids, reason_codes = [], {}
+            except Exception as exc:
+                availability_status = "PROVIDER_UNAVAILABLE"
+                resolver_status = "BLOCKED"
+                unavailable_reason = f"Candidate ranking provider failed with {type(exc).__name__}."
+                ranked_ids, reason_codes = [], {}
+
+    for item in candidates:
+        if canonical_sha256(item["content"]) != candidate_hashes[item["candidate_id"]]:
+            raise CandidateResolverContractError(
+                f"candidate {item['candidate_id']} content changed during resolver execution"
+            )
+
+    proposals = [
+        _decision_proposal(slot, evidence_by_id, candidate_set_id)
+        for slot in remaining_slots
+    ]
+
+    result: dict[str, Any] = {
+        "schema_version": CANDIDATE_RESOLUTION_SCHEMA_VERSION,
+        "resolution_id": "candidate-resolution-" + input_sha256[:20],
+        "component_plan_id": component_plan_id,
+        "component_plan_sha256": component_plan_sha256,
+        "candidate_set_id": candidate_set_id,
+        "candidate_set_sha256": candidate_set_sha256,
+        "candidate_options": [
+            {
+                "candidate_id": candidate_id,
+                "candidate_content_sha256": candidate_hashes[candidate_id],
+            }
+            for candidate_id in candidate_ids
+        ],
+        "ranked_candidate_ids": ranked_ids,
+        "selected_candidate_ids": [selected_id] if selected_id is not None and not remaining_slots else [],
+        "reason_codes_by_candidate": reason_codes,
+        "rationale_evidence_ids": sorted(rationale_ids),
+        "requires_decision": bool(proposals),
+        "decision_status": "DECISION_REQUIRED" if proposals else "NO_DECISION_REQUIRED",
+        "unresolved_scientific_slots": remaining_slots,
+        "proposed_decision_records": proposals,
+        "status": resolver_status,
+        "availability_status": availability_status,
+        "resolver": {
+            "resolver_id": resolver_id,
+            "resolver_version": resolver_version,
+            "model_id": model_id if ranked_ids else None,
+        },
+        "policy": {
+            "policy_id": policy["policy_id"],
+            "policy_version": policy["policy_version"],
+            "allowed_operations": list(policy["allowed_operations"]),
+            "policy_sha256": canonical_sha256(policy),
+        },
+        "provenance": {
+            "input_sha256": input_sha256,
+            "output_sha256": "0" * 64,
+            "candidate_content_sha256": candidate_hashes,
+            "provider_response_sha256": provider_response_sha256,
+            "approved_decision_ids": sorted(approved_by_id),
+            "runtime_adapter_status": RUNTIME_ADAPTER_STATUS,
+            "lifecycle_handoff": "EXISTING_REVIEW_APPROVAL_FREEZE_ONLY",
+        },
+    }
+    if unavailable_reason:
+        result["unavailable_reason"] = unavailable_reason
+
+    output_material = deepcopy(result)
+    output_material["provenance"].pop("output_sha256")
+    result["provenance"]["output_sha256"] = canonical_sha256(output_material)
+    validate_candidate_resolution_result(result)
+    return result
+
+
+__all__ = [
+    "CANDIDATE_RESOLUTION_SCHEMA_VERSION",
+    "RESOLVER_OPERATION",
+    "RUNTIME_ADAPTER_STATUS",
+    "CandidateResolverContractError",
+    "CandidateRankingProvider",
+    "resolve_candidate_ids",
+    "validate_candidate_resolution_result",
+]
+}: {error.message}"
             for error in errors
         ]
         raise ValueError("CandidateResolutionResult schema validation failed: " + "; ".join(details))
-    for record in result.get("proposed_decision_records", []):
+
+    candidate_options = result.get("candidate_options", [])
+    candidate_ids = [item["candidate_id"] for item in candidate_options]
+    if len(candidate_ids) != len(set(candidate_ids)):
+        raise ValueError("CandidateResolutionResult contains duplicate candidate IDs")
+    candidate_id_set = set(candidate_ids)
+    if not set(result.get("ranked_candidate_ids", [])).issubset(candidate_id_set):
+        raise ValueError("CandidateResolutionResult ranks an ID outside the input candidate set")
+    if result.get("status") == "RANKED_ADVISORY" and set(result.get("ranked_candidate_ids", [])) != candidate_id_set:
+        raise ValueError("a RANKED_ADVISORY result must contain a full permutation of candidate IDs")
+    if not set(result.get("selected_candidate_ids", [])).issubset(candidate_id_set):
+        raise ValueError("CandidateResolutionResult selects an ID outside the input candidate set")
+    if set(result.get("reason_codes_by_candidate", {})) - candidate_id_set:
+        raise ValueError("CandidateResolutionResult reason codes refer to an unknown candidate ID")
+    expected_hashes = {
+        item["candidate_id"]: item["candidate_content_sha256"]
+        for item in candidate_options
+    }
+    if result.get("provenance", {}).get("candidate_content_sha256") != expected_hashes:
+        raise ValueError("CandidateResolutionResult candidate hashes do not match candidate options")
+
+    proposed = result.get("proposed_decision_records", [])
+    requires_decision = bool(proposed)
+    if result.get("requires_decision") is not requires_decision:
+        raise ValueError("requires_decision must match the proposed DecisionRecord list")
+    expected_decision_status = "DECISION_REQUIRED" if requires_decision else "NO_DECISION_REQUIRED"
+    if result.get("decision_status") != expected_decision_status:
+        raise ValueError("decision_status does not match the proposed DecisionRecord list")
+    if requires_decision and result.get("selected_candidate_ids"):
+        raise ValueError("a result with unresolved DecisionRecords cannot select a candidate")
+    for record in proposed:
         validate_object(record, "DecisionRecord")
+        if (
+            record.get("status") != "AWAITING_USER_APPROVAL"
+            or record.get("selected_value") is not None
+            or record.get("approval_ref") is not None
+            or record.get("requires_user_approval") is not True
+        ):
+            raise ValueError("proposed DecisionRecords must remain pending existing user approval")
+
+    output_material = deepcopy(dict(result))
+    actual_output_sha256 = output_material.get("provenance", {}).pop("output_sha256", None)
+    if actual_output_sha256 != canonical_sha256(output_material):
+        raise ValueError("CandidateResolutionResult output SHA-256 mismatch")
 
 
 def resolve_candidate_ids(
