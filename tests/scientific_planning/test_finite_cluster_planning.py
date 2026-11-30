@@ -372,20 +372,31 @@ def test_owner_intake_cu13_reaches_component_plan_candidate_pool_and_model_recip
         semantic_transport=lambda request: deepcopy(provider_output),
     )
 
-    assert result["status"] == "PLANNABLE_WITH_UNRESOLVED_CANDIDATES", {
+    diagnostic = {
         "status": result.get("status"),
         "recipe_schema": (result.get("model_recipe") or {}).get("schema_version"),
         "recipe_status": (result.get("model_recipe") or {}).get("status"),
         "construction_steps": (result.get("model_recipe") or {}).get("construction_steps"),
+        "component_plan_present": isinstance(result.get("component_plan"), Mapping),
         "component_plan_status": result.get("component_plan_status"),
-        "component_plan_result": result.get("component_plan_result"),
-        "candidate_pipeline_result": result.get("candidate_pipeline_result"),
+        "component_plan_blockers": (result.get("component_plan_result") or {}).get("blockers"),
+        "candidate_pipeline_status": (result.get("candidate_pipeline_result") or {}).get("status"),
+        "candidate_pipeline_blockers": (result.get("candidate_pipeline_result") or {}).get("blockers"),
+        "candidate_composition_status": (
+            ((result.get("candidate_pipeline_result") or {}).get("composition_record") or {}).get("status")
+        ),
+        "candidate_set_status": (
+            ((result.get("candidate_pipeline_result") or {}).get("candidate_set") or {}).get("status")
+        ),
         "evidence_gaps": [
             (item.get("code"), item.get("field_path"), item.get("message"))
             for item in result.get("evidence_gaps", [])
         ],
         "implementation_gaps": result.get("implementation_gaps"),
     }
+    assert result["status"] == "PLANNABLE_WITH_UNRESOLVED_CANDIDATES", json.dumps(
+        diagnostic, ensure_ascii=False, sort_keys=True, default=str
+    )
     assert result["candidate_pipeline_result"]["status"] == "CANDIDATES_READY_SHAPE_UNRESOLVED"
     candidate_set = result["candidate_pipeline_result"]["candidate_set"]
     assert candidate_set["composition"] == {"Cu": 13}
