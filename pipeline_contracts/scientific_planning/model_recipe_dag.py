@@ -161,6 +161,8 @@ _ENERGY_STAGE_SPEC = {
                "physical_energy_evaluations", "validate_energy_evaluation_receipt"),
     "inputs": (
         ("optimized_candidates", "STEP_OUTPUT", "local-optimization.optimized_candidates"),
+        ("geometry_reports", "STEP_OUTPUT", "validate-geometry.geometry_reports"),
+        ("topology_reports", "STEP_OUTPUT", "validate-topology.topology_reports"),
         ("method_electronic_state_evidence", "MANIFEST_EVIDENCE", None),
     ),
     "parameters_key": "evaluate_physical_energy",
