@@ -385,6 +385,26 @@ def _normalise_fragments(
         if role == "metal" and (not isinstance(anchor, str) or anchor not in source_atom_ids):
             raise CandidateGenerationError("TOPOLOGY_UNSUPPORTED", f"{fragment_id} needs an explicit metal_anchor_atom_id")
 
+        builder = dict(raw.get("builder", {})) if isinstance(raw.get("builder", {}), Mapping) else {}
+        protonation = builder.get("protonation_state")
+        protonation_record = (
+            {
+                "value": protonation,
+                "status": "SOURCE_OR_APPROVED_INPUT",
+                "provenance": _provenance(
+                    builder.get("protonation_state_provenance"),
+                    evidence=evidence, decisions=decisions,
+                    label=f"{fragment_id}.protonation_state",
+                    fallback_evidence_id=evidence_id,
+                ),
+            }
+            if isinstance(protonation, str) and protonation.strip()
+            else {
+                "value": None,
+                "status": "UNKNOWN",
+                "provenance": {"evidence_ref_ids": [], "decision_record_ids": []},
+            }
+        )
         fragments[fragment_id] = {
             "fragment_id": fragment_id,
             "role": role,
@@ -402,7 +422,8 @@ def _normalise_fragments(
             "donor_atom_ids": list(donors),
             "metal_anchor_atom_id": anchor,
             "provenance": {"evidence_ref_ids": [evidence_id], "decision_record_ids": []},
-            "builder": dict(raw.get("builder", {})) if isinstance(raw.get("builder", {}), Mapping) else {},
+            "builder": builder,
+            "protonation_state": protonation_record,
         }
     return fragments
 
@@ -947,17 +968,32 @@ def generate_structure_candidates(
                     "coordination_mode": topology["coordination_mode"],
                     "provenance": edge["provenance"],
                 } for edge in topology["coordination_edges"]]
+                oxidation_state_records = {
+                    fragment_id: {
+                        "value": electronic["oxidation_states"].get(fragment_id),
+                        "status": "SOURCE_OR_APPROVED_INPUT" if fragment_id in electronic["oxidation_states"] else "UNKNOWN",
+                    }
+                    for fragment_id in sorted(key for key, value in fragments.items() if value["role"] == "metal")
+                }
+                protonation_state_records = {
+                    fragment_id: (
+                        {
+                            "value": electronic["protonation_states"][fragment_id],
+                            "status": "SOURCE_OR_APPROVED_INPUT",
+                        }
+                        if fragment_id in electronic["protonation_states"] else
+                        {
+                            "value": fragments[fragment_id]["protonation_state"]["value"],
+                            "status": fragments[fragment_id]["protonation_state"]["status"],
+                        }
+                    )
+                    for fragment_id in sorted(key for key, value in fragments.items() if value["role"] == "ligand")
+                }
                 electronic_record = {
                     "formal_charge": {"value": electronic["formal_charge"], "status": "UNKNOWN" if electronic["formal_charge"] is None else "SOURCE_OR_APPROVED_INPUT"},
                     "multiplicity": {"value": electronic["multiplicity"], "status": "UNKNOWN" if electronic["multiplicity"] is None else "SOURCE_OR_APPROVED_INPUT"},
-                    "oxidation_states": {
-                        key: {"value": value, "status": "SOURCE_OR_APPROVED_INPUT"}
-                        for key, value in electronic["oxidation_states"].items()
-                    },
-                    "protonation_states": {
-                        key: {"value": value, "status": "SOURCE_OR_APPROVED_INPUT"}
-                        for key, value in electronic["protonation_states"].items()
-                    },
+                    "oxidation_states": oxidation_state_records,
+                    "protonation_states": protonation_state_records,
                     "provenance": electronic["provenance"],
                 }
                 signature = _json_sha256({
@@ -979,6 +1015,20 @@ def generate_structure_candidates(
                     *[fragment["provenance"] for fragment in fragments.values()],
                     *[edge["provenance"] for edge in topology["coordination_edges"]],
                 )
+                fragment_records = [{
+                    "fragment_id": fragment_id,
+                    "role": fragment["role"],
+                    "source": dict(fragment["source"]),
+                    "evidence_ref_id": fragment["evidence_ref"]["evidence_id"],
+                    "parser": dict(fragment["parser"]),
+                    "extraction": dict(fragment["extraction"]),
+                    "source_atom_ids": list(fragment["atom_ids"]),
+                    "donor_atom_ids": list(fragment["donor_atom_ids"]),
+                    "metal_anchor_atom_id": fragment["metal_anchor_atom_id"],
+                    "internal_bond_count": len(fragment["bonds"]),
+                    "protonation_state": dict(fragment["protonation_state"]),
+                    "provenance": dict(fragment["provenance"]),
+                } for fragment_id, fragment in sorted(fragments.items())]
                 candidate_content = {
                     "parent_component_plan_id": plan_id,
                     "parent_component_plan_sha256": plan_sha,
@@ -987,11 +1037,13 @@ def generate_structure_candidates(
                     "source_evidence_refs": evidence_refs,
                     "topology_option_id": topology["topology_option_id"],
                     "electronic_state_option_id": electronic["option_id"],
+                    "fragments": fragment_records,
                     "atoms": atoms,
                     "internal_bonds": bonds,
                     "coordination_edges": edges,
                     "composition": dict(sorted(composition.items())),
                     "electronic_state": electronic_record,
+                    "geometry": {"status": "NOT_GENERATED", "coordinate_source": "NOT_APPLICABLE_TOPOLOGY_ONLY"},
                     "provenance": provenance,
                 }
                 digest = _json_sha256(candidate_content)
