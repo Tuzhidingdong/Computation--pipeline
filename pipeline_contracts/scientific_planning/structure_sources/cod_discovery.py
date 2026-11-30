@@ -401,12 +401,12 @@ def search_corr_v41_discovery(
     # Cu-only discovery excludes Sn; the heterometal search explicitly requires Sn.
     specs: list[CODQuerySpec] = [
         CODQuerySpec(
-            query_id="cu_c_o_optional_h_excluding_sn",
+            query_id="cu_c_o_no_h_excluding_sn",
             query_kind="required_elements",
             required_elements=("Cu", "C", "O"),
             excluded_elements=("Sn",),
             min_distinct_elements=3,
-            max_distinct_elements=4,
+            max_distinct_elements=3,
             source_evidence_locator=source_locator,
             source_evidence_sha256=profile_sha,
         ),
@@ -421,11 +421,11 @@ def search_corr_v41_discovery(
             source_evidence_sha256=profile_sha,
         ),
         CODQuerySpec(
-            query_id="cu_sn_c_o_optional_h",
+            query_id="cu_sn_c_o_no_h",
             query_kind="required_elements",
             required_elements=("Cu", "Sn", "C", "O"),
             min_distinct_elements=4,
-            max_distinct_elements=5,
+            max_distinct_elements=4,
             source_evidence_locator=source_locator,
             source_evidence_sha256=profile_sha,
         ),
@@ -523,6 +523,7 @@ def search_corr_v41_discovery(
             "hits": [],
         }
         try:
+            record["requested_at_utc"] = _now_utc()
             result = discovery_client.search(spec, max_results=max_results_per_query)
             record.update({
                 "query_url": result.query_url,
@@ -594,6 +595,7 @@ def search_corr_v41_discovery(
             entries.append(hit)
             continue
         try:
+            hit["cif_retrieval_started_at_utc"] = _now_utc()
             entry = base_client.fetch_entry(
                 cod_id,
                 metadata_row=hit["metadata"],
@@ -606,7 +608,7 @@ def search_corr_v41_discovery(
                 query_id = context["query_id"]
                 selected_targets = (
                     [target for target in targets if target["system_id"] == "SnCu-20"]
-                    if query_id.startswith("cu_sn")
+                    if query_id.startswith("cu_sn") or "sncu" in query_id
                     else [target for target in targets if target["system_id"] == "Cu-20"]
                 )
                 if not selected_targets:
@@ -644,13 +646,16 @@ def search_corr_v41_discovery(
                 ],
             })
         except CODNetworkError as exc:
+            hit["cif_retrieval_completed_at_utc"] = _now_utc()
             hit["cif_retrieval_status"] = "NETWORK_BLOCKED"
             hit["cif_retrieval_error"] = f"{type(exc).__name__}: {exc}"
         except CODHTTPError as exc:
+            hit["cif_retrieval_completed_at_utc"] = _now_utc()
             hit["cif_retrieval_status"] = "HTTP_ERROR"
             hit["cif_retrieval_http_status"] = exc.status
             hit["cif_retrieval_error"] = f"{type(exc).__name__}: {exc}"
         except Exception as exc:
+            hit["cif_retrieval_completed_at_utc"] = _now_utc()
             hit["cif_retrieval_status"] = "FETCH_OR_PARSE_FAILED"
             hit["cif_retrieval_error"] = f"{type(exc).__name__}: {exc}"
         entries.append(hit)
