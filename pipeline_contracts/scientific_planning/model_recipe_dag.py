@@ -107,7 +107,7 @@ _STAGE_SPECS = (
     {
         "step_id": "validate-geometry",
         "operation_id": "validate_candidate_geometry",
-        "depends_on": ["local-optimization", "validate-geometry", "validate-topology"],
+        "depends_on": ["local-optimization"],
         "output": ("geometry_reports", "validation_report_collection",
                    "application/vnd.pipeline.validation-report-collection+json",
                    "geometry_validation_reports", "validate_geometry_report_lineage"),
