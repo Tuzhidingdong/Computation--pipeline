@@ -231,7 +231,15 @@ def _fragment_first_operation_descriptors() -> list[dict[str, Any]]:
                 "format_id": format_id,
                 "schema_version": "1.0.0",
                 "validator_operation_id": validator_operation_id,
-                "validator_status": "NOT_REGISTERED",
+                "validator_status": (
+                    "VERIFIED" if validator_operation_id in {
+                        "validate_source_structure_provenance",
+                        "validate_fragment_atom_provenance",
+                        "validate_coordination_topology",
+                        "validate_geometry_report_lineage",
+                        "validate_topology_report_lineage",
+                    } else "NOT_REGISTERED"
+                ),
                 "provenance_requirements": provenance_requirements[operation_id],
             }],
             "dependencies": [
