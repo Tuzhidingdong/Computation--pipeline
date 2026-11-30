@@ -118,9 +118,10 @@ _STRING_KEYS = {
 }
 _STRING_ARRAY_KEYS = {
     "not_in_scope", "depends_on", "inputs", "outputs", "scope_limits", "donor_atom_ids",
-    "construction_constraints", "multiplicity_candidates", "evidence_refs",
+    "construction_constraints", "donor_atom_ids", "evidence_refs", "selected_candidate_ids",
 }
-_NUMBER_ARRAY_KEYS = {"cell_angstrom"}
+_NUMBER_ARRAY_KEYS = {"cell_angstrom", "multiplicities", "multiplicity_candidates"}
+_BOOLEAN_KEYS = {"spin_polarized"}
 _OBJECT_ARRAY_KEYS = {"fragment_spin_candidates", "atoms", "bonds"}
 _MAPPING_KEYS = {"resources", "shape_parameters"}
 
@@ -227,6 +228,11 @@ def _validate_leaf(value: Any, path: str, line: int | None) -> None:
             raise IntakeValidationError("must be an integer", field_path=path, line=line,
                                          code="INTAKE_TYPE_ERROR")
         return
+    if leaf in _BOOLEAN_KEYS:
+        if not isinstance(value, bool):
+            raise IntakeValidationError("must be a TOML boolean", field_path=path,
+                                         line=line, code="INTAKE_TYPE_ERROR")
+        return
     if leaf in _STRING_KEYS:
         if not isinstance(value, str):
             raise IntakeValidationError("must be a TOML string", field_path=path,
@@ -284,6 +290,10 @@ def _validate_table(data: Any, path: str, path_lines: Mapping[str, int]) -> None
         raise IntakeValidationError("unknown TOML table", field_path=path, line=line,
                                      code="INTAKE_UNKNOWN_FIELD")
 
+    if path == "" and "project" not in data:
+        raise IntakeValidationError("required [project] table is missing", field_path="project",
+                                     line=None, code="INTAKE_REQUIRED_TABLE_MISSING")
+
     unknown = sorted(set(data) - set(allowed))
     if unknown:
         key = unknown[0]
@@ -299,6 +309,8 @@ def _validate_table(data: Any, path: str, path_lines: Mapping[str, int]) -> None
             _validate_table(value, field_path, path_lines)
         elif path == "systems" or path == "tasks":
             continue
+        elif re.fullmatch(r"systems\.[^.]+\.(cluster|support|complete_model)", field_path):
+            _validate_table(value, field_path, path_lines)
         elif field_path in {"systems"}:
             _validate_table(value, field_path, path_lines)
         elif field_path in {"tasks"}:
@@ -346,8 +358,10 @@ def _validate_table(data: Any, path: str, path_lines: Mapping[str, int]) -> None
                                              line=_line_for(field_path, path_lines),
                                              code="INTAKE_TYPE_ERROR")
             for child, child_value in value.items():
-                if isinstance(child_value, (Mapping, list)) and not _pending(child_value):
-                    raise IntakeValidationError("nested resource/shape parameters must be scalar values",
+                if isinstance(child_value, Mapping) or (
+                    isinstance(child_value, list) and any(isinstance(x, (Mapping, list)) for x in child_value)
+                ):
+                    raise IntakeValidationError("shape/resource values must be scalar or flat scalar arrays",
                                                  field_path=f"{field_path}.{child}",
                                                  line=_line_for(field_path, path_lines),
                                                  code="INTAKE_TYPE_ERROR")
@@ -364,6 +378,14 @@ def _validate_table(data: Any, path: str, path_lines: Mapping[str, int]) -> None
             )
         version = data.get("schema_version")
         if not _pending(version) and version != INTAKE_SCHEMA_VERSION:
+            raise IntakeValidationError(
+                f"schema_version must be {INTAKE_SCHEMA_VERSION!r}",
+                field_path="project.schema_version",
+                line=_line_for("project.schema_version", path_lines),
+                code="INTAKE_SCHEMA_VERSION_ERROR",
+            )
+    if path == "project":
+        if not isinstance(data.get("schema_version"), str) or data.get("schema_version") != INTAKE_SCHEMA_VERSION:
             raise IntakeValidationError(
                 f"schema_version must be {INTAKE_SCHEMA_VERSION!r}",
                 field_path="project.schema_version",
@@ -604,13 +626,15 @@ def _profile_path_scope(path: str) -> tuple[str | None, str | None, str | None]:
     system_id = parts[1] if len(parts) > 2 and parts[0] == "systems" else None
     work_package = parts[1] if len(parts) > 2 and parts[0] == "tasks" else None
     model_scope = None
-    if ".cluster." in path or path.endswith(".cluster"):
+    if ".cluster." in path or path.endswith(".cluster") or "cluster_" in path:
         model_scope = "cluster"
-    elif ".support." in path or "support_multiplicities" in path or path.endswith(".support"):
+    elif ".support." in path or "support_" in path or path.endswith(".support"):
         model_scope = "support"
     elif ".complete_model." in path or any(
         token in path for token in ("complete_formula", "complete_atom_count", "complete_model_multiplicities")
     ):
+        model_scope = "complete_model"
+    elif system_id and len(parts) == 3:
         model_scope = "complete_model"
     return system_id, work_package, model_scope
 
@@ -622,6 +646,10 @@ def _profile_claims(claims: list[dict], profile_path: str) -> list[dict]:
         aliases.add("multiplicities")
     if leaf == "explicit_valence_electrons":
         aliases.update({"electron_count", "valence_electrons"})
+    if leaf == "support_atom_count":
+        aliases.add("atom_count")
+    if leaf == "complete_atom_count":
+        aliases.add("atom_count")
     system_id, work_package, model_scope = _profile_path_scope(profile_path)
     matches = []
     for claim in claims:
