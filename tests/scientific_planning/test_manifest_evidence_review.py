@@ -371,13 +371,28 @@ def test_existing_wp1_owner_approvals_are_reused_not_asked_again():
             "rationale": "SYNTHETIC_TEST recorded baseline decision.",
             "resolutions": deepcopy(resolutions),
         }],
-        "diagnostics": [{
-            "code": "WP1_ORIENTATION_SCOPE_UNRESOLVED",
-            "severity": "error",
-            "field": "tasks.WP1.orientation_scope",
-            "message": "SYNTHETIC_TEST diagnostic should be cleared by the matching owner record.",
-            "blocks_execution": True,
-        }],
+        "diagnostics": [
+            {
+                "code": "WP1_ORIENTATION_SCOPE_UNRESOLVED",
+                "severity": "error",
+                "field": "tasks.WP1.orientation_scope",
+                "message": "SYNTHETIC_TEST diagnostic should be cleared by the matching owner record.",
+                "blocks_execution": True,
+            },
+            {
+                "code": "WP1_FRAGMENT_SPIN_COUNT_MISMATCH",
+                "severity": "error",
+                "field": "tasks.WP1.isolated_fragment_spin_candidate_count",
+                "message": "SYNTHETIC_TEST spin-count mismatch should be cleared only by the complete matching owner resolution.",
+                "candidate_ids": [
+                    "Cu13:M2", "Cu13:M4", "Cu13:M6",
+                    "Cu20_support:M1", "Cu20_support:M3", "SnCu20_support:M2",
+                ],
+                "detailed_list_count": 6,
+                "summary_count": 4,
+                "blocks_execution": True,
+            },
+        ],
     })
     package = _build(manifest)
 
@@ -393,6 +408,15 @@ def test_existing_wp1_owner_approvals_are_reused_not_asked_again():
         and item["blocks_evidence_review"]
         for item in package["review_items"]
     )
+    spin_diagnostic = [
+        item for item in package["review_items"]
+        if item.get("source_manifest_path") == "diagnostics[1]"
+    ]
+    assert len(spin_diagnostic) == 1
+    assert spin_diagnostic[0]["category"] == "OWNER_CONFIRMATION_REQUIRED"
+    assert spin_diagnostic[0]["current_state"]["owner_approval_status"] == "OWNER_APPROVED"
+    assert spin_diagnostic[0]["blocks_evidence_review"] is False
+
     for field in (
         "tasks.WP1.orientation_scope",
         "tasks.WP1.fragment_spin_count_resolution",
@@ -634,3 +658,39 @@ def test_published_synthetic_example_has_valid_schema_and_canonical_hashes():
     assert digest == canonical_sha256(example)
     package_id = example.pop("package_id")
     assert package_id == "evidence-review-" + canonical_sha256(example)[:20]
+
+
+def test_wp1_spin_count_diagnostic_stays_blocked_without_complete_owner_candidate_list():
+    resolutions = {
+        "wp1_orientation_scope": "per_catalyst",
+        "wp1_fragment_spin_count_resolution": "retain_all_six",
+        "wp1_selected_fragment_spin_candidates": [
+            "Cu13:M2", "Cu13:M4", "Cu13:M6",
+            "Cu20_support:M1", "Cu20_support:M3", "SnCu20_support:M2",
+        ],
+    }
+    manifest = _base_manifest(extra={
+        "confirmed_resolutions": resolutions,
+        "project_decision_records": [{
+            "confirmed_by": "SYNTHETIC_TEST owner",
+            "rationale": "SYNTHETIC_TEST recorded baseline decision.",
+            "resolutions": deepcopy(resolutions),
+        }],
+        "diagnostics": [{
+            "code": "WP1_FRAGMENT_SPIN_COUNT_MISMATCH",
+            "severity": "error",
+            "field": "tasks.WP1.isolated_fragment_spin_candidate_count",
+            "message": "SYNTHETIC_TEST spin count still inconsistent.",
+            "candidate_ids": ["Cu13:M2", "Cu13:M4", "Cu13:M6"],
+            "blocks_execution": True,
+        }],
+    })
+    package = _build(manifest)
+
+    diagnostic = next(
+        item for item in package["review_items"]
+        if item.get("source_manifest_path") == "diagnostics[0]"
+    )
+    assert diagnostic["category"] == "OWNER_CONFIRMATION_REQUIRED"
+    assert diagnostic["current_state"]["owner_approval_status"] == "PENDING"
+    assert diagnostic["blocks_evidence_review"] is True
