@@ -134,7 +134,7 @@ def test_profile_reconciliation_is_scope_aware_and_keeps_conflicts_explicit(tmp_
 
         [tasks.WP1]
         orientation_count = 15
-        orientation_scope = { mode = "per_catalyst" }
+        orientation_scope = "per_catalyst"
     '''))
     result = compile_v41_intake(source)
     by_field = {item["field"]: item for item in result.manifest["profile_reconciliation"]}
@@ -151,7 +151,7 @@ def test_profile_reconciliation_is_scope_aware_and_keeps_conflicts_explicit(tmp_
 def test_wp1_values_remain_pending_without_independent_owner_decision_records(tmp_path):
     source = _write(tmp_path, _base('''
         [tasks.WP1]
-        orientation_scope = { mode = "per_catalyst" }
+        orientation_scope = "per_catalyst"
         isolated_fragment_spin_candidate_count = 6
         summary_fragment_single_point_count = 6
 
@@ -188,7 +188,7 @@ def test_complete_wp1_intake_decisions_delegate_to_existing_v41_resolver(tmp_pat
     ]
     source = _write(tmp_path, _base(f'''
         [tasks.WP1]
-        orientation_scope = { mode = "per_catalyst" }
+        orientation_scope = "per_catalyst"
         isolated_fragment_spin_candidate_count = 6
         summary_fragment_single_point_count = 6
 
@@ -201,7 +201,7 @@ def test_complete_wp1_intake_decisions_delegate_to_existing_v41_resolver(tmp_pat
         decision_id = "wp1-orientation-scope"
         decision = "tasks.WP1.orientation_scope"
         status = "confirmed"
-        value = { mode = "per_catalyst" }
+        value = "per_catalyst"
         confirmed_by = "SYNTHETIC_TEST_OWNER"
         rationale = "SYNTHETIC_TEST: explicit scope choice"
         evidence_refs = ["{orientation_id}"]
@@ -238,10 +238,10 @@ def test_complete_wp1_intake_decisions_delegate_to_existing_v41_resolver(tmp_pat
     )
 
 
-def test_template_pending_field_path_and_object_schema_contract(tmp_path):
+def test_template_pending_field_path_and_scalar_enum_contract(tmp_path):
     source = _write(tmp_path, _base("""
         [tasks.WP1]
-        orientation_scope = { mode = "across_both_systems" }
+        orientation_scope = "across_both_systems"
 
         [[pending_fields]]
         field_path = "tasks.WP1.orientation_scope"
@@ -259,9 +259,21 @@ def test_template_pending_field_path_and_object_schema_contract(tmp_path):
     with pytest.raises(V41IntakeCompilationError, match="both a value and an explicit pending_fields"):
         compile_v41_intake(source)
 
+    pending_only = _write(tmp_path, _base("""
+        [[pending_fields]]
+        field_path = "tasks.WP1.orientation_scope"
+        reason = "SYNTHETIC_TEST: pending by Owner request"
+    """))
+    pending_result = compile_v41_intake(pending_only)
+    pending_scope = next(
+        item for item in pending_result.manifest["unresolved_structured_fields"]
+        if item["field"] == "tasks.WP1.orientation_scope"
+    )
+    assert pending_scope["field_path"] == "tasks.WP1.orientation_scope"
+
     source = _write(tmp_path, _base("""
         [tasks.WP1]
-        orientation_scope = { mode = "across_both_systems" }
+        orientation_scope = "across_both_systems"
 
         [[decision_records]]
         decision_id = "wp1-orientation-scope"
@@ -273,7 +285,11 @@ def test_template_pending_field_path_and_object_schema_contract(tmp_path):
     """))
     result = compile_v41_intake(source)
     assert result.manifest["claims"]
-    assert result.manifest["claims"][0]["value"] == {"mode": "across_both_systems"}
+    orientation_claim = next(
+        item for item in result.manifest["claims"]
+        if item["field"] == "orientation_scope"
+    )
+    assert orientation_claim["value"] == "across_both_systems"
 
     bad = _write(tmp_path, _base("""
         [tasks.WP1]
@@ -284,14 +300,14 @@ def test_template_pending_field_path_and_object_schema_contract(tmp_path):
 
     bad = _write(tmp_path, _base("""
         [tasks.WP1]
-        orientation_scope = { mode = "per_catalyst", unexpected = true }
+        orientation_scope = 2
     """))
-    with pytest.raises(V41IntakeCompilationError, match="invalid object members"):
+    with pytest.raises(V41IntakeCompilationError, match="invalid type"):
         compile_v41_intake(bad)
 
     bad = _write(tmp_path, _base("""
         [tasks.WP1]
-        orientation_scope = { mode = "per_catalyst" }
+        orientation_scope = "per_catalyst"
 
         [[decision_records]]
         decision_id = "duplicate"
