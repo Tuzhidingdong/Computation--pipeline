@@ -4096,42 +4096,15 @@ class ProjectPipeline:
             package = parent_evidence_review.get("package") or {}
             gate = package.get("gate") or {}
             blockers = list(gate.get("blockers") or [])
-            proposals = list(package.get("decision_dossier_proposal_inputs") or [])
-            decision_issue_id = str(decision.get("issue_id") or "")
-            selected_value = option.get("value")
-            matching_proposals = []
-            for proposal in proposals:
-                if not isinstance(proposal, Mapping):
-                    continue
-                affected_fields = proposal.get("affected_fields")
-                if (
-                    not isinstance(affected_fields, list)
-                    or str(decision.get("subject") or "") not in affected_fields
-                ):
-                    continue
-                source = proposal.get("source") if isinstance(proposal.get("source"), Mapping) else {}
-                same_decision = (
-                    str(source.get("decision_id") or "") == decision_id
-                    or (decision_issue_id and str(proposal.get("issue_id") or "") == decision_issue_id)
-                )
-                proposed_options = proposal.get("options")
-                proposed_options = proposed_options if isinstance(proposed_options, list) else []
-                matching_values = [
-                    item for item in proposed_options
-                    if isinstance(item, Mapping)
-                    and canonical_sha256(item.get("value")) == canonical_sha256(selected_value)
-                ]
-                if same_decision and len(matching_values) == 1:
-                    matching_proposals.append(proposal)
+            # The Decision Dossier is the authoritative source for its issue,
+            # alternatives and selected option. The Evidence Review package is
+            # consulted only to ensure that this exact field is the sole blocker;
+            # PR #61 does not duplicate the literature Dossier's option list.
             only_this_decision_blocks = (
                 parent_evidence_review.get("status") == "EVIDENCE_REVIEW_BLOCKED"
-                and blockers
-                and all(
-                    str(item.get("category") or "") == "SCIENTIFIC_DECISION_REQUIRED"
-                    and str(item.get("field_path") or "") == str(decision.get("subject") or "")
-                    for item in blockers
-                )
-                and len(matching_proposals) == 1
+                and len(blockers) == 1
+                and str(blockers[0].get("category") or "") == "SCIENTIFIC_DECISION_REQUIRED"
+                and str(blockers[0].get("field_path") or "") == str(decision.get("subject") or "")
             )
             if not only_this_decision_blocks:
                 raise RuntimeError(
