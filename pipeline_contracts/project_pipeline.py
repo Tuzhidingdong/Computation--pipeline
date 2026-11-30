@@ -1072,10 +1072,15 @@ class ProjectPipeline:
             # immutable revision, parent/child and source-EvidenceRef checks pass.
             approved_decisions = []
             decision_rows = self.lifecycle.approved_scientific_decisions_for_revision(run_id)
-            evidence_refs = list(planning_input.get("evidence_refs") or [])
-            refs_by_id = {
+            decision_evidence_refs = list(planning_input.get("decision_evidence_refs") or [])
+            decision_refs_by_id = {
                 str(item.get("evidence_id")): item
-                for item in evidence_refs
+                for item in decision_evidence_refs
+                if isinstance(item, Mapping) and item.get("evidence_id")
+            }
+            manifest_evidence_refs = {
+                str(item.get("evidence_id")): item
+                for item in planning_input.get("evidence_refs", [])
                 if isinstance(item, Mapping) and item.get("evidence_id")
             }
             if decision_rows:
@@ -1098,17 +1103,25 @@ class ProjectPipeline:
                         if not isinstance(ref, Mapping) or not ref.get("evidence_id"):
                             raise ValueError("validated Lifecycle DecisionRecord contains a malformed source EvidenceRef")
                         evidence_id = str(ref["evidence_id"])
-                        current = refs_by_id.get(evidence_id)
+                        current = manifest_evidence_refs.get(evidence_id)
+                        if current is not None and canonical_sha256(current) != canonical_sha256(ref):
+                            raise ValueError(
+                                f"DecisionRecord EvidenceRef {evidence_id!r} conflicts with a Frozen-DOCX EvidenceRef"
+                            )
+                        current = decision_refs_by_id.get(evidence_id)
                         if current is not None:
                             if canonical_sha256(current) != canonical_sha256(ref):
                                 raise ValueError(
-                                    f"DecisionRecord EvidenceRef {evidence_id!r} conflicts with the current Project Run EvidenceRef"
+                                    f"DecisionRecord EvidenceRef {evidence_id!r} conflicts with another Dossier EvidenceRef"
                                 )
                             continue
-                        refs_by_id[evidence_id] = dict(ref)
-                        evidence_refs.append(dict(ref))
+                        decision_refs_by_id[evidence_id] = dict(ref)
+                        decision_evidence_refs.append(dict(ref))
                     approved_decisions.append(record)
-            planning_input["evidence_refs"] = evidence_refs
+            # Dossier EvidenceRefs stay in a separate, Run-local view. The PR #61
+            # Manifest evidence_refs array remains exclusively SHA-bound to the
+            # Frozen DOCX and is never polluted with literature source hashes.
+            planning_input["decision_evidence_refs"] = decision_evidence_refs
             planning_input["approved_decisions"] = approved_decisions
 
             package = build_manifest_evidence_review(
