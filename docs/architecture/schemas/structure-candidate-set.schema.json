@@ -30,20 +30,16 @@
       "type": "string"
     },
     "candidate_set_sha256": {
-      "type": "string",
-      "pattern": "^[a-fA-F0-9]{64}$"
+      "type": "string"
     },
     "parent_component_plan_id": {
-      "type": "string",
-      "minLength": 1
+      "type": "string"
     },
     "parent_component_plan_sha256": {
-      "type": "string",
-      "pattern": "^[a-fA-F0-9]{64}$"
+      "type": "string"
     },
     "target_id": {
-      "type": "string",
-      "minLength": 1
+      "type": "string"
     },
     "status": {
       "type": "string",
@@ -86,8 +82,7 @@
       "type": [
         "string",
         "null"
-      ],
-      "pattern": "^[a-fA-F0-9]{64}$"
+      ]
     },
     "component_plan_schema_blob_sha": {
       "type": "string",
@@ -829,22 +824,13 @@
             "type": "string",
             "pattern": "^[a-fA-F0-9]{64}$"
           },
+          "target_id": {
+            "type": "string",
+            "minLength": 1
+          },
           "candidate_space_sha256": {
             "type": "string",
             "pattern": "^[a-fA-F0-9]{64}$"
-          }
-        }
-      },
-      "else": {
-        "properties": {
-          "candidate_set_id": {
-            "type": "string"
-          },
-          "candidate_set_sha256": {
-            "type": "string"
-          },
-          "parent_component_plan_sha256": {
-            "type": "string"
           }
         }
       }
