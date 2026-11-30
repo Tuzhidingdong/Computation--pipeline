@@ -624,3 +624,114 @@ def test_target_scoped_orchestrator_isolates_selection_and_reuses_children_on_ap
         assert pipeline.store._db.execute("SELECT COUNT(*) FROM workflow_runs").fetchone()[0] == 0
     finally:
         pipeline.close()
+
+def test_target_scoped_child_preserves_nested_manifest_path_identity(tmp_path):
+    pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
+    try:
+        source_root = tmp_path / "inputs"
+        source_root.mkdir()
+        docx_bytes = b"SYNTHETIC_TEST nested target Frozen DOCX"
+        source_docx = source_root / "nested-target.docx"
+        source_docx.write_bytes(docx_bytes)
+        docx_sha = hashlib.sha256(docx_bytes).hexdigest()
+        profile = {"project_id": PROJECT_ID, "systems": {}}
+        source_profile = source_root / "project_profile.json"
+        source_profile.write_text(json.dumps(profile), encoding="utf-8")
+        profile_sha = hashlib.sha256(source_profile.read_bytes()).hexdigest()
+        manifest = {
+            "project": {"project_id": PROJECT_ID},
+            "source_document": {
+                "file_name": source_docx.name, "sha256": docx_sha,
+                "size_bytes": len(docx_bytes),
+            },
+            "evidence": [
+                {"evidence_id": "ev-nested-cu", "source": {"paragraph": 2}},
+            ],
+            "systems": [{
+                "name": "Cu catalyst system",
+                "clusters": [{
+                    "name": "Cu13 isolated cluster",
+                    "formula": "Cu13",
+                    "atom_count": 13,
+                    "evidence_ids": ["ev-nested-cu"],
+                    "shape": "icosahedron",
+                    "number_of_shells": 2,
+                    "lattice_constant_angstrom": 3.615,
+                    "vacuum_angstrom": 8.0,
+                }],
+            }],
+        }
+        run_id = pipeline.lifecycle.create(PROJECT_ID, manifest)
+        run_root = pipeline._run_root(run_id)
+        docx_path = run_root / "source" / source_docx.name
+        profile_path = run_root / "source" / source_profile.name
+        docx_path.parent.mkdir(parents=True, exist_ok=True)
+        docx_path.write_bytes(docx_bytes)
+        profile_path.write_bytes(source_profile.read_bytes())
+        manifest_path = _write_json(run_root / "manifest.json", manifest)
+        pipeline.lifecycle.transition(run_id, "DOCX_INGEST", "COMPLETED", outputs={
+            "source_docx": str(docx_path), "source_sha256": docx_sha,
+            "project_profile_path": str(profile_path), "project_profile_sha256": profile_sha,
+        })
+        pipeline.lifecycle.transition(run_id, "PLAN_COMPILE", "COMPLETED", outputs={
+            "manifest_path": str(manifest_path),
+        })
+        pipeline.lifecycle.transition(run_id, "EVIDENCE_REVIEW", "COMPLETED", outputs={
+            "manifest_sha256": hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+        })
+
+        parent_inventory = pipeline.build_structure_inventory(run_id)["inventory"]
+        nested_target = next(
+            item for item in parent_inventory["targets"]
+            if item["name"] == "Cu13 isolated cluster"
+        )
+        assert nested_target["role"] == "isolated_fragment"
+        assert nested_target["model_family"] == "FINITE_CLUSTER"
+        assert nested_target["status"] == "READY"
+        pipeline.select_structure_targets(
+            run_id, mode="SPECIFIED", target_ids=[nested_target["target_id"]],
+            selected_by="SYNTHETIC_TEST",
+            rationale="Select the nested cluster by its parent Manifest path.",
+            expected_inventory_sha256=parent_inventory["inventory_sha256"],
+            project_profile_path=profile_path,
+        )
+
+        child_calls = []
+
+        def blocked_child(child_run_id, **kwargs):
+            child_calls.append(child_run_id)
+            return {
+                "status": "BLOCKED",
+                "pipeline_result": {
+                    "candidate_results": [],
+                    "no_builder_invoked": True,
+                    "no_artifact_registered": True,
+                },
+            }
+
+        pipeline.generate_models = blocked_child
+        result = pipeline._generate_target_scoped_manifest_candidates(
+            run_id, model_config=None, data_analysis_api=object(),
+            preview_renderer=None, project_profile_path=profile_path,
+            scope=pipeline.validate_structure_selection(run_id),
+        )
+        assert result["status"] == "BLOCKED"
+        assert len(child_calls) == 1
+        child_id = child_calls[0]
+        child_inventory = pipeline.build_structure_inventory(child_id)["inventory"]
+        assert child_inventory["target_count"] == 1
+        child_target = child_inventory["targets"][0]
+        assert child_target["target_id"] == nested_target["target_id"]
+        assert child_target["identity_sha256"] == nested_target["identity_sha256"]
+        assert child_target["role"] == "isolated_fragment"
+        assert child_target["model_family"] == "FINITE_CLUSTER"
+        assert child_target["composition"] == {"Cu": 13}
+        assert child_target["atom_count"] == 13
+        projection = json.loads(
+            (pipeline._run_root(child_id) / "revision.json").read_text(encoding="utf-8")
+        )["target_scope_projection"]
+        assert projection["source_manifest_path"] == "systems[0].clusters[0]"
+        assert projection["target_identity"]["target_id"] == nested_target["target_id"]
+        assert pipeline.store._db.execute("SELECT COUNT(*) FROM workflow_runs").fetchone()[0] == 0
+    finally:
+        pipeline.close()
