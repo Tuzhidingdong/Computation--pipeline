@@ -327,7 +327,8 @@ def test_ase_minima_hopping_preserves_fixed_surface_and_declared_dimer_bond(tmp_
         minimum for minimum in result["minima"]
         if minimum["status"] == "RETAINED_REJECTED_DIAGNOSTIC"
     ]
-    assert reviewable_minima, "the search must retain at least one topology-valid minimum"
+    assert len(reviewable_minima) >= 2, "the search must retain multiple topology-valid minima"
+    assert len({minimum["cluster_id"] for minimum in reviewable_minima}) >= 2
     assert all(minimum["fixed_atoms_preserved"] for minimum in result["minima"])
     assert all(
         minimum["topology_preserved"]
