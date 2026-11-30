@@ -598,6 +598,8 @@ def test_builder_cannot_use_unproven_protonation_even_if_a_value_is_present(tmp_
             },
         }},
     )
-    request = result["candidates"][0]["builder_request"]
+    candidate = result["candidates"][0]
+    assert candidate["electronic_state"]["protonation_states"]["ligand-oxo"]["status"] == "UNKNOWN"
+    request = candidate["builder_request"]
     assert request["status"] == "BLOCKED"
     assert "PROTONATION_STATE_UNRESOLVED" in {item["code"] for item in request["unresolved_inputs"]}
