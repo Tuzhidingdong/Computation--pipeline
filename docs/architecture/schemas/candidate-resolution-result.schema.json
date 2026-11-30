@@ -18,6 +18,7 @@
     "reason_codes_by_candidate",
     "rationale_evidence_ids",
     "requires_decision",
+    "decision_status",
     "unresolved_scientific_slots",
     "proposed_decision_records",
     "status",
@@ -55,7 +56,10 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["candidate_id", "candidate_content_sha256"],
+        "required": [
+          "candidate_id",
+          "candidate_content_sha256"
+        ],
         "properties": {
           "candidate_id": {
             "type": "string",
@@ -117,7 +121,12 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["slot_id", "question", "candidate_ids", "evidence_ids"],
+        "required": [
+          "slot_id",
+          "question",
+          "candidate_ids",
+          "evidence_ids"
+        ],
         "properties": {
           "slot_id": {
             "type": "string",
@@ -154,7 +163,11 @@
       }
     },
     "status": {
-      "enum": ["RANKED_ADVISORY", "DETERMINISTIC_ONLY", "BLOCKED"]
+      "enum": [
+        "RANKED_ADVISORY",
+        "DETERMINISTIC_ONLY",
+        "BLOCKED"
+      ]
     },
     "availability_status": {
       "enum": [
@@ -169,7 +182,11 @@
     "resolver": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["resolver_id", "resolver_version", "model_id"],
+      "required": [
+        "resolver_id",
+        "resolver_version",
+        "model_id"
+      ],
       "properties": {
         "resolver_id": {
           "type": "string",
@@ -180,14 +197,22 @@
           "minLength": 1
         },
         "model_id": {
-          "type": ["string", "null"]
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },
     "policy": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["policy_id", "policy_version", "allowed_operations", "policy_sha256"],
+      "required": [
+        "policy_id",
+        "policy_version",
+        "allowed_operations",
+        "policy_sha256"
+      ],
       "properties": {
         "policy_id": {
           "type": "string",
@@ -198,7 +223,9 @@
           "minLength": 1
         },
         "allowed_operations": {
-          "const": ["rank_candidate_ids"]
+          "const": [
+            "rank_candidate_ids"
+          ]
         },
         "policy_sha256": {
           "$ref": "#/$defs/sha256"
@@ -233,8 +260,12 @@
         },
         "provider_response_sha256": {
           "anyOf": [
-            {"$ref": "#/$defs/sha256"},
-            {"type": "null"}
+            {
+              "$ref": "#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "approved_decision_ids": {
@@ -256,6 +287,12 @@
     "unavailable_reason": {
       "type": "string",
       "minLength": 1
+    },
+    "decision_status": {
+      "enum": [
+        "DECISION_REQUIRED",
+        "NO_DECISION_REQUIRED"
+      ]
     }
   },
   "$defs": {
