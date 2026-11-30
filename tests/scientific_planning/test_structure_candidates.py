@@ -9,9 +9,9 @@ import jsonschema
 import pytest
 
 from pipeline_contracts.scientific_planning.structure_candidates import (
-    CANDIDATE_SPACE_SCHEMA_SHA256,
-    COMPONENT_PLAN_SCHEMA_SHA256,
-    FRAGMENT_RECORD_SCHEMA_SHA256,
+    CANDIDATE_SPACE_SCHEMA_BLOB_SHA,
+    COMPONENT_PLAN_SCHEMA_BLOB_SHA,
+    FRAGMENT_RECORD_SCHEMA_BLOB_SHA,
     CANDIDATE_SPACE_SCHEMA_VERSION,
     STRUCTURE_CANDIDATE_SET_SCHEMA_VERSION,
     StructureCandidateSetModel,
@@ -301,10 +301,13 @@ def test_component_plan_candidate_space_and_fragment_record_schema_pins(tmp_path
     jsonschema.Draft202012Validator(candidate_space_schema).validate(space)
     for fragment in fragments:
         jsonschema.Draft202012Validator(fragment_schema).validate(fragment)
+    assert component_schema == json.loads((SCHEMAS / "component_plan.schema.json").read_text(encoding="utf-8"))
+    assert candidate_space_schema == json.loads((SCHEMAS / "candidate-space.schema.json").read_text(encoding="utf-8"))
+    assert fragment_schema == json.loads((SCHEMAS / "fragment-record.schema.json").read_text(encoding="utf-8"))
 
-    assert COMPONENT_PLAN_SCHEMA_SHA256 == _git_blob_sha(FIXTURES / "component_plan.schema.json")
-    assert CANDIDATE_SPACE_SCHEMA_SHA256 == _git_blob_sha(FIXTURES / "candidate-space.schema.json")
-    assert FRAGMENT_RECORD_SCHEMA_SHA256 == _git_blob_sha(FIXTURES / "fragment-record.schema.json")
+    assert COMPONENT_PLAN_SCHEMA_BLOB_SHA == _git_blob_sha(FIXTURES / "component_plan.schema.json")
+    assert CANDIDATE_SPACE_SCHEMA_BLOB_SHA == _git_blob_sha(FIXTURES / "candidate-space.schema.json")
+    assert FRAGMENT_RECORD_SCHEMA_BLOB_SHA == _git_blob_sha(FIXTURES / "fragment-record.schema.json")
 
 
 def test_real_component_plan_shape_provenance_and_deterministic_candidate_output(tmp_path):
@@ -317,6 +320,9 @@ def test_real_component_plan_shape_provenance_and_deterministic_candidate_output
     assert first["parent_component_plan_id"] == plan["plan_id"]
     assert first["parent_component_plan_sha256"] == plan["plan_sha256"]
     assert first["candidate_space_sha256"] == _sha(space)
+    assert first["component_plan_schema_blob_sha"] == COMPONENT_PLAN_SCHEMA_BLOB_SHA
+    assert first["candidate_space_schema_blob_sha"] == CANDIDATE_SPACE_SCHEMA_BLOB_SHA
+    assert first["fragment_record_schema_blob_sha"] == FRAGMENT_RECORD_SCHEMA_BLOB_SHA
     assert first["candidate_set_id"] == second["candidate_set_id"]
     assert first["candidate_set_sha256"] == second["candidate_set_sha256"]
 
