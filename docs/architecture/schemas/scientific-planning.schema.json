@@ -1230,6 +1230,7 @@
                     },
                     "status": {
                       "enum": [
+                        "NOT_REGISTERED",
                         "PLANNABLE_ONLY",
                         "AVAILABLE",
                         "VERIFIED",
