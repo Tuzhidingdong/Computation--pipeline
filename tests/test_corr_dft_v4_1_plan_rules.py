@@ -113,7 +113,7 @@ class CorrV41WP1ResolverTests(unittest.TestCase):
         args = {
             "orientation_scope": "per_catalyst",
             "fragment_spin_resolution": "retain_all_six",
-            "confirmed_by": "SYNTHETIC_TEST owner",
+            "confirmed_by": "Tuzhidingdong",
             "rationale": RATIONALE,
         }
         args.update(overrides)
@@ -183,7 +183,7 @@ class CorrV41WP1ResolverTests(unittest.TestCase):
         self.assertEqual(resolved["confirmed_resolutions"]["wp1_fragment_spin_count_resolution"], "retain_all_six")
         self.assertEqual(resolved["confirmed_resolutions"]["wp1_selected_fragment_spin_candidates"], CANDIDATES)
         self.assertEqual(resolved["project_decision_records"], [{
-            "confirmed_by": "SYNTHETIC_TEST owner",
+            "confirmed_by": "Tuzhidingdong",
             "rationale": RATIONALE,
             "resolutions": resolved["confirmed_resolutions"],
         }])
@@ -264,7 +264,7 @@ class CorrV41WP1ResolverTests(unittest.TestCase):
                     "resolve-v41-planning", str(input_path),
                     "--orientation-scope", "per_catalyst",
                     "--fragment-spin-resolution", "retain_all_six",
-                    "--confirmed-by", "SYNTHETIC_TEST owner",
+                    "--confirmed-by", "Tuzhidingdong",
                     "--rationale", RATIONALE,
                     "--output", str(output_path),
                 ])
