@@ -284,7 +284,13 @@ def _parse_cif(cif_bytes: bytes, *, expected_formula: str | None = None) -> tupl
             images = [images]
         if not images:
             raise CODParseError("CIF contains no readable periodic structure block")
+        if len(images) != 1:
+            raise CODParseError(
+                f"CIF contains {len(images)} structure blocks; explicit block selection is required"
+            )
         atoms = images[0]
+        if len(atoms) == 0:
+            raise CODParseError("CIF contains no atom sites")
         tags = dict(atoms.info)
         composition, site_checks = _composition_from_atoms(atoms)
         cif_formula = _tag(tags, "_chemical_formula_sum", "_chemical_formula_moiety")
@@ -304,6 +310,8 @@ def _parse_cif(cif_bytes: bytes, *, expected_formula: str | None = None) -> tupl
                 )
 
         cellpar = [float(value) for value in atoms.cell.cellpar()]
+        if len(cellpar) != 6 or not all(math.isfinite(value) and value > 0 for value in cellpar[:3]):
+            raise CODParseError("CIF does not define a valid positive periodic unit cell")
         symmetry_symbol = _tag(
             tags,
             "_space_group_name_H-M_alt",
@@ -631,9 +639,9 @@ def fetch_cod_source_record(
     client: CODClient | None = None,
     metadata_row: Mapping[str, Any] | None = None,
     expected_formula: str | None = None,
-    output_dir: str | Path | None = None,
+    output_dir: str | Path,
 ) -> dict[str, Any]:
-    """Stable callable returning a JSON-serializable, EvidenceRef-compatible source record."""
+    """Persist exact CIF bytes and return a JSON-serializable EvidenceRef-compatible record."""
     resolved_client = client or CODClient()
     return resolved_client.fetch_entry(
         cod_id,

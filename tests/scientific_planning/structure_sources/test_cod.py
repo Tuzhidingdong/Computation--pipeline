@@ -19,6 +19,7 @@ from pipeline_contracts.scientific_planning.structure_sources.cod import (
     CODParseError,
     HTTPResponse,
     _parse_cif,
+    fetch_cod_source_record,
     search_corr_v41_motifs,
 )
 
@@ -248,6 +249,22 @@ def test_fetch_entry_preserves_raw_and_derived_artifacts_and_evidenceref_shape(t
     assert evidence.evidence_id.startswith("COD-CIF-12345-")
     assert record["scientific_assessment"] == "NOT_ASSESSED"
     assert raw["registration_status"] == "EXTERNAL_SOURCE_NOT_REGISTERED"
+
+
+def test_stable_public_callable_persists_raw_cif_bytes(tmp_path):
+    pytest.importorskip("ase")
+    transport = QueueTransport([_response(ORDERED_CIF)])
+    record = fetch_cod_source_record(
+        "12345",
+        client=_client(transport),
+        metadata_row={"file": "12345", "doi": "10.1000/example"},
+        expected_formula="Cu O",
+        output_dir=tmp_path,
+    )
+    raw_path = Path(record["raw_cif_artifact"]["local_path"])
+    assert raw_path.read_bytes() == ORDERED_CIF
+    assert record["raw_cif_artifact"]["sha256"] == hashlib.sha256(ORDERED_CIF).hexdigest()
+    assert record["raw_cif_artifact"]["registration_status"] == "EXTERNAL_SOURCE_NOT_REGISTERED"
 
 
 def test_duplicate_cod_ids_are_deduplicated_by_search_parser():
