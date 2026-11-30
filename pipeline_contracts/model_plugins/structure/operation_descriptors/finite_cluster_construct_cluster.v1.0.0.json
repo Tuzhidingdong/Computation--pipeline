@@ -9,15 +9,15 @@
   ],
   "parameter_contract": {
     "vacuum_padding_per_side_angstrom": {
-      "builder_parameter": "vacuum_padding_per_side_angstrom",
+      "builder_parameter": "vacuum_angstrom",
       "unit": "angstrom",
-      "semantics": "Cartesian padding beyond the outermost atom on each side of every axis, passed to ASE Atoms.center(vacuum=value)."
+      "semantics": "Canonical Recipe parameter vacuum_padding_per_side_angstrom is mapped by the pinned structure-generation adapter to the existing Builder keyword vacuum_angstrom; the Builder passes this per-side value to ASE Atoms.center(vacuum=value)."
     }
   },
   "default_parameters": {
     "vacuum_padding_per_side_angstrom": {
       "default_id": "finite_cluster.vacuum_padding_per_side_angstrom",
-      "value": 15.0,
+      "value": 15,
       "unit": "angstrom",
       "semantics": "15.0 Å is added beyond both negative and positive coordinate extrema on each Cartesian axis; each resulting cell dimension is the atom-position extent plus 30.0 Å.",
       "default_source": "Checked-in, versioned Pipeline operation descriptor; generic operational fallback.",
