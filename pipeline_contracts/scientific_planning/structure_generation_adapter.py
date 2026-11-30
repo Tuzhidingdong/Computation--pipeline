@@ -326,11 +326,15 @@ def _finite_cluster_preflight_error(arguments: Mapping[str, Any], recipe: Mappin
     if not isinstance(element, str) or not element.strip():
         return "one explicit element symbol is required; this route does not infer alloy occupancy"
     lattice = arguments.get("lattice_constant_angstrom")
-    vacuum = arguments.get("vacuum_angstrom")
+    legacy_vacuum = arguments.get("vacuum_angstrom")
+    canonical_vacuum = arguments.get("vacuum_padding_per_side_angstrom")
+    if legacy_vacuum is not None and canonical_vacuum is not None and legacy_vacuum != canonical_vacuum:
+        return "vacuum_angstrom conflicts with vacuum_padding_per_side_angstrom"
+    vacuum = canonical_vacuum if canonical_vacuum is not None else legacy_vacuum
     if isinstance(lattice, bool) or not isinstance(lattice, (int, float)) or not math.isfinite(float(lattice)) or float(lattice) <= 0:
         return "lattice_constant_angstrom must be explicit and positive"
     if isinstance(vacuum, bool) or not isinstance(vacuum, (int, float)) or not math.isfinite(float(vacuum)) or float(vacuum) < 0:
-        return "vacuum_angstrom must be explicit and non-negative"
+        return "vacuum_padding_per_side_angstrom must be explicit or materialized by the registered descriptor"
 
     shape_fields = {
         "icosahedron": {"number_of_shells"},
@@ -338,7 +342,7 @@ def _finite_cluster_preflight_error(arguments: Mapping[str, Any], recipe: Mappin
         "octahedron": {"length", "cutoff"},
         "wulff": {"surfaces", "surface_energies_ev_angstrom2", "target_atom_count", "lattice_structure", "rounding"},
     }
-    allowed = {"shape", "element", "lattice_constant_angstrom", "vacuum_angstrom"} | shape_fields[shape]
+    allowed = {"shape", "element", "lattice_constant_angstrom", "vacuum_angstrom", "vacuum_padding_per_side_angstrom"} | shape_fields[shape]
     unknown = sorted(set(arguments) - allowed - {"expected_composition"})
     if unknown:
         return f"unsupported {shape} parameters: {unknown}"
@@ -393,6 +397,15 @@ def _finite_cluster_preflight_error(arguments: Mapping[str, Any], recipe: Mappin
 
 
 def _preflight(recipe: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | None, list[dict[str, str]]]:
+    try:
+        from pipeline_contracts.model_plugins.structure.operation_policy import validate_operation_descriptor_provenance
+        validate_operation_descriptor_provenance(recipe)
+    except (TypeError, ValueError, LookupError) as exc:
+        return [], IMPLEMENTATION_GAP, [{
+            "code": "OPERATION_DESCRIPTOR_PROVENANCE_INVALID",
+            "message": f"{type(exc).__name__}: {exc}",
+        }]
+
     recipe_status = recipe.get("status")
     if isinstance(recipe_status, str) and recipe_status.upper() in {
         "BLOCKED", "DECISION_REQUIRED", "IMPLEMENTATION_GAP", "TOOL_UNAVAILABLE", "DRAFT"
