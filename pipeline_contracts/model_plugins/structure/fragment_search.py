@@ -307,7 +307,53 @@ def assemble_source_backed_fragments(
         class SourceDrivenBiDentateLigandVertex(
             stk.metal_complex.BiDentateLigandVertex
         ):
-            """Use STK placement, with a deterministic fallback for a collinear core."""
+            """Place a bidentate ligand without STK's zero-vector rotation edge case."""
+
+            @staticmethod
+            def _rotation_between(start, target):
+                """Stable column-vector Rodrigues rotation, including parallel cases."""
+                start = np.asarray(start, dtype=float)
+                target = np.asarray(target, dtype=float)
+                start_norm = float(np.linalg.norm(start))
+                target_norm = float(np.linalg.norm(target))
+                if (
+                    not np.isfinite(start_norm)
+                    or not np.isfinite(target_norm)
+                    or start_norm <= 1e-12
+                    or target_norm <= 1e-12
+                ):
+                    raise FragmentRecipeError(
+                        "bidentate placement rotation vectors must be finite and non-zero"
+                    )
+                u = start / start_norm
+                v = target / target_norm
+                cosine = float(np.clip(np.dot(u, v), -1.0, 1.0))
+                if cosine >= 1.0 - 1e-12:
+                    return np.eye(3)
+                if cosine <= -1.0 + 1e-12:
+                    basis = np.eye(3)[int(np.argmin(np.abs(u)))]
+                    axis = np.cross(u, basis)
+                    axis /= np.linalg.norm(axis)
+                    return 2.0 * np.outer(axis, axis) - np.eye(3)
+                cross = np.cross(u, v)
+                skew = np.asarray([
+                    [0.0, -cross[2], cross[1]],
+                    [cross[2], 0.0, -cross[0]],
+                    [-cross[1], cross[0], 0.0],
+                ])
+                return (
+                    np.eye(3)
+                    + skew
+                    + (skew @ skew) / (1.0 + cosine)
+                )
+
+            @classmethod
+            def _rotate_about(cls, molecule, start, target, origin):
+                rotation = cls._rotation_between(start, target)
+                position_matrix = molecule.get_position_matrix()
+                origin = np.asarray(origin, dtype=float)
+                rotated = (position_matrix - origin) @ rotation.T + origin
+                return molecule.with_position_matrix(rotated)
 
             def place_building_block(self, building_block, edges):
                 centered = building_block.with_centroid(
@@ -319,28 +365,38 @@ def assemble_source_backed_fragments(
                     raise FragmentRecipeError(
                         "bidentate STK building block must expose exactly two functional groups"
                     )
-                fg0, fg1 = functional_groups
-                fg0_position = centered.get_centroid(fg0.get_placer_ids())
-                fg1_position = centered.get_centroid(fg1.get_placer_ids())
-                edge_positions = [edge.get_position() for edge in edges]
-                if len(edge_positions) != 2:
+                if len(edges) != 2:
                     raise FragmentRecipeError(
                         "bidentate STK placement requires exactly two explicit topology edges"
                     )
+
+                fg0, fg1 = functional_groups
+                fg0_position = centered.get_centroid(fg0.get_placer_ids())
+                fg1_position = centered.get_centroid(fg1.get_placer_ids())
+                edge_positions = [
+                    np.asarray(edge.get_position(), dtype=float)
+                    for edge in edges
+                ]
                 donor_axis = fg1_position - fg0_position
                 target_axis = edge_positions[1] - edge_positions[0]
-                if (
-                    np.linalg.norm(donor_axis) <= 1e-10
-                    or np.linalg.norm(target_axis) <= 1e-10
-                ):
+                donor_norm = float(np.linalg.norm(donor_axis))
+                target_norm = float(np.linalg.norm(target_axis))
+                if donor_norm <= 1e-10 or target_norm <= 1e-10:
                     raise FragmentRecipeError(
                         "bidentate placement has a zero-length donor or metal-edge axis"
                     )
-                aligned = centered.with_rotation_between_vectors(
-                    start=donor_axis,
-                    target=target_axis,
-                    origin=centered.get_centroid(),
+
+                # Align the two donor positions with the two explicit topology
+                # edges. Unlike STK's normalize-before-zero-check helper, this
+                # rotation handles parallel and antiparallel axes explicitly.
+                origin = centered.get_centroid()
+                aligned = self._rotate_about(
+                    centered,
+                    donor_axis,
+                    target_axis,
+                    origin,
                 )
+
                 placer_centroid = aligned.get_centroid(
                     atom_ids=aligned.get_placer_ids(),
                 )
@@ -353,41 +409,54 @@ def assemble_source_backed_fragments(
                     for fg in aligned.get_functional_groups()
                 )
                 fg_vector = aligned_fg1 - aligned_fg0
-                fg_norm2 = float(np.dot(fg_vector, fg_vector))
-                if fg_norm2 <= 1e-20:
+                fg_norm = float(np.linalg.norm(fg_vector))
+                if fg_norm <= 1e-10:
                     raise FragmentRecipeError(
                         "bidentate donor positions collapse to one coordinate"
                     )
-                projection = fg_vector * (
-                    float(np.dot(core_to_placer, fg_vector)) / fg_norm2
-                )
-                radial = core_to_placer - projection
-                if float(np.linalg.norm(radial)) > 1e-10:
-                    # Preserve STK's documented default orientation whenever it
-                    # has a well-defined source-derived radial direction.
-                    return super().place_building_block(building_block, edges)
+                donor_unit = fg_vector / fg_norm
 
-                # A symmetric/linear chelate can have its core centroid exactly
-                # on the donor axis. STK's default then normalizes a zero vector.
-                # Choose a deterministic perpendicular direction and align only
-                # within the donor-axis normal plane, preserving both donor sites.
-                donor_unit = fg_vector / np.linalg.norm(fg_vector)
-                basis = np.eye(3)[int(np.argmin(np.abs(donor_unit)))]
-                radial = np.cross(donor_unit, basis)
-                radial /= np.linalg.norm(radial)
-                edge_centroid = sum(edge_positions) / len(edge_positions)
-                target = edge_centroid - self._position
-                target = target - donor_unit * float(np.dot(target, donor_unit))
-                if float(np.linalg.norm(target)) > 1e-10:
-                    aligned = aligned.with_rotation_between_vectors(
-                        start=radial,
-                        target=target,
-                        origin=aligned.get_centroid(),
+                # The roll adjustment is restricted to the plane normal to the
+                # donor axis, so both donor atoms remain on their mapped metal
+                # positions. A deterministic perpendicular is used when a
+                # symmetric ligand has no source-derived radial vector.
+                radial = core_to_placer - donor_unit * float(
+                    np.dot(core_to_placer, donor_unit)
+                )
+                radial_norm = float(np.linalg.norm(radial))
+                if radial_norm <= 1e-10:
+                    basis = np.eye(3)[int(np.argmin(np.abs(donor_unit)))]
+                    radial = np.cross(donor_unit, basis)
+                    radial_norm = float(np.linalg.norm(radial))
+                if radial_norm <= 1e-10 or not np.isfinite(radial_norm):
+                    raise FragmentRecipeError(
+                        "could not construct a finite perpendicular bidentate orientation"
+                    )
+                radial /= radial_norm
+
+                edge_centroid = sum(edge_positions) / 2.0
+                target = edge_centroid - np.asarray(self._position, dtype=float)
+                target -= donor_unit * float(np.dot(target, donor_unit))
+                target_norm = float(np.linalg.norm(target))
+                if target_norm > 1e-10:
+                    aligned = self._rotate_about(
+                        aligned,
+                        radial,
+                        target,
+                        aligned.get_centroid(),
                     )
                 return aligned.with_centroid(
                     position=self._position,
                     atom_ids=aligned.get_placer_ids(),
                 ).get_position_matrix()
+
+            def map_functional_groups_to_edges(self, building_block, edges):
+                # Reuse STK's standard nearest-edge mapping; only placement is
+                # specialized to eliminate degenerate zero-vector rotations.
+                return super().map_functional_groups_to_edges(
+                    building_block,
+                    edges,
+                )
 
         for slot, fragment in enumerate(metal_fragments):
             base = fragment["base_block"]
