@@ -28,15 +28,6 @@ def structure_route(model_type: str) -> dict:
 
 def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
                          output_dir: str | Path | None = None) -> dict:
-    from pipeline_contracts.model_plugins.structure import (
-        load_structure_model, build_explicit_solvent_box, build_neb_initial_path,
-        build_supercell, generate_slabs, find_adsorption_sites, build_adsorbate_candidates,
-        build_molecule_conformer_from_smiles, build_finite_metal_cluster,
-        build_explicit_coordination_complex,
-        assemble_source_backed_fragments,
-        generate_rigid_body_placement_seeds,
-        run_constrained_minima_hopping,
-    )
     args = dict(arguments)
     validator_operations = {
         "validate_source_structure_provenance",
@@ -54,6 +45,16 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
         from . import structure_validators
         validator = getattr(structure_validators, operation)
         return validator(args, output_dir=output_dir)
+
+    from pipeline_contracts.model_plugins.structure import (
+        load_structure_model, build_explicit_solvent_box, build_neb_initial_path,
+        build_supercell, generate_slabs, find_adsorption_sites, build_adsorbate_candidates,
+        build_molecule_conformer_from_smiles, build_finite_metal_cluster,
+        build_explicit_coordination_complex,
+        assemble_source_backed_fragments,
+        generate_rigid_body_placement_seeds,
+        run_constrained_minima_hopping,
+    )
     if operation == "load_structure_model":
         source = args["source"]
         if not isinstance(source, Mapping):
