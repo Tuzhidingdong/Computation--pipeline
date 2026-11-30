@@ -1165,6 +1165,82 @@ def build_manifest_evidence_review(
             required_capability=required_capability, extra=extra,
         )
 
+    # Manifest byte/source integrity and owner acceptance are separate checks:
+    # verifying a digest proves which bytes were read, not that the project owner
+    # selected this document/version as the authoritative baseline.
+    identity_value = {
+        "file_name": source_document.get("file_name"),
+        "sha256": source_document.get("sha256"),
+    }
+    identity_approval = next((
+        approval for approval in owner_approvals
+        if _fields_match(approval["field_path"], "source_document.identity")
+        and canonical_sha256(approval["selected_value"]) == canonical_sha256(identity_value)
+    ), None)
+    append_item(make_item(
+        "OWNER_CONFIRMATION_REQUIRED",
+        "source_document.identity",
+        identity_value,
+        [],
+        {
+            "owner_approval_status": "OWNER_APPROVED" if identity_approval else "PENDING",
+            "approval_id": identity_approval.get("approval_id") if identity_approval else None,
+            "approved_by": identity_approval.get("approved_by") if identity_approval else None,
+        },
+        (
+            "The exact source document filename and Frozen DOCX SHA are covered by a current owner approval bound to this Manifest."
+            if identity_approval else
+            "The file bytes and source SHA are verified, but the project owner has not explicitly approved this document identity as the project baseline."
+        ),
+        blocking=identity_approval is None,
+        extra={"source_manifest_path": "source_document", "resolution_status": "OWNER_APPROVED" if identity_approval else "OWNER_APPROVAL_PENDING"},
+    ))
+    plan_version = manifest_project.get("plan_version")
+    if plan_version is not None:
+        version_approval = next((
+            approval for approval in owner_approvals
+            if _fields_match(approval["field_path"], "project.plan_version")
+            and canonical_sha256(approval["selected_value"]) == canonical_sha256(plan_version)
+        ), None)
+        append_item(make_item(
+            "OWNER_CONFIRMATION_REQUIRED",
+            "project.plan_version",
+            plan_version,
+            [],
+            {
+                "owner_approval_status": "OWNER_APPROVED" if version_approval else "PENDING",
+                "approval_id": version_approval.get("approval_id") if version_approval else None,
+            },
+            (
+                "The declared project plan version has a current owner approval."
+                if version_approval else
+                "The Manifest declares a project plan version, but no current owner approval record confirms it as the governing baseline."
+            ),
+            blocking=version_approval is None,
+            extra={"source_manifest_path": "project.plan_version", "resolution_status": "OWNER_APPROVED" if version_approval else "OWNER_APPROVAL_PENDING"},
+        ))
+    for version_key in ("version", "document_version", "revision"):
+        version_value = source_document.get(version_key)
+        if version_value is None:
+            continue
+        field_path = f"source_document.{version_key}"
+        version_approval = next((
+            approval for approval in owner_approvals
+            if _fields_match(approval["field_path"], field_path)
+            and canonical_sha256(approval["selected_value"]) == canonical_sha256(version_value)
+        ), None)
+        append_item(make_item(
+            "OWNER_CONFIRMATION_REQUIRED", field_path, version_value, [],
+            {"owner_approval_status": "OWNER_APPROVED" if version_approval else "PENDING",
+             "approval_id": version_approval.get("approval_id") if version_approval else None},
+            "A declared source-document version requires an explicit owner approval."
+            if version_approval is None else
+            "The declared source-document version has a current owner approval.",
+            blocking=version_approval is None,
+            extra={"source_manifest_path": f"source_document.{version_key}",
+                   "resolution_status": "OWNER_APPROVED" if version_approval else "OWNER_APPROVAL_PENDING"},
+        ))
+
     # Report all source/identity validation issues first. These are hard blockers.
     for issue in integrity_issues:
         append_item(make_item(
