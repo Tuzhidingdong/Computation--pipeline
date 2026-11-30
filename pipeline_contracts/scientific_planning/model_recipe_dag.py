@@ -151,6 +151,21 @@ _STAGE_SPECS = (
 )
 
 
+
+_ENERGY_STAGE_SPEC = {
+    "step_id": "evaluate-energy",
+    "operation_id": "evaluate_physical_energy",
+    "depends_on": ["local-optimization"],
+    "output": ("energy_evaluations", "energy_evaluation_collection",
+               "application/vnd.pipeline.energy-evaluation-collection+json",
+               "physical_energy_evaluations", "validate_energy_evaluation_receipt"),
+    "inputs": (
+        ("optimized_candidates", "STEP_OUTPUT", "local-optimization.optimized_candidates"),
+        ("method_electronic_state_evidence", "MANIFEST_EVIDENCE", None),
+    ),
+    "parameters_key": "evaluate_physical_energy",
+}
+
 def stable_topological_order(steps: Sequence[Mapping[str, Any]]) -> list[str]:
     """Return deterministic Kahn order; ties are resolved lexicographically by step_id."""
     if not isinstance(steps, Sequence) or isinstance(steps, (str, bytes)):
@@ -499,6 +514,10 @@ def build_fragment_first_steps(
     decision_blocked: bool = False,
     evidence_blocked: bool = False,
     include_discovery: bool = False,
+    requested_elements: Sequence[str] | None = None,
+    geometry_type: str | None = None,
+    platform: str | None = None,
+    method_context_confirmed: bool = False,
 ) -> dict[str, Any]:
     """Compose a source-backed fragment-first coordination workflow from registered operations.
 
@@ -520,13 +539,44 @@ def build_fragment_first_steps(
     values_by_operation = dict(parameter_values or {})
     sources_by_operation = dict(parameter_sources or {})
 
-    specs = list(_STAGE_SPECS)
-    if include_discovery:
-        # Discovery is only scheduled when the Manifest does not already identify
-        # hash-pinned source Artifacts. It stays planned-only until its provider is integrated.
-        pass
-    else:
+    energy_descriptors = by_operation.get("evaluate_physical_energy", [])
+    energy = energy_descriptors[0] if len(energy_descriptors) == 1 else None
+    supported_elements = (energy or {}).get("supported_elements") or {}
+    declared_elements = set(supported_elements.get("elements") or [])
+    required_elements = set(requested_elements or [])
+    energy_geometry_types = set((energy or {}).get("geometry_types") or [])
+    energy_platforms = set((energy or {}).get("platforms") or [])
+    energy_dependencies = (energy or {}).get("dependencies") or []
+    energy_verified = bool(
+        energy
+        and energy.get("integration_status") == "VERIFIED_FOR_SCOPE"
+        and energy.get("execution_status") in {"AVAILABLE", "EXECUTABLE"}
+        and energy.get("license_status") == "VERIFIED"
+        and energy.get("applicability_status") == "VERIFIED"
+        and energy.get("source_evidence_status") == "VERIFIED"
+        and bool(energy.get("source_evidence_refs"))
+        and supported_elements.get("status") == "VERIFIED"
+        and required_elements.issubset(declared_elements)
+        and energy.get("geometry_applicability_status") == "VERIFIED"
+        and (geometry_type is None or geometry_type in energy_geometry_types)
+        and energy.get("platform_applicability_status") == "VERIFIED"
+        and (platform is None or platform in energy_platforms)
+        and bool(method_context_confirmed)
+        and all(isinstance(dep, Mapping) and dep.get("status") == "VERIFIED" for dep in energy_dependencies)
+    )
+
+    specs = [deepcopy(item) for item in _STAGE_SPECS]
+    if not include_discovery:
         specs = [item for item in specs if item["operation_id"] != "discover_standard_structure_sources"]
+    if energy_verified:
+        energy_spec = deepcopy(_ENERGY_STAGE_SPEC)
+        cluster_spec = next(item for item in specs if item["operation_id"] == "cluster_topology_consistent_candidates")
+        cluster_spec["depends_on"] = list(cluster_spec["depends_on"]) + ["evaluate-energy"]
+        cluster_spec["inputs"] = tuple(cluster_spec["inputs"]) + (
+            ("energy_evaluations", "STEP_OUTPUT", "evaluate-energy.energy_evaluations"),
+        )
+        cluster_index = specs.index(cluster_spec)
+        specs.insert(cluster_index, energy_spec)
 
     steps: list[dict[str, Any]] = []
     selected_capabilities: list[dict[str, Any]] = []
@@ -556,6 +606,12 @@ def build_fragment_first_steps(
                 "capability_id": item.get("capability_id"),
                 "reason": "ambiguous operation route",
             } for item in matches)
+            if not matches:
+                rejected_capabilities.append({
+                    "operation_id": operation_id,
+                    "capability_id": None,
+                    "reason": "No operation descriptor is registered in the existing structure plugin route.",
+                })
             continue
         descriptor = matches[0]
         families = descriptor.get("model_families") or []
@@ -813,19 +869,6 @@ def build_fragment_first_steps(
             "blocked_reasons": [blocked_reason] if blocked_reason else [],
         })
 
-    energy_descriptors = by_operation.get("evaluate_physical_energy", [])
-    energy = energy_descriptors[0] if len(energy_descriptors) == 1 else None
-    energy_verified = bool(
-        energy
-        and energy.get("integration_status") == "VERIFIED_FOR_SCOPE"
-        and energy.get("execution_status") in {"AVAILABLE", "EXECUTABLE"}
-        and energy.get("license_status") == "VERIFIED"
-        and energy.get("applicability_status") == "VERIFIED"
-        and all(
-            isinstance(dep, Mapping) and dep.get("status") == "VERIFIED"
-            for dep in energy.get("dependencies", [])
-        )
-    )
     if not energy_verified:
         rejected_capabilities.append({
             "operation_id": "evaluate_physical_energy",
@@ -833,8 +876,20 @@ def build_fragment_first_steps(
             "reason": (
                 energy.get("reason") if energy else
                 "No registered physical-energy calculator operation is declared for this model family."
-            ) or "No verified calculator is applicable to this exact model/method/environment.",
+            ) or "A compatible calculator, scope evidence, license, element/geometry/platform applicability, dependencies and confirmed method/electronic-state context are all required.",
             "planner_action": "NOT_SCHEDULED; no energy ranking or physical-energy field is emitted.",
+        })
+    else:
+        selected_capabilities.append({
+            "capability_id": energy.get("capability_id"),
+            "capability_version": energy.get("capability_version"),
+            "operation_id": "evaluate_physical_energy",
+            "operation_version": energy.get("operation_version"),
+            "provider_id": energy.get("provider_id"),
+            "integration_status": energy.get("integration_status"),
+            "execution_status": energy.get("execution_status"),
+            "selected_for": "evaluate-energy",
+            "reason": energy.get("reason"),
         })
 
     # Serialize in the same deterministic topological order enforced by the
