@@ -46,7 +46,16 @@
       "required": ["coordinate_unit", "geometry_source", "evidence_binding"],
       "properties": {
         "coordinate_unit": { "const": "angstrom" },
-        "geometry_source": { "const": "EXPLICIT_COORDINATES" },
+        "geometry_source": { "enum": ["EXPLICIT_COORDINATES", "FRAGMENT_ASSEMBLY_SEED"] },
+        "seed_structure": {
+          "type": "object",
+          "required": ["path", "sha256"],
+          "properties": {
+            "path": { "type": "string", "minLength": 1 },
+            "sha256": { "type": "string", "pattern": "^[a-fA-F0-9]{64}$" }
+          },
+          "additionalProperties": false
+        },
         "evidence_binding": { "$ref": "#/$defs/EvidenceBinding" }
       },
       "additionalProperties": false
@@ -138,7 +147,6 @@
         "element",
         "metal_atom_local_id",
         "building_block",
-        "position_angstrom",
         "evidence_binding"
       ],
       "properties": {
@@ -148,6 +156,13 @@
         "metal_atom_local_id": { "type": "integer", "minimum": 0 },
         "building_block": { "$ref": "#/$defs/BuildingBlock" },
         "position_angstrom": { "$ref": "#/$defs/Position" },
+        "seed_atom_ids": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1,
+          "maxItems": 1,
+          "uniqueItems": true
+        },
         "evidence_binding": { "$ref": "#/$defs/EvidenceBinding" }
       },
       "additionalProperties": false
@@ -162,7 +177,6 @@
         "building_block",
         "donor_atom_local_ids",
         "protonation_state",
-        "position_angstrom",
         "evidence_binding"
       ],
       "properties": {
@@ -180,6 +194,12 @@
         },
         "protonation_state": { "type": "string", "minLength": 1 },
         "position_angstrom": { "$ref": "#/$defs/Position" },
+        "seed_atom_ids": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1,
+          "uniqueItems": true
+        },
         "target_metal_vertex_id": { "type": "integer", "minimum": 0 },
         "evidence_binding": { "$ref": "#/$defs/EvidenceBinding" }
       },
@@ -210,6 +230,42 @@
       "additionalProperties": false
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "geometry": {
+            "properties": { "geometry_source": { "const": "EXPLICIT_COORDINATES" } },
+            "required": ["geometry_source"]
+          }
+        },
+        "required": ["geometry"]
+      },
+      "then": {
+        "properties": {
+          "metals": { "items": { "required": ["position_angstrom"] } },
+          "ligands": { "items": { "required": ["position_angstrom"] } }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "geometry": {
+            "properties": { "geometry_source": { "const": "FRAGMENT_ASSEMBLY_SEED" } },
+            "required": ["geometry_source"]
+          }
+        },
+        "required": ["geometry"]
+      },
+      "then": {
+        "properties": {
+          "geometry": { "required": ["seed_structure"] },
+          "metals": { "items": { "required": ["seed_atom_ids"] } },
+          "ligands": { "items": { "required": ["seed_atom_ids"] } }
+        }
+      }
+    }
+  ],
   "additionalProperties": false
 }
-
