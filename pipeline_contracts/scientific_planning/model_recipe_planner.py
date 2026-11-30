@@ -22,7 +22,7 @@ _CONFIRMED = {
 _MODEL_TYPES = {
     "MOLECULE", "CONFORMER", "CRYSTAL", "SURFACE", "SLAB", "ADSORPTION",
     "INTERFACE", "EXPLICIT_SOLVENT", "IMPLICIT_SOLVATION_CONTEXT",
-    "TRANSITION_STATE_PATH", "FINITE_CLUSTER",
+    "TRANSITION_STATE_PATH", "FINITE_CLUSTER", "COORDINATION_COMPLEX",
 }
 _MODEL_TYPE_ALIASES = {
     "MOLECULAR": "MOLECULE", "FINITE_MOLECULE": "MOLECULE",
@@ -34,6 +34,7 @@ _MODEL_TYPE_ALIASES = {
     "CLUSTER": "FINITE_CLUSTER", "METAL_CLUSTER": "FINITE_CLUSTER",
     "FINITE_METAL_CLUSTER": "FINITE_CLUSTER", "ATOM_CLUSTER": "FINITE_CLUSTER",
     "FINITE_ATOM_CLUSTER": "FINITE_CLUSTER",
+    "METAL_COORDINATION_COMPLEX": "COORDINATION_COMPLEX",
 }
 _ROUTE_LABELS = {
     "MOLECULE": "molecule/conformer",
@@ -47,6 +48,7 @@ _ROUTE_LABELS = {
     "IMPLICIT_SOLVATION_CONTEXT": "implicit solvation",
     "TRANSITION_STATE_PATH": "transition-state initial path",
     "FINITE_CLUSTER": "finite metal cluster",
+    "COORDINATION_COMPLEX": "coordination complex",
 }
 _PLUGIN_IDS = {
     "molecule/conformer": "rdkit_conformer",
@@ -56,6 +58,7 @@ _PLUGIN_IDS = {
     "explicit solvation": "packmol_explicit_solvent",
     "transition-state initial path": "ase_neb_idpp",
     "finite metal cluster": "ase_finite_metal_cluster",
+    "coordination complex": "stk_explicit_coordination_complex",
 }
 _OPERATION_IDS = {
     "MOLECULE": "build_molecule_conformer_from_smiles",
@@ -67,6 +70,7 @@ _OPERATION_IDS = {
     "EXPLICIT_SOLVENT": "build_explicit_solvent_box",
     "TRANSITION_STATE_PATH": "build_neb_initial_path",
     "FINITE_CLUSTER": "build_finite_metal_cluster",
+    "COORDINATION_COMPLEX": "build_explicit_coordination_complex",
 }
 _REQUIRED_PARAMETERS = {
     "MOLECULE": ("smiles", "random_seed"),
@@ -98,11 +102,13 @@ _REQUIRED_PARAMETERS = {
     "FINITE_CLUSTER": (
         "shape", "element", "lattice_constant_angstrom", "vacuum_angstrom",
     ),
+    "COORDINATION_COMPLEX": ("coordination_complex_recipe",),
 }
 _CONTAINER_VALUE_FIELDS = {
     "composition", "chemical_composition", "formula", "topology", "connectivity",
     "bonding", "coordination_topology", "box", "endpoint_context", "idpp",
     "validation", "source_artifact_ref", "slab_artifact_ref", "solute_artifact_ref",
+    "coordination_complex_recipe",
     "initial_artifact_ref", "final_artifact_ref", "adsorbate", "solvents",
 }
 _BUILDER_PARAMETER_FIELDS = {
@@ -116,7 +122,7 @@ _BUILDER_PARAMETER_FIELDS = {
     "final_artifact_ref", "atom_mapping_initial_to_final",
     "number_of_images", "endpoint_context", "idpp", "validation",
     "optimize", "force_field", "target_site", "phase_or_termination",
-    "coverage_or_composition",
+    "coverage_or_composition", "coordination_complex_recipe",
     "shape", "element", "lattice_constant_angstrom", "vacuum_angstrom",
     "number_of_shells", "p", "q", "r", "length", "cutoff",
     "surfaces", "surface_energies_ev_angstrom2", "target_atom_count",
