@@ -522,6 +522,10 @@ def _required_parameter_gaps(
     gaps = []
     required = list(_REQUIRED_PARAMETERS.get(model_type, ()))
     if model_type == "FINITE_CLUSTER":
+        # Geometry is first planned as a bounded, unresolved ASE candidate set.
+        # Shape, lattice and vacuum are resolved by their own deterministic
+        # source/descriptor services; absence here must not prevent component planning.
+        required = []
         shape = parameters.get("shape")
         if isinstance(shape, str) and shape.strip().lower() in _CLUSTER_SHAPE_PARAMETERS:
             required.extend(_CLUSTER_SHAPE_PARAMETERS[shape.strip().lower()])
@@ -1237,6 +1241,27 @@ def plan_model_recipe_from_context(
         implementation_gaps.extend(dag_plan_result.get("implementation_gaps") or [])
         route_status = "PLANNABLE_ONLY"
 
+    if model_type == "FINITE_CLUSTER":
+        # FINITE_CLUSTER uses the same registry facade as the other structure
+        # operations. Missing descriptors remain an explicit integration gap.
+        try:
+            from .plugin_registry import MODEL_PLUGIN_REGISTRY
+            query_result = MODEL_PLUGIN_REGISTRY.query_operations("FINITE_CLUSTER")
+            semantic_operation_descriptors = [
+                item for item in (query_result.get("selected") or [])
+                if isinstance(item, Mapping)
+            ]
+            rejected_capabilities.extend(query_result.get("rejected") or [])
+        except Exception as exc:
+            semantic_operation_descriptors = []
+            implementation_gaps.append(evidence_gap(
+                "FINITE_CLUSTER_OPERATION_REGISTRY_UNAVAILABLE",
+                "model_recipe.construction_steps",
+                f"The existing ModelPluginRegistry operation catalogue could not be queried: {type(exc).__name__}: {exc}",
+                "Restore the FINITE_CLUSTER operation descriptor through the existing structure plugin registry; do not add a parallel registry.",
+                evidence_refs,
+            ))
+
     if semantic_context is not None and semantic_context.get("scope_status") == "NOT_SELECTED":
         # Preserve the established Task 1/Task 2 model-family decision path.
         # ComponentPlan is activated only after the user records an explicit
@@ -1251,7 +1276,7 @@ def plan_model_recipe_from_context(
             }],
             "provider": {"status": "NOT_CALLED"},
         }
-    elif semantic_context is not None and model_type != "COORDINATION_COMPLEX":
+    elif semantic_context is not None and model_type not in {"COORDINATION_COMPLEX", "FINITE_CLUSTER"}:
         # The current strict operation whitelist is the existing fragment-first
         # coordination workflow. Other model families retain their established
         # Planner/approval routes until they expose their own registered
@@ -1271,6 +1296,7 @@ def plan_model_recipe_from_context(
             approved_decisions=approved_decisions,
             operation_descriptors=semantic_operation_descriptors,
             transport=semantic_transport,
+            require_topology=(model_type == "COORDINATION_COMPLEX"),
         )
         # ComponentPlan is a separately versioned semantic handoff. It must
         # not mutate or reseal the existing ModelRecipe / PlanningBundle after
