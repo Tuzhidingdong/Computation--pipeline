@@ -189,7 +189,7 @@ def test_json_duplicate_keys_are_rejected(tmp_path):
 def test_loader_refuses_non_json_file_paths(tmp_path):
     path = tmp_path / "schema_pack.py"
     path.write_text("raise RuntimeError('must never execute')", encoding="utf-8")
-    with pytest.raises(SchemaPackValidationError, match="only be loaded from a .json file"):
+    with pytest.raises(SchemaPackValidationError, match="schema packs must be loaded from a .json file"):
         load_schema_pack(path)
 
 
