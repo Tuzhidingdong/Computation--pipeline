@@ -107,21 +107,27 @@ _STAGE_SPECS = (
     {
         "step_id": "validate-geometry",
         "operation_id": "validate_candidate_geometry",
-        "depends_on": ["local-optimization"],
+        "depends_on": ["local-optimization", "assemble-fragments"],
         "output": ("geometry_reports", "validation_report_collection",
                    "application/vnd.pipeline.validation-report-collection+json",
                    "geometry_validation_reports", "validate_geometry_report_lineage"),
-        "inputs": (("optimized_candidates", "STEP_OUTPUT", "local-optimization.optimized_candidates"),),
+        "inputs": (
+            ("optimized_candidates", "STEP_OUTPUT", "local-optimization.optimized_candidates"),
+            ("assembled_seeds", "STEP_OUTPUT", "assemble-fragments.assembled_seeds"),
+        ),
         "parameters_key": "validate_candidate_geometry",
     },
     {
         "step_id": "validate-topology",
         "operation_id": "validate_candidate_topology",
-        "depends_on": ["local-optimization"],
+        "depends_on": ["local-optimization", "assemble-fragments"],
         "output": ("topology_reports", "validation_report_collection",
                    "application/vnd.pipeline.validation-report-collection+json",
                    "topology_validation_reports", "validate_topology_report_lineage"),
-        "inputs": (("optimized_candidates", "STEP_OUTPUT", "local-optimization.optimized_candidates"),),
+        "inputs": (
+            ("optimized_candidates", "STEP_OUTPUT", "local-optimization.optimized_candidates"),
+            ("assembled_seeds", "STEP_OUTPUT", "assemble-fragments.assembled_seeds"),
+        ),
         "parameters_key": "validate_candidate_topology",
     },
     {
