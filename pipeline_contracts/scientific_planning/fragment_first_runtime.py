@@ -902,7 +902,7 @@ def _extract_explicit_cif_fragments(arguments: Mapping[str, Any], output_dir: st
             fragment_id,
             "  Computation--pipeline audited CIF fragment conversion",
             "",
-            f"  0 {len(atom_lines):3d} {len(bond_lines):3d} 0 0 0 0 0 0 0999 V3000",
+            "  0  0  0  0  0  0            999 V3000",
             "M  V30 BEGIN CTAB",
             f"M  V30 COUNTS {len(atom_lines)} {len(bond_lines)} 0 0 0",
             "M  V30 BEGIN ATOM",
