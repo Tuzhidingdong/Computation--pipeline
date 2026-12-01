@@ -669,16 +669,22 @@ class OptionalLiveUpstreamIntegrationTests(unittest.TestCase):
             else:
                 self.assertEqual(outcome.status, TaskStatus.FAILED, outcome.error)
                 self.assertTrue(outcome.error)
-                self.assertEqual(
-                    outcome.result.get("job_analysis_response", {}).get("status"),
-                    responses[0]["status"],
-                )
+                retained_response = outcome.result.get("job_analysis_response")
+                if retained_response is not None:
+                    self.assertEqual(retained_response.get("status"), responses[0]["status"])
+                else:
+                    # Provider exceptions are captured by the Pipeline adapter as
+                    # job_analysis_error. They still prove the real public function
+                    # was called; don't mislabel the Provider-side exception as a
+                    # missing caller invocation or convert it into a mock result.
+                    self.assertTrue(outcome.result.get("job_analysis_error"))
                 print(
                     "LIVE_JOB_ANALYSIS_PROVIDER_RESPONSE "
                     + json.dumps(
                         {
                             "status": responses[0].get("status"),
                             "blocking_reasons": responses[0].get("blocking_reasons", []),
+                            "adapter_error": outcome.result.get("job_analysis_error"),
                         },
                         ensure_ascii=False,
                         sort_keys=True,
