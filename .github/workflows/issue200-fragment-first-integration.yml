@@ -1,0 +1,78 @@
+name: Issue 200 fragment-first integration
+
+on:
+  pull_request:
+    paths:
+      - "pipeline_contracts/scientific_planning/**"
+      - "pipeline_contracts/model_plugins/structure/**"
+      - "schemas/component_plan.schema.json"
+      - "docs/architecture/schemas/scientific-planning.schema.json"
+      - "tests/scientific_planning/**"
+      - "tests/model_plugins/structure/**"
+      - ".github/workflows/issue200-fragment-first-integration.yml"
+  push:
+    branches:
+      - "integration/fragment-first-issue200-20261201"
+    paths:
+      - "pipeline_contracts/scientific_planning/**"
+      - "pipeline_contracts/model_plugins/structure/**"
+      - "schemas/component_plan.schema.json"
+      - "docs/architecture/schemas/scientific-planning.schema.json"
+      - "tests/scientific_planning/**"
+      - "tests/model_plugins/structure/**"
+      - ".github/workflows/issue200-fragment-first-integration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integration-contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements-cod-source.txt
+            requirements-coordination-stk.txt
+            pipeline_contracts/model_plugins/structure/requirements-fragment-search.txt
+      - name: Install focused integration dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --upgrade pip
+          python -m pip install pytest jsonschema networkx
+          python -m pip install -r requirements-cod-source.txt
+          python -m pip install -r requirements-coordination-stk.txt
+          python -m pip install -r pipeline_contracts/model_plugins/structure/requirements-fragment-search.txt
+      - name: Compile integrated providers, registry and DAG runtime
+        run: |
+          python -m compileall -q pipeline_contracts/scientific_planning
+          python -m compileall -q pipeline_contracts/model_plugins/structure
+      - name: Test COD source discovery and evidence contracts
+        run: |
+          python -m pytest -q \
+            tests/scientific_planning/structure_sources/test_cod.py \
+            tests/scientific_planning/structure_sources/test_cod_discovery.py
+      - name: Test pinned STK and ASE source-fragment providers
+        env:
+          FRAGMENT_SEARCH_ARTIFACT_DIR: ${{ runner.temp }}/issue200-fragment-search
+        run: python -m pytest -q tests/model_plugins/structure/test_fragment_search.py
+      - name: Test ModelRecipe DAG, Planner and executor contracts
+        run: |
+          python -m pytest -q \
+            tests/scientific_planning/test_model_recipe_dag.py \
+            tests/scientific_planning/test_model_recipe_planner.py \
+            tests/scientific_planning/test_model_recipe_planner_dag.py \
+            tests/scientific_planning/test_construction_step_orchestrator.py \
+            tests/scientific_planning/test_structure_generation_adapter.py
+      - name: Upload synthetic provider and integration test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: issue200-fragment-first-integration-evidence
+          path: ${{ runner.temp }}/issue200-fragment-search/
+          if-no-files-found: warn
+          retention-days: 14
