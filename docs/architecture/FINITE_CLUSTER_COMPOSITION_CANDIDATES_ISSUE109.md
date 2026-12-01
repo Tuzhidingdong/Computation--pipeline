@@ -103,7 +103,7 @@ build_planning_handoff provides:
 
 The focused test suite covers two project-neutral, real-ASE geometry fixtures: Cu13 icosahedron candidates and Au13 cuboctahedron candidates (ASE Octahedron length=3, cutoff=1). The Au13 fixture verifies a second element, a different geometry family, exact constructor output count/composition, source provenance, deterministic IDs/fingerprints, shape filtering without selection, and schema read-back. Additional tests cover invalid symbols/formulas; element-only and ambiguous source text; explicit source scopes and scope separation; Cu/Sn alloy handling; evidence SHA/locator preservation; bounded unsupported counts; version-sensitive fingerprints; and ComponentPlan/ModelRecipe handoff projection.
 
-The hosted acceptance workflow writes a synthetic Cu13 candidate registry and dependency-version report under its artifact directory. These fixtures validate API behavior only and do not represent a real CORR geometry or scientific decision.
+The hosted acceptance workflow writes both the synthetic Cu13 icosahedron candidate registry and the Au13 cuboctahedron candidate registry, alongside exact dependency-version evidence. These fixtures validate API behavior only and do not represent a real CORR geometry or scientific decision.
 
 ## Explicit non-goals
 
