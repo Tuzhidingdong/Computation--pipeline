@@ -1,0 +1,495 @@
+{
+  "issue": "Tuzhidingdong/Computation--pipeline#181",
+  "role": "local Windows tester-only real-input acceptance on PR #167 per runbook docs/qa/issue166-owner-intake-finite-cluster-bridge.md",
+  "verdict": "CHAIN_PASSES_TO_SELECTION_PLANNER_BLOCKED_DOCX_GATE_FIXED_EVIDENCE_REFS_RESOLVED_REMAINING_GAPS_PROVIDER_CONFIG_USER_INPUTS_AND_ADAPTER_LOCATOR_CONTRACT",
+  "code": {
+    "pr": "Tuzhidingdong/Computation--pipeline#167",
+    "pr_head": "1034309796c6609cfb0632c21c6954d2022dc1a4",
+    "pr_branch": "feat/owner-intake-finite-cluster-bridge-20261201",
+    "pr_state": "open/Draft (not merged)",
+    "base_head": "45193b8596722a6bc7bdfac284f183df05d6fb00 (PR #165)",
+    "tarball_sha256": "5264a7dcda8df4b476df1082a243ef3afebb5e86bffbddae79a6c5c2f4c3eac2",
+    "module_from_pr167_extract": true,
+    "interpreter": "<WORKSPACE>\\outputs\\cp_issue181_20261201\\venv\\Scripts\\python.exe",
+    "python": "3.12.4 | packaged by Anaconda, Inc. | (main, Jun 18 2024, 15:03:56) [MSC v.1929 64 bit (AMD64)]",
+    "deps": {
+      "ase": "3.30.0",
+      "jsonschema": "4.26.0",
+      "pymatgen": "2026.10.24"
+    }
+  },
+  "input": {
+    "toml_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+    "sha_matches_expected": true,
+    "toml_size_bytes": 66650
+  },
+  "compile": {
+    "claims": 70,
+    "compilation_status": "NEEDS_REVIEW",
+    "diagnostics_count": 13,
+    "evidence": 70,
+    "intake_source_file_name": "<OWNER_INTAKE_TOML>",
+    "intake_source_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+    "intake_source_type": "owner_intake",
+    "pending_fields": 185,
+    "raw_evidence_sample_keys": [
+      "block_kind",
+      "evidence_id",
+      "field_path",
+      "original_field_name",
+      "parsed_value",
+      "raw_value",
+      "source",
+      "source_sha256",
+      "source_type",
+      "unit"
+    ],
+    "raw_evidence_sample_source": {
+      "file": "<OWNER_INTAKE_TOML>",
+      "line": 16,
+      "record": "line=16;field=intake_schema_version"
+    },
+    "toml_sha_matches_intake_sha256": true
+  },
+  "run": {
+    "project_run_id": "project-380104988e794459",
+    "status": "RUNNING",
+    "manifest_file_sha256": "9241e3b2f41292235b345fe3294d45b8153ae5198858974aa7203e1ea7aa89ff",
+    "manifest_canonical_sha256": "99a9a24d29363ae274054529c3e3a4d7cd9e270a4616ce85e75d200e28b02aab",
+    "toml_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+    "toml_sha_matches_manifest_intake_source": true,
+    "docx_ingest_output_keys": [
+      "source_intake",
+      "source_sha256",
+      "source_size_bytes"
+    ]
+  },
+  "inventory": {
+    "status": "INVENTORY_READY",
+    "inventory_sha256": "adac047f04e821aeb30b6bb1ba9ffdb2adfce8bd55dc3661a091f5fb51e54806",
+    "target_count": 12,
+    "provenance_source_type": "owner_intake",
+    "provenance_frozen_docx_sha256": null
+  },
+  "inventory_targets": [
+    {
+      "atom_count": 13,
+      "blocking_reasons": [
+        "REQUIRED_BUILDER_PARAMETERS_MISSING"
+      ],
+      "composition": {
+        "Cu": 13
+      },
+      "model_family": "FINITE_CLUSTER",
+      "name": "cluster",
+      "parameter_completeness_missing": [
+        "lattice_constant_angstrom",
+        "shape",
+        "shape-specific geometry",
+        "vacuum_angstrom"
+      ],
+      "role": "isolated_fragment",
+      "source_evidence_ids_count": 4,
+      "source_record_paths": [
+        "project_profile.systems.Cu-20.cluster",
+        "model_requirements:claims[26]",
+        "model_requirements:claims[27]",
+        "model_requirements:claims[28]",
+        "model_requirements:claims[29]"
+      ],
+      "status": "MISSING_PARAMETERS",
+      "target_id": "target-cluster-321ffd8734"
+    },
+    {
+      "atom_count": 83,
+      "blocking_reasons": [
+        "MODEL_FAMILY_NOT_DECLARED"
+      ],
+      "composition": {
+        "C": 28,
+        "Cu": 15,
+        "H": 20,
+        "O": 20
+      },
+      "model_family": null,
+      "name": "Cu-20",
+      "parameter_completeness_missing": [],
+      "role": "complete_supported_model",
+      "source_evidence_ids_count": 1,
+      "source_record_paths": [
+        "project_profile.systems.Cu-20",
+        "systems:claims[39]"
+      ],
+      "status": "NEEDS_CLASSIFICATION",
+      "target_id": "target-cu-20-8211c47d69"
+    },
+    {
+      "atom_count": null,
+      "blocking_reasons": [
+        "MODEL_FAMILY_NOT_DECLARED"
+      ],
+      "composition": null,
+      "model_family": null,
+      "name": "Cu-20",
+      "parameter_completeness_missing": [],
+      "role": "system_scope",
+      "source_evidence_ids_count": 14,
+      "source_record_paths": [
+        "systems[0]",
+        "systems:systems[0]"
+      ],
+      "status": "NEEDS_CLASSIFICATION",
+      "target_id": "target-cu-20-84d2537503"
+    },
+    {
+      "atom_count": 70,
+      "blocking_reasons": [
+        "MODEL_FAMILY_NOT_DECLARED"
+      ],
+      "composition": {
+        "C": 28,
+        "Cu": 2,
+        "H": 20,
+        "O": 20
+      },
+      "model_family": null,
+      "name": "Cu-20 support",
+      "parameter_completeness_missing": [],
+      "role": "support_fragment",
+      "source_evidence_ids_count": 4,
+      "source_record_paths": [
+        "project_profile.systems.Cu-20.support",
+        "model_requirements:claims[35]",
+        "model_requirements:claims[36]",
+        "model_requirements:claims[37]",
+        "model_requirements:claims[38]"
+      ],
+      "status": "NEEDS_CLASSIFICATION",
+      "target_id": "target-cu-20-support-c84861766f"
+    },
+    {
+      "atom_count": 2,
+      "blocking_reasons": [
+        "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+        "BUILDER_UNAVAILABLE"
+      ],
+      "composition": {
+        "H": 2
+      },
+      "model_family": "MOLECULE",
+      "name": "Gas reference H2",
+      "parameter_completeness_missing": [],
+      "role": "reference_molecule",
+      "source_evidence_ids_count": 0,
+      "source_record_paths": [
+        "project_profile.tasks.WP3.gas_references[0]"
+      ],
+      "status": "TOOL_UNAVAILABLE",
+      "target_id": "target-gas-reference-h2-9dab75a389"
+    },
+    {
+      "atom_count": 5,
+      "blocking_reasons": [
+        "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+        "BUILDER_UNAVAILABLE"
+      ],
+      "composition": {
+        "C": 2,
+        "H": 2,
+        "O": 1
+      },
+      "model_family": "MOLECULE",
+      "name": "Gas reference H2CCO",
+      "parameter_completeness_missing": [],
+      "role": "reference_molecule",
+      "source_evidence_ids_count": 0,
+      "source_record_paths": [
+        "project_profile.tasks.WP3.gas_references[1]"
+      ],
+      "status": "TOOL_UNAVAILABLE",
+      "target_id": "target-gas-reference-h2cco-4a62af8b10"
+    },
+    {
+      "atom_count": null,
+      "blocking_reasons": [
+        "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+        "MODEL_FAMILY_NOT_DECLARED"
+      ],
+      "composition": null,
+      "model_family": null,
+      "name": "*H2CCO",
+      "parameter_completeness_missing": [],
+      "role": "adsorbed_state",
+      "source_evidence_ids_count": 0,
+      "source_record_paths": [
+        "project_profile.scientific_scope.protonation_products[0]"
+      ],
+      "status": "NEEDS_CLASSIFICATION",
+      "target_id": "target-h2cco-885f83b487"
+    },
+    {
+      "atom_count": null,
+      "blocking_reasons": [
+        "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+        "MODEL_FAMILY_NOT_DECLARED"
+      ],
+      "composition": null,
+      "model_family": null,
+      "name": "*HCCO",
+      "parameter_completeness_missing": [],
+      "role": "adsorbed_state",
+      "source_evidence_ids_count": 0,
+      "source_record_paths": [
+        "project_profile.scientific_scope.reaction_intermediate"
+      ],
+      "status": "NEEDS_CLASSIFICATION",
+      "target_id": "target-hcco-dca30a7b62"
+    },
+    {
+      "atom_count": null,
+      "blocking_reasons": [
+        "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+        "MODEL_FAMILY_NOT_DECLARED"
+      ],
+      "composition": null,
+      "model_family": null,
+      "name": "*HCCOH",
+      "parameter_completeness_missing": [],
+      "role": "adsorbed_state",
+      "source_evidence_ids_count": 0,
+      "source_record_paths": [
+        "project_profile.scientific_scope.protonation_products[1]"
+      ],
+      "status": "NEEDS_CLASSIFICATION",
+      "target_id": "target-hccoh-53c9110fe1"
+    },
+    {
+      "atom_count": 84,
+      "blocking_reasons": [
+        "MODEL_FAMILY_NOT_DECLARED"
+      ],
+      "composition": {
+        "C": 28,
+        "Cu": 14,
+        "H": 20,
+        "O": 21,
+        "Sn": 1
+      },
+      "model_family": null,
+      "name": "SnCu-20",
+      "parameter_completeness_missing": [],
+      "role": "complete_supported_model",
+      "source_evidence_ids_count": 1,
+      "source_record_paths": [
+        "project_profile.systems.SnCu-20",
+        "systems:claims[51]"
+      ],
+      "status": "NEEDS_CLASSIFICATION",
+      "target_id": "target-sncu-20-0b1e2faede"
+    },
+    {
+      "atom_count": null,
+      "blocking_reasons": [
+        "MODEL_FAMILY_NOT_DECLARED"
+      ],
+      "composition": null,
+      "model_family": null,
+      "name": "SnCu-20",
+      "parameter_completeness_missing": [],
+      "role": "system_scope",
+      "source_evidence_ids_count": 12,
+      "source_record_paths": [
+        "systems[1]",
+        "systems:systems[1]"
+      ],
+      "status": "NEEDS_CLASSIFICATION",
+      "target_id": "target-sncu-20-94c6146e3a"
+    },
+    {
+      "atom_count": 71,
+      "blocking_reasons": [
+        "MODEL_FAMILY_NOT_DECLARED"
+      ],
+      "composition": {
+        "C": 28,
+        "Cu": 1,
+        "H": 20,
+        "O": 21,
+        "Sn": 1
+      },
+      "model_family": null,
+      "name": "SnCu-20 support",
+      "parameter_completeness_missing": [],
+      "role": "support_fragment",
+      "source_evidence_ids_count": 4,
+      "source_record_paths": [
+        "project_profile.systems.SnCu-20.support",
+        "model_requirements:claims[47]",
+        "model_requirements:claims[48]",
+        "model_requirements:claims[49]",
+        "model_requirements:claims[50]"
+      ],
+      "status": "NEEDS_CLASSIFICATION",
+      "target_id": "target-sncu-20-support-cd594adc29"
+    }
+  ],
+  "selection": {
+    "artifact_registered": false,
+    "builder_invoked": false,
+    "excluded_count": 11,
+    "mode": "SPECIFIED",
+    "selected_target_ids": [
+      "target-cluster-321ffd8734"
+    ],
+    "status": "SELECTION_RECORDED"
+  },
+  "evidence_locator_audit": {
+    "evidence_ref_count": 70,
+    "locator_kind_counts": {
+      "record": 70
+    },
+    "record_locator_samples": [
+      {
+        "evidence_id": "intake-field-c31a00fa8c59b90f09ce",
+        "locator": {
+          "kind": "record",
+          "value": "line=16;field=intake_schema_version"
+        },
+        "source_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+        "source_type": "owner_intake"
+      },
+      {
+        "evidence_id": "intake-field-72bcd7ea0f9f8912e400",
+        "locator": {
+          "kind": "record",
+          "value": "line=23;field=method.basis_sensitivity"
+        },
+        "source_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+        "source_type": "owner_intake"
+      },
+      {
+        "evidence_id": "intake-field-74c01322bb1e3db2fd51",
+        "locator": {
+          "kind": "record",
+          "value": "line=25;field=method.cell_sizes_angstrom"
+        },
+        "source_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+        "source_type": "owner_intake"
+      }
+    ],
+    "claims_resolution": {
+      "key_claims_all_resolved": true,
+      "unresolved_structured_fields_count": 0,
+      "group_record_counts": {
+        "method_requirements": 19,
+        "model_requirements": 24,
+        "scientific_constraints": 4,
+        "scientific_goals": 1,
+        "systems": 4,
+        "task_intents": 23
+      }
+    },
+    "reviewer_requested_locator": "NOT_IMPLEMENTED: manifest_adapter._locator() accepts paragraph/table/page/section/figure/record/uri/fixture/file only; no explicit field kind (<field_path>@line=<n>); TOML field/line survives today only as combined record strings"
+  },
+  "planner": {
+    "baseline_no_overlay": {
+      "decision_proposals": 0,
+      "decision_records": 0,
+      "evidence_gaps": [
+        {
+          "code": "MODEL_SCIENTIFIC_ROLE_MISSING",
+          "field_path": "model_recipe.target_definition.scientific_role",
+          "message": null
+        },
+        {
+          "code": "MODEL_FAMILY_UNRESOLVED",
+          "field_path": "model_recipe.model_type",
+          "message": null
+        }
+      ],
+      "implementation_gaps": [],
+      "model_recipe_present": false,
+      "planner_provenance": {
+        "frozen_docx_sha256": null,
+        "source_document_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+        "source_type": "owner_intake"
+      },
+      "planner_result_sha256": "76edb49e1b8ee96a69681449e60fd76faf20702c54db8e17e072a3de33ea5c88",
+      "planner_status": "BLOCKED",
+      "status": "BLOCKED"
+    },
+    "with_owner_confirmed_overlay": {
+      "decision_proposals": 0,
+      "decision_records": 0,
+      "evidence_gaps": [
+        {
+          "code": "FINITE_CLUSTER_COMPOSITION_MISSING",
+          "field_path": "model_recipe.composition",
+          "message": null
+        }
+      ],
+      "implementation_gaps": [],
+      "model_recipe_present": true,
+      "planner_result_sha256": "a234a6b4a023c4e5a50a5be6a66799887c124e00b566696ec4096cab56f8bb06",
+      "status": "BLOCKED"
+    },
+    "semantic_context": {
+      "profile_sha256": "d9409e346305b663cd369b3f0f844e9c80b2d75035a4157102caf1aa47fd5659",
+      "profile_source": "Manifest.profile_overlay.values",
+      "scope_error": null,
+      "scope_status": "VALID"
+    }
+  },
+  "candidate_pipeline": {
+    "artifact_registration": "NOT_PERFORMED",
+    "blockers": [
+      {
+        "code": "SEMANTIC_PROVIDER_UNAVAILABLE",
+        "message": "LLM semantic provider is not configured; deterministic planning will not be represented as semantic reasoning.",
+        "missing_fields": [
+          "PIPELINE_SEMANTIC_LLM_ENDPOINT",
+          "PIPELINE_SEMANTIC_LLM_MODEL",
+          "PIPELINE_SEMANTIC_LLM_API_KEY"
+        ]
+      }
+    ],
+    "candidate_selection": null,
+    "candidate_set": null,
+    "composition_record": null,
+    "execution_status": null,
+    "geometry_status": null,
+    "handoff_keys": null,
+    "lattice_pending_reasons": null,
+    "lattice_reference_input": null,
+    "lattice_reference_result_status": null,
+    "scientific_approval": false,
+    "selected_target_id": null,
+    "status": "NOT_RUN_COMPONENT_PLAN_UNAVAILABLE"
+  },
+  "sncu20": {
+    "cluster_target": "ABSENT (no systems.SnCu-20.cluster formula/atom_count claim in TOML; only cluster.charge)",
+    "complete_model_target": "target-sncu-20-0b1e2faede Cu14SnC28H20O21 84 atoms NEEDS_CLASSIFICATION",
+    "support_target": "target-sncu-20-support-cd594adc29 CuSnC28H20O21 71 atoms NEEDS_CLASSIFICATION",
+    "alloy_site_ordering": "UNRESOLVED - not inferred"
+  },
+  "profile_drift_finding": {
+    "embedded_profile_tasks_WP1_summary_fragment_single_point_count": "4 on #165/#167 stack vs 6 in owner TOML and in the #148 baseline",
+    "effect": "new INTAKE_PROFILE_CONFLICT diagnostic; compile diagnostics 13 (#167) vs 12 (#148 baseline); blocks_execution=false; both values preserved",
+    "profile_overlay_canonical_sha256_167": "d9409e346305b663cd369b3f0f844e9c80b2d75035a4157102caf1aa47fd5659",
+    "profile_overlay_canonical_sha256_148": "87df8bd348eb905a9ea6d042f6afca9135382a1cef437d20aadfbbab40be20d5"
+  },
+  "boundaries": [
+    "no geometry generation / generate_models / Builder structure output",
+    "no Artifact registration / Approval / Freeze",
+    "no Calculator / xTB / MACE / CP2K / DFT / HPC / Slurm",
+    "no code/test/config/dependency/PR/user-file edits",
+    "no invented scientific values",
+    "no private TOML/Manifest/Evidence bodies, paths or raw logs uploaded"
+  ],
+  "minimal_next_steps": [
+    "1. online/dev (PR #167 follow-up, reviewer comment 7301946340): add the explicit Owner Intake locator kind field with <field_path>@line=<n> in manifest_adapter._locator() plus a real compiler->adapter test asserting locator and Owner Intake source SHA/type survive.",
+    "2. owner/env decision: the semantic ComponentPlan provider is fail-closed without PIPELINE_SEMANTIC_LLM_ENDPOINT/MODEL/API_KEY (or a sanctioned injected semantic_transport). Owner decides whether to configure an endpoint for acceptance; the tester must not fabricate semantic reasoning.",
+    "3. owner scientific input (Data_analysis Issue #81): provide cluster-scoped construction.shape, element, lattice_constant_angstrom (+phase/prototype), vacuum_angstrom, shape_parameters for Cu-20 and SnCu-20, plus the SnCu-20 cluster-scoped formula claim; none exist in the TOML.",
+    "4. online/dev: reconcile the embedded project_profile.json drift on the #165/#167 stack (tasks.WP1.summary_fragment_single_point_count 6 vs 4) so the compile no longer conflicts with the owner TOML."
+  ]
+}
