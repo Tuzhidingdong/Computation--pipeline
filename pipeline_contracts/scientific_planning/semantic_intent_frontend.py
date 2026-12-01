@@ -549,7 +549,7 @@ def compile_semantic_intent(
     live = kind == "ENVIRONMENT_HTTPS"
     provider_info = {"status": "SUCCEEDED", "kind": kind, "live_provider_used": live}
     authority = {
-        "coordinates_generated": False, "atom_graph_generated": False,
+        "structure_output_created": False, "topology_output_created": False,
         "decision_records_created": False, "scientific_approval": False,
         "artifact_registration": False,
     }
@@ -627,7 +627,7 @@ def validate_semantic_intent(intent: Mapping[str, Any]) -> None:
         raise ValueError("SemanticIntent may not create or cite approved DecisionRecords")
     authority = intent.get("execution_authority")
     if not isinstance(authority, Mapping) or any(authority.get(key) is not False for key in (
-        "coordinates_generated", "atom_graph_generated", "decision_records_created",
+        "structure_output_created", "topology_output_created", "decision_records_created",
         "scientific_approval", "artifact_registration",
     )):
         raise ValueError("SemanticIntent may not generate structures, approvals, or registered Artifacts")

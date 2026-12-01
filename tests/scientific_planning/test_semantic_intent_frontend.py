@@ -195,7 +195,7 @@ def test_every_populated_field_retains_exact_evidence_and_no_approval():
     assert intent["source_evidence_refs"] == [source["evidence_ref"]]
     assert intent["decision_record_refs"] == []
     assert intent["execution_authority"] == {
-        "coordinates_generated": False, "atom_graph_generated": False,
+        "structure_output_created": False, "topology_output_created": False,
         "decision_records_created": False, "scientific_approval": False,
         "artifact_registration": False,
     }
