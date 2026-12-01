@@ -148,10 +148,13 @@ def test_conflicting_explicit_formulas_are_preserved_without_selecting_one():
     assert result["intent"] is not None, result
     intent = result["intent"]
     assert {row["raw_value"] for row in intent["source_facts"]} == {"Cu13", "Cu19"}
-    assert any(
-        row["field_path"] == "composition.cluster_formula" and row["status"] == "CONFLICTING"
-        for row in intent["unresolved_slots"]
+    conflict = next(
+        row for row in intent["unresolved_slots"]
+        if row["field_path"] == "composition.cluster_formula" and row["status"] == "CONFLICTING"
     )
+    assert {row["evidence_id"] for row in conflict["source_evidence_refs"]} == {
+        "SYNTHETIC_TEST-cu13", "SYNTHETIC_TEST-cu19",
+    }
     assert not any(row["field_path"] == "composition" for row in intent["parameter_projection"]["source_facts"])
 
 

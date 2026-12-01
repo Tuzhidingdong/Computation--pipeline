@@ -422,6 +422,11 @@ def _compile_proposal(proposal, refs_by_id, excerpts_by_id):
             "evidence_ids": ids,
         })
 
+    # Conflicts carry the full source identities that produced them;
+    # genuinely missing slots keep empty evidence collections.
+    for slot in slots:
+        slot["source_evidence_refs"] = _refs_for(slot["evidence_ids"], refs_by_id)
+
     return {
         "component_roles": roles, "source_facts": facts,
         "interpretations": interpretations, "constraints": constraints,
@@ -671,13 +676,16 @@ def validate_semantic_intent(intent: Mapping[str, Any]) -> None:
     for slot in intent.get("unresolved_slots", []):
         if (
             not isinstance(slot, Mapping) or not isinstance(slot.get("field_path"), str)
+            or _safe_path(slot["field_path"]) != slot["field_path"]
             or slot.get("status") not in {"MISSING", "AMBIGUOUS", "CONFLICTING"}
             or not isinstance(slot.get("reason"), str) or not slot["reason"].strip()
             or _NUMERIC_RE.search(slot["reason"])
             or not isinstance(slot.get("required_to_proceed"), bool)
-            or any(eid not in refs for eid in slot.get("evidence_ids", []))
+            or not isinstance(slot.get("evidence_ids"), list)
+            or any(eid not in refs for eid in slot["evidence_ids"])
+            or slot.get("source_evidence_refs") != _refs_for(slot["evidence_ids"], refs)
         ):
-            raise ValueError("SemanticIntent contains an invalid or numerical unresolved slot")
+            raise ValueError("SemanticIntent contains an invalid, unbound or numerical unresolved slot")
     _reject_forbidden_keys(intent)
     _reject_atomistic_text(intent)
     body = {key: value for key, value in intent.items() if key not in {"intent_id", "intent_sha256"}}
