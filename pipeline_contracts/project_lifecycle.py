@@ -82,6 +82,13 @@ class ProjectLifecycle:
         self.db.execute(
             "UPDATE scientific_decision_records SET created_at=approved_at WHERE created_at IS NULL"
         )
+        # The application-level duplicate check gives a useful error; this
+        # partial unique index also closes the concurrent-submit race.
+        self.db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_owner_decision_active_scope "
+            "ON scientific_decision_records(project_run_id, target_id, field_path) "
+            "WHERE record_kind='OWNER' AND status='APPROVED'"
+        )
 
     def discard_created_run(self, run_id: str) -> None:
         """Rollback a partially-created Project Run before it becomes externally usable."""
@@ -622,8 +629,8 @@ class ProjectLifecycle:
     ) -> dict:
         if not str(revoked_by or "").strip() or not str(reason or "").strip():
             raise ValueError("revocation requires revoked_by and a non-empty reason")
-        if not str(owner_authority or "").strip() or not str(authorization_ref or "").strip():
-            raise ValueError("revocation requires an explicit Owner authority and authorization reference")
+        if owner_authority not in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"} or not str(authorization_ref or "").strip():
+            raise ValueError("revocation requires a registered Owner authority and authorization reference")
         if not callable(owner_authorizer):
             raise PermissionError("OWNER_AUTHORIZATION_PROVIDER_UNAVAILABLE; no revocation was written")
         item = self.owner_scientific_decision_record(decision_record_id)
@@ -651,6 +658,8 @@ class ProjectLifecycle:
             or str(authorization.get("authority") or "") != str(owner_authority).strip()
             or str(authorization.get("decision_key") or "") != str(item["field_path"])
             or not str(authorization.get("authorization_id") or "").strip()
+            or not str(authorization.get("provider") or "").strip()
+            or not str(authorization.get("verified_at") or "").strip()
         ):
             raise PermissionError("OWNER_AUTHORIZATION_DENIED: principal cannot revoke this exact Project/Run/target")
         revoked_at = time.time()

@@ -88,12 +88,14 @@
       "type": "object",
       "required": [
         "authorization_id",
+        "provider",
         "project_id",
         "project_run_id",
         "target_id",
         "principal",
         "authority",
         "decision_key",
+        "verified_at",
         "request_ref"
       ],
       "properties": {
@@ -102,7 +104,8 @@
           "minLength": 1
         },
         "provider": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1
         },
         "project_id": {
           "type": "string",
@@ -133,7 +136,9 @@
           ]
         },
         "verified_at": {
-          "type": "string"
+          "type": "string",
+          "format": "date-time",
+          "minLength": 1
         },
         "request_ref": {
           "type": "string",

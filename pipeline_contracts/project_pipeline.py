@@ -2094,13 +2094,15 @@ class ProjectPipeline:
             or authorization.get("authorized") is not True
             or any(str(authorization.get(key) or "") != value for key, value in expected_auth.items())
             or not str(authorization.get("authorization_id") or "").strip()
+            or not str(authorization.get("provider") or "").strip()
+            or not str(authorization.get("verified_at") or "").strip()
         ):
             raise PermissionError(
                 "OWNER_AUTHORIZATION_DENIED: verifier did not authorize this principal for the exact Project/Run/target"
             )
         verified_authorization_ref = {
             "authorization_id": str(authorization["authorization_id"]),
-            "provider": str(authorization.get("provider") or "external_owner_authorizer"),
+            "provider": str(authorization["provider"]).strip(),
             "project_id": project_id,
             "project_run_id": run_id,
             "target_id": target_id,
