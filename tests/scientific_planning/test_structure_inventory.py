@@ -637,7 +637,6 @@ def test_project_run_secondary_docx_pdf_binding_flows_to_inventory_and_candidate
 
     pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
     try:
-        run_root = None
         source_root = tmp_path / "intake"
         source_root.mkdir()
         toml_path = source_root / "SYNTHETIC_TEST.toml"
@@ -651,7 +650,42 @@ def test_project_run_secondary_docx_pdf_binding_flows_to_inventory_and_candidate
         profile_sha = hashlib.sha256(profile_path_external.read_bytes()).hexdigest()
 
         manifest = {
-            "project": {"project_id": PROJECT_ID},
+            "schema_version": "1.0.0",
+            "project": {"project_id": PROJECT_ID, "source_format": "toml"},
+            "models": [],
+            "method": {},
+            "tasks": [],
+            "claims": [
+                {
+                    "claim_id": "SYNTHETIC_TEST-owner-formula",
+                    "field": "systems.Cu-20.cluster.formula",
+                    "value": "Cu13",
+                    "status": "CONFIRMED",
+                    "evidence_ids": ["ev-owner-formula"],
+                    "source_text": "SYNTHETIC_TEST TOML formula",
+                },
+                {
+                    "claim_id": "SYNTHETIC_TEST-docx-shape",
+                    "field": "systems.Cu-20.cluster.shape",
+                    "value": "icosahedron",
+                    "status": "CONFIRMED",
+                    "evidence_ids": ["ev-docx-shape"],
+                    "source_text": "SYNTHETIC_TEST DOCX shape",
+                },
+            ],
+            "diagnostics": [],
+            "compilation_status": "NEEDS_REVIEW",
+            "field_provenance": {},
+            "profile_overlay": {
+                "source_kind": "profile",
+                "profile_source": "SYNTHETIC_TEST profile",
+                "profile_version": "SYNTHETIC_TEST/1",
+                "values": {},
+            },
+            "profile_field_provenance": {},
+            "profile_reconciliation": [],
+            "unresolved_structured_fields": [],
+            "unresolved_definitions": [],
             "intake_source": {
                 "source_type": "owner_intake",
                 "file_name": toml_path.name,
