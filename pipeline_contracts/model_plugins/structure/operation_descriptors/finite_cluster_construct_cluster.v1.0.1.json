@@ -17,7 +17,7 @@
   "default_parameters": {
     "vacuum_padding_per_side_angstrom": {
       "default_id": "finite_cluster.vacuum_padding_per_side_angstrom",
-      "value": 15.0,
+      "value": 15,
       "unit": "angstrom",
       "semantics": "15.0 Å is added beyond both negative and positive coordinate extrema on each Cartesian axis; each resulting cell dimension is the atom-position extent plus 30.0 Å.",
       "default_source": "Checked-in, versioned Pipeline operation descriptor; generic operational fallback.",
@@ -45,38 +45,6 @@
       "data_type": "finite_cluster_candidate_set",
       "accepted_data_types": [
         "finite_cluster_candidate_set"
-      ],
-      "required": true
-    },
-    {
-      "input_name": "selected_candidate_id",
-      "data_type": "string",
-      "accepted_data_types": [
-        "string"
-      ],
-      "required": true
-    },
-    {
-      "input_name": "project_run_binding",
-      "data_type": "project_run_binding",
-      "accepted_data_types": [
-        "project_run_binding"
-      ],
-      "required": true
-    },
-    {
-      "input_name": "construction_parameters",
-      "data_type": "finite_cluster_cartesian_seed_parameters",
-      "accepted_data_types": [
-        "finite_cluster_cartesian_seed_parameters"
-      ],
-      "required": true
-    },
-    {
-      "input_name": "source_evidence_refs",
-      "data_type": "source_evidence_ref_collection",
-      "accepted_data_types": [
-        "source_evidence_ref_collection"
       ],
       "required": true
     }
@@ -107,5 +75,33 @@
   ],
   "integration_status": "VERIFIED_FOR_SCOPE",
   "execution_status": "AVAILABLE",
-  "reason": "Only a source-bound unary Cu13 icosahedral unrelaxed Cartesian seed is executable. The selected two-shell candidate and all Project Run, Manifest, Inventory, Selection and EvidenceRef bindings are mandatory. No bulk lattice constant, other element, composition, shape, relaxation or scientific approval is inferred."
+  "reason": "Only a source-bound unary Cu13 icosahedral unrelaxed Cartesian seed is executable. The selected two-shell candidate and all Project Run, Manifest, Inventory, Selection and EvidenceRef bindings are mandatory. No bulk lattice constant, other element, composition, shape, relaxation or scientific approval is inferred.",
+  "scoped_execution_contract": {
+    "scope_id": "cu13_icosahedron_cartesian_seed",
+    "model_family": "FINITE_CLUSTER",
+    "composition": {
+      "Cu": 13
+    },
+    "geometry": "icosahedron",
+    "coordinate_source": "source_backed_cartesian_distances",
+    "seed_status": "IDEALIZED_UNRELAXED_NOT_APPROVED",
+    "required_inputs": [
+      {
+        "input_name": "selected_candidate_id",
+        "data_type": "string"
+      },
+      {
+        "input_name": "project_run_binding",
+        "data_type": "project_run_binding"
+      },
+      {
+        "input_name": "construction_parameters",
+        "data_type": "finite_cluster_cartesian_seed_parameters"
+      },
+      {
+        "input_name": "source_evidence_refs",
+        "data_type": "source_evidence_ref_collection"
+      }
+    ]
+  }
 }
