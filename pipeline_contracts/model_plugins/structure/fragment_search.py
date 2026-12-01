@@ -104,7 +104,23 @@ def _source_evidence(fragment: Mapping[str, Any], expected_sha: str) -> dict[str
         raise FragmentRecipeError("evidence_ref.evidence_id must be non-empty")
     if not isinstance(uri, str) or not uri.strip():
         raise FragmentRecipeError("evidence_ref.uri must be non-empty")
-    if not isinstance(evidence_sha, str) or evidence_sha.lower() != expected_sha.lower():
+    if isinstance(evidence.get("derived_artifact_sha256"), str):
+        # An audited source conversion has two different immutable byte streams:
+        # source_sha256 identifies the original EvidenceRef; derived_artifact_sha256
+        # identifies the exact MOL/SDF bytes opened by STK. Never conflate them.
+        parent_sha = evidence.get("source_sha256")
+        derived_sha = evidence.get("derived_artifact_sha256")
+        if (
+            not isinstance(parent_sha, str)
+            or len(parent_sha) != 64
+            or not isinstance(derived_sha, str)
+            or derived_sha.lower() != expected_sha.lower()
+            or not evidence.get("derived_from_source_artifact_id")
+        ):
+            raise FragmentRecipeError(
+                f"{fragment.get('fragment_id')}: derived EvidenceRef must preserve a parent SHA and match the derived MOL/SDF SHA"
+            )
+    elif not isinstance(evidence_sha, str) or evidence_sha.lower() != expected_sha.lower():
         raise FragmentRecipeError(
             f"{fragment.get('fragment_id')}: EvidenceRef SHA-256 must match source bytes"
         )
