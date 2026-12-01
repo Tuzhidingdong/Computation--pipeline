@@ -264,7 +264,7 @@ def test_generate_models_blocks_before_any_builder_or_artifact_call(tmp_path, mo
         flow_status = json.loads(
             (run_root / "manifest_model_flow_status.json").read_text(encoding="utf-8")
         )
-        assert flow_status["status"] == "BLOCKED"
+        assert flow_status["status"] == "EVIDENCE_REVIEW_BLOCKED"
         assert flow_status["stage"] == "EVIDENCE_REVIEW"
     finally:
         pipeline.close()
@@ -332,7 +332,7 @@ def test_changed_frozen_docx_blocks_before_builder_and_records_source_conflict(t
             preview_renderer=lambda *_args, **_kwargs: None,
             data_analysis_project_root=data_root,
         )
-        assert result["status"] == "BLOCKED"
+        assert result["status"] == "EVIDENCE_REVIEW_BLOCKED"
         assert result["stage"] == "EVIDENCE_REVIEW"
         assert result["no_builder_invoked"] is True
         assert result["no_artifact_registered"] is True
