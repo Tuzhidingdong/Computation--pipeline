@@ -130,7 +130,7 @@ def test_synthetic_second_pack_is_structurally_non_corr_and_conspicuously_synthe
     assert "profile_tag" not in parsed_intake["task"]
     assert parsed_intake["execution"]["mode"] == "metadata_only"
     assert "SYNTHETIC_TEST" in schema_text and "SYNTHETIC_TEST" in intake_text
-    assert pack["schema_pack_id"] == "synthetic.scalar_grid_metadata"
+    assert pack["schema_pack_id"] == "synthetic.scalar-grid-metadata"
 
 
 def test_corr_template_keeps_top_level_identity_and_two_system_scopes():
@@ -451,7 +451,7 @@ def test_generic_compiler_accepts_second_pack_and_preserves_existing_manifest_co
     profile = _read_json(SYNTHETIC / "project_profile.json")
     pack = loader(pack_path)
     assert pack.schema_format_version == "1.0.0"
-    assert pack.schema_pack_id == "synthetic.scalar_grid_metadata"
+    assert pack.schema_pack_id == "synthetic.scalar-grid-metadata"
     assert pack.schema_pack_version == "0.1.0"
     assert {item.field_path for item in pack.fields} == {
         "task.kind", "task.label", "task.review_note", "task.required_checkpoint",
