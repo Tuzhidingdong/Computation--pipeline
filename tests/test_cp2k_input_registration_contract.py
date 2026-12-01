@@ -96,7 +96,7 @@ def test_cp2k_asset_files_block_missing_paths_and_unbacked_hashes(tmp_path):
     metadata = _asset_metadata(tmp_path)
     metadata["basis_potential_file_paths"].pop("potential")
 
-    with pytest.raises(RuntimeError, match="explicit BASIS/POTENTIAL file paths"):
+    with pytest.raises(RuntimeError, match="potential asset path is missing"):
         _verify_cp2k_basis_potential_assets(metadata)
 
     metadata = _asset_metadata(tmp_path)
