@@ -58,7 +58,8 @@
                 "file",
                 "uri",
                 "fixture",
-                "other"
+                "other",
+                "field"
               ]
             },
             "value": {
@@ -77,6 +78,10 @@
         },
         "notes": {
           "type": "string"
+        },
+        "source_id": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "additionalProperties": false

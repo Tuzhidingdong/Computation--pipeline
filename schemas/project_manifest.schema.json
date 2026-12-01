@@ -115,8 +115,7 @@
         "required": [
           "evidence_id",
           "source",
-          "block_kind",
-          "text"
+          "block_kind"
         ],
         "properties": {
           "evidence_id": {
@@ -128,12 +127,55 @@
           "block_kind": {
             "enum": [
               "paragraph",
-              "table_cell"
+              "table_cell",
+              "toml_field",
+              "toml_object_pending_schema",
+              "pdf_page",
+              "page",
+              "figure",
+              "table",
+              "record",
+              "file",
+              "other"
             ]
           },
           "text": {
             "type": "string"
-          }
+          },
+          "source_type": {
+            "type": "string",
+            "enum": [
+              "user_statement",
+              "document",
+              "literature",
+              "artifact",
+              "software_manual",
+              "software_registry",
+              "approved_policy",
+              "experiment",
+              "database",
+              "other",
+              "owner_intake"
+            ]
+          },
+          "source_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_sha256": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{64}$"
+          },
+          "source_uri": {
+            "type": "string",
+            "minLength": 1
+          },
+          "field_path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "raw_value": {},
+          "parsed_value": {}
         },
         "additionalProperties": true
       }
@@ -194,7 +236,11 @@
               "docx_evidence",
               "profile",
               "unresolved",
-              "absent"
+              "absent",
+              "pending",
+              "pending_schema",
+              "owner_intake",
+              "catalog_only"
             ]
           },
           "source_kind": {
@@ -202,7 +248,11 @@
               "docx_evidence",
               "profile",
               "unresolved",
-              "absent"
+              "absent",
+              "owner_intake",
+              "owner_intake_pending",
+              "catalog",
+              "catalog_only"
             ]
           },
           "evidence_ids": {
@@ -227,7 +277,10 @@
               "conflict",
               "needs_review",
               "profile_only",
-              "not_compared"
+              "not_compared",
+              "both_missing",
+              "owner_decision_pending",
+              "intake_only"
             ]
           }
         },
@@ -273,7 +326,11 @@
               "docx_evidence",
               "profile",
               "unresolved",
-              "absent"
+              "absent",
+              "pending",
+              "pending_schema",
+              "owner_intake",
+              "catalog_only"
             ]
           },
           "source_kind": {
@@ -281,7 +338,11 @@
               "docx_evidence",
               "profile",
               "unresolved",
-              "absent"
+              "absent",
+              "owner_intake",
+              "owner_intake_pending",
+              "catalog",
+              "catalog_only"
             ]
           },
           "evidence_ids": {
@@ -306,7 +367,10 @@
               "conflict",
               "needs_review",
               "profile_only",
-              "not_compared"
+              "not_compared",
+              "both_missing",
+              "owner_decision_pending",
+              "intake_only"
             ]
           }
         },
@@ -319,10 +383,6 @@
         "type": "object",
         "required": [
           "field",
-          "profile_value",
-          "profile_source",
-          "docx_status",
-          "docx_evidence_ids",
           "status"
         ],
         "properties": {
@@ -330,7 +390,10 @@
             "type": "string"
           },
           "profile_source": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "docx_status": {
             "enum": [
@@ -352,7 +415,37 @@
               "conflict",
               "needs_review",
               "profile_only",
-              "not_compared"
+              "not_compared",
+              "both_missing",
+              "owner_decision_pending",
+              "intake_only"
+            ]
+          },
+          "profile_value": {},
+          "profile_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "intake_value": {},
+          "intake_evidence_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "uniqueItems": true
+          },
+          "intake_status": {
+            "enum": [
+              "explicit",
+              "pending"
+            ]
+          },
+          "decision_status": {
+            "enum": [
+              "confirmed",
+              "pending"
             ]
           }
         },
@@ -395,6 +488,44 @@
         }
       },
       "additionalProperties": true
+    },
+    "evidence_sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "source_id",
+          "source_type",
+          "sha256",
+          "artifact"
+        ],
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_type": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-fA-F0-9]{64}$"
+          },
+          "source_uri": {
+            "type": "string",
+            "minLength": 1
+          },
+          "file_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "artifact": {
+            "type": "object"
+          }
+        },
+        "additionalProperties": true
+      }
     }
   },
   "additionalProperties": true,
@@ -420,7 +551,275 @@
       "then": {
         "required": [
           "intake_source"
+        ],
+        "properties": {
+          "evidence": {
+            "items": {
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "source_type": {
+                        "const": "owner_intake"
+                      }
+                    },
+                    "required": [
+                      "source_type"
+                    ]
+                  },
+                  "then": {
+                    "required": [
+                      "source_type",
+                      "source_sha256",
+                      "field_path"
+                    ],
+                    "properties": {
+                      "block_kind": {
+                        "enum": [
+                          "toml_field",
+                          "toml_object_pending_schema"
+                        ]
+                      },
+                      "source": {
+                        "required": [
+                          "line"
+                        ],
+                        "properties": {
+                          "line": {
+                            "type": "integer",
+                            "minimum": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "properties": {
+                      "source_id": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "source_id"
+                    ]
+                  },
+                  "then": {
+                    "required": [
+                      "source_type",
+                      "source_sha256"
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "profile_reconciliation": {
+            "items": {
+              "required": [
+                "field",
+                "profile_value",
+                "profile_source",
+                "profile_path",
+                "intake_value",
+                "intake_evidence_ids",
+                "intake_status",
+                "decision_status",
+                "status"
+              ],
+              "properties": {
+                "profile_source": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "profile_path": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "intake_evidence_ids": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "uniqueItems": true
+                },
+                "intake_status": {
+                  "enum": [
+                    "explicit",
+                    "pending"
+                  ]
+                },
+                "decision_status": {
+                  "enum": [
+                    "confirmed",
+                    "pending"
+                  ]
+                },
+                "status": {
+                  "enum": [
+                    "consistent",
+                    "conflict",
+                    "profile_only",
+                    "both_missing",
+                    "owner_decision_pending",
+                    "intake_only"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "project": {
+            "properties": {
+              "source_format": {
+                "const": "docx"
+              }
+            },
+            "required": [
+              "source_format"
+            ]
+          }
+        },
+        "required": [
+          "project"
         ]
+      },
+      "then": {
+        "properties": {
+          "evidence": {
+            "items": {
+              "required": [
+                "evidence_id",
+                "source",
+                "block_kind",
+                "text"
+              ],
+              "properties": {
+                "block_kind": {
+                  "enum": [
+                    "paragraph",
+                    "table_cell"
+                  ]
+                },
+                "text": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "field_provenance": {
+            "additionalProperties": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "docx_evidence",
+                    "profile",
+                    "unresolved",
+                    "absent"
+                  ]
+                },
+                "source_kind": {
+                  "enum": [
+                    "docx_evidence",
+                    "profile",
+                    "unresolved",
+                    "absent"
+                  ]
+                },
+                "reconciliation_status": {
+                  "enum": [
+                    "consistent",
+                    "conflict",
+                    "needs_review",
+                    "profile_only",
+                    "not_compared"
+                  ]
+                }
+              }
+            }
+          },
+          "profile_field_provenance": {
+            "additionalProperties": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "docx_evidence",
+                    "profile",
+                    "unresolved",
+                    "absent"
+                  ]
+                },
+                "source_kind": {
+                  "enum": [
+                    "docx_evidence",
+                    "profile",
+                    "unresolved",
+                    "absent"
+                  ]
+                },
+                "reconciliation_status": {
+                  "enum": [
+                    "consistent",
+                    "conflict",
+                    "needs_review",
+                    "profile_only",
+                    "not_compared"
+                  ]
+                }
+              }
+            }
+          },
+          "profile_reconciliation": {
+            "items": {
+              "required": [
+                "field",
+                "profile_value",
+                "profile_source",
+                "docx_status",
+                "docx_evidence_ids",
+                "status"
+              ],
+              "properties": {
+                "profile_source": {
+                  "type": "string"
+                },
+                "docx_status": {
+                  "enum": [
+                    "docx_evidence",
+                    "unresolved",
+                    "absent"
+                  ]
+                },
+                "docx_evidence_ids": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "uniqueItems": true
+                },
+                "status": {
+                  "enum": [
+                    "consistent",
+                    "conflict",
+                    "needs_review",
+                    "profile_only",
+                    "not_compared"
+                  ]
+                }
+              }
+            }
+          }
+        }
       }
     }
   ]

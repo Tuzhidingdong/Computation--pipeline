@@ -477,6 +477,7 @@
                   "table",
                   "figure",
                   "record",
+                  "field",
                   "file",
                   "uri",
                   "fixture",
@@ -498,6 +499,10 @@
           },
           "notes": {
             "type": "string"
+          },
+          "source_id": {
+            "type": "string",
+            "minLength": 1
           }
         }
       }
