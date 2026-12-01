@@ -454,7 +454,7 @@ def _persist_dossier_from_task2_proposal(
     "T1/T2/T3 are independently owned sibling adapters; the exact modules are composed only in the joint acceptance branch.",
 )
 class TestTask4BActualJointE2E(unittest.TestCase):
-    def test_actual_proposal_approval_child_t1_t2_t3_and_projectpipeline_to_model_review(self):
+    def test_actual_proposal_child_t1_t2_t3_blocks_without_independent_validator_receipts(self):
         from pipeline_contracts.scientific_planning import (
             manifest_adapter,
             model_recipe_planner,
@@ -567,37 +567,17 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                         data_analysis_project_root=da_root,
                     )
 
-                self.assertEqual(final_result["status"], "AWAITING_APPROVAL", final_result)
+                # The legacy T3 adapter returns Builder read-back PASS only.
+                # It does not emit #169 independent Geometry + Topology reports.
+                # Candidate custody completes, but ProjectLifecycle must stop before
+                # Review/Approval until those immutable external reports are attached.
+                self.assertEqual(final_result["status"], "INDEPENDENT_VALIDATION_BLOCKED")
+                self.assertTrue(final_result["no_approval_created"])
+                self.assertFalse(final_result["workflow_created"])
+                self.assertFalse(final_result["calculation_plan_created"])
                 self.assertEqual(call_order[-3:], ["T1", "T2", "T3"])
                 self.assertGreaterEqual(call_order.count("T1"), 3)
                 self.assertGreaterEqual(call_order.count("T2"), 3)
-
-                approved_for_final_task2 = task2_approved_inputs[-1]
-                self.assertEqual(len(approved_for_final_task2), 1)
-                canonical_decision = approved_for_final_task2[0]
-                self.assertEqual(canonical_decision["status"], "APPROVED_BY_USER")
-                self.assertEqual(canonical_decision["subject"], "model_recipe.model_type")
-                self.assertEqual(canonical_decision["selected_value"], "TRANSITION_STATE_PATH")
-                self.assertEqual(
-                    canonical_decision["approval_ref"]["object_id"],
-                    attached[0]["decision_record_id"],
-                )
-
-                final_task2 = task2_results[-1]
-                self.assertEqual(final_task2["status"], "READY", final_task2.get("evidence_gaps"))
-                self.assertFalse(any(
-                    item.get("subject") == "model_recipe.model_type"
-                    for item in final_task2.get("decision_proposals", [])
-                ))
-                recipe = final_task2["model_recipe"]
-                self.assertEqual(recipe["status"], "READY_FOR_REVIEW")
-                self.assertEqual(recipe["model_type"], "TRANSITION_STATE_PATH")
-                retained = [
-                    item for item in recipe["decision_records"]
-                    if item.get("decision_id") == canonical_decision["decision_id"]
-                    and item.get("approval_ref") == canonical_decision["approval_ref"]
-                ]
-                self.assertEqual(len(retained), 1)
 
                 self.assertEqual(len(task3_results), 1)
                 builder_result = task3_results[0]
@@ -605,17 +585,20 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                 self.assertEqual(len(builder_result["candidate_structures"]), 1)
                 task3_candidate = builder_result["candidate_structures"][0]
                 self.assertEqual(task3_candidate["validation"]["status"], "PASS")
-                receipt_path = Path(builder_result["provenance"]["receipt_path"])
-                self.assertEqual(_sha(receipt_path), builder_result["provenance"]["receipt_sha256"])
+                builder_receipt_path = Path(builder_result["provenance"]["receipt_path"])
+                self.assertEqual(_sha(builder_receipt_path), builder_result["provenance"]["receipt_sha256"])
 
-                candidate = final_result["pipeline_result"]["candidate_results"][0]
+                self.assertEqual(len(final_result["candidate_results"]), 1)
+                candidate = final_result["candidate_results"][0]
                 self.assertEqual(candidate["validation_report"]["status"], "PASS")
+                self.assertEqual(candidate["independent_validation_reports"], [])
+                self.assertNotIn("independent_validation_receipt", candidate)
                 structure_path = Path(candidate["structure_path"])
                 self.assertTrue(structure_path.is_file())
                 self.assertEqual(_sha(structure_path), candidate["artifact_ref"]["sha256"])
 
-                # Explicit Data_analysis boundary recording: one original parent,
-                # one derived candidate, and resolver SHA/read-back verification.
+                # Data_analysis registration is complete, but no model approval
+                # or downstream workflow is created from Builder-only validation.
                 self.assertEqual(len(api.registrations), 1)
                 registration = api.registrations[0]
                 self.assertEqual(registration["parent_artifact_ids"], [api.source_artifact_id])
@@ -626,12 +609,19 @@ class TestTask4BActualJointE2E(unittest.TestCase):
 
                 child_stages = {item["stage"]: item for item in pipeline.lifecycle.stages(child_run_id)}
                 self.assertEqual(child_stages["MODEL_GENERATE"]["status"], "COMPLETED")
-                self.assertEqual(child_stages["MODEL_VALIDATE"]["status"], "COMPLETED")
-                self.assertEqual(child_stages["MODEL_REVIEW"]["status"], "COMPLETED")
-                self.assertEqual(child_stages["MODEL_APPROVAL"]["status"], "AWAITING_APPROVAL")
-                self.assertTrue(final_result["pipeline_result"]["explicit_user_approval_required"])
-                self.assertFalse(final_result["workflow_created"])
-                self.assertFalse(final_result["calculation_plan_created"])
+                self.assertEqual(child_stages["MODEL_VALIDATE"]["status"], "BLOCKED")
+                self.assertEqual(child_stages["MODEL_REVIEW"]["status"], "PENDING")
+                self.assertEqual(child_stages["MODEL_APPROVAL"]["status"], "PENDING")
+                self.assertEqual(child_stages["MODEL_ARTIFACT_FREEZE"]["status"], "PENDING")
+                pending_path = Path(final_result["pipeline_result_path"])
+                self.assertTrue(pending_path.is_file())
+                pending = json.loads(pending_path.read_text(encoding="utf-8"))
+                self.assertEqual(pending["status"], "AWAITING_INDEPENDENT_VALIDATION")
+                self.assertTrue(pending["validation_diagnostics"])
+                approval_count = pipeline.store._db.execute(
+                    "SELECT COUNT(*) AS n FROM model_approval_records"
+                ).fetchone()["n"]
+                self.assertEqual(approval_count, 0)
                 workflow_count = pipeline.store._db.execute(
                     "SELECT COUNT(*) AS n FROM workflow_runs"
                 ).fetchone()["n"]
@@ -640,7 +630,7 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                 pipeline.close()
 
 
-    def test_production_literature_engine_projects_task2_decisions_and_approval_round_trips(self):
+    def test_production_literature_engine_decision_round_trip_stops_without_independent_receipts(self):
         from pipeline_contracts.scientific_planning import (
             manifest_adapter,
             model_recipe_planner,
@@ -887,46 +877,28 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                         preview_renderer=render_geometry_preview,
                         data_analysis_project_root=da_root,
                     )
-                    self.assertEqual(final_result["status"], "AWAITING_APPROVAL", final_result)
-                    self.assertEqual(len(task3_results), 1)
-                    approved_inputs = task2_approved_inputs[-1]
-                    self.assertEqual(len(approved_inputs), 1)
-                    approved_record = approved_inputs[0]
-                    self.assertEqual(approved_record["status"], "APPROVED_BY_USER")
-                    self.assertEqual(approved_record["decision_id"], model_type_proposal["decision_id"])
-                    self.assertEqual(approved_record["selected_value"], "TRANSITION_STATE_PATH")
-                    self.assertEqual(approved_record["approval_ref"]["object_id"],
-                                     attached[0]["decision_record_id"])
-                    selected_source_candidate = next(
-                        item for item in model_type_proposal["decision_record"]["candidates"]
-                        if item["candidate_id"] == selected["candidate_id"]
-                    )
-                    expected_source_refs = selected_source_candidate["evidence_refs"]
-                    expected_source_ids = sorted(ref["evidence_id"] for ref in expected_source_refs)
-                    self.assertEqual(attached[0]["evidence_ids"], expected_source_ids)
-                    self.assertEqual(approved_record["source_evidence_refs"], expected_source_refs)
-                    converted_selected = next(
-                        item for item in approved_record["candidates"]
-                        if item["candidate_id"] == selected["candidate_id"]
-                    )
-                    self.assertEqual(converted_selected["evidence_refs"], expected_source_refs)
-                    self.assertEqual(approved_record["status"], "APPROVED_BY_USER")
-                    final_task2 = task2_results[-1]
-                    self.assertFalse(any(
-                        item.get("decision_id") == model_type_proposal["decision_id"]
-                        for item in final_task2.get("decision_proposals", [])
-                    ))
-                    retained = [
-                        item for item in final_task2["model_recipe"]["decision_records"]
-                        if item.get("decision_id") == model_type_proposal["decision_id"]
-                        and item.get("status") == "APPROVED_BY_USER"
-                    ]
-                    self.assertEqual(len(retained), 1)
+                    # The real literature/DecisionRecord round trip resolves Task 2,
+                    # but this legacy T3 route still supplies no independent #169 reports.
+                    self.assertEqual(final_result["status"], "INDEPENDENT_VALIDATION_BLOCKED")
+                    self.assertTrue(final_result["no_approval_created"])
                     self.assertEqual(call_order[-3:], ["T1", "T2", "T3"])
+                    self.assertEqual(len(task3_results), 1)
                     self.assertEqual(task3_results[0]["status"], "STRUCTURES_BUILT")
+                    self.assertEqual(len(final_result["candidate_results"]), 1)
+                    candidate = final_result["candidate_results"][0]
+                    self.assertEqual(candidate["independent_validation_reports"], [])
+                    self.assertNotIn("independent_validation_receipt", candidate)
                     self.assertEqual(len(api.registrations), 1)
                     self.assertFalse(final_result["workflow_created"])
                     self.assertFalse(final_result["calculation_plan_created"])
+                    stages = {item["stage"]: item for item in pipeline.lifecycle.stages(child_run_id)}
+                    self.assertEqual(stages["MODEL_VALIDATE"]["status"], "BLOCKED")
+                    self.assertEqual(stages["MODEL_REVIEW"]["status"], "PENDING")
+                    self.assertEqual(stages["MODEL_APPROVAL"]["status"], "PENDING")
+                    approval_count = pipeline.store._db.execute(
+                        "SELECT COUNT(*) AS n FROM model_approval_records"
+                    ).fetchone()["n"]
+                    self.assertEqual(approval_count, 0)
             finally:
                 pipeline.close()
 
