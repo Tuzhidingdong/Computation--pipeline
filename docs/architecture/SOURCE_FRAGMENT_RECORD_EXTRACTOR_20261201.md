@@ -128,3 +128,5 @@ The following is a schema-shaped illustrative record. Artifact ID, path, URI and
 ```
 
 This example demonstrates shape only. It must never be used as a real ComponentPlan input, Artifact record or chemistry decision.
+
+The extractor also requires the custody adapter's explicit read-back attestation (Artifact ID resolution, Data_analysis open_artifact, record identity, SHA-256 and byte-size verification) and verifies that the attached DataAnalysisArtifact ObjectRef matches the same Artifact ID, schema version and byte digest. A Python type name alone is not treated as sufficient custody proof.
