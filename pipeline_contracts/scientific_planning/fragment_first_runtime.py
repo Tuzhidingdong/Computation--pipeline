@@ -517,6 +517,29 @@ def _discover(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str,
                     "candidate_ids": [item["candidate_id"] for item in candidate_contents],
                     "evidence_ids": source_evidence_ids,
                 })
+            decision_refs = set(str(value) for value in plan.get("decision_record_refs", []))
+            approved_for_plan = [
+                item for item in approved_records
+                if isinstance(item, Mapping)
+                and item.get("decision_id") in decision_refs
+                and item.get("status") == "APPROVED_BY_USER"
+            ]
+            deterministic_selection = None
+            for decision in approved_for_plan:
+                selected_value = decision.get("selected_value")
+                if (
+                    decision.get("subject") == "source_structure_selection"
+                    and isinstance(selected_value, str)
+                    and selected_value in {item["candidate_id"] for item in candidate_contents}
+                    and decision.get("applicable_scope") == f"CandidateSet {candidate_set_id}"
+                ):
+                    deterministic_selection = {
+                        "decision_id": decision["decision_id"],
+                        "decision_subject": decision["subject"],
+                        "candidate_id": selected_value,
+                        "applicable_scope": decision["applicable_scope"],
+                    }
+                    break
             candidate_resolution = resolve_candidate_ids(
                 component_plan_id=str(plan["plan_id"]),
                 component_plan_sha256=plan_sha,
@@ -524,10 +547,7 @@ def _discover(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str,
                 candidate_set_sha256=candidate_set_sha,
                 candidate_records=candidate_contents,
                 evidence_refs=list(plan.get("source_evidence_refs") or []),
-                approved_decision_records=[
-                    item for item in approved_records
-                    if isinstance(item, Mapping) and item.get("status") == "APPROVED_BY_USER"
-                ],
+                approved_decision_records=approved_for_plan,
                 unresolved_scientific_slots=unresolved_slots,
                 resolver_policy={
                     "policy_id": "pipeline.fragment_first.cod_source_selection",
@@ -537,6 +557,7 @@ def _discover(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str,
                     "max_candidates": min(32, max(1, len(candidate_contents))),
                     "max_unresolved_slots": 8,
                     "timeout_seconds": 5,
+                    **({"deterministic_selection": deterministic_selection} if deterministic_selection else {}),
                 },
             )
         except Exception as exc:
@@ -580,8 +601,10 @@ def _resolve(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str, 
     from ase.io import read as ase_read
 
     raw = arguments.get("source_artifact_refs")
+    source_payload = None
     if isinstance(raw, Mapping) and raw.get("path"):
-        raw = _record_from_step_input(raw).get("entries")
+        source_payload = _record_from_step_input(raw)
+        raw = source_payload.get("entries")
     if not isinstance(raw, list) or not raw:
         return _blocked("SOURCE_ARTIFACTS_MISSING", "source_artifact_refs must contain COD source records or resolved source records.")
     resolved = []
@@ -623,7 +646,12 @@ def _resolve(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str, 
         })
     if not resolved:
         return _blocked("SOURCE_RESOLUTION_EMPTY", "no source artifact was resolved.")
-    payload = {"schema_version": "1.0.0", "resolved_sources": resolved}
+    payload = {
+        "schema_version": "1.0.0",
+        "resolved_sources": resolved,
+        "candidate_resolution": source_payload.get("candidate_resolution") if isinstance(source_payload, Mapping) else None,
+        "source_queries": source_payload.get("queries") if isinstance(source_payload, Mapping) else None,
+    }
     return _typed_result(
         "resolve_source_artifacts", output_dir, payload,
         {
