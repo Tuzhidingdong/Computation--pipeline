@@ -1,0 +1,51 @@
+name: Finite-cluster parameter engine
+
+on:
+  push:
+    branches:
+      - "feat/issue197-finite-cluster-parameter-engine-20261201"
+  pull_request:
+    paths:
+      - "pipeline_contracts/scientific_planning/finite_cluster_parameter_engine.py"
+      - "pipeline_contracts/scientific_planning/finite_cluster_candidates.py"
+      - "pipeline_contracts/scientific_planning/structure_sources/lattice_reference.py"
+      - "pipeline_contracts/model_plugins/structure/operation_policy.py"
+      - "pipeline_contracts/model_plugins/structure/operation_descriptors/**"
+      - "docs/architecture/FINITE_CLUSTER_PARAMETER_ENGINE_1_0_0.md"
+      - "docs/architecture/schemas/finite-cluster-parameter-candidate-set.schema.json"
+      - "tests/scientific_planning/test_finite_cluster_parameter_engine.py"
+      - "tests/scientific_planning/test_finite_cluster_candidates.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  parameter-engine:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out exact tested revision
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-finite-cluster-modelrecipe.txt
+      - name: Install finite-cluster planning dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-finite-cluster-modelrecipe.txt
+      - name: Run parameter-engine and reused-service regressions
+        run: |
+          python -m pytest -q \
+            tests/scientific_planning/test_finite_cluster_parameter_engine.py \
+            tests/scientific_planning/test_finite_cluster_candidates.py \
+            tests/scientific_planning/test_finite_cluster_operation_policy.py \
+            tests/scientific_planning/structure_sources/test_lattice_reference.py
+      - name: Compile the parameter engine and focused tests
+        if: always()
+        run: |
+          python -m compileall -q \
+            pipeline_contracts/scientific_planning/finite_cluster_parameter_engine.py \
+            tests/scientific_planning/test_finite_cluster_parameter_engine.py
