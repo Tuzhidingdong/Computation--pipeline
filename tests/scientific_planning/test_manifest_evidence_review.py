@@ -715,7 +715,7 @@ def test_source_document_identity_requires_owner_approval_separate_from_sha_vali
     assert identity["category"] == "OWNER_CONFIRMATION_REQUIRED"
     assert identity["current_state"]["owner_approval_status"] == "PENDING"
     assert identity["blocks_evidence_review"] is True
-    assert "source SHA are verified" in identity["why_unresolved"]
+    assert "bytes and SHA are verified" in identity["why_unresolved"]
 
 
 def test_declared_project_plan_version_requires_an_explicit_owner_approval():
@@ -887,6 +887,6 @@ def test_owner_intake_review_rejects_an_evidenceref_from_another_source_type():
     assert package["gate"]["status"] == "EVIDENCE_REVIEW_BLOCKED"
     assert any(
         item["category"] == "SOURCE_CONFLICT"
-        and item["field_path"].startswith("evidence_refs")
+        and item["field_path"].startswith("planning_input.evidence_refs")
         for item in package["review_items"]
     )
