@@ -916,7 +916,7 @@ def _synthetic_data_analysis_artifact(artifact_id: str, file_name: str, sha256: 
     }
 
 
-def _mixed_source_mixed_source_owner_intake_manifest(*, mixed_sources: bool = True) -> dict:
+def _mixed_source_owner_intake_manifest(*, mixed_sources: bool = True) -> dict:
     """A synthetic TOML-primary Manifest with optional custody-verified attachments."""
     manifest = _base_manifest(claims=[
         _claim("research_goal", "SYNTHETIC_TEST owner research goal", "ev-owner-goal", "CONFIRMED"),
