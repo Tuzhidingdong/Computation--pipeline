@@ -302,7 +302,13 @@ def test_competing_source_backed_cluster_parameters_require_a_decision():
         },
     )
     assert result["status"] == "DECISION_REQUIRED"
-    assert result["model_recipe"] is None
+    # Parameter conflicts keep a non-executable DRAFT ModelRecipe shell; no
+    # construction step or selected parameter is emitted before the decision.
+    recipe = result["model_recipe"]
+    assert recipe is not None
+    assert recipe["status"] == "DRAFT"
+    assert recipe["construction_steps"] == []
+    assert recipe["validation_contract"]["execution_status"] == "NOT_EXECUTED"
     proposal = next(
         item for item in result["decision_proposals"]
         if item["field_path"] == "model_recipe.construction_steps.parameters.shape"
