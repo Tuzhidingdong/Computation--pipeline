@@ -2907,6 +2907,106 @@ class ProjectPipeline:
                 calculation_plan_created=False,
             )
 
+        # Builder read-back is not independent validation. Re-open the #169
+        # Geometry and Topology report files and bind both to this exact Run,
+        # current target selection and the registered Data_analysis Artifact.
+        manifest_path = root / "manifest.json"
+        manifest_sha = _sha256(manifest_path)
+        run_info = self.lifecycle.run_info(run_id)
+        independent_validation_diagnostics = []
+        for candidate_result in candidate_results:
+            candidate_id = str(candidate_result["candidate_id"])
+            receipt_path = (
+                root / "model_validation" / ("recipe-" + recipe_sha[:16])
+                / candidate_id / "independent_validation_receipt.json"
+            )
+            try:
+                receipt = _build_candidate_validation_receipt(
+                    project_id=str(run_info["project_id"]),
+                    project_run_id=run_id,
+                    run_root=root,
+                    candidate_id=candidate_id,
+                    artifact_id=str(candidate_result["artifact_id"]),
+                    structure_path=candidate_result["structure_path"],
+                    structure_sha256=str(candidate_result["structure_sha256"]),
+                    source_artifact_ids=list(candidate_result.get("source_artifact_ids") or []),
+                    independent_validation_reports=list(candidate_result.get("independent_validation_reports") or []),
+                    manifest_sha256=manifest_sha,
+                    structure_inventory_sha256=str(scope_gate.get("structure_inventory_sha256") or ""),
+                    structure_selection_sha256=str(scope_gate.get("structure_selection_sha256") or ""),
+                    model_recipe_id=str(recipe.get("recipe_id") or ""),
+                    model_recipe_sha256=recipe_sha,
+                    receipt_path=receipt_path,
+                )
+                candidate_result["independent_validation_receipt"] = receipt
+                candidate_result["independent_validation_receipt_path"] = receipt["receipt_path"]
+                candidate_result["independent_validation_receipt_sha256"] = receipt["receipt_sha256"]
+            except (OSError, TypeError, ValueError, FileExistsError) as exc:
+                independent_validation_diagnostics.append({
+                    "code": "INDEPENDENT_VALIDATION_RECEIPT_BLOCKED",
+                    "candidate_id": candidate_id,
+                    "error_type": type(exc).__name__,
+                    "message": str(exc),
+                })
+
+        if independent_validation_diagnostics:
+            builder_result_path = _write_json(
+                output_dir / "structure_generation_result.json", builder_result
+            )
+            pending_result = {
+                "planning_mode": "scientific_planning_core",
+                "status": "AWAITING_INDEPENDENT_VALIDATION",
+                "candidate_results": candidate_results,
+                "model_recipe_id": recipe.get("recipe_id"),
+                "model_recipe_sha256": recipe_sha,
+                "planning_bundle_id": planning.get("bundle_id"),
+                "planning_bundle_sha256": planning.get("bundle_sha256"),
+                "manifest_sha256": manifest_sha,
+                "structure_inventory_sha256": scope_gate.get("structure_inventory_sha256"),
+                "structure_selection_sha256": scope_gate.get("structure_selection_sha256"),
+                "structure_generation_result_path": str(builder_result_path),
+                "validation_diagnostics": independent_validation_diagnostics,
+                "explicit_user_approval_required": True,
+                "workflow_created": False,
+                "calculation_plan_created": False,
+            }
+            pending_path = _write_json(root / "model_pipeline_result.json", pending_result)
+            self.lifecycle.transition(
+                run_id, "MODEL_GENERATE", "COMPLETED",
+                inputs={"manifest_sha256": manifest_sha, "model_recipe_sha256": recipe_sha},
+                outputs={
+                    "planning_bundle_path": planning.get("files", {}).get("planning_bundle.json"),
+                    "planning_bundle_sha256": planning.get("bundle_sha256"),
+                    "model_recipe_path": planning.get("files", {}).get("model_recipe.json"),
+                    "model_recipe_sha256": recipe_sha,
+                    "structure_generation_result_path": str(builder_result_path),
+                    "candidate_ids": [item["candidate_id"] for item in candidate_results],
+                },
+            )
+            self.lifecycle.transition(
+                run_id, "MODEL_VALIDATE", "BLOCKED",
+                outputs={
+                    "candidate_ids": [item["candidate_id"] for item in candidate_results],
+                    "validation_diagnostics": independent_validation_diagnostics,
+                    "required_validators": [
+                        "validate_candidate_geometry", "validate_candidate_topology",
+                    ],
+                    "pipeline_result": str(pending_path),
+                    "no_approval_created": True,
+                },
+                error="Independent Geometry + Topology PASS reports are missing or invalid for one or more exact candidate Artifacts.",
+            )
+            return persist_status(
+                "INDEPENDENT_VALIDATION_BLOCKED",
+                stage="MODEL_VALIDATE",
+                candidate_results=candidate_results,
+                pipeline_result_path=str(pending_path),
+                diagnostics=independent_validation_diagnostics,
+                no_approval_created=True,
+                workflow_created=False,
+                calculation_plan_created=False,
+            )
+
         if preview_renderer is None:
             from .integrations.ase_geometry_preview import render_geometry_preview
             preview_renderer = render_geometry_preview
