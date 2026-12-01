@@ -1219,18 +1219,23 @@ def plan_model_recipe_from_context(
                 coordination_value_sources.get("method_fingerprint", [])
             )
         if include_source_discovery and composition_is_normalized:
-            # Element filters are a lossless projection of the confirmed count
-            # map. No ligand name, SMARTS, donor pattern or topology is invented.
+            # Element filters are supplementary constraints on component-role
+            # searches; never replace the typed ComponentPlan with a whole-target
+            # formula-only lookup.
             required_elements = sorted(str(symbol) for symbol in composition)
             operation_parameters["discover_standard_structure_sources"] = {
+                **dict(operation_parameters.get("discover_standard_structure_sources") or {}),
                 "required_elements": required_elements,
             }
-            operation_parameter_sources["discover_standard_structure_sources"] = [{
-                "parameter_path": "required_elements",
-                "source_kind": "MANIFEST_EVIDENCE",
-                "evidence_ids": [str(item["evidence_id"]) for item in composition_refs],
-                "value_sha256": canonical_sha256(required_elements),
-            }]
+            operation_parameter_sources["discover_standard_structure_sources"] = [
+                *list(operation_parameter_sources.get("discover_standard_structure_sources") or []),
+                {
+                    "parameter_path": "required_elements",
+                    "source_kind": "MANIFEST_EVIDENCE",
+                    "evidence_ids": [str(item["evidence_id"]) for item in composition_refs],
+                    "value_sha256": canonical_sha256(required_elements),
+                },
+            ]
 
         dag_plan_result = build_fragment_first_steps(
             operation_descriptors=operation_descriptors if isinstance(operation_descriptors, list) else [],
