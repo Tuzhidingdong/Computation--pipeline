@@ -508,6 +508,9 @@ def test_immutable_schema_pack_dataclass_api_is_consumed_without_mapping_shim(tm
     )
     assert unavailable["status"] == "not_applicable"
 
-    populated_inapplicable = text + 'unavailable_note = "must-not-be-accepted"\n'
+    populated_inapplicable = text.replace(
+        'samples = [1, 2]\n',
+        'samples = [1, 2]\nunavailable_note = "must-not-be-accepted"\n',
+    )
     with pytest.raises(IntakeCompilationError, match="is populated but is not applicable"):
         _compile(tmp_path / "inapplicable", populated_inapplicable, pack)
