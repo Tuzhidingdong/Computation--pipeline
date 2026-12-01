@@ -377,51 +377,79 @@ def _validate_calculator(
     step: Mapping[str, Any],
     descriptor: Mapping[str, Any],
     recipe: Mapping[str, Any],
-) -> None:
+    calculator_binding: Mapping[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Require a caller-owned force-capable Calculator and pinned provenance."""
     if descriptor.get("requires_calculator_forces") is not True:
-        return
+        return None
     parameters = step.get("parameters") or {}
-    calculator = parameters.get("calculator_assessment") if isinstance(parameters, Mapping) else None
-    if not isinstance(calculator, Mapping) or not calculator.get("calculator_id"):
+    assessment = parameters.get("calculator_assessment") if isinstance(parameters, Mapping) else None
+    if not isinstance(assessment, Mapping) or not assessment.get("calculator_id"):
         raise ConstructionStepError("CALCULATOR_UNAVAILABLE", f"{step['step_id']}: no explicit calculator assessment was supplied.", status="BLOCKED")
-    if calculator.get("status") != "VERIFIED" or calculator.get("domain_status") != "VERIFIED":
+    if not isinstance(calculator_binding, Mapping) or calculator_binding.get("calculator") is None:
+        raise ConstructionStepError("CALCULATOR_UNAVAILABLE", f"{step['step_id']}: caller must supply an in-domain Calculator instance separately from the Recipe.", status="BLOCKED")
+    calculator_object = calculator_binding.get("calculator")
+    try:
+        implemented = set(getattr(calculator_object, "implemented_properties", ()) or ())
+    except TypeError:
+        implemented = set()
+    force_capable = "forces" in implemented or callable(getattr(calculator_object, "get_forces", None))
+    if not force_capable or not callable(getattr(calculator_object, "calculate", None)):
+        raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: supplied Calculator does not expose a force-capable ASE calculation contract.", status="BLOCKED")
+    if assessment.get("status") != "VERIFIED" or assessment.get("domain_status") != "VERIFIED":
         raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: calculator scope is not verified.", status="BLOCKED")
-    if calculator.get("force_support") is not True:
+    if assessment.get("force_support") is not True:
         raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: global/local search requires verified forces.", status="BLOCKED")
-
     composition = recipe.get("composition")
     requested_elements = set(composition) if isinstance(composition, Mapping) else set()
-    calculator_elements = calculator.get("supported_elements")
-    if not isinstance(calculator_elements, list) or not requested_elements.issubset(set(calculator_elements)):
-        raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: calculator element coverage is not verified for the requested composition.", status="BLOCKED")
-    families = calculator.get("supported_model_families")
+    elements = assessment.get("supported_elements")
+    if not isinstance(elements, list) or not requested_elements.issubset(set(elements)):
+        raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: calculator element coverage is not verified.", status="BLOCKED")
+    families = assessment.get("supported_model_families")
     if not isinstance(families, list) or recipe.get("model_type") not in families:
-        raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: calculator chemical/model-family domain is not verified.", status="BLOCKED")
-
-    electronic_state = recipe.get("electronic_state")
-    if not isinstance(electronic_state, Mapping):
+        raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: calculator model-family domain is not verified.", status="BLOCKED")
+    state = recipe.get("electronic_state")
+    if not isinstance(state, Mapping):
         raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: explicit charge/spin context is missing.", status="BLOCKED")
-    charge = electronic_state.get("charge")
-    multiplicity = electronic_state.get("multiplicity")
+    charge, multiplicity = state.get("charge"), state.get("multiplicity")
     if isinstance(charge, bool) or not isinstance(charge, int) or isinstance(multiplicity, bool) or not isinstance(multiplicity, int):
-        raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: explicit integer charge and multiplicity are required for calculator execution.", status="BLOCKED")
-    if charge not in (calculator.get("supported_charges") or []) or multiplicity not in (calculator.get("supported_multiplicities") or []):
-        raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: calculator charge/spin handling is not verified for this recipe.", status="BLOCKED")
-    for evidence_key in ("scope_evidence_sha256", "reference_comparison_sha256"):
-        if not isinstance(calculator.get(evidence_key), str) or not _SHA256.fullmatch(calculator[evidence_key]):
-            raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: calculator {evidence_key} is missing or invalid.", status="BLOCKED")
-    if calculator.get("reference_comparison_status") != "PASSED":
-        raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: representative reference comparison has not passed.", status="BLOCKED")
-    if not isinstance(calculator.get("method_fingerprint"), Mapping) or not calculator["method_fingerprint"]:
+        raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: explicit integer charge and multiplicity are required.", status="BLOCKED")
+    if charge not in (assessment.get("supported_charges") or []) or multiplicity not in (assessment.get("supported_multiplicities") or []):
+        raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: calculator charge/spin handling is not verified.", status="BLOCKED")
+    method = assessment.get("method_fingerprint")
+    if not isinstance(method, Mapping) or not method:
         raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: calculator method fingerprint is missing.", status="BLOCKED")
+    method_sha = canonical_sha256(method)
+    scope_sha = assessment.get("scope_evidence_sha256")
+    reference_sha = assessment.get("reference_comparison_sha256")
+    for label, digest in (("scope", scope_sha), ("reference", reference_sha)):
+        if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
+            raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: pinned calculator {label} fingerprint is invalid.", status="BLOCKED")
+    if assessment.get("reference_comparison_status") != "PASSED":
+        raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: representative reference comparison has not passed.", status="BLOCKED")
+    expected = {"calculator_id": str(assessment["calculator_id"]),
+                "method_fingerprint_sha256": method_sha,
+                "scope_fingerprint_sha256": scope_sha,
+                "reference_fingerprint_sha256": reference_sha}
+    for field, value in expected.items():
+        if calculator_binding.get(field) != value:
+            raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: Calculator {field} does not match the pinned Recipe assessment.", status="BLOCKED")
+    return {**expected, "force_support": True}
 
 
-def _validate_step_output_ref(ref: str, outputs_by_ref: Mapping[str, Mapping[str, Any]]) -> Mapping[str, Any]:
+def _validate_step_output_ref(
+    ref: str,
+    outputs_by_ref: Mapping[str, Mapping[str, Any]],
+    *,
+    expected_project_run_id: str | None = None,
+) -> Mapping[str, Any]:
     if not isinstance(ref, str) or "." not in ref:
         raise ConstructionStepError("INPUT_BINDING_MISSING", f"Invalid STEP_OUTPUT reference: {ref!r}.")
     output = outputs_by_ref.get(ref)
     if not isinstance(output, Mapping):
         raise ConstructionStepError("INPUT_BINDING_MISSING", f"STEP_OUTPUT {ref!r} has not been produced.")
+    if expected_project_run_id is not None and output.get("project_run_id") != expected_project_run_id:
+        raise ConstructionStepError("CROSS_RUN_ARTIFACT_BLOCKED", f"STEP_OUTPUT {ref!r} belongs to another Project Run.", status="BLOCKED")
     path = Path(str(output.get("path") or ""))
     if not path.is_file() or sha256_file(path) != output.get("sha256"):
         raise ConstructionStepError("STALE_STEP_OUTPUT_SHA", f"STEP_OUTPUT {ref!r} no longer matches its receipt SHA.")
@@ -434,6 +462,7 @@ def _resolve_inputs(
     external_inputs: Mapping[str, Mapping[str, Any]],
     *,
     attempt_root: Path | None = None,
+    expected_project_run_id: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     resolved: dict[str, dict[str, Any]] = {}
     for binding in step.get("input_bindings") or []:
@@ -448,13 +477,17 @@ def _resolve_inputs(
             parts = str(source_ref or "").rsplit(".", 1)
             if len(parts) != 2 or parts[0] not in set(step.get("depends_on") or []):
                 raise ConstructionStepError("INPUT_BINDING_MISSING", f"{step['step_id']}: STEP_OUTPUT must reference a declared dependency.")
-            value = dict(_validate_step_output_ref(str(source_ref), outputs_by_ref))
+            value = dict(_validate_step_output_ref(str(source_ref), outputs_by_ref, expected_project_run_id=expected_project_run_id))
         elif source_kind in {"DATA_ANALYSIS_ARTIFACT", "MANIFEST_EVIDENCE"}:
             value = external_inputs.get(str(source_ref))
             if not isinstance(value, Mapping) or value.get("verified") is not True:
                 code = "SOURCE_NOT_FOUND" if source_kind == "DATA_ANALYSIS_ARTIFACT" else "SOURCE_NOT_FOUND"
                 raise ConstructionStepError(code, f"{step['step_id']}: input source {source_ref!r} is not resolved and verified.", status="BLOCKED")
             value = dict(value)
+            if source_kind == "DATA_ANALYSIS_ARTIFACT":
+                if (not expected_project_run_id or not value.get("artifact_id")
+                        or value.get("project_run_id") != expected_project_run_id):
+                    raise ConstructionStepError("CROSS_RUN_ARTIFACT_BLOCKED", f"{step['step_id']}: Data_analysis Artifact {source_ref!r} is not owned by this Project Run.", status="BLOCKED")
             if not isinstance(value.get("sha256"), str) or not _SHA256.fullmatch(value["sha256"]):
                 raise ConstructionStepError("SOURCE_TRUNCATED", f"{step['step_id']}: source {source_ref!r} has no valid SHA-256.", status="BLOCKED")
             if value.get("path"):
@@ -533,7 +566,7 @@ def _step_parameter_sources(step: Mapping[str, Any]) -> Any:
     return sources
 
 
-def _idempotency_key(recipe_sha: str, step: Mapping[str, Any], inputs: Mapping[str, Mapping[str, Any]]) -> str:
+def _idempotency_key(recipe_sha: str, step: Mapping[str, Any], inputs: Mapping[str, Mapping[str, Any]], calculator_provenance: Mapping[str, Any] | None = None) -> str:
     input_identity = {
         name: {"output_id": value.get("output_id") or value.get("artifact_id") or value.get("evidence_id"),
                "sha256": value.get("sha256")}
@@ -544,6 +577,7 @@ def _idempotency_key(recipe_sha: str, step: Mapping[str, Any], inputs: Mapping[s
         "step": step,
         "inputs": input_identity,
         "parameters_sha256": canonical_sha256(step.get("parameters") or {}),
+        "calculator_provenance": _jsonable(calculator_provenance) if calculator_provenance else None,
     })
 
 
@@ -560,6 +594,7 @@ def _write_step_receipt(
     inputs: Mapping[str, Mapping[str, Any]],
     outputs: Sequence[Mapping[str, Any]] = (),
     validations: Sequence[Mapping[str, Any]] = (),
+    calculator_provenance: Mapping[str, Any] | None = None,
     error: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], str]:
     body = {
@@ -592,6 +627,7 @@ def _write_step_receipt(
             for name, value in sorted(inputs.items())
         },
         "parameters_sha256": canonical_sha256(step.get("parameters") or {}),
+        "calculator_provenance": _jsonable(calculator_provenance) if calculator_provenance else None,
         "parameter_sources": _jsonable(_step_parameter_sources(step)),
         "outputs": _jsonable(list(outputs)),
         "validations": _jsonable(list(validations)),
@@ -613,10 +649,13 @@ def _preflight_all(
     catalogue: Mapping[str, list[Mapping[str, Any]]],
     *,
     platform: str,
-) -> tuple[list[str], dict[str, Mapping[str, Any]]]:
+    calculator_bindings: Mapping[str, Mapping[str, Any]] | None = None,
+) -> tuple[list[str], dict[str, Mapping[str, Any]], dict[str, Mapping[str, Any]]]:
     order = _topological_order(steps)
     by_id = {step["step_id"]: step for step in steps}
     descriptors: dict[str, Mapping[str, Any]] = {}
+    calculator_provenance: dict[str, Mapping[str, Any]] = {}
+    provided_calculators = calculator_bindings or {}
     for step_id in order:
         step = by_id[step_id]
         descriptor = _step_descriptor(step, catalogue)
@@ -627,7 +666,9 @@ def _preflight_all(
                 f"{step_id}: operation is not executable: " + "; ".join(blockers),
                 status="BLOCKED",
             )
-        _validate_calculator(step, descriptor, recipe)
+        calculator_identity = _validate_calculator(step, descriptor, recipe, provided_calculators.get(step_id))
+        if calculator_identity:
+            calculator_provenance[step_id] = calculator_identity
         _step_parameter_sources(step)
         descriptors[step_id] = descriptor
     # STEP_OUTPUT must reference a declared dependency and an output declared by that producer.
@@ -645,7 +686,7 @@ def _preflight_all(
             outputs = producer.get("output_bindings") or []
             if not any(isinstance(item, Mapping) and item.get("output_name") == parts[1] for item in outputs):
                 raise ConstructionStepError("INPUT_BINDING_MISSING", f"{step_id}: producer output {source_ref!r} is not declared.")
-    return order, descriptors
+    return order, descriptors, calculator_provenance
 
 
 def orchestrate_model_recipe_dag(
@@ -656,6 +697,7 @@ def orchestrate_model_recipe_dag(
     operation_runner: Callable[[Mapping[str, Any], Mapping[str, Mapping[str, Any]], Path], Mapping[str, Any]],
     validator_runner: Callable[[Mapping[str, Any], Mapping[str, Any], Path], Mapping[str, Any]] | None,
     external_inputs: Mapping[str, Mapping[str, Any]] | None = None,
+    calculator_bindings: Mapping[str, Mapping[str, Any]] | None = None,
     platform: str,
     retry_failed_steps: Sequence[str] = (),
 ) -> dict[str, Any]:
@@ -676,7 +718,7 @@ def orchestrate_model_recipe_dag(
         if not isinstance(steps, list):
             raise ConstructionStepError("CONSTRUCTION_STEPS_MISSING", "construction_steps must be a list.")
         catalogue = _catalogue_index(operation_descriptors)
-        order, descriptors = _preflight_all(model_recipe, steps, catalogue, platform=platform)
+        order, descriptors, calculator_provenance = _preflight_all(model_recipe, steps, catalogue, platform=platform, calculator_bindings=calculator_bindings)
     except ConstructionStepError as exc:
         status = "TOOL_UNAVAILABLE" if exc.code in {"OPERATION_DESCRIPTOR_MISSING", "OPERATION_NOT_VERIFIED", "CALCULATOR_UNAVAILABLE", "CALCULATOR_OUT_OF_DOMAIN"} else (
             "DECISION_REQUIRED" if exc.code == "DECISION_REQUIRED" else (
@@ -739,8 +781,8 @@ def orchestrate_model_recipe_dag(
             states[step_id] = "BLOCKED"
             continue
         try:
-            resolved = _resolve_inputs(step, outputs_by_ref, external_inputs or {})
-            key = _idempotency_key(recipe_sha, step, resolved)
+            resolved = _resolve_inputs(step, outputs_by_ref, external_inputs or {}, expected_project_run_id=model_recipe.get("project_run_id"))
+            key = _idempotency_key(recipe_sha, step, resolved, calculator_provenance.get(step_id))
             key_root = receipt_root / step_id / key
             prior_paths = sorted(key_root.glob("attempt-*.json")) if key_root.exists() else []
             prior_receipt = json.loads(prior_paths[-1].read_text(encoding="utf-8")) if prior_paths else None
@@ -859,11 +901,12 @@ def orchestrate_model_recipe_dag(
                         "report_sha256": validation_sha,
                         "report": _jsonable(validation),
                     }
+                    record["project_run_id"] = model_recipe.get("project_run_id")
                     output_records.append(record)
                     validation_records.append(record["validation"])
                 receipt, receipt_sha = _write_step_receipt(
                     receipt_root, model_recipe, recipe_sha, step, descriptor, attempt, key,
-                    status="SUCCEEDED", inputs=resolved, outputs=output_records, validations=validation_records,
+                    status="SUCCEEDED", inputs=resolved, outputs=output_records, validations=validation_records, calculator_provenance=calculator_provenance.get(step_id),
                 )
                 receipt["receipt_sha256"] = receipt_sha
                 receipts.append(receipt)
@@ -875,7 +918,7 @@ def orchestrate_model_recipe_dag(
                 receipt, _ = _write_step_receipt(
                     receipt_root, model_recipe, recipe_sha, step, descriptor, attempt, key,
                     status="BLOCKED" if exc.status == "BLOCKED" else "FAILED",
-                    inputs=resolved, error=error,
+                    inputs=resolved, calculator_provenance=calculator_provenance.get(step_id), error=error,
                 )
                 receipts.append(receipt)
                 diagnostics.append({"code": exc.code, "message": str(exc)})
@@ -885,7 +928,7 @@ def orchestrate_model_recipe_dag(
                 error = {"code": "STEP_EXECUTION_FAILED", "message": f"{type(exc).__name__}: {exc}", "status": "FAILED"}
                 receipt, _ = _write_step_receipt(
                     receipt_root, model_recipe, recipe_sha, step, descriptor, attempt, key,
-                    status="FAILED", inputs=resolved, error=error,
+                    status="FAILED", inputs=resolved, calculator_provenance=calculator_provenance.get(step_id), error=error,
                 )
                 receipts.append(receipt)
                 diagnostics.append({"code": error["code"], "message": error["message"]})
