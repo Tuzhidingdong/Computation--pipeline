@@ -648,11 +648,33 @@ def _extract_explicit_cif_fragments(arguments: Mapping[str, Any], output_dir: st
 
 def _extract(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str, Any]:
     """Extract only explicit source-backed fragments from a supported source format."""
-    specs = arguments.get("fragment_specs")
+    args = dict(arguments)
+    specs = args.get("fragment_specs")
+    resolved_input = args.get("resolved_sources")
+    if isinstance(resolved_input, Mapping) and resolved_input.get("path"):
+        resolved_payload = _record_from_step_input(resolved_input)
+        resolved_records = resolved_payload.get("resolved_sources") or []
+        if not isinstance(resolved_records, list) or not resolved_records:
+            return _blocked("RESOLVED_SOURCE_COLLECTION_EMPTY", "resolved_sources contains no source records.")
+        normalized_specs = []
+        for raw_spec in specs if isinstance(specs, list) else []:
+            if not isinstance(raw_spec, Mapping):
+                return _blocked("FRAGMENT_SPEC_INVALID", "every fragment spec must be an object.")
+            spec = dict(raw_spec)
+            if not isinstance(spec.get("source"), Mapping):
+                cod_id = str(spec.get("cod_id") or resolved_records[0].get("cod_id") or "")
+                match = next((item for item in resolved_records if str(item.get("cod_id") or "") == cod_id), None)
+                if match is None:
+                    return _blocked("RESOLVED_SOURCE_NOT_FOUND", f"no resolved COD source matches cod_id={cod_id!r}.")
+                spec["source"] = {"path": match["source_path"], "sha256": match["source_artifact_sha256"]}
+                spec.setdefault("cod_id", match.get("cod_id"))
+            normalized_specs.append(spec)
+        args["fragment_specs"] = normalized_specs
+    specs = args.get("fragment_specs")
     if isinstance(specs, list) and specs and isinstance(specs[0], Mapping):
         source = specs[0].get("source")
         if isinstance(source, Mapping) and str(source.get("path") or "").lower().endswith(".cif"):
-            return _extract_explicit_cif_fragments(arguments, output_dir)
+            return _extract_explicit_cif_fragments(args, output_dir)
     try:
         import stk
     except ImportError:
@@ -758,8 +780,12 @@ def _assemble(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str,
     from pipeline_contracts.model_plugins.structure.fragment_search import assemble_source_backed_fragments
 
     recipe = arguments.get("recipe")
+    fragment_collection = arguments.get("fragments") or arguments.get("fragment_collection")
+    if not isinstance(recipe, Mapping) and isinstance(fragment_collection, Mapping) and fragment_collection.get("path"):
+        fragment_payload = _record_from_step_input(fragment_collection)
+        recipe = fragment_payload.get("assembly_recipe")
     if not isinstance(recipe, Mapping):
-        return _blocked("ASSEMBLY_RECIPE_MISSING", "assemble_fragment_topology requires the exact explicit source-backed fragment recipe.")
+        return _blocked("ASSEMBLY_RECIPE_MISSING", "assemble_fragment_topology requires an extracted, explicit source-backed fragment recipe.")
     assembly_dir = Path(output_dir).expanduser().resolve() / "stk-assembly"
     result = assemble_source_backed_fragments(recipe, assembly_dir)
     if result.get("status") != "ASSEMBLED_REVIEW_ONLY":
