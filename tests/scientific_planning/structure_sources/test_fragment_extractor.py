@@ -146,6 +146,9 @@ def _cif(*, include_bonds=True, duplicate_label=False, disorder=False):
         "_space_group_name_H-M_alt 'P 1'",
         "_space_group_IT_number 1",
         "loop_",
+        "_space_group_symop_operation_xyz",
+        "'x,y,z'",
+        "loop_",
         "_atom_site_label",
         "_atom_site_type_symbol",
         "_atom_site_fract_x",
@@ -293,10 +296,17 @@ def test_unknown_evidence_ref_and_invalid_selection_scope_are_blocked(tmp_path):
     assert bad_evidence.status == "BLOCKED"
     assert bad_evidence.issues[0].code == "UNKNOWN_EVIDENCE_REF"
 
+    cif_source = _verified(tmp_path, _cif(), "artifact-bad-scope-cif", "cif")
     bad_scope = extract_fragment_records(
-        [source],
-        [_req(source, atom_ids=["sdf_atom_9999"])],
-        component_plan=plan,
+        [cif_source],
+        [{
+            "artifact_id": cif_source.artifact_id,
+            "fragment_id": "invalid-cif-selection",
+            "role": "ligand",
+            "evidence_ref_id": "ev-artifact-bad-scope-cif",
+            "source_atom_ids": ["NO_SUCH_ATOM_LABEL"],
+        }],
+        component_plan=_plan([cif_source]),
     )
     assert bad_scope.status == "BLOCKED"
     assert bad_scope.issues[0].code == "INVALID_SELECTION_SCOPE"
@@ -466,6 +476,28 @@ def test_explicitly_missing_optional_dependency_returns_dependency_unavailable(t
             "evidence_ref_id": "ev-artifact-cif-dependency",
             "selection_rule": {"kind": "all_atoms"},
         }],
+        component_plan=plan,
+    )
+    assert result.status == "BLOCKED"
+    assert result.issues[0].code == "DEPENDENCY_UNAVAILABLE"
+
+
+def test_missing_optional_rdkit_returns_dependency_unavailable(tmp_path, monkeypatch):
+    payload = FIXTURE.read_bytes()
+    source = _verified(tmp_path, payload, "artifact-sdf-no-rdkit", "sdf")
+    plan = _plan([source])
+    import builtins
+    real_import = builtins.__import__
+
+    def guarded_import(name, *args, **kwargs):
+        if name == "rdkit" or name.startswith("rdkit."):
+            raise ImportError("SYNTHETIC_TEST RDKit dependency absent")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", guarded_import)
+    result = extract_fragment_records(
+        [source],
+        [_req(source)],
         component_plan=plan,
     )
     assert result.status == "BLOCKED"
