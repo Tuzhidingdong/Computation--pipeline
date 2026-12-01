@@ -888,3 +888,274 @@ def test_owner_intake_review_rejects_an_evidenceref_from_another_source_type():
         and item["field_path"].startswith("planning_input.evidence_refs")
         for item in package["review_items"]
     )
+
+
+OWNER_INTAKE_SHA = "c" * 64
+SECONDARY_DOCX_SHA = "d" * 64
+SECONDARY_PDF_SHA = "e" * 64
+OWNER_INTAKE_FILE = "SYNTHETIC_TEST_owner_intake.toml"
+
+
+def _synthetic_data_analysis_artifact(artifact_id: str, file_name: str, sha256: str) -> dict:
+    relative_path = f"data/original_received/SYNTHETIC_TEST/{file_name}"
+    return {
+        "schema_version": "1.0.0",
+        "artifact_id": artifact_id,
+        "custody_class": "original_as_received",
+        "source_class": "literature_document",
+        "original_name": file_name,
+        "relative_path": relative_path,
+        "stored_relative_path": relative_path,
+        "received_relative_path": file_name,
+        "size_bytes": 4096,
+        "sha256": sha256,
+        "parse_status": "parsed",
+        "quality_status": "not_assessed",
+        "analysis_eligibility": "not_assessed",
+        "use_status": "undecided",
+    }
+
+
+def _owner_intake_manifest(*, mixed_sources: bool = True) -> dict:
+    """A synthetic TOML-primary Manifest with optional custody-verified attachments."""
+    manifest = _base_manifest(claims=[
+        _claim("research_goal", "SYNTHETIC_TEST owner research goal", "ev-owner-goal", "CONFIRMED"),
+    ])
+    manifest["project"]["source_format"] = "toml"
+    manifest["project"]["project_run_id"] = PROJECT_RUN_ID
+    manifest["source_document"] = {
+        "file_name": OWNER_INTAKE_FILE,
+        "size_bytes": 256,
+        "sha256": OWNER_INTAKE_SHA,
+        "parser": "python.tomllib",
+        "source_format": "toml",
+    }
+    manifest["intake_source"] = {
+        "source_type": "owner_intake",
+        "file_name": OWNER_INTAKE_FILE,
+        "size_bytes": 256,
+        "sha256": OWNER_INTAKE_SHA,
+        "parser": "python.tomllib",
+        "catalog_schema_version": "SYNTHETIC_TEST/1",
+        "intake_schema_version": "SYNTHETIC_TEST/1",
+    }
+    manifest["evidence"] = [{
+        "evidence_id": "ev-owner-goal",
+        "source_id": "manifest-primary",
+        "source_type": "owner_intake",
+        "source_sha256": OWNER_INTAKE_SHA,
+        "source_uri": OWNER_INTAKE_FILE,
+        "field_path": "project.research_goal",
+        "source": {
+            "file": OWNER_INTAKE_FILE,
+            "line": 3,
+            "record": "line=3;field=project.research_goal",
+        },
+        "block_kind": "toml_field",
+        "raw_value": "SYNTHETIC_TEST owner research goal",
+        "parsed_value": "SYNTHETIC_TEST owner research goal",
+    }]
+    manifest["tasks"] = []
+    manifest["profile_reconciliation"] = [{
+        "field": "project.research_goal",
+        "profile_value": "SYNTHETIC_TEST owner research goal",
+        "profile_source": "SYNTHETIC_TEST profile",
+        "profile_path": "project.research_goal",
+        "intake_value": "SYNTHETIC_TEST owner research goal",
+        "intake_evidence_ids": ["ev-owner-goal"],
+        "intake_status": "explicit",
+        "decision_status": "pending",
+        "status": "intake_only",
+    }]
+    if mixed_sources:
+        manifest["evidence_sources"] = [
+            {
+                "source_id": "secondary-frozen-plan",
+                "source_type": "document",
+                "sha256": SECONDARY_DOCX_SHA,
+                "source_uri": "data-analysis://artifact/ART-SYNTHETIC-DOCX",
+                "file_name": "SYNTHETIC_TEST_frozen_plan.docx",
+                "artifact": _synthetic_data_analysis_artifact(
+                    "ART-SYNTHETIC-DOCX", "SYNTHETIC_TEST_frozen_plan.docx", SECONDARY_DOCX_SHA
+                ),
+            },
+            {
+                "source_id": "secondary-literature-pdf",
+                "source_type": "literature",
+                "sha256": SECONDARY_PDF_SHA,
+                "source_uri": "data-analysis://artifact/ART-SYNTHETIC-PDF",
+                "file_name": "SYNTHETIC_TEST_literature.pdf",
+                "artifact": _synthetic_data_analysis_artifact(
+                    "ART-SYNTHETIC-PDF", "SYNTHETIC_TEST_literature.pdf", SECONDARY_PDF_SHA
+                ),
+            },
+        ]
+        manifest["evidence"].extend([
+            {
+                "evidence_id": "ev-secondary-docx",
+                "source_id": "secondary-frozen-plan",
+                "source_type": "document",
+                "source_sha256": SECONDARY_DOCX_SHA,
+                "source_uri": "data-analysis://artifact/ART-SYNTHETIC-DOCX",
+                "source": {"part": "word/document.xml", "paragraph": 9},
+                "block_kind": "paragraph",
+                "text": "SYNTHETIC_TEST source excerpt",
+            },
+            {
+                "evidence_id": "ev-secondary-pdf",
+                "source_id": "secondary-literature-pdf",
+                "source_type": "literature",
+                "source_sha256": SECONDARY_PDF_SHA,
+                "source_uri": "data-analysis://artifact/ART-SYNTHETIC-PDF",
+                "source": {"page": 4},
+                "block_kind": "pdf_page",
+                "text": "SYNTHETIC_TEST source excerpt",
+            },
+        ])
+    return manifest
+
+
+def _owner_intake_planning_input(manifest: dict, *, run_id: str = PROJECT_RUN_ID) -> dict:
+    return adapt_manifest_for_scientific_planning(
+        manifest,
+        project_id=PROJECT_ID,
+        project_run_id=run_id,
+        manifest_sha256=MANIFEST_SHA,
+    )
+
+
+def _build_owner_intake_review(manifest: dict, planning_input: dict | None = None) -> dict:
+    planning_input = planning_input or _owner_intake_planning_input(manifest)
+    return build_manifest_evidence_review(
+        manifest,
+        planning_input,
+        expected_manifest_sha256=MANIFEST_SHA,
+        expected_source_sha256=OWNER_INTAKE_SHA,
+        source_type="owner_intake",
+    )
+
+
+def test_owner_intake_and_custody_verified_docx_pdf_sources_share_one_review_lineage():
+    manifest = _owner_intake_manifest(mixed_sources=True)
+    planning_input = _owner_intake_planning_input(manifest)
+    package = _build_owner_intake_review(manifest, planning_input)
+
+    refs = {item["evidence_id"]: item for item in package["evidence_refs"]}
+    owner_ref = refs["ev-owner-goal"]
+    docx_ref = refs["ev-secondary-docx"]
+    pdf_ref = refs["ev-secondary-pdf"]
+
+    assert owner_ref["source_id"] == "manifest-primary"
+    assert owner_ref["source_type"] == "owner_intake"
+    assert owner_ref["source_sha256"] == OWNER_INTAKE_SHA
+    assert owner_ref["locator"] == {
+        "kind": "field",
+        "value": "project.research_goal@line=3",
+    }
+    assert docx_ref["source_id"] == "secondary-frozen-plan"
+    assert docx_ref["source_type"] == "document"
+    assert docx_ref["source_sha256"] == SECONDARY_DOCX_SHA
+    assert docx_ref["source_uri"] == "data-analysis://artifact/ART-SYNTHETIC-DOCX"
+    assert docx_ref["locator"]["kind"] == "paragraph"
+    assert pdf_ref["source_id"] == "secondary-literature-pdf"
+    assert pdf_ref["source_type"] == "literature"
+    assert pdf_ref["source_sha256"] == SECONDARY_PDF_SHA
+    assert pdf_ref["source_uri"] == "data-analysis://artifact/ART-SYNTHETIC-PDF"
+    assert pdf_ref["locator"] == {"kind": "page", "value": "4"}
+
+    source_registry = {
+        item["source_id"]: item
+        for item in package["source_lineage"]["evidence_sources"]
+    }
+    assert source_registry["secondary-frozen-plan"]["artifact_id"] == "ART-SYNTHETIC-DOCX"
+    assert source_registry["secondary-frozen-plan"]["schema_version"] == "1.0.0"
+    assert source_registry["secondary-frozen-plan"]["custody_class"] == "original_as_received"
+    assert source_registry["secondary-frozen-plan"]["parse_status"] == "parsed"
+    assert source_registry["secondary-frozen-plan"]["quality_status"] == "not_assessed"
+    assert source_registry["secondary-frozen-plan"]["analysis_eligibility"] == "not_assessed"
+    assert source_registry["secondary-frozen-plan"]["use_status"] == "undecided"
+    assert source_registry["secondary-literature-pdf"]["artifact_id"] == "ART-SYNTHETIC-PDF"
+    assert package["source_lineage"]["source_type"] == "owner_intake"
+    assert package["source_lineage"]["source_sha256"] == OWNER_INTAKE_SHA
+    assert all(
+        not (
+            item["field_path"] in {
+                "evidence.ev-owner-goal",
+                "evidence.ev-secondary-docx",
+                "evidence.ev-secondary-pdf",
+            }
+            and item["category"] in {"SOURCE_EVIDENCE_MISSING", "SOURCE_CONFLICT"}
+        )
+        for item in package["review_items"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_value"),
+    [
+        ("source_sha256", "f" * 64),
+        ("source_uri", "data-analysis://artifact/ART-FOREIGN"),
+        ("source_id", "manifest-primary"),
+    ],
+)
+def test_mixed_source_evidence_ref_mutation_is_a_blocking_source_conflict(field, bad_value):
+    manifest = _owner_intake_manifest(mixed_sources=True)
+    planning_input = _owner_intake_planning_input(manifest)
+    target = next(
+        item for item in planning_input["evidence_refs"]
+        if item["evidence_id"] == "ev-secondary-pdf"
+    )
+    target[field] = bad_value
+
+    package = _build_owner_intake_review(manifest, planning_input)
+    assert package["gate"]["status"] == "EVIDENCE_REVIEW_BLOCKED"
+    assert any(
+        item["category"] == "SOURCE_CONFLICT"
+        and "ev-secondary-pdf" in item.get("evidence_ids", [])
+        for item in package["review_items"]
+    )
+
+
+def test_secondary_artifact_identity_or_custody_mutation_fails_closed():
+    manifest = _owner_intake_manifest(mixed_sources=True)
+    manifest["evidence_sources"][0]["artifact"]["artifact_id"] = "ART-FOREIGN"
+    package = _build_owner_intake_review(manifest)
+
+    assert package["gate"]["status"] == "EVIDENCE_REVIEW_BLOCKED"
+    assert any(
+        item["category"] in {"SOURCE_CONFLICT", "SOURCE_EVIDENCE_MISSING"}
+        and "ev-secondary-docx" in item.get("evidence_ids", [])
+        for item in package["review_items"]
+    )
+
+    manifest = _owner_intake_manifest(mixed_sources=True)
+    manifest["evidence_sources"][0].pop("artifact")
+    package = _build_owner_intake_review(manifest)
+    assert package["gate"]["status"] == "EVIDENCE_REVIEW_BLOCKED"
+    assert any(
+        item["category"] in {"SOURCE_CONFLICT", "SOURCE_EVIDENCE_MISSING"}
+        and "ev-secondary-docx" in item.get("evidence_ids", [])
+        for item in package["review_items"]
+    )
+
+
+def test_missing_owner_intake_field_locator_and_cross_run_manifest_fail_closed():
+    manifest = _owner_intake_manifest(mixed_sources=False)
+    manifest["evidence"][0]["source"].pop("line")
+    package = _build_owner_intake_review(manifest)
+    assert package["gate"]["status"] == "EVIDENCE_REVIEW_BLOCKED"
+    assert any(
+        item["category"] == "SOURCE_EVIDENCE_MISSING"
+        and "ev-owner-goal" in item.get("evidence_ids", [])
+        for item in package["review_items"]
+    )
+
+    manifest = _owner_intake_manifest(mixed_sources=False)
+    manifest["project"]["project_run_id"] = "SYNTHETIC_TEST_FOREIGN_RUN"
+    package = _build_owner_intake_review(manifest)
+    assert package["gate"]["status"] == "EVIDENCE_REVIEW_BLOCKED"
+    assert any(
+        item["category"] == "SOURCE_CONFLICT"
+        and item["field_path"] == "manifest.project.project_run_id"
+        for item in package["review_items"]
+    )
