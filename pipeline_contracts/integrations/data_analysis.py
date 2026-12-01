@@ -109,9 +109,10 @@ class DataAnalysisArtifactAPI:
         if not isinstance(artifact_id, str) or not re.fullmatch(r"ART-[A-F0-9]{16}", artifact_id):
             raise ValueError("unsafe Data_analysis Artifact ID")
         root = Path(project_root).expanduser().resolve(strict=True)
-        registry = root / "registry" / "artifacts"
-        record_path = registry / f"{artifact_id}.json"
-        if registry.is_symlink() or record_path.is_symlink():
+        registry_root = root / "registry"
+        artifact_dir = registry_root / "artifacts"
+        record_path = artifact_dir / f"{artifact_id}.json"
+        if registry_root.is_symlink() or artifact_dir.is_symlink() or record_path.is_symlink():
             raise ValueError("Data_analysis Artifact registry paths must not contain symlinks")
         resolved_record = record_path.resolve(strict=True)
         try:
