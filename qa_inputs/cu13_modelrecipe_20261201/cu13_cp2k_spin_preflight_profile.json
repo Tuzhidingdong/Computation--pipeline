@@ -1,0 +1,168 @@
+{
+  "schema_version": "cu13_cp2k_spin_preflight_profile/1.0.0",
+  "profile_id": "corr-v41-cu13-isolated-spin-preflight-draft",
+  "status": "DRAFT_PREVIEW_ONLY",
+  "model_recipe_id": "model-recipe-cu13-isolated-spin-preflight-draft-20261201",
+  "structure_input": {
+    "source_run_id": "project-df70061a019647ea",
+    "source_manifest_sha256": "5260448de0f09955e5621bfa15e46c2674ed10f4418db9111f2fd9ebe6598b17",
+    "source_inventory_sha256": "db903fb265cd4a9c07e38fe5e8054321e9f91cd23f99e6610feb4cd5c7bd4198",
+    "source_selection_sha256": "1b41cc69572f0011719bf2b08ed672e823ee4f8652de88b946a805493ce5274a",
+    "selection_semantics": "LOCAL_EXECUTION_BINDING_ONLY_NOT_OFFICIAL_CANDIDATE_SELECTION_ARTIFACT",
+    "target_id": "target-cluster-321ffd8734",
+    "candidate_id": "finite-cluster-acbde1b1ec16076e3221",
+    "candidate_sha256": "acbde1b1ec16076e32215599afe86ae201649f32ef3b810385db4c58206c8e23",
+    "candidate_set_id": "finite-cluster-set-4861501e1718c42d3adc",
+    "candidate_set_sha256": "4861501e1718c42d3adc94991ceeea54a6276fb15a49e5cf8b5f917869301be6",
+    "structure_relative_path": "outputs/cp_issue206_20261201/builder/ase_finite_metal_cluster.extxyz",
+    "structure_format": "extxyz",
+    "structure_size_bytes": 6610,
+    "structure_sha256": "e51b5231dd4a2853d78c457c4c036f2bf4b16e86b883a61763daf5d74e4a857c",
+    "validator_receipt_sha256": "bf076353a5d43851df5e16d2d46e14bf6d408c6830421a00d000da9360c1cffa",
+    "validator_status": "PASS",
+    "validator_scope": "Original producer-run exact output bytes only; does not automatically validate any copied/imported consumer-run file.",
+    "structure_state": "IDEALIZED_UNRELAXED_NOT_APPROVED",
+    "atom_count": 13,
+    "composition": {
+      "Cu": 13
+    },
+    "pbc": false
+  },
+  "task_scope": {
+    "work_package": "WP1",
+    "system": "isolated_Cu13",
+    "calculation_type": "CP2K ENERGY single-point input generation",
+    "spin_multiplicity_variants": [
+      2,
+      4,
+      6
+    ],
+    "expected_input_files": [
+      "cu13_M2_energy.inp",
+      "cu13_M4_energy.inp",
+      "cu13_M6_energy.inp"
+    ],
+    "do_not_run": true,
+    "do_not_relax": true,
+    "do_not_submit_hpc": true
+  },
+  "structure_handling": {
+    "use_existing_coordinates_unchanged": true,
+    "source_extxyz_is_read_only": true,
+    "pbc": "NONE",
+    "cp2k_cell_angstrom": [
+      30,
+      30,
+      30
+    ],
+    "cell_angles_degrees": [
+      90,
+      90,
+      90
+    ],
+    "center_coordinates": true,
+    "cell_setting_basis": "TASK_PLAN_v1.0.0.md v4.1 frozen plan",
+    "cell_setting_note": "The older pasted draft states 25 Å; this later v4.1 project plan sets the finite non-periodic 30 Å production cell (with a 34 Å check for a representative supported model). Do not mix these profiles. The 34 Å comparison is not included in this isolated Cu13 spin-only preview."
+  },
+  "method": {
+    "package": "CP2K",
+    "module": "Quickstep",
+    "method": "GPW",
+    "run_type": "ENERGY",
+    "xc_functional": "PBE",
+    "dispersion": "DFT-D3(BJ)",
+    "basis_file_name": "BASIS_MOLOPT",
+    "potential_file_name": "GTH_POTENTIALS",
+    "cutoff_ry": 500,
+    "rel_cutoff_ry": 60,
+    "ngrids": 5,
+    "kind_definitions": {
+      "Cu": {
+        "element": "Cu",
+        "basis_set": "DZVP-MOLOPT-SR-GTH-q11",
+        "potential": "GTH-PBE-q11",
+        "valence_electrons": 11
+      }
+    },
+    "spin_polarized": true,
+    "uks": true,
+    "charge": 0,
+    "charge_status": "PROVISIONAL_NEUTRAL_CLUSTER_INPUT_ASSUMPTION; review before execution",
+    "smearing": {
+      "method": "FERMI_DIRAC",
+      "electronic_temperature_kelvin": 300
+    },
+    "scf": {
+      "eps_scf_hartree": 0.000001,
+      "mixing_scheme": "BROYDEN_MIXING",
+      "mixing_alpha": 0.2,
+      "added_mos": 60,
+      "max_scf": null,
+      "scf_diagonalization_method": "NOT_FIXED_IN_V41_SOURCE; local input preview must identify the generator's explicit setting or report unresolved, not silently assume"
+    },
+    "poisson_solver": "MT",
+    "periodic_cell": "NONE",
+    "poisson_periodicity": "NONE",
+    "center_coordinates": true
+  },
+  "spin_variants": [
+    {
+      "multiplicity": 2,
+      "unpaired_electrons": 1,
+      "output_file": "cu13_M2_energy.inp"
+    },
+    {
+      "multiplicity": 4,
+      "unpaired_electrons": 3,
+      "output_file": "cu13_M4_energy.inp"
+    },
+    {
+      "multiplicity": 6,
+      "unpaired_electrons": 5,
+      "output_file": "cu13_M6_energy.inp"
+    }
+  ],
+  "required_local_checks": [
+    "Verify the exact source extxyz file SHA-256 and byte size before use.",
+    "Read the structure with ASE and verify exactly 13 Cu atoms, composition Cu13, PBC false and unchanged Cartesian coordinates.",
+    "Resolve the Cu q11 basis and potential files from the pinned local runtime; record basename, size and SHA-256. Do not substitute files.",
+    "Generate three separate CP2K ENERGY input files for multiplicities 2, 4 and 6, preserving identical method and coordinates.",
+    "Use the pinned CP2K input Builder and parser/linter only; do not execute CP2K.",
+    "Report how the Builder expresses DFT-D3(BJ), Fermi-Dirac smearing, 300 K, UKS, MT and PERIODIC NONE.",
+    "Do not invent max_scf or SCF diagonalization defaults if the Builder requires an explicit value; report the missing parameter and leave generation blocked if unresolved.",
+    "Do not produce a CalculationPlan marked READY, model approval, Freeze, registered cp2k_input Artifact or PreparedInputHandoff."
+  ],
+  "execution_policy": {
+    "cp2k_executable_invoked": false,
+    "energy_evaluation": "NOT_AUTHORIZED",
+    "geometry_optimization": "NOT_AUTHORIZED",
+    "workflow_run_creation": "NOT_AUTHORIZED",
+    "hpc_submission": "NOT_AUTHORIZED",
+    "data_analysis_registration": "NOT_AUTHORIZED",
+    "scientific_approval": false,
+    "freeze": false
+  },
+  "source_plan_references": [
+    {
+      "source": "User project plan TASK_PLAN_v1.0.0.md (v4.1)",
+      "facts_used": [
+        "isolated Cu13 spin candidates M=2,4,6",
+        "CP2K Quickstep/GPW, PBE-D3(BJ), Cu GTH-PBE-q11 / DZVP-MOLOPT-SR-GTH-q11",
+        "500 Ry / 60 Ry; spin-polarized UKS; Fermi-Dirac smearing at 300 K",
+        "finite non-periodic cell with PERIODIC NONE and Martyna-Tuckerman Poisson solver",
+        "ordinary single-point SCF threshold 1e-6 Ha",
+        "30 Å production cell profile"
+      ],
+      "provenance_note": "This is a Library-extracted plan reference, not a byte-exact DOCX EvidenceRef; do not fabricate an EvidenceRef SHA from this text extract."
+    },
+    {
+      "source": "Chalmers 2016, Table 3.7 / Section 3.3.1 / printed p.27 (PDF p.38)",
+      "facts_used": [
+        "idealized Cu13 icosahedron",
+        "center-to-shell distance 2.322 Å",
+        "outer nearest-neighbor distance 2.441 Å"
+      ],
+      "provenance_note": "Retained in the source-backed Builder candidate provenance; use original candidate/receipt lineage rather than treating this summary as a newly registered literature EvidenceRef."
+    }
+  ]
+}
