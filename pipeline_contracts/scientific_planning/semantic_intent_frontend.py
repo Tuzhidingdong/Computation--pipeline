@@ -460,7 +460,8 @@ def compile_semantic_intent(
     # Scan original untrimmed prose before sanitization, projection or budget checks.
     try:
         _scan_injection(intent_request)
-        for index, (_, excerpt) in enumerate(prepared):
+        for index, (ref, excerpt) in enumerate(prepared):
+            _scan_injection(ref, f"$.evidence_sources[{index}].evidence_ref")
             _scan_injection(excerpt, f"$.evidence_sources[{index}].excerpt")
     except ValueError as exc:
         return _blocked("SEMANTIC_PROMPT_INJECTION_REJECTED", str(exc))
