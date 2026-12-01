@@ -1266,8 +1266,12 @@ def build_manifest_evidence_review(
         checks = []
         if recorded_manifest_sha and recorded_manifest_sha.lower() == expected_manifest_sha256:
             checks.append("MANIFEST_FILE_SHA_MATCHED_ADAPTER_PROVENANCE")
-        if isinstance(manifest_docx_sha, str) and manifest_docx_sha.lower() == expected_source_sha256:
-            checks.append("FROZEN_DOCX_SHA_MATCHED")
+        if isinstance(manifest_source_sha, str) and manifest_source_sha.lower() == expected_source_sha256:
+            checks.append("RETAINED_SOURCE_SHA_MATCHED")
+            checks.append(
+                "FROZEN_DOCX_SHA_MATCHED" if source_type == "document"
+                else "OWNER_INTAKE_TOML_SHA_MATCHED"
+            )
         if ids and all(item in refs_by_id for item in ids):
             checks.append("EVIDENCE_IDS_LOCATORS_AND_SOURCE_SHA_VERIFIED")
         return _new_item(
