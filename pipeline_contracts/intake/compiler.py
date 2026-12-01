@@ -826,6 +826,7 @@ def compile_intake(
     source_lines: dict[str, int | None] = {}
     owner_values: dict[str, Any] = {}
     owner_evidence_ids: dict[str, str] = {}
+    diagnostics: list[dict[str, Any]] = []
 
     profile_map = _profile_as_mapping(profile)
     profile_sha = None
@@ -1056,7 +1057,6 @@ def compile_intake(
             conflict["conflict_id"] = f"conflict-{len(conflicts) + 1:04d}"
             conflicts.append(conflict)
 
-    diagnostics: list[dict[str, Any]] = []
     for conflict in conflicts:
         diagnostics.append({
             "code": "INTAKE_SOURCE_CONFLICT",
