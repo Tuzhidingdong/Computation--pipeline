@@ -312,42 +312,39 @@ def build_fragment_first_recipe_steps(
     platform: str | None = None,
 ) -> dict[str, Any]:
     """Translate ComponentPlan intent into the #87 typed DAG without inventing stage parameters."""
-    from .semantic_component_plan import validate_component_plan
+    from .semantic_component_plan import validate_component_plan, canonical_sha256
     from .model_recipe_dag import build_fragment_first_steps
+
     validate_component_plan(component_plan)
     if component_plan.get("status") != "PLANNED_UNAPPROVED":
         raise ValueError("only a validated PLANNED_UNAPPROVED ComponentPlan can produce a fragment-first DAG")
-    from .semantic_component_plan import canonical_sha256
     values = {key: dict(value) for key, value in (stage_parameters or {}).items() if isinstance(value, Mapping)}
-    values["discover_standard_structure_sources"] = {
-        **dict(values.get("discover_standard_structure_sources") or {}),
-        "component_plan": dict(component_plan),
+    for operation_id in ("discover_standard_structure_sources", "extract_source_fragments"):
+        values[operation_id] = {
+            **dict(values.get(operation_id) or {}),
+            "component_plan": dict(component_plan),
+        }
+    sources = {
+        key: [dict(row) for row in rows if isinstance(row, Mapping)]
+        for key, rows in (stage_parameter_sources or {}).items()
     }
-    sources = {key: [dict(row) for row in rows if isinstance(row, Mapping)] for key, rows in (stage_parameter_sources or {}).items()}
-    plan_value_sha = canonical_sha256(component_plan)
-    plan_source_rows = sources.setdefault("discover_standard_structure_sources", [])
-    # The ComponentPlan is a compound, hash-bound projection of the selected
-    # Inventory/Profile plus its exact source EvidenceRefs. Preserve every
-    # available parent reference rather than inventing a single source.
-    for evidence in component_plan.get("source_evidence_refs", []):
-        plan_source_rows.append({
-            "parameter_path": "component_plan",
-            "source_kind": "EVIDENCE_REF",
-            "source_ref": evidence["evidence_id"],
-            "source_sha256": evidence["source_sha256"],
-            "value_sha256": plan_value_sha,
-        })
-    provenance = component_plan.get("provenance") or {}
-    for source_kind, field in (("INVENTORY", "inventory_sha256"), ("PROFILE", "profile_sha256")):
-        digest = str(provenance.get(field) or "").lower()
-        if len(digest) == 64:
-            plan_source_rows.append({
-                "parameter_path": "component_plan",
-                "source_kind": source_kind,
-                "source_ref": digest,
-                "source_sha256": digest,
-                "value_sha256": plan_value_sha,
-            })
+    plan_sha = canonical_sha256(component_plan)
+    evidence_ids = [
+        str(item["evidence_id"])
+        for item in component_plan.get("source_evidence_refs", [])
+        if isinstance(item, Mapping) and item.get("evidence_id")
+    ]
+    # The current ModelRecipe schema owns MANIFEST_EVIDENCE references via
+    # evidence_ids; the lower-level ComponentPlan keeps its own EvidenceRef IDs.
+    row = {
+        "parameter_path": "component_plan",
+        "source_kind": "MANIFEST_EVIDENCE",
+        "evidence_ids": evidence_ids,
+        "value_sha256": plan_sha,
+    }
+    for operation_id in ("discover_standard_structure_sources", "extract_source_fragments"):
+        if evidence_ids:
+            sources.setdefault(operation_id, []).append(dict(row))
     return build_fragment_first_steps(
         operation_descriptors=operation_descriptors,
         source_artifact_refs=[],
@@ -361,7 +358,6 @@ def build_fragment_first_recipe_steps(
         geometry_type=geometry_type,
         platform=platform,
     )
-
 
 def _discover(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str, Any]:
     from .structure_sources.cod import CODClient
