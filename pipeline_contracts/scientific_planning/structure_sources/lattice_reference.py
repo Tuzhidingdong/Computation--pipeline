@@ -673,6 +673,25 @@ def _coerce_cod_input(raw: Any) -> tuple[Mapping[str, Any], bytes, Mapping[str, 
     return record, cif_bytes, context, artifact_ref, cache_sha
 
 
+def _cod_input_order_key(raw: Any) -> tuple[str, str, str, str]:
+    """Stable ordering for a COD input collection, independent of caller order."""
+    try:
+        record, cif_bytes, context, _, cache_sha = _coerce_cod_input(raw)
+        source = record.get("source") if isinstance(record.get("source"), Mapping) else {}
+        cod_id = str(source.get("cod_id") or "")
+        record_sha = _sha256_json(_jsonable(dict(record)))
+        return (cod_id, _sha256_bytes(cif_bytes), cache_sha, record_sha)
+    except Exception as exc:
+        # Invalid inputs are still reported by the resolver; this key only makes
+        # their processing order stable for an otherwise identical input set.
+        identity = _sha256_json({
+            "type": type(raw).__name__,
+            "error_type": type(exc).__name__,
+            "error": str(exc),
+        })
+        return ("~", type(raw).__name__, identity, identity)
+
+
 def _cod_candidate(raw: Any, request: LatticeReferenceRequest) -> tuple[dict[str, Any] | None, str | None, str | None]:
     try:
         record, cif_bytes, cached_context, artifact_ref, cache_sha = _coerce_cod_input(raw)
@@ -1211,6 +1230,17 @@ def resolve_lattice_reference(
     if cod_cache_dir is not None:
         cache_records = load_cod_lattice_cache(cod_cache_dir)
         cod_inputs.extend(cache_records)
+    # The same pinned source set must yield the same candidate/rejection order,
+    # even when callers provide project or COD records in a different order.
+    cod_inputs.sort(key=_cod_input_order_key)
+    project_inputs = sorted(
+        project_references,
+        key=lambda item: (
+            _canonical_json(_jsonable(dict(item)))
+            if isinstance(item, Mapping)
+            else f"~{type(item).__name__}"
+        ),
+    )
 
     candidates: list[dict[str, Any]] = []
     rejected: list[dict[str, Any]] = []
@@ -1221,7 +1251,7 @@ def resolve_lattice_reference(
         pending_reasons = ["EXPLICIT_CRYSTAL_STRUCTURE_OR_PHASE_CONTEXT_REQUIRED"]
     else:
         pending_reasons = []
-        for record in project_references:
+        for record in project_inputs:
             candidate, reason = _project_candidate(record, req)
             if candidate is not None:
                 candidates.append(candidate)
@@ -1302,6 +1332,7 @@ def resolve_lattice_reference(
         if not pending_reasons:
             pending_reasons.append("NO_COMPATIBLE_PROVENANCE_BACKED_REFERENCE_FOUND")
 
+    rejected.sort(key=lambda item: _canonical_json(_jsonable(item)))
     source_snapshot = {
         "request": req.as_dict(),
         "project_sources": sorted(
