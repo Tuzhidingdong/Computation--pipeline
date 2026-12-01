@@ -1002,17 +1002,21 @@ def _verify_cp2k_input_artifact_registration(
             or [str(item) for item in (artifact_record.get("derived_from_artifact_ids") or [])] != expected_parents):
         raise ValueError("registered CP2K input Artifact must have the approved structure as its sole parent")
     provenance = artifact_record.get("provenance")
-    expected_provenance = {
+    expected_provenance_ids = {
         "project_run_id": str(project_run_id),
         "calculation_plan_id": str(calculation_plan_id),
-        "calculation_plan_sha256": str(calculation_plan_sha256).lower(),
         "source_structure_artifact_id": str(source_structure_artifact_id),
+    }
+    expected_provenance_hashes = {
+        "calculation_plan_sha256": str(calculation_plan_sha256).lower(),
         "source_structure_sha256": str(source_structure_sha256).lower(),
         "input_sha256": expected_sha256.lower(),
     }
-    if not isinstance(provenance, Mapping) or any(
-        str(provenance.get(key) or "").lower() != value.lower()
-        for key, value in expected_provenance.items()
+    if (
+        not isinstance(provenance, Mapping)
+        or any(str(provenance.get(key) or "") != value for key, value in expected_provenance_ids.items())
+        or any(str(provenance.get(key) or "").lower() != value
+               for key, value in expected_provenance_hashes.items())
     ):
         raise ValueError("registered CP2K input Artifact provenance does not bind the same Run, Plan and source Artifact")
     return artifact_id, dict(artifact_record)
