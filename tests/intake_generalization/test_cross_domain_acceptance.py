@@ -122,9 +122,9 @@ def test_synthetic_second_pack_is_structurally_non_corr_and_conspicuously_synthe
     combined = schema_text + intake_text + profile_text
     assert all(token.casefold() not in combined.casefold() for token in forbidden)
     assert paths == {
-        "task.kind", "task.label", "task.review_note", "task.profile_tag",
-        "grid.shape", "grid.axis_labels", "grid.unit", "execution.mode",
-        "outputs.formats",
+        "task.kind", "task.label", "task.review_note", "task.required_checkpoint",
+        "task.profile_tag", "grid.shape", "grid.axis_labels", "grid.unit",
+        "execution.mode", "outputs.formats",
     }
     assert all(not any(part in path.casefold() for part in ("system", "model_recipe", "tasks.wp")) for path in paths)
     assert "profile_tag" not in parsed_intake["task"]
@@ -454,9 +454,9 @@ def test_generic_compiler_accepts_second_pack_and_preserves_existing_manifest_co
     assert pack.schema_pack_id == "synthetic.scalar_grid_metadata"
     assert pack.schema_pack_version == "0.1.0"
     assert {item.field_path for item in pack.fields} == {
-        "task.kind", "task.label", "task.review_note", "task.profile_tag",
-        "grid.shape", "grid.axis_labels", "grid.unit", "execution.mode",
-        "outputs.formats",
+        "task.kind", "task.label", "task.review_note", "task.required_checkpoint",
+        "task.profile_tag", "grid.shape", "grid.axis_labels", "grid.unit",
+        "execution.mode", "outputs.formats",
     }
     # Pass the actual immutable #129 SchemaPack object into #130 directly;
     # pre-flattening it here would conceal a cross-lane contract incompatibility.
@@ -482,8 +482,16 @@ def test_generic_compiler_accepts_second_pack_and_preserves_existing_manifest_co
     pending = manifest.get("unresolved_structured_fields", [])
     review_note = next(item for item in pending if item.get("field_path") == "task.review_note")
     assert review_note["missing_behavior"] == "pending"
-    # #129 calls the schema property target_stage; #130 must carry it into the
-    # existing Manifest pending record's stage field.
     assert review_note["stage"] == "intake"
+    stage_blocker = next(
+        item for item in pending if item.get("field_path") == "task.required_checkpoint"
+    )
+    assert stage_blocker["missing_behavior"] == "stage_blocker"
+    assert stage_blocker["stage"] == "planning"
+    assert stage_blocker["status"] == "stage_blocker"
+    assert any(
+        item.get("code") == "INTAKE_STAGE_FIELD_MISSING" and item.get("blocks_execution") is True
+        for item in manifest.get("diagnostics", [])
+    )
     serialized = json.dumps(manifest)
     assert "Cu-20" not in serialized and "SnCu-20" not in serialized and "retain_all_six" not in serialized
