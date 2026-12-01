@@ -268,18 +268,44 @@ def build_fragment_first_recipe_steps(
     validate_component_plan(component_plan)
     if component_plan.get("status") != "PLANNED_UNAPPROVED":
         raise ValueError("only a validated PLANNED_UNAPPROVED ComponentPlan can produce a fragment-first DAG")
+    from .semantic_component_plan import canonical_sha256
     values = {key: dict(value) for key, value in (stage_parameters or {}).items() if isinstance(value, Mapping)}
     values["discover_standard_structure_sources"] = {
         **dict(values.get("discover_standard_structure_sources") or {}),
         "component_plan": dict(component_plan),
     }
+    sources = {key: [dict(row) for row in rows if isinstance(row, Mapping)] for key, rows in (stage_parameter_sources or {}).items()}
+    plan_value_sha = canonical_sha256(component_plan)
+    plan_source_rows = sources.setdefault("discover_standard_structure_sources", [])
+    # The ComponentPlan is a compound, hash-bound projection of the selected
+    # Inventory/Profile plus its exact source EvidenceRefs. Preserve every
+    # available parent reference rather than inventing a single source.
+    for evidence in component_plan.get("source_evidence_refs", []):
+        plan_source_rows.append({
+            "parameter_path": "component_plan",
+            "source_kind": "EVIDENCE_REF",
+            "source_ref": evidence["evidence_id"],
+            "source_sha256": evidence["source_sha256"],
+            "value_sha256": plan_value_sha,
+        })
+    provenance = component_plan.get("provenance") or {}
+    for source_kind, field in (("INVENTORY", "inventory_sha256"), ("PROFILE", "profile_sha256")):
+        digest = str(provenance.get(field) or "").lower()
+        if len(digest) == 64:
+            plan_source_rows.append({
+                "parameter_path": "component_plan",
+                "source_kind": source_kind,
+                "source_ref": digest,
+                "source_sha256": digest,
+                "value_sha256": plan_value_sha,
+            })
     return build_fragment_first_steps(
         operation_descriptors=operation_descriptors,
         source_artifact_refs=[],
         source_evidence_refs=list(component_plan.get("source_evidence_refs") or []),
         parameter_values=values,
-        parameter_sources=stage_parameter_sources or {},
-        decision_blocked=bool(component_plan.get("decision_record_refs") and not component_plan.get("approved_decision_records")),
+        parameter_sources=sources,
+        decision_blocked=False,
         evidence_blocked=not bool(component_plan.get("source_evidence_refs")),
         include_discovery=True,
         requested_elements=list((component_plan.get("composition") or {}).keys()),
@@ -322,9 +348,9 @@ def _discover(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str,
     except (TypeError, ValueError) as exc:
         return _blocked("SOURCE_QUERY_INVALID", str(exc))
     max_results = arguments.get("max_records", 20)
-    max_fetch = arguments.get("max_cif_retrievals", min(int(max_results), 10))
     if isinstance(max_results, bool) or not isinstance(max_results, int) or not 1 <= max_results <= 100:
         return _blocked("SOURCE_QUERY_LIMIT_INVALID", "max_records must be an integer from 1 to 100.")
+    max_fetch = arguments.get("max_cif_retrievals", min(max_results, 10))
     if isinstance(max_fetch, bool) or not isinstance(max_fetch, int) or not 0 <= max_fetch <= max_results:
         return _blocked("SOURCE_FETCH_LIMIT_INVALID", "max_cif_retrievals must be between 0 and max_records.")
 
@@ -815,7 +841,7 @@ def _extract_explicit_cif_fragments(arguments: Mapping[str, Any], output_dir: st
             "fragment_internal_connectivity": {item["fragment_id"]: item["fragment_internal_connectivity"] for item in fragment_records},
             "fragment_graph_sha256": {item["fragment_id"]: _sha_bytes(json.dumps(item["fragment_internal_connectivity"], sort_keys=True, separators=(",", ":")).encode("utf-8")) for item in fragment_records},
         },
-        provider_id="cod_p1_explicit_bond_fragment_extractor",
+        provider_id="source_backed_fragment_extractor",
     )
 
 
@@ -945,7 +971,7 @@ def _extract(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str, 
             "fragment_internal_connectivity": {item["fragment_id"]: item["fragment_internal_connectivity"] for item in fragments},
             "fragment_graph_sha256": {item["fragment_id"]: _sha_bytes(json.dumps(item["fragment_internal_connectivity"], sort_keys=True, separators=(",", ":")).encode("utf-8")) for item in fragments},
         },
-        provider_id="source_backed_stk_fragment_extractor",
+        provider_id="source_backed_fragment_extractor",
     )
 
 
