@@ -19,7 +19,7 @@ The source PRs remain Draft/open and untouched. This Skill is packaged on a sepa
 
 **Important integration boundary:** the #112 branch contains an integrated/rebased snapshot, not byte-identical copies of every standalone upstream PR head. At inspection, the relevant file blobs differed:
 
-| File | Standalone PR branch blob | #112 integration-base blob |
+| File | Standalone PR branch blob | Issue-164 integration-branch blob |
 |---|---|---|
 | `finite_cluster_candidates.py` (#109 / PR #117) | `03c1c639df97cd1ea530f5166e00fc5d876ecbaf` | `03c1c639df97cd1ea530f5166e00fc5d876ecbaf` |
 | `structure_sources/lattice_reference.py` (#110 / PR #118) | `7d7e82edf6d2a48659f81aa2ff5cd0416b37c652` | `7d7e82edf6d2a48659f81aa2ff5cd0416b37c652` |
@@ -32,7 +32,7 @@ The issue-164 integration tree now matches the current standalone heads for the 
 
 ## 2. API and schema pins
 
-| Layer | API/schema/version observed at #112 base |
+| Layer | API/schema/version on the reconciled Issue-164 integration branch |
 |---|---|
 | Source composition claim | `source_composition_claim/1.0.0` |
 | Candidate set | `finite_cluster_candidate_set/1.0.0` |
