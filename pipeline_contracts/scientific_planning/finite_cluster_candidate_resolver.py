@@ -17,7 +17,7 @@ from .contracts import validate_object
 
 ADAPTER_SCHEMA_VERSION = "finite_cluster_candidate_resolver_adapter/1.0.0"
 COMPONENT_PLAN_SCHEMA_VERSION = "component_plan/1.0.0"
-SEMANTIC_INTENT_SCHEMA_VERSION = "1.0.0"
+SEMANTIC_INTENT_SCHEMA_VERSION = "semantic_intent/1.0.0"
 FINITE_CLUSTER_CANDIDATE_SET_SCHEMA_VERSION = "finite_cluster_candidate_set/1.0.0"
 _SHA256_RE = re.compile(r"^[a-fA-F0-9]{64}$")
 _CANDIDATE_ID_RE = re.compile(r"^finite-cluster-[a-f0-9]{20}$")
@@ -26,9 +26,17 @@ _ALLOWED_REASON_CODES = frozenset({
     "EVIDENCE_SUPPORT", "EVIDENCE_CONTRADICTION", "POLICY_MATCH",
     "UNRESOLVED_ALTERNATIVE", "INSUFFICIENT_EVIDENCE",
 })
-_SHAPE_ALIASES = {"icosahedral": "icosahedron", "decahedral": "decahedron", "octahedral": "octahedron"}
+_SHAPE_ALIASES = {
+    "icosahedral": "icosahedron", "decahedral": "decahedron",
+    "octahedral": "octahedron",
+}
+_ALLOWED_SHAPES = frozenset({
+    "icosahedron", "decahedron", "octahedron", "cuboctahedron",
+    "truncated_octahedron", "regular_truncated_octahedron",
+    "regular_octahedron", "wulff",
+})
 _SLOT_PREFIXES = (
-    "shape", "construction.shape", "construction.shape_parameters.",
+    "shape", "structure.shape", "construction.shape", "construction.shape_parameters.",
     "construction.parameters.", "geometry_candidates", "finite_cluster",
 )
 _INJECTION_PATTERNS = (
@@ -76,20 +84,171 @@ def _validate_evidence(value: Any, field: str) -> dict[str, Any]:
 
 
 def _verify_intent(value: Mapping[str, Any]) -> tuple[dict[str, Any], str, str]:
+    """Validate the typed SemanticIntent contract published by Issue #196.
+
+    This is not ScientificIntent/PlanningMetadata: semantic_intent/1.0.0
+    seals the complete body with intent_sha256 and a content-derived intent_id.
+    """
     intent = deepcopy(dict(_obj(value, "semantic_intent")))
-    try:
-        validate_object(intent, "ScientificIntent")
-    except (TypeError, ValueError) as exc:
+    required = {
+        "schema_version", "intent_id", "intent_sha256", "status",
+        "component_roles", "source_facts", "interpretations", "constraints",
+        "declared_unknowns", "unresolved_slots", "source_evidence_refs",
+        "source_excerpt_digests", "decision_record_refs", "parameter_projection",
+        "execution_authority", "provenance", "provider",
+    }
+    if set(intent) != required:
         raise FiniteClusterResolverAdapterError(
-            f"semantic_intent does not satisfy ScientificIntent v1.0.0: {exc}"
-        ) from exc
+            f"SemanticIntent fields mismatch; missing={sorted(required - set(intent))}, extra={sorted(set(intent) - required)}"
+        )
     if intent.get("schema_version") != SEMANTIC_INTENT_SCHEMA_VERSION:
-        raise FiniteClusterResolverAdapterError("unsupported semantic_intent schema_version")
+        raise FiniteClusterResolverAdapterError("unsupported SemanticIntent schema_version")
+    if intent.get("status") not in {"CANDIDATE", "UNRESOLVED"}:
+        raise FiniteClusterResolverAdapterError("SemanticIntent must be CANDIDATE or UNRESOLVED")
     intent_id = _text(intent.get("intent_id"), "semantic_intent.intent_id")
-    metadata = _obj(intent.get("planning_metadata"), "semantic_intent.planning_metadata")
-    digest = _sha(metadata.get("object_sha256"), "semantic_intent.planning_metadata.object_sha256")
-    if digest != _body_sha(intent, {"planning_metadata"}):
-        raise FiniteClusterResolverAdapterError("semantic_intent parent SHA-256 mismatch")
+    digest = _sha(intent.get("intent_sha256"), "semantic_intent.intent_sha256")
+    if not re.fullmatch(r"semantic-intent-[a-f0-9]{20}", intent_id):
+        raise FiniteClusterResolverAdapterError("SemanticIntent ID does not match the published content-derived format")
+    if digest != _body_sha(intent, {"intent_id", "intent_sha256"}):
+        raise FiniteClusterResolverAdapterError("SemanticIntent parent SHA-256 mismatch")
+    if intent_id != f"semantic-intent-{digest[:20]}":
+        raise FiniteClusterResolverAdapterError("SemanticIntent ID does not match its canonical SHA-256")
+
+    raw_refs = intent.get("source_evidence_refs")
+    if not isinstance(raw_refs, list) or not raw_refs:
+        raise FiniteClusterResolverAdapterError("SemanticIntent must retain complete source EvidenceRefs")
+    refs_by_id: dict[str, dict[str, Any]] = {}
+    for index, raw in enumerate(raw_refs):
+        ref = _validate_evidence(raw, f"semantic_intent.source_evidence_refs[{index}]")
+        if not isinstance(ref.get("source_uri"), str) or not ref["source_uri"].strip():
+            raise FiniteClusterResolverAdapterError("SemanticIntent EvidenceRefs require exact source_uri values")
+        if ref["evidence_id"] in refs_by_id:
+            raise FiniteClusterResolverAdapterError("SemanticIntent contains duplicate EvidenceRef IDs")
+        refs_by_id[ref["evidence_id"]] = ref
+
+    # Every populated semantic claim must retain the exact complete EvidenceRefs.
+    for field in ("component_roles", "source_facts", "interpretations", "constraints", "declared_unknowns"):
+        rows = intent.get(field)
+        if not isinstance(rows, list):
+            raise FiniteClusterResolverAdapterError(f"SemanticIntent.{field} must be a list")
+        for index, row in enumerate(rows):
+            if not isinstance(row, Mapping):
+                raise FiniteClusterResolverAdapterError(f"SemanticIntent.{field}[{index}] must be an object")
+            ids = row.get("evidence_ids")
+            if (
+                not isinstance(ids, list) or not ids
+                or any(not isinstance(item, str) for item in ids)
+                or len(ids) != len(set(ids)) or not set(ids).issubset(refs_by_id)
+            ):
+                raise FiniteClusterResolverAdapterError(
+                    f"SemanticIntent.{field}[{index}] contains missing, duplicate or unbound EvidenceRef IDs"
+                )
+            expected_refs = [deepcopy(refs_by_id[key]) for key in sorted(ids)]
+            if row.get("source_evidence_refs") != expected_refs:
+                raise FiniteClusterResolverAdapterError(
+                    f"SemanticIntent.{field}[{index}] changed or dropped source identity"
+                )
+
+    if intent.get("decision_record_refs") != []:
+        raise FiniteClusterResolverAdapterError("SemanticIntent may not create or cite approved DecisionRecords")
+    authority = _obj(intent.get("execution_authority"), "semantic_intent.execution_authority")
+    authority_fields = {
+        "structure_output_created", "topology_output_created", "decision_records_created",
+        "scientific_approval", "artifact_registration",
+    }
+    if set(authority) != authority_fields or any(authority.get(key) is not False for key in authority_fields):
+        raise FiniteClusterResolverAdapterError("SemanticIntent may not create structures, approvals or registered Artifacts")
+
+    unresolved = intent.get("unresolved_slots")
+    if not isinstance(unresolved, list):
+        raise FiniteClusterResolverAdapterError("SemanticIntent.unresolved_slots must be a list")
+    for index, slot in enumerate(unresolved):
+        if not isinstance(slot, Mapping):
+            raise FiniteClusterResolverAdapterError(f"SemanticIntent.unresolved_slots[{index}] must be an object")
+        refs = slot.get("evidence_ids")
+        if (
+            not isinstance(slot.get("field_path"), str)
+            or slot.get("status") not in {"MISSING", "AMBIGUOUS", "CONFLICTING"}
+            or not isinstance(slot.get("reason"), str) or not slot["reason"].strip()
+            or not isinstance(slot.get("required_to_proceed"), bool)
+            or not isinstance(refs, list)
+            or any(not isinstance(item, str) or item not in refs_by_id for item in refs)
+        ):
+            raise FiniteClusterResolverAdapterError(f"SemanticIntent.unresolved_slots[{index}] is invalid")
+
+    projection = _obj(intent.get("parameter_projection"), "semantic_intent.parameter_projection")
+    projection_fields = {
+        "source_facts", "unresolved_slots", "source_evidence_refs",
+        "decision_record_refs", "execution_authority",
+    }
+    if set(projection) != projection_fields:
+        raise FiniteClusterResolverAdapterError("SemanticIntent parameter_projection fields mismatch")
+    if (
+        projection.get("source_evidence_refs") != raw_refs
+        or projection.get("unresolved_slots") != unresolved
+        or projection.get("decision_record_refs") != []
+    ):
+        raise FiniteClusterResolverAdapterError("SemanticIntent parameter projection changed source refs or unresolved slots")
+    projection_authority = _obj(
+        projection.get("execution_authority"), "semantic_intent.parameter_projection.execution_authority"
+    )
+    if any(value is not False for value in projection_authority.values()):
+        raise FiniteClusterResolverAdapterError("SemanticIntent parameter projection cannot grant execution authority")
+    projection_facts = projection.get("source_facts")
+    if not isinstance(projection_facts, list):
+        raise FiniteClusterResolverAdapterError("SemanticIntent parameter_projection.source_facts must be a list")
+    for index, fact in enumerate(projection_facts):
+        if not isinstance(fact, Mapping):
+            raise FiniteClusterResolverAdapterError(f"SemanticIntent parameter source fact {index} must be an object")
+        ids = fact.get("evidence_ids")
+        if (
+            not isinstance(fact.get("field_path"), str)
+            or not isinstance(ids, list) or not ids
+            or any(not isinstance(item, str) or item not in refs_by_id for item in ids)
+        ):
+            raise FiniteClusterResolverAdapterError(f"SemanticIntent parameter source fact {index} is unbound")
+
+    digest_rows = intent.get("source_excerpt_digests")
+    if not isinstance(digest_rows, list) or len(digest_rows) != len(refs_by_id):
+        raise FiniteClusterResolverAdapterError("SemanticIntent source_excerpt_digests do not cover every source")
+    excerpts: dict[str, str] = {}
+    for row in digest_rows:
+        if not isinstance(row, Mapping) or set(row) != {"evidence_id", "excerpt_sha256"}:
+            raise FiniteClusterResolverAdapterError("SemanticIntent source excerpt digest row is malformed")
+        evidence_id = row.get("evidence_id")
+        excerpt_sha = _sha(row.get("excerpt_sha256"), "semantic_intent.source_excerpt_digests.excerpt_sha256")
+        if not isinstance(evidence_id, str) or evidence_id not in refs_by_id or evidence_id in excerpts:
+            raise FiniteClusterResolverAdapterError("SemanticIntent source excerpt digest ID is unknown or duplicated")
+        excerpts[evidence_id] = excerpt_sha
+    if set(excerpts) != set(refs_by_id):
+        raise FiniteClusterResolverAdapterError("SemanticIntent source excerpt digest IDs do not match its EvidenceRefs")
+    provenance = _obj(intent.get("provenance"), "semantic_intent.provenance")
+    if provenance.get("compiler_version") != "pipeline.semantic_intent_frontend/1.0.0":
+        raise FiniteClusterResolverAdapterError("unsupported SemanticIntent compiler identity")
+    if provenance.get("source_count") != len(refs_by_id):
+        raise FiniteClusterResolverAdapterError("SemanticIntent provenance source_count mismatch")
+    _sha(provenance.get("input_request_sha256"), "semantic_intent.provenance.input_request_sha256")
+    identity_sha = canonical_sha256([{
+        "evidence_id": refs_by_id[key]["evidence_id"],
+        "source_type": refs_by_id[key]["source_type"],
+        "source_uri": refs_by_id[key]["source_uri"],
+        "source_sha256": refs_by_id[key]["source_sha256"].lower(),
+        "locator": refs_by_id[key]["locator"],
+        "excerpt_sha256": excerpts[key],
+    } for key in sorted(refs_by_id)])
+    if _sha(provenance.get("evidence_identity_sha256"), "semantic_intent.provenance.evidence_identity_sha256") != identity_sha:
+        raise FiniteClusterResolverAdapterError("SemanticIntent evidence identity digest mismatch")
+    if not isinstance(provenance.get("payload_bytes"), int) or provenance["payload_bytes"] < 0:
+        raise FiniteClusterResolverAdapterError("SemanticIntent payload_bytes must be a non-negative integer")
+
+    provider = _obj(intent.get("provider"), "semantic_intent.provider")
+    if (
+        provider.get("status") != "SUCCEEDED"
+        or provider.get("kind") not in {"INJECTED_TRANSPORT", "ENVIRONMENT_HTTPS"}
+        or not isinstance(provider.get("live_provider_configured"), bool)
+        or not isinstance(provider.get("live_provider_used"), bool)
+    ):
+        raise FiniteClusterResolverAdapterError("SemanticIntent provider provenance is invalid")
     return intent, intent_id, digest
 
 
@@ -152,7 +311,10 @@ def _shape(value: Any) -> str | None:
     if not isinstance(value, str) or not value.strip():
         raise FiniteClusterResolverAdapterError("explicit_shape must be a shape token or null")
     token = value.strip().casefold().replace(" ", "_").replace("-", "_")
-    return _SHAPE_ALIASES.get(token, token)
+    token = _SHAPE_ALIASES.get(token, token)
+    if token not in _ALLOWED_SHAPES:
+        raise FiniteClusterResolverAdapterError(f"unsupported finite-cluster shape token: {token}")
+    return token
 
 
 def _shape_matches(candidate: Mapping[str, Any], shape: str | None) -> bool:
@@ -319,15 +481,21 @@ def _is_resolver_slot(field_path: Any) -> bool:
 
 
 def _unresolved_slots(
-    plan: Mapping[str, Any], candidate_set: Mapping[str, Any],
+    intent: Mapping[str, Any], plan: Mapping[str, Any], candidate_set: Mapping[str, Any],
     candidate_ids: list[str], evidence_ids: set[str],
 ) -> list[dict[str, Any]]:
     slots: dict[str, dict[str, Any]] = {}
 
+    def canonical_slot(field_path: str) -> str:
+        if field_path in {"shape", "structure.shape"}:
+            return "construction.shape"
+        return field_path
+
     def add(field_path: Any, reason: Any, refs: Any) -> None:
         if not _is_resolver_slot(field_path):
             return
-        slot_id = _text(field_path, "unresolved slot field_path")
+        raw_slot = _text(field_path, "unresolved slot field_path")
+        slot_id = canonical_slot(raw_slot)
         question = reason.strip() if isinstance(reason, str) and reason.strip() else (
             f"The finite-cluster parameter slot {slot_id} remains unresolved."
         )
@@ -341,15 +509,23 @@ def _unresolved_slots(
         })
         slot["evidence_ids"] = sorted(set(slot["evidence_ids"]) | set(refs))
 
+    # SemanticIntent uses structure.shape; ComponentPlan/CandidateSet use
+    # construction.shape and shape. Canonicalize only these equivalent slots.
+    for row in intent.get("unresolved_slots", []):
+        if isinstance(row, Mapping):
+            path = row.get("field_path")
+            if path == "structure.shape" and candidate_set["shape_resolution"].get("explicit_shape") is not None:
+                if row.get("status") == "CONFLICTING":
+                    raise FiniteClusterResolverAdapterError("SemanticIntent reports conflicting source-backed shapes")
+                continue
+            add(path, row.get("reason"), row.get("evidence_ids"))
     for row in plan.get("uncertainty_slots", []):
         if isinstance(row, Mapping):
             add(row.get("field_path"), row.get("reason"), row.get("evidence_ids"))
     for row in candidate_set.get("unresolved_slots", []):
         if isinstance(row, Mapping):
             add(row.get("field_path"), row.get("reason"), row.get("evidence_ids"))
-    if candidate_set["shape_resolution"].get("explicit_shape") is None and not (
-        "shape" in slots or "construction.shape" in slots
-    ):
+    if candidate_set["shape_resolution"].get("explicit_shape") is None and "construction.shape" not in slots:
         add(
             "construction.shape",
             "No source-backed shape distinguishes the finite-cluster geometry candidates; retain every admissible candidate.",
@@ -621,18 +797,15 @@ def resolve_finite_cluster_candidate_set(
 
     intent, intent_id, intent_sha = _verify_intent(intent_input)
     plan, plan_id, plan_sha, context = _verify_component_plan(plan_input)
-    if intent["project_id"] != context["project_id"]:
-        raise FiniteClusterResolverAdapterError("ScientificIntent and ComponentPlan belong to different projects")
     intent_evidence = {
         item["evidence_id"]: item
         for item in intent.get("source_evidence_refs", [])
-        if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str)
     }
-    for evidence_id, plan_ref in context["evidence_by_id"].items():
-        intent_ref = intent_evidence.get(evidence_id)
-        if intent_ref is not None and canonical_sha256(intent_ref) != canonical_sha256(plan_ref):
+    for evidence_id, intent_ref in intent_evidence.items():
+        plan_ref = context["evidence_by_id"].get(evidence_id)
+        if plan_ref is None or canonical_sha256(intent_ref) != canonical_sha256(plan_ref):
             raise FiniteClusterResolverAdapterError(
-                f"ScientificIntent and ComponentPlan disagree about EvidenceRef identity {evidence_id}"
+                f"SemanticIntent EvidenceRef {evidence_id} is not an exact same-Run ComponentPlan reference"
             )
     candidate, candidate_id, candidate_sha, evidence_by_id, records = _verify_candidate_set(
         candidate_set, context["evidence_by_id"]
@@ -649,27 +822,75 @@ def resolve_finite_cluster_candidate_set(
     })
 
     explicit_shape = _shape(candidate["shape_resolution"].get("explicit_shape"))
-    for fact in plan.get("source_facts", []):
-        if not isinstance(fact, Mapping):
-            continue
-        leaf = str(fact.get("field_path", "")).split(".")[-1].casefold()
-        if leaf not in {"shape", "cluster_shape"}:
-            continue
-        fact_shape = _shape(fact.get("value"))
+    shape_facts = [
+        (label, fact)
+        for label, rows in (
+            ("ComponentPlan", plan.get("source_facts", [])),
+            ("SemanticIntent", intent.get("source_facts", [])),
+        )
+        for fact in rows if isinstance(fact, Mapping)
+        and (
+            str(fact.get("field_path", "")).split(".")[-1].casefold()
+            in {"shape", "cluster_shape"}
+        )
+    ]
+    for label, fact in shape_facts:
+        fact_value = fact.get("normalized_value")
+        if fact_value is None:
+            fact_value = fact.get("value", fact.get("raw_value"))
+        fact_shape = _shape(fact_value)
         if fact_shape is not None and fact_shape != explicit_shape:
             raise FiniteClusterResolverAdapterError(
-                "ComponentPlan and CandidateSet disagree about source-backed shape"
+                f"{label} and CandidateSet disagree about source-backed shape"
             )
         if fact_shape is not None:
             shape_ref = candidate["shape_resolution"].get("evidence_ref") or {}
             if shape_ref.get("evidence_id") not in fact.get("evidence_ids", []):
                 raise FiniteClusterResolverAdapterError(
-                    "CandidateSet shape EvidenceRef is not bound to the ComponentPlan shape fact"
+                    f"CandidateSet shape EvidenceRef is not bound to the {label} shape fact"
                 )
+    semantic_shape_conflicts = [
+        row for row in intent.get("unresolved_slots", [])
+        if row.get("field_path") == "structure.shape" and row.get("status") == "CONFLICTING"
+    ]
+    if explicit_shape is not None and semantic_shape_conflicts:
+        raise FiniteClusterResolverAdapterError(
+            "CandidateSet cannot constrain a shape while SemanticIntent reports conflicting source shapes"
+        )
+
+    formula_ref = candidate["source_composition"]["source_evidence_ref"]
+    formula_evidence_id = formula_ref["evidence_id"]
+    formula_supported = False
+    for fact in plan.get("source_facts", []):
+        if not isinstance(fact, Mapping):
+            continue
+        leaf = str(fact.get("field_path", "")).split(".")[-1].casefold()
+        if leaf not in {"formula", "cluster_formula"}:
+            continue
+        value = fact.get("value", fact.get("raw_value"))
+        normalized = fact.get("normalized_value")
+        same_formula = value == candidate["formula"] or (
+            isinstance(normalized, Mapping) and dict(normalized) == candidate["composition"]
+        )
+        if same_formula and formula_evidence_id in fact.get("evidence_ids", []):
+            formula_supported = True
+        elif formula_evidence_id in fact.get("evidence_ids", []) and value is not None:
+            raise FiniteClusterResolverAdapterError(
+                "ComponentPlan formula fact conflicts with CandidateSet composition"
+            )
+    if not formula_supported:
+        raise FiniteClusterResolverAdapterError(
+            "CandidateSet formula must be an exact source-backed ComponentPlan fact"
+        )
+    for slot in intent.get("unresolved_slots", []):
+        if slot.get("field_path") in {"composition.cluster_formula", "components.metal_core.formula"} and slot.get("status") == "CONFLICTING":
+            raise FiniteClusterResolverAdapterError(
+                "CandidateSet cannot constrain a formula while SemanticIntent reports conflicting source formulas"
+            )
 
     candidate_ids = [row["candidate_id"] for row in records]
     component_evidence = context["evidence_by_id"]
-    slots = _unresolved_slots(plan, candidate, candidate_ids, set(component_evidence))
+    slots = _unresolved_slots(intent, plan, candidate, candidate_ids, set(component_evidence))
     slot_evidence_ids = {
         evidence_id for slot in slots for evidence_id in slot["evidence_ids"]
     }
