@@ -1565,8 +1565,14 @@ class ProjectPipeline:
             "profile_reconciliation": manifest.get("profile_reconciliation", []),
             "confirmations": manifest.get("confirmations", []),
             "model_review_package": _load_json(review_path) if review_path.is_file() else None,
-            "prebuilt_candidate_imports": self.lifecycle.prebuilt_candidate_imports(run_id),
-            "prebuilt_candidate_reviews": self.lifecycle.prebuilt_candidate_reviews(run_id),
+            "prebuilt_candidate_import_status": (
+                "IMPORTED_PENDING_UNAPPROVED" if prebuilt_imports else "NOT_IMPORTED"
+            ),
+            "prebuilt_candidate_review_status": (
+                "AWAITING_USER_REVIEW" if prebuilt_reviews else "NOT_AVAILABLE"
+            ),
+            "prebuilt_candidate_imports": prebuilt_imports,
+            "prebuilt_candidate_reviews": prebuilt_reviews,
             "stages": stages,
         }
 
@@ -3074,6 +3080,8 @@ class ProjectPipeline:
             "consumer_run_validation_status": "NOT_PERFORMED",
             "candidate_status": "PENDING_UNAPPROVED",
             "builder_invoked": False,
+            "prebuilt_candidate_reference_registered": True,
+            "data_analysis_artifact_registered": False,
             "artifact_registered": False,
             "model_generate_completed": False,
             "artifact_approval": False,
@@ -6551,6 +6559,8 @@ class ProjectPipeline:
         stages = self.lifecycle.stages(run_id)
         cp2k_path = self._run_root(run_id) / "cp2k_input_preparation.json"
         cp2k_preparation = _load_json(cp2k_path) if cp2k_path.is_file() else None
+        prebuilt_imports = self.lifecycle.prebuilt_candidate_imports(run_id)
+        prebuilt_reviews = self.lifecycle.prebuilt_candidate_reviews(run_id)
         return {
             "project_run_id": run_id, "project_id": info["project_id"], "status": info["status"],
             "compilation_status": info["manifest"].get("compilation_status"),
