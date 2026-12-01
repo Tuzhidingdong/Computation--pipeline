@@ -102,6 +102,196 @@ def _write_json(path: str | Path, payload: Any) -> Path:
     return target
 
 
+def _build_candidate_validation_receipt(
+    *,
+    project_id: str,
+    project_run_id: str,
+    run_root: str | Path,
+    candidate_id: str,
+    artifact_id: str,
+    structure_path: str | Path,
+    structure_sha256: str,
+    source_artifact_ids: Sequence[str],
+    independent_validation_reports: Sequence[Mapping[str, Any]],
+    manifest_sha256: str,
+    structure_inventory_sha256: str,
+    structure_selection_sha256: str,
+    model_recipe_id: str,
+    model_recipe_sha256: str,
+    receipt_path: str | Path,
+) -> dict:
+    """Re-open #169 Geometry/Topology report bytes and bind them to one Run/Artifact."""
+    from .scientific_planning.bundle import canonical_sha256
+
+    root = Path(run_root).expanduser().resolve(strict=True)
+    structure = Path(structure_path).expanduser().resolve(strict=True)
+    if structure.is_symlink() or not structure.is_file():
+        raise ValueError("candidate structure must be a regular non-symlink file")
+    actual_structure_sha = _sha256(structure).lower()
+    expected_structure_sha = str(structure_sha256 or "").lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_structure_sha) or actual_structure_sha != expected_structure_sha:
+        raise ValueError("registered candidate Artifact bytes do not match the expected structure SHA-256")
+
+    required_context = {
+        "manifest_sha256": manifest_sha256,
+        "structure_inventory_sha256": structure_inventory_sha256,
+        "structure_selection_sha256": structure_selection_sha256,
+        "model_recipe_sha256": model_recipe_sha256,
+    }
+    for name, digest in required_context.items():
+        if not re.fullmatch(r"[0-9a-f]{64}", str(digest or "").lower()):
+            raise ValueError(f"{name} is missing or not a SHA-256 digest")
+    if not project_id or not project_run_id or not candidate_id or not artifact_id or not model_recipe_id:
+        raise ValueError("Project, Run, candidate, Artifact and ModelRecipe identities are required")
+
+    source_ids = sorted({str(value) for value in source_artifact_ids if str(value)})
+    if not source_ids:
+        raise ValueError("independent validation requires at least one resolved source Artifact ID")
+    if not isinstance(independent_validation_reports, Sequence) or isinstance(independent_validation_reports, (str, bytes)):
+        raise ValueError("independent_validation_reports must be an array of immutable report receipts")
+
+    expected_validators = {"validate_candidate_geometry", "validate_candidate_topology"}
+    seen: dict[str, dict[str, Any]] = {}
+    candidate_hashes: set[str] = set()
+    builder_request_ids: set[str] = set()
+    for raw_receipt in independent_validation_reports:
+        if not isinstance(raw_receipt, Mapping):
+            raise ValueError("independent validation report receipt must be an object")
+        validator_id = str(raw_receipt.get("validator_id") or "")
+        if validator_id not in expected_validators:
+            continue
+        if validator_id in seen:
+            raise ValueError(f"duplicate independent validation report: {validator_id}")
+        if raw_receipt.get("status") != "PASS":
+            raise ValueError(f"{validator_id} did not return PASS")
+        report_path_value = raw_receipt.get("report_path")
+        report_file_sha = str(raw_receipt.get("report_file_sha256") or "").lower()
+        report_id = str(raw_receipt.get("report_id") or "")
+        output_report_sha = str(raw_receipt.get("output_report_sha256") or "").lower()
+        if not isinstance(report_path_value, str) or not report_path_value.strip():
+            raise ValueError(f"{validator_id} report_path is missing")
+        if not re.fullmatch(r"[0-9a-f]{64}", report_file_sha):
+            raise ValueError(f"{validator_id} report_file_sha256 is missing or malformed")
+        if not report_id or not re.fullmatch(r"[0-9a-f]{64}", output_report_sha):
+            raise ValueError(f"{validator_id} immutable report identity/digest is missing")
+
+        report_path = Path(report_path_value).expanduser().resolve(strict=True)
+        if report_path.is_symlink() or not report_path.is_file():
+            raise ValueError(f"{validator_id} report must be a regular non-symlink file")
+        try:
+            report_path.relative_to(root)
+        except ValueError as exc:
+            raise ValueError(f"{validator_id} report is outside this Project Run; cross-Run report reuse is prohibited") from exc
+        report_bytes = report_path.read_bytes()
+        actual_report_file_sha = hashlib.sha256(report_bytes).hexdigest()
+        if actual_report_file_sha != report_file_sha:
+            raise ValueError(f"{validator_id} report file SHA-256 mismatch")
+        try:
+            report = json.loads(report_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"{validator_id} report is not valid UTF-8 JSON") from exc
+        if not isinstance(report, Mapping):
+            raise ValueError(f"{validator_id} report file must contain a JSON object")
+        if report.get("schema_version") != "StructureValidationReport/1.0.0":
+            raise ValueError(f"{validator_id} report schema version is unsupported")
+        if report.get("validator_id") != validator_id or report.get("operation_id") != validator_id:
+            raise ValueError(f"{validator_id} report identity does not match its receipt")
+        if report.get("status") != "PASS":
+            raise ValueError(f"{validator_id} persisted report does not have PASS status")
+        if report.get("report_id") != report_id:
+            raise ValueError(f"{validator_id} report_id does not match the immutable report file")
+        report_body = dict(report)
+        report_body.pop("output_report_sha256", None)
+        if canonical_sha256(report_body) != output_report_sha:
+            raise ValueError(f"{validator_id} output_report_sha256 does not match report content")
+        report_identity_body = dict(report)
+        report_identity_body.pop("report_id", None)
+        report_identity_body.pop("output_report_sha256", None)
+        expected_report_id = "validation-report-" + canonical_sha256(report_identity_body)[:24]
+        if expected_report_id != report_id:
+            raise ValueError(f"{validator_id} report_id does not match canonical report identity")
+
+        if str(raw_receipt.get("candidate_id") or "") != candidate_id:
+            raise ValueError(f"{validator_id} receipt belongs to a different candidate")
+        if str(report.get("candidate_id") or "") != candidate_id:
+            raise ValueError(f"{validator_id} persisted report belongs to a different candidate")
+        input_ids = report.get("input_ids") if isinstance(report.get("input_ids"), Mapping) else {}
+        provenance = report.get("provenance") if isinstance(report.get("provenance"), Mapping) else {}
+        report_source_ids = sorted({str(x) for x in input_ids.get("source_artifact_ids", []) if str(x)})
+        provenance_source_ids = sorted({str(x) for x in provenance.get("source_artifact_ids", []) if str(x)})
+        if report_source_ids != source_ids or provenance_source_ids != source_ids:
+            raise ValueError(f"{validator_id} report source Artifact IDs do not match this candidate's registered parents")
+        if str(input_ids.get("candidate_id") or "") != candidate_id or str(provenance.get("candidate_id") or "") != candidate_id:
+            raise ValueError(f"{validator_id} report candidate lineage is incomplete")
+        builder_request_id = str(report.get("builder_request_id") or "")
+        if not builder_request_id or str(input_ids.get("builder_request_id") or "") != builder_request_id:
+            raise ValueError(f"{validator_id} report has no stable Builder request lineage")
+        if str(provenance.get("builder_request_id") or "") != builder_request_id:
+            raise ValueError(f"{validator_id} report Builder request lineage conflicts")
+        input_hashes = report.get("input_sha256s") if isinstance(report.get("input_sha256s"), Mapping) else {}
+        candidate_sha = str(input_hashes.get("candidate") or "").lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", candidate_sha):
+            raise ValueError(f"{validator_id} report does not pin the candidate definition SHA-256")
+        output_hashes = report.get("output_sha256s") if isinstance(report.get("output_sha256s"), Mapping) else {}
+        if str(output_hashes.get("builder_structure") or "").lower() != expected_structure_sha:
+            raise ValueError(f"{validator_id} report is not bound to the exact registered candidate Artifact bytes")
+
+        candidate_hashes.add(candidate_sha)
+        builder_request_ids.add(builder_request_id)
+        seen[validator_id] = {
+            "validator_id": validator_id,
+            "status": "PASS",
+            "candidate_id": candidate_id,
+            "report_path": str(report_path),
+            "report_file_sha256": actual_report_file_sha,
+            "report_id": report_id,
+            "output_report_sha256": output_report_sha,
+            "candidate_sha256": candidate_sha,
+            "builder_request_id": builder_request_id,
+            "builder_structure_sha256": expected_structure_sha,
+            "source_artifact_ids": source_ids,
+        }
+
+    if set(seen) != expected_validators:
+        missing = sorted(expected_validators - set(seen))
+        raise ValueError("both independent Geometry and Topology PASS reports are required; missing: " + ", ".join(missing))
+    if len(candidate_hashes) != 1 or len(builder_request_ids) != 1:
+        raise ValueError("Geometry and Topology reports do not describe the same candidate definition and Builder request")
+
+    payload = {
+        "schema_version": "ProjectCandidateValidationReceipt/1.0.0",
+        "project_id": project_id,
+        "project_run_id": project_run_id,
+        "manifest_sha256": str(manifest_sha256).lower(),
+        "structure_inventory_sha256": str(structure_inventory_sha256).lower(),
+        "structure_selection_sha256": str(structure_selection_sha256).lower(),
+        "model_recipe_id": model_recipe_id,
+        "model_recipe_sha256": str(model_recipe_sha256).lower(),
+        "candidate_id": candidate_id,
+        "artifact_id": artifact_id,
+        "candidate_artifact_sha256": expected_structure_sha,
+        "source_artifact_ids": source_ids,
+        "candidate_definition_sha256": next(iter(candidate_hashes)),
+        "builder_request_id": next(iter(builder_request_ids)),
+        "validator_reports": [seen[key] for key in ("validate_candidate_geometry", "validate_candidate_topology")],
+        "status": "PASS",
+    }
+    payload["receipt_sha256"] = canonical_sha256(payload)
+
+    destination = Path(receipt_path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+    if destination.exists():
+        if destination.is_symlink() or destination.read_text(encoding="utf-8") != serialized:
+            raise FileExistsError("candidate validation receipt already exists with different content")
+    else:
+        destination.write_text(serialized, encoding="utf-8")
+        destination.chmod(0o444)
+    payload["receipt_path"] = str(destination.resolve())
+    payload["receipt_file_sha256"] = _sha256(destination)
+    return payload
+
+
 def _load_json(path: str | Path) -> Any:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
