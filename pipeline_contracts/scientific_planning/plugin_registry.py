@@ -34,6 +34,12 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
         build_molecule_conformer_from_smiles, build_finite_metal_cluster,
     )
     args = dict(arguments)
+    if operation == "build_explicit_coordination_complex":
+        if output_dir is None:
+            raise ValueError("explicit coordination-complex Builder requires an explicit output directory")
+        from pipeline_contracts.model_plugins.structure.coordination_complex import build_explicit_coordination_complex
+        target = Path(output_dir) / "stk_explicit_coordination_complex.extxyz"
+        return build_explicit_coordination_complex(args, output_path=target)
     if operation == "load_structure_model":
         source = args["source"]
         if not isinstance(source, Mapping):
