@@ -62,6 +62,7 @@ def _authorized(**kwargs):
         "target_id": kwargs["target_id"],
         "principal": kwargs["owner_identity"],
         "authority": kwargs["owner_authority"],
+        "decision_key": kwargs["decision_key"],
         "provider": "SYNTHETIC_TEST_AUTHORIZER",
         "verified_at": "2026-12-01T00:00:00Z",
     }

@@ -571,6 +571,7 @@ class ProjectLifecycle:
             or str(authorization.get("target_id") or "") != str(item["target_id"])
             or str(authorization.get("principal") or "") != str(revoked_by).strip()
             or str(authorization.get("authority") or "") != str(owner_authority).strip()
+            or str(authorization.get("decision_key") or "") != str(item["field_path"])
             or not str(authorization.get("authorization_id") or "").strip()
         ):
             raise PermissionError("OWNER_AUTHORIZATION_DENIED: principal cannot revoke this exact Project/Run/target")

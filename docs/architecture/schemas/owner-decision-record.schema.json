@@ -92,6 +92,7 @@
         "target_id",
         "principal",
         "authority",
+        "decision_key",
         "request_ref"
       ],
       "properties": {
@@ -122,6 +123,12 @@
           "enum": [
             "PROJECT_OWNER",
             "AUTHORIZED_DELEGATE"
+          ]
+        },
+        "decision_key": {
+          "enum": [
+            "model_recipe.model_type",
+            "model_recipe.target_definition.scientific_role"
           ]
         },
         "verified_at": {

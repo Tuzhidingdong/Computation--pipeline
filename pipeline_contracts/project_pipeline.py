@@ -2087,6 +2087,7 @@ class ProjectPipeline:
             "target_id": target_id,
             "principal": str(owner_identity).strip(),
             "authority": str(owner_authority).strip(),
+            "decision_key": decision_key,
         }
         if (
             not isinstance(authorization, Mapping)
@@ -2105,6 +2106,7 @@ class ProjectPipeline:
             "target_id": target_id,
             "principal": str(owner_identity).strip(),
             "authority": str(owner_authority).strip(),
+            "decision_key": decision_key,
             "verified_at": str(authorization.get("verified_at") or ""),
             "request_ref": str(authorization_ref).strip(),
         }
