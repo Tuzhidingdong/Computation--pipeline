@@ -195,7 +195,7 @@ def test_complete_wp1_intake_decisions_delegate_to_existing_v41_resolver(tmp_pat
         [tasks.WP1]
         orientation_scope = "per_catalyst"
         isolated_fragment_spin_candidate_count = 6
-        summary_fragment_single_point_count = 6
+        summary_fragment_single_point_count = 4
 
         [tasks.WP1.isolated_fragment_spin_candidates]
         Cu13 = [2, 4, 6]
