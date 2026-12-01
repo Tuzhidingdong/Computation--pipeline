@@ -1,0 +1,23 @@
+# SYNTHETIC_TEST ONLY — not a real simulation input or scientific record.
+intake_schema_version = "1.0.0"
+schema_pack_id = "synthetic.scalar_grid_metadata"
+schema_pack_version = "0.1.0"
+profile_version = "0.1.0"
+project_id = "SYNTHETIC_TEST: scalar-grid metadata fixture"
+
+[task]
+kind = "SYNTHETIC_TEST: scalar_grid_metadata"
+label = "SYNTHETIC_TEST: owner-provided metadata-only label"
+# review_note is intentionally omitted to exercise pending behavior.
+# profile_tag is intentionally omitted; its profile-only provenance is tested separately.
+
+[grid]
+shape = [2, 2, 2]
+axis_labels = ["axis_a", "axis_b", "axis_c"]
+unit = "SYNTHETIC_TEST: arbitrary_unit"
+
+[execution]
+mode = "metadata_only"
+
+[outputs]
+formats = ["SYNTHETIC_TEST: json"]

@@ -1,0 +1,239 @@
+{
+  "schema_format_version": "1.0.0",
+  "schema_pack_id": "synthetic.scalar_grid_metadata",
+  "schema_pack_version": "0.1.0",
+  "label": "SYNTHETIC_TEST: metadata-only scalar-grid job",
+  "description": "Test-only non-CORR numerical-simulation Intake schema. Metadata fields only; no scientific parameters or execution choices.",
+  "scope_dimensions": [
+    "task",
+    "grid",
+    "execution",
+    "output"
+  ],
+  "fields": [
+    {
+      "field_path": "task.kind",
+      "type": "string",
+      "description": "SYNTHETIC_TEST: task category label.",
+      "unit": null,
+      "allowed_values": [
+        "SYNTHETIC_TEST: scalar_grid_metadata"
+      ],
+      "scope_dimensions": [
+        "task"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "intake",
+      "missing_behavior": "input_error",
+      "owner_confirmation_required": false,
+      "evidence_policy": {
+        "required": true,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "task.label",
+      "type": "string",
+      "description": "SYNTHETIC_TEST: owner-facing label; not a research claim.",
+      "unit": null,
+      "scope_dimensions": [
+        "task"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "intake",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": true,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "task.review_note",
+      "type": "string",
+      "description": "SYNTHETIC_TEST: deliberately omitted review note for pending-state coverage.",
+      "unit": null,
+      "scope_dimensions": [
+        "task"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "intake",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": true,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "task.profile_tag",
+      "type": "string",
+      "description": "SYNTHETIC_TEST: profile-only metadata; must not become an owner claim.",
+      "unit": null,
+      "scope_dimensions": [
+        "task"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "intake",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": false,
+      "evidence_policy": {
+        "required": false,
+        "accepted_sources": []
+      }
+    },
+    {
+      "field_path": "grid.shape",
+      "type": "integer_array",
+      "description": "SYNTHETIC_TEST: arbitrary three-axis metadata shape; not an actual grid.",
+      "unit": null,
+      "scope_dimensions": [
+        "grid"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": false,
+      "evidence_policy": {
+        "required": true,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "grid.axis_labels",
+      "type": "string_array",
+      "description": "SYNTHETIC_TEST: symbolic axis labels.",
+      "unit": null,
+      "scope_dimensions": [
+        "grid"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": false,
+      "evidence_policy": {
+        "required": true,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "grid.unit",
+      "type": "string",
+      "description": "SYNTHETIC_TEST: intentionally arbitrary unit label.",
+      "unit": null,
+      "scope_dimensions": [
+        "grid"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": false,
+      "evidence_policy": {
+        "required": true,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "execution.mode",
+      "type": "string",
+      "description": "SYNTHETIC_TEST: metadata-only mode; no solver is selected or run.",
+      "unit": null,
+      "allowed_values": [
+        "metadata_only"
+      ],
+      "scope_dimensions": [
+        "execution"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": false,
+      "evidence_policy": {
+        "required": true,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "outputs.formats",
+      "type": "string_array",
+      "description": "SYNTHETIC_TEST: placeholder output-format labels.",
+      "unit": null,
+      "scope_dimensions": [
+        "output"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": false,
+      "evidence_policy": {
+        "required": true,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "task.required_checkpoint",
+      "type": "string",
+      "description": "SYNTHETIC_TEST: deliberately omitted requirement that blocks only the planning stage.",
+      "unit": null,
+      "scope_dimensions": [
+        "task"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": false,
+      "evidence_policy": {
+        "required": true,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    }
+  ],
+  "object_schemas": []
+}
