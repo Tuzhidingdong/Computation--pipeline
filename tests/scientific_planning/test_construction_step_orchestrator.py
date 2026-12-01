@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import importlib.util
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -177,7 +178,7 @@ def _make_fixture():
             "format_id": "json",
             "schema_version": "1.0.0",
             "validator_operation_id": f"validate_{operation}",
-            "candidate_state": "REVIEW_READY" if step_id == "package" else "INTERMEDIATE",
+            "candidate_state": "REVIEW_READY" if step_id == "optimize" else "INTERMEDIATE",
             "provenance_requirements": (
                 ["source_record_id", "source_atom_ids", "fragment_atom_ids",
                  "source_to_fragment_atom_id_map", "donor_atom_ids"]
@@ -262,20 +263,64 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             output_binding = step["output_bindings"][0]
             filename = output_binding["output_name"] + ".json"
             path = attempt_root / filename
-            path.write_text(json.dumps({"schema_version": "1.0.0", "operation": operation}), encoding="utf-8")
             provenance = _provenance()
+            candidate_id = "candidate-001"
+            independent_reports = []
+            if operation == "optimize_local_geometry":
+                provenance["candidate_id"] = candidate_id
+                payload = {"schema_version": "1.0.0", "operation": operation, "candidate_id": candidate_id}
+                path.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+            elif operation in {"validate_candidate_geometry", "validate_candidate_topology"}:
+                candidate_input = resolved_inputs["input_from_optimize"]
+                structure_sha = candidate_input["sha256"]
+                candidate_id = candidate_input.get("candidate_id") or candidate_input["provenance"]["candidate_id"]
+                report = {
+                    "schema_version": "StructureValidationReport/1.0.0",
+                    "validator_id": operation,
+                    "operation_id": operation,
+                    "validator_version": "1.0.0",
+                    "status": "PASS",
+                    "report_id": f"report-{operation}",
+                    "candidate_id": candidate_id,
+                    "builder_request_id": "builder-request-001",
+                    "input_ids": {"source_artifact_ids": ["artifact-source-001"]},
+                    "input_sha256s": {"candidate": structure_sha},
+                    "output_sha256s": {"builder_structure": structure_sha},
+                    "checks": [{"check_id": f"{operation}-check", "status": "PASS"}],
+                    "violations": [],
+                }
+                report["output_report_sha256"] = orchestrator.canonical_sha256(report)
+                report_bytes = json.dumps(report, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                report_path = attempt_root / f"{operation}.report.json"
+                report_path.write_bytes(report_bytes)
+                report["report_path"] = str(report_path.resolve())
+                report["report_file_sha256"] = hashlib.sha256(report_bytes).hexdigest()
+                independent_reports = [report]
+                wrapper = {"schema_version": output_binding["schema_version"], "reports": [report]}
+                path.write_text(json.dumps(wrapper, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+                provenance.update({
+                    "candidate_id": candidate_id,
+                    "builder_request_id": report["builder_request_id"],
+                    "source_artifact_ids": report["input_ids"]["source_artifact_ids"],
+                    "output_sha256s": report["output_sha256s"],
+                    "validation_report_sha256": report["output_report_sha256"],
+                })
+            else:
+                path.write_text(json.dumps({"schema_version": "1.0.0", "operation": operation}), encoding="utf-8")
+            output_record = {
+                "path": filename,
+                "data_type": output_binding["data_type"],
+                "format_id": output_binding["format_id"],
+                "schema_version": output_binding["schema_version"],
+                "provenance": provenance,
+                "metrics": {"converged": True},
+            }
+            if independent_reports:
+                output_record["independent_validation_reports"] = independent_reports
+                output_record["candidate_id"] = candidate_id
             return {
                 "status": "SUCCEEDED",
-                "outputs": {
-                    output_binding["output_name"]: {
-                        "path": filename,
-                        "data_type": output_binding["data_type"],
-                        "format_id": output_binding["format_id"],
-                        "schema_version": output_binding["schema_version"],
-                        "provenance": provenance,
-                        "metrics": {"converged": True},
-                    }
-                },
+                "outputs": {output_binding["output_name"]: output_record},
             }
 
         def validate(binding, output, attempt_root):
@@ -305,6 +350,22 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             ])
             self.assertEqual(len(result["candidate_structures"]), 1)
             self.assertEqual(result["candidate_structures"][0]["candidate_state"], "REVIEW_READY")
+            candidate = result["candidate_structures"][0]
+            reports = candidate["independent_validation_reports"]
+            self.assertEqual({item["validator_id"] for item in reports}, {"validate_candidate_geometry", "validate_candidate_topology"})
+            self.assertTrue(all(item["status"] == "PASS" for item in reports))
+            self.assertTrue(all(item["candidate_id"] == candidate["candidate_id"] for item in reports))
+            self.assertTrue(all(item["output_sha256s"]["builder_structure"] == candidate["sha256"] for item in reports))
+            self.assertTrue(all(item["report_file_sha256"] and item["output_report_sha256"] and item["report_id"] for item in reports))
+            self.assertEqual({tuple(item["input_ids"]["source_artifact_ids"]) for item in reports}, {("artifact-source-001",)})
+            for report in reports:
+                raw_report = json.loads(Path(report["report_path"]).read_text(encoding="utf-8"))
+                self.assertEqual(raw_report["report_id"], report["report_id"])
+                self.assertEqual(raw_report["output_report_sha256"], report["output_report_sha256"])
+                report_body = dict(raw_report)
+                expected_content_sha = report_body.pop("output_report_sha256")
+                self.assertEqual(orchestrator.canonical_sha256(report_body), expected_content_sha)
+                self.assertEqual(hashlib.sha256(Path(report["report_path"]).read_bytes()).hexdigest(), report["report_file_sha256"])
             self.assertFalse(result["provenance"]["scientific_approval"])
             self.assertEqual(result["provenance"]["candidate_approval_state"], "UNAPPROVED")
             self.assertEqual(len(result["step_receipts"]), 10)
