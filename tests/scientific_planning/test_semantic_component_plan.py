@@ -44,6 +44,7 @@ PROFILE = {
 PROFILE_SHA = canonical_sha256(PROFILE)
 EVIDENCE = {
     "evidence_id": "SYNTHETIC_TEST-target-evidence",
+    "source_id": "manifest-primary",
     "source_type": "document",
     "source_uri": "SYNTHETIC_TEST.docx",
     "source_sha256": DOCX_SHA,
