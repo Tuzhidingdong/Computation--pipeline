@@ -15,7 +15,7 @@ The branch preserves the source implementation history and adds these exact comp
 | Deterministic parameter engine | PR #203 (Issue #197) | `05fa5cf3d45999844d012f5020b9e0bc2abc4271` | Draft/open; no formal review recorded |
 | Resolver core | PR #167 base file `candidate_resolver.py` | blob `41f47c0a6e472adb6510ead5b9dace7e189c4c66` | Existing public core reused |
 | Resolver adapter proposal | PR #204 (Issue #198) | `4e8581c11dd2223f90daa67bf3cc73ba8de06648` | Draft/open; no formal review recorded; not copied because its adapter expects the older CandidateSet schema |
-| Selected Builder/Validator | PR #205 (Issue #199) | `5274d63fb027d08dc7d79968350c0c5850456b9f` | Exact PR head included as a separate merge parent; Draft/open, no formal review recorded; Builder/Validator registered for the older CandidateSet schema only |
+| Selected Builder/Validator | PR #205 (Issue #199) | `5274d63fb027d08dc7d79968350c0c5850456b9f` | Exact PR head included as a separate merge parent; Draft/open, no formal review recorded; V2 parameter-candidate adapter added in this integration branch |
 | Evidence budget / mixed-source fixes | PRs #193 / #194 (Issues #190 / #191) | #193 `2da4ca4cf03b6faf0b1f8e0f7e2cd79e89918f68`; #194 `109c41e27ed30b9fc8b5750486cb85dbc59f71b7` | Draft/open; exact-current review/acceptance not established |
 
 The parent PR branches were not modified, retargeted, force-pushed or merged. PRs #202 and #203 are represented as separate merge parents in this integration branch. No claim is made that a Draft component PR has been reviewed or accepted.
@@ -63,7 +63,7 @@ A focused synthetic CI job is added for:
 4. Project/Run/Manifest identity and ComponentPlan SHA rejection;
 5. explicit versioned enumeration-policy provenance.
 
-Hosted CI is the next executable validation for this branch. These synthetic tests are not represented as local real-Owner-Intake acceptance. The real local entry remains the existing public orchestration API (pass the existing Data_analysis API to enable registered Artifact custody):
+Hosted CI validates the synthetic unary path and integration adapters on the exact PR head; it does not replace a local real-Owner-Intake/Data_analysis acceptance run. These synthetic tests are not represented as local real-Owner-Intake acceptance. The real local entry remains the existing public orchestration API (pass the existing Data_analysis API to enable registered Artifact custody):
 
 ```python
 result = prepare_manifest_model_planning(
@@ -72,6 +72,8 @@ result = prepare_manifest_model_planning(
     semantic_transport=semantic_transport,
     resolver_policy=resolver_policy,
     ranking_provider=ranking_provider,
+    data_analysis_api=data_analysis_api,
+    data_analysis_project_root=data_analysis_project_root,
 )
 parameter_stage = result["model_recipe_planner_result"][
     "finite_cluster_parameter_pipeline_result"
@@ -86,6 +88,7 @@ The owner must run this against the actual local Project Run; private TOML, Mani
 - The #205 V2 Builder/Validator pair is integrated and invoked only after owner-approved selection; CI verifies the Cu13 path through exact-byte independent read-back.
 - The exact generated extxyz is registered only when the existing Data_analysis API is provided; the helper is covered with a fake-API integration test. A real Owner Intake/Data_analysis-backed run has not yet been executed.
 - No typed Builder STEP_OUTPUT receipt, construction DAG fan-out/fan-in receipt set or end-to-end fragment-first STEP_OUTPUT join is emitted for this unary parameter pipeline.
-- No real Owner Intake Project Run, geometry output, Data_analysis Artifact registration, scientific Approval, Freeze, calculator, CP2K, DFT, HPC or Slurm operation was run.
+- No real Owner Intake Project Run or live Data_analysis Artifact API registration has yet been performed. Hosted tests exercise the registration helper with a fake Data_analysis API; the exact extxyz bytes and SHA are preserved in that test.
+- No scientific Approval/Freeze, calculator, CP2K, DFT, HPC or Slurm calculation was run.
 
-This PR is therefore an integration milestone, not completion of the full #201 production acceptance. Keep it Draft/open/unmerged until the Builder/Validator contract bridge, fragment-first handoff and local real-Run acceptance are complete.
+This PR is an integration milestone, not completion of full #201 production acceptance. Keep it Draft/open/unmerged until typed STEP_OUTPUT receipts/fan-out-fan-in joins, the full fragment-first handoff and local real-Run/Data_analysis acceptance are complete.
