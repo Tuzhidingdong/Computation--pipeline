@@ -9,9 +9,13 @@ on:
       - "pipeline_contracts/scientific_planning/structure_validators.py"
       - "pipeline_contracts/scientific_planning/plugin_registry.py"
       - "pipeline_contracts/model_plugins/structure/adapters.py"
+      - "pipeline_contracts/model_plugins/structure/finite_cluster_cartesian_seed.py"
+      - "pipeline_contracts/model_plugins/structure/operation_descriptors/finite_cluster_construct_cluster.v1.0.1.json"
+      - "docs/architecture/schemas/finite-cluster-cartesian-seed-parameters.schema.json"
       - "docs/architecture/schemas/structure-validation-report.schema.json"
       - "pipeline_contracts/model_plugins/structure/fragment_search.py"
       - "tests/model_plugins/structure/test_coordination_complex_builder.py"
+      - "tests/model_plugins/structure/test_finite_cluster_cartesian_seed.py"
       - "tests/model_plugins/structure/test_fragment_search.py"
       - "tests/scientific_planning/test_structure_validators.py"
       - "tests/fixtures/source-backed/**"
@@ -53,6 +57,7 @@ jobs:
             tests/scientific_planning/test_model_recipe_planner.py \
             tests/scientific_planning/test_structure_generation_adapter.py \
             tests/model_plugins/structure/test_coordination_complex_builder.py \
+            tests/model_plugins/structure/test_finite_cluster_cartesian_seed.py \
             tests/model_plugins/structure/test_fragment_search.py
       - name: Compile integrated validators and tests
         if: always()
@@ -61,4 +66,6 @@ jobs:
             pipeline_contracts/scientific_planning/structure_validators.py \
             pipeline_contracts/scientific_planning/plugin_registry.py \
             pipeline_contracts/model_plugins/structure/adapters.py \
-            tests/scientific_planning/test_structure_validators.py
+            pipeline_contracts/model_plugins/structure/finite_cluster_cartesian_seed.py \
+            tests/scientific_planning/test_structure_validators.py \
+            tests/model_plugins/structure/test_finite_cluster_cartesian_seed.py
