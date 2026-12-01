@@ -335,3 +335,37 @@ def test_prompt_injection_in_evidence_metadata_is_scanned_before_transport():
     assert result["intent"] is None
     assert result["blockers"][0]["code"] == "SEMANTIC_PROMPT_INJECTION_REJECTED"
     assert calls == []
+
+
+
+def test_unsupported_atomistic_request_stays_unresolved_and_non_executable():
+    source = _source("A copper cluster catalyst model is requested.")
+    proposal = {
+        "component_roles": [],
+        "source_facts": [],
+        "interpretations": [],
+        "constraints": [],
+        "declared_unknowns": [],
+        "unresolved_slots": [{
+            "field_path": "construction.structure",
+            "status": "MISSING",
+            "reason": "Atomistic coordinates, spin and charge are outside this semantic-intent stage.",
+            "required_to_proceed": True,
+        }],
+    }
+    result = compile_semantic_intent(
+        [source],
+        intent_request="Provide Cartesian coordinates, spin and charge for the copper cluster.",
+        transport=_transport(proposal),
+    )
+    assert result["status"] == "UNRESOLVED"
+    intent = result["intent"]
+    assert intent is not None
+    assert intent["parameter_projection"]["source_facts"] == []
+    assert intent["execution_authority"] == {
+        "structure_output_created": False,
+        "topology_output_created": False,
+        "decision_records_created": False,
+        "scientific_approval": False,
+        "artifact_registration": False,
+    }
