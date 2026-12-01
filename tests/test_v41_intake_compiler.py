@@ -900,3 +900,101 @@ def test_issue166_synthetic_complete_inputs_use_registered_finite_cluster_builde
     assert set(atoms.get_chemical_symbols()) == {"Cu"}
     assert result["provenance"]["output_sha256"] == hashlib.sha256(output.read_bytes()).hexdigest()
     assert result["structure"]["metadata"]["scientific_approval"] is False
+
+
+def test_owner_intake_project_run_reaches_finite_cluster_candidate_planner_after_selection(tmp_path):
+    from pipeline_contracts.model_plugins.structure import plugin_routes
+    from pipeline_contracts.scientific_planning.planning_orchestrator import (
+        prepare_manifest_model_planning,
+    )
+
+    source = _write(tmp_path, _base(f'''
+        [project]
+        scientific_role = "SYNTHETIC_TEST_ONLY: isolated cluster candidate-planning fixture"
+
+        [model_recipe]
+        model_type = "FINITE_CLUSTER"
+
+        [systems."Cu-20".cluster]
+        formula = "Cu13"
+        atom_count = 13
+        multiplicities = [2, 4, 6]
+
+        [[decision_records]]
+        decision_id = "synthetic-finite-cluster-model-family"
+        decision = "model_recipe.model_type"
+        status = "confirmed"
+        value = "FINITE_CLUSTER"
+        confirmed_by = "SYNTHETIC_TEST_OWNER"
+        rationale = "SYNTHETIC_TEST_ONLY: exercise the registered FINITE_CLUSTER planning route"
+        evidence_refs = ["{_field_id("model_recipe.model_type")}"]
+
+        [[decision_records]]
+        decision_id = "synthetic-finite-cluster-role"
+        decision = "project.scientific_role"
+        status = "confirmed"
+        value = "SYNTHETIC_TEST_ONLY: isolated cluster candidate-planning fixture"
+        confirmed_by = "SYNTHETIC_TEST_OWNER"
+        rationale = "SYNTHETIC_TEST_ONLY: explicit test purpose only"
+        evidence_refs = ["{_field_id("project.scientific_role")}"]
+    '''))
+    pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
+    try:
+        compilation = compile_v41_intake(source)
+        started = pipeline.start_from_compilation(
+            source,
+            project_id=PROJECT_ID,
+            compilation=compilation,
+            compiler="corr_dft_v4_1_intake",
+        )
+        run_id = started["project_run_id"]
+
+        inventory_result = pipeline.build_structure_inventory(run_id)
+        inventory = inventory_result["inventory"]
+        targets = [
+            item for item in inventory["targets"]
+            if item.get("model_family") == "FINITE_CLUSTER"
+            and item.get("name", "").casefold() == "cluster"
+            and item.get("role") == "isolated_fragment"
+        ]
+        assert len(targets) == 1, inventory["targets"]
+        target = targets[0]
+        assert _field_id("systems.Cu-20.cluster.formula") in target["source_evidence_ids"]
+
+        selection_result = pipeline.select_structure_targets(
+            run_id,
+            mode="SPECIFIED",
+            target_ids=[target["target_id"]],
+            selected_by="SYNTHETIC_TEST_OWNER",
+            rationale="SYNTHETIC_TEST_ONLY: select the exact Cu-20 cluster target for candidate planning",
+            expected_inventory_sha256=inventory_result["inventory_sha256"],
+        )
+        assert selection_result["builder_invoked"] is False
+        assert selection_result["artifact_registered"] is False
+
+        result = prepare_manifest_model_planning(
+            pipeline,
+            run_id,
+            capability_routes=plugin_routes(),
+        )
+        planner = result["model_recipe_planner_result"]
+        candidate_pipeline = planner["candidate_pipeline_result"]
+        assert planner["provenance"]["source_type"] == "owner_intake"
+        assert planner["provenance"]["frozen_docx_sha256"] is None
+        assert candidate_pipeline["status"] not in {
+            "NOT_RUN_COMPONENT_PLAN_UNAVAILABLE",
+            "FINITE_CLUSTER_PLANNING_ADAPTER_UNAVAILABLE",
+        }, candidate_pipeline
+        composition = candidate_pipeline["composition_record"]
+        assert composition["status"] == "PARSED"
+        assert composition["normalized_composition"] == {"Cu": 13}
+        assert composition["source_evidence_ref"]["source_type"] == "owner_intake"
+        assert composition["source_evidence_ref"]["source_sha256"] == compilation.manifest["intake_source"]["sha256"]
+        assert candidate_pipeline["candidate_selection"] == "NOT_SELECTED"
+        assert candidate_pipeline["execution_status"] == "NOT_EXECUTED"
+        assert candidate_pipeline["geometry_status"] == "NOT_GENERATED"
+        assert candidate_pipeline["scientific_approval"] is False
+        assert candidate_pipeline["artifact_registration"] == "NOT_PERFORMED"
+        assert result["candidate_set_sidecar_ref"] is not None
+    finally:
+        pipeline.close()
