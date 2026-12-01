@@ -746,7 +746,12 @@ def validate_finite_cluster_parameter_candidate_set(candidate_set: Mapping[str, 
     )
     if schema_errors:
         details = "; ".join(
-            f"{'.'.join(str(item) for item in error.absolute_path) or '
+            f"{'.'.join(str(item) for item in error.absolute_path) or '$'}: {error.message}"
+            for error in schema_errors[:20]
+        )
+        raise ParameterCandidateIntegrityError(
+            "parameter candidate-set schema validation failed: " + details
+        )
     if not isinstance(candidates, list):
         raise ParameterCandidateIntegrityError("geometry_candidates must be a list")
     seen: set[str] = set()
