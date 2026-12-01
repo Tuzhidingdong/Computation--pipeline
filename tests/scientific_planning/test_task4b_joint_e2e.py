@@ -1660,6 +1660,21 @@ def test_same_run_independent_validation_review_approval_and_freeze_round_trip()
             make_report("validate_candidate_topology"),
         ]
         try:
+            selection_path = Path(selection_result["selection_path"])
+            original_selection_bytes = selection_path.read_bytes()
+            stale_selection = json.loads(original_selection_bytes.decode("utf-8"))
+            stale_selection["selected_target_ids"] = []
+            _write_json(selection_path, stale_selection)
+            try:
+                with pytest.raises(RuntimeError, match="current target selection is no longer ready"):
+                    pipeline.attach_independent_validation_reports(
+                        run_id,
+                        candidate_id=candidate_id,
+                        independent_validation_reports=reports,
+                    )
+            finally:
+                selection_path.write_bytes(original_selection_bytes)
+
             attached = pipeline.attach_independent_validation_reports(
                 run_id,
                 candidate_id=candidate_id,
