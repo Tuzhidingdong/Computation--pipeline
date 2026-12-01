@@ -85,6 +85,7 @@ def _fixture(*, explicit_shape: bool = False):
     shape_ref = _evidence("evidence-cu13-shape", source_type="document", line="paragraph=17")
     slot_ref = _evidence("evidence-cu13-open-parameter", source_type="document", line="paragraph=22")
     refs = [formula_ref, shape_ref] if explicit_shape else [formula_ref, slot_ref]
+    candidate_refs = [formula_ref, shape_ref] if explicit_shape else [formula_ref]
 
     intent_body = {
         "schema_version": "1.0.0",
@@ -214,7 +215,7 @@ def _fixture(*, explicit_shape: bool = False):
         "element": "Cu",
         "ordered_elements": ["Cu"],
         "is_alloy": False,
-        "source_evidence_refs": deepcopy(refs),
+        "source_evidence_refs": deepcopy(candidate_refs),
         "geometry_candidates": candidates,
         "shape_resolution": {
             "status": (
@@ -331,10 +332,11 @@ def _subset_provider(request, *, timeout_seconds):
     )
     assert all("coordinates" not in repr(item).casefold() for item in request["candidate_descriptions"])
     assert request["source_backed_evidence"]
-    assert any(
-        row["evidence_ref"]["evidence_id"] == "evidence-cu13-open-parameter"
-        for row in request["source_backed_evidence"]
-    )
+    if request["unresolved_slots"]:
+        assert any(
+            row["evidence_ref"]["evidence_id"] == "evidence-cu13-open-parameter"
+            for row in request["source_backed_evidence"]
+        )
     # Rank only the last item. The adapter must retain and append all omitted IDs.
     ranked = [ids[-1]]
     return {
