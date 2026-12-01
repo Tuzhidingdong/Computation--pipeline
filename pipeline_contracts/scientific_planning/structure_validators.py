@@ -1299,8 +1299,12 @@ def validate_finite_cluster_build_readback(
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)) or float(value) <= 0:
                 raise _Blocked(f"construction_parameters.{key} must be positive and finite")
         tolerance = float(parameters["distance_tolerance_angstrom"])
-        if tolerance > 0.01:
-            raise _Blocked("distance_tolerance_angstrom exceeds the maximum permitted 0.01 Å")
+        if tolerance > 0.001:
+            raise _Blocked("distance_tolerance_angstrom exceeds the maximum permitted 0.001 Å")
+        if not math.isclose(float(parameters["center_shell_distance_angstrom"]), 2.322, rel_tol=0.0, abs_tol=1e-9):
+            raise _Blocked("center-shell distance must be the cited 2.322 Å Cu13 literature value")
+        if not math.isclose(float(parameters["shell_nearest_neighbor_distance_angstrom"]), 2.441, rel_tol=0.0, abs_tol=1e-9):
+            raise _Blocked("shell-neighbor distance must be the cited 2.441 Å Cu13 literature value")
         vacuum = parameters.get("vacuum_padding_per_side_angstrom")
         if isinstance(vacuum, bool) or not isinstance(vacuum, (int, float)) or not math.isfinite(float(vacuum)) or float(vacuum) < 0:
             raise _Blocked("vacuum_padding_per_side_angstrom must be explicit and non-negative")
