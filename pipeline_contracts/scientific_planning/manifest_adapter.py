@@ -85,10 +85,27 @@ def _claim_evidence_ids(claim: Mapping[str, Any]) -> list[str]:
     return [evidence_id] if isinstance(evidence_id, str) and evidence_id else []
 
 
-def _locator(evidence: Mapping[str, Any]) -> dict[str, str] | None:
-    """Build an existing-schema locator only from explicit Manifest source fields."""
+def _locator(
+    evidence: Mapping[str, Any], source_type: str,
+) -> dict[str, str] | None:
+    """Build a stable locator from explicit source coordinates; never infer one."""
     source = evidence.get("source")
     source = source if isinstance(source, Mapping) else {}
+
+    if source_type == "owner_intake":
+        field_path = evidence.get("field_path", evidence.get("field"))
+        if field_path is not None:
+            line = source.get("line", evidence.get("line"))
+            if (
+                not isinstance(field_path, str) or not field_path.strip()
+                or not isinstance(line, int) or isinstance(line, bool) or line <= 0
+            ):
+                return None
+            return {
+                "kind": "field",
+                "value": f"{field_path.strip()}@line={line}",
+            }
+
     part = source.get("part")
     part_text = part.strip() if isinstance(part, str) and part.strip() else None
 
@@ -122,8 +139,13 @@ def _build_evidence_refs(
     manifest: Mapping[str, Any],
     source_type: str,
     source_sha256: str | None,
-) -> tuple[list[dict], dict[str, dict], list[dict]]:
-    """Build EvidenceRefs using the actual source kind and exact source bytes."""
+) -> tuple[list[dict], dict[str, dict], list[dict], list[dict]]:
+    """Build per-evidence source identities without flattening mixed-source Manifests.
+
+    The Manifest primary source remains the Project Run's retained source. Secondary
+    entries are accepted only with a custody reference and a matching verified SHA;
+    an external filename by itself is never sufficient evidence of source bytes.
+    """
     refs: list[dict] = []
     refs_by_id: dict[str, dict] = {}
     ambiguous_ids: set[str] = set()
@@ -134,11 +156,143 @@ def _build_evidence_refs(
     intake_source = intake_source if isinstance(intake_source, Mapping) else {}
     source_document = manifest.get("source_document")
     source_document = source_document if isinstance(source_document, Mapping) else {}
-    source_uri = (
+    primary_uri = (
         intake_source.get("file_name") if source_type == "owner_intake"
         else source_document.get("file_name")
     )
-    source_uri = source_uri if isinstance(source_uri, str) and source_uri.strip() else None
+    primary_uri = primary_uri if isinstance(primary_uri, str) and primary_uri.strip() else None
+
+    primary = {
+        "source_id": "manifest-primary",
+        "source_type": source_type,
+        "sha256": source_sha256,
+        "source_uri": primary_uri,
+        "custody_ref": None,
+    }
+    sources_by_id: dict[str, dict] = {"manifest-primary": primary}
+    source_errors: dict[str, str] = {}
+    source_declarations: dict[str, dict] = {}
+    ambiguous_source_ids: set[str] = set()
+    source_summaries: list[dict] = [{
+        "source_id": "manifest-primary",
+        "source_type": source_type,
+        "source_sha256": source_sha256,
+        "source_uri": primary_uri,
+        "custody": "project_run_primary_source",
+    }]
+
+    declared_sources = manifest.get("evidence_sources", [])
+    if declared_sources is not None and not isinstance(declared_sources, list):
+        unresolved.append({
+            "source_manifest_path": "evidence_sources",
+            "raw_value": deepcopy(declared_sources),
+            "reason": "Manifest.evidence_sources must be an array of custody-verified source declarations.",
+            "evidence_ids": [],
+        })
+        declared_sources = []
+
+    allowed_source_types = {
+        "user_statement", "document", "literature", "artifact", "software_manual",
+        "software_registry", "approved_policy", "experiment", "database", "other",
+        "owner_intake",
+    }
+    for index, raw_source in enumerate(declared_sources):
+        path = f"evidence_sources[{index}]"
+        if not isinstance(raw_source, Mapping):
+            unresolved.append({
+                "source_manifest_path": path,
+                "raw_value": deepcopy(raw_source),
+                "reason": "Secondary evidence source declaration is not a mapping.",
+                "evidence_ids": [],
+            })
+            continue
+        source_id = raw_source.get("source_id")
+        if not isinstance(source_id, str) or not source_id.strip():
+            unresolved.append({
+                "source_manifest_path": path,
+                "raw_value": deepcopy(dict(raw_source)),
+                "reason": "Secondary evidence source has no explicit source_id.",
+                "evidence_ids": [],
+            })
+            continue
+        source_id = source_id.strip()
+        errors: list[str] = []
+        declared_type = raw_source.get("source_type")
+        if not isinstance(declared_type, str) or declared_type not in allowed_source_types:
+            errors.append("source_type is missing or unsupported")
+        try:
+            declared_sha = _sha256(raw_source.get("sha256"), f"{path}.sha256", required=True)
+        except ValueError as exc:
+            declared_sha = None
+            errors.append(str(exc))
+        try:
+            verified_sha = _sha256(
+                raw_source.get("verified_sha256"),
+                f"{path}.verified_sha256",
+                required=True,
+            )
+        except ValueError as exc:
+            verified_sha = None
+            errors.append(str(exc))
+        if declared_sha is not None and verified_sha is not None and declared_sha != verified_sha:
+            errors.append("verified_sha256 does not match the declared source SHA-256")
+        custody_ref = raw_source.get("custody_ref")
+        if not isinstance(custody_ref, str) or not custody_ref.strip():
+            errors.append("custody_ref is missing; source bytes have no verifiable custody record")
+        file_name = raw_source.get("file_name")
+        if file_name is not None and (not isinstance(file_name, str) or not file_name.strip()):
+            errors.append("file_name is invalid")
+        source_uri = raw_source.get("source_uri")
+        if source_uri is not None and (not isinstance(source_uri, str) or not source_uri.strip()):
+            errors.append("source_uri is invalid")
+        if not (isinstance(source_uri, str) and source_uri.strip()) and not (
+            isinstance(file_name, str) and file_name.strip()
+        ):
+            errors.append("source_uri or file_name is required")
+        if source_id == "manifest-primary":
+            errors.append("source_id is reserved for the Manifest primary source")
+
+        normalized = {
+            "source_id": source_id,
+            "source_type": declared_type,
+            "sha256": declared_sha,
+            "source_uri": (
+                source_uri.strip() if isinstance(source_uri, str) and source_uri.strip()
+                else file_name.strip() if isinstance(file_name, str) and file_name.strip()
+                else None
+            ),
+            "file_name": file_name.strip() if isinstance(file_name, str) and file_name.strip() else None,
+            "custody_ref": custody_ref.strip() if isinstance(custody_ref, str) and custody_ref.strip() else None,
+            "verified_sha256": verified_sha,
+        }
+        prior = source_declarations.get(source_id)
+        if prior is not None and prior != normalized:
+            ambiguous_source_ids.add(source_id)
+            sources_by_id.pop(source_id, None)
+            source_errors[source_id] = "Conflicting declarations reuse the same source_id with different source identities."
+        elif source_id not in ambiguous_source_ids:
+            source_declarations[source_id] = normalized
+            if errors:
+                source_errors[source_id] = "Secondary source custody is unresolved: " + "; ".join(errors) + "."
+                sources_by_id.pop(source_id, None)
+            else:
+                source_errors.pop(source_id, None)
+                sources_by_id[source_id] = normalized
+                source_summaries.append({
+                    "source_id": source_id,
+                    "source_type": declared_type,
+                    "source_sha256": declared_sha,
+                    "source_uri": normalized["source_uri"],
+                    "custody_ref": normalized["custody_ref"],
+                    "custody": "verified_sha256_matches_declared_sha256",
+                })
+        if errors:
+            unresolved.append({
+                "source_manifest_path": path,
+                "raw_value": deepcopy(dict(raw_source)),
+                "reason": "Secondary source custody is unresolved: " + "; ".join(errors) + ".",
+                "evidence_ids": [],
+            })
 
     for index, raw in enumerate(evidence_items):
         path = f"evidence[{index}]"
@@ -163,59 +317,164 @@ def _build_evidence_refs(
             unresolved.append({
                 "source_manifest_path": path,
                 "raw_value": deepcopy(dict(raw)),
-                "reason": "Evidence ID is ambiguous because duplicate entries had conflicting locators.",
+                "reason": "Evidence ID is ambiguous because duplicate entries had conflicting source identities or locators.",
                 "evidence_ids": [evidence_id],
             })
             continue
-        if source_sha256 is None:
-            unresolved.append({
-                "source_manifest_path": path,
-                "raw_value": deepcopy(dict(raw)),
-                "reason": f"{'Frozen DOCX SHA-256' if source_type == 'document' else 'Owner Intake TOML SHA-256'} is missing or invalid; EvidenceRef source_sha256 cannot be asserted.",
-                "evidence_ids": [evidence_id],
-            })
-            continue
+
+        source_id = raw.get("source_id")
         declared_type = raw.get("source_type")
-        if declared_type is not None and declared_type != source_type:
+        declared_sha_value = raw.get("source_sha256")
+        selected_source = None
+        if source_id is not None:
+            if not isinstance(source_id, str) or not source_id.strip():
+                unresolved.append({
+                    "source_manifest_path": path,
+                    "raw_value": deepcopy(dict(raw)),
+                    "reason": "Evidence source_id is invalid.",
+                    "evidence_ids": [evidence_id],
+                })
+                continue
+            source_id = source_id.strip()
+            if source_id in ambiguous_source_ids:
+                reason = f"Evidence source_id '{source_id}' has conflicting source declarations."
+            elif source_id in source_errors:
+                reason = source_errors[source_id]
+            elif source_id not in sources_by_id:
+                reason = f"Evidence source_id '{source_id}' has no declared and custody-verified source bytes."
+            else:
+                selected_source = sources_by_id[source_id]
+                reason = None
+        elif declared_type is not None or declared_sha_value is not None:
+            if declared_type is None or declared_sha_value is None:
+                reason = "Explicit EvidenceRef source identity must declare both source_type and source_sha256."
+            else:
+                try:
+                    normalized_sha = _sha256(
+                        declared_sha_value, f"{path}.source_sha256", required=True
+                    )
+                except ValueError as exc:
+                    normalized_sha = None
+                    reason = str(exc)
+                else:
+                    matches = [
+                        item for item in sources_by_id.values()
+                        if item.get("source_type") == declared_type
+                        and item.get("sha256") == normalized_sha
+                    ]
+                    if len(matches) == 1:
+                        selected_source = matches[0]
+                        reason = None
+                    elif not matches:
+                        reason = "Evidence source_type/SHA does not match any declared, custody-verified source."
+                    else:
+                        reason = "Evidence source identity is ambiguous across multiple source declarations."
+        else:
+            selected_source = primary
+            reason = None
+
+        if reason is not None:
             unresolved.append({
                 "source_manifest_path": path,
                 "raw_value": deepcopy(dict(raw)),
-                "reason": "Evidence source_type does not match the Manifest's retained source document.",
+                "reason": reason,
                 "evidence_ids": [evidence_id],
             })
             continue
-        declared_sha = raw.get("source_sha256")
-        if declared_sha is not None and str(declared_sha).lower() != source_sha256.lower():
+        assert selected_source is not None
+        selected_type = selected_source.get("source_type")
+        selected_sha = selected_source.get("sha256")
+        if not isinstance(selected_type, str) or selected_type not in allowed_source_types:
             unresolved.append({
                 "source_manifest_path": path,
                 "raw_value": deepcopy(dict(raw)),
-                "reason": "Evidence source SHA-256 does not match the retained source bytes.",
+                "reason": "Evidence source_type is missing or unsupported.",
                 "evidence_ids": [evidence_id],
             })
             continue
-        locator = _locator(raw)
+        if selected_sha is None:
+            label = "Frozen DOCX SHA-256" if selected_type == "document" else "Owner Intake TOML SHA-256"
+            unresolved.append({
+                "source_manifest_path": path,
+                "raw_value": deepcopy(dict(raw)),
+                "reason": f"{label} is missing or invalid; EvidenceRef source_sha256 cannot be asserted.",
+                "evidence_ids": [evidence_id],
+            })
+            continue
+        if declared_type is not None and declared_type != selected_type:
+            unresolved.append({
+                "source_manifest_path": path,
+                "raw_value": deepcopy(dict(raw)),
+                "reason": "Evidence source_type does not match its declared source identity.",
+                "evidence_ids": [evidence_id],
+            })
+            continue
+        if declared_sha_value is not None:
+            try:
+                declared_sha = _sha256(
+                    declared_sha_value, f"{path}.source_sha256", required=True
+                )
+            except ValueError as exc:
+                declared_sha = None
+                sha_error = str(exc)
+            else:
+                sha_error = None
+            if sha_error:
+                unresolved.append({
+                    "source_manifest_path": path,
+                    "raw_value": deepcopy(dict(raw)),
+                    "reason": sha_error,
+                    "evidence_ids": [evidence_id],
+                })
+                continue
+            if declared_sha != selected_sha:
+                unresolved.append({
+                    "source_manifest_path": path,
+                    "raw_value": deepcopy(dict(raw)),
+                    "reason": "Evidence source SHA-256 does not match the custody-verified source bytes.",
+                    "evidence_ids": [evidence_id],
+                })
+                continue
+        declared_uri = raw.get("source_uri")
+        if declared_uri is not None and declared_uri != selected_source.get("source_uri"):
+            unresolved.append({
+                "source_manifest_path": path,
+                "raw_value": deepcopy(dict(raw)),
+                "reason": "Evidence source URI does not match its declared source identity.",
+                "evidence_ids": [evidence_id],
+            })
+            continue
+        locator = _locator(raw, selected_type)
         if locator is None:
+            if selected_type == "document":
+                locator_reason = "No verifiable DOCX paragraph/table or explicit locator is present; no locator was fabricated."
+            elif selected_type == "owner_intake":
+                locator_reason = "No verifiable Owner Intake TOML field locator is present; a positive source line and exact field path are required."
+            else:
+                locator_reason = "No explicit source locator is present; no locator was fabricated."
             unresolved.append({
                 "source_manifest_path": path,
                 "raw_value": deepcopy(dict(raw)),
-                "reason": ("No verifiable DOCX paragraph/table or explicit locator is present; no locator was fabricated." if source_type == "document" else "No verifiable Owner Intake TOML field locator is present; no locator was fabricated."),
+                "reason": locator_reason,
                 "evidence_ids": [evidence_id],
             })
             continue
 
         ref = {
             "evidence_id": evidence_id,
-            "source_type": source_type,
-            "source_sha256": source_sha256.lower(),
+            "source_type": selected_type,
+            "source_sha256": selected_sha.lower(),
             "locator": locator,
         }
-        if source_uri:
+        source_uri = selected_source.get("source_uri")
+        if isinstance(source_uri, str) and source_uri.strip():
             ref["source_uri"] = source_uri
         block_kind = raw.get("block_kind")
         if isinstance(block_kind, str) and block_kind:
             ref["scope"] = (
-                "Owner TOML Intake field" if source_type == "owner_intake"
-                else "Frozen DOCX source block"
+                "Owner TOML Intake field" if selected_type == "owner_intake"
+                else "Frozen DOCX source block" if selected_type == "document"
+                else "Manifest-declared secondary source block"
             )
             ref["notes"] = f"Manifest evidence block kind: {block_kind}"
         existing = refs_by_id.get(evidence_id)
@@ -227,14 +486,14 @@ def _build_evidence_refs(
                 unresolved.append({
                     "source_manifest_path": path,
                     "raw_value": deepcopy(dict(raw)),
-                    "reason": "Duplicate evidence_id has conflicting source locators; ambiguous EvidenceRef omitted.",
+                    "reason": "Duplicate evidence_id has conflicting source identities or locators; ambiguous EvidenceRef omitted.",
                     "evidence_ids": [evidence_id],
                 })
             continue
         refs_by_id[evidence_id] = ref
         refs.append(ref)
 
-    return refs, refs_by_id, unresolved
+    return refs, refs_by_id, unresolved, source_summaries
 
 def _record(
     path: str,
@@ -376,7 +635,7 @@ def adapt_manifest_for_scientific_planning(
     if source_type not in {"document", "owner_intake"}:
         raise ValueError(f"unsupported retained Manifest source_type: {source_type}")
     frozen_docx_sha256 = source_sha256 if source_type == "document" else None
-    evidence_refs, evidence_by_id, unresolved = _build_evidence_refs(
+    evidence_refs, evidence_by_id, unresolved, evidence_sources = _build_evidence_refs(
         manifest, source_type, source_sha256
     )
 
@@ -696,6 +955,7 @@ def adapt_manifest_for_scientific_planning(
             "source_type": source_type,
             "source_document": deepcopy(dict(source_document)),
             "intake_source": deepcopy(dict(intake_source)),
+            "evidence_sources": evidence_sources,
             "manifest_schema_version": deepcopy(manifest.get("schema_version")),
             "compilation_status": deepcopy(manifest.get("compilation_status")),
             "confirmations": deepcopy(manifest.get("confirmations")),
