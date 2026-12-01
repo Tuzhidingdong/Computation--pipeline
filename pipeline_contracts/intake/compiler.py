@@ -147,6 +147,41 @@ def _normalise_schema_pack(schema_pack: Any) -> tuple[str, str, dict[str, dict[s
     else:
         raise IntakeCompilationError("schema_pack.fields must be a mapping or sequence")
 
+    raw_object_schemas = pack.get("object_schemas", ())
+    object_schemas: dict[tuple[str, str], dict[str, Any]] = {}
+    if isinstance(raw_object_schemas, Sequence) and not isinstance(
+        raw_object_schemas, (str, bytes, bytearray)
+    ):
+        for raw_object_schema in raw_object_schemas:
+            object_spec = _field_spec_mapping(raw_object_schema)
+            identity = (object_spec.get("schema_id"), object_spec.get("schema_version"))
+            if not all(isinstance(item, str) and item for item in identity):
+                raise IntakeCompilationError("schema pack contains an object schema without exact identity")
+            members = object_spec.get("fields", ())
+            if not isinstance(members, Sequence) or isinstance(members, (str, bytes, bytearray)):
+                raise IntakeCompilationError(
+                    f"object schema {identity[0]}@{identity[1]} fields must be a sequence"
+                )
+            properties: dict[str, dict[str, Any]] = {}
+            for raw_member in members:
+                member = _field_spec_mapping(raw_member)
+                member_path = member.get("field_path")
+                if not isinstance(member_path, str) or not member_path or "." in member_path:
+                    raise IntakeCompilationError(
+                        f"object schema {identity[0]}@{identity[1]} has an invalid member path"
+                    )
+                if member_path in properties:
+                    raise IntakeCompilationError(
+                        f"object schema {identity[0]}@{identity[1]} has duplicate member {member_path}"
+                    )
+                if isinstance(member.get("allowed_values"), tuple):
+                    member["allowed_values"] = list(member["allowed_values"])
+                properties[member_path] = member
+            object_schemas[identity] = {
+                "properties": properties,
+                "required": list(object_spec.get("required_fields", ())),
+            }
+
     fields: dict[str, dict[str, Any]] = {}
     for key, raw_spec in items:
         spec = _field_spec_mapping(raw_spec)
@@ -157,7 +192,45 @@ def _normalise_schema_pack(schema_pack: Any) -> tuple[str, str, dict[str, dict[s
             raise IntakeCompilationError(f"schema pack contains duplicate field_path: {path}")
         if not isinstance(spec.get("type"), str) or not spec["type"].strip():
             raise IntakeCompilationError(f"schema pack field {path} has no declared type")
-        spec["field_path"] = path
+
+        # Normalize the immutable #129 FieldSpec into the compiler's small
+        # internal view. No registry, loader, or validation logic is duplicated.
+        if isinstance(spec.get("allowed_values"), Sequence) and not isinstance(
+            spec.get("allowed_values"), (str, bytes, bytearray, list)
+        ):
+            spec["allowed_values"] = list(spec["allowed_values"])
+        if "stage" not in spec and isinstance(spec.get("target_stage"), str):
+            spec["stage"] = spec["target_stage"]
+        if "items_type" not in spec and isinstance(spec.get("items"), Mapping):
+            spec["items_type"] = spec["items"].get("type")
+        dimensions = spec.get("scope_dimensions")
+        if isinstance(dimensions, Sequence) and not isinstance(dimensions, (str, bytes, bytearray)):
+            declared_dimensions = [str(item) for item in dimensions]
+            scope = dict(spec.get("scope")) if isinstance(spec.get("scope"), Mapping) else {}
+            if declared_dimensions:
+                scope.setdefault("dimensions", declared_dimensions)
+            spec["scope"] = scope
+
+        object_ref = spec.get("object_schema")
+        if isinstance(object_ref, Mapping):
+            status = object_ref.get("status")
+            if status == "unspecified":
+                spec["schema_status"] = "unspecified_pending"
+                spec["object_schema"] = None
+            elif status == "referenced":
+                identity = (object_ref.get("schema_id"), object_ref.get("schema_version"))
+                resolved = object_schemas.get(identity)
+                if resolved is None:
+                    raise IntakeCompilationError(
+                        f"field {path} references an unavailable object schema "
+                        f"{identity[0]}@{identity[1]}"
+                    )
+                spec["object_schema"] = resolved
+            elif status is not None:
+                raise IntakeCompilationError(
+                    f"field {path} declares unsupported object schema state {status!r}"
+                )
+
         fields[path] = spec
     if not fields:
         raise IntakeCompilationError("schema pack must declare at least one field")
