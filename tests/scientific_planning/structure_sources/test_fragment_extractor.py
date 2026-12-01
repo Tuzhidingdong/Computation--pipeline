@@ -62,7 +62,17 @@ def _verified(tmp_path: Path, payload: bytes, artifact_id: str, format_id: str):
         source_descriptor_sha256=None,
         project_run_sidecar_sha256=None,
         data_analysis_api={"verification": "SYNTHETIC_TEST"},
-        read_back_verification={"status": "SYNTHETIC_TEST"},
+        read_back_verification={
+            "verification": "SYNTHETIC_TEST",
+            "verified": True,
+            "artifact_id_resolved": True,
+            "opened_through": "data_analysis.artifact_store.open_artifact",
+            "record_identity_verified": True,
+            "sha256_verified": True,
+            "size_verified": True,
+            "sha256": digest,
+            "byte_size": len(payload),
+        },
     )
     return source
 
