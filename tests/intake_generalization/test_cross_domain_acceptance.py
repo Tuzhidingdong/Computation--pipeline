@@ -198,7 +198,7 @@ def test_pending_conflict_and_decision_record_axes_remain_independent(tmp_path):
         status = "pending"
     """))
     manifest = compile_v41_intake(source).manifest
-    reconciliation = {item["field"]: item for item in manifest["profile_reconciliation"]}
+    reconciliation = {item["field_path"]: item for item in manifest["profile_reconciliation"]}
     assert reconciliation["systems.Cu-20.support.atom_count"]["status"] == "conflict"
     assert reconciliation["systems.Cu-20.support.atom_count"]["intake_value"] == 69
     assert reconciliation["tasks.WP1.orientation_scope"]["decision_status"] == "pending"
@@ -471,6 +471,8 @@ def test_generic_compiler_accepts_second_pack_and_preserves_existing_manifest_co
     assert manifest["source_document"]["sha256"] == source_sha
     claims = {item["field"]: item for item in manifest["claims"]}
     assert claims["task.label"]["value"] == "SYNTHETIC_TEST: owner-provided metadata-only label"
+    assert claims["task.label"]["scope"] == {"dimensions": ["task"]}
+    assert claims["grid.shape"]["scope"] == {"dimensions": ["grid"]}
     assert "task.profile_tag" not in claims
     assert all(item["source_type"] == "owner_intake" for item in manifest["evidence"])
     assert all(item["source_sha256"] == source_sha for item in manifest["evidence"])
