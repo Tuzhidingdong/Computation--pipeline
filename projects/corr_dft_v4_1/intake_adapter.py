@@ -658,7 +658,7 @@ def compile_v41_intake_generic(intake_path: str | Path, *, plan_version: str | N
                 message = str(exc)
                 if line_offset:
                     message = re.sub(
-                        r"at line (\\d+)",
+                        r"at line (\d+)",
                         lambda match: f"at line {max(1, int(match.group(1)) - line_offset)}",
                         message,
                     )
