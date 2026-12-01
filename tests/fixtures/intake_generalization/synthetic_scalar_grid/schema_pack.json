@@ -1,6 +1,6 @@
 {
   "schema_format_version": "1.0.0",
-  "schema_pack_id": "synthetic.scalar_grid_metadata",
+  "schema_pack_id": "synthetic.scalar-grid-metadata",
   "schema_pack_version": "0.1.0",
   "label": "SYNTHETIC_TEST: metadata-only scalar-grid job",
   "description": "Test-only non-CORR numerical-simulation Intake schema. Metadata fields only; no scientific parameters or execution choices.",
