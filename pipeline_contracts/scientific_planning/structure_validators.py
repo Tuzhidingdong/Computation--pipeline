@@ -1402,14 +1402,20 @@ def validate_finite_cluster_build_readback(
             "source_composition.source_evidence_ref",
         )
         shape_ref = evidence(shape_resolution.get("evidence_ref"), "shape_resolution.evidence_ref")
+        if formula_ref["evidence_id"] not in refs_by_id:
+            raise _Blocked("formula EvidenceRef is missing from source_evidence_refs")
         if refs_by_id.get(formula_ref["evidence_id"]) != formula_ref:
             raise ValueError("formula EvidenceRef differs from the supplied Run-scoped source evidence")
+        if shape_ref["evidence_id"] not in refs_by_id:
+            raise _Blocked("shape EvidenceRef is missing from source_evidence_refs")
         if refs_by_id.get(shape_ref["evidence_id"]) != shape_ref:
             raise ValueError("shape EvidenceRef differs from the supplied Run-scoped source evidence")
         distance_refs = _mapping(parameters.get("distance_evidence_refs"))
         verified_distance_refs = {}
         for key in ("center_shell_distance", "shell_nearest_neighbor_distance"):
             ref = evidence(distance_refs.get(key), f"distance_evidence_refs.{key}")
+            if ref["evidence_id"] not in refs_by_id:
+                raise _Blocked(f"{key} EvidenceRef is missing from source_evidence_refs")
             if refs_by_id.get(ref["evidence_id"]) != ref:
                 raise ValueError(f"{key} EvidenceRef differs from the supplied Run-scoped source evidence")
             verified_distance_refs[key] = ref
