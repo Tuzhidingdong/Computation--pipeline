@@ -1731,6 +1731,7 @@ def plan_model_recipe_from_context(
             recipe_status = "READY_FOR_REVIEW"
 
         body = {
+            "project_run_id": project_run_id,
             "schema_version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" or (model_type == "FINITE_CLUSTER" and isinstance(finite_cluster_dag_result, Mapping) and finite_cluster_dag_result.get("construction_steps")) else PLANNING_SCHEMA_VERSION,
             "recipe_id": "",
             "model_type": model_type,

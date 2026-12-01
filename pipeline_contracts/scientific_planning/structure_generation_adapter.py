@@ -914,77 +914,26 @@ def _execute_model_recipe_dag(
     *,
     output_dir: str | Path,
     external_inputs: Mapping[str, Mapping[str, Any]] | None = None,
+    calculator_bindings: Mapping[str, Mapping[str, Any]] | None = None,
     retry_failed_steps: Sequence[str] = (),
 ) -> dict:
-    """Execute the v1.1 typed DAG through the existing ModelPluginRegistry facade."""
-    descriptor_reader = getattr(MODEL_PLUGIN_REGISTRY, "operation_descriptors", None)
-    if not callable(descriptor_reader):
-        return {
-            "status": IMPLEMENTATION_GAP,
-            "candidate_structures": [],
-            "provenance": {"recipe_id": model_recipe.get("recipe_id"), "step_execution": "NOT_STARTED"},
-            "diagnostics": [{
-                "code": "MODEL_RECIPE_DAG_EXECUTOR_NOT_INTEGRATED",
-                "message": "The existing ModelPluginRegistry has no operation_descriptors() API; refusing to execute v1.1 construction_steps through the legacy sequential Builder path.",
-            }],
-        }
-    try:
-        descriptors = descriptor_reader(model_recipe.get("model_type"))
-    except Exception as exc:
-        return {
-            "status": IMPLEMENTATION_GAP,
-            "candidate_structures": [],
-            "provenance": {"recipe_id": model_recipe.get("recipe_id"), "step_execution": "NOT_STARTED"},
-            "diagnostics": [{
-                "code": "OPERATION_CATALOG_UNAVAILABLE",
-                "message": f"{type(exc).__name__}: {exc}",
-            }],
-        }
+    """Route v1.1 through the one public typed DAG dispatcher and Validator API."""
+    from .model_recipe_dag_dispatch import execute_model_recipe_v11_dag
 
-    def invoke_operation(step, resolved_inputs, step_dir):
-        arguments = dict(step.get("parameters") or {})
-        for input_name, record in resolved_inputs.items():
-            if input_name in arguments and arguments[input_name] != record:
-                raise ValueError(f"input binding {input_name!r} conflicts with an explicit step parameter")
-            arguments[input_name] = dict(record)
-        operation = str(step["operation_id"])
-        builder_arguments, mapping_error = _map_builder_arguments(
-            operation, arguments, step.get("operation_descriptor_ref")
-        )
-        if mapping_error or not isinstance(builder_arguments, Mapping):
-            raise ValueError(mapping_error or "Builder arguments could not be mapped")
-        return MODEL_PLUGIN_REGISTRY.invoke(
-            operation, dict(builder_arguments), output_dir=step_dir
-        )
-
-    def invoke_validator(output_binding, output_record, step_dir):
-        validator_id = output_binding.get("validator_operation_id")
-        if not isinstance(validator_id, str) or not validator_id:
-            raise ValueError("output binding has no independent validator_operation_id")
-        return MODEL_PLUGIN_REGISTRY.invoke(
-            validator_id, {"output": dict(output_record)}, output_dir=step_dir
-        )
-
-    import sys
-    from .construction_step_orchestrator import orchestrate_model_recipe_dag
-
-    return orchestrate_model_recipe_dag(
+    return execute_model_recipe_v11_dag(
         model_recipe,
         output_dir=output_dir,
-        operation_descriptors=descriptors,
-        operation_runner=invoke_operation,
-        validator_runner=invoke_validator,
         external_inputs=external_inputs,
-        platform=sys.platform,
+        calculator_bindings=calculator_bindings,
         retry_failed_steps=retry_failed_steps,
     )
-
 
 def execute_model_recipe(
     model_recipe: Mapping[str, Any],
     *,
     output_dir: str | Path,
     external_inputs: Mapping[str, Mapping[str, Any]] | None = None,
+    calculator_bindings: Mapping[str, Mapping[str, Any]] | None = None,
     retry_failed_steps: Sequence[str] = (),
 ) -> dict:
     """Execute each explicit ModelRecipe construction step using registered builders.
@@ -1005,6 +954,7 @@ def execute_model_recipe(
             model_recipe,
             output_dir=output_dir,
             external_inputs=external_inputs,
+            calculator_bindings=calculator_bindings,
             retry_failed_steps=retry_failed_steps,
         )
 

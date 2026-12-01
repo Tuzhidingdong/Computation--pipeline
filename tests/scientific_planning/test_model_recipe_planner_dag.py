@@ -130,6 +130,35 @@ def test_registry_exposes_fragment_workflow_operations_as_plan_only():
     assert energy["execution_status"] == "UNAVAILABLE"
 
 
+def test_structure_generation_adapter_delegates_v11_to_public_dag_dispatcher(tmp_path):
+    recipe = {
+        "schema_version": "1.1.0",
+        "construction_steps": [{"step_id": "SYNTHETIC_TEST"}],
+    }
+    external_inputs = {"SYNTHETIC_TEST_EVIDENCE": {"verified": True}}
+    calculator_bindings = {"SYNTHETIC_TEST_STEP": {"calculator_id": "SYNTHETIC_TEST"}}
+    expected = {"status": "SYNTHETIC_TEST_DISPATCHED"}
+
+    with patch(
+        "pipeline_contracts.scientific_planning.model_recipe_dag_dispatch.execute_model_recipe_v11_dag",
+        return_value=expected,
+    ) as dispatcher:
+        result = execute_model_recipe(
+            recipe,
+            output_dir=tmp_path / "SYNTHETIC_TEST_output",
+            external_inputs=external_inputs,
+            calculator_bindings=calculator_bindings,
+            retry_failed_steps=["SYNTHETIC_TEST_STEP"],
+        )
+
+    assert result is expected
+    dispatcher.assert_called_once()
+    call = dispatcher.call_args.kwargs
+    assert call["external_inputs"] == external_inputs
+    assert call["calculator_bindings"] == calculator_bindings
+    assert call["retry_failed_steps"] == ["SYNTHETIC_TEST_STEP"]
+
+
 def test_planner_builds_source_backed_fan_out_fan_in_recipe_without_claiming_execution():
     result = plan_model_recipe_from_context(_planning_input())
 
@@ -138,6 +167,7 @@ def test_planner_builds_source_backed_fan_out_fan_in_recipe_without_claiming_exe
     assert recipe is not None
     validate_object(recipe, "ModelRecipe")
     assert recipe["schema_version"] == "1.1.0"
+    assert recipe["project_run_id"] == "SYNTHETIC_TEST-run"
     assert recipe["model_type"] == "COORDINATION_COMPLEX"
     assert recipe["status"] == "BLOCKED"
     assert recipe["plugin_id"] == "model_recipe_fragment_workflow"

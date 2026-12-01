@@ -23,7 +23,7 @@ def _project_result_exit_code(result) -> int:
     for item in (result, nested):
         if isinstance(item, dict):
             statuses.extend([item.get("status"), item.get("project_status")])
-    if "BLOCKED" in statuses or (
+    if "BLOCKED" in statuses or "EVIDENCE_REVIEW_BLOCKED" in statuses or (
         isinstance(result, dict)
         and result.get("planning_status") in {"BLOCKED", "NEEDS_DECISION", "UNSUPPORTED"}
     ):
@@ -87,6 +87,18 @@ def _project_cli(args) -> int:
                 expected_inventory_sha256=args.expected_inventory_sha256,
                 project_profile_path=args.project_profile,
             )
+        elif args.project_action == "evidence-review":
+            result = pipeline.build_manifest_evidence_review(args.project_run_id)
+        elif args.project_action == "approve-evidence-owner":
+            selected_value = json.loads(args.selected_value_json)
+            result = pipeline.approve_evidence_review_owner(
+                args.project_run_id,
+                field_path=args.field_path,
+                selected_value=selected_value,
+                approved_by=args.approved_by,
+                rationale=args.rationale,
+                evidence_ids=args.evidence_id or [],
+            )
         elif args.project_action == "generate-models":
             run_root = pipeline._run_root(args.project_run_id)
             integrations = load_integration_factory(
@@ -108,6 +120,7 @@ def _project_cli(args) -> int:
                 preview_renderer=integrations.get("preview_renderer"),
                 structure_writer=integrations.get("structure_writer"),
                 validator=integrations.get("validator"),
+                calculator_bindings=integrations.get("calculator_bindings"),
                 project_profile_path=args.project_profile,
                 data_analysis_project_root=integrations.get(
                     "data_analysis_project_root", args.data_analysis_project_root
@@ -250,10 +263,21 @@ def _project_cli(args) -> int:
                 data_analysis_api=integrations.get("data_analysis_api"),
                 data_analysis_project_root=integrations.get("data_analysis_project_root", args.data_analysis_project_root),
             )
+        elif args.project_action == "attach-validation-reports":
+            raw_reports = json.loads(Path(args.reports_json_file).read_text(encoding="utf-8"))
+            if isinstance(raw_reports, dict):
+                raw_reports = raw_reports.get("independent_validation_reports")
+            if not isinstance(raw_reports, list):
+                raise ValueError("--reports-json-file must contain an array or an object with independent_validation_reports")
+            result = pipeline.attach_independent_validation_reports(
+                args.project_run_id, candidate_id=args.candidate_id,
+                independent_validation_reports=raw_reports,
+            )
         elif args.project_action == "approve":
             result = pipeline.approve_model(
                 args.project_run_id, candidate_id=args.candidate_id,
                 approver=args.approver, approved=args.approve,
+                rationale=args.rationale, evidence_ids=args.evidence_id or [],
             )
         elif args.project_action == "resume":
             run_root = pipeline._run_root(args.project_run_id)
@@ -333,6 +357,25 @@ def main(argv=None):
     p.add_argument("--expected-inventory-sha256", required=True)
     p.add_argument("--confirm-selection", action="store_true", required=True,
                    help="affirm that this command records the requested selection; it does not grant scientific approval")
+    p=project_sub.add_parser(
+        "evidence-review",
+        help="build or refresh a source-aware Evidence Review package for one Project Run; invokes no Builder",
+    )
+    p.add_argument("project_run_id")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+    p=project_sub.add_parser(
+        "approve-evidence-owner",
+        help="record an explicit owner decision for a blocking Evidence Review item in this exact Project Run",
+    )
+    p.add_argument("project_run_id")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+    p.add_argument("--field-path", required=True)
+    p.add_argument("--selected-value-json", required=True)
+    p.add_argument("--approved-by", required=True)
+    p.add_argument("--rationale", required=True)
+    p.add_argument("--evidence-id", action="append", default=[])
     p=project_sub.add_parser(
         "generate-models",
         help="plan model recipes directly from the reviewed Project Run Manifest, invoke the registered Builder, and prepare candidates for explicit review",
@@ -434,9 +477,17 @@ def main(argv=None):
     p.add_argument("--project-profile"); p.add_argument("--integration-factory",help="optional existing Data_analysis API factory")
     p.add_argument("--data-analysis-project-root")
     p.add_argument("--data-analysis-source-root", help="exact Data_analysis Git checkout; required by the pinned PR #11 factory")
+    p=project_sub.add_parser(
+        "attach-validation-reports",
+        help="attach #169 independent Geometry/Topology PASS receipts to one registered candidate in this Project Run",
+    )
+    p.add_argument("project_run_id"); p.add_argument("--state-db",required=True); p.add_argument("--output-root",required=True)
+    p.add_argument("--candidate-id",required=True); p.add_argument("--reports-json-file",required=True)
     p=project_sub.add_parser("approve", help="explicitly approve and freeze a reviewed model candidate")
     p.add_argument("project_run_id"); p.add_argument("--state-db",required=True); p.add_argument("--output-root",required=True)
     p.add_argument("--candidate-id",required=True); p.add_argument("--approver",required=True)
+    p.add_argument("--rationale", help="specific reason for approving this exact validated candidate")
+    p.add_argument("--evidence-id", action="append", default=[], help="EvidenceRef ID from this same Project Run; repeat for multiple IDs")
     p.add_argument("--approve",action="store_true",required=True)
     p=project_sub.add_parser("resume", help="continue model and Mock workflow stages from persisted state")
     p.add_argument("project_run_id"); p.add_argument("--state-db",required=True); p.add_argument("--output-root",required=True)

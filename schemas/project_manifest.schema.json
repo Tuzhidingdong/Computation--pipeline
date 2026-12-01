@@ -43,7 +43,10 @@
           ]
         },
         "source_format": {
-          "const": "docx"
+          "enum": [
+            "docx",
+            "toml"
+          ]
         }
       },
       "additionalProperties": true
@@ -361,7 +364,64 @@
       "items": {
         "type": "object"
       }
+    },
+    "intake_source": {
+      "type": "object",
+      "required": [
+        "source_type",
+        "file_name",
+        "size_bytes",
+        "sha256"
+      ],
+      "properties": {
+        "source_type": {
+          "const": "owner_intake"
+        },
+        "file_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "profile_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "additionalProperties": true
     }
   },
-  "additionalProperties": true
+  "additionalProperties": true,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "project": {
+            "properties": {
+              "source_format": {
+                "const": "toml"
+              }
+            },
+            "required": [
+              "source_format"
+            ]
+          }
+        },
+        "required": [
+          "project"
+        ]
+      },
+      "then": {
+        "required": [
+          "intake_source"
+        ]
+      }
+    }
+  ]
 }

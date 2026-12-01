@@ -94,12 +94,568 @@ def _retained_manifest_source(
     return source_type, source_path, actual_sha
 
 
+
+
+def _adapt_model_recipe_dag_candidate_outputs(
+    dag_result: Mapping[str, Any],
+    *,
+    recipe: Mapping[str, Any],
+    output_dir: str | Path,
+) -> dict:
+    """Adapt only real typed structure outputs; never relabel a review-package JSON as a structure."""
+    from .scientific_planning.bundle import canonical_sha256
+
+    if dag_result.get("status") != "CANDIDATES_READY_FOR_REVIEW":
+        raise ValueError("only a CANDIDATES_READY_FOR_REVIEW DAG result can enter candidate handoff")
+    raw_candidates = dag_result.get("candidate_structures")
+    if not isinstance(raw_candidates, list) or not raw_candidates:
+        raise ValueError("DAG result has no candidate_structures array")
+
+    root = Path(output_dir).expanduser().resolve(strict=True)
+    refs = list(recipe.get("input_artifact_refs") or []) + list(recipe.get("source_artifact_refs") or [])
+    refs_by_id: dict[str, dict[str, Any]] = {}
+    for ref in refs:
+        if not isinstance(ref, Mapping):
+            raise ValueError("ModelRecipe Artifact ObjectRef is malformed")
+        artifact_id = str(ref.get("object_id") or "")
+        digest = str(ref.get("sha256") or "").lower()
+        if not artifact_id or ref.get("object_type") != "DataAnalysisArtifact" or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ValueError("ModelRecipe parent must be a SHA-bound DataAnalysisArtifact ObjectRef")
+        if artifact_id in refs_by_id and refs_by_id[artifact_id] != dict(ref):
+            raise ValueError(f"conflicting ModelRecipe Artifact references for {artifact_id!r}")
+        refs_by_id[artifact_id] = dict(ref)
+
+    steps = recipe.get("construction_steps")
+    if not isinstance(steps, list):
+        raise ValueError("ModelRecipe construction_steps are missing")
+    steps_by_id = {
+        str(step.get("step_id")): dict(step)
+        for step in steps if isinstance(step, Mapping) and step.get("step_id")
+    }
+    composition = recipe.get("composition")
+    if not isinstance(composition, Mapping) or not composition:
+        raise ValueError("ModelRecipe has no explicit composition to verify against the structure read-back")
+    normalized_composition = {}
+    for element, count in composition.items():
+        if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
+            raise ValueError(f"ModelRecipe composition count for {element!r} is not a positive integer")
+        normalized_composition[str(element)] = count
+    expected_atom_count = sum(normalized_composition.values())
+
+    topology = recipe.get("topology")
+    if not isinstance(topology, Mapping) or not isinstance(topology.get("bonds"), list):
+        raise ValueError("ModelRecipe has no explicit atom-indexed topology bond list for candidate review")
+
+    expected_validators = {"validate_candidate_geometry", "validate_candidate_topology"}
+    adapted = []
+    seen_ids = set()
+    for index, raw in enumerate(raw_candidates):
+        if not isinstance(raw, Mapping):
+            raise ValueError(f"candidate_structures[{index}] is not a typed output record")
+        candidate_id = str(raw.get("candidate_id") or "")
+        if not candidate_id or candidate_id in seen_ids:
+            raise ValueError("typed DAG candidate output is missing a unique candidate_id")
+        seen_ids.add(candidate_id)
+        if str(raw.get("candidate_state") or "").upper() not in {"CANDIDATE", "VALIDATED_CANDIDATE", "REVIEW_READY"}:
+            raise ValueError(f"{candidate_id}: typed output is not an unapproved review candidate")
+        if raw.get("data_type") != "structure_candidate":
+            raise ValueError(
+                f"{candidate_id}: DAG output data_type={raw.get('data_type')!r} is not an atomic structure_candidate; "
+                "review-candidate package JSON cannot be registered as a structure Artifact"
+            )
+        format_id = str(raw.get("format_id") or "")
+        if not format_id or "json" in format_id.casefold():
+            raise ValueError(f"{candidate_id}: typed output format is not a direct structure format")
+        raw_path = Path(str(raw.get("path") or "")).expanduser()
+        if not raw_path.is_file() or raw_path.is_symlink():
+            raise ValueError(f"{candidate_id}: typed candidate path is not a regular non-symlink structure file")
+        path = raw_path.resolve(strict=True)
+        try:
+            path.relative_to(root)
+        except ValueError as exc:
+            raise ValueError(f"{candidate_id}: typed candidate structure is outside the declared DAG output directory") from exc
+        structure_sha = _sha256(path).lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", str(raw.get("sha256") or "").lower()) or structure_sha != str(raw.get("sha256")).lower():
+            raise ValueError(f"{candidate_id}: typed candidate structure bytes do not match its output SHA-256")
+
+        validation = raw.get("validation")
+        if not isinstance(validation, Mapping) or validation.get("status") != "PASS":
+            raise ValueError(f"{candidate_id}: DAG output validation is not PASS")
+        provenance = raw.get("provenance")
+        if not isinstance(provenance, Mapping):
+            raise ValueError(f"{candidate_id}: DAG output provenance is missing")
+        step_id = str(provenance.get("step_id") or "")
+        step = steps_by_id.get(step_id)
+        if step is None or str(step.get("operation_id") or "") != str(provenance.get("operation_id") or ""):
+            raise ValueError(f"{candidate_id}: output provenance does not resolve to one exact ModelRecipe step")
+        parameters = dict(step.get("parameters") or {})
+        if canonical_sha256(parameters) != str(provenance.get("parameters_sha256") or ""):
+            raise ValueError(f"{candidate_id}: step parameter fingerprint differs from the immutable ModelRecipe")
+        operation_version = str(provenance.get("operation_version") or "")
+        provider_id = str(provenance.get("provider_id") or "")
+        if not provider_id or not operation_version:
+            raise ValueError(f"{candidate_id}: registered provider/operation version provenance is incomplete")
+
+        independent_reports = raw.get("independent_validation_reports")
+        if not isinstance(independent_reports, list):
+            raise ValueError(f"{candidate_id}: independent_validation_reports is missing")
+        reports_by_id = {}
+        report_source_ids = None
+        builder_request_ids = set()
+        candidate_definition_hashes = set()
+        for report in independent_reports:
+            if not isinstance(report, Mapping):
+                raise ValueError(f"{candidate_id}: independent validator receipt is not an object")
+            validator_id = str(report.get("validator_id") or "")
+            if validator_id not in expected_validators or validator_id in reports_by_id:
+                continue
+            if report.get("status") != "PASS" or str(report.get("candidate_id") or "") != candidate_id:
+                raise ValueError(f"{candidate_id}: {validator_id} did not PASS this exact candidate")
+            if str((report.get("output_sha256s") or {}).get("builder_structure") or "").lower() != structure_sha:
+                raise ValueError(f"{candidate_id}: {validator_id} did not validate the exact structure output bytes")
+            source_ids = sorted({
+                str(value) for value in (report.get("input_ids") or {}).get("source_artifact_ids", []) if str(value)
+            })
+            if not source_ids:
+                raise ValueError(f"{candidate_id}: {validator_id} report has no source Artifact lineage")
+            if report_source_ids is None:
+                report_source_ids = source_ids
+            elif report_source_ids != source_ids:
+                raise ValueError(f"{candidate_id}: Geometry and Topology reports have different source Artifact lineage")
+            request_id = str(report.get("builder_request_id") or "")
+            candidate_sha = str((report.get("input_sha256s") or {}).get("candidate") or "").lower()
+            if not request_id or not re.fullmatch(r"[0-9a-f]{64}", candidate_sha):
+                raise ValueError(f"{candidate_id}: {validator_id} report does not pin the Builder request/candidate definition")
+            builder_request_ids.add(request_id)
+            candidate_definition_hashes.add(candidate_sha)
+            reports_by_id[validator_id] = dict(report)
+        if set(reports_by_id) != expected_validators:
+            raise ValueError(f"{candidate_id}: both independent Geometry and Topology PASS reports are required")
+        if len(builder_request_ids) != 1 or len(candidate_definition_hashes) != 1:
+            raise ValueError(f"{candidate_id}: Geometry and Topology reports do not share candidate/Builder identity")
+        source_ids = report_source_ids or []
+        missing_parents = sorted(set(source_ids) - set(refs_by_id))
+        if missing_parents:
+            raise ValueError(f"{candidate_id}: validator reports reference ModelRecipe parents that are not declared: {missing_parents}")
+        source_artifacts = [
+            {"artifact_id": artifact_id, "sha256": refs_by_id[artifact_id]["sha256"],
+             "object_type": "DataAnalysisArtifact"}
+            for artifact_id in source_ids
+        ]
+        adapted.append({
+            "candidate_id": candidate_id,
+            "path": str(path),
+            "sha256": structure_sha,
+            "format_id": format_id,
+            "builder_id": provider_id,
+            "builder_version": operation_version,
+            "parameters": parameters,
+            "random_seed": parameters.get("random_seed"),
+            "source_artifacts": source_artifacts,
+            "validation": dict(validation),
+            "atom_count": expected_atom_count,
+            "composition": normalized_composition,
+            "topology": deepcopy(dict(topology)),
+            "topology_path": raw.get("topology_path"),
+            "independent_validation_reports": [
+                reports_by_id["validate_candidate_geometry"],
+                reports_by_id["validate_candidate_topology"],
+            ],
+            "candidate_sha256": next(iter(candidate_definition_hashes)),
+            "builder_request_id": next(iter(builder_request_ids)),
+            "dag_output_id": raw.get("output_id"),
+            "dag_output_provenance": deepcopy(dict(provenance)),
+        })
+
+    if not adapted:
+        raise ValueError("typed ModelRecipe DAG produced no structure-backed candidates")
+    return {
+        "status": "STRUCTURES_BUILT",
+        "candidate_structures": adapted,
+        "provenance": {
+            **dict(dag_result.get("provenance") or {}),
+            "dag_dispatcher_status": "CANDIDATES_READY_FOR_REVIEW",
+            "dag_step_receipts": deepcopy(dag_result.get("step_receipts") or []),
+            "dag_step_states": deepcopy(dag_result.get("step_states") or {}),
+            "dag_raw_candidate_structures": deepcopy(raw_candidates),
+            "scientific_approval": False,
+        },
+        "diagnostics": deepcopy(dag_result.get("diagnostics") or []),
+    }
+
+
+def _build_model_recipe_external_inputs(
+    recipe: Mapping[str, Any],
+    *,
+    project_run_id: str,
+    manifest: Mapping[str, Any],
+    ingest_outputs: Mapping[str, Any],
+    evidence_review_outputs: Mapping[str, Any],
+    planning_input: Mapping[str, Any],
+    data_analysis_api,
+    data_analysis_project_root: str | Path | None,
+) -> dict[str, dict[str, Any]]:
+    """Resolve the exact #170 DAG external EvidenceRef and Data_analysis inputs for one Run."""
+    if recipe.get("schema_version") != "1.1.0":
+        raise ValueError("typed DAG external inputs are only built for ModelRecipe 1.1.0")
+    if str(recipe.get("project_run_id") or "") != project_run_id:
+        raise ValueError("ModelRecipe project_run_id does not match the executing Project Run")
+    project = planning_input.get("project") if isinstance(planning_input.get("project"), Mapping) else {}
+    if str(project.get("project_run_id") or "") != project_run_id:
+        raise ValueError("Manifest Planning Input belongs to a different Project Run")
+
+    source_type, source_path, source_sha = _retained_manifest_source(manifest, ingest_outputs)
+    reviewed_type = str(evidence_review_outputs.get("evidence_review_source_type") or "")
+    reviewed_sha = str(evidence_review_outputs.get("evidence_review_source_sha256") or "").lower()
+    if reviewed_type != source_type or reviewed_sha != source_sha:
+        raise ValueError("completed Evidence Review does not pin the same retained source type/SHA as this Run")
+
+    raw_evidence_refs = recipe.get("source_evidence_refs")
+    if not isinstance(raw_evidence_refs, list):
+        raise ValueError("ModelRecipe source_evidence_refs must be an array")
+    evidence_by_id: dict[str, dict[str, Any]] = {}
+    for ref in raw_evidence_refs:
+        if not isinstance(ref, Mapping):
+            raise ValueError("ModelRecipe source_evidence_refs contains a malformed EvidenceRef")
+        evidence_id = str(ref.get("evidence_id") or "")
+        if not evidence_id:
+            raise ValueError("ModelRecipe EvidenceRef has no evidence_id")
+        if evidence_id in evidence_by_id and evidence_by_id[evidence_id] != dict(ref):
+            raise ValueError(f"ModelRecipe EvidenceRef ID {evidence_id!r} is ambiguous")
+        evidence_by_id[evidence_id] = dict(ref)
+
+    raw_planning_refs = planning_input.get("evidence_refs")
+    if not isinstance(raw_planning_refs, list):
+        raise ValueError("same-Run Manifest Planning Input has no EvidenceRef array")
+    planning_evidence_by_id = {
+        str(ref.get("evidence_id")): dict(ref)
+        for ref in raw_planning_refs
+        if isinstance(ref, Mapping) and ref.get("evidence_id")
+    }
+
+    artifact_by_id: dict[str, dict[str, Any]] = {}
+    for key in ("input_artifact_refs", "source_artifact_refs"):
+        values = recipe.get(key) or []
+        if not isinstance(values, list):
+            raise ValueError(f"ModelRecipe {key} must be an array")
+        for ref in values:
+            if not isinstance(ref, Mapping):
+                raise ValueError(f"ModelRecipe {key} contains a malformed ObjectRef")
+            artifact_id = str(ref.get("object_id") or "")
+            if not artifact_id:
+                raise ValueError(f"ModelRecipe {key} contains an ObjectRef without object_id")
+            if ref.get("object_type") != "DataAnalysisArtifact":
+                raise ValueError(f"ModelRecipe Artifact {artifact_id!r} is not a DataAnalysisArtifact ObjectRef")
+            if artifact_id in artifact_by_id and artifact_by_id[artifact_id] != dict(ref):
+                raise ValueError(f"conflicting ModelRecipe Artifact ObjectRefs share object_id {artifact_id!r}")
+            artifact_by_id[artifact_id] = dict(ref)
+
+    bindings: dict[tuple[str, str], dict[str, Any]] = {}
+    steps = recipe.get("construction_steps")
+    if not isinstance(steps, list) or not steps:
+        raise ValueError("ModelRecipe 1.1.0 requires a non-empty construction_steps array")
+    for step in steps:
+        if not isinstance(step, Mapping):
+            raise ValueError("ModelRecipe construction_steps contains a malformed step")
+        input_bindings = step.get("input_bindings") or []
+        if not isinstance(input_bindings, list):
+            raise ValueError(f"{step.get('step_id')}: input_bindings must be an array")
+        for binding in input_bindings:
+            if not isinstance(binding, Mapping):
+                raise ValueError(f"{step.get('step_id')}: input binding must be an object")
+            kind = str(binding.get("source_kind") or "")
+            if kind not in {"MANIFEST_EVIDENCE", "DATA_ANALYSIS_ARTIFACT"}:
+                continue
+            source_ref = str(binding.get("source_ref") or "")
+            if not source_ref:
+                raise ValueError(f"{step.get('step_id')}: external input source_ref is missing")
+            key = (kind, source_ref)
+            contract = {
+                "data_type": str(binding.get("data_type") or ""),
+                "format_id": str(binding.get("expected_format_id") or ""),
+                "schema_version": binding.get("expected_schema_version"),
+                "expected_sha256": str(binding.get("expected_sha256") or "").lower(),
+            }
+            if not contract["data_type"] or not contract["format_id"]:
+                raise ValueError(f"{step.get('step_id')}: external input requires declared data_type and expected_format_id")
+            if key in bindings and bindings[key] != contract:
+                raise ValueError(f"external source {source_ref!r} has conflicting DAG input contracts")
+            bindings[key] = contract
+
+    external_inputs: dict[str, dict[str, Any]] = {}
+    for (kind, source_ref), contract in bindings.items():
+        if kind == "MANIFEST_EVIDENCE":
+            ref = evidence_by_id.get(source_ref)
+            planning_ref = planning_evidence_by_id.get(source_ref)
+            if ref is None or planning_ref is None or ref != planning_ref:
+                raise ValueError(f"Manifest EvidenceRef {source_ref!r} is not present unchanged in both the ModelRecipe and same-Run Planning Input")
+            if (str(ref.get("source_type") or "") != source_type
+                    or str(ref.get("source_sha256") or "").lower() != source_sha
+                    or not isinstance(ref.get("locator"), Mapping)
+                    or not ref["locator"].get("kind") or ref["locator"].get("value") in (None, "")):
+                raise ValueError(f"Manifest EvidenceRef {source_ref!r} does not pin the exact retained {source_type} source and a usable locator")
+            if contract["expected_sha256"] and contract["expected_sha256"] != source_sha:
+                raise ValueError(f"Manifest EvidenceRef {source_ref!r} differs from the DAG's expected source SHA-256")
+            external_inputs[source_ref] = {
+                "verified": True,
+                "evidence_id": source_ref,
+                "project_run_id": project_run_id,
+                "source_type": source_type,
+                "source_uri": str(ref.get("source_uri") or source_path.name),
+                "source_sha256": source_sha,
+                "sha256": source_sha,
+                "locator": deepcopy(dict(ref["locator"])),
+                "path": str(source_path),
+                "data_type": contract["data_type"],
+                "format_id": contract["format_id"],
+                "schema_version": str(contract["schema_version"] or "1.0.0"),
+            }
+            continue
+
+        ref = artifact_by_id.get(source_ref)
+        if ref is None:
+            raise ValueError(f"Data_analysis Artifact {source_ref!r} is not declared in this Run's ModelRecipe")
+        artifact_sha = str(ref.get("sha256") or "").lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", artifact_sha):
+            raise ValueError(f"Data_analysis Artifact {source_ref!r} has no valid SHA-256")
+        if contract["expected_sha256"] and contract["expected_sha256"] != artifact_sha:
+            raise ValueError(f"Data_analysis Artifact {source_ref!r} differs from the DAG's expected SHA-256")
+        ref_run = str(ref.get("project_run_id") or "")
+        if ref_run and ref_run != project_run_id:
+            raise ValueError(f"Data_analysis Artifact {source_ref!r} is explicitly owned by another Project Run")
+        if data_analysis_project_root is None:
+            raise ValueError("the existing Data_analysis project root is required to resolve ModelRecipe Artifact inputs")
+        if not callable(getattr(data_analysis_api, "resolve_artifact_path", None)):
+            raise ValueError("Data_analysis resolve_artifact_path API is required for ModelRecipe Artifact inputs")
+        artifact_root = Path(data_analysis_project_root).expanduser().resolve(strict=True)
+        raw_path = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), source_ref)).expanduser()
+        if raw_path.is_symlink():
+            raise ValueError(f"Data_analysis Artifact {source_ref!r} resolved to a symlink")
+        artifact_path = raw_path.resolve(strict=True)
+        if not artifact_path.is_file() or _sha256(artifact_path).lower() != artifact_sha:
+            raise ValueError(f"Data_analysis Artifact {source_ref!r} bytes do not match the immutable ModelRecipe ObjectRef SHA")
+        external_inputs[source_ref] = {
+            "verified": True,
+            "artifact_id": source_ref,
+            "object_type": "DataAnalysisArtifact",
+            "project_run_id": project_run_id,
+            "sha256": artifact_sha,
+            "path": str(artifact_path),
+            "uri": artifact_path.as_uri(),
+            "artifact_schema_version": str(ref.get("schema_version") or ""),
+            "artifact_format_id": ref.get("format_id"),
+            "data_type": contract["data_type"],
+            "format_id": contract["format_id"],
+            "schema_version": str(contract["schema_version"] or ref.get("schema_version") or "1.0.0"),
+        }
+
+    return external_inputs
+
+
 def _write_json(path: str | Path, payload: Any) -> Path:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(payload, ensure_ascii=False, indent=2, default=str) + "\n",
                       encoding="utf-8")
     return target
+
+
+def _build_candidate_validation_receipt(
+    *,
+    project_id: str,
+    project_run_id: str,
+    run_root: str | Path,
+    candidate_id: str,
+    artifact_id: str,
+    structure_path: str | Path,
+    structure_sha256: str,
+    source_artifact_ids: Sequence[str],
+    independent_validation_reports: Sequence[Mapping[str, Any]],
+    manifest_sha256: str,
+    structure_inventory_sha256: str,
+    structure_selection_sha256: str,
+    model_recipe_id: str,
+    model_recipe_sha256: str,
+    receipt_path: str | Path,
+) -> dict:
+    """Re-open #169 Geometry/Topology report bytes and bind them to one Run/Artifact."""
+    from .scientific_planning.bundle import canonical_sha256
+
+    root = Path(run_root).expanduser().resolve(strict=True)
+    raw_structure = Path(structure_path).expanduser()
+    if raw_structure.is_symlink():
+        raise ValueError("candidate structure must not be a symlink")
+    structure = raw_structure.resolve(strict=True)
+    if not structure.is_file():
+        raise ValueError("candidate structure must be a regular non-symlink file")
+    actual_structure_sha = _sha256(structure).lower()
+    expected_structure_sha = str(structure_sha256 or "").lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_structure_sha) or actual_structure_sha != expected_structure_sha:
+        raise ValueError("registered candidate Artifact bytes do not match the expected structure SHA-256")
+
+    required_context = {
+        "manifest_sha256": manifest_sha256,
+        "structure_inventory_sha256": structure_inventory_sha256,
+        "structure_selection_sha256": structure_selection_sha256,
+        "model_recipe_sha256": model_recipe_sha256,
+    }
+    for name, digest in required_context.items():
+        if not re.fullmatch(r"[0-9a-f]{64}", str(digest or "").lower()):
+            raise ValueError(f"{name} is missing or not a SHA-256 digest")
+    if not project_id or not project_run_id or not candidate_id or not artifact_id or not model_recipe_id:
+        raise ValueError("Project, Run, candidate, Artifact and ModelRecipe identities are required")
+
+    source_ids = sorted({str(value) for value in source_artifact_ids if str(value)})
+    if not source_ids:
+        raise ValueError("independent validation requires at least one resolved source Artifact ID")
+    if not isinstance(independent_validation_reports, Sequence) or isinstance(independent_validation_reports, (str, bytes)):
+        raise ValueError("independent_validation_reports must be an array of immutable report receipts")
+
+    expected_validators = {"validate_candidate_geometry", "validate_candidate_topology"}
+    seen: dict[str, dict[str, Any]] = {}
+    candidate_hashes: set[str] = set()
+    builder_request_ids: set[str] = set()
+    for raw_receipt in independent_validation_reports:
+        if not isinstance(raw_receipt, Mapping):
+            raise ValueError("independent validation report receipt must be an object")
+        validator_id = str(raw_receipt.get("validator_id") or "")
+        if validator_id not in expected_validators:
+            continue
+        if validator_id in seen:
+            raise ValueError(f"duplicate independent validation report: {validator_id}")
+        if raw_receipt.get("status") != "PASS":
+            raise ValueError(f"{validator_id} did not return PASS")
+        report_path_value = raw_receipt.get("report_path")
+        report_file_sha = str(raw_receipt.get("report_file_sha256") or "").lower()
+        report_id = str(raw_receipt.get("report_id") or "")
+        output_report_sha = str(raw_receipt.get("output_report_sha256") or "").lower()
+        if not isinstance(report_path_value, str) or not report_path_value.strip():
+            raise ValueError(f"{validator_id} report_path is missing")
+        if not re.fullmatch(r"[0-9a-f]{64}", report_file_sha):
+            raise ValueError(f"{validator_id} report_file_sha256 is missing or malformed")
+        if not report_id or not re.fullmatch(r"[0-9a-f]{64}", output_report_sha):
+            raise ValueError(f"{validator_id} immutable report identity/digest is missing")
+
+        raw_report_path = Path(report_path_value).expanduser()
+        if raw_report_path.is_symlink():
+            raise ValueError(f"{validator_id} report must not be a symlink")
+        report_path = raw_report_path.resolve(strict=True)
+        if not report_path.is_file():
+            raise ValueError(f"{validator_id} report must be a regular non-symlink file")
+        try:
+            report_path.relative_to(root)
+        except ValueError as exc:
+            raise ValueError(f"{validator_id} report is outside this Project Run; cross-Run report reuse is prohibited") from exc
+        report_bytes = report_path.read_bytes()
+        actual_report_file_sha = hashlib.sha256(report_bytes).hexdigest()
+        if actual_report_file_sha != report_file_sha:
+            raise ValueError(f"{validator_id} report file SHA-256 mismatch")
+        try:
+            report = json.loads(report_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"{validator_id} report is not valid UTF-8 JSON") from exc
+        if not isinstance(report, Mapping):
+            raise ValueError(f"{validator_id} report file must contain a JSON object")
+        if report.get("schema_version") != "StructureValidationReport/1.0.0":
+            raise ValueError(f"{validator_id} report schema version is unsupported")
+        if report.get("validator_id") != validator_id or report.get("operation_id") != validator_id:
+            raise ValueError(f"{validator_id} report identity does not match its receipt")
+        if report.get("status") != "PASS":
+            raise ValueError(f"{validator_id} persisted report does not have PASS status")
+        if report.get("report_id") != report_id:
+            raise ValueError(f"{validator_id} report_id does not match the immutable report file")
+        report_body = dict(report)
+        report_body.pop("output_report_sha256", None)
+        if canonical_sha256(report_body) != output_report_sha:
+            raise ValueError(f"{validator_id} output_report_sha256 does not match report content")
+        report_identity_body = dict(report)
+        report_identity_body.pop("report_id", None)
+        report_identity_body.pop("output_report_sha256", None)
+        expected_report_id = "validation-report-" + canonical_sha256(report_identity_body)[:24]
+        if expected_report_id != report_id:
+            raise ValueError(f"{validator_id} report_id does not match canonical report identity")
+
+        if str(raw_receipt.get("candidate_id") or "") != candidate_id:
+            raise ValueError(f"{validator_id} receipt belongs to a different candidate")
+        if str(report.get("candidate_id") or "") != candidate_id:
+            raise ValueError(f"{validator_id} persisted report belongs to a different candidate")
+        input_ids = report.get("input_ids") if isinstance(report.get("input_ids"), Mapping) else {}
+        provenance = report.get("provenance") if isinstance(report.get("provenance"), Mapping) else {}
+        report_source_ids = sorted({str(x) for x in input_ids.get("source_artifact_ids", []) if str(x)})
+        provenance_source_ids = sorted({str(x) for x in provenance.get("source_artifact_ids", []) if str(x)})
+        if report_source_ids != source_ids or provenance_source_ids != source_ids:
+            raise ValueError(f"{validator_id} report source Artifact IDs do not match this candidate's registered parents")
+        if str(input_ids.get("candidate_id") or "") != candidate_id or str(provenance.get("candidate_id") or "") != candidate_id:
+            raise ValueError(f"{validator_id} report candidate lineage is incomplete")
+        builder_request_id = str(report.get("builder_request_id") or "")
+        if not builder_request_id or str(input_ids.get("builder_request_id") or "") != builder_request_id:
+            raise ValueError(f"{validator_id} report has no stable Builder request lineage")
+        if str(provenance.get("builder_request_id") or "") != builder_request_id:
+            raise ValueError(f"{validator_id} report Builder request lineage conflicts")
+        input_hashes = report.get("input_sha256s") if isinstance(report.get("input_sha256s"), Mapping) else {}
+        candidate_sha = str(input_hashes.get("candidate") or "").lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", candidate_sha):
+            raise ValueError(f"{validator_id} report does not pin the candidate definition SHA-256")
+        output_hashes = report.get("output_sha256s") if isinstance(report.get("output_sha256s"), Mapping) else {}
+        if str(output_hashes.get("builder_structure") or "").lower() != expected_structure_sha:
+            raise ValueError(f"{validator_id} report is not bound to the exact registered candidate Artifact bytes")
+
+        candidate_hashes.add(candidate_sha)
+        builder_request_ids.add(builder_request_id)
+        seen[validator_id] = {
+            "validator_id": validator_id,
+            "status": "PASS",
+            "candidate_id": candidate_id,
+            "report_path": str(report_path),
+            "report_file_sha256": actual_report_file_sha,
+            "report_id": report_id,
+            "output_report_sha256": output_report_sha,
+            "candidate_sha256": candidate_sha,
+            "builder_request_id": builder_request_id,
+            "builder_structure_sha256": expected_structure_sha,
+            "source_artifact_ids": source_ids,
+        }
+
+    if set(seen) != expected_validators:
+        missing = sorted(expected_validators - set(seen))
+        raise ValueError("both independent Geometry and Topology PASS reports are required; missing: " + ", ".join(missing))
+    if len(candidate_hashes) != 1 or len(builder_request_ids) != 1:
+        raise ValueError("Geometry and Topology reports do not describe the same candidate definition and Builder request")
+
+    payload = {
+        "schema_version": "ProjectCandidateValidationReceipt/1.0.0",
+        "project_id": project_id,
+        "project_run_id": project_run_id,
+        "manifest_sha256": str(manifest_sha256).lower(),
+        "structure_inventory_sha256": str(structure_inventory_sha256).lower(),
+        "structure_selection_sha256": str(structure_selection_sha256).lower(),
+        "model_recipe_id": model_recipe_id,
+        "model_recipe_sha256": str(model_recipe_sha256).lower(),
+        "candidate_id": candidate_id,
+        "artifact_id": artifact_id,
+        "candidate_artifact_sha256": expected_structure_sha,
+        "source_artifact_ids": source_ids,
+        "candidate_definition_sha256": next(iter(candidate_hashes)),
+        "builder_request_id": next(iter(builder_request_ids)),
+        "validator_reports": [seen[key] for key in ("validate_candidate_geometry", "validate_candidate_topology")],
+        "status": "PASS",
+    }
+    payload["receipt_sha256"] = canonical_sha256(payload)
+
+    destination = Path(receipt_path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+    if destination.is_symlink():
+        raise FileExistsError("candidate validation receipt path must not be a symlink")
+    if destination.exists():
+        if destination.read_text(encoding="utf-8") != serialized:
+            raise FileExistsError("candidate validation receipt already exists with different content")
+    else:
+        destination.write_text(serialized, encoding="utf-8")
+        destination.chmod(0o444)
+    payload["receipt_path"] = str(destination.resolve())
+    payload["receipt_file_sha256"] = _sha256(destination)
+    return payload
 
 
 def _load_json(path: str | Path) -> Any:
@@ -888,6 +1444,394 @@ class ProjectPipeline:
                 outputs={"manifest_path": str(path), "manifest_sha256": _sha256(path)})
         return self.status(run_id)
 
+    def build_manifest_evidence_review(
+        self, run_id: str, *, capability_routes: Mapping[str, Any] | None = None,
+    ) -> dict:
+        """Build and persist the deterministic Evidence Review package for this exact Project Run.
+
+        The package is read-only with respect to approvals and scientific choices. Its
+        immutable file reference and digest are recorded in the existing EVIDENCE_REVIEW
+        lifecycle stage. A blocked or stale package never authorizes Builder execution.
+        """
+        from .scientific_planning.bundle import canonical_sha256
+        from .scientific_planning.manifest_adapter import adapt_manifest_for_scientific_planning
+        from .scientific_planning.manifest_evidence_review import build_manifest_evidence_review
+
+        def blocked(category: str, code: str, message: str, *, field_path: str = "evidence_review") -> dict:
+            diagnostic = {
+                "code": code, "category": category, "field_path": field_path,
+                "message": message, "project_run_id": run_id,
+            }
+            result = {
+                "status": "EVIDENCE_REVIEW_BLOCKED",
+                "project_run_id": run_id,
+                "gate": {
+                    "status": "EVIDENCE_REVIEW_BLOCKED", "ready": False,
+                    "blockers": [{
+                        "category": category, "field_path": field_path, "reason": message,
+                    }],
+                    "downstream_implementation_blockers": [],
+                },
+                "diagnostics": [diagnostic],
+                "no_builder_invoked": True, "no_artifact_registered": True,
+                "workflow_created": False, "calculation_plan_created": False,
+            }
+            try:
+                stage = self.lifecycle.stage(run_id, "EVIDENCE_REVIEW")
+                if (
+                    _stage_status(self.lifecycle, run_id, "PLAN_COMPILE") == "COMPLETED"
+                    and stage.get("status") in {"RUNNING", "BLOCKED", "COMPLETED"}
+                ):
+                    outputs = dict(stage.get("outputs") or {})
+                    outputs.update({
+                        "evidence_review_status": "EVIDENCE_REVIEW_BLOCKED",
+                        "evidence_review_diagnostics": [diagnostic],
+                    })
+                    self.lifecycle.transition(
+                        run_id, "EVIDENCE_REVIEW", "BLOCKED",
+                        inputs=stage.get("inputs") or {}, outputs=outputs, error=message,
+                    )
+            except (KeyError, RuntimeError, ValueError):
+                pass
+            return result
+
+        try:
+            info = self.lifecycle.run_info(run_id)
+            project_id = str(info.get("project_id") or "")
+            run_root = self._run_root(run_id)
+            manifest_path = run_root / "manifest.json"
+            if not manifest_path.is_file():
+                return blocked(
+                    "SOURCE_EVIDENCE_MISSING", "RUN_MANIFEST_NOT_PERSISTED",
+                    f"Project Run Manifest is missing: {manifest_path}",
+                )
+            manifest_bytes = manifest_path.read_bytes()
+            try:
+                manifest = json.loads(manifest_bytes.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                return blocked(
+                    "SOURCE_EVIDENCE_MISSING", "RUN_MANIFEST_INVALID",
+                    f"Project Run Manifest is not valid UTF-8 JSON: {type(exc).__name__}",
+                )
+            if not isinstance(manifest, Mapping):
+                return blocked(
+                    "SOURCE_EVIDENCE_MISSING", "RUN_MANIFEST_NOT_OBJECT",
+                    "Project Run Manifest must be a JSON object.",
+                )
+            if canonical_sha256(manifest) != canonical_sha256(info.get("manifest") or {}):
+                return blocked(
+                    "SOURCE_CONFLICT", "LIFECYCLE_MANIFEST_MISMATCH",
+                    "The retained Manifest bytes differ from the Manifest snapshot in ProjectLifecycle.",
+                )
+            manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+
+            ingest_stage = self.lifecycle.stage(run_id, "DOCX_INGEST")
+            ingest_outputs = ingest_stage.get("outputs") or {}
+            try:
+                source_type, source_path, source_sha = _retained_manifest_source(manifest, ingest_outputs)
+            except (OSError, TypeError, ValueError) as exc:
+                source_key = "intake_source" if isinstance(manifest.get("intake_source"), Mapping) else "source_document"
+                return blocked(
+                    "SOURCE_CONFLICT", "RETAINED_SOURCE_IDENTITY_INVALID",
+                    f"{type(exc).__name__}: {exc}",
+                    field_path=source_key,
+                )
+
+            planning_input = adapt_manifest_for_scientific_planning(
+                manifest, project_id=project_id, project_run_id=run_id,
+                manifest_sha256=manifest_sha,
+            )
+            if not isinstance(planning_input, Mapping):
+                return blocked(
+                    "IMPLEMENTATION_GAP", "MANIFEST_ADAPTER_INVALID_OUTPUT",
+                    "Manifest adapter did not return a mapping.",
+                )
+            planning_input = dict(planning_input)
+            identity = planning_input.get("project") or {}
+            provenance = planning_input.get("provenance") or {}
+            if (
+                planning_input.get("schema_version") != "manifest-planning-input/v1"
+                or str(identity.get("project_id") or "") != project_id
+                or str(identity.get("project_run_id") or "") != run_id
+                or str(provenance.get("manifest_sha256") or "").lower() != manifest_sha
+                or str(provenance.get("source_document_sha256") or "").lower() != source_sha
+                or str(provenance.get("source_type") or "") != source_type
+            ):
+                return blocked(
+                    "SOURCE_CONFLICT", "MANIFEST_ADAPTER_LINEAGE_MISMATCH",
+                    "Manifest adapter output does not match the exact Project ID, Project Run ID, Manifest bytes and retained source SHA.",
+                )
+
+            review_stage = self.lifecycle.stage(run_id, "EVIDENCE_REVIEW")
+            stage_outputs = review_stage.get("outputs") or {}
+            raw_owner_approvals = stage_outputs.get("owner_approvals", [])
+            # A matching Manifest/DOCX digest alone is not sufficient to reuse an
+            # approval from an unrelated Run. Cross-Run transfer is accepted only
+            # through _inherit_source_identity_owner_approvals(), which rewrites
+            # the child identity after verifying the direct parent/source lineage.
+            owner_approvals = [
+                dict(item) for item in raw_owner_approvals
+                if isinstance(item, Mapping)
+                and str(item.get("project_run_id") or "") == run_id
+            ] if isinstance(raw_owner_approvals, list) else []
+            planning_input["owner_approvals"] = owner_approvals
+
+            # Lifecycle approvals are accepted only after the existing Dossier,
+            # immutable revision, parent/child and source-EvidenceRef checks pass.
+            approved_decisions = []
+            decision_rows = self.lifecycle.approved_scientific_decisions_for_revision(run_id)
+            decision_evidence_refs = list(planning_input.get("decision_evidence_refs") or [])
+            decision_refs_by_id = {
+                str(item.get("evidence_id")): item
+                for item in decision_evidence_refs
+                if isinstance(item, Mapping) and item.get("evidence_id")
+            }
+            manifest_evidence_refs = {
+                str(item.get("evidence_id")): item
+                for item in planning_input.get("evidence_refs", [])
+                if isinstance(item, Mapping) and item.get("evidence_id")
+            }
+            if decision_rows:
+                from .scientific_planning.planning_orchestrator import _lifecycle_decision_to_task2_record
+                for row in decision_rows:
+                    record = dict(_lifecycle_decision_to_task2_record(self, run_id, row))
+                    # The helper above validates the actual parent revision,
+                    # immutable Dossier, approval, selected option and every
+                    # source EvidenceRef. Bind that record to this exact child
+                    # Run and expose those already-validated Dossier refs to
+                    # the PR #61 validator; they remain references, not copies
+                    # of literature content or new Evidence registry entries.
+                    record["applicable_scope"] = f"Project Run {run_id}"
+                    nested_decision = record.get("decision_record")
+                    if isinstance(nested_decision, Mapping):
+                        nested_decision = dict(nested_decision)
+                        nested_decision["applicable_scope"] = f"Project Run {run_id}"
+                        record["decision_record"] = nested_decision
+                    for ref in record.get("source_evidence_refs", []):
+                        if not isinstance(ref, Mapping) or not ref.get("evidence_id"):
+                            raise ValueError("validated Lifecycle DecisionRecord contains a malformed source EvidenceRef")
+                        evidence_id = str(ref["evidence_id"])
+                        current = manifest_evidence_refs.get(evidence_id)
+                        if current is not None and canonical_sha256(current) != canonical_sha256(ref):
+                            raise ValueError(
+                                f"DecisionRecord EvidenceRef {evidence_id!r} conflicts with a Frozen-DOCX EvidenceRef"
+                            )
+                        current = decision_refs_by_id.get(evidence_id)
+                        if current is not None:
+                            if canonical_sha256(current) != canonical_sha256(ref):
+                                raise ValueError(
+                                    f"DecisionRecord EvidenceRef {evidence_id!r} conflicts with another Dossier EvidenceRef"
+                                )
+                            continue
+                        decision_refs_by_id[evidence_id] = dict(ref)
+                        decision_evidence_refs.append(dict(ref))
+                    approved_decisions.append(record)
+            # Dossier EvidenceRefs stay in a separate, Run-local view. The PR #61
+            # Manifest evidence_refs array remains exclusively SHA-bound to the
+            # retained source and is never polluted with literature source hashes.
+            planning_input["decision_evidence_refs"] = decision_evidence_refs
+            planning_input["approved_decisions"] = approved_decisions
+
+            package = build_manifest_evidence_review(
+                manifest, planning_input,
+                expected_manifest_sha256=manifest_sha,
+                expected_source_sha256=source_sha,
+                source_type=source_type,
+                capability_routes=capability_routes,
+            )
+            if not isinstance(package, Mapping):
+                return blocked(
+                    "IMPLEMENTATION_GAP", "EVIDENCE_REVIEW_API_INVALID_OUTPUT",
+                    "build_manifest_evidence_review did not return a mapping.",
+                )
+            package = dict(package)
+            package_gate = package.get("gate")
+            package_lineage = package.get("source_lineage")
+            if not isinstance(package_gate, Mapping) or not isinstance(package_lineage, Mapping):
+                return blocked(
+                    "IMPLEMENTATION_GAP", "EVIDENCE_REVIEW_PACKAGE_INCOMPLETE",
+                    "Evidence Review package is missing its structured gate or source lineage.",
+                )
+            if (
+                str(package_lineage.get("manifest_sha256") or "").lower() != manifest_sha
+                or str(package_lineage.get("source_sha256") or "").lower() != source_sha
+                or str(package_lineage.get("source_type") or "") != source_type
+                or str((package.get("project") or {}).get("project_id") or "") != project_id
+                or str((package.get("project") or {}).get("project_run_id") or "") != run_id
+            ):
+                return blocked(
+                    "SOURCE_CONFLICT", "EVIDENCE_REVIEW_PACKAGE_LINEAGE_MISMATCH",
+                    "Evidence Review package identity or source SHA does not match this Project Run.",
+                )
+            package_id = str(package.get("package_id") or "")
+            package_sha = str(package.get("evidence_review_package_sha256") or "")
+            if not package_id or not re.fullmatch(r"[0-9a-fA-F]{64}", package_sha):
+                return blocked(
+                    "IMPLEMENTATION_GAP", "EVIDENCE_REVIEW_PACKAGE_DIGEST_MISSING",
+                    "Evidence Review package must include a stable package_id and 64-character package SHA-256.",
+                )
+
+            package_dir = run_root / "evidence_review_packages"
+            package_dir.mkdir(parents=True, exist_ok=True)
+            package_path = package_dir / f"{package_id}.json"
+            markdown_path = package_dir / f"{package_id}.md"
+            if package_path.exists():
+                existing = _load_json_mapping(package_path, label="immutable Evidence Review package")
+                if canonical_sha256(existing) != canonical_sha256(package):
+                    return blocked(
+                        "SOURCE_CONFLICT", "EVIDENCE_REVIEW_PACKAGE_ID_COLLISION",
+                        "An existing immutable Evidence Review package ID resolves to different package bytes.",
+                    )
+            else:
+                _write_json(package_path, package)
+            markdown = package.get("markdown_summary")
+            if isinstance(markdown, str):
+                if markdown_path.exists() and markdown_path.read_text(encoding="utf-8") != markdown:
+                    return blocked(
+                        "SOURCE_CONFLICT", "EVIDENCE_REVIEW_MARKDOWN_COLLISION",
+                        "An existing Evidence Review Markdown package differs for the same package ID.",
+                    )
+                if not markdown_path.exists():
+                    markdown_path.write_text(markdown.rstrip() + "\n", encoding="utf-8")
+
+            ready = package_gate.get("status") == "EVIDENCE_REVIEW_READY" and package_gate.get("ready") is True
+            outputs = dict(stage_outputs)
+            outputs.update({
+                "evidence_review_status": "EVIDENCE_REVIEW_READY" if ready else "EVIDENCE_REVIEW_BLOCKED",
+                "evidence_review_package_id": package_id,
+                "evidence_review_package_path": str(package_path),
+                "evidence_review_markdown_path": str(markdown_path) if isinstance(markdown, str) else None,
+                "evidence_review_package_sha256": package_sha.lower(),
+                "evidence_review_package_file_sha256": _sha256(package_path),
+                "evidence_review_manifest_sha256": manifest_sha,
+                "evidence_review_source_sha256": source_sha,
+                "evidence_review_source_type": source_type,
+                "evidence_review_blockers": list(package_gate.get("blockers") or []),
+                "downstream_implementation_blockers": list(
+                    package_gate.get("downstream_implementation_blockers") or []
+                ),
+            })
+            new_status = "COMPLETED" if ready else "BLOCKED"
+            if (
+                review_stage.get("status") != new_status
+                or outputs != stage_outputs
+            ):
+                self.lifecycle.transition(
+                    run_id, "EVIDENCE_REVIEW", new_status,
+                    inputs=review_stage.get("inputs") or {}, outputs=outputs,
+                    error=None if ready else "Manifest Evidence Review has actionable blockers.",
+                )
+            return {
+                "status": "EVIDENCE_REVIEW_READY" if ready else "EVIDENCE_REVIEW_BLOCKED",
+                "project_run_id": run_id,
+                "package_id": package_id,
+                "package_sha256": package_sha.lower(),
+                "package_path": str(package_path),
+                "markdown_path": str(markdown_path) if isinstance(markdown, str) else None,
+                "gate": dict(package_gate),
+                "diagnostics": list(package_gate.get("blockers") or []),
+                "downstream_implementation_blockers": list(
+                    package_gate.get("downstream_implementation_blockers") or []
+                ),
+                "package": package,
+                "no_builder_invoked": True, "no_artifact_registered": True,
+                "workflow_created": False, "calculation_plan_created": False,
+            }
+        except (KeyError, OSError, TypeError, ValueError, RuntimeError, ImportError) as exc:
+            category = "IMPLEMENTATION_GAP" if isinstance(exc, ImportError) else "SOURCE_CONFLICT"
+            return blocked(
+                category, "EVIDENCE_REVIEW_BUILD_FAILED",
+                f"{type(exc).__name__}: {exc}",
+            )
+
+    def approve_evidence_review_owner(
+        self, run_id: str, *, field_path: str, selected_value: Any,
+        approved_by: str, rationale: str, evidence_ids: Sequence[str] = (),
+    ) -> dict:
+        """Record one explicit owner approval in the existing EVIDENCE_REVIEW stage."""
+        from .scientific_planning.bundle import canonical_sha256
+
+        if not str(approved_by or "").strip() or not str(rationale or "").strip():
+            raise ValueError("approved_by and rationale are required")
+        review = self.build_manifest_evidence_review(run_id)
+        package = review.get("package")
+        if not isinstance(package, Mapping):
+            return review
+        stage = self.lifecycle.stage(run_id, "EVIDENCE_REVIEW")
+        if stage.get("status") == "COMPLETED":
+            raise RuntimeError("Evidence Review is already ready; owner approvals are immutable for this Project Run")
+        if stage.get("status") not in {"RUNNING", "BLOCKED"}:
+            raise RuntimeError(f"owner approval is unavailable while EVIDENCE_REVIEW is {stage.get('status')}")
+        items = [
+            item for item in package.get("review_items", [])
+            if isinstance(item, Mapping)
+            and item.get("field_path") == field_path
+            and item.get("category") == "OWNER_CONFIRMATION_REQUIRED"
+            and item.get("blocks_evidence_review") is True
+        ]
+        if len(items) != 1:
+            raise ValueError(
+                f"field_path {field_path!r} must resolve exactly one blocking OWNER_CONFIRMATION_REQUIRED item in the current package"
+            )
+        if selected_value is None or canonical_sha256(selected_value) != canonical_sha256(items[0].get("raw_value")):
+            raise ValueError("selected_value must exactly match the current package's owner-confirmation value")
+        available_refs = {
+            str(item.get("evidence_id")) for item in package.get("evidence_refs", [])
+            if isinstance(item, Mapping) and item.get("evidence_id")
+        }
+        ids = sorted(set(str(value) for value in evidence_ids))
+        if any(not value for value in ids) or not set(ids).issubset(available_refs):
+            raise ValueError("owner approval EvidenceRef IDs must resolve in the current Project Run package")
+        source_lineage = package.get("source_lineage") or {}
+        approval_body = {
+            "field_path": field_path,
+            "selected_value": selected_value,
+            "status": "OWNER_APPROVED",
+            "approved_by": str(approved_by).strip(),
+            "rationale": str(rationale).strip(),
+            "evidence_ids": ids,
+            "manifest_sha256": str(source_lineage.get("manifest_sha256") or ""),
+            "source_sha256": str(source_lineage.get("source_sha256") or ""),
+            "source_type": str(source_lineage.get("source_type") or "document"),
+        }
+        approval = {
+            **approval_body,
+            "approval_id": "owner-approval-" + canonical_sha256({
+                **approval_body, "project_run_id": run_id,
+            })[:20],
+            "project_run_id": run_id,
+            "source_kind": "project_lifecycle.EVIDENCE_REVIEW",
+        }
+        if approval["source_type"] == "document":
+            approval["frozen_docx_sha256"] = approval["source_sha256"]
+        outputs = dict(stage.get("outputs") or {})
+        approvals = list(outputs.get("owner_approvals") or [])
+        duplicate = next((
+            item for item in approvals
+            if isinstance(item, Mapping)
+            and item.get("field_path") == field_path
+            and canonical_sha256(item.get("selected_value")) == canonical_sha256(selected_value)
+            and str(item.get("manifest_sha256") or "").lower() == approval["manifest_sha256"].lower()
+            and str(item.get("source_sha256") or "").lower() == approval["source_sha256"].lower()
+            and str(item.get("source_type") or "document") == approval["source_type"]
+        ), None)
+        if duplicate:
+            if (
+                duplicate.get("approved_by") != approval["approved_by"]
+                or duplicate.get("rationale") != approval["rationale"]
+                or canonical_sha256(duplicate.get("evidence_ids") or []) != canonical_sha256(ids)
+            ):
+                raise ValueError("a conflicting owner approval already exists for this exact Project Run/source SHA")
+            return self.build_manifest_evidence_review(run_id)
+        approvals.append(approval)
+        outputs["owner_approvals"] = approvals
+        self.lifecycle.transition(
+            run_id, "EVIDENCE_REVIEW", "BLOCKED",
+            inputs=stage.get("inputs") or {}, outputs=outputs,
+            error="Owner approval recorded; rebuild the Evidence Review package to evaluate the complete gate.",
+        )
+        return self.build_manifest_evidence_review(run_id)
+
     def build_structure_inventory(
         self, run_id: str, *, project_profile_path: str | Path | None = None,
     ) -> dict:
@@ -1375,7 +2319,8 @@ class ProjectPipeline:
 
     def generate_models(self, run_id: str, model_config: Mapping[str, Any] | None = None, *,
                         data_analysis_api, preview_renderer, structure_writer=None,
-                        validator=None, project_profile: Mapping[str, Any] | None = None,
+                        validator=None, calculator_bindings: Mapping[str, Mapping[str, Any]] | None = None,
+                        project_profile: Mapping[str, Any] | None = None,
                         project_profile_path: str | Path | None = None,
                         data_analysis_project_root: str | Path | None = None) -> dict:
         """Build/register/review candidates from a Project Run.
@@ -1385,8 +2330,6 @@ class ProjectPipeline:
         compiler/build contract; an explicit model_specs list remains a direct
         compatibility override.
         """
-        if _stage_status(self.lifecycle, run_id, "EVIDENCE_REVIEW") != "COMPLETED":
-            raise RuntimeError("model generation requires completed evidence review")
         manifest = self.lifecycle.manifest(run_id)
         blocking = [x for x in manifest.get("diagnostics", []) if x.get("blocks_execution")]
         config = dict(model_config or {})
@@ -1402,10 +2345,20 @@ class ProjectPipeline:
         if manifest.get("unresolved_definitions") and legacy_override:
             raise RuntimeError("legacy explicit ModelSpec override remains blocked by unresolved Manifest definitions")
         if not legacy_override and not legacy_manifest_compilation:
+            evidence_review = self.build_manifest_evidence_review(run_id)
+            if evidence_review.get("status") != "EVIDENCE_REVIEW_READY":
+                return {
+                    **evidence_review,
+                    "status": "EVIDENCE_REVIEW_BLOCKED",
+                    "no_builder_invoked": True,
+                    "no_artifact_registered": True,
+                    "workflow_created": False,
+                    "calculation_plan_created": False,
+                }
             return self._generate_models_from_manifest_planning(
                 run_id, model_config=config, data_analysis_api=data_analysis_api,
-                preview_renderer=preview_renderer, project_profile=project_profile,
-                project_profile_path=project_profile_path,
+                preview_renderer=preview_renderer, calculator_bindings=calculator_bindings,
+                project_profile=project_profile, project_profile_path=project_profile_path,
                 data_analysis_project_root=data_analysis_project_root,
             )
         automatic = not legacy_override
@@ -1636,6 +2589,7 @@ class ProjectPipeline:
     def _generate_models_from_manifest_planning(
         self, run_id: str, *, model_config: Mapping[str, Any] | None,
         data_analysis_api, preview_renderer,
+        calculator_bindings: Mapping[str, Mapping[str, Any]] | None = None,
         project_profile: Mapping[str, Any] | None = None,
         project_profile_path: str | Path | None = None,
         data_analysis_project_root: str | Path | None = None,
@@ -1656,8 +2610,16 @@ class ProjectPipeline:
         from .scientific_planning.bundle import canonical_sha256
         from .scientific_planning.planning_orchestrator import prepare_manifest_model_planning
 
-        if _stage_status(self.lifecycle, run_id, "EVIDENCE_REVIEW") != "COMPLETED":
-            raise RuntimeError("model generation requires completed Manifest evidence review")
+        evidence_review = self.build_manifest_evidence_review(run_id)
+        if evidence_review.get("status") != "EVIDENCE_REVIEW_READY":
+            return {
+                **evidence_review,
+                "status": "EVIDENCE_REVIEW_BLOCKED",
+                "no_builder_invoked": True,
+                "no_artifact_registered": True,
+                "workflow_created": False,
+                "calculation_plan_created": False,
+            }
         root = self._run_root(run_id)
         root.mkdir(parents=True, exist_ok=True)
         flow_status_path = root / "manifest_model_flow_status.json"
@@ -1800,6 +2762,39 @@ class ProjectPipeline:
                 no_artifact_registered=True,
             )
 
+        external_inputs: dict[str, dict[str, Any]] = {}
+        if recipe.get("schema_version") == "1.1.0":
+            try:
+                planning_input = planning_flow.get("planning_input")
+                if not isinstance(planning_input, Mapping):
+                    raise ValueError("Task 1 Manifest Planning Input is missing from the current Task 2 result")
+                external_inputs = _build_model_recipe_external_inputs(
+                    recipe,
+                    project_run_id=run_id,
+                    manifest=self.lifecycle.manifest(run_id),
+                    ingest_outputs=self.lifecycle.stage(run_id, "DOCX_INGEST").get("outputs") or {},
+                    evidence_review_outputs=self.lifecycle.stage(run_id, "EVIDENCE_REVIEW").get("outputs") or {},
+                    planning_input=planning_input,
+                    data_analysis_api=data_analysis_api,
+                    data_analysis_project_root=artifact_root,
+                )
+            except (FileNotFoundError, OSError, TypeError, ValueError, RuntimeError) as exc:
+                return persist_status(
+                    "BLOCKED",
+                    stage="MODEL_RECIPE_EXTERNAL_INPUTS",
+                    model_recipe_id=recipe.get("recipe_id"),
+                    model_recipe_sha256=recipe_sha,
+                    diagnostics=[{
+                        "code": "MODEL_RECIPE_EXTERNAL_INPUTS_INVALID",
+                        "error_type": type(exc).__name__,
+                        "message": str(exc),
+                    }],
+                    no_builder_invoked=True,
+                    no_artifact_registered=True,
+                    workflow_created=False,
+                    calculation_plan_created=False,
+                )
+
         try:
             from .scientific_planning.planning_orchestrator import _load_required_model_flow_function
             structure_builder = _load_required_model_flow_function(
@@ -1868,7 +2863,12 @@ class ProjectPipeline:
                     no_artifact_registered=True,
                 )
             output_dir.mkdir(parents=True, exist_ok=True)
-            builder_result = structure_builder(recipe, output_dir=output_dir)
+            builder_result = structure_builder(
+                recipe,
+                output_dir=output_dir,
+                external_inputs=external_inputs,
+                calculator_bindings=calculator_bindings,
+            )
             if not isinstance(builder_result, Mapping):
                 raise TypeError("Task 3 execute_model_recipe must return a Mapping")
             builder_result = dict(builder_result)
@@ -1878,6 +2878,31 @@ class ProjectPipeline:
             builder_result["provenance"] = provenance_record
             _write_json(builder_result_path, builder_result)
         builder_status = str(builder_result.get("status") or "").upper()
+        if recipe.get("schema_version") == "1.1.0" and builder_status == "CANDIDATES_READY_FOR_REVIEW":
+            raw_dag_result = builder_result
+            try:
+                builder_result = _adapt_model_recipe_dag_candidate_outputs(
+                    raw_dag_result, recipe=recipe, output_dir=output_dir,
+                )
+                builder_status = "STRUCTURES_BUILT"
+            except (FileNotFoundError, OSError, TypeError, ValueError) as exc:
+                return persist_status(
+                    "IMPLEMENTATION_GAP",
+                    stage="MODELRECIPE_CANDIDATE_HANDOFF",
+                    planning=planning,
+                    model_recipe_sha256=recipe_sha,
+                    builder_result=raw_dag_result,
+                    builder_result_path=str(builder_result_path),
+                    diagnostics=[{
+                        "code": "TYPED_DAG_CANDIDATE_HANDOFF_UNAVAILABLE",
+                        "error_type": type(exc).__name__,
+                        "message": str(exc),
+                    }],
+                    no_artifact_registered=True,
+                    no_approval_created=True,
+                    workflow_created=False,
+                    calculation_plan_created=False,
+                )
         if builder_status != "STRUCTURES_BUILT":
             return persist_status(
                 builder_status if builder_status in {"TOOL_UNAVAILABLE", "IMPLEMENTATION_GAP", "FAILED_VALIDATION"} else "BLOCKED",
@@ -2064,6 +3089,9 @@ class ProjectPipeline:
                 }
                 validation_path = candidate_dir / "validation_report.json"
                 _write_json(validation_path, report)
+                independent_reports = candidate.get("independent_validation_reports") or []
+                if not isinstance(independent_reports, list):
+                    raise ValueError(f"{candidate_id}: independent_validation_reports must be an array")
                 normalized.append({
                     "candidate_id": candidate_id,
                     "source_path": str(source_path),
@@ -2074,6 +3102,10 @@ class ProjectPipeline:
                     "metadata_path": str(metadata_path),
                     "validation_report_path": str(validation_path),
                     "validation_report": report,
+                    "independent_validation_reports": copy.deepcopy(independent_reports),
+                    "candidate_sha256": candidate.get("candidate_sha256"),
+                    "builder_request_id": (candidate.get("builder_request") or {}).get("request_id")
+                        if isinstance(candidate.get("builder_request"), Mapping) else None,
                     "builder_metadata": metadata,
                     "atom_ids": atom_ids,
                     "composition": actual_composition,
@@ -2101,60 +3133,69 @@ class ProjectPipeline:
         registrations = {}
         candidate_results = []
         try:
-            frozen_docx_artifact = None
+            source_artifact = None
+            ingest_stage = self.lifecycle.stage(run_id, "DOCX_INGEST")
+            source_type, retained_source_path, expected_source_sha = _retained_manifest_source(
+                self.lifecycle.manifest(run_id), ingest_stage.get("outputs") or {},
+            )
             for item in normalized:
                 source_path = Path(item["source_path"])
                 candidate_id = item["candidate_id"]
                 if not item["parent_artifact_ids"]:
-                    source_marker = root / "data_analysis_frozen_docx_artifact.json"
+                    marker_name = (
+                        "data_analysis_frozen_docx_artifact.json"
+                        if source_type == "document"
+                        else "data_analysis_owner_intake_artifact.json"
+                    )
+                    source_marker = root / marker_name
                     if source_marker.is_file():
-                        frozen_docx_artifact = _load_json(source_marker)
+                        source_artifact = _load_json(source_marker)
                     else:
-                        docx_stage = self.lifecycle.stage(run_id, "DOCX_INGEST")
-                        docx_path_value = docx_stage["outputs"].get("source_docx")
-                        if not docx_path_value:
-                            raise RuntimeError("Frozen DOCX source path is absent from DOCX_INGEST")
-                        docx_path = Path(docx_path_value).resolve(strict=True)
-                        expected_docx_sha = str((self.lifecycle.manifest(run_id).get("source_document") or {}).get("sha256") or "").lower()
-                        if len(expected_docx_sha) != 64 or _sha256(docx_path).lower() != expected_docx_sha:
-                            raise ValueError("retained Frozen DOCX bytes do not match the Project Run Manifest")
                         register_inputs = getattr(data_analysis_api, "register_inputs", None)
                         if not callable(register_inputs):
-                            raise RuntimeError("Data_analysis register_inputs is required to establish a source Artifact parent")
+                            raise RuntimeError("Data_analysis register_inputs is required to establish a Project source Artifact parent")
                         _write_json(source_marker, {
                             "registration_status": "REGISTERING",
                             "source_system": "Data_analysis",
-                            "expected_sha256": expected_docx_sha,
+                            "source_type": source_type,
+                            "expected_sha256": expected_source_sha,
                             "project_run_id": run_id,
                         })
+                        source_class = "literature_document" if source_type == "document" else "other"
                         intake = register_inputs(
-                            str(artifact_root), str(docx_path),
-                            source_class="literature_document",
-                            received_from=f"Frozen Project Run {run_id}",
+                            str(artifact_root), str(retained_source_path),
+                            source_class=source_class,
+                            received_from=f"Project Run {run_id} retained {source_type} source",
                         )
                         ids = list(intake.get("artifact_ids") or []) if isinstance(intake, Mapping) else []
                         if len(ids) != 1:
-                            raise RuntimeError("Data_analysis Frozen DOCX intake did not return exactly one Artifact ID")
+                            raise RuntimeError(f"Data_analysis {source_type} intake did not return exactly one Artifact ID")
                         source_id = str(ids[0])
                         source_resolved = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), source_id)).resolve(strict=True)
-                        if _sha256(source_resolved).lower() != expected_docx_sha:
-                            raise RuntimeError("Data_analysis Frozen DOCX resolver SHA-256 mismatch")
-                        frozen_docx_artifact = {
+                        if _sha256(source_resolved).lower() != expected_source_sha:
+                            raise RuntimeError(f"Data_analysis {source_type} resolver SHA-256 mismatch")
+                        source_artifact = {
                             "registration_status": "REGISTERED",
-                            "artifact_id": source_id, "sha256": expected_docx_sha,
-                            "source_system": "Data_analysis", "verified": True,
-                            "uri": source_resolved.as_uri(), "batch_id": intake.get("batch_id"),
+                            "artifact_id": source_id,
+                            "sha256": expected_source_sha,
+                            "source_type": source_type,
+                            "source_system": "Data_analysis",
+                            "verified": True,
+                            "uri": source_resolved.as_uri(),
+                            "batch_id": intake.get("batch_id"),
                         }
-                        _write_json(source_marker, frozen_docx_artifact)
-                    if (not isinstance(frozen_docx_artifact, Mapping)
-                            or frozen_docx_artifact.get("registration_status") == "REGISTERING"
-                            or frozen_docx_artifact.get("source_system") != "Data_analysis"
-                            or frozen_docx_artifact.get("verified") is not True):
-                        raise RuntimeError("persisted Frozen DOCX parent Artifact reference is invalid")
-                    source_id = str(frozen_docx_artifact.get("artifact_id") or "")
+                        _write_json(source_marker, source_artifact)
+                    if (not isinstance(source_artifact, Mapping)
+                            or source_artifact.get("registration_status") != "REGISTERED"
+                            or source_artifact.get("source_system") != "Data_analysis"
+                            or source_artifact.get("source_type") != source_type
+                            or source_artifact.get("verified") is not True
+                            or str(source_artifact.get("sha256") or "").lower() != expected_source_sha):
+                        raise RuntimeError("persisted Project source parent Artifact reference is invalid")
+                    source_id = str(source_artifact.get("artifact_id") or "")
                     source_resolved = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), source_id)).resolve(strict=True)
-                    if _sha256(source_resolved).lower() != str(frozen_docx_artifact.get("sha256") or "").lower():
-                        raise RuntimeError("persisted Frozen DOCX parent Artifact SHA-256 mismatch")
+                    if _sha256(source_resolved).lower() != expected_source_sha:
+                        raise RuntimeError("persisted Project source parent Artifact SHA-256 mismatch")
                     item["parent_artifact_ids"] = [source_id]
                 else:
                     for parent_id in item["parent_artifact_ids"]:
@@ -2190,7 +3231,9 @@ class ProjectPipeline:
                     "builder_parameters": item["builder_metadata"]["parameters"],
                     "random_seed": item["builder_metadata"]["random_seed"],
                     "source_artifact_ids": list(item["parent_artifact_ids"]),
-                    "frozen_docx_artifact": frozen_docx_artifact,
+                    "project_source_artifact": source_artifact,
+                    "source_type": source_type,
+                    "source_sha256": expected_source_sha,
                     "source_artifacts": item["builder_metadata"]["source_artifacts"],
                     "source_evidence_refs": list((planning_flow.get("planning_input") or {}).get("evidence_refs") or []),
                     "structure_sha256": item["structure_sha256"],
@@ -2200,6 +3243,8 @@ class ProjectPipeline:
                     "validation_scope": item["validation_report"]["validation_scope"],
                     "scientific_validity": "REQUIRES_EXPLICIT_HUMAN_REVIEW",
                 }
+                if source_type == "document":
+                    provenance["frozen_docx_artifact"] = source_artifact
                 handoff_root = root / "model_artifact_handoff" / ("recipe-" + recipe_sha[:16]) / candidate_id
                 handoff_root.mkdir(parents=True, exist_ok=True)
                 handoff_marker = handoff_root / "artifact_registration.json"
@@ -2277,6 +3322,13 @@ class ProjectPipeline:
                     "artifact_id": artifact_id,
                     "structure_sha256": item["structure_sha256"],
                     "artifact_ref": artifact_ref,
+                    "source_artifact_ids": list(item["parent_artifact_ids"]),
+                    "candidate_sha256": item.get("candidate_sha256"),
+                    "builder_request_id": item.get("builder_request_id"),
+                    "independent_validation_reports": copy.deepcopy(item.get("independent_validation_reports") or []),
+                    "composition": dict(item["composition"]),
+                    "atom_count": item["atom_count"],
+                    "coordination": copy.deepcopy(item["coordination"]),
                     "validation_report": item["validation_report"],
                     "validation_report_path": item["validation_report_path"],
                     "topology_path": item["topology_path"],
@@ -2297,6 +3349,114 @@ class ProjectPipeline:
                 registrations=registrations,
                 diagnostics=[{"code": "DATA_ANALYSIS_ARTIFACT_HANDOFF_FAILED",
                               "error_type": type(exc).__name__, "message": str(exc)}],
+                no_approval_created=True,
+                workflow_created=False,
+                calculation_plan_created=False,
+            )
+
+        # Builder read-back is not independent validation. Re-open the #169
+        # Geometry and Topology report files and bind both to this exact Run,
+        # current target selection and the registered Data_analysis Artifact.
+        manifest_path = root / "manifest.json"
+        manifest_sha = _sha256(manifest_path)
+        run_info = self.lifecycle.run_info(run_id)
+        independent_validation_diagnostics = []
+        for candidate_result in candidate_results:
+            candidate_id = str(candidate_result["candidate_id"])
+            receipt_path = (
+                root / "model_validation" / ("recipe-" + recipe_sha[:16])
+                / candidate_id / "independent_validation_receipt.json"
+            )
+            try:
+                receipt = _build_candidate_validation_receipt(
+                    project_id=str(run_info["project_id"]),
+                    project_run_id=run_id,
+                    run_root=root,
+                    candidate_id=candidate_id,
+                    artifact_id=str(candidate_result["artifact_id"]),
+                    structure_path=candidate_result["structure_path"],
+                    structure_sha256=str(candidate_result["structure_sha256"]),
+                    source_artifact_ids=list(candidate_result.get("source_artifact_ids") or []),
+                    independent_validation_reports=list(candidate_result.get("independent_validation_reports") or []),
+                    manifest_sha256=manifest_sha,
+                    structure_inventory_sha256=str(scope_gate.get("structure_inventory_sha256") or ""),
+                    structure_selection_sha256=str(scope_gate.get("structure_selection_sha256") or ""),
+                    model_recipe_id=str(recipe.get("recipe_id") or ""),
+                    model_recipe_sha256=recipe_sha,
+                    receipt_path=receipt_path,
+                )
+                candidate_result["independent_validation_receipt"] = receipt
+                candidate_result["independent_validation_receipt_path"] = receipt["receipt_path"]
+                candidate_result["independent_validation_receipt_sha256"] = receipt["receipt_sha256"]
+            except (OSError, TypeError, ValueError, FileExistsError) as exc:
+                independent_validation_diagnostics.append({
+                    "code": "INDEPENDENT_VALIDATION_RECEIPT_BLOCKED",
+                    "candidate_id": candidate_id,
+                    "error_type": type(exc).__name__,
+                    "message": str(exc),
+                })
+
+        if independent_validation_diagnostics:
+            builder_result_path = _write_json(
+                output_dir / "structure_generation_result.json", builder_result
+            )
+            pending_result = {
+                "planning_mode": "scientific_planning_core",
+                "status": "AWAITING_INDEPENDENT_VALIDATION",
+                "candidate_results": candidate_results,
+                "model_type": recipe.get("model_family") or recipe.get("model_type"),
+                "model_type": recipe.get("model_family") or recipe.get("model_type"),
+                "model_recipe_id": recipe.get("recipe_id"),
+                "model_recipe_sha256": recipe_sha,
+                "data_analysis_project_root": str(artifact_root),
+                "planning_bundle_id": planning.get("bundle_id"),
+                "planning_bundle_sha256": planning.get("bundle_sha256"),
+                "manifest_planning_input_path": planning_flow.get("planning_input_path"),
+                "manifest_planning_input_sha256": planning_flow.get("planning_input_sha256"),
+                "structure_inventory_sha256": scope_gate.get("structure_inventory_sha256"),
+                "structure_selection_sha256": scope_gate.get("structure_selection_sha256"),
+                "planning_bundle_sha256": planning.get("bundle_sha256"),
+                "manifest_sha256": manifest_sha,
+                "structure_inventory_sha256": scope_gate.get("structure_inventory_sha256"),
+                "structure_selection_sha256": scope_gate.get("structure_selection_sha256"),
+                "structure_generation_result_path": str(builder_result_path),
+                "validation_diagnostics": independent_validation_diagnostics,
+                "explicit_user_approval_required": True,
+                "workflow_created": False,
+                "calculation_plan_created": False,
+            }
+            pending_path = _write_json(root / "model_pipeline_result.json", pending_result)
+            self.lifecycle.transition(
+                run_id, "MODEL_GENERATE", "COMPLETED",
+                inputs={"manifest_sha256": manifest_sha, "model_recipe_sha256": recipe_sha},
+                outputs={
+                    "planning_bundle_path": planning.get("files", {}).get("planning_bundle.json"),
+                    "planning_bundle_sha256": planning.get("bundle_sha256"),
+                    "model_recipe_path": planning.get("files", {}).get("model_recipe.json"),
+                    "model_recipe_sha256": recipe_sha,
+                    "structure_generation_result_path": str(builder_result_path),
+                    "candidate_ids": [item["candidate_id"] for item in candidate_results],
+                },
+            )
+            self.lifecycle.transition(
+                run_id, "MODEL_VALIDATE", "BLOCKED",
+                outputs={
+                    "candidate_ids": [item["candidate_id"] for item in candidate_results],
+                    "validation_diagnostics": independent_validation_diagnostics,
+                    "required_validators": [
+                        "validate_candidate_geometry", "validate_candidate_topology",
+                    ],
+                    "pipeline_result": str(pending_path),
+                    "no_approval_created": True,
+                },
+                error="Independent Geometry + Topology PASS reports are missing or invalid for one or more exact candidate Artifacts.",
+            )
+            return persist_status(
+                "INDEPENDENT_VALIDATION_BLOCKED",
+                stage="MODEL_VALIDATE",
+                candidate_results=candidate_results,
+                pipeline_result_path=str(pending_path),
+                diagnostics=independent_validation_diagnostics,
                 no_approval_created=True,
                 workflow_created=False,
                 calculation_plan_created=False,
@@ -2357,8 +3517,10 @@ class ProjectPipeline:
             "review_package": review_package,
             "review_package_path": str(review_path),
             "review_status": review_package.get("review_status"),
+            "model_type": recipe.get("model_family") or recipe.get("model_type"),
             "model_recipe_id": recipe.get("recipe_id"),
             "model_recipe_sha256": recipe_sha,
+            "data_analysis_project_root": str(artifact_root),
             "planning_bundle_id": planning.get("bundle_id"),
             "planning_bundle_sha256": planning.get("bundle_sha256"),
             "manifest_planning_input_path": planning_flow.get("planning_input_path"),
@@ -2744,8 +3906,383 @@ class ProjectPipeline:
             "decision_status": "APPROVED",
         }
 
+    def attach_independent_validation_reports(
+        self, run_id: str, *, candidate_id: str,
+        independent_validation_reports: Sequence[Mapping[str, Any]],
+    ) -> dict:
+        """Attach externally persisted #169 Geometry/Topology reports to a blocked candidate."""
+        generate_stage = self.lifecycle.stage(run_id, "MODEL_GENERATE")
+        validate_stage = self.lifecycle.stage(run_id, "MODEL_VALIDATE")
+        if generate_stage["status"] != "COMPLETED" or validate_stage["status"] != "BLOCKED":
+            raise RuntimeError("independent reports can only be attached after candidate Artifact registration and a blocked MODEL_VALIDATE")
+        pipeline_path_value = validate_stage["outputs"].get("pipeline_result")
+        if not pipeline_path_value or not Path(pipeline_path_value).is_file():
+            raise FileNotFoundError("blocked MODEL_VALIDATE pipeline result is unavailable")
+        pipeline_path = Path(pipeline_path_value)
+        pipeline_result = _load_json(pipeline_path)
+        if pipeline_result.get("status") != "AWAITING_INDEPENDENT_VALIDATION":
+            raise ValueError("pipeline result is not awaiting independent validation")
+        candidates = pipeline_result.get("candidate_results")
+        if not isinstance(candidates, list):
+            raise ValueError("pipeline result candidate_results is malformed")
+        candidate = next((item for item in candidates
+                          if isinstance(item, Mapping) and item.get("candidate_id") == candidate_id), None)
+        if not isinstance(candidate, dict):
+            raise KeyError(f"unknown candidate in this Project Run: {candidate_id}")
+        if not isinstance(independent_validation_reports, Sequence) or isinstance(independent_validation_reports, (str, bytes)):
+            raise ValueError("independent_validation_reports must be a JSON array")
+
+        root = self._run_root(run_id)
+        manifest_sha = _sha256(root / "manifest.json")
+        if manifest_sha != str(pipeline_result.get("manifest_sha256") or "").lower():
+            raise ValueError("Project Manifest changed after this candidate was generated")
+        model_recipe_sha = str(pipeline_result.get("model_recipe_sha256") or "").lower()
+        model_recipe_path = generate_stage["outputs"].get("model_recipe_path")
+        if not model_recipe_path or not Path(model_recipe_path).is_file() or _sha256(model_recipe_path).lower() != model_recipe_sha:
+            raise ValueError("ModelRecipe bytes changed or are unavailable; stale candidate validation is prohibited")
+        scope = self._single_target_structure_selection_gate(
+            run_id,
+            expected_model_family=str(pipeline_result.get("model_type") or ""),
+        )
+        if scope.get("status") != "READY":
+            raise RuntimeError("current target selection is no longer ready: " + json.dumps(scope.get("diagnostics") or [], ensure_ascii=False))
+        if (str(scope.get("structure_inventory_sha256") or "").lower()
+                != str(pipeline_result.get("structure_inventory_sha256") or "").lower()
+                or str(scope.get("structure_selection_sha256") or "").lower()
+                != str(pipeline_result.get("structure_selection_sha256") or "").lower()):
+            raise ValueError("Structure Inventory or Selection changed after candidate generation")
+
+        report_values = [dict(item) for item in independent_validation_reports if isinstance(item, Mapping)]
+        if len(report_values) != len(independent_validation_reports):
+            raise ValueError("independent validation report array contains a malformed item")
+        candidate["independent_validation_reports"] = copy.deepcopy(report_values)
+        builder_result_path = pipeline_result.get("structure_generation_result_path")
+        if not builder_result_path or not Path(builder_result_path).is_file():
+            raise FileNotFoundError("persisted structure generation result is unavailable")
+        builder_result = _load_json(builder_result_path)
+        builder_candidates = builder_result.get("candidate_structures")
+        if not isinstance(builder_candidates, list):
+            raise ValueError("persisted candidate structure array is malformed")
+        matches = [item for item in builder_candidates
+                   if isinstance(item, dict) and item.get("candidate_id") == candidate_id]
+        if len(matches) != 1:
+            raise ValueError("candidate is not represented exactly once in the persisted Builder result")
+        matches[0]["independent_validation_reports"] = copy.deepcopy(report_values)
+
+        receipt_path = root / "model_validation" / ("recipe-" + model_recipe_sha[:16]) / candidate_id / "independent_validation_receipt.json"
+        run_info = self.lifecycle.run_info(run_id)
+        receipt = _build_candidate_validation_receipt(
+            project_id=str(run_info["project_id"]),
+            project_run_id=run_id,
+            run_root=root,
+            candidate_id=candidate_id,
+            artifact_id=str(candidate.get("artifact_id") or ""),
+            structure_path=str(candidate.get("structure_path") or ""),
+            structure_sha256=str(candidate.get("structure_sha256") or ""),
+            source_artifact_ids=list(candidate.get("source_artifact_ids") or []),
+            independent_validation_reports=report_values,
+            manifest_sha256=manifest_sha,
+            structure_inventory_sha256=str(pipeline_result.get("structure_inventory_sha256") or ""),
+            structure_selection_sha256=str(pipeline_result.get("structure_selection_sha256") or ""),
+            model_recipe_id=str(pipeline_result.get("model_recipe_id") or ""),
+            model_recipe_sha256=model_recipe_sha,
+            receipt_path=receipt_path,
+        )
+        candidate["independent_validation_receipt"] = receipt
+        candidate["independent_validation_receipt_path"] = receipt["receipt_path"]
+        candidate["independent_validation_receipt_sha256"] = receipt["receipt_sha256"]
+        pipeline_result["status"] = "VALIDATION_COMPLETED_REVIEW_REQUIRED"
+        pipeline_result["candidate_results"] = candidates
+        pipeline_result["validation_completed_candidate_id"] = candidate_id
+        _write_json(builder_result_path, builder_result)
+        _write_json(pipeline_path, pipeline_result)
+        self.lifecycle.transition(
+            run_id, "MODEL_VALIDATE", "COMPLETED",
+            outputs={
+                "candidate_ids": [str(item.get("candidate_id")) for item in candidates if isinstance(item, Mapping)],
+                "validation_receipt_path": receipt["receipt_path"],
+                "validation_receipt_sha256": receipt["receipt_sha256"],
+                "validation_receipt_file_sha256": receipt["receipt_file_sha256"],
+                "required_validators": ["validate_candidate_geometry", "validate_candidate_topology"],
+                "pipeline_result": str(pipeline_path),
+            },
+        )
+        # Resume the downstream lifecycle directly from persisted candidate
+        # outputs. Do not call the Builder again or register duplicate Artifacts.
+        from projects.corr_dft_v4_1.model_plugin.review import build_review_package
+        from .integrations.ase_geometry_preview import render_geometry_preview
+        if not callable(render_geometry_preview):
+            raise RuntimeError("registered geometry preview renderer is unavailable")
+        review_dir = root / "model_review" / ("recipe-" + model_recipe_sha[:16])
+        review_candidates = []
+        for current in candidates:
+            validation = current.get("validation_report") if isinstance(current.get("validation_report"), Mapping) else {}
+            review_candidates.append({
+                "candidate_id": current["candidate_id"],
+                "structure_path": current["structure_path"],
+                "topology_path": current["topology_path"],
+                "artifact": current["artifact_ref"],
+                "validation_report": validation,
+                "composition": dict(current.get("composition") or {}),
+                "formula": validation.get("formula"),
+                "atom_count": current.get("atom_count"),
+                "charge": validation.get("charge"),
+                "multiplicity": validation.get("multiplicity"),
+                "coordination": copy.deepcopy(current.get("coordination") or []),
+                "differences": [],
+            })
+        review_path = build_review_package(
+            review_candidates, review_dir, preview_renderer=render_geometry_preview,
+        )
+        review_package = _load_json(review_path)
+        if review_package.get("review_status") != "AWAITING_USER_REVIEW":
+            raise RuntimeError("candidate review package did not reach AWAITING_USER_REVIEW")
+        pipeline_result["status"] = "AWAITING_APPROVAL"
+        pipeline_result["candidate_results"] = candidates
+        pipeline_result["review_package"] = review_package
+        pipeline_result["review_package_path"] = str(review_path)
+        pipeline_result["review_status"] = review_package.get("review_status")
+        _write_json(pipeline_path, pipeline_result)
+        self.lifecycle.transition(
+            run_id, "MODEL_REVIEW", "COMPLETED",
+            outputs={
+                "review_package_path": str(review_path),
+                "review_status": review_package.get("review_status"),
+                "candidate_ids": [str(item.get("candidate_id")) for item in candidates if isinstance(item, Mapping)],
+                "validation_receipt_sha256": receipt["receipt_sha256"],
+            },
+        )
+        self.lifecycle.transition(
+            run_id, "MODEL_APPROVAL", "AWAITING_APPROVAL",
+            outputs={
+                "pipeline_result": str(pipeline_path),
+                "candidate_ids": [str(item.get("candidate_id")) for item in candidates if isinstance(item, Mapping)],
+                "candidate_id": candidate_id,
+                "review_package_path": str(review_path),
+                "review_package": review_package,
+                "planning_mode": "scientific_planning_core",
+                "model_recipe_sha256": model_recipe_sha,
+                "data_analysis_project_root": str(pipeline_result.get("data_analysis_project_root") or (root / "model_candidates")),
+                "validation_receipt_path": receipt["receipt_path"],
+                "validation_receipt_sha256": receipt["receipt_sha256"],
+            },
+        )
+        self.store.event(run_id, None, "INDEPENDENT_MODEL_VALIDATION_COMPLETED", {
+            "candidate_id": candidate_id,
+            "validation_receipt_sha256": receipt["receipt_sha256"],
+            "artifact_id": candidate.get("artifact_id"),
+            "structure_sha256": candidate.get("structure_sha256"),
+            "review_package_path": str(review_path),
+        })
+        return {
+            "status": "AWAITING_APPROVAL",
+            "project_run_id": run_id,
+            "candidate_id": candidate_id,
+            "validation_receipt": receipt,
+            "review_package_path": str(review_path),
+            "next_action": "The same Project Run is now awaiting explicit model approval. Supply the approver, rationale and EvidenceRef IDs from this Run.",
+            "workflow_created": False,
+            "calculation_plan_created": False,
+        }
+
+    def _validated_candidate_approval_context(
+        self, run_id: str, pipeline_result: Mapping[str, Any],
+        candidate: Mapping[str, Any], *,
+        approver: str, rationale: str, evidence_ids: Sequence[str],
+    ) -> tuple[dict, dict]:
+        """Re-verify current same-Run scientific evidence before approval/freeze."""
+        from .scientific_planning.bundle import canonical_sha256
+
+        if not str(approver or "").strip() or not str(rationale or "").strip():
+            raise ValueError("explicit model approval requires approver and rationale")
+        selected_evidence_ids = sorted({str(value).strip() for value in evidence_ids if str(value).strip()})
+        if not selected_evidence_ids:
+            raise ValueError("explicit model approval requires at least one EvidenceRef from this Project Run")
+
+        root = self._run_root(run_id).resolve(strict=True)
+        run_info = self.lifecycle.run_info(run_id)
+        project_id = str(run_info.get("project_id") or "")
+        if not project_id:
+            raise ValueError("Project Run has no project_id")
+        if str(pipeline_result.get("project_run_id") or run_id) != run_id:
+            raise ValueError("candidate pipeline result belongs to a different Project Run")
+
+        manifest_path = root / "manifest.json"
+        manifest_sha = _sha256(manifest_path).lower()
+        receipt_seed = candidate.get("independent_validation_receipt")
+        if not isinstance(receipt_seed, Mapping):
+            raise ValueError("candidate has no same-Run independent validation receipt")
+        expected_manifest_sha = str(receipt_seed.get("manifest_sha256") or "").lower()
+        if manifest_sha != expected_manifest_sha:
+            raise ValueError("Project Manifest changed after independent validation; approval is stale")
+
+        generate_stage = self.lifecycle.stage(run_id, "MODEL_GENERATE")
+        model_recipe_path_value = generate_stage.get("outputs", {}).get("model_recipe_path")
+        model_recipe_sha = str(pipeline_result.get("model_recipe_sha256") or "").lower()
+        if (not model_recipe_path_value or not Path(model_recipe_path_value).is_file()
+                or _sha256(model_recipe_path_value).lower() != model_recipe_sha):
+            raise ValueError("ModelRecipe bytes changed or are unavailable; approval is stale")
+        if str(receipt_seed.get("model_recipe_sha256") or "").lower() != model_recipe_sha:
+            raise ValueError("independent validation receipt is not bound to the current ModelRecipe")
+
+        scope = self._single_target_structure_selection_gate(
+            run_id,
+            expected_model_family=str(pipeline_result.get("model_type") or ""),
+        )
+        if scope.get("status") != "READY":
+            raise RuntimeError(
+                "current target selection is not READY: "
+                + json.dumps(scope.get("diagnostics") or [], ensure_ascii=False)
+            )
+        inventory_sha = str(scope.get("structure_inventory_sha256") or "").lower()
+        selection_sha = str(scope.get("structure_selection_sha256") or "").lower()
+        if (inventory_sha != str(receipt_seed.get("structure_inventory_sha256") or "").lower()
+                or selection_sha != str(receipt_seed.get("structure_selection_sha256") or "").lower()):
+            raise ValueError("Structure Inventory or Selection changed after independent validation; approval is stale")
+
+        planning_path_value = pipeline_result.get("manifest_planning_input_path")
+        planning_sha = str(pipeline_result.get("manifest_planning_input_sha256") or "").lower()
+        if not planning_path_value:
+            raise ValueError("same-Run Manifest Planning Input path is missing")
+        raw_planning_path = Path(str(planning_path_value)).expanduser()
+        if raw_planning_path.is_symlink():
+            raise ValueError("Manifest Planning Input must not be a symlink")
+        planning_path = raw_planning_path.resolve(strict=True)
+        try:
+            planning_path.relative_to(root)
+        except ValueError as exc:
+            raise ValueError("Manifest Planning Input is outside this Project Run") from exc
+        if _sha256(planning_path).lower() != planning_sha:
+            raise ValueError("Manifest Planning Input bytes changed after candidate generation")
+        planning_input = _load_json_mapping(planning_path, label="same-Run Manifest Planning Input")
+        if str(planning_input.get("project_run_id") or "") != run_id:
+            raise ValueError("Manifest Planning Input belongs to a different Project Run")
+        raw_refs = planning_input.get("evidence_refs")
+        if not isinstance(raw_refs, list):
+            raise ValueError("same-Run Manifest Planning Input has no EvidenceRef array")
+        refs_by_id = {
+            str(item.get("evidence_id")): dict(item)
+            for item in raw_refs
+            if isinstance(item, Mapping) and item.get("evidence_id")
+        }
+        missing_ids = sorted(set(selected_evidence_ids) - set(refs_by_id))
+        if missing_ids:
+            raise ValueError(
+                "approval Evidence IDs are not present in this Run's Manifest Planning Input: "
+                + ", ".join(missing_ids)
+            )
+        selected_refs = [refs_by_id[evidence_id] for evidence_id in selected_evidence_ids]
+        evidence_stage = self.lifecycle.stage(run_id, "EVIDENCE_REVIEW")
+        expected_source_type = str(evidence_stage.get("outputs", {}).get("evidence_review_source_type") or (
+            "owner_intake" if isinstance(self.lifecycle.manifest(run_id).get("intake_source"), Mapping) else "document"
+        ))
+        expected_source_sha = str(evidence_stage.get("outputs", {}).get("evidence_review_source_sha256") or "").lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", expected_source_sha):
+            raise ValueError("same-Run Evidence Review has no retained source SHA-256")
+        for ref in selected_refs:
+            if (not ref.get("source_sha256") or not ref.get("source_type")
+                    or str(ref.get("source_type")) != expected_source_type
+                    or str(ref.get("source_sha256")).lower() != expected_source_sha):
+                raise ValueError("approval EvidenceRef does not bind the exact same-Run retained source type/SHA-256")
+
+        artifact_ref = candidate.get("artifact_ref")
+        if not isinstance(artifact_ref, Mapping):
+            raise ValueError("candidate Data_analysis ArtifactRef is missing")
+        artifact_id = str(candidate.get("artifact_id") or "")
+        structure_sha = str(candidate.get("structure_sha256") or "").lower()
+        if (not artifact_id or artifact_ref.get("artifact_id") != artifact_id
+                or str(artifact_ref.get("sha256") or "").lower() != structure_sha
+                or artifact_ref.get("source_system") != "Data_analysis"
+                or artifact_ref.get("verified") is not True):
+            raise ValueError("candidate Data_analysis ArtifactRef is not bound to the exact candidate structure SHA")
+        raw_structure_path = Path(str(candidate.get("structure_path") or "")).expanduser()
+        if raw_structure_path.is_symlink():
+            raise ValueError("candidate structure Artifact must not be a symlink")
+        structure_path = raw_structure_path.resolve(strict=True)
+        if not structure_path.is_file() or _sha256(structure_path).lower() != structure_sha:
+            raise ValueError("candidate structure Artifact bytes changed before model approval")
+
+        report_receipts = candidate.get("independent_validation_reports")
+        if not isinstance(report_receipts, list):
+            raise ValueError("candidate independent_validation_reports array is missing")
+        receipt_path = (
+            root / "model_validation" / ("recipe-" + model_recipe_sha[:16])
+            / str(candidate.get("candidate_id") or "") / "independent_validation_receipt.json"
+        )
+        receipt = _build_candidate_validation_receipt(
+            project_id=project_id,
+            project_run_id=run_id,
+            run_root=root,
+            candidate_id=str(candidate.get("candidate_id") or ""),
+            artifact_id=artifact_id,
+            structure_path=structure_path,
+            structure_sha256=structure_sha,
+            source_artifact_ids=list(candidate.get("source_artifact_ids") or []),
+            independent_validation_reports=report_receipts,
+            manifest_sha256=manifest_sha,
+            structure_inventory_sha256=inventory_sha,
+            structure_selection_sha256=selection_sha,
+            model_recipe_id=str(pipeline_result.get("model_recipe_id") or ""),
+            model_recipe_sha256=model_recipe_sha,
+            receipt_path=receipt_path,
+        )
+        if (str(candidate.get("independent_validation_receipt_sha256") or "").lower()
+                != str(receipt.get("receipt_sha256") or "").lower()
+                or str(candidate.get("independent_validation_receipt_path") or "") != str(receipt.get("receipt_path") or "")
+                or str(receipt_seed.get("receipt_sha256") or "").lower() != str(receipt.get("receipt_sha256") or "").lower()):
+            raise ValueError("candidate's persisted independent validation receipt is stale or has changed")
+
+        review_path_value = pipeline_result.get("review_package_path")
+        raw_review_path = Path(str(review_path_value)).expanduser() if review_path_value else None
+        if raw_review_path is not None and raw_review_path.is_symlink():
+            raise ValueError("candidate Review package must not be a symlink")
+        review_path = raw_review_path.resolve(strict=True) if raw_review_path else None
+        if review_path is None or not review_path.is_file():
+            raise FileNotFoundError("same-Run candidate Review package is unavailable")
+        try:
+            review_path.relative_to(root)
+        except ValueError as exc:
+            raise ValueError("candidate Review package is outside this Project Run") from exc
+        review_package = _load_json_mapping(review_path, label="candidate Review package")
+        if review_package.get("review_status") != "AWAITING_USER_REVIEW":
+            raise ValueError("candidate Review package is not awaiting explicit user review")
+
+        source_stage = self.lifecycle.stage(run_id, "EVIDENCE_REVIEW")
+        source_type = str(source_stage.get("outputs", {}).get("evidence_review_source_type") or (
+            "owner_intake" if isinstance(self.lifecycle.manifest(run_id).get("intake_source"), Mapping) else "document"
+        ))
+        context = {
+            "schema_version": "ProjectModelApprovalContext/1.0.0",
+            "project_id": project_id,
+            "project_run_id": run_id,
+            "candidate_id": str(candidate.get("candidate_id") or ""),
+            "artifact_id": artifact_id,
+            "candidate_artifact_sha256": structure_sha,
+            "source_type": source_type,
+            "manifest_sha256": manifest_sha,
+            "manifest_planning_input_sha256": planning_sha,
+            "structure_inventory_sha256": inventory_sha,
+            "structure_selection_sha256": selection_sha,
+            "model_recipe_id": str(pipeline_result.get("model_recipe_id") or ""),
+            "model_recipe_sha256": model_recipe_sha,
+            "validation_receipt_path": receipt["receipt_path"],
+            "validation_receipt_sha256": receipt["receipt_sha256"],
+            "validation_receipt_file_sha256": receipt["receipt_file_sha256"],
+            "review_package_path": str(review_path),
+            "review_package_sha256": _sha256(review_path),
+            "evidence_ids": selected_evidence_ids,
+            "evidence_refs": selected_refs,
+            "approver": str(approver).strip(),
+            "rationale": str(rationale).strip(),
+            "decision": "APPROVED",
+        }
+        context["context_sha256"] = canonical_sha256(context)
+        return context, receipt
+
     def approve_model(self, run_id: str, *, candidate_id: str, approver: str,
-                      approved: bool, approval_record_path: str | Path | None = None) -> dict:
+                      approved: bool, rationale: str | None = None,
+                      evidence_ids: Sequence[str] | None = None,
+                      approval_record_path: str | Path | None = None) -> dict:
         if approved is not True:
             raise ValueError("only an explicit affirmative approval is supported; no implicit approval")
         stage = self.lifecycle.stage(run_id, "MODEL_APPROVAL")
@@ -2755,25 +4292,77 @@ class ProjectPipeline:
         pipeline_result = _load_json(result_path)
         record_path = Path(approval_record_path) if approval_record_path else self._run_root(run_id) / "approval" / "approval_record.json"
         record_path.parent.mkdir(parents=True, exist_ok=True)
-        if pipeline_result.get("planning_mode") == "scientific_planning_core":
+        if (pipeline_result.get("planning_mode") == "scientific_planning_core"
+                and pipeline_result.get("review_status") == "AWAITING_USER_REVIEW"):
             from projects.corr_dft_v4_1.model_plugin.approval import create_approval_record
             candidate = next((item for item in pipeline_result.get("candidate_results", [])
                               if item.get("candidate_id") == candidate_id), None)
             if candidate is None:
                 raise KeyError(f"unknown Planning Core model candidate {candidate_id!r}")
+            if _stage_status(self.lifecycle, run_id, "MODEL_VALIDATE") != "COMPLETED":
+                raise RuntimeError("model approval requires completed independent Geometry + Topology validation")
+            if _stage_status(self.lifecycle, run_id, "MODEL_REVIEW") != "COMPLETED":
+                raise RuntimeError("model approval requires a completed target-scoped Review package")
+            context, receipt = self._validated_candidate_approval_context(
+                run_id, pipeline_result, candidate,
+                approver=approver,
+                rationale=rationale or "",
+                evidence_ids=evidence_ids or [],
+            )
+            context_path = self._run_root(run_id) / "approval" / f"model_approval_context_{candidate_id}.json"
+            context_path.parent.mkdir(parents=True, exist_ok=True)
+            context_payload = json.dumps(context, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+            if context_path.exists():
+                if context_path.is_symlink() or context_path.read_text(encoding="utf-8") != context_payload:
+                    raise FileExistsError("same-Run model approval context already exists with different content")
+            else:
+                context_path.write_text(context_payload, encoding="utf-8")
+                context_path.chmod(0o444)
+            validation_envelope = {
+                "status": "PASS",
+                "structure_sha256": str(candidate["structure_sha256"]).lower(),
+                "validation_receipt_sha256": receipt["receipt_sha256"],
+                "approval_context_sha256": context["context_sha256"],
+                "approval_context": context,
+                "validator_reports": list(receipt["validator_reports"]),
+            }
             record = create_approval_record(
                 record_path, approver=approver, candidate_id=candidate_id,
                 artifact_ref=candidate["artifact_ref"], structure_path=candidate["structure_path"],
-                validation_report=candidate["validation_report"], approved=True,
+                validation_report=validation_envelope, approved=True,
             )
             self.lifecycle.freeze_approval(run_id, record)
             freeze_outputs = self.lifecycle.stage(run_id, "MODEL_ARTIFACT_FREEZE")["outputs"]
             freeze_outputs.update({
                 "approval_record": str(record_path),
                 "approval_record_sha256": _sha256(record_path),
+                "approval_context_path": str(context_path),
+                "approval_context_file_sha256": _sha256(context_path),
+                "approval_context_sha256": context["context_sha256"],
+                "validation_receipt_path": receipt["receipt_path"],
+                "validation_receipt_sha256": receipt["receipt_sha256"],
+                "validation_receipt_file_sha256": receipt["receipt_file_sha256"],
+                "evidence_ids": context["evidence_ids"],
+                "approver": context["approver"],
+                "rationale": context["rationale"],
             })
             self.lifecycle.transition(run_id, "MODEL_ARTIFACT_FREEZE", "COMPLETED",
                                       outputs=freeze_outputs)
+            candidate["approval_context_path"] = str(context_path)
+            candidate["approval_context_sha256"] = context["context_sha256"]
+            pipeline_result["candidate_results"] = [
+                dict(item) if item.get("candidate_id") != candidate_id else candidate
+                for item in pipeline_result.get("candidate_results", [])
+            ]
+            _write_json(result_path, pipeline_result)
+            self.store.event(run_id, None, "MODEL_ARTIFACT_FROZEN_WITH_VALIDATION_RECEIPT", {
+                "candidate_id": candidate_id,
+                "artifact_id": record["artifact_id"],
+                "structure_sha256": record["structure_sha256"],
+                "validation_receipt_sha256": receipt["receipt_sha256"],
+                "approval_context_sha256": context["context_sha256"],
+                "approval_record_sha256": _sha256(record_path),
+            })
             return record
 
         record = approve_candidate(
@@ -2827,6 +4416,67 @@ class ProjectPipeline:
         )
         if not isinstance(candidate, Mapping):
             raise ValueError("approved candidate is absent from the persisted model pipeline result")
+
+        # Freeze is valid only while the exact approval context and independent
+        # validation receipt remain byte-identical to what the owner approved.
+        context_path_value = freeze_stage["outputs"].get("approval_context_path")
+        if context_path_value:
+            context_file_sha = str(freeze_stage["outputs"].get("approval_context_file_sha256") or "").lower()
+            raw_context_path = Path(context_path_value).expanduser()
+            if raw_context_path.is_symlink():
+                raise ValueError("immutable model approval context must not be a symlink")
+            context_path = raw_context_path.resolve(strict=True)
+            if not context_path.is_file() or _sha256(context_path).lower() != context_file_sha:
+                raise ValueError("immutable model approval context file changed after freeze")
+            context = _load_json_mapping(context_path, label="Project Model Approval Context")
+            from .scientific_planning.bundle import canonical_sha256
+            context_body = dict(context)
+            context_sha = str(context_body.pop("context_sha256", "")).lower()
+            if canonical_sha256(context_body).lower() != context_sha:
+                raise ValueError("Project Model Approval Context content SHA-256 is invalid")
+            if (context.get("schema_version") != "ProjectModelApprovalContext/1.0.0"
+                    or context.get("project_run_id") != run_id
+                    or context.get("project_id") != str(self.lifecycle.run_info(run_id).get("project_id") or "")
+                    or context.get("candidate_id") != candidate_id
+                    or context.get("artifact_id") != str(approval.get("artifact_id") or "")
+                    or str(context.get("candidate_artifact_sha256") or "").lower() != str(approval.get("structure_sha256") or "").lower()
+                    or context_sha != str(freeze_stage["outputs"].get("approval_context_sha256") or "").lower()):
+                raise ValueError("frozen model approval context is not bound to this Project Run/candidate/Artifact")
+            if (str(freeze_stage["outputs"].get("validation_receipt_sha256") or "").lower()
+                    != str(context.get("validation_receipt_sha256") or "").lower()
+                    or str(context.get("validation_receipt_path") or "") != str(freeze_stage["outputs"].get("validation_receipt_path") or "")):
+                raise ValueError("frozen validation receipt reference differs from the approved context")
+
+            current_context, current_receipt = self._validated_candidate_approval_context(
+                run_id, pipeline_result, candidate,
+                approver=str(context.get("approver") or ""),
+                rationale=str(context.get("rationale") or ""),
+                evidence_ids=list(context.get("evidence_ids") or []),
+            )
+            if (current_context.get("context_sha256") != context_sha
+                    or current_receipt.get("receipt_sha256") != context.get("validation_receipt_sha256")):
+                raise ValueError("current Run evidence, Selection, ModelRecipe or validator report differs from frozen approval context")
+
+            validation_envelope = {
+                "status": "PASS",
+                "structure_sha256": str(candidate.get("structure_sha256") or "").lower(),
+                "validation_receipt_sha256": current_receipt["receipt_sha256"],
+                "approval_context_sha256": context_sha,
+                "approval_context": current_context,
+                "validator_reports": list(current_receipt["validator_reports"]),
+            }
+            expected_validation_report_sha = hashlib.sha256(
+                json.dumps(dict(validation_envelope), sort_keys=True).encode("utf-8")
+            ).hexdigest()
+            if str(approval.get("validation_report_sha256") or "").lower() != expected_validation_report_sha:
+                raise ValueError("immutable approval record does not pin the current validation/approval context")
+
+            approval_record_path = freeze_stage["outputs"].get("approval_record")
+            approval_record_file_sha = str(freeze_stage["outputs"].get("approval_record_sha256") or "").lower()
+            if not approval_record_path or _sha256(approval_record_path).lower() != approval_record_file_sha:
+                raise ValueError("immutable approval record file changed after freeze")
+
+
         structure_path = Path(candidate.get("structure_path") or "").resolve(strict=True)
         if not verify_approval_record(approval, structure_path):
             raise ValueError("approved structure bytes differ from the frozen approval SHA-256")
