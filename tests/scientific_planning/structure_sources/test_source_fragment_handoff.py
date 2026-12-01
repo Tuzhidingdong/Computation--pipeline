@@ -302,8 +302,12 @@ def test_synthetic_public_handoff_registers_reopens_extracts_and_projects(tmp_pa
     })
     receipt = result.to_dict()
     assert receipt["read_back_verification"]["verified"] is True
+    assert receipt["source_discovery_provenance"]["input_component_plan_sha256"] == _base_component_plan()["plan_sha256"]
+    assert receipt["source_discovery_provenance"]["projected_component_plan_sha256"] == result.component_plan["plan_sha256"]
     assert "data" not in receipt
     assert "resolved_artifact_path" not in receipt
+    assert "atoms" not in json.dumps(receipt)
+    assert "local_path" not in json.dumps(receipt)
 
 
 def test_synthetic_handoff_rejects_discovery_byte_sha_before_registration(tmp_path):
