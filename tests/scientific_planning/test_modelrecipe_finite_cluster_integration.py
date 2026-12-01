@@ -21,7 +21,7 @@ def _ref(evidence_id: str, line: int) -> dict:
         "source_type": "owner_intake",
         "source_uri": "https://example.invalid/issue201/owner-intake.toml",
         "source_sha256": _SOURCE_SHA,
-        "locator": {"kind": "line", "value": str(line)},
+        "locator": {"kind": "fixture", "value": f"issue201:line={line}"},
     }
 
 
@@ -154,7 +154,7 @@ def test_missing_atom_count_does_not_apply_magic_number_policy_implicitly():
 def test_candidate_content_tampering_is_rejected_before_resolver():
     plan = _cu13_plan()
     result = run_finite_cluster_parameter_pipeline(
-        {"schema_version": "manifest-planning-input/v1"},
+        _planning_input(),
         plan,
         semantic_transport=None,
     )
@@ -170,7 +170,7 @@ def test_component_plan_parent_sha_tampering_is_rejected():
     plan = _cu13_plan()
     plan["source_facts"][0]["value"] = "Au13"
     result = run_finite_cluster_parameter_pipeline(
-        {"schema_version": "manifest-planning-input/v1"},
+        _planning_input(),
         plan,
         semantic_transport=None,
     )
@@ -185,7 +185,7 @@ def test_size_enumeration_requires_explicit_versioned_policy():
     )
 
     result = run_finite_cluster_parameter_pipeline(
-        {"schema_version": "manifest-planning-input/v1"},
+        _planning_input(),
         _element_only_plan(),
         semantic_transport=None,
         size_enumeration_policy=MAGIC_NUMBER_SIZE_POLICY_V1,

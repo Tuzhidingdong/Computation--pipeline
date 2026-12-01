@@ -210,17 +210,17 @@ def build_finite_cluster_intent_adapter(
     )
     element = _unique_bound(
         facts, refs_by_id,
-        lambda p: p.endswith(".cluster_element") or p.endswith(".composition.element"),
+        lambda p: p == "composition.element" or p.endswith(".cluster_element") or p.endswith(".composition.element"),
         "cluster element",
     )
     atom_count = _unique_bound(
         facts, refs_by_id,
-        lambda p: p.endswith(".cluster_atom_count") or p.endswith(".atom_count"),
+        lambda p: p == "atom_count" or p.endswith(".cluster_atom_count") or p.endswith(".atom_count"),
         "cluster atom count",
     )
     shape = _unique_bound(
         facts, refs_by_id,
-        lambda p: p.endswith(".cluster_shape") or p.endswith(".structure.shape") or p == "construction.shape",
+        lambda p: p == "structure.shape" or p.endswith(".cluster_shape") or p.endswith(".structure.shape") or p == "construction.shape",
         "cluster shape",
     )
     scale_names = (
