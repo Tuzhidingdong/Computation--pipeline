@@ -146,7 +146,7 @@ def _plan() -> dict:
     )
     plan = {
         "schema_version": "component_plan/1.0.0",
-        "plan_id": "synthetic-issue-200-fragment-first",
+        "plan_id": "component-plan-0123456789abcdef01234567",
         "plan_sha256": "",
         "status": "PLANNED_UNAPPROVED",
         "target": {
