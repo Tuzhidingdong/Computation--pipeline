@@ -310,6 +310,34 @@ def test_synthetic_public_handoff_registers_reopens_extracts_and_projects(tmp_pa
     assert "local_path" not in json.dumps(receipt)
 
 
+def test_synthetic_handoff_rejects_invalid_component_plan_before_registration(tmp_path):
+    context, fake, api = _context(tmp_path)
+    entry = _discovery_entry(tmp_path)
+    evidence_id = entry["source_record"]["evidence_ref_candidate"]["evidence_id"]
+    external_id = entry["source_record"]["raw_cif_artifact"]["artifact_id"]
+    request = FragmentExtractionRequest(
+        artifact_id=external_id,
+        fragment_id="must-not-register-invalid-plan",
+        role="ligand",
+        evidence_ref_id=evidence_id,
+        source_atom_ids=("O1",),
+    )
+    plan = _base_component_plan()
+    plan["plan_sha256"] = "0" * 64
+
+    with pytest.raises(SourceFragmentHandoffError) as error:
+        handoff_discovered_source_to_fragments(
+            entry,
+            [request],
+            component_plan=plan,
+            project_context=context,
+            api=api,
+        )
+
+    assert error.value.code == "COMPONENT_PLAN_HASH_MISMATCH"
+    assert fake.register_calls == 0
+
+
 def test_synthetic_handoff_rejects_discovery_byte_sha_before_registration(tmp_path):
     context, fake, api = _context(tmp_path)
     entry = _discovery_entry(tmp_path)
