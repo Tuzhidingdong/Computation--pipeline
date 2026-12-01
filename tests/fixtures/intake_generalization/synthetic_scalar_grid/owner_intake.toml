@@ -1,6 +1,6 @@
 # SYNTHETIC_TEST ONLY — not a real simulation input or scientific record.
 intake_schema_version = "1.0.0"
-schema_pack_id = "synthetic.scalar_grid_metadata"
+schema_pack_id = "synthetic.scalar-grid-metadata"
 schema_pack_version = "0.1.0"
 profile_version = "0.1.0"
 project_id = "SYNTHETIC_TEST: scalar-grid metadata fixture"
