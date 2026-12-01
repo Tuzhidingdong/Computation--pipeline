@@ -903,6 +903,8 @@ def test_issue166_synthetic_complete_inputs_use_registered_finite_cluster_builde
 
 
 def test_owner_intake_project_run_reaches_finite_cluster_candidate_planner_after_selection(tmp_path):
+    import json
+
     from pipeline_contracts.model_plugins.structure import plugin_routes
     from pipeline_contracts.scientific_planning.planning_orchestrator import (
         prepare_manifest_model_planning,
@@ -938,6 +940,50 @@ def test_owner_intake_project_run_reaches_finite_cluster_candidate_planner_after
         rationale = "SYNTHETIC_TEST_ONLY: explicit test purpose only"
         evidence_refs = ["{_field_id("project.scientific_role")}"]
     '''))
+    def synthetic_semantic_transport(request):
+        # Test-only deterministic semantic proposal. The real ComponentPlan
+        # compiler still validates schema, selected-target EvidenceRefs and
+        # registered operations; this does not claim LLM semantic reasoning.
+        payload = json.loads(request["user_payload"])
+        selected_ids = set(payload["structure_selection"]["selected_target_ids"])
+        target_rows = [
+            item for item in payload["structure_inventory"]["targets"]
+            if item.get("target_id") in selected_ids
+        ]
+        assert len(target_rows) == 1, target_rows
+        target = target_rows[0]
+        formula_ref = next(
+            item for item in target["source_evidence_refs"]
+            if "field=systems.Cu-20.cluster.formula" in item["locator"]["value"]
+        )
+        operation_ids = payload["available_operation_ids"]
+        assert "build_finite_metal_cluster" in operation_ids, operation_ids
+        return {
+            "component_roles": [{
+                "role": "isolated_cluster_component",
+                "description": "SYNTHETIC_TEST_ONLY: selected Cu13 cluster component",
+                "evidence_ids": [formula_ref["evidence_id"]],
+            }],
+            "topology_intent": None,
+            "topology_evidence_ids": [],
+            "allowed_operation_intents": ["build_finite_metal_cluster"],
+            "candidate_requests": [{
+                "operation_id": "build_finite_metal_cluster",
+                "intent": "SYNTHETIC_TEST_ONLY: plan an unselected candidate set from the explicit cluster formula",
+                "parameter_paths": ["systems.Cu-20.cluster.formula"],
+                "evidence_ids": [formula_ref["evidence_id"]],
+            }],
+            "constraints": [],
+            "uncertainty_slots": [{
+                "field_path": "cluster.shape",
+                "status": "MISSING",
+                "reason": "SYNTHETIC_TEST_ONLY: keep cluster shape unresolved",
+                "evidence_ids": [],
+                "required_to_proceed": False,
+            }],
+            "decision_record_refs": [],
+        }
+
     pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
     try:
         compilation = compile_v41_intake(source)
@@ -976,6 +1022,7 @@ def test_owner_intake_project_run_reaches_finite_cluster_candidate_planner_after
             pipeline,
             run_id,
             capability_routes=plugin_routes(),
+            semantic_transport=synthetic_semantic_transport,
         )
         planner = result["model_recipe_planner_result"]
         planning_input = result["planning_input"]
@@ -1011,5 +1058,8 @@ def test_owner_intake_project_run_reaches_finite_cluster_candidate_planner_after
         assert candidate_pipeline["scientific_approval"] is False
         assert candidate_pipeline["artifact_registration"] == "NOT_PERFORMED"
         assert result["candidate_set_sidecar_ref"] is not None
+        assert planner["semantic_provider"]["status"] == "AVAILABLE"
+        assert planner["semantic_provider"]["kind"] == "INJECTED"
+        assert planner["component_plan_result"]["provider"]["kind"] == "INJECTED"
     finally:
         pipeline.close()
