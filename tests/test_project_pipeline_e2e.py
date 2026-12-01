@@ -184,6 +184,170 @@ def _synthetic_model_spec():
 
 
 class ProjectPipelineE2ETests(unittest.TestCase):
+    def test_owner_intake_new_run_registers_existing_secondary_artifact_as_evidence(self):
+        from projects.corr_dft_v4_1.intake_compiler import compile_v41_intake
+        from pipeline_contracts.scientific_planning.manifest_adapter import (
+            adapt_manifest_for_scientific_planning,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            intake = root / "owner_intake.toml"
+            intake.write_text(
+                'project_id = "corr_dft_v4_1"\n'
+                'intake_schema_version = "1.0.0"\n'
+                '\n'
+                '[systems."Cu-20".cluster]\n'
+                'formula = "Cu13"\n',
+                encoding="utf-8",
+            )
+            compilation = compile_v41_intake(intake)
+
+            data_root = root / "data-analysis"
+            artifact_id = "ART-0123456789ABCDEF"
+            artifact_bytes = b"SYNTHETIC_TEST secondary document bytes"
+            stored_path = "data/original_received/BATCH-SYNTHETIC/secondary.pdf"
+            artifact_path = data_root / stored_path
+            artifact_path.parent.mkdir(parents=True)
+            artifact_path.write_bytes(artifact_bytes)
+            artifact_sha = hashlib.sha256(artifact_bytes).hexdigest()
+            record = {
+                "schema_version": "1.0.0",
+                "artifact_id": artifact_id,
+                "custody_class": "original_as_received",
+                "source_class": "literature_document",
+                "original_name": "secondary.pdf",
+                "stored_relative_path": stored_path,
+                "received_relative_path": "secondary.pdf",
+                "size_bytes": len(artifact_bytes),
+                "sha256": artifact_sha,
+                "parse_status": "parsed",
+                "quality_status": "not_assessed",
+                "analysis_eligibility": "not_assessed",
+                "use_status": "undecided",
+            }
+            record_path = data_root / "registry" / "artifacts" / f"{artifact_id}.json"
+            record_path.parent.mkdir(parents=True)
+            record_path.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+
+            api = FakeDataAnalysis()
+            api.files[artifact_id] = artifact_path
+            pipeline = ProjectPipeline(root / "state.sqlite", root / "runs")
+            try:
+                status = pipeline.start_from_compilation(
+                    intake,
+                    project_id="corr_dft_v4_1",
+                    compilation=compilation,
+                    compiler="corr_dft_v4_1_owner_intake",
+                    secondary_evidence_sources=[{
+                        "artifact_id": artifact_id,
+                        "evidence": [{
+                            "evidence_id": "ev-secondary-paragraph-1",
+                            "source": {
+                                "part": "word/document.xml",
+                                "paragraph": 1,
+                            },
+                            "block_kind": "paragraph",
+                            "text": "SYNTHETIC_TEST explicit secondary source excerpt",
+                            "claim": {
+                                "field": "literature_context",
+                                "value": "SYNTHETIC_TEST value",
+                            },
+                        }],
+                    }],
+                    data_analysis_api=api,
+                    data_analysis_project_root=data_root,
+                )
+                run_id = status["project_run_id"]
+                manifest_path = pipeline._run_root(run_id) / "manifest.json"
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                self.assertRegex(manifest["manifest_id"], r"^MAN-[A-F0-9]{16}$")
+                self.assertEqual(manifest["project_run_id"], run_id)
+                self.assertEqual(manifest["provenance"]["project_run_id"], run_id)
+                self.assertEqual(len(manifest["evidence_sources"]), 1)
+                source = manifest["evidence_sources"][0]
+                self.assertEqual(source["artifact"]["artifact_id"], artifact_id)
+                self.assertEqual(source["artifact"]["stored_relative_path"], stored_path)
+                self.assertEqual(source["sha256"], artifact_sha)
+                self.assertEqual(source["source_uri"], f"data-analysis://artifact/{artifact_id}")
+                evidence = next(
+                    item for item in manifest["evidence"]
+                    if item["evidence_id"] == "ev-secondary-paragraph-1"
+                )
+                self.assertEqual(evidence["source_id"], source["source_id"])
+                self.assertEqual(evidence["source_sha256"], artifact_sha)
+
+                adapted = adapt_manifest_for_scientific_planning(
+                    manifest,
+                    project_id="corr_dft_v4_1",
+                    project_run_id=run_id,
+                    manifest_sha256=hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+                )
+                secondary_ref = next(
+                    item for item in adapted["evidence_refs"]
+                    if item["evidence_id"] == "ev-secondary-paragraph-1"
+                )
+                self.assertEqual(secondary_ref["source_type"], "document")
+                self.assertEqual(secondary_ref["source_sha256"], artifact_sha)
+                self.assertEqual(secondary_ref["source_uri"], f"data-analysis://artifact/{artifact_id}")
+                self.assertEqual(secondary_ref["locator"]["kind"], "paragraph")
+            finally:
+                pipeline.close()
+
+    def test_owner_intake_secondary_artifact_bytes_must_match_registry_sha_before_run_creation(self):
+        from projects.corr_dft_v4_1.intake_compiler import compile_v41_intake
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            intake = root / "owner_intake.toml"
+            intake.write_text(
+                'project_id = "corr_dft_v4_1"\n'
+                'intake_schema_version = "1.0.0"\n',
+                encoding="utf-8",
+            )
+            compilation = compile_v41_intake(intake)
+            data_root = root / "data-analysis"
+            artifact_id = "ART-FEDCBA9876543210"
+            artifact_path = data_root / "data" / "original_received" / "secondary.pdf"
+            artifact_path.parent.mkdir(parents=True)
+            artifact_path.write_bytes(b"tampered bytes")
+            record = {
+                "schema_version": "1.0.0", "artifact_id": artifact_id,
+                "custody_class": "original_as_received", "source_class": "literature_document",
+                "original_name": "secondary.pdf", "stored_relative_path": "data/original_received/secondary.pdf",
+                "size_bytes": len(b"original bytes"), "sha256": hashlib.sha256(b"original bytes").hexdigest(),
+                "parse_status": "parsed", "quality_status": "not_assessed",
+                "analysis_eligibility": "not_assessed", "use_status": "undecided",
+            }
+            record_path = data_root / "registry" / "artifacts" / f"{artifact_id}.json"
+            record_path.parent.mkdir(parents=True)
+            record_path.write_text(json.dumps(record), encoding="utf-8")
+            api = FakeDataAnalysis()
+            api.files[artifact_id] = artifact_path
+            pipeline = ProjectPipeline(root / "state.sqlite", root / "runs")
+            try:
+                with self.assertRaisesRegex(ValueError, "bytes do not match registered SHA/size"):
+                    pipeline.start_from_compilation(
+                        intake, project_id="corr_dft_v4_1", compilation=compilation,
+                        compiler="corr_dft_v4_1_owner_intake",
+                        secondary_evidence_sources=[{
+                            "artifact_id": artifact_id,
+                            "evidence": [{
+                                "evidence_id": "ev-tampered",
+                                "source": {"paragraph": 1},
+                                "block_kind": "paragraph",
+                                "text": "SYNTHETIC_TEST excerpt",
+                            }],
+                        }],
+                        data_analysis_api=api, data_analysis_project_root=data_root,
+                    )
+                run_count = pipeline.store._db.execute(
+                    "SELECT COUNT(*) AS n FROM project_lifecycle_runs"
+                ).fetchone()["n"]
+                self.assertEqual(run_count, 0)
+            finally:
+                pipeline.close()
+
     def test_e2e_a_existing_run04_wp1_blockers_stop_before_model_or_workflow(self):
         try:
             from test_real_docx_run04_regressions import _run04_blocks
