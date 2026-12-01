@@ -19,7 +19,14 @@ from pipeline_contracts.model_plugins.structure import structure_operation_descr
 
 DOCX_SHA = "a" * 64
 MANIFEST_SHA = "b" * 64
-PROFILE_SHA = "c" * 64
+PROJECT_PROFILE = {
+    "project_id": "SYNTHETIC_TEST-project",
+    "systems": {},
+    "scientific_planning": {
+        "intent": {"research_question": "SYNTHETIC_TEST isolated finite-cluster component planning"}
+    },
+}
+PROFILE_SHA = canonical_sha256(PROJECT_PROFILE)
 FORMULA_EVIDENCE = {
     "evidence_id": "SYNTHETIC_TEST-cluster-formula",
     "source_type": "document",
@@ -40,6 +47,7 @@ def _semantic_context(*, target_evidence=None, target_family="FINITE_CLUSTER"):
             "manifest_sha256": MANIFEST_SHA,
             "frozen_docx_sha256": DOCX_SHA,
             "project_profile_sha256": PROFILE_SHA,
+            "project_profile_source": "Manifest.profile_overlay.values",
             "task1_planning_input_sha256": "d" * 64,
         },
         "target_count": 1,
@@ -71,6 +79,11 @@ def _semantic_context(*, target_evidence=None, target_family="FINITE_CLUSTER"):
     return {
         "structure_inventory": inventory,
         "structure_selection": selection,
+        "project_profile": deepcopy(PROJECT_PROFILE),
+        "profile_sha256": PROFILE_SHA,
+        "profile_source": "Manifest.profile_overlay.values",
+        "profile_path": None,
+        "scope_status": "VALID",
         "project_id": inventory["project_id"],
         "project_run_id": inventory["project_run_id"],
     }
