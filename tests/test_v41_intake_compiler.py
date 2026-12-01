@@ -978,7 +978,22 @@ def test_owner_intake_project_run_reaches_finite_cluster_candidate_planner_after
             capability_routes=plugin_routes(),
         )
         planner = result["model_recipe_planner_result"]
+        planning_input = result["planning_input"]
+        original_model_type_claim = next(
+            item for item in compilation.manifest["claims"]
+            if item.get("field") == "model_recipe.model_type"
+        )
+        assert original_model_type_claim["status"] == "requires_confirmation"
+        decision_record = next(
+            item for item in planning_input["model_requirements"]
+            if item.get("record_kind") == "owner_decision_record"
+            and item.get("field_path") == "model_recipe.model_type"
+        )
+        assert decision_record["claim_status"] == "confirmed"
+        assert decision_record["evidence_ids"] == [_field_id("model_recipe.model_type")]
+        assert planner["model_recipe"]["model_type"] == "FINITE_CLUSTER"
         candidate_pipeline = planner["candidate_pipeline_result"]
+        assert isinstance(candidate_pipeline, dict), planner
         assert planner["provenance"]["source_type"] == "owner_intake"
         assert planner["provenance"]["frozen_docx_sha256"] is None
         assert candidate_pipeline["status"] not in {
