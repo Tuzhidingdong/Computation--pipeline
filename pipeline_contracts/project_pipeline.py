@@ -2891,8 +2891,10 @@ class ProjectPipeline:
 
         This method never invokes a Builder, registers a Data_analysis Artifact,
         marks MODEL_GENERATE/MODEL_VALIDATE complete, or grants approval/freeze.
-        The source structure and Validator report must remain inside the producer
-        Run and are never modified.
+        The source CandidateSet/Manifest/Inventory/Selection remain Run-scoped.
+        The read-only structure and Validator receipt may be explicit external
+        files, but their embedded report/structure provenance must bind the
+        exact producer Run. Neither source file is ever modified.
         """
         from .scientific_planning.prebuilt_candidate_import import (
             build_prebuilt_candidate_review,
@@ -2973,7 +2975,15 @@ class ProjectPipeline:
         )
 
         relative_structure = str(import_record["consumer"]["imported_structure_relative_path"])
-        destination = (target_root / relative_structure).resolve()
+        raw_destination = target_root / relative_structure
+        if raw_destination.is_symlink():
+            raise ValueError("consumer prebuilt structure destination must not be a symlink")
+        for parent in raw_destination.parents:
+            if parent == target_root.parent:
+                break
+            if parent.is_symlink():
+                raise ValueError("consumer prebuilt structure parent must not be a symlink")
+        destination = raw_destination.resolve()
         try:
             destination.relative_to(target_root)
         except ValueError as exc:
@@ -3022,7 +3032,9 @@ class ProjectPipeline:
             review_path.chmod(0o444)
         self.lifecycle.record_prebuilt_candidate_review(run_id, candidate_id, review_record)
 
-        self.store.event(run_id, "PREBUILT_CANDIDATE_IMPORT", "CONSUMER_REFERENCE_VERIFIED", {
+        self.store.event(run_id, None, "PREBUILT_CANDIDATE_IMPORT_REFERENCE_VERIFIED", {
+            "stage": "PREBUILT_CANDIDATE_IMPORT",
+            "status": "CONSUMER_REFERENCE_VERIFIED",
             "import_id": import_record["import_id"],
             "record_sha256": import_record["record_sha256"],
             "producer_project_run_id": source_run_id,
@@ -3178,6 +3190,14 @@ class ProjectPipeline:
         compiler/build contract; an explicit model_specs list remains a direct
         compatibility override.
         """
+        imported_candidates = self.lifecycle.prebuilt_candidate_imports(run_id)
+        if imported_candidates:
+            imported_ids = sorted(str(item.get("candidate_id") or "") for item in imported_candidates)
+            raise RuntimeError(
+                "this Run contains pending cross-Run prebuilt candidate(s) "
+                + ", ".join(imported_ids)
+                + "; generate_models would invoke a Builder and is not the import/review route"
+            )
         manifest = self.lifecycle.manifest(run_id)
         blocking = [x for x in manifest.get("diagnostics", []) if x.get("blocks_execution")]
         config = dict(model_config or {})
