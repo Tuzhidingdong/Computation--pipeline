@@ -221,13 +221,13 @@ def test_invalid_identity_and_digest_fail_closed():
             manifest_sha256="not-a-digest",
         )
 
-def test_official_run_identity_metadata_is_not_treated_as_scientific_intent(tmp_path):
-    manifest = _compile_synthetic_owner_intake(tmp_path)
+def test_official_run_identity_metadata_is_not_treated_as_scientific_intent():
+    manifest = _synthetic_manifest()
     manifest["manifest_id"] = "MAN-0123456789ABCDEF"
     manifest["project_run_id"] = "project-0123456789abcdef"
 
     result = adapt_manifest_for_scientific_planning(
-        manifest, project_id="corr_dft_v4_1",
+        manifest, project_id="synthetic-project",
         project_run_id="project-0123456789abcdef",
         manifest_sha256=MANIFEST_SHA,
     )
@@ -238,7 +238,7 @@ def test_official_run_identity_metadata_is_not_treated_as_scientific_intent(tmp_
 
     with pytest.raises(ValueError, match="project_run_id does not match"):
         adapt_manifest_for_scientific_planning(
-            manifest, project_id="corr_dft_v4_1",
+            manifest, project_id="synthetic-project",
             project_run_id="project-fedcba9876543210",
             manifest_sha256=MANIFEST_SHA,
         )
