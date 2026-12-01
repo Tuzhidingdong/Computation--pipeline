@@ -1,0 +1,4 @@
+# Focused runtime for Issue #109; both libraries are already used by the structure plugin.
+ase==3.30.0
+pymatgen>=2024.1
+jsonschema>=4.18
