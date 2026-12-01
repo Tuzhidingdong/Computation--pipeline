@@ -17,6 +17,7 @@ _RESERVED_ROOT_KEYS = {
     "project_id", "profile_version",
 }
 _BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
+_PATH_SEGMENT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]*$")
 
 
 def _get(value: Any, *names: str, default: Any = None) -> Any:
@@ -95,7 +96,7 @@ def _field_entries(schema_pack: Any) -> list[dict[str, Any]]:
             raise ValueError("every schema field must declare a non-empty canonical field_path")
         path = path.strip()
         parts = path.split(".")
-        if any(not part.strip() for part in parts):
+        if any(not _PATH_SEGMENT.fullmatch(part) for part in parts):
             raise ValueError(f"invalid canonical field path: {path!r}")
         if len(parts) == 1 and parts[0] in _RESERVED_ROOT_KEYS:
             raise ValueError(f"schema field {path!r} collides with generic Intake metadata")
@@ -139,6 +140,8 @@ def _validate_path_tree(fields: Sequence[Mapping[str, Any]]) -> None:
 
 
 def _lookup_path(root: Any, path: str) -> tuple[bool, Any]:
+    if isinstance(root, Mapping) and path in root:
+        return True, root[path]
     current = root
     for part in path.split(".") if path else ():
         if isinstance(current, Mapping) and part in current:
@@ -246,10 +249,26 @@ def _expand_object_schemas(
             expanded.append(field)
             continue
 
+        if not isinstance(ref, Mapping):
+            raise ValueError(
+                f"object field {field['field_path']!r} must declare object_schema status"
+            )
         status = _get(ref, "status")
-        if status != "referenced":
+        if status == "unspecified":
+            if set(ref) != {"status"}:
+                raise ValueError(
+                    f"unspecified object schema for {field['field_path']!r} must contain only status"
+                )
             expanded.append(field)
             continue
+        if status != "referenced":
+            raise ValueError(
+                f"unsupported object schema status {status!r} for {field['field_path']!r}"
+            )
+        if set(ref) != {"status", "schema_id", "schema_version"}:
+            raise ValueError(
+                f"referenced object schema for {field['field_path']!r} requires exact ID and version"
+            )
 
         schema_id = _get(ref, "schema_id")
         schema_version = _get(ref, "schema_version")
