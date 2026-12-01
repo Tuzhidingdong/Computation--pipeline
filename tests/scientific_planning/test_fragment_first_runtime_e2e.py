@@ -428,7 +428,7 @@ def test_cod_to_unapproved_package_uses_real_fragment_first_providers(tmp_path, 
             "name": "SYNTHETIC_TEST_ONLY harmonic reference calculator",
             "version": "1.0.0",
             "parameters": {"force_constant_ev_per_angstrom2": 2.0},
-            "parameters_sha256": hashlib.sha256(b"synthetic-harmonic-k=2.0").hexdigest(),
+            "parameters_sha256": canonical_sha256({"force_constant_ev_per_angstrom2": 2.0}),
             "scientific_use": "PROHIBITED; orchestration acceptance only",
         },
     )
