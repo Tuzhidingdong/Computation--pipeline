@@ -423,6 +423,13 @@ def test_owner_intake_cu13_reaches_component_plan_candidate_pool_and_model_recip
     assert recipe["schema_version"] == "1.1.0"
     assert recipe["status"] == "DRAFT"
     assert recipe["composition"] == {"Cu": 13}
+    assert {
+        item["evidence_id"] for item in recipe["source_evidence_refs"]
+    }.issuperset({item["evidence_id"] for item in formula_refs})
+    assert len([
+        item for item in recipe["validation_contract"]["builder_parameter_evidence_refs"]["element"]
+        if item["evidence_id"] in {ref["evidence_id"] for ref in formula_refs}
+    ]) == len(formula_refs)
     assert recipe["topology"] is None
     assert recipe["validation_contract"]["composition_evidence_status"] == "EXPLICIT_SOURCE_LITERAL_UNCONFIRMED"
     assert recipe["validation_contract"]["support_assembly_status"] == "PENDING_SOURCE_BACKED_SUPPORT_FRAGMENT_RECORDS"
@@ -768,13 +775,20 @@ def test_owner_intake_cu13_partial_component_plan_without_semantic_provider(monk
         }
 
     formula_ref = owner_ref(
-        "SYNTHETIC_TEST-owner-cu13-formula",
+        "SYNTHETIC_TEST-owner-cu13-formula-e1",
         "line=17;field=systems.Cu-20.cluster.formula",
     )
     model_family_ref = owner_ref(
         "SYNTHETIC_TEST-owner-model-family",
         "line=5;field=systems.Cu-20.model_type",
     )
+    formula_refs = [formula_ref] + [
+        owner_ref(
+            f"SYNTHETIC_TEST-owner-cu13-formula-e{index}",
+            f"line={17 + index};field=systems.Cu-20.cluster.formula",
+        )
+        for index in (2, 3, 4)
+    ]
     shape_ref = owner_ref(
         "SYNTHETIC_TEST-owner-cu13-shape",
         "line=18;field=systems.Cu-20.cluster.shape",
@@ -823,13 +837,23 @@ def test_owner_intake_cu13_partial_component_plan_without_semantic_provider(monk
         "task_intents": [],
         "model_requirements": [
             claim("model_recipe.model_type", "FINITE_CLUSTER", "USER_CONFIRMED", model_family_ref),
-            claim("systems.Cu-20.cluster.formula", "Cu13", "REQUIRES_CONFIRMATION", formula_ref),
+            claim("systems.Cu-20.cluster.formula", "Cu13", "REQUIRES_CONFIRMATION", formula_refs[0])
+            | {
+                "evidence_ids": [item["evidence_id"] for item in formula_refs],
+                "raw_claim": {
+                    "claim_id": "SYNTHETIC_TEST-Cu-20-cluster-formula",
+                    "field": "systems.Cu-20.cluster.formula",
+                    "value": "Cu13",
+                    "status": "REQUIRES_CONFIRMATION",
+                    "evidence_ids": [item["evidence_id"] for item in formula_refs],
+                },
+            },
             claim("systems.Cu-20.cluster.shape", "icosahedral", "REQUIRES_CONFIRMATION", shape_ref),
         ],
         "scientific_constraints": [],
         "method_requirements": [],
         "evidence_refs": [
-            deepcopy(formula_ref), deepcopy(model_family_ref), deepcopy(shape_ref),
+            *deepcopy(formula_refs), deepcopy(model_family_ref), deepcopy(shape_ref),
         ],
         "unresolved_or_unmapped": [],
     }
@@ -844,12 +868,12 @@ def test_owner_intake_cu13_partial_component_plan_without_semantic_provider(monk
         "model_family": "FINITE_CLUSTER",
         "composition": {"Cu": 13},
         "source_evidence_ids": [
-            formula_ref["evidence_id"],
+            *[item["evidence_id"] for item in formula_refs],
             model_family_ref["evidence_id"],
             shape_ref["evidence_id"],
         ],
         "source_evidence_refs": [
-            deepcopy(formula_ref), deepcopy(model_family_ref), deepcopy(shape_ref),
+            *deepcopy(formula_refs), deepcopy(model_family_ref), deepcopy(shape_ref),
         ],
     })
     inventory["provenance"].update({
@@ -890,17 +914,17 @@ def test_owner_intake_cu13_partial_component_plan_without_semantic_provider(monk
         if item["field_path"] == "composition"
     )
     assert formula_fact["value"] == {"Cu": 13}
-    assert formula_fact["evidence_ids"] == [formula_ref["evidence_id"]]
+    assert formula_fact["evidence_ids"] == sorted(item["evidence_id"] for item in formula_refs)
     assert any(
         item["field_path"] == "source_confirmation.systems.Cu-20.cluster.formula"
         and item["status"] == "PENDING"
-        and item["evidence_ids"] == [formula_ref["evidence_id"]]
+        and item["evidence_ids"] == sorted(ref["evidence_id"] for ref in formula_refs)
         for item in component_plan["uncertainty_slots"]
     )
     assert any(
         item["field_path"] == "systems.Cu-20.cluster.formula"
         and item["value"] == "Cu13"
-        and item["evidence_ids"] == [formula_ref["evidence_id"]]
+        and item["evidence_ids"] == sorted(ref["evidence_id"] for ref in formula_refs)
         for item in component_plan["source_facts"]
     )
     assert component_plan["provenance"]["source_type"] == "owner_intake"
