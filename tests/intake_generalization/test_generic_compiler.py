@@ -37,6 +37,7 @@ def _header(*, pack_id="synthetic-compute", version="1.0.0", project_id="demo-pr
 
 def _compile(tmp_path, text, schema_pack, *, profile=None, adapter=None):
     path = tmp_path / "owner_intake.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return compile_intake(path, schema_pack=schema_pack, profile=profile, adapter=adapter), path
 
@@ -233,7 +234,7 @@ def test_manifest_round_trip_preserves_source_hash_locators_pending_conflicts_an
             "owner_confirmation_required": True,
             "scope_bindings": {"system_id": 1},
         },
-        {"field_path": "method.engine", "type": "string"},
+        {"field_path": "method.engine", "type": "string", "owner_confirmation_required": True},
     ])
     profile = {
         "project_id": "demo-project",
@@ -250,7 +251,7 @@ def test_manifest_round_trip_preserves_source_hash_locators_pending_conflicts_an
     decoded = json.loads(encoded)
 
     assert decoded["intake_source"]["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
-    assert decoded["field_provenance"]["systems.alpha.cutoff"]["line"] == 6
+    assert decoded["field_provenance"]["systems.alpha.cutoff"]["line"] == 8
     assert decoded["source_conflicts"][0]["field_path"] == "systems.alpha.cutoff"
     assert decoded["profile_reconciliation"][0]["field_path"] == "systems.alpha.cutoff"
     assert any(item["field_path"] == "method.engine" for item in decoded["unresolved_structured_fields"])
