@@ -1105,7 +1105,7 @@ def compile_intake(
                 and re.fullmatch(r"[0-9a-fA-F]{64}", profile_info["source_sha256"])
                 else "canonical_profile_mapping"
             ),
-            "values": deepcopy(profile_map),
+            "values": json_safe(profile_map),
         }
     else:
         manifest["profile_overlay"] = {
