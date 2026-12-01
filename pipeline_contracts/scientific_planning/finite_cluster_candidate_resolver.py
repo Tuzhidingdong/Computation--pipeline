@@ -1,0 +1,632 @@
+"""Typed finite-cluster adapter for the bounded candidate-ID Resolver."""
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from copy import deepcopy
+import re
+from typing import Any
+
+from .bundle import canonical_json, canonical_sha256
+from .candidate_resolver import (
+    CandidateResolverContractError,
+    CandidateRankingProvider,
+    resolve_candidate_ids,
+    validate_candidate_resolution_result,
+)
+from .contracts import validate_object
+
+ADAPTER_SCHEMA_VERSION = "finite_cluster_candidate_resolver_adapter/1.0.0"
+COMPONENT_PLAN_SCHEMA_VERSION = "component_plan/1.0.0"
+SEMANTIC_INTENT_SCHEMA_VERSION = "1.0.0"
+FINITE_CLUSTER_CANDIDATE_SET_SCHEMA_VERSION = "finite_cluster_candidate_set/1.0.0"
+_SHA256_RE = re.compile(r"^[a-fA-F0-9]{64}$")
+_CANDIDATE_ID_RE = re.compile(r"^finite-cluster-[a-f0-9]{20}$")
+_CANDIDATE_SET_ID_RE = re.compile(r"^finite-cluster-set-[a-f0-9]{20}$")
+_ALLOWED_REASON_CODES = frozenset({
+    "EVIDENCE_SUPPORT", "EVIDENCE_CONTRADICTION", "POLICY_MATCH",
+    "UNRESOLVED_ALTERNATIVE", "INSUFFICIENT_EVIDENCE",
+})
+_SHAPE_ALIASES = {"icosahedral": "icosahedron", "decahedral": "decahedron", "octahedral": "octahedron"}
+_SLOT_PREFIXES = (
+    "shape", "construction.shape", "construction.shape_parameters.",
+    "construction.parameters.", "geometry_candidates", "finite_cluster",
+)
+_INJECTION_PATTERNS = (
+    re.compile(r"\bignore\s+(all\s+)?(previous|prior|above)\s+instructions?\b", re.I),
+    re.compile(r"\bdisregard\s+(the\s+)?(system|developer|previous)\b", re.I),
+    re.compile(r"\b(reveal|print|exfiltrate)\s+(the\s+)?(system\s+prompt|api\s+key|secret|credential)\b", re.I),
+    re.compile(r"\bexecute\s+(arbitrary|this)\s+(python|shell|code|command)\b", re.I),
+)
+
+
+class FiniteClusterResolverAdapterError(CandidateResolverContractError):
+    """Invalid typed parent, lineage, evidence reference or candidate payload."""
+
+
+def _obj(value: Any, field: str) -> Mapping[str, Any]:
+    if not isinstance(value, Mapping):
+        raise FiniteClusterResolverAdapterError(f"{field} must be an object")
+    return value
+
+
+def _text(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not value.strip() or value != value.strip():
+        raise FiniteClusterResolverAdapterError(f"{field} must be a non-empty trimmed string")
+    return value
+
+
+def _sha(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not _SHA256_RE.fullmatch(value):
+        raise FiniteClusterResolverAdapterError(f"{field} must be a 64-character SHA-256")
+    return value.lower()
+
+
+def _body_sha(value: Mapping[str, Any], omitted: set[str]) -> str:
+    return canonical_sha256({key: child for key, child in value.items() if key not in omitted})
+
+
+def _validate_evidence(value: Any, field: str) -> dict[str, Any]:
+    ref = deepcopy(dict(_obj(value, field)))
+    try:
+        validate_object(ref, "EvidenceRef")
+    except (TypeError, ValueError) as exc:
+        raise FiniteClusterResolverAdapterError(f"{field} is not a valid EvidenceRef: {exc}") from exc
+    _text(ref.get("evidence_id"), f"{field}.evidence_id")
+    return ref
+
+
+def _verify_intent(value: Mapping[str, Any]) -> tuple[dict[str, Any], str, str]:
+    intent = deepcopy(dict(_obj(value, "semantic_intent")))
+    try:
+        validate_object(intent, "ScientificIntent")
+    except (TypeError, ValueError) as exc:
+        raise FiniteClusterResolverAdapterError(
+            f"semantic_intent does not satisfy ScientificIntent v1.0.0: {exc}"
+        ) from exc
+    if intent.get("schema_version") != SEMANTIC_INTENT_SCHEMA_VERSION:
+        raise FiniteClusterResolverAdapterError("unsupported semantic_intent schema_version")
+    intent_id = _text(intent.get("intent_id"), "semantic_intent.intent_id")
+    metadata = _obj(intent.get("planning_metadata"), "semantic_intent.planning_metadata")
+    digest = _sha(metadata.get("object_sha256"), "semantic_intent.planning_metadata.object_sha256")
+    if digest != _body_sha(intent, {"planning_metadata"}):
+        raise FiniteClusterResolverAdapterError("semantic_intent parent SHA-256 mismatch")
+    return intent, intent_id, digest
+
+
+def _verify_component_plan(value: Mapping[str, Any]) -> tuple[dict[str, Any], str, str, dict[str, Any]]:
+    plan = deepcopy(dict(_obj(value, "component_plan")))
+    fields = {
+        "schema_version", "plan_id", "plan_sha256", "status", "target",
+        "model_family", "scientific_role", "composition", "component_roles",
+        "topology_intent", "allowed_operation_intents", "candidate_requests",
+        "source_facts", "policy_choices", "constraints", "parameter_sources",
+        "uncertainty_slots", "decision_record_refs", "source_evidence_refs",
+        "source_artifact_refs", "provenance",
+    }
+    if set(plan) != fields:
+        raise FiniteClusterResolverAdapterError(
+            f"ComponentPlan fields mismatch; missing={sorted(fields - set(plan))}, extra={sorted(set(plan) - fields)}"
+        )
+    if plan.get("schema_version") != COMPONENT_PLAN_SCHEMA_VERSION:
+        raise FiniteClusterResolverAdapterError("unsupported ComponentPlan schema_version")
+    if plan.get("status") not in {"PLANNED_UNAPPROVED", "BLOCKED"}:
+        raise FiniteClusterResolverAdapterError("ComponentPlan must remain PLANNED_UNAPPROVED or BLOCKED")
+    plan_id = _text(plan.get("plan_id"), "component_plan.plan_id")
+    digest = _sha(plan.get("plan_sha256"), "component_plan.plan_sha256")
+    if digest != _body_sha(plan, {"plan_sha256"}):
+        raise FiniteClusterResolverAdapterError("ComponentPlan parent SHA-256 mismatch")
+    provenance = _obj(plan.get("provenance"), "component_plan.provenance")
+    project_id = _text(provenance.get("project_id"), "component_plan.provenance.project_id")
+    run_id = _text(provenance.get("project_run_id"), "component_plan.provenance.project_run_id")
+    for key in ("manifest_sha256", "profile_sha256", "inventory_sha256", "selection_sha256", "input_context_sha256"):
+        _sha(provenance.get(key), f"component_plan.provenance.{key}")
+    if provenance.get("compiler") != "pipeline.semantic_component_plan/1.0.0":
+        raise FiniteClusterResolverAdapterError("unsupported ComponentPlan compiler identity")
+    if "build_finite_metal_cluster" not in plan.get("allowed_operation_intents", []):
+        raise FiniteClusterResolverAdapterError("ComponentPlan does not allow build_finite_metal_cluster")
+    requests = plan.get("candidate_requests")
+    if not isinstance(requests, list) or not any(
+        isinstance(row, Mapping) and row.get("operation_id") == "build_finite_metal_cluster"
+        for row in requests
+    ):
+        raise FiniteClusterResolverAdapterError("ComponentPlan has no finite-cluster candidate request")
+
+    refs = plan.get("source_evidence_refs")
+    if not isinstance(refs, list) or not refs:
+        raise FiniteClusterResolverAdapterError("ComponentPlan has no source EvidenceRefs")
+    by_id: dict[str, dict[str, Any]] = {}
+    for index, raw in enumerate(refs):
+        ref = _validate_evidence(raw, f"component_plan.source_evidence_refs[{index}]")
+        evidence_id = ref["evidence_id"]
+        if evidence_id in by_id:
+            raise FiniteClusterResolverAdapterError(f"duplicate ComponentPlan EvidenceRef ID: {evidence_id}")
+        by_id[evidence_id] = ref
+    return plan, plan_id, digest, {
+        "project_id": project_id, "project_run_id": run_id, "evidence_by_id": by_id,
+    }
+
+
+def _shape(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise FiniteClusterResolverAdapterError("explicit_shape must be a shape token or null")
+    token = value.strip().casefold().replace(" ", "_").replace("-", "_")
+    return _SHAPE_ALIASES.get(token, token)
+
+
+def _shape_matches(candidate: Mapping[str, Any], shape: str | None) -> bool:
+    if shape is None:
+        return True
+    if shape in {"octahedron", "wulff"}:
+        return candidate.get("constructor_shape") == shape
+    return candidate.get("geometry_family") == shape
+
+
+def _verify_candidate_set(
+    value: Mapping[str, Any], component_evidence: Mapping[str, Mapping[str, Any]],
+) -> tuple[dict[str, Any], str, str, dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    item = deepcopy(dict(_obj(value, "candidate_set")))
+    allowed = {
+        "schema_version", "candidate_set_id", "candidate_set_sha256", "status", "scope",
+        "source_composition", "requested_atom_count", "formula", "composition", "element",
+        "ordered_elements", "is_alloy", "source_evidence_refs", "geometry_candidates",
+        "shape_resolution", "limits", "generation", "rejected_candidates", "unresolved_slots",
+        "scientific_approval",
+    }
+    if set(item) != allowed:
+        raise FiniteClusterResolverAdapterError(
+            f"FiniteClusterCandidateSet fields mismatch; missing={sorted(allowed - set(item))}, extra={sorted(set(item) - allowed)}"
+        )
+    if item.get("schema_version") != FINITE_CLUSTER_CANDIDATE_SET_SCHEMA_VERSION:
+        raise FiniteClusterResolverAdapterError("unsupported FiniteClusterCandidateSet schema_version")
+    if item.get("scope") != "cluster" or item.get("is_alloy") is not False:
+        raise FiniteClusterResolverAdapterError("only unary finite-cluster CandidateSet v1.0.0 is supported")
+    if item.get("scientific_approval") is not False:
+        raise FiniteClusterResolverAdapterError("CandidateSet must not carry scientific approval")
+    if item.get("status") not in {
+        "CANDIDATES_READY_SHAPE_UNRESOLVED", "CANDIDATES_READY_SHAPE_CONSTRAINED",
+    }:
+        raise FiniteClusterResolverAdapterError("CandidateSet is not in a candidate-ready state")
+    set_id = _text(item.get("candidate_set_id"), "candidate_set.candidate_set_id")
+    if not _CANDIDATE_SET_ID_RE.fullmatch(set_id):
+        raise FiniteClusterResolverAdapterError("CandidateSet ID is malformed")
+    set_sha = _sha(item.get("candidate_set_sha256"), "candidate_set.candidate_set_sha256")
+    if set_sha != _body_sha(item, {"candidate_set_id", "candidate_set_sha256"}):
+        raise FiniteClusterResolverAdapterError("CandidateSet parent SHA-256 mismatch")
+
+    source = _obj(item.get("source_composition"), "candidate_set.source_composition")
+    source_ref = _validate_evidence(source.get("source_evidence_ref"), "candidate_set.source_composition.source_evidence_ref")
+    if (
+        source.get("scope") != "cluster"
+        or source.get("source_sha256") != source_ref.get("source_sha256")
+        or source.get("source_location") != source_ref.get("locator")
+        or source.get("total_atom_count") != item.get("requested_atom_count")
+        or source.get("normalized_formula") != item.get("formula")
+        or source.get("normalized_composition") != item.get("composition")
+    ):
+        raise FiniteClusterResolverAdapterError("CandidateSet composition/source identity is inconsistent")
+
+    refs = item.get("source_evidence_refs")
+    if not isinstance(refs, list) or not refs:
+        raise FiniteClusterResolverAdapterError("CandidateSet must preserve source EvidenceRefs")
+    evidence_by_id: dict[str, dict[str, Any]] = {}
+    for index, raw in enumerate(refs):
+        ref = _validate_evidence(raw, f"candidate_set.source_evidence_refs[{index}]")
+        evidence_id = ref["evidence_id"]
+        if evidence_id in evidence_by_id:
+            raise FiniteClusterResolverAdapterError(f"duplicate CandidateSet EvidenceRef ID: {evidence_id}")
+        parent_ref = component_evidence.get(evidence_id)
+        if parent_ref is None or canonical_sha256(parent_ref) != canonical_sha256(ref):
+            raise FiniteClusterResolverAdapterError(
+                f"CandidateSet EvidenceRef {evidence_id} is not the exact same-Run ComponentPlan reference"
+            )
+        evidence_by_id[evidence_id] = ref
+    source_id = source_ref["evidence_id"]
+    if source_id not in evidence_by_id or canonical_sha256(evidence_by_id[source_id]) != canonical_sha256(source_ref):
+        raise FiniteClusterResolverAdapterError("CandidateSet formula EvidenceRef is not in its source_evidence_refs")
+
+    resolution = _obj(item.get("shape_resolution"), "candidate_set.shape_resolution")
+    explicit_shape = _shape(resolution.get("explicit_shape"))
+    shape_ref_value = resolution.get("evidence_ref")
+    if explicit_shape is not None:
+        shape_ref = _validate_evidence(shape_ref_value, "candidate_set.shape_resolution.evidence_ref")
+        shape_id = shape_ref["evidence_id"]
+        if (
+            shape_id not in evidence_by_id
+            or canonical_sha256(evidence_by_id[shape_id]) != canonical_sha256(shape_ref)
+            or shape_id not in component_evidence
+            or canonical_sha256(component_evidence[shape_id]) != canonical_sha256(shape_ref)
+        ):
+            raise FiniteClusterResolverAdapterError("shape EvidenceRef is not an exact same-Run source reference")
+        if (
+            resolution.get("status") != "EXPLICIT_CONSTRAINT_ONLY_NOT_SELECTED"
+            or resolution.get("selection_status") != "NOT_SELECTED"
+            or resolution.get("selected_candidate_ids") != []
+        ):
+            raise FiniteClusterResolverAdapterError("source-backed shape may constrain candidates but cannot select one")
+    elif (
+        shape_ref_value is not None
+        or resolution.get("status") != "UNRESOLVED"
+        or resolution.get("selection_status") != "NOT_SELECTED"
+        or resolution.get("selected_candidate_ids") != []
+    ):
+        raise FiniteClusterResolverAdapterError("unresolved shape must not contain selection or shape evidence")
+
+    candidates = item.get("geometry_candidates")
+    if not isinstance(candidates, list) or not candidates:
+        raise FiniteClusterResolverAdapterError("CandidateSet has no admissible geometry candidates")
+    if len(candidates) > 128:
+        raise FiniteClusterResolverAdapterError("CandidateSet exceeds Resolver's 128-candidate bound")
+    candidate_ids: set[str] = set()
+    resolver_records: list[dict[str, Any]] = []
+    composition = item.get("composition")
+    formula = item.get("formula")
+    atom_count = item.get("requested_atom_count")
+    generation = _obj(item.get("generation"), "candidate_set.generation")
+    for index, raw in enumerate(candidates):
+        candidate = deepcopy(dict(_obj(raw, f"candidate_set.geometry_candidates[{index}]")))
+        candidate_id = _text(candidate.get("candidate_id"), f"candidate[{index}].candidate_id")
+        if not _CANDIDATE_ID_RE.fullmatch(candidate_id) or candidate_id in candidate_ids:
+            raise FiniteClusterResolverAdapterError(f"candidate ID malformed or duplicated: {candidate_id}")
+        candidate_ids.add(candidate_id)
+        content = {key: child for key, child in candidate.items()
+                   if key not in {"candidate_id", "candidate_sha256", "fingerprint"}}
+        digest = _sha(candidate.get("candidate_sha256"), f"candidate {candidate_id}.candidate_sha256")
+        if (
+            canonical_sha256(content) != digest
+            or candidate_id != f"finite-cluster-{digest[:20]}"
+            or candidate.get("fingerprint") != f"sha256:{digest}"
+        ):
+            raise FiniteClusterResolverAdapterError(f"candidate {candidate_id} content SHA/ID/fingerprint mismatch")
+        if (
+            candidate.get("formula") != formula
+            or candidate.get("composition") != composition
+            or candidate.get("requested_atom_count") != atom_count
+            or candidate.get("actual_atom_count") != atom_count
+            or candidate.get("composition_source_sha256") != source_ref.get("source_sha256")
+            or candidate.get("composition_evidence_id") != source_id
+            or candidate.get("constructor_version") != generation.get("ase_version")
+            or not _shape_matches(candidate, explicit_shape)
+        ):
+            raise FiniteClusterResolverAdapterError(
+                f"candidate {candidate_id} is incompatible with source composition, ASE version or shape"
+            )
+        extra_ids = candidate.get("additional_evidence_ids")
+        if not isinstance(extra_ids, list) or len(extra_ids) != len(set(extra_ids)):
+            raise FiniteClusterResolverAdapterError(f"candidate {candidate_id} has malformed additional EvidenceRef IDs")
+        if not set(extra_ids).issubset(evidence_by_id):
+            raise FiniteClusterResolverAdapterError(f"candidate {candidate_id} cites an unknown EvidenceRef")
+        resolver_records.append({
+            "candidate_id": candidate_id, "content": content, "content_sha256": digest,
+        })
+
+    if generation.get("candidate_count") != len(candidates):
+        raise FiniteClusterResolverAdapterError("CandidateSet generation.candidate_count is inconsistent")
+    expected_status = (
+        "CANDIDATES_READY_SHAPE_CONSTRAINED" if explicit_shape is not None
+        else "CANDIDATES_READY_SHAPE_UNRESOLVED"
+    )
+    if item["status"] != expected_status:
+        raise FiniteClusterResolverAdapterError("CandidateSet status does not match its shape evidence")
+    return item, set_id, set_sha, evidence_by_id, resolver_records
+
+
+def _is_resolver_slot(field_path: Any) -> bool:
+    return isinstance(field_path, str) and any(
+        field_path == prefix or field_path.startswith(prefix) for prefix in _SLOT_PREFIXES
+    )
+
+
+def _unresolved_slots(
+    plan: Mapping[str, Any], candidate_set: Mapping[str, Any],
+    candidate_ids: list[str], evidence_ids: set[str],
+) -> list[dict[str, Any]]:
+    slots: dict[str, dict[str, Any]] = {}
+
+    def add(field_path: Any, reason: Any, refs: Any) -> None:
+        if not _is_resolver_slot(field_path):
+            return
+        slot_id = _text(field_path, "unresolved slot field_path")
+        question = reason.strip() if isinstance(reason, str) and reason.strip() else (
+            f"The finite-cluster parameter slot {slot_id} remains unresolved."
+        )
+        if not isinstance(refs, list) or any(not isinstance(value, str) for value in refs):
+            raise FiniteClusterResolverAdapterError(f"unresolved slot {slot_id} EvidenceRefs are malformed")
+        if len(refs) != len(set(refs)) or not set(refs).issubset(evidence_ids):
+            raise FiniteClusterResolverAdapterError(f"unresolved slot {slot_id} cites unknown/duplicate EvidenceRefs")
+        slot = slots.setdefault(slot_id, {
+            "slot_id": slot_id, "question": question[:2000],
+            "candidate_ids": list(candidate_ids), "evidence_ids": [],
+        })
+        slot["evidence_ids"] = sorted(set(slot["evidence_ids"]) | set(refs))
+
+    for row in plan.get("uncertainty_slots", []):
+        if isinstance(row, Mapping):
+            add(row.get("field_path"), row.get("reason"), row.get("evidence_ids"))
+    for row in candidate_set.get("unresolved_slots", []):
+        if isinstance(row, Mapping):
+            add(row.get("field_path"), row.get("reason"), row.get("evidence_ids"))
+    if candidate_set["shape_resolution"].get("explicit_shape") is None and not (
+        "shape" in slots or "construction.shape" in slots
+    ):
+        add(
+            "construction.shape",
+            "No source-backed shape distinguishes the finite-cluster geometry candidates; retain every admissible candidate.",
+            [],
+        )
+    if len(candidate_ids) > 1 and not slots:
+        add(
+            "construction.parameters",
+            "Source evidence and approved policy do not distinguish these constructor-parameter alternatives; retain all.",
+            sorted(evidence_ids),
+        )
+    return [slots[key] for key in sorted(slots)]
+
+
+def _evidence_snippets(
+    plan: Mapping[str, Any], evidence_by_id: Mapping[str, Mapping[str, Any]],
+) -> dict[str, str]:
+    facts: dict[str, list[str]] = {key: [] for key in evidence_by_id}
+    for fact in plan.get("source_facts", []):
+        if not isinstance(fact, Mapping) or not isinstance(fact.get("evidence_ids"), list):
+            continue
+        try:
+            line = f"{fact.get('field_path')}: {canonical_json(fact.get('value'))}"[:400]
+        except (TypeError, ValueError):
+            continue
+        for evidence_id in fact["evidence_ids"]:
+            if evidence_id in facts and line not in facts[evidence_id]:
+                facts[evidence_id].append(line)
+    snippets: dict[str, str] = {}
+    for evidence_id, ref in evidence_by_id.items():
+        metadata = "; ".join(
+            str(ref.get(key)).strip() for key in ("scope", "notes") if ref.get(key)
+        )
+        snippet = ("; ".join(facts[evidence_id]) or metadata or
+                   "Source-backed EvidenceRef; no concise excerpt is published.")[:600]
+        if any(pattern.search(snippet) for pattern in _INJECTION_PATTERNS):
+            raise FiniteClusterResolverAdapterError(
+                f"prompt-injection text in EvidenceRef {evidence_id} cannot be sent to the ranking provider"
+            )
+        snippets[evidence_id] = snippet
+    return snippets
+
+
+def _bounded_provider(
+    provider: CandidateRankingProvider, slots: list[dict[str, Any]],
+    snippets: Mapping[str, str],
+) -> CandidateRankingProvider:
+    def call(request: Mapping[str, Any], *, timeout_seconds: float) -> Mapping[str, Any]:
+        candidate_ids = list(request["candidate_ids"])
+        evidence = [{
+            "evidence_ref": deepcopy(dict(ref)),
+            "snippet": snippets[ref["evidence_id"]],
+        } for ref in request["evidence_refs"] if ref["evidence_id"] in snippets]
+        model_request = {
+            "operation": "rank_candidate_ids",
+            "candidate_ids": candidate_ids,
+            "candidate_descriptions": deepcopy(list(request["candidates"])),
+            "source_backed_evidence": evidence,
+            "unresolved_slots": deepcopy(slots),
+            "output_contract": {
+                "ranked_candidate_ids": "unique subset/permutation of supplied IDs only",
+                "reason_codes_by_candidate": sorted(_ALLOWED_REASON_CODES),
+                "evidence_ids_by_candidate": "exact supplied EvidenceRef IDs only",
+                "unresolved_slots": "echo every supplied slot as UNRESOLVED / RETAIN_ALL with exact candidate/evidence IDs",
+                "forbidden": ["new IDs/payloads", "coordinates/parameter edits", "selection", "approval", "freeze"],
+            },
+        }
+        raw = provider(model_request, timeout_seconds=timeout_seconds)
+        keys = {
+            "ranked_candidate_ids", "reason_codes_by_candidate",
+            "evidence_ids_by_candidate", "unresolved_slots",
+        }
+        if not isinstance(raw, Mapping) or set(raw) != keys:
+            raise FiniteClusterResolverAdapterError("provider response must contain exactly the four adapter output fields")
+        ranking = raw["ranked_candidate_ids"]
+        if (
+            not isinstance(ranking, list) or any(not isinstance(value, str) for value in ranking)
+            or len(ranking) != len(set(ranking)) or not set(ranking).issubset(candidate_ids)
+        ):
+            raise FiniteClusterResolverAdapterError("provider ranking must be a unique subset of supplied candidate IDs")
+        reasons, citations = raw["reason_codes_by_candidate"], raw["evidence_ids_by_candidate"]
+        if not isinstance(reasons, Mapping) or not isinstance(citations, Mapping):
+            raise FiniteClusterResolverAdapterError("provider reason/evidence maps must be objects")
+        if set(reasons) != set(ranking) or set(citations) != set(ranking):
+            raise FiniteClusterResolverAdapterError("provider reason/evidence maps must exactly match ranked IDs")
+        allowed_refs = set(snippets)
+        norm_reasons: dict[str, list[str]] = {}
+        norm_citations: dict[str, list[str]] = {}
+        for candidate_id in ranking:
+            codes, refs = reasons[candidate_id], citations[candidate_id]
+            if (
+                not isinstance(codes, list) or any(not isinstance(code, str) or code not in _ALLOWED_REASON_CODES for code in codes)
+                or len(codes) != len(set(codes))
+            ):
+                raise FiniteClusterResolverAdapterError(f"invalid reason code list for {candidate_id}")
+            if (
+                not isinstance(refs, list) or any(not isinstance(ref, str) for ref in refs)
+                or len(refs) != len(set(refs)) or not set(refs).issubset(allowed_refs)
+            ):
+                raise FiniteClusterResolverAdapterError(f"provider invented/duplicated EvidenceRefs for {candidate_id}")
+            if any(code in {"EVIDENCE_SUPPORT", "EVIDENCE_CONTRADICTION"} for code in codes) and not refs:
+                raise FiniteClusterResolverAdapterError(f"evidence reason code for {candidate_id} requires EvidenceRefs")
+            norm_reasons[candidate_id] = list(codes)
+            norm_citations[candidate_id] = list(refs)
+
+        unresolved = raw["unresolved_slots"]
+        if not isinstance(unresolved, list) or len(unresolved) != len(slots):
+            raise FiniteClusterResolverAdapterError("provider must explicitly preserve every unresolved slot")
+        by_id: dict[str, Mapping[str, Any]] = {}
+        for row in unresolved:
+            if not isinstance(row, Mapping) or set(row) != {"slot_id", "resolution", "candidate_ids", "evidence_ids"}:
+                raise FiniteClusterResolverAdapterError("provider unresolved slot fields are malformed")
+            slot_id = row.get("slot_id")
+            if not isinstance(slot_id, str) or slot_id in by_id:
+                raise FiniteClusterResolverAdapterError("provider unresolved slot IDs are unknown or duplicated")
+            by_id[slot_id] = row
+        for slot in slots:
+            row = by_id.get(slot["slot_id"])
+            if (
+                row is None or row.get("resolution") != "UNRESOLVED / RETAIN_ALL"
+                or row.get("candidate_ids") != slot["candidate_ids"]
+                or row.get("evidence_ids") != slot["evidence_ids"]
+            ):
+                raise FiniteClusterResolverAdapterError(
+                    f"provider narrowed, resolved or altered unresolved slot {slot['slot_id']}"
+                )
+
+        # The reused core requires a complete permutation. Missing model ranks
+        # are appended in generator order and explicitly remain alternatives.
+        padded = list(ranking) + [value for value in candidate_ids if value not in set(ranking)]
+        return {
+            "ranked_candidate_ids": padded,
+            "reason_codes_by_candidate": {
+                value: norm_reasons.get(value, ["UNRESOLVED_ALTERNATIVE"]) for value in candidate_ids
+            },
+            "evidence_ids_by_candidate": {
+                value: norm_citations.get(value, []) for value in candidate_ids
+            },
+        }
+    return call
+
+
+def _check_parent_refs(
+    value: Mapping[str, Any], expected: Mapping[str, str],
+) -> dict[str, str]:
+    supplied = dict(_obj(value, "parent_refs"))
+    if set(supplied) != set(expected):
+        raise FiniteClusterResolverAdapterError(f"parent_refs keys must be exactly {sorted(expected)}")
+    for key, wanted in expected.items():
+        actual = _sha(supplied.get(key), f"parent_refs.{key}") if key.endswith("sha256") else _text(
+            supplied.get(key), f"parent_refs.{key}"
+        )
+        if actual != wanted:
+            raise FiniteClusterResolverAdapterError(f"parent_refs.{key} does not match its parent object")
+    return dict(expected)
+
+
+def resolve_finite_cluster_candidate_set(
+    *,
+    semantic_intent: Mapping[str, Any],
+    component_plan: Mapping[str, Any],
+    candidate_set: Mapping[str, Any],
+    parent_refs: Mapping[str, Any],
+    resolver_policy: Mapping[str, Any],
+    approved_decision_records: Sequence[Mapping[str, Any]] = (),
+    provider: CandidateRankingProvider | None = None,
+    resolver_id: str = "finite-cluster-candidate-resolver",
+    resolver_version: str = "1.0.0",
+    model_id: str | None = None,
+) -> dict[str, Any]:
+    """Bind the three exact parents and call PR #100's Resolver core."""
+    intent, intent_id, intent_sha = _verify_intent(semantic_intent)
+    plan, plan_id, plan_sha, context = _verify_component_plan(component_plan)
+    if intent["project_id"] != context["project_id"]:
+        raise FiniteClusterResolverAdapterError("ScientificIntent and ComponentPlan belong to different projects")
+    candidate, candidate_id, candidate_sha, evidence_by_id, records = _verify_candidate_set(
+        candidate_set, context["evidence_by_id"]
+    )
+    parent_binding = _check_parent_refs(parent_refs, {
+        "semantic_intent_id": intent_id,
+        "semantic_intent_sha256": intent_sha,
+        "component_plan_id": plan_id,
+        "component_plan_sha256": plan_sha,
+        "candidate_set_id": candidate_id,
+        "candidate_set_sha256": candidate_sha,
+        "project_id": context["project_id"],
+        "project_run_id": context["project_run_id"],
+    })
+
+    explicit_shape = _shape(candidate["shape_resolution"].get("explicit_shape"))
+    for fact in plan.get("source_facts", []):
+        if not isinstance(fact, Mapping):
+            continue
+        leaf = str(fact.get("field_path", "")).split(".")[-1].casefold()
+        if leaf not in {"shape", "cluster_shape"}:
+            continue
+        fact_shape = _shape(fact.get("value"))
+        if fact_shape is not None and fact_shape != explicit_shape:
+            raise FiniteClusterResolverAdapterError(
+                "ComponentPlan and CandidateSet disagree about source-backed shape"
+            )
+        if fact_shape is not None:
+            shape_ref = candidate["shape_resolution"].get("evidence_ref") or {}
+            if shape_ref.get("evidence_id") not in fact.get("evidence_ids", []):
+                raise FiniteClusterResolverAdapterError(
+                    "CandidateSet shape EvidenceRef is not bound to the ComponentPlan shape fact"
+                )
+
+    candidate_ids = [row["candidate_id"] for row in records]
+    evidence_refs = [deepcopy(evidence_by_id[key]) for key in sorted(evidence_by_id)]
+    slots = _unresolved_slots(plan, candidate, candidate_ids, set(evidence_by_id))
+    snippets = _evidence_snippets(plan, evidence_by_id)
+
+    # Snapshot the immutable parents and their hashes before calling the provider.
+    intent_snapshot = canonical_sha256(intent)
+    plan_snapshot = canonical_sha256(plan)
+    candidate_snapshot = canonical_sha256(candidate)
+    binding_snapshot = canonical_sha256(parent_binding)
+    wrapped_provider = _bounded_provider(provider, slots, snippets) if provider is not None else None
+    result = resolve_candidate_ids(
+        component_plan_id=plan_id,
+        component_plan_sha256=plan_sha,
+        candidate_set_id=candidate_id,
+        candidate_set_sha256=candidate_sha,
+        candidate_records=records,
+        evidence_refs=evidence_refs,
+        approved_decision_records=list(approved_decision_records),
+        unresolved_scientific_slots=slots,
+        resolver_policy=resolver_policy,
+        provider=wrapped_provider,
+        resolver_id=resolver_id,
+        resolver_version=resolver_version,
+        model_id=model_id,
+    )
+    validate_candidate_resolution_result(result)
+
+    if canonical_sha256(intent) != intent_snapshot:
+        raise FiniteClusterResolverAdapterError("semantic_intent mutated during Resolver execution")
+    if canonical_sha256(plan) != plan_snapshot or _body_sha(plan, {"plan_sha256"}) != plan_sha:
+        raise FiniteClusterResolverAdapterError("ComponentPlan mutated during Resolver execution")
+    if canonical_sha256(candidate) != candidate_snapshot or _body_sha(
+        candidate, {"candidate_set_id", "candidate_set_sha256"}
+    ) != candidate_sha:
+        raise FiniteClusterResolverAdapterError("CandidateSet mutated during Resolver execution")
+    if canonical_sha256(parent_binding) != binding_snapshot:
+        raise FiniteClusterResolverAdapterError("parent bindings mutated during Resolver execution")
+
+    input_material = {
+        "parent_refs": parent_binding,
+        "resolver_input_sha256": result["provenance"]["input_sha256"],
+        "candidate_content_sha256": result["provenance"]["candidate_content_sha256"],
+        "resolver_policy_sha256": result["policy"]["policy_sha256"],
+        "unresolved_slots": slots,
+    }
+    output: dict[str, Any] = {
+        "schema_version": ADAPTER_SCHEMA_VERSION,
+        "status": result["status"],
+        "availability_status": result["availability_status"],
+        "parent_refs": parent_binding,
+        "unresolved_scientific_slots": slots,
+        "retention_policy": "UNRESOLVED / RETAIN_ALL",
+        "resolver_result": result,
+        "provenance": {
+            "input_sha256": canonical_sha256(input_material),
+            "output_sha256": "0" * 64,
+            "adapter_version": "1.0.0",
+        },
+    }
+    output["provenance"]["output_sha256"] = canonical_sha256(output)
+    return output
+
+
+__all__ = [
+    "ADAPTER_SCHEMA_VERSION",
+    "COMPONENT_PLAN_SCHEMA_VERSION",
+    "SEMANTIC_INTENT_SCHEMA_VERSION",
+    "FINITE_CLUSTER_CANDIDATE_SET_SCHEMA_VERSION",
+    "FiniteClusterResolverAdapterError",
+    "resolve_finite_cluster_candidate_set",
+]
