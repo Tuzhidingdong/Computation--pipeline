@@ -464,7 +464,35 @@
         "live_provider_used": {
           "type": "boolean"
         }
-      }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "ENVIRONMENT_HTTPS"
+            },
+            "live_provider_configured": {
+              "const": true
+            },
+            "live_provider_used": {
+              "const": true
+            }
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "INJECTED_TRANSPORT"
+            },
+            "live_provider_configured": {
+              "const": false
+            },
+            "live_provider_used": {
+              "const": false
+            }
+          }
+        }
+      ]
     }
   },
   "$defs": {
