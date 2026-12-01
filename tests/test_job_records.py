@@ -15,10 +15,9 @@ from pipeline_contracts.job_records import (
     canonical_sha256,
     missing_lineage_fields,
 )
-from pipeline_contracts.workflow import WorkflowStore
+from pipeline_contracts.workflow import WorkflowController, WorkflowStore
 from pipeline_contracts.models import AnalysisRequest, ArtifactRef, ContractError
 from pipeline_contracts.real_workflow import RealCP2KWorkflowAdapter
-from pipeline_contracts.project_lifecycle import ProjectLifecycle
 
 
 def example_plan() -> CalculationPlan:
@@ -480,73 +479,53 @@ class JobArtifactManifestTests(unittest.TestCase):
                     direction="input",
                 )
 
-    def test_project_lifecycle_maps_only_persisted_source_lineage(self):
+    def test_workflow_controller_persists_only_caller_supplied_source_lineage(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = WorkflowStore(Path(tmp) / "state.sqlite")
             self.addCleanup(store.close)
-            lifecycle = ProjectLifecycle(store)
+            controller = WorkflowController(store, adapter=None)
             plan = example_plan()
-            manifest_sha = "c" * 64
-            source_sha = "d" * 64
-            model_sha = "a" * 64
-            run_id = lifecycle.create(
-                "project-contract-test",
-                {
-                    "manifest_id": "manifest-from-persisted-source",
-                    "source_document": {"sha256": source_sha},
-                },
-            )
-            lifecycle.transition(run_id, "DOCX_INGEST", "COMPLETED", outputs={
-                "source_sha256": source_sha,
-            })
-            lifecycle.transition(run_id, "PLAN_COMPILE", "COMPLETED", outputs={
-                "manifest_sha256": manifest_sha,
-            })
-            for stage in ("EVIDENCE_REVIEW", "MODEL_GENERATE", "MODEL_VALIDATE", "MODEL_REVIEW"):
-                lifecycle.transition(run_id, stage, "COMPLETED", outputs={})
-            lifecycle.transition(run_id, "MODEL_APPROVAL", "COMPLETED", outputs={
-                "artifact_id": "ART-MODEL-SOURCE",
-                "structure_sha256": model_sha,
-            })
-            lifecycle.transition(run_id, "MODEL_ARTIFACT_FREEZE", "COMPLETED", outputs={
-                "artifact_id": "ART-MODEL-SOURCE",
-                "sha256": model_sha,
-            })
+            context = source_context(plan)
+            run_id = controller.create(plan, job_context=context)
 
-            context = lifecycle.job_record_context(run_id, plan)
-            self.assertEqual(context["project_run_id"], run_id)
-            self.assertEqual(context["manifest_id"], "manifest-from-persisted-source")
-            self.assertEqual(context["manifest_sha256"], manifest_sha)
-            self.assertEqual(context["source_document_sha256"], source_sha)
-            self.assertEqual(context["calculation_plan_id"], plan.plan_id)
-            self.assertEqual(context["calculation_plan_sha256"], plan.sha256)
-            self.assertEqual(context["model_artifact_id"], "ART-MODEL-SOURCE")
-            self.assertEqual(context["model_artifact_sha256"], model_sha)
+            persisted = store.run_job_context(run_id)
+            self.assertEqual(persisted["context"]["project_run_id"], context["project_run_id"])
+            self.assertEqual(persisted["context"]["manifest_id"], context["manifest_id"])
+            self.assertEqual(persisted["context"]["manifest_sha256"], context["manifest_sha256"])
+            self.assertEqual(persisted["context"]["source_document_sha256"], context["source_document_sha256"])
+            self.assertEqual(persisted["context"]["calculation_plan_id"], plan.plan_id)
+            self.assertEqual(persisted["context"]["calculation_plan_sha256"], plan.sha256)
+            self.assertEqual(persisted["context"]["model_artifact_id"], context["model_artifact_id"])
+            self.assertEqual(persisted["context"]["model_artifact_sha256"], context["model_artifact_sha256"])
 
-            missing_id_run = lifecycle.create(
-                "project-contract-test",
-                {"source_document": {"sha256": source_sha}},
-            )
-            self.assertIsNone(lifecycle.job_record_context(missing_id_run, plan)["manifest_id"])
+            # manifest_id is optional: the WorkflowStore preserves its absence
+            # and does not synthesize an identifier from the Manifest digest.
+            context_without_id = dict(context)
+            context_without_id.pop("manifest_id")
+            second_run_id = controller.create(plan, job_context=context_without_id)
+            second_context = store.run_job_context(second_run_id)["context"]
+            self.assertNotIn("manifest_id", second_context)
+            self.assertEqual(second_context["manifest_sha256"], context["manifest_sha256"])
 
-    def test_project_lifecycle_blocks_conflicting_original_docx_hashes(self):
+    def test_workflow_store_keeps_conflicting_source_lineage_blocked(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = WorkflowStore(Path(tmp) / "state.sqlite")
             self.addCleanup(store.close)
-            lifecycle = ProjectLifecycle(store)
             plan = example_plan()
-            run_id = lifecycle.create(
-                "project-contract-conflict",
-                {"source_document": {"sha256": "d" * 64}},
-            )
-            lifecycle.transition(run_id, "DOCX_INGEST", "COMPLETED", outputs={
-                "source_sha256": "e" * 64,
-            })
-            context = lifecycle.job_record_context(run_id, plan)
-            self.assertIsNone(context["source_document_sha256"])
-            self.assertTrue(context["lineage_conflicts"])
-            missing = missing_lineage_fields(context)
+            context = source_context(plan)
+            context["source_document_sha256"] = None
+            context["lineage_conflicts"] = [
+                "source_document_sha256 disagrees between retained source and ingest receipt"
+            ]
+            controller = WorkflowController(store, adapter=None)
+            run_id = controller.create(plan, job_context=context)
+            persisted = store.run_job_context(run_id)["context"]
+
+            self.assertIsNone(persisted["source_document_sha256"])
+            self.assertEqual(persisted["lineage_conflicts"], context["lineage_conflicts"])
+            missing = missing_lineage_fields(persisted)
             self.assertTrue(any(item.startswith("lineage conflict:") for item in missing))
+            self.assertTrue(any("source_document_sha256" in item for item in missing))
 
     def test_create_run_joins_existing_transaction_without_nested_begin(self):
         with tempfile.TemporaryDirectory() as tmp:
