@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
+from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from .bundle import canonical_sha256
@@ -340,14 +341,19 @@ def _resolver_policy(
         raise FiniteClusterIntegrationError("multiple approved finite-cluster candidate-selection DecisionRecords were supplied")
     if selection_decisions and "deterministic_selection" not in policy:
         decision = selection_decisions[0]
-        if decision.get("applicable_scope") != f"CandidateSet {candidate_set_id}":
-            raise FiniteClusterIntegrationError("approved candidate-selection DecisionRecord belongs to a different CandidateSet")
+        approved_scope = str(decision.get("applicable_scope") or "")
+        if not approved_scope.startswith("CandidateSet ") or not approved_scope[len("CandidateSet "):].strip():
+            raise FiniteClusterIntegrationError("approved candidate-selection DecisionRecord must retain its original CandidateSet scope")
+        # A Lifecycle-approved Dossier can be attached to a child Run. Its
+        # ComponentPlan SHA (and whole CandidateSet SHA) can change, but this
+        # approval is rebound only if Resolver verifies every current candidate
+        # ID and every current same-Run EvidenceRef exactly.
         selected_id = decision.get("selected_value")
         policy["deterministic_selection"] = {
             "decision_id": str(decision.get("decision_id") or ""),
             "decision_subject": "finite_cluster_candidate_selection",
             "candidate_id": str(selected_id or ""),
-            "applicable_scope": str(decision.get("applicable_scope") or ""),
+            "applicable_scope": approved_scope,
         }
     return policy
 
@@ -463,8 +469,9 @@ def run_finite_cluster_parameter_pipeline(
     resolver_policy: Mapping[str, Any] | None = None,
     approved_decision_records: Sequence[Mapping[str, Any]] = (),
     ranking_provider=None,
+    builder_output_dir: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Run SemanticIntent → deterministic engine → Resolver without invoking Builder."""
+    """Run SemanticIntent → deterministic engine → Resolver → approved Builder/Validator."""
     try:
         _verify_component_plan(component_plan)
         planning_project = _mapping(planning_input.get("project"), "planning_input.project")
@@ -530,9 +537,114 @@ def run_finite_cluster_parameter_pipeline(
             str(semantic_result.get("status")) if isinstance(semantic_result, Mapping)
             else ("SUCCEEDED" if intent is not None else "NOT_AVAILABLE")
         )
+        resolution_result = resolution.get("candidate_resolution")
+        selected_ids = (
+            list(resolution_result.get("selected_candidate_ids") or [])
+            if isinstance(resolution_result, Mapping) else []
+        )
+        builder_result = None
+        validator_result = None
+        builder_handoff: dict[str, Any] = {
+            "status": "NOT_SELECTED_PENDING_APPROVED_DECISION",
+            "reason": "Builder remains dormant until the existing Resolver validates an approved owner DecisionRecord.",
+        }
+        execution = {
+            "builder_invoked": False,
+            "coordinates_generated": False,
+            "validator_invoked": False,
+            "scientific_approval": False,
+            "artifact_registration": "NOT_PERFORMED",
+            "freeze_status": "NOT_FROZEN",
+        }
+        if selected_ids:
+            if len(selected_ids) != 1 or not isinstance(resolution_result, Mapping) or resolution_result.get("requires_decision") is not False:
+                raise FiniteClusterIntegrationError("Builder handoff requires exactly one Resolver-selected candidate and no pending decision")
+            if builder_output_dir is None:
+                builder_handoff = {
+                    "status": "BLOCKED_BUILDER_OUTPUT_DIRECTORY_REQUIRED",
+                    "reason": "An explicit same-Project-Run output directory is required; no global or stale output path is used.",
+                }
+            else:
+                build_request = {
+                    "schema_version": "selected_finite_cluster_parameter_build_request/1.0.0",
+                    "parameter_candidate_set": deepcopy(dict(candidate_set)),
+                    "selection_result": deepcopy(dict(resolution_result)),
+                    "selected_candidate_id": selected_ids[0],
+                    "component_plan": deepcopy(dict(component_plan)),
+                    "source_evidence_refs": deepcopy(list(component_plan.get("source_evidence_refs") or [])),
+                    "approved_decision_records": [
+                        deepcopy(dict(item)) for item in approved_decision_records
+                        if isinstance(item, Mapping)
+                    ],
+                    "output_format": "extxyz",
+                }
+                if isinstance(intent, Mapping):
+                    build_request["semantic_intent"] = deepcopy(dict(intent))
+                try:
+                    from .plugin_registry import MODEL_PLUGIN_REGISTRY
+                    execution["builder_invoked"] = True
+                    builder_result = MODEL_PLUGIN_REGISTRY.invoke(
+                        "build_selected_finite_cluster_candidate",
+                        {"build_request": build_request},
+                        output_dir=builder_output_dir,
+                    )
+                    output_record = builder_result.get("output_record") if isinstance(builder_result, Mapping) else None
+                    if (
+                        not isinstance(builder_result, Mapping)
+                        or builder_result.get("status") != "STRUCTURE_BUILT_FOR_REVIEW"
+                        or not isinstance(output_record, Mapping)
+                        or not output_record.get("path")
+                        or not output_record.get("sha256")
+                    ):
+                        reasons = (
+                            (builder_result or {}).get("decision_required")
+                            or (builder_result or {}).get("errors")
+                            or ["Registered Builder did not return a verified output record."]
+                        )
+                        builder_handoff = {
+                            "status": "BUILDER_BLOCKED",
+                            "reason": "; ".join(str(item) for item in reasons),
+                        }
+                    else:
+                        execution["coordinates_generated"] = True
+                        execution["validator_invoked"] = True
+                        validator_result = MODEL_PLUGIN_REGISTRY.invoke(
+                            "validate_selected_finite_cluster_candidate_readback",
+                            {
+                                "build_request": build_request,
+                                "output_record": deepcopy(dict(output_record)),
+                            },
+                            output_dir=Path(builder_output_dir) / "validation",
+                        )
+                        if validator_result.get("status") == "PASS":
+                            builder_handoff = {
+                                "status": "VALIDATED_UNAPPROVED_STRUCTURE_CANDIDATE",
+                                "reason": "Exact extxyz bytes passed the registered independent read-back Validator; scientific approval and freeze remain pending.",
+                                "output_record": deepcopy(dict(output_record)),
+                                "validation_report_sha256": validator_result.get("report_sha256"),
+                                "validation_report_path": validator_result.get("report_path"),
+                            }
+                        else:
+                            builder_handoff = {
+                                "status": "INDEPENDENT_VALIDATOR_FAILED",
+                                "reason": "; ".join(
+                                    str(item.get("message") or item.get("code") or "validation failure")
+                                    for item in validator_result.get("violations", [])
+                                    if isinstance(item, Mapping)
+                                ) or "Independent read-back Validator did not return PASS.",
+                            }
+                except Exception as exc:
+                    builder_handoff = {
+                        "status": "BUILDER_OR_VALIDATOR_FAILED",
+                        "reason": f"{type(exc).__name__}: {exc}",
+                    }
         return {
             "schema_version": INTEGRATION_SCHEMA_VERSION,
-            "status": "CANDIDATES_READY" if candidate_set.get("geometry_candidates") else candidate_set.get("status"),
+            "status": (
+                "VALIDATED_UNAPPROVED_STRUCTURE_CANDIDATE"
+                if builder_handoff.get("status") == "VALIDATED_UNAPPROVED_STRUCTURE_CANDIDATE"
+                else ("CANDIDATES_READY" if candidate_set.get("geometry_candidates") else candidate_set.get("status"))
+            ),
             "semantic_intent_status": semantic_status,
             "semantic_intent": deepcopy(dict(intent)) if isinstance(intent, Mapping) else None,
             "semantic_intent_diagnostics": deepcopy(dict(semantic_result or {})) if isinstance(semantic_result, Mapping) else {},
@@ -540,29 +652,11 @@ def run_finite_cluster_parameter_pipeline(
             "candidate_resolution": resolution.get("candidate_resolution"),
             "resolver_status": resolution.get("status"),
             "candidate_ids": list(resolution.get("candidate_ids") or []),
-            "candidate_selection_status": (
-                "APPROVED_SELECTION" if (resolution.get("candidate_resolution") or {}).get("selected_candidate_ids")
-                else "NOT_SELECTED"
-            ),
-            "builder_handoff": {
-                "status": "BLOCKED_PARAMETER_CANDIDATE_CONTRACT_MISMATCH",
-                "reason": (
-                    "The exact PR #205 selected ASE Builder/independent Validator pair is "
-                    "registered for its finite_cluster_candidate_set/1.0.0 request only. "
-                    "This pipeline emits finite_cluster_parameter_candidate_set/1.0.0. "
-                    "A source-backed candidate projection and new owner approval boundary "
-                    "must be published before dispatch; no formula, EvidenceRef or selection "
-                    "is fabricated here."
-                ),
-            },
-            "execution": {
-                "builder_invoked": False,
-                "coordinates_generated": False,
-                "validator_invoked": False,
-                "scientific_approval": False,
-                "artifact_registration": "NOT_PERFORMED",
-                "freeze_status": "NOT_FROZEN",
-            },
+            "candidate_selection_status": "APPROVED_SELECTION" if selected_ids else "NOT_SELECTED",
+            "builder_handoff": builder_handoff,
+            "builder_result": deepcopy(dict(builder_result)) if isinstance(builder_result, Mapping) else None,
+            "validator_result": deepcopy(dict(validator_result)) if isinstance(validator_result, Mapping) else None,
+            "execution": execution,
         }
     except Exception as exc:
         return {
@@ -577,6 +671,8 @@ def run_finite_cluster_parameter_pipeline(
             "candidate_resolution": None,
             "candidate_ids": [],
             "builder_handoff": {"status": "NOT_REACHED"},
+            "builder_result": None,
+            "validator_result": None,
             "execution": {
                 "builder_invoked": False,
                 "coordinates_generated": False,

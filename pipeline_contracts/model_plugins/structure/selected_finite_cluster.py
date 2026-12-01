@@ -255,7 +255,8 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
             decision.get("status") == "APPROVED_BY_USER"
             and decision.get("approval_ref")
             and decision.get("subject") == "finite_cluster_candidate_selection"
-            and decision.get("applicable_scope") == f"CandidateSet {candidate_set_id}"
+            and str(decision.get("applicable_scope") or "").startswith("CandidateSet ")
+            and str(decision.get("applicable_scope") or "") != "CandidateSet "
             and decision.get("selected_value") == selected_id
             and decision.get("selection_mode") in {"A_EVIDENCE_OR_APPROVED_FACT", "B_APPROVED_POLICY"}
             and decision.get("requires_user_approval") is False

@@ -562,6 +562,7 @@ def plan_model_recipe_from_context(
     builder_context: Mapping[str, Any] | None = None,
     resolver_policy: Mapping[str, Any] | None = None,
     ranking_provider=None,
+    builder_output_dir: str | None = None,
 ) -> dict:
     """Create a schema-valid ModelRecipe plan from normalized high-level context.
 
@@ -1799,6 +1800,7 @@ def plan_model_recipe_from_context(
                 resolver_policy=resolver_policy,
                 approved_decision_records=approved_decisions,
                 ranking_provider=ranking_provider,
+                builder_output_dir=builder_output_dir,
             )
         except Exception as exc:
             finite_cluster_parameter_pipeline_result = {

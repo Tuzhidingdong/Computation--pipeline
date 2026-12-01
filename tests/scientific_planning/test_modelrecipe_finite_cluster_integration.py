@@ -107,6 +107,103 @@ def _element_only_plan() -> dict:
     }])
 
 
+def _approved_candidate_selection(candidate_set: dict, plan: dict) -> dict:
+    refs = deepcopy(plan["source_evidence_refs"])
+    candidate_rows = candidate_set["geometry_candidates"]
+    selected_id = candidate_rows[0]["candidate_id"]
+    return {
+        "decision_id": "decision-approved-" + candidate_set["candidate_set_id"][-12:],
+        "subject": "finite_cluster_candidate_selection",
+        "selection_mode": "C_MISSING_DECISIVE_INFORMATION",
+        "status": "APPROVED_BY_USER",
+        "selected_value": selected_id,
+        "source_evidence_refs": refs,
+        "policy_ref": None,
+        "applicable_scope": f"CandidateSet {candidate_set['candidate_set_id']}",
+        "candidates": [{
+            "candidate_id": row["candidate_id"],
+            "value": row["candidate_id"],
+            "evidence_refs": deepcopy(refs),
+            "compatibility_status": "ESTABLISHED" if row["candidate_id"] == selected_id else "NOT_ASSESSED",
+        } for row in candidate_rows],
+        "excluded_candidates": [],
+        "assumptions": [],
+        "uncertainties": [],
+        "requires_user_approval": False,
+        "approval_ref": {
+            "object_type": "ApprovalRecord",
+            "object_id": "approval-" + candidate_set["candidate_set_id"][-12:],
+            "schema_version": "1.0.0",
+            "sha256": "9" * 64,
+        },
+        "missing_information": [],
+        "minimum_questions": [],
+    }
+
+
+def test_approved_cu13_selection_invokes_registered_builder_and_independent_validator(tmp_path):
+    plan = _cu13_plan()
+    initial = run_finite_cluster_parameter_pipeline(
+        _planning_input(), plan, semantic_transport=_unavailable_transport,
+    )
+    candidate_set = initial["parameter_candidate_set"]
+    assert candidate_set is not None, initial.get("stage_error")
+    approval = _approved_candidate_selection(candidate_set, plan)
+
+    result = run_finite_cluster_parameter_pipeline(
+        _planning_input(),
+        plan,
+        semantic_transport=_unavailable_transport,
+        approved_decision_records=[approval],
+        builder_output_dir=tmp_path / "selected-cu13",
+    )
+
+    assert result["candidate_resolution"]["selected_candidate_ids"] == [approval["selected_value"]]
+    assert result["builder_handoff"]["status"] == "VALIDATED_UNAPPROVED_STRUCTURE_CANDIDATE"
+    assert result["builder_result"]["status"] == "STRUCTURE_BUILT_FOR_REVIEW"
+    assert result["validator_result"]["status"] == "PASS"
+    assert result["builder_handoff"]["output_record"]["sha256"] == result["validator_result"]["output_sha256"]
+    assert result["execution"]["builder_invoked"] is True
+    assert result["execution"]["coordinates_generated"] is True
+    assert result["execution"]["validator_invoked"] is True
+    assert result["execution"]["scientific_approval"] is False
+    assert result["execution"]["artifact_registration"] == "NOT_PERFORMED"
+    assert result["execution"]["freeze_status"] == "NOT_FROZEN"
+
+
+def test_parent_run_candidate_approval_rebinds_only_when_exact_ids_and_evidence_survive_child_run(tmp_path):
+    parent_plan = _cu13_plan()
+    parent = run_finite_cluster_parameter_pipeline(
+        _planning_input(), parent_plan, semantic_transport=_unavailable_transport,
+    )
+    parent_set = parent["parameter_candidate_set"]
+    assert parent_set is not None, parent.get("stage_error")
+    approval = _approved_candidate_selection(parent_set, parent_plan)
+
+    child_plan = deepcopy(parent_plan)
+    child_plan["plan_id"] = "component-plan-issue201-synthetic-child"
+    child_plan["provenance"]["project_run_id"] = "synthetic-child-run"
+    child_plan["plan_sha256"] = canonical_sha256({
+        key: value for key, value in child_plan.items() if key != "plan_sha256"
+    })
+    child_input = _planning_input()
+    child_input["project"]["project_run_id"] = "synthetic-child-run"
+
+    child = run_finite_cluster_parameter_pipeline(
+        child_input,
+        child_plan,
+        semantic_transport=_unavailable_transport,
+        approved_decision_records=[approval],
+        builder_output_dir=tmp_path / "child-cu13",
+    )
+
+    assert child["parameter_candidate_set"]["candidate_set_id"] != parent_set["candidate_set_id"]
+    assert child["candidate_ids"] == parent["candidate_ids"]
+    assert child["candidate_resolution"]["selected_candidate_ids"] == [approval["selected_value"]]
+    assert child["builder_handoff"]["status"] == "VALIDATED_UNAPPROVED_STRUCTURE_CANDIDATE"
+    assert child["validator_result"]["status"] == "PASS"
+
+
 def test_missing_semantic_provider_does_not_suppress_deterministic_engine_or_resolver():
     result = run_finite_cluster_parameter_pipeline(
         _planning_input(),

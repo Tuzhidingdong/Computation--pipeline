@@ -2107,8 +2107,13 @@ def _lifecycle_decision_to_task2_record(pipeline, run_id: str, row: Mapping[str,
         "selected_value": row["selected_value"],
         "source_evidence_refs": selected_refs,
         "applicable_scope": (
-            f"Project {child['project_id']}; parent Run {parent_run_id}; "
-            f"child revision {run_id}; Dossier {row['dossier_id']}@{dossier_sha}"
+            str(decision.get("applicable_scope"))
+            if subject == "finite_cluster_candidate_selection"
+            and str(decision.get("applicable_scope") or "").startswith("CandidateSet ")
+            else (
+                f"Project {child['project_id']}; parent Run {parent_run_id}; "
+                f"child revision {run_id}; Dossier {row['dossier_id']}@{dossier_sha}"
+            )
         ),
         "candidates": candidates,
         "excluded_candidates": [],
@@ -2132,6 +2137,27 @@ def _approved_decision_consumption_error(planner_result: Mapping[str, Any],
         subject = str(decision.get("subject") or "")
         if any(isinstance(item, Mapping) and str(item.get("subject") or "") == subject for item in proposals):
             return f"Task 2 proposed the already-approved subject again: {subject}"
+        if subject == "finite_cluster_candidate_selection":
+            parameter_pipeline = planner_result.get("finite_cluster_parameter_pipeline_result")
+            parameter_pipeline = parameter_pipeline if isinstance(parameter_pipeline, Mapping) else {}
+            candidate_set = parameter_pipeline.get("parameter_candidate_set")
+            resolution = parameter_pipeline.get("candidate_resolution")
+            if not isinstance(candidate_set, Mapping) or not isinstance(resolution, Mapping):
+                return "Task 2 did not return a parameter candidate set and Resolver result for the approved candidate selection"
+            if (
+                not str(decision.get("applicable_scope") or "").startswith("CandidateSet ")
+                or resolution.get("selected_candidate_ids") != [decision.get("selected_value")]
+                or resolution.get("requires_decision") is not False
+                or resolution.get("decision_status") != "NO_DECISION_REQUIRED"
+                or decision.get("decision_id") not in (resolution.get("provenance") or {}).get("approved_decision_ids", [])
+                or not isinstance(candidate_set.get("geometry_candidates"), list)
+                or decision.get("selected_value") not in {
+                    item.get("candidate_id") for item in candidate_set.get("geometry_candidates", [])
+                    if isinstance(item, Mapping)
+                }
+            ):
+                return "Task 2 did not consume the exact approved finite-cluster candidate selection through the Resolver"
+            continue
         if not isinstance(recipe, Mapping):
             return f"Task 2 returned no ModelRecipe after receiving attached approval for {subject}"
         retained = [
@@ -2342,7 +2368,10 @@ def prepare_manifest_model_planning(
         # decision_overrides boundary so they remain in ResearchPlan/MethodPlan.
         approved_decisions = [
             item for item in canonical_approvals
-            if str(item.get("subject") or "").startswith("model_recipe.")
+            if (
+                str(item.get("subject") or "").startswith("model_recipe.")
+                or str(item.get("subject") or "") == "finite_cluster_candidate_selection"
+            )
         ]
         planning_decision_overrides = []
         canonical_by_id = {
@@ -2472,6 +2501,7 @@ def prepare_manifest_model_planning(
         "builder_context": builder_context,
         "resolver_policy": resolver_policy,
         "ranking_provider": ranking_provider,
+        "builder_output_dir": str(run_root / "structure_candidates" / "finite_cluster_parameter"),
     }
     for name, value in optional_candidate_inputs.items():
         if value is not None and (name in planner_parameters or accepts_extra_kwargs):
