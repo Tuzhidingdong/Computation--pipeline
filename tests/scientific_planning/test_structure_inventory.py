@@ -515,7 +515,7 @@ def test_project_run_inventory_and_user_selection_are_persisted_without_builder_
         candidate = candidate_set["geometry_candidates"][0]
         candidate_path = run_root / "structure_candidate_sets" / f'{candidate_set["candidate_set_id"]}.json'
 
-        with self.assertRaisesRegex(ValueError, "CandidateSet composition"):
+        with pytest.raises(ValueError, match="CandidateSet composition"):
             pipeline.select_structure_targets(
                 run_id, mode="SPECIFIED", target_ids=[sn_target["target_id"]],
                 selected_target_id=sn_target["target_id"], candidate_set=candidate_set,
@@ -524,7 +524,7 @@ def test_project_run_inventory_and_user_selection_are_persisted_without_builder_
                 selected_by="SYNTHETIC_TEST owner", rationale="Reject a candidate assigned to another target",
                 expected_inventory_sha256=generated["inventory_sha256"],
             )
-        with self.assertRaisesRegex(ValueError, "exactly one candidate"):
+        with pytest.raises(ValueError, match="exactly one candidate"):
             pipeline.select_structure_targets(
                 run_id, mode="SPECIFIED", target_ids=[cu_target["target_id"]],
                 selected_target_id=cu_target["target_id"], candidate_set=candidate_set,
@@ -540,7 +540,7 @@ def test_project_run_inventory_and_user_selection_are_persisted_without_builder_
                           if key not in {"candidate_set_id", "candidate_set_sha256"}}
         duplicate_set["candidate_set_sha256"] = canonical_sha256(duplicate_body)
         duplicate_set["candidate_set_id"] = "finite-cluster-set-" + duplicate_set["candidate_set_sha256"][:20]
-        with self.assertRaisesRegex(ValueError, "duplicate candidate IDs"):
+        with pytest.raises(ValueError, match="duplicate candidate IDs"):
             pipeline.select_structure_targets(
                 run_id, mode="SPECIFIED", target_ids=[cu_target["target_id"]],
                 selected_target_id=cu_target["target_id"], candidate_set=duplicate_set,
@@ -549,7 +549,7 @@ def test_project_run_inventory_and_user_selection_are_persisted_without_builder_
                 selected_by="SYNTHETIC_TEST owner", rationale="Reject duplicate candidate IDs",
                 expected_inventory_sha256=generated["inventory_sha256"],
             )
-        with self.assertRaisesRegex(ValueError, "CandidateSet SHA"):
+        with pytest.raises(ValueError, match="CandidateSet SHA"):
             pipeline.select_structure_targets(
                 run_id, mode="SPECIFIED", target_ids=[cu_target["target_id"]],
                 selected_target_id=cu_target["target_id"], candidate_set=candidate_set,
@@ -613,7 +613,7 @@ def test_project_run_inventory_and_user_selection_are_persisted_without_builder_
             key: value for key, value in tampered.items() if key != "selection_sha256"
         })
         persist_selection(tampered)
-        with self.assertRaisesRegex(ValueError, "selected candidate ID/SHA"):
+        with pytest.raises(ValueError, match="selected candidate ID/SHA"):
             pipeline.validate_structure_selection(run_id)
         persist_selection(original_selection)
 
@@ -625,7 +625,7 @@ def test_project_run_inventory_and_user_selection_are_persisted_without_builder_
             key: value for key, value in tampered.items() if key != "selection_sha256"
         })
         persist_selection(tampered)
-        with self.assertRaisesRegex(ValueError, "CandidateSet composition"):
+        with pytest.raises(ValueError, match="CandidateSet composition"):
             pipeline.validate_structure_selection(run_id)
         persist_selection(original_selection)
 
@@ -635,7 +635,7 @@ def test_project_run_inventory_and_user_selection_are_persisted_without_builder_
             key: value for key, value in tampered.items() if key != "selection_sha256"
         })
         persist_selection(tampered)
-        with self.assertRaisesRegex(ValueError, "Project/Run identity"):
+        with pytest.raises(ValueError, match="Project/Run identity"):
             pipeline.validate_structure_selection(run_id)
         persist_selection(original_selection)
 
@@ -647,7 +647,7 @@ def test_project_run_inventory_and_user_selection_are_persisted_without_builder_
         tampered_set["candidate_set_sha256"] = canonical_sha256(set_body)
         tampered_set["candidate_set_id"] = "finite-cluster-set-" + tampered_set["candidate_set_sha256"][:20]
         _write_json(candidate_path, tampered_set)
-        with self.assertRaisesRegex(ValueError, "CandidateSet ID/SHA"):
+        with pytest.raises(ValueError, match="CandidateSet ID/SHA"):
             pipeline.validate_structure_selection(run_id)
         candidate_path.write_bytes(original_candidate_bytes)
         pipeline.validate_structure_selection(run_id)
