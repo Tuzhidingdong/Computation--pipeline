@@ -83,9 +83,18 @@ def _ids(value: Any, one: Any = None) -> list[str]:
 
 
 def _manifest_locator(evidence: Mapping[str, Any]) -> dict[str, str] | None:
-    """Mirror the existing Manifest adapter's explicit locator semantics."""
+    """Mirror the canonical Manifest adapter's source-specific locator semantics."""
     source = evidence.get("source")
     source = source if isinstance(source, Mapping) else {}
+    if evidence.get("source_type") == "owner_intake":
+        field_path = evidence.get("field_path", evidence.get("field"))
+        line = source.get("line", evidence.get("line"))
+        if (
+            isinstance(field_path, str) and field_path.strip()
+            and isinstance(line, int) and not isinstance(line, bool) and line > 0
+        ):
+            return {"kind": "field", "value": f"{field_path.strip()}@line={line}"}
+        return None
     part = source.get("part")
     part_text = part.strip() if isinstance(part, str) and part.strip() else None
 
@@ -291,30 +300,184 @@ def _validate_evidence_lineage(
     expected_source_sha256: str,
     source_type: str,
 ) -> tuple[dict[str, dict], dict[str, dict], list[dict], bool]:
-    """Verify the Manifest evidence index against existing schema-valid EvidenceRefs."""
+    """Re-derive each EvidenceRef from the one canonical, custody-aware adapter.
+
+    The Project Run's retained source is the primary source only. Any secondary
+    source must resolve through the adapter's Data_analysis Artifact custody
+    validation. The supplied PlanningInput must exactly match the derivation.
+    """
     evidence_by_id: dict[str, dict] = {}
     refs_by_id: dict[str, dict] = {}
-    ambiguous_ids: set[str] = set()
-    ambiguous_ref_ids: set[str] = set()
     issues: list[dict] = []
     fatal = False
+
     raw_evidence = manifest.get("evidence", [])
     if raw_evidence is not None and not isinstance(raw_evidence, list):
-        issues.append({
+        return evidence_by_id, refs_by_id, [{
             "category": "SOURCE_EVIDENCE_MISSING",
             "field_path": "evidence",
             "raw_value": deepcopy(raw_evidence),
             "evidence_ids": [],
             "reason": "Manifest.evidence must be an array; no evidence entries were interpreted.",
+        }], True
+
+    manifest_project = manifest.get("project")
+    manifest_project = manifest_project if isinstance(manifest_project, Mapping) else {}
+    project_id = manifest_project.get("project_id")
+    input_project = planning_input.get("project")
+    input_project = input_project if isinstance(input_project, Mapping) else {}
+    project_run_id = input_project.get("project_run_id")
+    if (
+        not isinstance(project_id, str) or not project_id.strip()
+        or not isinstance(project_run_id, str) or not project_run_id.strip()
+    ):
+        return evidence_by_id, refs_by_id, [{
+            "category": "SOURCE_EVIDENCE_MISSING",
+            "field_path": "planning_input.project",
+            "raw_value": deepcopy(dict(input_project)),
+            "evidence_ids": [],
+            "reason": "Exact Project and Project Run identities are required to re-derive source-bound EvidenceRefs.",
+        }], True
+
+    manifest_run_id = manifest_project.get("project_run_id")
+    if manifest_run_id and manifest_run_id != project_run_id:
+        issues.append({
+            "category": "SOURCE_CONFLICT",
+            "field_path": "manifest.project.project_run_id",
+            "raw_value": {"manifest": manifest_run_id, "planning_input": project_run_id},
+            "evidence_ids": [],
+            "reason": "Manifest belongs to a different Project Run.",
+        })
+        fatal = True
+
+    try:
+        from .manifest_adapter import adapt_manifest_for_scientific_planning
+        derived = adapt_manifest_for_scientific_planning(
+            manifest,
+            project_id=project_id,
+            project_run_id=project_run_id,
+            manifest_sha256=str(
+                (planning_input.get("provenance") or {}).get("manifest_sha256")
+                or input_project.get("manifest_sha256")
+                or planning_input.get("manifest_sha256")
+                or ""
+            ),
+        )
+    except (TypeError, ValueError, RuntimeError) as exc:
+        issues.append({
+            "category": "SOURCE_EVIDENCE_MISSING",
+            "field_path": "manifest.evidence_sources",
+            "raw_value": deepcopy(manifest.get("evidence_sources")),
+            "evidence_ids": [],
+            "reason": f"Canonical Manifest source adapter could not verify the source registry: {type(exc).__name__}: {exc}",
         })
         return evidence_by_id, refs_by_id, issues, True
 
+    derived_provenance = derived.get("provenance")
+    derived_provenance = derived_provenance if isinstance(derived_provenance, Mapping) else {}
+    derived_type = derived_provenance.get("source_type")
+    derived_primary_sha = str(derived_provenance.get("source_document_sha256") or "").lower()
+    if derived_type != source_type or derived_primary_sha != expected_source_sha256.lower():
+        issues.append({
+            "category": "SOURCE_CONFLICT",
+            "field_path": "manifest.primary_source",
+            "raw_value": {
+                "derived_source_type": derived_type,
+                "derived_source_sha256": derived_primary_sha,
+                "expected_source_type": source_type,
+                "expected_source_sha256": expected_source_sha256,
+            },
+            "evidence_ids": [],
+            "reason": "Canonical Manifest adapter primary source does not match the retained Project Run source identity.",
+        })
+        fatal = True
+
+    supplied_provenance = planning_input.get("provenance")
+    supplied_provenance = supplied_provenance if isinstance(supplied_provenance, Mapping) else {}
+    derived_sources = derived_provenance.get("evidence_sources")
+    supplied_sources = supplied_provenance.get("evidence_sources")
+    if (
+        not isinstance(derived_sources, list)
+        or not isinstance(supplied_sources, list)
+        or canonical_sha256(derived_sources) != canonical_sha256(supplied_sources)
+    ):
+        issues.append({
+            "category": "SOURCE_CONFLICT",
+            "field_path": "planning_input.provenance.evidence_sources",
+            "raw_value": deepcopy(supplied_sources),
+            "evidence_ids": [],
+            "reason": "PlanningInput source registry does not exactly match the Manifest's custody-verified source declarations.",
+        })
+        fatal = True
+
+    sources_by_id: dict[str, dict] = {}
+    for index, raw_source in enumerate(derived_sources if isinstance(derived_sources, list) else []):
+        if not isinstance(raw_source, Mapping):
+            issues.append({
+                "category": "SOURCE_EVIDENCE_MISSING",
+                "field_path": f"manifest.evidence_sources[{index}]",
+                "raw_value": deepcopy(raw_source),
+                "evidence_ids": [],
+                "reason": "Derived source registry contains a malformed source record.",
+            })
+            fatal = True
+            continue
+        source_id = raw_source.get("source_id")
+        source_sha = str(raw_source.get("source_sha256") or "").lower()
+        source_type_value = raw_source.get("source_type")
+        source_uri = raw_source.get("source_uri")
+        if not isinstance(source_id, str) or not source_id.strip() or source_id in sources_by_id:
+            issues.append({
+                "category": "SOURCE_CONFLICT",
+                "field_path": f"manifest.evidence_sources[{index}].source_id",
+                "raw_value": deepcopy(dict(raw_source)),
+                "evidence_ids": [],
+                "reason": "Source registry IDs must be explicit and unique.",
+            })
+            fatal = True
+            continue
+        if (
+            not re.fullmatch(r"[0-9a-f]{64}", source_sha)
+            or not isinstance(source_type_value, str) or not source_type_value
+            or not isinstance(source_uri, str) or not source_uri.strip()
+        ):
+            issues.append({
+                "category": "SOURCE_EVIDENCE_MISSING",
+                "field_path": f"manifest.evidence_sources[{index}]",
+                "raw_value": deepcopy(dict(raw_source)),
+                "evidence_ids": [],
+                "reason": "Source registry entry is missing a valid source type, SHA-256 or URI.",
+            })
+            fatal = True
+            continue
+        sources_by_id[source_id] = dict(raw_source)
+
+    primary = sources_by_id.get("manifest-primary")
+    if (
+        not isinstance(primary, Mapping)
+        or primary.get("source_type") != source_type
+        or str(primary.get("source_sha256") or "").lower() != expected_source_sha256.lower()
+        or primary.get("custody") != "project_run_primary_source"
+    ):
+        issues.append({
+            "category": "SOURCE_CONFLICT",
+            "field_path": "manifest.evidence_sources.manifest-primary",
+            "raw_value": deepcopy(primary),
+            "evidence_ids": [],
+            "reason": "Primary source registry entry is not bound to the retained Project Run source.",
+        })
+        fatal = True
+
+    raw_by_id: dict[str, dict] = {}
+    ambiguous_ids: set[str] = set()
     for index, raw in enumerate(raw_evidence or []):
         path = f"evidence[{index}]"
         if not isinstance(raw, Mapping):
             issues.append({
-                "category": "SOURCE_EVIDENCE_MISSING", "field_path": path,
-                "raw_value": deepcopy(raw), "evidence_ids": [],
+                "category": "SOURCE_EVIDENCE_MISSING",
+                "field_path": path,
+                "raw_value": deepcopy(raw),
+                "evidence_ids": [],
                 "reason": "Evidence entry is not an object.",
             })
             fatal = True
@@ -322,19 +485,19 @@ def _validate_evidence_lineage(
         evidence_id = raw.get("evidence_id")
         if not isinstance(evidence_id, str) or not evidence_id.strip():
             issues.append({
-                "category": "SOURCE_EVIDENCE_MISSING", "field_path": path,
-                "raw_value": deepcopy(dict(raw)), "evidence_ids": [],
+                "category": "SOURCE_EVIDENCE_MISSING",
+                "field_path": path,
+                "raw_value": deepcopy(dict(raw)),
+                "evidence_ids": [],
                 "reason": "Evidence entry has no explicit evidence_id.",
             })
             fatal = True
             continue
         evidence_id = evidence_id.strip()
-        if evidence_id in ambiguous_ids:
-            continue
-        existing = evidence_by_id.get(evidence_id)
-        if existing is not None:
-            if canonical_sha256(existing) != canonical_sha256(dict(raw)):
-                refs_by_id.pop(evidence_id, None)
+        prior = raw_by_id.get(evidence_id)
+        if prior is not None:
+            if canonical_sha256(prior) != canonical_sha256(raw):
+                raw_by_id.pop(evidence_id, None)
                 evidence_by_id.pop(evidence_id, None)
                 ambiguous_ids.add(evidence_id)
                 issues.append({
@@ -342,158 +505,220 @@ def _validate_evidence_lineage(
                     "field_path": path,
                     "raw_value": deepcopy(dict(raw)),
                     "evidence_ids": [evidence_id],
-                    "reason": "Duplicate evidence_id has conflicting source content or locator; the ID is ambiguous.",
+                    "reason": "Duplicate evidence_id has conflicting source identity, locator or source content.",
                 })
                 fatal = True
             continue
-        evidence_by_id[evidence_id] = deepcopy(dict(raw))
-        locator = _manifest_locator(raw)
-        if locator is None:
+        if evidence_id not in ambiguous_ids:
+            raw_by_id[evidence_id] = dict(raw)
+            evidence_by_id[evidence_id] = dict(raw)
+
+    raw_derived_refs = derived.get("evidence_refs")
+    if not isinstance(raw_derived_refs, list):
+        raw_derived_refs = []
+        issues.append({
+            "category": "SOURCE_EVIDENCE_MISSING",
+            "field_path": "manifest.evidence",
+            "raw_value": deepcopy(raw_evidence),
+            "evidence_ids": [],
+            "reason": "Canonical Manifest adapter did not return an EvidenceRef array.",
+        })
+        fatal = True
+    derived_by_id: dict[str, dict] = {}
+    for ref in raw_derived_refs:
+        if not isinstance(ref, Mapping) or not isinstance(ref.get("evidence_id"), str):
             issues.append({
                 "category": "SOURCE_EVIDENCE_MISSING",
-                "field_path": path,
-                "raw_value": deepcopy(dict(raw)),
-                "evidence_ids": [evidence_id],
-                "reason": "Evidence entry has no explicit, verifiable source locator.",
+                "field_path": "manifest.evidence_refs",
+                "raw_value": deepcopy(ref),
+                "evidence_ids": [],
+                "reason": "Canonical Manifest adapter emitted a malformed EvidenceRef.",
             })
             fatal = True
-        source = raw.get("source")
-        source = source if isinstance(source, Mapping) else {}
-        declared_sha = source.get("sha256", raw.get("source_sha256"))
-        if declared_sha is not None and str(declared_sha).lower() != expected_source_sha256:
+            continue
+        evidence_id = str(ref["evidence_id"])
+        if evidence_id in derived_by_id and canonical_sha256(derived_by_id[evidence_id]) != canonical_sha256(ref):
             issues.append({
                 "category": "SOURCE_CONFLICT",
-                "field_path": path,
-                "raw_value": deepcopy(dict(raw)),
+                "field_path": f"manifest.evidence_refs.{evidence_id}",
+                "raw_value": deepcopy(dict(ref)),
                 "evidence_ids": [evidence_id],
-                "reason": "Evidence entry declares a source SHA that differs from the expected Frozen DOCX SHA-256.",
+                "reason": "Canonical adapter emitted conflicting EvidenceRefs for one ID.",
+            })
+            fatal = True
+            continue
+        derived_by_id[evidence_id] = dict(ref)
+
+    adapter_unresolved = derived.get("unresolved_or_unmapped")
+    adapter_unresolved = adapter_unresolved if isinstance(adapter_unresolved, list) else []
+    unresolved_by_id: dict[str, list[str]] = {}
+    for item in adapter_unresolved:
+        if not isinstance(item, Mapping):
+            continue
+        reason = str(item.get("reason") or "No custody-verified source EvidenceRef could be constructed.")
+        for evidence_id in item.get("evidence_ids", []) if isinstance(item.get("evidence_ids"), list) else []:
+            unresolved_by_id.setdefault(str(evidence_id), []).append(reason)
+
+    for evidence_id, raw in raw_by_id.items():
+        if evidence_id not in derived_by_id:
+            reasons = unresolved_by_id.get(evidence_id) or [
+                "Manifest evidence entry has no unambiguous custody-verified source identity and locator."
+            ]
+            reason = "; ".join(dict.fromkeys(reasons))
+            lower = reason.casefold()
+            category = (
+                "SOURCE_CONFLICT"
+                if any(token in lower for token in (
+                    "sha-256", "source sha", "source uri", "source_id",
+                    "conflicting", "ambiguous", "does not match",
+                ))
+                else "SOURCE_EVIDENCE_MISSING"
+            )
+            issues.append({
+                "category": category,
+                "field_path": f"evidence.{evidence_id}",
+                "raw_value": deepcopy(raw),
+                "evidence_ids": [evidence_id],
+                "reason": reason,
             })
             fatal = True
 
-    raw_refs = planning_input.get("evidence_refs", [])
-    if raw_refs is not None and not isinstance(raw_refs, list):
+    supplied_refs = planning_input.get("evidence_refs", [])
+    if supplied_refs is not None and not isinstance(supplied_refs, list):
         issues.append({
             "category": "SOURCE_EVIDENCE_MISSING",
             "field_path": "planning_input.evidence_refs",
-            "raw_value": deepcopy(raw_refs),
+            "raw_value": deepcopy(supplied_refs),
             "evidence_ids": [],
             "reason": "planning_input.evidence_refs must be an array.",
         })
         return evidence_by_id, refs_by_id, issues, True
 
-    for index, raw_ref in enumerate(raw_refs or []):
+    supplied_by_id: dict[str, dict] = {}
+    for index, raw_ref in enumerate(supplied_refs or []):
         path = f"planning_input.evidence_refs[{index}]"
         if not isinstance(raw_ref, Mapping):
             issues.append({
-                "category": "SOURCE_EVIDENCE_MISSING", "field_path": path,
-                "raw_value": deepcopy(raw_ref), "evidence_ids": [],
+                "category": "SOURCE_EVIDENCE_MISSING",
+                "field_path": path,
+                "raw_value": deepcopy(raw_ref),
+                "evidence_ids": [],
                 "reason": "EvidenceRef is not an object.",
             })
             fatal = True
             continue
         evidence_id = raw_ref.get("evidence_id")
-        if not isinstance(evidence_id, str) or not evidence_id:
+        if not isinstance(evidence_id, str) or not evidence_id.strip():
             issues.append({
-                "category": "SOURCE_EVIDENCE_MISSING", "field_path": path,
-                "raw_value": deepcopy(dict(raw_ref)), "evidence_ids": [],
+                "category": "SOURCE_EVIDENCE_MISSING",
+                "field_path": path,
+                "raw_value": deepcopy(dict(raw_ref)),
+                "evidence_ids": [],
                 "reason": "EvidenceRef has no evidence_id.",
             })
             fatal = True
             continue
         evidence_id = evidence_id.strip()
-        if evidence_id in ambiguous_ref_ids:
-            continue
-        if evidence_id in refs_by_id:
-            issues.append({
-                "category": "SOURCE_CONFLICT", "field_path": path,
-                "raw_value": deepcopy(dict(raw_ref)), "evidence_ids": [evidence_id],
-                "reason": "planning_input contains duplicate EvidenceRefs for one evidence_id.",
-            })
-            fatal = True
-            refs_by_id.pop(evidence_id, None)
-            ambiguous_ref_ids.add(evidence_id)
-            continue
         try:
             validate_object(raw_ref, "EvidenceRef")
         except (TypeError, ValueError) as exc:
             issues.append({
-                "category": "SOURCE_EVIDENCE_MISSING", "field_path": path,
-                "raw_value": deepcopy(dict(raw_ref)), "evidence_ids": [evidence_id],
+                "category": "SOURCE_EVIDENCE_MISSING",
+                "field_path": path,
+                "raw_value": deepcopy(dict(raw_ref)),
+                "evidence_ids": [evidence_id],
                 "reason": f"EvidenceRef does not satisfy the existing schema: {exc}",
             })
             fatal = True
             continue
-        ref_source_type = raw_ref.get("source_type")
-        if ref_source_type != source_type:
-            issues.append({
-                "category": "SOURCE_CONFLICT", "field_path": path,
-                "raw_value": deepcopy(dict(raw_ref)), "evidence_ids": [evidence_id],
-                "reason": "EvidenceRef source_type does not match this Project Run's retained source type.",
-            })
-            fatal = True
+        prior = supplied_by_id.get(evidence_id)
+        if prior is not None:
+            if canonical_sha256(prior) != canonical_sha256(raw_ref):
+                issues.append({
+                    "category": "SOURCE_CONFLICT",
+                    "field_path": path,
+                    "raw_value": deepcopy(dict(raw_ref)),
+                    "evidence_ids": [evidence_id],
+                    "reason": "Duplicate EvidenceRef ID has conflicting source identities or locators.",
+                })
+                fatal = True
             continue
-        ref_source_sha = raw_ref.get("source_sha256")
-        if not isinstance(ref_source_sha, str) or ref_source_sha.lower() != expected_source_sha256:
-            issues.append({
-                "category": "SOURCE_CONFLICT", "field_path": path,
-                "raw_value": deepcopy(dict(raw_ref)), "evidence_ids": [evidence_id],
-                "reason": "EvidenceRef source_sha256 does not match the retained source SHA-256.",
-            })
-            fatal = True
-            continue
-        manifest_evidence = evidence_by_id.get(evidence_id)
-        if manifest_evidence is None:
-            issues.append({
-                "category": "SOURCE_CONFLICT", "field_path": path,
-                "raw_value": deepcopy(dict(raw_ref)), "evidence_ids": [evidence_id],
-                "reason": "EvidenceRef evidence_id is not present in this Manifest.",
-            })
-            fatal = True
-            continue
-        expected_locator = _manifest_locator(manifest_evidence)
-        if expected_locator is None or canonical_sha256(raw_ref.get("locator")) != canonical_sha256(expected_locator):
-            issues.append({
-                "category": "SOURCE_CONFLICT", "field_path": path,
-                "raw_value": deepcopy(dict(raw_ref)), "evidence_ids": [evidence_id],
-                "reason": "EvidenceRef locator does not exactly match the locator derived from its Manifest evidence entry.",
-            })
-            fatal = True
-            continue
-        source_document = manifest.get("source_document")
-        file_name = source_document.get("file_name") if isinstance(source_document, Mapping) else None
-        if raw_ref.get("source_uri") is not None and file_name and raw_ref.get("source_uri") != file_name:
-            issues.append({
-                "category": "SOURCE_CONFLICT", "field_path": path,
-                "raw_value": deepcopy(dict(raw_ref)), "evidence_ids": [evidence_id],
-                "reason": "EvidenceRef source_uri does not match Manifest.source_document.file_name.",
-            })
-            fatal = True
-            continue
-        refs_by_id[evidence_id] = deepcopy(dict(raw_ref))
+        supplied_by_id[evidence_id] = dict(raw_ref)
 
-    for evidence_id in evidence_by_id:
-        if evidence_id not in refs_by_id:
+    for evidence_id, expected_ref in derived_by_id.items():
+        source_id = expected_ref.get("source_id")
+        source = sources_by_id.get(str(source_id or ""))
+        if not isinstance(source, Mapping):
             issues.append({
                 "category": "SOURCE_EVIDENCE_MISSING",
-                "field_path": f"evidence.{evidence_id}",
-                "raw_value": deepcopy(evidence_by_id[evidence_id]),
+                "field_path": f"evidence.{evidence_id}.source_id",
+                "raw_value": source_id,
                 "evidence_ids": [evidence_id],
-                "reason": "Manifest evidence has no corresponding schema-valid EvidenceRef in planning_input.",
+                "reason": "EvidenceRef source_id does not resolve to a registered primary or custody-verified secondary source.",
             })
             fatal = True
-    for evidence_id in refs_by_id:
-        if evidence_id not in evidence_by_id:
+            continue
+        if (
+            expected_ref.get("source_type") != source.get("source_type")
+            or str(expected_ref.get("source_sha256") or "").lower() != str(source.get("source_sha256") or "").lower()
+            or expected_ref.get("source_uri") != source.get("source_uri")
+        ):
+            issues.append({
+                "category": "SOURCE_CONFLICT",
+                "field_path": f"evidence.{evidence_id}.source_identity",
+                "raw_value": deepcopy(expected_ref),
+                "evidence_ids": [evidence_id],
+                "reason": "EvidenceRef source_id, source type, SHA-256 and URI do not match the verified source registry entry.",
+            })
+            fatal = True
+            continue
+        try:
+            validate_object(expected_ref, "EvidenceRef")
+        except (TypeError, ValueError) as exc:
+            issues.append({
+                "category": "SOURCE_EVIDENCE_MISSING",
+                "field_path": f"manifest.evidence_refs.{evidence_id}",
+                "raw_value": deepcopy(expected_ref),
+                "evidence_ids": [evidence_id],
+                "reason": f"Canonical EvidenceRef does not satisfy the schema: {exc}",
+            })
+            fatal = True
+            continue
+        supplied_ref = supplied_by_id.get(evidence_id)
+        if supplied_ref is None:
+            issues.append({
+                "category": "SOURCE_EVIDENCE_MISSING",
+                "field_path": f"planning_input.evidence_refs.{evidence_id}",
+                "raw_value": None,
+                "evidence_ids": [evidence_id],
+                "reason": "Canonical Manifest EvidenceRef is missing from PlanningInput.",
+            })
+            fatal = True
+            continue
+        if canonical_sha256(supplied_ref) != canonical_sha256(expected_ref):
             issues.append({
                 "category": "SOURCE_CONFLICT",
                 "field_path": f"planning_input.evidence_refs.{evidence_id}",
-                "raw_value": deepcopy(refs_by_id[evidence_id]),
+                "raw_value": deepcopy(supplied_ref),
                 "evidence_ids": [evidence_id],
-                "reason": "planning_input contains an EvidenceRef that is not owned by this Manifest.",
+                "reason": "PlanningInput EvidenceRef does not exactly match the Manifest's custody-verified source identity and locator.",
+            })
+            fatal = True
+            continue
+        refs_by_id[evidence_id] = dict(expected_ref)
+
+    for evidence_id, supplied_ref in supplied_by_id.items():
+        if evidence_id not in derived_by_id:
+            issues.append({
+                "category": "SOURCE_CONFLICT",
+                "field_path": f"planning_input.evidence_refs.{evidence_id}",
+                "raw_value": deepcopy(supplied_ref),
+                "evidence_ids": [evidence_id],
+                "reason": "PlanningInput contains an EvidenceRef that is not produced by this exact Manifest and source registry.",
             })
             fatal = True
 
     return evidence_by_id, refs_by_id, issues, fatal
-
 
 def _owner_approvals(
     manifest: Mapping[str, Any],
@@ -1939,8 +2164,8 @@ def build_manifest_evidence_review(
                     question=str(raw.get("message") or f"Resolve the scientific decision for {field_path}."),
                 ))
 
-    # Profile reconciliation is its own provenance stream. A conflict is never
-    # resolved by silently preferring either the DOCX or the profile.
+    # Profile reconciliation is a provenance stream, not an approval. DOCX and
+    # Owner Intake use different evidence/status fields and are interpreted separately.
     reconciliations = manifest_data.get("profile_reconciliation", [])
     if isinstance(reconciliations, list):
         for index, raw in enumerate(reconciliations):
@@ -1953,7 +2178,11 @@ def build_manifest_evidence_review(
                 ))
                 continue
             field_path = _field_path(raw, path)
-            ids = _ids(raw.get("docx_evidence_ids"))
+            owner_intake_reconciliation = source_type == "owner_intake"
+            ids = _ids(
+                raw.get("intake_evidence_ids") if owner_intake_reconciliation
+                else raw.get("docx_evidence_ids")
+            )
             status = str(raw.get("status") or "not_compared").casefold()
             owner_match = any(
                 _fields_match(approval["field_path"], field_path)
@@ -1964,12 +2193,29 @@ def build_manifest_evidence_review(
             if status == "conflict":
                 category = "SOURCE_CONFLICT"
                 blocking = True
-                why = "Manifest explicitly reports a DOCX/Profile conflict; neither value is selected by this review layer."
+                why = (
+                    "Manifest explicitly reports an Owner Intake/Profile conflict; neither value is selected by this review layer."
+                    if owner_intake_reconciliation else
+                    "Manifest explicitly reports a DOCX/Profile conflict; neither value is selected by this review layer."
+                )
             elif owner_match:
                 category = "OWNER_CONFIRMATION_REQUIRED"
                 blocking = False
                 why = "The profile value is covered by a source-bound owner approval record."
-            elif status in {"profile_only", "needs_review", "not_compared"} or raw.get("docx_status") in {"absent", "unresolved"}:
+            elif owner_intake_reconciliation and status in {
+                "profile_only", "both_missing", "owner_decision_pending"
+            }:
+                category = "OWNER_CONFIRMATION_REQUIRED"
+                blocking = True
+                why = {
+                    "profile_only": "The value exists only in the Project Profile; it is not Owner Intake evidence and needs explicit owner confirmation.",
+                    "both_missing": "Neither Owner Intake nor the Project Profile supplies this field; it remains an owner decision.",
+                    "owner_decision_pending": "Owner Intake marks this field as requiring an explicit owner decision; Profile agreement does not approve it.",
+                }[status]
+            elif not owner_intake_reconciliation and (
+                status in {"profile_only", "needs_review", "not_compared"}
+                or raw.get("docx_status") in {"absent", "unresolved"}
+            ):
                 category = "OWNER_CONFIRMATION_REQUIRED"
                 blocking = True
                 why = "Profile-derived baseline value has no resolved DOCX comparison or explicit owner approval."
@@ -1983,22 +2229,32 @@ def build_manifest_evidence_review(
                 category = "SOURCE_BACKED_FACT"
                 blocking = not already_confirmed
                 why = (
+                    "Owner Intake evidence is present, but reconciliation does not itself confirm the underlying Claim."
+                    if owner_intake_reconciliation and not already_confirmed else
+                    "Owner Intake/Profile values are consistent and the corresponding Claim is already source-confirmed."
+                    if owner_intake_reconciliation else
                     "DOCX/Profile values are consistent and the corresponding Claim is already source-confirmed."
                     if already_confirmed else
-                    "DOCX/Profile values are recorded as consistent, but reconciliation does not itself confirm the underlying execution-critical claim."
+                    "DOCX/Profile values are recorded as consistent, but reconciliation does not itself confirm the underlying execution-critical Claim."
                 )
+            elif owner_intake_reconciliation and status == "intake_only":
+                category = "SOURCE_EVIDENCE_MISSING"
+                blocking = True
+                why = "The Owner Intake value is explicit, but its field EvidenceRef is missing or unverified."
             else:
                 category = "SOURCE_EVIDENCE_MISSING"
                 blocking = True
-                why = "Profile reconciliation cites missing or unverified DOCX EvidenceRefs."
+                why = "Profile reconciliation cites missing or unverified source EvidenceRefs."
             append_item(make_item(
                 category, field_path, {
                     "profile_value": deepcopy(raw.get("profile_value")),
                     "profile_source": raw.get("profile_source"),
                     "docx_status": raw.get("docx_status"),
+                    "intake_status": raw.get("intake_status"),
                     "reconciliation_status": raw.get("status"),
                 }, ids,
                 {"reconciliation_status": raw.get("status"),
+                 "reconciliation_source_type": source_type,
                  "owner_approval_status": "OWNER_APPROVED" if owner_match else "PENDING"},
                 why, blocking=blocking,
                 extra={"source_manifest_path": path, "raw_reconciliation": deepcopy(dict(raw))},
@@ -2377,6 +2633,10 @@ def build_manifest_evidence_review(
         "source_sha256": expected_source_sha256,
         "project_id": str(input_project_id or ""),
         "project_run_id": str(project_run_id or ""),
+        "evidence_sources": deepcopy(
+            input_provenance.get("evidence_sources")
+            if isinstance(input_provenance.get("evidence_sources"), list) else []
+        ),
     }
     if source_type == "document":
         source_lineage["frozen_docx_sha256"] = expected_source_sha256
