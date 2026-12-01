@@ -357,13 +357,14 @@ def test_finite_cluster_component_plan_preserves_owner_intake_source_identity():
     assert provenance["source_document_sha256"] == DOCX_SHA
     assert provenance["frozen_docx_sha256"] is None
     payload = json.loads(calls[0]["user_payload"])
+    semantic_input = payload["planning_input"]
     unresolved_paths = {
-        item.get("field_path") for item in payload.get("unresolved_or_unmapped", [])
+        item.get("field_path") for item in semantic_input.get("unresolved_or_unmapped", [])
         if isinstance(item, dict)
     }
     assert "systems.Cu-20.cluster.pending_shape" in unresolved_paths
     assert "systems.SnCu-20.cluster.pending_shape" not in unresolved_paths
-    assert payload["unresolved_scope_summary"]["selected_component_prefixes"] == [
+    assert semantic_input["unresolved_scope_summary"]["selected_component_prefixes"] == [
         "systems.Cu-20.cluster."
     ]
 
