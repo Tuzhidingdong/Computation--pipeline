@@ -1,0 +1,82 @@
+# Generated computational Intake template. Edit only from owner-confirmed sources.
+# This file is TOML; commented placeholders are guidance, not values or defaults.
+# Never infer missing facts. Leave unsupported, contradictory or pending items explicit.
+
+# Generic Intake metadata (separate from the selected Task Schema Pack fields).
+intake_schema_version = "1.0.0"
+schema_pack_id = "synthetic.scalar-grid-metadata"
+schema_pack_version = "0.1.0"
+project_id = "SYNTHETIC_TEST: scalar-grid metadata fixture"
+profile_version = "0.1.0"
+
+# Profile values remain in the separately versioned Project Profile with their
+# original provenance. No Profile fact is copied into an owner-populated field.
+# The identity/version pointers above do not assert owner confirmation.
+
+# Pack-specific fields follow. Only fields applicable to this task are rendered.
+# TOML typing: strings use double quotes; integers/numbers are unquoted; booleans
+# are true/false; arrays use [item, ...]; nested objects use TOML tables.
+# Every value placeholder below is a comment. Replace it with a source-backed value
+# and uncomment only after checking the declared type, unit, scope and allowed values.
+
+[execution]
+# SYNTHETIC_TEST: metadata-only mode; no solver is selected or run.
+# path=execution.mode; type=string; stage=planning; missing_behavior=pending; owner_confirmation_required=false; scope_dimensions=["execution"]
+# Allowed values: ["metadata_only"]
+# Evidence policy: {"accepted_sources":["owner_intake"],"locator_required":true,"required":true}
+# mode = "<owner-provided string>"
+
+[grid]
+# SYNTHETIC_TEST: symbolic axis labels.
+# path=grid.axis_labels; type=array[string]; stage=planning; missing_behavior=pending; owner_confirmation_required=false; scope_dimensions=["grid"]
+# Evidence policy: {"accepted_sources":["owner_intake"],"locator_required":true,"required":true}
+# axis_labels = ["<string>", ...]
+
+# SYNTHETIC_TEST: arbitrary three-axis metadata shape; not an actual grid.
+# path=grid.shape; type=array[integer]; stage=planning; missing_behavior=pending; owner_confirmation_required=false; scope_dimensions=["grid"]
+# Evidence policy: {"accepted_sources":["owner_intake"],"locator_required":true,"required":true}
+# shape = [<integer>, ...]
+
+# SYNTHETIC_TEST: intentionally arbitrary unit label.
+# path=grid.unit; type=string; stage=planning; missing_behavior=pending; owner_confirmation_required=false; scope_dimensions=["grid"]
+# Evidence policy: {"accepted_sources":["owner_intake"],"locator_required":true,"required":true}
+# unit = "<owner-provided string>"
+
+[outputs]
+# SYNTHETIC_TEST: placeholder output-format labels.
+# path=outputs.formats; type=array[string]; stage=planning; missing_behavior=pending; owner_confirmation_required=false; scope_dimensions=["output"]
+# Evidence policy: {"accepted_sources":["owner_intake"],"locator_required":true,"required":true}
+# formats = ["<string>", ...]
+
+[task]
+# SYNTHETIC_TEST: task category label.
+# path=task.kind; type=string; stage=intake; missing_behavior=input_error; owner_confirmation_required=false; scope_dimensions=["task"]
+# Allowed values: ["SYNTHETIC_TEST: scalar_grid_metadata"]
+# Evidence policy: {"accepted_sources":["owner_intake"],"locator_required":true,"required":true}
+# kind = "<owner-provided string>"
+
+# SYNTHETIC_TEST: owner-facing label; not a research claim.
+# path=task.label; type=string; stage=intake; missing_behavior=pending; owner_confirmation_required=true; scope_dimensions=["task"]
+# Evidence policy: {"accepted_sources":["owner_intake"],"locator_required":true,"required":true}
+# label = "<owner-provided string>"
+
+# SYNTHETIC_TEST: profile-only metadata; must not become an owner claim.
+# path=task.profile_tag; type=string; stage=intake; missing_behavior=pending; owner_confirmation_required=false; scope_dimensions=["task"]
+# Evidence policy: {"accepted_sources":[],"required":false}
+# profile_tag = "<owner-provided string>"
+
+# SYNTHETIC_TEST: deliberately omitted requirement that blocks only the planning stage.
+# path=task.required_checkpoint; type=string; stage=planning; missing_behavior=stage_blocker; owner_confirmation_required=false; scope_dimensions=["task"]
+# Evidence policy: {"accepted_sources":["owner_intake"],"locator_required":true,"required":true}
+# required_checkpoint = "<owner-provided string>"
+
+# SYNTHETIC_TEST: deliberately omitted review note for pending-state coverage.
+# path=task.review_note; type=string; stage=intake; missing_behavior=pending; owner_confirmation_required=true; scope_dimensions=["task"]
+# Evidence policy: {"accepted_sources":["owner_intake"],"locator_required":true,"required":true}
+# review_note = "<owner-provided string>"
+
+# Source evidence: retain the original source, SHA-256, locator (page/line/table/
+# cell or equivalent) and extraction uncertainty. Do not invent EvidenceRefs or hashes.
+# DecisionRecords are independent owner choices: a populated field is not approval.
+# A confirmed decision requires its own actor, rationale and valid evidence references.
+# Pending, rejected, contradictory and inapplicable states must remain distinguishable.

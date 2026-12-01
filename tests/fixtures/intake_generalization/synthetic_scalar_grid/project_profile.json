@@ -1,9 +1,0 @@
-{
-  "$comment": "SYNTHETIC_TEST ONLY. No real Project Profile or scientific evidence.",
-  "project_id": "SYNTHETIC_TEST: scalar-grid metadata fixture",
-  "profile_version": "0.1.0",
-  "values": {
-    "task.label": "SYNTHETIC_TEST: conflicting profile label; owner Intake stays separate",
-    "task.profile_tag": "SYNTHETIC_TEST: profile-only tag; never an owner claim"
-  }
-}

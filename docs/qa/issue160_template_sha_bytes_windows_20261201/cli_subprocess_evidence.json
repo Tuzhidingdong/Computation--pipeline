@@ -1,0 +1,82 @@
+{
+  "schema_pack_id": "synthetic.scalar-grid-metadata",
+  "schema_pack_version": "0.1.0",
+  "runs": [
+    {
+      "index": 1,
+      "command": [
+        "D:\\Anaconda\\python.exe",
+        "-m",
+        "pipeline_contracts.cli",
+        "generate-intake-template",
+        "--schema-pack-dir",
+        "F:\\cp2k practical\\outputs\\cp_issue160_20261201\\cli_run\\schema-packs",
+        "--schema-pack-id",
+        "synthetic.scalar-grid-metadata",
+        "--schema-pack-version",
+        "0.1.0",
+        "--project-profile",
+        "F:\\cp2k practical\\outputs\\cp_issue160_20261201\\src\\tests\\fixtures\\intake_generalization\\synthetic_scalar_grid\\project_profile.json",
+        "--profile-version",
+        "0.1.0",
+        "--output",
+        "F:\\cp2k practical\\outputs\\cp_issue160_20261201\\cli_run\\generated_1.toml"
+      ],
+      "exit_code": 0,
+      "stdout": "{\n  \"valid\": true,\n  \"template\": \"F:\\\\cp2k practical\\\\outputs\\\\cp_issue160_20261201\\\\cli_run\\\\generated_1.toml\",\n  \"schema_pack_id\": \"synthetic.scalar-grid-metadata\",\n  \"schema_pack_version\": \"0.1.0\",\n  \"project_id\": \"SYNTHETIC_TEST: scalar-grid metadata fixture\",\n  \"profile_version\": \"0.1.0\",\n  \"template_sha256\": \"a0600968c695b2e111bed5b9563d93a39ba45f319f909efcfb03d7f98ca7096d\",\n  \"diagnostics\": []\n}\n",
+      "stderr": "",
+      "stdout_json_parse_error": null,
+      "stdout_template_sha256": "a0600968c695b2e111bed5b9563d93a39ba45f319f909efcfb03d7f98ca7096d",
+      "raw_bytes_sha256": "a0600968c695b2e111bed5b9563d93a39ba45f319f909efcfb03d7f98ca7096d",
+      "sha_match": true,
+      "output_size": 5091,
+      "crlf_count": 0,
+      "lf_count": 82,
+      "toml_parse_ok": true,
+      "toml_parse_error": null,
+      "output_path": "F:\\cp2k practical\\outputs\\cp_issue160_20261201\\cli_run\\generated_1.toml"
+    },
+    {
+      "index": 2,
+      "command": [
+        "D:\\Anaconda\\python.exe",
+        "-m",
+        "pipeline_contracts.cli",
+        "generate-intake-template",
+        "--schema-pack-dir",
+        "F:\\cp2k practical\\outputs\\cp_issue160_20261201\\cli_run\\schema-packs",
+        "--schema-pack-id",
+        "synthetic.scalar-grid-metadata",
+        "--schema-pack-version",
+        "0.1.0",
+        "--project-profile",
+        "F:\\cp2k practical\\outputs\\cp_issue160_20261201\\src\\tests\\fixtures\\intake_generalization\\synthetic_scalar_grid\\project_profile.json",
+        "--profile-version",
+        "0.1.0",
+        "--output",
+        "F:\\cp2k practical\\outputs\\cp_issue160_20261201\\cli_run\\generated_2.toml"
+      ],
+      "exit_code": 0,
+      "stdout": "{\n  \"valid\": true,\n  \"template\": \"F:\\\\cp2k practical\\\\outputs\\\\cp_issue160_20261201\\\\cli_run\\\\generated_2.toml\",\n  \"schema_pack_id\": \"synthetic.scalar-grid-metadata\",\n  \"schema_pack_version\": \"0.1.0\",\n  \"project_id\": \"SYNTHETIC_TEST: scalar-grid metadata fixture\",\n  \"profile_version\": \"0.1.0\",\n  \"template_sha256\": \"a0600968c695b2e111bed5b9563d93a39ba45f319f909efcfb03d7f98ca7096d\",\n  \"diagnostics\": []\n}\n",
+      "stderr": "",
+      "stdout_json_parse_error": null,
+      "stdout_template_sha256": "a0600968c695b2e111bed5b9563d93a39ba45f319f909efcfb03d7f98ca7096d",
+      "raw_bytes_sha256": "a0600968c695b2e111bed5b9563d93a39ba45f319f909efcfb03d7f98ca7096d",
+      "sha_match": true,
+      "output_size": 5091,
+      "crlf_count": 0,
+      "lf_count": 82,
+      "toml_parse_ok": true,
+      "toml_parse_error": null,
+      "output_path": "F:\\cp2k practical\\outputs\\cp_issue160_20261201\\cli_run\\generated_2.toml"
+    }
+  ],
+  "determinism": {
+    "raw_bytes_identical": true,
+    "reported_hashes_identical": true,
+    "both_sha_match": true,
+    "both_exit_0": true,
+    "both_toml_ok": true
+  },
+  "overall_pass": true
+}
