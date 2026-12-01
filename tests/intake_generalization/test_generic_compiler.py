@@ -369,7 +369,15 @@ def test_immutable_schema_pack_dataclass_api_is_consumed_without_mapping_shim(tm
             allowed_values=("demo", "sample"), scope_dimensions=("task",),
             target_stage="intake", missing_behavior="optional",
             owner_confirmation_required=False, items_type=None, object_schema=None,
-            **common,
+            constraints=common["constraints"],
+            applicability=MappingProxyType({"all": (
+                MappingProxyType({
+                    "field_path": "task.kind",
+                    "operator": "equals",
+                    "value": "example_operation",
+                }),
+            )}),
+            evidence_policy=common["evidence_policy"],
         ),
         FieldSpec(
             field_path="task.retry_limit", field_id="retry-limit", type="integer",
@@ -418,6 +426,22 @@ def test_immutable_schema_pack_dataclass_api_is_consumed_without_mapping_shim(tm
             target_stage="planning", missing_behavior="stage_blocker",
             owner_confirmation_required=False, items_type=None, object_schema=None,
             **common,
+        ),
+        FieldSpec(
+            field_path="task.unavailable_note", field_id="unavailable-note", type="string",
+            description="Field explicitly inapplicable to the selected task kind.", unit=None,
+            allowed_values=(), scope_dimensions=("task",),
+            target_stage="planning", missing_behavior="optional",
+            owner_confirmation_required=False, items_type=None, object_schema=None,
+            constraints=common["constraints"],
+            applicability=MappingProxyType({"all": (
+                MappingProxyType({
+                    "field_path": "task.kind",
+                    "operator": "equals",
+                    "value": "another_operation",
+                }),
+            )}),
+            evidence_policy=common["evidence_policy"],
         ),
     )
     object_schema = ObjectSchemaSpec(
@@ -478,3 +502,12 @@ def test_immutable_schema_pack_dataclass_api_is_consumed_without_mapping_shim(tm
         item["code"] == "INTAKE_STAGE_FIELD_MISSING" and item["blocks_execution"]
         for item in result.manifest["diagnostics"]
     )
+    unavailable = next(
+        item for item in result.manifest["unresolved_structured_fields"]
+        if item["field_path"] == "task.unavailable_note"
+    )
+    assert unavailable["status"] == "not_applicable"
+
+    populated_inapplicable = text + 'unavailable_note = "must-not-be-accepted"\n'
+    with pytest.raises(IntakeCompilationError, match="is populated but is not applicable"):
+        _compile(tmp_path / "inapplicable", populated_inapplicable, pack)
