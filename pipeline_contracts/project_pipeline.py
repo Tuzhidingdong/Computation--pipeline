@@ -1022,6 +1022,38 @@ def _verify_cp2k_input_artifact_registration(
     return artifact_id, dict(artifact_record)
 
 
+def _legacy_docx_review_is_complete(
+    manifest: Mapping[str, Any],
+    evidence_stage: Mapping[str, Any],
+    ingest_stage: Mapping[str, Any],
+    manifest_sha256: str,
+) -> bool:
+    """Recognize only the historical DOCX marker or its same-source child inheritance."""
+    project = manifest.get("project") if isinstance(manifest.get("project"), Mapping) else {}
+    if (
+        isinstance(manifest.get("intake_source"), Mapping)
+        or str(project.get("source_format") or "").lower() == "toml"
+        or not isinstance(manifest.get("source_document"), Mapping)
+        or evidence_stage.get("status") != "COMPLETED"
+    ):
+        return False
+    outputs = evidence_stage.get("outputs") or {}
+    ingest_outputs = ingest_stage.get("outputs") or {}
+    if not isinstance(outputs, Mapping) or outputs.get("evidence_review_package_path"):
+        return False
+    parent_run_id = str(ingest_outputs.get("parent_project_run_id") or "")
+    source_sha = str((manifest.get("source_document") or {}).get("sha256") or "").lower()
+    if not parent_run_id:
+        return outputs.get("reviewed") is True
+    return (
+        outputs.get("reviewed") is True
+        and outputs.get("legacy_docx_review_inherited") is True
+        and str(outputs.get("source_project_run_id") or "") == parent_run_id
+        and str(outputs.get("reviewed_source_sha256") or "").lower() == source_sha
+        and str(outputs.get("manifest_sha256") or "").lower() == str(manifest_sha256).lower()
+    )
+
+
 class ProjectPipeline:
     """Persistent end-to-end orchestration using one WorkflowStore database."""
     def __init__(self, state_db: str | Path, output_root: str | Path):
@@ -2710,24 +2742,14 @@ class ProjectPipeline:
         from .scientific_planning.planning_orchestrator import prepare_manifest_model_planning
 
         run_manifest = self.lifecycle.manifest(run_id)
-        manifest_project = run_manifest.get("project") or {}
-        source_type = (
-            "owner_intake"
-            if isinstance(run_manifest.get("intake_source"), Mapping)
-            or str(manifest_project.get("source_format") or "").lower() == "toml"
-            else "document"
-        )
         evidence_stage = self.lifecycle.stage(run_id, "EVIDENCE_REVIEW")
-        evidence_outputs = evidence_stage.get("outputs") or {}
-        # Historical DOCX Runs may already have a completed owner review recorded
-        # by the pre-Manifest-Evidence-Review lifecycle. Preserve that exact
-        # compatibility marker; it is not available to Owner Intake TOML Runs or
-        # to new DOCX Runs without a completed review.
-        legacy_docx_review_completed = (
-            source_type == "document"
-            and evidence_stage.get("status") == "COMPLETED"
-            and evidence_outputs.get("reviewed") is True
-            and not evidence_outputs.get("evidence_review_package_path")
+        ingest_stage = self.lifecycle.stage(run_id, "DOCX_INGEST")
+        manifest_path = self._run_root(run_id) / "manifest.json"
+        manifest_sha = _sha256(manifest_path) if manifest_path.is_file() else ""
+        # The helper accepts only the old root-Run DOCX marker or a child marker
+        # whose parent Run, retained source SHA and exact child Manifest SHA pin.
+        legacy_docx_review_completed = _legacy_docx_review_is_complete(
+            run_manifest, evidence_stage, ingest_stage, manifest_sha,
         )
         root = self._run_root(run_id)
         root.mkdir(parents=True, exist_ok=True)
@@ -3835,10 +3857,22 @@ class ProjectPipeline:
             "manifest_path": str(manifest_path), "manifest_sha256": _sha256(manifest_path),
             "revision_of": run_id,
         })
-        self.lifecycle.transition(child_id, "EVIDENCE_REVIEW", "COMPLETED", outputs={
-            "inherited_confirmations": True, "source_project_run_id": run_id,
+        inherit_legacy_docx_review = _legacy_docx_review_is_complete(
+            parent["manifest"], stages["EVIDENCE_REVIEW"], stages["DOCX_INGEST"],
+            _sha256(self._run_root(run_id) / "manifest.json"),
+        )
+        child_review_outputs = {
+            "inherited_confirmations": True,
+            "source_project_run_id": run_id,
             "manifest_sha256": _sha256(manifest_path),
-        })
+        }
+        if inherit_legacy_docx_review:
+            child_review_outputs.update({
+                "reviewed": True,
+                "legacy_docx_review_inherited": True,
+                "reviewed_source_sha256": expected_sha,
+            })
+        self.lifecycle.transition(child_id, "EVIDENCE_REVIEW", "COMPLETED", outputs=child_review_outputs)
         self.store.event(child_id, None, "SOURCE_RESOLUTION_REVISION_CREATED", {
             "parent_project_run_id": run_id, "dossier_id": dossier.get("dossier_id"),
             "dossier_sha256": dossier.get("dossier_sha256"),
@@ -3976,10 +4010,22 @@ class ProjectPipeline:
             "manifest_path": str(manifest_path), "manifest_sha256": _sha256(manifest_path),
             "revision_of": run_id,
         })
-        self.lifecycle.transition(child_id, "EVIDENCE_REVIEW", "COMPLETED", outputs={
-            "inherited_confirmations": True, "source_project_run_id": run_id,
+        inherit_legacy_docx_review = _legacy_docx_review_is_complete(
+            source_run["manifest"], parent_stages["EVIDENCE_REVIEW"], parent_stages["DOCX_INGEST"],
+            _sha256(self._run_root(run_id) / "manifest.json"),
+        )
+        child_review_outputs = {
+            "inherited_confirmations": True,
+            "source_project_run_id": run_id,
             "manifest_sha256": _sha256(manifest_path),
-        })
+        }
+        if inherit_legacy_docx_review:
+            child_review_outputs.update({
+                "reviewed": True,
+                "legacy_docx_review_inherited": True,
+                "reviewed_source_sha256": expected_source_sha,
+            })
+        self.lifecycle.transition(child_id, "EVIDENCE_REVIEW", "COMPLETED", outputs=child_review_outputs)
         self.store.event(child_id, None, "PROJECT_RUN_REVISION_CREATED", {
             "parent_project_run_id": run_id, "decision_record_id": decision_record_id,
             "dossier_sha256": dossier_sha, "approved_field_path": decision["subject"],
