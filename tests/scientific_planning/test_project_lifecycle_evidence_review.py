@@ -337,9 +337,11 @@ def test_changed_frozen_docx_blocks_before_builder_and_records_source_conflict(t
         assert result["no_builder_invoked"] is True
         assert result["no_artifact_registered"] is True
         assert api.calls == 0
+        evidence_review = result["evidence_review"]
+        assert evidence_review["status"] == "EVIDENCE_REVIEW_BLOCKED"
         assert any(
             item["code"] == "FROZEN_DOCX_SHA_MISMATCH"
-            for item in result["diagnostics"]
+            for item in evidence_review["diagnostics"]
         )
     finally:
         pipeline.close()
