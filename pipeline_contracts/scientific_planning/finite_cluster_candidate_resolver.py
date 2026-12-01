@@ -35,6 +35,16 @@ _ALLOWED_SHAPES = frozenset({
     "truncated_octahedron", "regular_truncated_octahedron",
     "regular_octahedron", "wulff",
 })
+_ALLOWED_CONSTRUCTORS = frozenset({
+    "ase.cluster.Icosahedron", "ase.cluster.Decahedron",
+    "ase.cluster.Octahedron", "ase.cluster.wulff.wulff_construction",
+})
+_ALLOWED_CONSTRUCTOR_SHAPES = frozenset({"icosahedron", "decahedron", "octahedron", "wulff"})
+_ALLOWED_GEOMETRY_FAMILIES = frozenset({
+    "icosahedron", "decahedron", "regular_octahedron",
+    "cuboctahedron", "truncated_octahedron",
+    "regular_truncated_octahedron", "wulff",
+})
 _SLOT_PREFIXES = (
     "shape", "structure.shape", "construction.shape", "construction.shape_parameters.",
     "construction.parameters.", "geometry_candidates", "finite_cluster",
@@ -442,7 +452,13 @@ def _verify_candidate_set(
         ):
             raise FiniteClusterResolverAdapterError(f"candidate {candidate_id} content SHA/ID/fingerprint mismatch")
         if (
-            candidate.get("formula") != formula
+            candidate.get("constructor") not in _ALLOWED_CONSTRUCTORS
+            or candidate.get("constructor_shape") not in _ALLOWED_CONSTRUCTOR_SHAPES
+            or candidate.get("geometry_family") not in _ALLOWED_GEOMETRY_FAMILIES
+            or not isinstance(candidate.get("parameters"), Mapping)
+            or not isinstance(candidate.get("constructor_version"), str)
+            or not candidate.get("constructor_version")
+            or candidate.get("formula") != formula
             or candidate.get("composition") != composition
             or candidate.get("requested_atom_count") != atom_count
             or candidate.get("actual_atom_count") != atom_count
@@ -452,7 +468,36 @@ def _verify_candidate_set(
             or not _shape_matches(candidate, explicit_shape)
         ):
             raise FiniteClusterResolverAdapterError(
-                f"candidate {candidate_id} is incompatible with source composition, ASE version or shape"
+                f"candidate {candidate_id} is incompatible with the published constructor, source composition, ASE version or shape contract"
+            )
+        count_probe = _obj(candidate.get("count_probe"), f"candidate {candidate_id}.count_probe")
+        lattice_scale = count_probe.get("lattice_constant_angstrom")
+        if (
+            isinstance(lattice_scale, bool) or not isinstance(lattice_scale, (int, float))
+            or lattice_scale <= 0
+            or count_probe.get("coordinates_exported") is not False
+            or count_probe.get("meaning") not in {
+                "NON_PHYSICAL_UNIT_SCALE_FOR_ATOM_COUNT_ONLY",
+                "SOURCE_BACKED_LATTICE_REFERENCE",
+            }
+        ):
+            raise FiniteClusterResolverAdapterError(
+                f"candidate {candidate_id} has an invalid or coordinate-exporting count probe"
+            )
+        lattice_ref_id = count_probe.get("lattice_reference_evidence_id")
+        lattice_ref_sha = count_probe.get("lattice_reference_source_sha256")
+        if count_probe.get("meaning") == "SOURCE_BACKED_LATTICE_REFERENCE":
+            if (
+                not isinstance(lattice_ref_id, str)
+                or lattice_ref_id not in evidence_by_id
+                or lattice_ref_sha != evidence_by_id[lattice_ref_id].get("source_sha256")
+            ):
+                raise FiniteClusterResolverAdapterError(
+                    f"candidate {candidate_id} has an unbound source-backed lattice reference"
+                )
+        elif lattice_ref_id is not None or lattice_ref_sha is not None:
+            raise FiniteClusterResolverAdapterError(
+                f"candidate {candidate_id} cannot attach a lattice EvidenceRef to a non-physical count probe"
             )
         extra_ids = candidate.get("additional_evidence_ids")
         if not isinstance(extra_ids, list) or len(extra_ids) != len(set(extra_ids)):
@@ -583,23 +628,24 @@ def _decision_record_evidence_ids(
 
 
 def _relevant_source_fact_evidence_ids(
-    plan: Mapping[str, Any],
+    source_objects: Sequence[Mapping[str, Any]],
     component_evidence: Mapping[str, Mapping[str, Any]],
 ) -> set[str]:
     selected: set[str] = set()
-    for index, fact in enumerate(plan.get("source_facts", [])):
-        if not isinstance(fact, Mapping) or not _relevant_source_fact(fact.get("field_path")):
-            continue
-        refs = fact.get("evidence_ids")
-        if not isinstance(refs, list) or not refs or any(not isinstance(item, str) for item in refs):
-            raise FiniteClusterResolverAdapterError(
-                f"relevant ComponentPlan source_facts[{index}] must cite EvidenceRef IDs"
-            )
-        if len(refs) != len(set(refs)) or not set(refs).issubset(component_evidence):
-            raise FiniteClusterResolverAdapterError(
-                f"relevant ComponentPlan source_facts[{index}] cites duplicate or unavailable EvidenceRefs"
-            )
-        selected.update(refs)
+    for source_name, source in zip(("SemanticIntent", "ComponentPlan"), source_objects):
+        for index, fact in enumerate(source.get("source_facts", [])):
+            if not isinstance(fact, Mapping) or not _relevant_source_fact(fact.get("field_path")):
+                continue
+            refs = fact.get("evidence_ids")
+            if not isinstance(refs, list) or not refs or any(not isinstance(item, str) for item in refs):
+                raise FiniteClusterResolverAdapterError(
+                    f"relevant {source_name}.source_facts[{index}] must cite EvidenceRef IDs"
+                )
+            if len(refs) != len(set(refs)) or not set(refs).issubset(component_evidence):
+                raise FiniteClusterResolverAdapterError(
+                    f"relevant {source_name}.source_facts[{index}] cites duplicate or unavailable EvidenceRefs"
+                )
+            selected.update(refs)
     return selected
 
 
@@ -861,12 +907,12 @@ def resolve_finite_cluster_candidate_set(
     formula_ref = candidate["source_composition"]["source_evidence_ref"]
     formula_evidence_id = formula_ref["evidence_id"]
     formula_supported = False
-    for fact in plan.get("source_facts", []):
-        if not isinstance(fact, Mapping):
-            continue
-        leaf = str(fact.get("field_path", "")).split(".")[-1].casefold()
-        if leaf not in {"formula", "cluster_formula"}:
-            continue
+    plan_formula_facts = [
+        fact for fact in plan.get("source_facts", []) if isinstance(fact, Mapping)
+        and str(fact.get("field_path", "")).split(".")[-1].casefold()
+        in {"formula", "cluster_formula", "composition_formula"}
+    ]
+    for fact in plan_formula_facts:
         value = fact.get("value", fact.get("raw_value"))
         normalized = fact.get("normalized_value")
         same_formula = value == candidate["formula"] or (
@@ -882,11 +928,35 @@ def resolve_finite_cluster_candidate_set(
         raise FiniteClusterResolverAdapterError(
             "CandidateSet formula must be an exact source-backed ComponentPlan fact"
         )
-    for slot in intent.get("unresolved_slots", []):
-        if slot.get("field_path") in {"composition.cluster_formula", "components.metal_core.formula"} and slot.get("status") == "CONFLICTING":
+
+    semantic_formula_facts = [
+        fact for fact in intent.get("source_facts", []) if isinstance(fact, Mapping)
+        and str(fact.get("field_path", "")).split(".")[-1].casefold()
+        in {"formula", "cluster_formula"}
+    ]
+    for fact in semantic_formula_facts:
+        value = fact.get("raw_value", fact.get("value"))
+        normalized = fact.get("normalized_value")
+        if (
+            (isinstance(normalized, Mapping) and dict(normalized) != candidate["composition"])
+            or (isinstance(value, str) and value != candidate["formula"]
+                and not (isinstance(normalized, Mapping) and dict(normalized) == candidate["composition"]))
+        ):
             raise FiniteClusterResolverAdapterError(
-                "CandidateSet cannot constrain a formula while SemanticIntent reports conflicting source formulas"
+                "SemanticIntent source formula conflicts with CandidateSet composition"
             )
+    if any(
+        row.get("field_path") in {
+            "composition.cluster_formula", "components.metal_core.formula"
+        } and row.get("status") == "CONFLICTING"
+        for row in intent.get("unresolved_slots", [])
+    ) or any(
+        row.get("field_path") == "target.composition" and row.get("status") == "CONFLICTING"
+        for row in plan.get("uncertainty_slots", []) if isinstance(row, Mapping)
+    ):
+        raise FiniteClusterResolverAdapterError(
+            "CandidateSet cannot constrain composition while a parent reports conflicting source formulas"
+        )
 
     candidate_ids = [row["candidate_id"] for row in records]
     component_evidence = context["evidence_by_id"]
@@ -897,7 +967,9 @@ def resolve_finite_cluster_candidate_set(
     decision_evidence_ids = _decision_record_evidence_ids(
         approved_decision_records, component_evidence
     )
-    source_fact_evidence_ids = _relevant_source_fact_evidence_ids(plan, component_evidence)
+    source_fact_evidence_ids = _relevant_source_fact_evidence_ids(
+        (intent, plan), component_evidence
+    )
     model_evidence_ids = (
         set(evidence_by_id) | slot_evidence_ids | source_fact_evidence_ids
     )
@@ -908,7 +980,13 @@ def resolve_finite_cluster_candidate_set(
     model_evidence = {
         key: component_evidence[key] for key in sorted(model_evidence_ids)
     }
-    snippets = _evidence_snippets(plan, model_evidence)
+    snippet_source = {
+        "source_facts": [
+            *intent.get("source_facts", []),
+            *plan.get("source_facts", []),
+        ],
+    }
+    snippets = _evidence_snippets(snippet_source, model_evidence)
 
     # Snapshot the immutable parents and their hashes before calling the provider.
     intent_snapshot = canonical_sha256(intent)
