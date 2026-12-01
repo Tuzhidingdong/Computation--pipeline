@@ -845,9 +845,10 @@ def compile_component_plan(
         semantic_planning_input["provenance"] = semantic_provenance
 
     unresolved_rows = semantic_planning_input.get("unresolved_or_unmapped")
+    unresolved_size_rows: list[dict[str, Any]] = []
     if isinstance(unresolved_rows, list):
         compact_unresolved = []
-        for item in unresolved_rows:
+        for index, item in enumerate(unresolved_rows):
             if not isinstance(item, Mapping):
                 compact_unresolved.append({
                     "source_manifest_path": "unresolved_or_unmapped",
@@ -870,8 +871,36 @@ def compile_component_plan(
                     if item.get("evidence_ids") is not None
                     else raw_mapping.get("evidence_ids", [])
                 ),
-                "raw_value_omitted": "raw_value" in item,
             }
+            raw_bytes = 0
+            if "raw_value" in item:
+                # Scan the original, untrusted content before any size-based
+                # omission. Atomistic text is then redacted before it can reach
+                # the semantic transport, including in oversized records.
+                try:
+                    _scan_injection(raw_value, f"$.planning_input.unresolved_or_unmapped[{index}].raw_value")
+                except ValueError as exc:
+                    return _blocked({
+                        "code": "SEMANTIC_PROMPT_INJECTION_REJECTED",
+                        "message": str(exc),
+                        "source_manifest_path": source_path,
+                    })
+                sanitized_raw = _sanitize_atomistic_text(raw_value)
+                raw_encoded = json.dumps(
+                    sanitized_raw, ensure_ascii=False, sort_keys=True,
+                    separators=(",", ":"), allow_nan=False,
+                )
+                raw_bytes = len(raw_encoded.encode("utf-8"))
+                raw_digest = hashlib.sha256(raw_encoded.encode("utf-8")).hexdigest()
+                compact["raw_value_bytes"] = raw_bytes
+                compact["raw_value_sha256"] = raw_digest
+                if raw_bytes <= 4096:
+                    compact["raw_value"] = sanitized_raw
+                    compact["raw_value_omitted"] = False
+                else:
+                    compact["raw_value_omitted"] = True
+                    if isinstance(sanitized_raw, Mapping):
+                        compact["raw_value_keys"] = sorted(str(key) for key in sanitized_raw)[:40]
             for key in (
                 "field_path", "field", "status", "schema_status",
                 "blocks_execution", "object_sha256",
@@ -887,6 +916,14 @@ def compile_component_plan(
                     if source.get(key) is not None
                 }
             compact_unresolved.append(compact)
+            unresolved_size_rows.append({
+                "source_manifest_path": source_path,
+                "raw_value_bytes": raw_bytes,
+                "retained_bytes": len(json.dumps(
+                    compact, ensure_ascii=False, sort_keys=True,
+                    separators=(",", ":"), allow_nan=False,
+                ).encode("utf-8")),
+            })
         semantic_planning_input["unresolved_or_unmapped"] = compact_unresolved
 
     semantic_inventory = {
@@ -932,6 +969,11 @@ def compile_component_plan(
                 "payload_bytes": len(encoded_payload.encode("utf-8")),
                 "component_bytes": component_sizes,
                 "planning_input_field_bytes": planning_input_sizes,
+                "largest_unresolved_records": sorted(
+                    unresolved_size_rows,
+                    key=lambda item: item["raw_value_bytes"],
+                    reverse=True,
+                )[:20],
                 "limit_bytes": 196608,
             },
         })
