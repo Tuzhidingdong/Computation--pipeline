@@ -246,7 +246,11 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
 
     approved = []
     for index, raw in enumerate(request.get("approved_decision_records", [])):
-        decision = deepcopy(dict(_mapping(raw, f"approved_decision_records[{index}]")))
+        if not isinstance(raw, Mapping):
+            raise SelectedFiniteClusterBuildError(
+                f"approved_decision_records[{index}] must be a DecisionRecord object"
+            )
+        decision = deepcopy(dict(raw))
         try:
             validate_object(decision, "DecisionRecord")
         except Exception as exc:
