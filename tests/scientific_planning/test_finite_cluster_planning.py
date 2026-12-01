@@ -745,3 +745,182 @@ def test_missing_pymatgen_or_ase_becomes_a_local_pending_result_not_a_planner_cr
     assert result["status"] == "CANDIDATE_ENUMERATION_UNAVAILABLE"
     assert result["candidate_set"] is None
     assert result["scientific_approval"] is False
+
+
+
+def test_owner_intake_cu13_partial_component_plan_without_semantic_provider(monkeypatch):
+    pytest.importorskip("pymatgen")
+    for key in (
+        "PIPELINE_SEMANTIC_LLM_ENDPOINT",
+        "PIPELINE_SEMANTIC_LLM_MODEL",
+        "PIPELINE_SEMANTIC_LLM_API_KEY",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    def owner_ref(evidence_id, locator):
+        return {
+            **deepcopy(FORMULA_EVIDENCE),
+            "evidence_id": evidence_id,
+            "source_type": "owner_intake",
+            "source_uri": "SYNTHETIC_TEST-owner-intake.toml",
+            "locator": {"kind": "record", "value": locator},
+            "scope": "SYNTHETIC_TEST exact Owner Intake field; no scientific approval",
+        }
+
+    formula_ref = owner_ref(
+        "SYNTHETIC_TEST-owner-cu13-formula",
+        "line=17;field=systems.Cu-20.cluster.formula",
+    )
+    model_family_ref = owner_ref(
+        "SYNTHETIC_TEST-owner-model-family",
+        "line=5;field=systems.Cu-20.model_type",
+    )
+    shape_ref = owner_ref(
+        "SYNTHETIC_TEST-owner-cu13-shape",
+        "line=18;field=systems.Cu-20.cluster.shape",
+    )
+
+    def claim(field, value, status, evidence):
+        return {
+            "record_kind": "field_claim",
+            "source_manifest_path": "claims[synthetic]",
+            "raw_value": value,
+            "claim_status": status,
+            "evidence_ids": [evidence["evidence_id"]],
+            "source_field": field,
+            "raw_claim": {
+                "claim_id": "SYNTHETIC_TEST-" + field.replace(".", "-"),
+                "field": field,
+                "value": value,
+                "status": status,
+                "evidence_ids": [evidence["evidence_id"]],
+            },
+        }
+
+    planning_input = {
+        "schema_version": "manifest-planning-input/v1",
+        "project": {
+            "project_id": "SYNTHETIC_TEST-project",
+            "project_run_id": "SYNTHETIC_TEST-run",
+            "manifest_sha256": MANIFEST_SHA,
+            "frozen_docx_sha256": None,
+            "source_document_sha256": DOCX_SHA,
+            "source_type": "owner_intake",
+        },
+        "provenance": {
+            "manifest_sha256": MANIFEST_SHA,
+            "frozen_docx_sha256": None,
+            "source_document_sha256": DOCX_SHA,
+            "source_type": "owner_intake",
+        },
+        "scientific_goals": [claim(
+            "scientific_goals.scientific_role",
+            "SYNTHETIC_TEST isolated Cu13 cluster component",
+            "USER_CONFIRMED",
+            model_family_ref,
+        )],
+        "systems": [],
+        "task_intents": [],
+        "model_requirements": [
+            claim("model_recipe.model_type", "FINITE_CLUSTER", "USER_CONFIRMED", model_family_ref),
+            claim("systems.Cu-20.cluster.formula", "Cu13", "REQUIRES_CONFIRMATION", formula_ref),
+            claim("systems.Cu-20.cluster.shape", "icosahedral", "REQUIRES_CONFIRMATION", shape_ref),
+        ],
+        "scientific_constraints": [],
+        "method_requirements": [],
+        "evidence_refs": [
+            deepcopy(formula_ref), deepcopy(model_family_ref), deepcopy(shape_ref),
+        ],
+        "unresolved_or_unmapped": [],
+    }
+
+    context = _semantic_context()
+    inventory = context["structure_inventory"]
+    target = inventory["targets"][0]
+    target.update({
+        "target_id": "SYNTHETIC_TEST-owner-cu13-target",
+        "name": "SYNTHETIC_TEST owner-intake Cu13 component",
+        "role": "isolated finite-cluster component",
+        "model_family": "FINITE_CLUSTER",
+        "composition": {"Cu": 13},
+        "source_evidence_ids": [
+            formula_ref["evidence_id"],
+            model_family_ref["evidence_id"],
+            shape_ref["evidence_id"],
+        ],
+        "source_evidence_refs": [
+            deepcopy(formula_ref), deepcopy(model_family_ref), deepcopy(shape_ref),
+        ],
+    })
+    inventory["provenance"].update({
+        "source_type": "owner_intake",
+        "source_document_sha256": DOCX_SHA,
+        "frozen_docx_sha256": None,
+    })
+    inventory.pop("inventory_sha256", None)
+    inventory["inventory_sha256"] = canonical_sha256(inventory)
+    context["structure_selection"] = create_selection_record(
+        inventory,
+        mode="ALL",
+        selected_by="SYNTHETIC_TEST owner",
+        rationale="SYNTHETIC_TEST explicit selection of the Cu13 cluster component",
+        selection_revision=2,
+    )
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes={
+            "FINITE_CLUSTER": {
+                "status": "SUPPORTED",
+                "plugin_id": "ase_finite_metal_cluster",
+                "provider": "ASE native finite-cluster constructors",
+                "entrypoint": "build_finite_metal_cluster",
+            }
+        },
+        semantic_context=context,
+    )
+
+    assert result["component_plan"] is not None, result
+    component_plan = result["component_plan"]
+    assert component_plan["status"] == "BLOCKED"
+    assert component_plan["composition"] == {"Cu": 13}
+    assert component_plan["target"]["target_id"] == "SYNTHETIC_TEST-owner-cu13-target"
+    formula_fact = next(
+        item for item in component_plan["source_facts"]
+        if item["field_path"] == "composition"
+    )
+    assert formula_fact["value"] == {"Cu": 13}
+    assert formula_fact["evidence_ids"] == [formula_ref["evidence_id"]]
+    assert any(
+        item["field_path"] == "systems.Cu-20.cluster.formula"
+        and item["value"] == "Cu13"
+        and item["evidence_ids"] == [formula_ref["evidence_id"]]
+        for item in component_plan["source_facts"]
+    )
+    assert component_plan["provenance"]["source_type"] == "owner_intake"
+    assert component_plan["provenance"]["source_document_sha256"] == DOCX_SHA
+    assert component_plan["provenance"]["frozen_docx_sha256"] is None
+    assert result["semantic_provider"]["status"] == "UNAVAILABLE"
+    assert any(
+        item["code"] == "SEMANTIC_PROVIDER_UNAVAILABLE"
+        for item in result["component_plan_result"]["blockers"]
+    )
+    assert "SHAPE" not in str(result["decision_records"]).upper()
+
+    # No LLM means no deterministic candidate enumeration, no default injection,
+    # no Builder DAG and no scientific approval.
+    candidate = result["candidate_pipeline_result"]
+    assert candidate["status"] == "NOT_RUN_SEMANTIC_PROVIDER_UNAVAILABLE"
+    assert candidate["candidate_set"] is None
+    assert candidate["execution_status"] == "NOT_EXECUTED"
+    assert candidate["geometry_status"] == "NOT_GENERATED"
+    assert candidate["scientific_approval"] is False
+    recipe = result["model_recipe"]
+    validate_object(recipe, "ModelRecipe")
+    assert recipe["composition"] == {"Cu": 13}
+    assert recipe["topology"] is None
+    assert recipe["construction_steps"] == []
+    assert recipe["validation_contract"]["composition_evidence_status"] == (
+        "EXPLICIT_SOURCE_LITERAL_UNCONFIRMED"
+    )
+    assert result["status"] == "IMPLEMENTATION_GAP"
