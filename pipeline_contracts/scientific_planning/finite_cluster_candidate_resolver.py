@@ -364,12 +364,79 @@ def _unresolved_slots(
     return [slots[key] for key in sorted(slots)]
 
 
+def _relevant_source_fact(field_path: Any) -> bool:
+    if not isinstance(field_path, str):
+        return False
+    leaf = field_path.split(".")[-1].casefold()
+    return _is_resolver_slot(field_path) or leaf in {
+        "formula", "cluster_formula", "composition", "chemical_composition",
+        "element", "cluster_element", "lattice_constant_angstrom",
+        "number_of_shells", "p", "q", "r", "length", "cutoff",
+        "target_atom_count",
+    }
+
+
+def _decision_record_evidence_ids(
+    records: Sequence[Mapping[str, Any]],
+    component_evidence: Mapping[str, Mapping[str, Any]],
+) -> set[str]:
+    selected: set[str] = set()
+    if not isinstance(records, Sequence) or isinstance(records, (str, bytes)):
+        raise FiniteClusterResolverAdapterError("approved_decision_records must be a sequence")
+    for index, raw in enumerate(records):
+        decision = raw.get("decision_record") if isinstance(raw, Mapping) and isinstance(
+            raw.get("decision_record"), Mapping
+        ) else raw
+        if not isinstance(decision, Mapping):
+            raise FiniteClusterResolverAdapterError(f"approved_decision_records[{index}] must be an object")
+        refs: list[Any] = list(decision.get("source_evidence_refs", []))
+        for option in decision.get("candidates", []):
+            if isinstance(option, Mapping):
+                refs.extend(option.get("evidence_refs", []))
+        for ref_index, raw_ref in enumerate(refs):
+            ref = _validate_evidence(
+                raw_ref, f"approved_decision_records[{index}].evidence_refs[{ref_index}]"
+            )
+            current = component_evidence.get(ref["evidence_id"])
+            if current is None or canonical_sha256(current) != canonical_sha256(ref):
+                raise FiniteClusterResolverAdapterError(
+                    f"approved DecisionRecord EvidenceRef {ref['evidence_id']} is not the exact same-Run ComponentPlan reference"
+                )
+            selected.add(ref["evidence_id"])
+    return selected
+
+
+def _relevant_source_fact_evidence_ids(
+    plan: Mapping[str, Any],
+    component_evidence: Mapping[str, Mapping[str, Any]],
+) -> set[str]:
+    selected: set[str] = set()
+    for index, fact in enumerate(plan.get("source_facts", [])):
+        if not isinstance(fact, Mapping) or not _relevant_source_fact(fact.get("field_path")):
+            continue
+        refs = fact.get("evidence_ids")
+        if not isinstance(refs, list) or not refs or any(not isinstance(item, str) for item in refs):
+            raise FiniteClusterResolverAdapterError(
+                f"relevant ComponentPlan source_facts[{index}] must cite EvidenceRef IDs"
+            )
+        if len(refs) != len(set(refs)) or not set(refs).issubset(component_evidence):
+            raise FiniteClusterResolverAdapterError(
+                f"relevant ComponentPlan source_facts[{index}] cites duplicate or unavailable EvidenceRefs"
+            )
+        selected.update(refs)
+    return selected
+
+
 def _evidence_snippets(
     plan: Mapping[str, Any], evidence_by_id: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, str]:
     facts: dict[str, list[str]] = {key: [] for key in evidence_by_id}
     for fact in plan.get("source_facts", []):
-        if not isinstance(fact, Mapping) or not isinstance(fact.get("evidence_ids"), list):
+        if (
+            not isinstance(fact, Mapping)
+            or not isinstance(fact.get("evidence_ids"), list)
+            or not _relevant_source_fact(fact.get("field_path"))
+        ):
             continue
         try:
             line = f"{fact.get('field_path')}: {canonical_json(fact.get('value'))}"[:400]
@@ -601,9 +668,26 @@ def resolve_finite_cluster_candidate_set(
                 )
 
     candidate_ids = [row["candidate_id"] for row in records]
-    evidence_refs = [deepcopy(evidence_by_id[key]) for key in sorted(evidence_by_id)]
-    slots = _unresolved_slots(plan, candidate, candidate_ids, set(evidence_by_id))
-    snippets = _evidence_snippets(plan, evidence_by_id)
+    component_evidence = context["evidence_by_id"]
+    slots = _unresolved_slots(plan, candidate, candidate_ids, set(component_evidence))
+    slot_evidence_ids = {
+        evidence_id for slot in slots for evidence_id in slot["evidence_ids"]
+    }
+    decision_evidence_ids = _decision_record_evidence_ids(
+        approved_decision_records, component_evidence
+    )
+    source_fact_evidence_ids = _relevant_source_fact_evidence_ids(plan, component_evidence)
+    model_evidence_ids = (
+        set(evidence_by_id) | slot_evidence_ids | source_fact_evidence_ids
+    )
+    resolver_evidence_ids = model_evidence_ids | decision_evidence_ids
+    evidence_refs = [
+        deepcopy(component_evidence[key]) for key in sorted(resolver_evidence_ids)
+    ]
+    model_evidence = {
+        key: component_evidence[key] for key in sorted(model_evidence_ids)
+    }
+    snippets = _evidence_snippets(plan, model_evidence)
 
     # Snapshot the immutable parents and their hashes before calling the provider.
     intent_snapshot = canonical_sha256(intent)
