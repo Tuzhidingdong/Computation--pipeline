@@ -309,9 +309,18 @@ def plugin_routes() -> dict[str, dict[str, Any]]:
     """Return capability routes without silently substituting another algorithm."""
     import importlib.util
     ase_available = importlib.util.find_spec("ase") is not None
+    stk_available = importlib.util.find_spec("stk") is not None
     rdkit_available = importlib.util.find_spec("rdkit") is not None
     pymatgen_available = importlib.util.find_spec("pymatgen") is not None
     return {
+        "coordination complex / explicit builder": {
+            "status": "SUPPORTED" if stk_available else "UNSUPPORTED",
+            "plugin_id": "structure_builder.coordination_complex",
+            "provider": "pinned STK explicit coordination-complex Builder",
+            "entrypoint": "build_explicit_coordination_complex",
+            "dependencies": ["stk==2026.10.25.0", "ase==3.30.0"],
+            "reason": None if stk_available else "The pinned STK dependency is not installed.",
+        },
         "finite metal cluster": {
             "status": "SUPPORTED" if ase_available else "UNSUPPORTED",
             "provider": "ASE native ase.cluster constructors (unary isolated clusters only)",
