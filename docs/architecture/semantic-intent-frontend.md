@@ -2,7 +2,7 @@
 
 ## Purpose
 
-compile_semantic_intent() converts evidence-bound scientific prose into a typed, non-executable SemanticIntent. It is a frontend to the existing deterministic planning stack, not a second Planner, structure builder, or approval workflow.
+compile_semantic_intent() converts evidence-bound scientific prose into a typed, JSON-Schema-validated, non-executable SemanticIntent. It is a frontend to the existing deterministic planning stack, not a second Planner, structure builder, or approval workflow.
 
 ## Input
 
@@ -16,7 +16,7 @@ When the source is a Project Manifest, call the existing adapt_manifest_for_scie
     ]
     intent_result = compile_semantic_intent(evidence_sources)
 
-Each EvidenceRef is validated against the existing Scientific Planning contract and must retain its own source type, URI, SHA-256, and explicit locator. Excerpts are caller-supplied and bound to exact EvidenceRef IDs; the frontend never fabricates source text from a locator. Every source fact must include an exact quote present in every cited excerpt.
+The final object is defined in schemas/semantic_intent.schema.json and validated by validate_semantic_intent() before it is returned. Each EvidenceRef is validated against the existing Scientific Planning contract and must retain its own source type, URI, SHA-256, and explicit locator. Excerpts are caller-supplied and bound to exact EvidenceRef IDs; the frontend never fabricates source text from a locator. Every source fact must include an exact quote present in every cited excerpt.
 
 ## Output semantics
 

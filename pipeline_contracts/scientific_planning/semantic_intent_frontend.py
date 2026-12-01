@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from typing import Any, Protocol, TypedDict
+from pathlib import Path
 import hashlib
 import json
 import re
@@ -631,6 +632,9 @@ def validate_semantic_intent(intent: Mapping[str, Any]) -> None:
     """Validate canonical hashing and every source-identity binding."""
     if not isinstance(intent, Mapping) or intent.get("schema_version") != SCHEMA_VERSION:
         raise ValueError("expected semantic_intent/1.0.0")
+    schema_path = Path(__file__).resolve().parents[2] / "schemas" / "semantic_intent.schema.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    _json_schema_validate(intent, schema, "SemanticIntent")
     raw_refs = intent.get("source_evidence_refs")
     if not isinstance(raw_refs, list) or not raw_refs:
         raise ValueError("SemanticIntent must retain complete source EvidenceRefs")
