@@ -149,6 +149,11 @@ def test_approved_cu13_selection_invokes_registered_builder_and_independent_vali
     candidate_set = initial["parameter_candidate_set"]
     assert candidate_set is not None, initial.get("stage_error")
     approval = _approved_candidate_selection(candidate_set, plan)
+    selected_row = next(
+        row for row in candidate_set["geometry_candidates"]
+        if row["candidate_id"] == approval["selected_value"]
+    )
+    assert selected_row["constructor_parameters"] == {"number_of_shells": 2}
 
     result = run_finite_cluster_parameter_pipeline(
         _planning_input(),
