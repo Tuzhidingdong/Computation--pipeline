@@ -27,7 +27,7 @@ jobs:
       - name: Install focused test and CIF parser dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pytest "ase>=3.23" rdkit
+          python -m pip install pytest "ase>=3.23" rdkit jsonschema
       - name: Run COD query-model and evidence-preservation tests
         run: python -m pytest -q tests/scientific_planning/structure_sources
       - name: Run bounded live COD discovery
