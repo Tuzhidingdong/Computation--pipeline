@@ -464,7 +464,7 @@ def test_end_to_end_subset_ranking_reuses_real_core_and_retains_every_candidate(
     assert resolver_result["selected_candidate_ids"] == []
     assert result["retention_policy"] == "UNRESOLVED / RETAIN_ALL"
     assert result["unresolved_scientific_slots"][0]["candidate_ids"] == candidate_ids
-    assert result["unresolved_scientific_slots"][0]["slot_id"] == "shape"
+    assert result["unresolved_scientific_slots"][0]["slot_id"] == "construction.shape"
     assert resolver_result["status"] == "RANKED_ADVISORY"
     assert resolver_result["proposed_decision_records"][0]["status"] == "AWAITING_USER_APPROVAL"
     assert resolver_result["proposed_decision_records"][0]["selected_value"] is None
