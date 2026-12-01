@@ -61,7 +61,7 @@ _REQUIRED_ARGUMENTS = {
     "build_explicit_solvent_box": ("recipe",),
     "build_neb_initial_path": ("initial_structure", "final_structure", "recipe"),
     "build_finite_metal_cluster": ("shape", "element", "lattice_constant_angstrom", "vacuum_angstrom"),
-    "build_explicit_coordination_complex": ("coordination_complex_recipe", "source_evidence_refs"),
+    "build_explicit_coordination_complex": ("coordination_recipe", "source_evidence_refs"),
 }
 _VALID_PLUGIN_STATUSES = {
     "STRUCTURE_BUILT_FOR_REVIEW",
