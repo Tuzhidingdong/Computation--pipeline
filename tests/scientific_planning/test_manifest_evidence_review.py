@@ -916,7 +916,7 @@ def _synthetic_data_analysis_artifact(artifact_id: str, file_name: str, sha256: 
     }
 
 
-def _owner_intake_manifest(*, mixed_sources: bool = True) -> dict:
+def _mixed_source_mixed_source_owner_intake_manifest(*, mixed_sources: bool = True) -> dict:
     """A synthetic TOML-primary Manifest with optional custody-verified attachments."""
     manifest = _base_manifest(claims=[
         _claim("research_goal", "SYNTHETIC_TEST owner research goal", "ev-owner-goal", "CONFIRMED"),
@@ -1036,7 +1036,7 @@ def _build_owner_intake_review(manifest: dict, planning_input: dict | None = Non
 
 
 def test_owner_intake_and_custody_verified_docx_pdf_sources_share_one_review_lineage():
-    manifest = _owner_intake_manifest(mixed_sources=True)
+    manifest = _mixed_source_owner_intake_manifest(mixed_sources=True)
     planning_input = _owner_intake_planning_input(manifest)
     package = _build_owner_intake_review(manifest, planning_input)
 
@@ -1099,7 +1099,7 @@ def test_owner_intake_and_custody_verified_docx_pdf_sources_share_one_review_lin
     ],
 )
 def test_mixed_source_evidence_ref_mutation_is_a_blocking_source_conflict(field, bad_value):
-    manifest = _owner_intake_manifest(mixed_sources=True)
+    manifest = _mixed_source_owner_intake_manifest(mixed_sources=True)
     planning_input = _owner_intake_planning_input(manifest)
     target = next(
         item for item in planning_input["evidence_refs"]
@@ -1111,46 +1111,46 @@ def test_mixed_source_evidence_ref_mutation_is_a_blocking_source_conflict(field,
     assert package["gate"]["status"] == "EVIDENCE_REVIEW_BLOCKED"
     assert any(
         item["category"] == "SOURCE_CONFLICT"
-        and "ev-secondary-pdf" in item.get("evidence_ids", [])
+        and "ev-secondary-pdf" in item.get("evidence_ref_ids", [])
         for item in package["review_items"]
     )
 
 
 def test_secondary_artifact_identity_or_custody_mutation_fails_closed():
-    manifest = _owner_intake_manifest(mixed_sources=True)
+    manifest = _mixed_source_owner_intake_manifest(mixed_sources=True)
     manifest["evidence_sources"][0]["artifact"]["artifact_id"] = "ART-FOREIGN"
     package = _build_owner_intake_review(manifest)
 
     assert package["gate"]["status"] == "EVIDENCE_REVIEW_BLOCKED"
     assert any(
         item["category"] in {"SOURCE_CONFLICT", "SOURCE_EVIDENCE_MISSING"}
-        and "ev-secondary-docx" in item.get("evidence_ids", [])
+        and "ev-secondary-docx" in item.get("evidence_ref_ids", [])
         for item in package["review_items"]
     )
 
-    manifest = _owner_intake_manifest(mixed_sources=True)
+    manifest = _mixed_source_owner_intake_manifest(mixed_sources=True)
     manifest["evidence_sources"][0].pop("artifact")
     package = _build_owner_intake_review(manifest)
     assert package["gate"]["status"] == "EVIDENCE_REVIEW_BLOCKED"
     assert any(
         item["category"] in {"SOURCE_CONFLICT", "SOURCE_EVIDENCE_MISSING"}
-        and "ev-secondary-docx" in item.get("evidence_ids", [])
+        and "ev-secondary-docx" in item.get("evidence_ref_ids", [])
         for item in package["review_items"]
     )
 
 
 def test_missing_owner_intake_field_locator_and_cross_run_manifest_fail_closed():
-    manifest = _owner_intake_manifest(mixed_sources=False)
+    manifest = _mixed_source_owner_intake_manifest(mixed_sources=False)
     manifest["evidence"][0]["source"].pop("line")
     package = _build_owner_intake_review(manifest)
     assert package["gate"]["status"] == "EVIDENCE_REVIEW_BLOCKED"
     assert any(
         item["category"] == "SOURCE_EVIDENCE_MISSING"
-        and "ev-owner-goal" in item.get("evidence_ids", [])
+        and "ev-owner-goal" in item.get("evidence_ref_ids", [])
         for item in package["review_items"]
     )
 
-    manifest = _owner_intake_manifest(mixed_sources=False)
+    manifest = _mixed_source_owner_intake_manifest(mixed_sources=False)
     manifest["project"]["project_run_id"] = "SYNTHETIC_TEST_FOREIGN_RUN"
     package = _build_owner_intake_review(manifest)
     assert package["gate"]["status"] == "EVIDENCE_REVIEW_BLOCKED"

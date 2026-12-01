@@ -489,9 +489,18 @@ def _project_selected_finite_cluster_source_facts(
                     valid = False
                     break
                 ref = dict(ref_value)
-                if ref != target_ref:
+                target_identity = dict(target_ref)
+                target_source_id = target_identity.pop("source_id", None)
+                planning_source_id = ref.pop("source_id", None)
+                if (
+                    target_identity != ref
+                    or (target_source_id is not None and target_source_id != planning_source_id)
+                ):
                     valid = False
                     break
+                # Legacy Inventory snapshots predate EvidenceRef.source_id. They
+                # remain usable only when every pre-existing EvidenceRef field
+                # is identical; when source_id is present it must match exactly.
                 try:
                     validate_object(ref, "EvidenceRef")
                 except (TypeError, ValueError):
@@ -1156,11 +1165,19 @@ def compile_component_plan(
             })
         evidence_id = str(source_ref["evidence_id"])
         target_ref_ids.add(evidence_id)
-        if evidence_id in evidence_by_id and dict(source_ref) != evidence_by_id[evidence_id]:
-            return _blocked({
-                "code": "SEMANTIC_TARGET_EVIDENCE_MISMATCH",
-                "message": f"Inventory EvidenceRef {evidence_id!r} differs from the exact Manifest planning-input EvidenceRef.",
-            })
+        if evidence_id in evidence_by_id:
+            target_identity = dict(source_ref)
+            planning_identity = dict(evidence_by_id[evidence_id])
+            target_source_id = target_identity.pop("source_id", None)
+            planning_source_id = planning_identity.pop("source_id", None)
+            if (
+                target_identity != planning_identity
+                or (target_source_id is not None and target_source_id != planning_source_id)
+            ):
+                return _blocked({
+                    "code": "SEMANTIC_TARGET_EVIDENCE_MISMATCH",
+                    "message": f"Inventory EvidenceRef {evidence_id!r} differs from the exact Manifest planning-input EvidenceRef.",
+                })
     target_evidence_ids.update(target_ref_ids)
     if target_evidence_ids != target_ref_ids:
         return _blocked({
