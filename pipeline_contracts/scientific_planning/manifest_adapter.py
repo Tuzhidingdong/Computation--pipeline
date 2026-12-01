@@ -143,8 +143,9 @@ def _build_evidence_refs(
     """Build per-evidence source identities without flattening mixed-source Manifests.
 
     The Manifest primary source remains the Project Run's retained source. Secondary
-    entries are accepted only with a custody reference and a matching verified SHA;
-    an external filename by itself is never sufficient evidence of source bytes.
+    entries require a Data_analysis Artifact custody record whose registered SHA,
+    identity, path and state fields match the declared source. A filename or audit
+    summary by itself is never sufficient evidence of source bytes.
     """
     refs: list[dict] = []
     refs_by_id: dict[str, dict] = {}
@@ -167,7 +168,6 @@ def _build_evidence_refs(
         "source_type": source_type,
         "sha256": source_sha256,
         "source_uri": primary_uri,
-        "custody_ref": None,
     }
     sources_by_id: dict[str, dict] = {"manifest-primary": primary}
     source_errors: dict[str, str] = {}
