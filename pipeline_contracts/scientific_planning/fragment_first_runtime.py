@@ -9,6 +9,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 import hashlib
 import json
+import math
+import re
+from io import BytesIO
 from pathlib import Path
 from typing import Any, Callable
 
@@ -308,13 +311,352 @@ def _resolve(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str, 
     )
 
 
+
+
+def _extract_explicit_cif_fragments(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str, Any]:
+    """Convert only an ordered P1 CIF with explicit bond-table rows and explicit role/donor evidence."""
+    from .structure_sources.cod import _parse_cif
+
+    specs = arguments.get("fragment_specs")
+    plan = arguments.get("component_plan")
+    if not isinstance(specs, list) or not specs or not isinstance(plan, Mapping):
+        return _blocked("CIF_FRAGMENT_SPEC_MISSING", "CIF extraction requires ComponentPlan source EvidenceRefs and explicit fragment_specs.")
+    source_specs = [item.get("source") for item in specs if isinstance(item, Mapping)]
+    if len(source_specs) != len(specs) or not source_specs or any(not isinstance(item, Mapping) for item in source_specs):
+        return _blocked("CIF_SOURCE_REF_INVALID", "every fragment spec must identify the same immutable source CIF path and SHA.")
+    first_source = source_specs[0]
+    cif_path = Path(str(first_source.get("path") or "")).expanduser().resolve()
+    if cif_path.suffix.lower() != ".cif" or not cif_path.is_file():
+        return _blocked("CIF_SOURCE_MISSING", "CIF source path must be a readable .cif file.")
+    cif_sha = _sha_file(cif_path)
+    if cif_sha != _require_sha(first_source.get("sha256"), "source CIF SHA-256"):
+        return _blocked("CIF_SOURCE_SHA_MISMATCH", "source CIF bytes changed after discovery.")
+    for item in source_specs[1:]:
+        if Path(str(item.get("path") or "")).expanduser().resolve() != cif_path or str(item.get("sha256") or "").lower() != cif_sha:
+            return _blocked("CIF_SOURCE_MIXED", "one extraction invocation may only map one exact CIF source byte stream.")
+
+    evidence_refs = plan.get("source_evidence_refs")
+    if not isinstance(evidence_refs, list) or not evidence_refs:
+        return _blocked("CIF_SOURCE_EVIDENCE_MISSING", "ComponentPlan.source_evidence_refs must contain the exact CIF source EvidenceRef.")
+    evidence_by_id = {}
+    for ref in evidence_refs:
+        if not isinstance(ref, Mapping):
+            return _blocked("CIF_SOURCE_EVIDENCE_INVALID", "ComponentPlan source EvidenceRefs must be objects.")
+        ref_id = str(ref.get("evidence_id") or "").strip()
+        ref_sha = str(ref.get("source_sha256", ref.get("sha256", ""))).lower()
+        if ref_id and ref_sha == cif_sha:
+            evidence_by_id[ref_id] = dict(ref)
+    if not evidence_by_id:
+        return _blocked("CIF_SOURCE_EVIDENCE_MISMATCH", "no ComponentPlan EvidenceRef identifies the exact downloaded CIF SHA-256.")
+
+    try:
+        atoms, parsed, _ = _parse_cif(cif_path.read_bytes())
+    except Exception as exc:
+        return _blocked("CIF_SOURCE_PARSE_FAILED", f"{type(exc).__name__}: {exc}")
+    symmetry = parsed.get("symmetry") or {}
+    if int(symmetry.get("space_group_number") or 0) != 1:
+        return _blocked("CIF_SYMMETRY_EXPANSION_UNSUPPORTED", "source-to-atom mapping currently accepts only P1 CIF data; symmetry expansion needs its own explicit atom map.")
+    if parsed.get("disorder_status") != "ORDERED":
+        return _blocked("CIF_DISORDER_UNSUPPORTED", "partially occupied or mixed-occupancy CIF sites cannot be converted into one deterministic fragment graph.")
+    sites = parsed.get("occupancy_sites") or []
+    if len(sites) != len(atoms) or not sites:
+        return _blocked("CIF_ATOM_SITE_MAP_INCOMPLETE", "CIF source atom-site rows do not map one-to-one to parsed ASE atoms.")
+    labels = [item.get("label") for item in sites]
+    if any(not isinstance(label, str) or not label.strip() for label in labels) or len(labels) != len(set(labels)):
+        return _blocked("CIF_ATOM_SITE_LABELS_INVALID", "all CIF atom sites must have unique, explicit _atom_site_label values.")
+    if [atoms[index].symbol for index in range(len(atoms))] != [str(item.get("element")) for item in sites]:
+        return _blocked("CIF_ATOM_SITE_ORDER_MISMATCH", "ASE parsed atom order differs from the original CIF atom-site row order.")
+    if any(not math.isclose(float(item.get("occupancy") or 0), 1.0, abs_tol=1e-6) for item in sites):
+        return _blocked("CIF_PARTIAL_OCCUPANCY", "all selected CIF atom sites must have unit occupancy.")
+
+    tags = {str(key).lower(): value for key, value in dict(atoms.info).items()}
+    def values(key: str) -> list[str]:
+        raw = tags.get(key.lower())
+        if raw is None:
+            return []
+        if isinstance(raw, (list, tuple)):
+            return [str(item).strip().strip("'\\\"") for item in raw]
+        return [str(raw).strip().strip("'\\\"")]
+
+    bond_a = values("_geom_bond_atom_site_label_1")
+    bond_b = values("_geom_bond_atom_site_label_2")
+    bond_type = values("_geom_bond_type")
+    if not bond_a or len(bond_a) != len(bond_b) or len(bond_a) != len(bond_type):
+        return _blocked("CIF_EXPLICIT_CONNECTIVITY_MISSING", "CIF must provide matched _geom_bond atom labels and explicit bond orders; connectivity is never inferred from distances.")
+    site_sym_a = values("_geom_bond_site_symmetry_1")
+    site_sym_b = values("_geom_bond_site_symmetry_2")
+    for symmetry_values in (site_sym_a, site_sym_b):
+        if symmetry_values and any(value not in {"", ".", "?", "1_555"} for value in symmetry_values):
+            return _blocked("CIF_BOND_SYMMETRY_UNSUPPORTED", "non-identity CIF bond site symmetry requires an explicit crystallographic image transform.")
+    index_by_label = {label: index for index, label in enumerate(labels)}
+    bond_orders = {"SING": 1, "SINGLE": 1, "DOUB": 2, "DOUBLE": 2, "TRIP": 3, "TRIPLE": 3, "AROM": 4, "AROMATIC": 4}
+    source_bonds = []
+    for index, (a, b, raw_order) in enumerate(zip(bond_a, bond_b, bond_type)):
+        if a not in index_by_label or b not in index_by_label or a == b:
+            return _blocked("CIF_BOND_LABEL_UNRESOLVED", f"CIF geom_bond row {index} references an unknown or identical atom label.")
+        token = raw_order.upper()
+        if token not in bond_orders:
+            return _blocked("CIF_BOND_ORDER_UNSUPPORTED", f"CIF geom_bond row {index} has unsupported explicit bond type {raw_order!r}.")
+        i, j = index_by_label[a], index_by_label[b]
+        distance = float(atoms.get_distance(i, j, mic=False))
+        source_bonds.append({"label_a": a, "label_b": b, "order": bond_orders[token], "distance_angstrom": distance})
+    coords = [tuple(float(value) for value in atoms.positions[index]) for index in range(len(atoms))]
+    component_ids = {}
+    fragment_records = []
+    source_to_id = {}
+    evidence_ids_used = set()
+    derived_dir = Path(output_dir).expanduser().resolve() / "derived-fragments"
+    derived_dir.mkdir(parents=True, exist_ok=True)
+    safe_id_re = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
+    for index, spec in enumerate(specs):
+        fragment_id = str(spec.get("fragment_id") or "").strip()
+        role = spec.get("role")
+        selected = spec.get("source_atom_labels")
+        evidence_ids = spec.get("evidence_ids")
+        if not fragment_id or not safe_id_re.fullmatch(fragment_id) or role not in {"metal", "ligand"}:
+            return _blocked("CIF_FRAGMENT_ROLE_INVALID", f"fragment_specs[{index}] requires a safe fragment_id and explicit metal/ligand role.")
+        if not isinstance(selected, list) or not selected or len(selected) != len(set(selected)) or any(label not in index_by_label for label in selected):
+            return _blocked("CIF_FRAGMENT_ATOM_SELECTION_INVALID", f"{fragment_id} must select unique existing CIF atom-site labels.")
+        if not isinstance(evidence_ids, list) or not evidence_ids or any(str(value) not in evidence_by_id for value in evidence_ids):
+            return _blocked("CIF_FRAGMENT_ROLE_EVIDENCE_MISSING", f"{fragment_id} role/atom selection must cite ComponentPlan source EvidenceRefs.")
+        evidence_ids_used.update(str(value) for value in evidence_ids)
+        atom_ids = [f"COD{str(arguments.get('cod_id') or 'source')}.{re.sub(r'[^A-Za-z0-9_.-]', '_', str(label))}" for label in selected]
+        if any(len(atom_id) > 80 or not safe_id_re.fullmatch(atom_id) for atom_id in atom_ids):
+            return _blocked("CIF_SOURCE_ATOM_ID_INVALID", f"{fragment_id} has source labels that cannot be represented as stable local atom IDs.")
+        if any(atom_id in source_to_id for atom_id in atom_ids):
+            return _blocked("CIF_SOURCE_ATOM_ASSIGNED_TWICE", f"{fragment_id} reuses a source atom already assigned to another fragment.")
+        for label, atom_id in zip(selected, atom_ids):
+            source_to_id[atom_id] = label
+            component_ids[label] = fragment_id
+        local_indices = [index_by_label[label] for label in selected]
+        centroid = [sum(coords[atom_index][axis] for atom_index in local_indices) / len(local_indices) for axis in range(3)]
+        site_position = spec.get("site_position_angstrom", centroid)
+        if not isinstance(site_position, list) or len(site_position) != 3 or any(not math.isfinite(float(value)) for value in site_position):
+            return _blocked("CIF_FRAGMENT_POSITION_INVALID", f"{fragment_id} requires a finite source-backed or approved three-vector site position.")
+        internal = []
+        for bond in source_bonds:
+            if bond["label_a"] in selected and bond["label_b"] in selected:
+                internal.append(bond)
+        if role == "ligand":
+            if len(selected) < 2:
+                return _blocked("CIF_LIGAND_CONNECTIVITY_MISSING", f"{fragment_id} ligand requires a connected multi-atom source graph.")
+            adjacency = {label: set() for label in selected}
+            for bond in internal:
+                adjacency[bond["label_a"]].add(bond["label_b"])
+                adjacency[bond["label_b"]].add(bond["label_a"])
+            reached = set()
+            stack = [selected[0]]
+            while stack:
+                node = stack.pop()
+                if node in reached:
+                    continue
+                reached.add(node)
+                stack.extend(adjacency[node] - reached)
+            if reached != set(selected):
+                return _blocked("CIF_LIGAND_GRAPH_DISCONNECTED", f"{fragment_id} selected atom sites are not one source-connected fragment.")
+        if role == "metal":
+            anchor_label = spec.get("metal_anchor_atom_label")
+            if anchor_label not in selected:
+                return _blocked("CIF_METAL_ANCHOR_UNRESOLVED", f"{fragment_id} requires an explicit metal_anchor_atom_label cited by source EvidenceRefs.")
+            anchor_id = atom_ids[selected.index(anchor_label)]
+        else:
+            donor_labels = spec.get("donor_atom_labels")
+            if not isinstance(donor_labels, list) or len(donor_labels) not in {1, 2} or len(donor_labels) != len(set(donor_labels)) or any(value not in selected for value in donor_labels):
+                return _blocked("CIF_DONOR_ATOMS_UNRESOLVED", f"{fragment_id} requires one or two explicitly evidenced donor_atom_labels.")
+            donor_ids = [atom_ids[selected.index(label)] for label in donor_labels]
+        file_path = derived_dir / f"{fragment_id}.mol"
+        atom_lines = []
+        for mol_index, source_index in enumerate(local_indices, start=1):
+            xyz = [coords[source_index][axis] - centroid[axis] for axis in range(3)]
+            atom_lines.append(f"M  V30 {mol_index} {atoms[source_index].symbol} {xyz[0]:.8f} {xyz[1]:.8f} {xyz[2]:.8f} 0")
+        bond_lines = []
+        local_index = {label: position + 1 for position, label in enumerate(selected)}
+        for bond_index, bond in enumerate(internal, start=1):
+            bond_lines.append(f"M  V30 {bond_index} {bond['order']} {local_index[bond['label_a']]} {local_index[bond['label_b']]}")
+        mol_lines = [
+            fragment_id,
+            "  Computation--pipeline audited CIF fragment conversion",
+            "",
+            f"  0 {len(atom_lines):3d} {len(bond_lines):3d} 0 0 0 0 0 0 0999 V3000",
+            "M  V30 BEGIN CTAB",
+            f"M  V30 COUNTS {len(atom_lines)} {len(bond_lines)} 0 0 0",
+            "M  V30 BEGIN ATOM",
+            *atom_lines,
+            "M  V30 END ATOM",
+            "M  V30 BEGIN BOND",
+            *bond_lines,
+            "M  V30 END BOND",
+            "M  V30 END CTAB",
+            "M  END",
+            "",
+        ]
+        file_path.write_text("\n".join(mol_lines), encoding="utf-8")
+        derived_sha = _sha_file(file_path)
+        source_evidence = evidence_by_id[str(evidence_ids[0])]
+        uri = source_evidence.get("uri") or source_evidence.get("source_uri") or source_evidence.get("locator")
+        if isinstance(uri, Mapping):
+            uri = json.dumps(uri, ensure_ascii=False, sort_keys=True)
+        if not isinstance(uri, str) or not uri.strip():
+            return _blocked("CIF_EVIDENCE_LOCATOR_MISSING", f"{fragment_id} source EvidenceRef has no URI/locator.")
+        source_artifact_id = source_evidence.get("source_artifact_id") or source_evidence.get("artifact_id") or f"COD-CIF:{arguments.get('cod_id') or 'source'}"
+        evidence_ref = {
+            "evidence_id": str(evidence_ids[0]),
+            "uri": uri,
+            "source_sha256": cif_sha,
+            "derived_artifact_sha256": derived_sha,
+            "derived_from_source_artifact_id": str(source_artifact_id),
+            "locator": {"source_atom_labels": list(selected), "derived_file": file_path.name, "atom_order": list(selected)},
+        }
+        record = {
+            "fragment_id": fragment_id,
+            "role": role,
+            "source": {"path": str(file_path), "sha256": derived_sha},
+            "evidence_ref": evidence_ref,
+            "atom_ids": atom_ids,
+            "source_atom_labels": list(selected),
+            "site_position_angstrom": [float(value) for value in site_position],
+            "fragment_internal_connectivity": [
+                {"atom1_id": atom_ids[selected.index(bond["label_a"])], "atom2_id": atom_ids[selected.index(bond["label_b"])], "bond_order": bond["order"], "source_distance_angstrom": bond["distance_angstrom"]}
+                for bond in internal
+            ],
+        }
+        if role == "metal":
+            record["metal_anchor_atom_id"] = anchor_id
+        else:
+            record["donor_atom_ids"] = donor_ids
+        fragment_records.append(record)
+
+    excluded = arguments.get("excluded_source_atom_labels", [])
+    if not isinstance(excluded, list) or any(label not in index_by_label for label in excluded):
+        return _blocked("CIF_EXCLUDED_ATOM_LIST_INVALID", "excluded_source_atom_labels must contain only source labels explicitly outside the fragment hypothesis.")
+    if set(labels) != set(component_ids) | set(excluded) or set(component_ids) & set(excluded):
+        missing = sorted(set(labels) - set(component_ids) - set(excluded))
+        duplicated = sorted(set(component_ids) & set(excluded))
+        return _blocked("CIF_SOURCE_ATOM_COVERAGE_INCOMPLETE", f"every source atom must be assigned once or explicitly excluded; unassigned={missing}, overlap={duplicated}.")
+    for bond in source_bonds:
+        left_fragment = component_ids.get(bond["label_a"])
+        right_fragment = component_ids.get(bond["label_b"])
+        if left_fragment and right_fragment and left_fragment != right_fragment:
+            # Inter-fragment bonds must be repeated below as an explicit coordination edge.
+            if not any(
+                edge.get("metal_fragment_id") == left_fragment and edge.get("ligand_fragment_id") == right_fragment
+                or edge.get("metal_fragment_id") == right_fragment and edge.get("ligand_fragment_id") == left_fragment
+                for edge in (arguments.get("coordination_edges") or [])
+                if isinstance(edge, Mapping)
+            ):
+                return _blocked("CIF_CROSS_FRAGMENT_BOND_UNDECLARED", f"source bond {bond['label_a']}--{bond['label_b']} crosses fragments without an explicit coordination edge.")
+    edges_raw = arguments.get("coordination_edges")
+    if not isinstance(edges_raw, list) or not edges_raw:
+        return _blocked("CIF_COORDINATION_TOPOLOGY_MISSING", "coordination_edges must be explicitly supported by source EvidenceRefs or approved DecisionRecords.")
+    fragment_by_id = {item["fragment_id"]: item for item in fragment_records}
+    id_for_label = {}
+    for fragment in fragment_records:
+        for label, atom_id in zip(fragment["source_atom_labels"], fragment["atom_ids"]):
+            id_for_label[label] = atom_id
+    mapped_edges = []
+    for index, edge in enumerate(edges_raw):
+        if not isinstance(edge, Mapping):
+            return _blocked("CIF_COORDINATION_EDGE_INVALID", f"coordination_edges[{index}] must be an object.")
+        evidence_ids = edge.get("evidence_ids") or []
+        decision_id = edge.get("decision_record_id")
+        approved_decisions = plan.get("approved_decisions") or plan.get("decision_records") or []
+        decision_ok = any(
+            isinstance(item, Mapping)
+            and item.get("decision_id") == decision_id
+            and item.get("status") == "APPROVED_BY_USER"
+            and item.get("approval_ref")
+            and item.get("selected_value") is not None
+            for item in approved_decisions
+        )
+        if not decision_ok and (not isinstance(evidence_ids, list) or not evidence_ids or any(str(value) not in evidence_by_id for value in evidence_ids)):
+            return _blocked("CIF_COORDINATION_EDGE_EVIDENCE_MISSING", f"coordination_edges[{index}] has no exact source EvidenceRef or approved DecisionRecord.")
+        metal_id, ligand_id = edge.get("metal_fragment_id"), edge.get("ligand_fragment_id")
+        metal_fragment, ligand_fragment = fragment_by_id.get(str(metal_id)), fragment_by_id.get(str(ligand_id))
+        metal_label, ligand_label = edge.get("metal_atom_label"), edge.get("ligand_atom_label")
+        if not metal_fragment or metal_fragment["role"] != "metal" or not ligand_fragment or ligand_fragment["role"] != "ligand":
+            return _blocked("CIF_COORDINATION_EDGE_ENDPOINT_INVALID", f"coordination_edges[{index}] must join one declared metal and one ligand fragment.")
+        if metal_label not in metal_fragment["source_atom_labels"] or ligand_label not in ligand_fragment["source_atom_labels"]:
+            return _blocked("CIF_COORDINATION_EDGE_ATOM_INVALID", f"coordination_edges[{index}] endpoint labels are not in their declared source fragments.")
+        if metal_label not in labels or ligand_label not in labels:
+            return _blocked("CIF_COORDINATION_EDGE_LABEL_INVALID", f"coordination_edges[{index}] labels are absent from the source CIF.")
+        bounds = edge.get("distance_range_angstrom")
+        if not isinstance(bounds, list) or len(bounds) != 2:
+            return _blocked("CIF_COORDINATION_DISTANCE_RANGE_MISSING", f"coordination_edges[{index}] requires an explicit [min,max] distance range.")
+        lower, upper = float(bounds[0]), float(bounds[1])
+        if not math.isfinite(lower) or not math.isfinite(upper) or lower <= 0 or upper <= lower:
+            return _blocked("CIF_COORDINATION_DISTANCE_RANGE_INVALID", f"coordination_edges[{index}] has invalid distance bounds.")
+        observed = float(atoms.get_distance(index_by_label[metal_label], index_by_label[ligand_label], mic=False))
+        if not lower <= observed <= upper:
+            return _blocked("CIF_COORDINATION_SOURCE_DISTANCE_OUT_OF_RANGE", f"{metal_label}--{ligand_label} source distance {observed:.4f} Å is outside the explicit range.")
+        mapped_edges.append({
+            "metal_fragment_id": metal_id,
+            "metal_atom_id": id_for_label[metal_label],
+            "ligand_fragment_id": ligand_id,
+            "ligand_atom_id": id_for_label[ligand_label],
+            "distance_range_angstrom": [lower, upper],
+            "source_distance_angstrom": observed,
+            "evidence_ids": list(evidence_ids),
+            "decision_record_id": decision_id,
+        })
+    random_seed = arguments.get("random_seed")
+    tolerance = arguments.get("internal_bond_distance_tolerance_angstrom")
+    if isinstance(random_seed, bool) or not isinstance(random_seed, int) or random_seed < 0:
+        return _blocked("CIF_FRAGMENT_RANDOM_SEED_MISSING", "random_seed must be an explicit non-negative integer.")
+    if isinstance(tolerance, bool) or not isinstance(tolerance, (int, float)) or not math.isfinite(float(tolerance)) or float(tolerance) <= 0:
+        return _blocked("CIF_INTERNAL_BOND_TOLERANCE_MISSING", "internal_bond_distance_tolerance_angstrom must be explicit and positive.")
+    recipe = {
+        "schema_version": "1.0.0",
+        "recipe_id": str(arguments.get("recipe_id") or f"cod-{arguments.get('cod_id') or 'source'}-fragment-recipe"),
+        "random_seed": random_seed,
+        "internal_bond_distance_tolerance_angstrom": float(tolerance),
+        "fragments": fragment_records,
+        "coordination_edges": mapped_edges,
+        "source_evidence_refs": [
+            {"evidence_id": item, "source_sha256": cif_sha}
+            for item in sorted(evidence_ids_used)
+        ],
+        "excluded_source_atom_labels": list(excluded),
+    }
+    payload = {
+        "schema_version": "1.0.0",
+        "fragments": fragment_records,
+        "assembly_recipe": recipe,
+        "source_artifact": {"path": str(cif_path), "sha256": cif_sha, "format_id": "cif"},
+        "source_atom_site_count": len(sites),
+        "assigned_atom_count": len(component_ids),
+        "excluded_atom_labels": list(excluded),
+        "source_bond_count": len(source_bonds),
+        "source_evidence_refs": [dict(value) for value in evidence_by_id.values()],
+        "conversion_policy": "strict P1, ordered occupancy, original atom-site labels, explicit geom_bond order, exact source/decision evidence; no bond, donor, anchor or topology inference",
+    }
+    return _typed_result(
+        "extract_source_fragments", output_dir, payload,
+        {
+            "source_artifact_object_id": [item["evidence_ref"]["derived_from_source_artifact_id"] for item in fragment_records],
+            "source_artifact_sha256": {item["fragment_id"]: cif_sha for item in fragment_records},
+            "source_atom_ids": {item["fragment_id"]: item["source_atom_labels"] for item in fragment_records},
+            "fragment_atom_ids": {item["fragment_id"]: item["atom_ids"] for item in fragment_records},
+            "source_to_fragment_atom_id_map": {item["fragment_id"]: dict(zip(item["source_atom_labels"], item["atom_ids"])) for item in fragment_records},
+            "anchor_atom_ids": {item["fragment_id"]: item.get("metal_anchor_atom_id") for item in fragment_records if item["role"] == "metal"},
+            "donor_atom_ids": {item["fragment_id"]: item.get("donor_atom_ids", []) for item in fragment_records if item["role"] == "ligand"},
+            "fragment_internal_connectivity": {item["fragment_id"]: item["fragment_internal_connectivity"] for item in fragment_records},
+            "fragment_graph_sha256": {item["fragment_id"]: _sha_bytes(json.dumps(item["fragment_internal_connectivity"], sort_keys=True, separators=(",", ":")).encode("utf-8")) for item in fragment_records},
+        },
+        provider_id="cod_p1_explicit_bond_fragment_extractor",
+    )
+
+
 def _extract(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str, Any]:
-    """Validate explicitly selected MOL/SDF source fragments; never guess donors/topology."""
+    """Extract only explicit source-backed fragments from a supported source format."""
+    specs = arguments.get("fragment_specs")
+    if isinstance(specs, list) and specs and isinstance(specs[0], Mapping):
+        source = specs[0].get("source")
+        if isinstance(source, Mapping) and str(source.get("path") or "").lower().endswith(".cif"):
+            return _extract_explicit_cif_fragments(arguments, output_dir)
     try:
         import stk
     except ImportError:
         return _blocked("STK_UNAVAILABLE", "source fragment extraction requires the pinned STK dependency.")
-    specs = arguments.get("fragment_specs")
     if not isinstance(specs, list) or not specs:
         return _blocked("FRAGMENT_SPECS_MISSING", "fragment_specs must explicitly supply role, site position and atom IDs; donor/anchor identities are never inferred.")
     fragments = []
