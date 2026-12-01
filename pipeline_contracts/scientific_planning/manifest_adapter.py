@@ -157,17 +157,25 @@ def _build_evidence_refs(
     intake_source = intake_source if isinstance(intake_source, Mapping) else {}
     source_document = manifest.get("source_document")
     source_document = source_document if isinstance(source_document, Mapping) else {}
-    primary_uri = (
-        intake_source.get("file_name") if source_type == "owner_intake"
-        else source_document.get("file_name")
-    )
+    primary_record = intake_source if source_type == "owner_intake" else source_document
+    primary_uri = primary_record.get("file_name")
     primary_uri = primary_uri if isinstance(primary_uri, str) and primary_uri.strip() else None
+    primary_size = primary_record.get("size_bytes")
+    primary_parser = primary_record.get("parser")
+    primary_format = (
+        (manifest.get("project") or {}).get("source_format")
+        if isinstance(manifest.get("project"), Mapping) else None
+    )
 
     primary = {
         "source_id": "manifest-primary",
         "source_type": source_type,
         "sha256": source_sha256,
         "source_uri": primary_uri,
+        "file_name": primary_uri,
+        "size_bytes": primary_size,
+        "parser": primary_parser,
+        "source_format": primary_format,
     }
     sources_by_id: dict[str, dict] = {"manifest-primary": primary}
     source_errors: dict[str, str] = {}
@@ -178,6 +186,10 @@ def _build_evidence_refs(
         "source_type": source_type,
         "source_sha256": source_sha256,
         "source_uri": primary_uri,
+        "file_name": primary_uri,
+        "size_bytes": primary_size,
+        "parser": primary_parser,
+        "source_format": primary_format,
         "custody": "project_run_primary_source",
     }]
 

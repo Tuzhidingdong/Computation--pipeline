@@ -2633,6 +2633,9 @@ def build_manifest_evidence_review(
         "source_sha256": expected_source_sha256,
         "project_id": str(input_project_id or ""),
         "project_run_id": str(project_run_id or ""),
+        "primary_source_record": deepcopy(
+            manifest_data.get("intake_source" if source_type == "owner_intake" else "source_document") or {}
+        ),
         "evidence_sources": deepcopy(
             input_provenance.get("evidence_sources")
             if isinstance(input_provenance.get("evidence_sources"), list) else []
