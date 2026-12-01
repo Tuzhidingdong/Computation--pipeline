@@ -1,0 +1,536 @@
+{
+  "issue": "Tuzhidingdong/Computation--pipeline#189",
+  "role": "local Windows tester-only retry with explicit icosahedral literature seed parameters; no geometry materialized",
+  "verdict": "NO_PHYSICAL_GEOMETRY_CUSTODY_REGISTERED_SHAPE_CONSTRAINT_RESOLVES_CANDIDATE_SET_BOUNDARY_AND_BUILDER_GATES_BLOCK",
+  "integration": {
+    "pipeline_worktree": "<TEMP>/opencode/cp189_wt",
+    "integration_head": "550860e7cd7f4734c36bc1f0450e6e62b807855d",
+    "merged": {
+      "parent_pr167": "1034309796c6609cfb0632c21c6954d2022dc1a4",
+      "pr174": "90c2b36e6f4afea4749e8aab930eb2635f6d53a9",
+      "pr178": "c22dba8f7635059f9e085ea6ac9440b9eae4ed8e",
+      "pr185": "db9dd265d0cc31a2977ad5cffe738ea57af22eea",
+      "pr186": "f4971c831e97e8cf09437532d48b0084b5e34008",
+      "pr187": "b9fb95f9ec235de92545162696ad1a4db7607d2e"
+    },
+    "graph": [
+      "550860e Merge commit 'c22dba8f7635059f9e085ea6ac9440b9eae4ed8e' into HEAD",
+      "1cc1790 Merge commit '90c2b36e6f4afea4749e8aab930eb2635f6d53a9' into HEAD",
+      "b3a0cd9 Merge commit 'b9fb95f9ec235de92545162696ad1a4db7607d2e' into HEAD",
+      "b00c806 Merge commit 'f4971c831e97e8cf09437532d48b0084b5e34008' into HEAD",
+      "c22dba8 Merge latest structure validator parent into construction DAG branch"
+    ],
+    "data_analysis_checkout": "<TEMP>/opencode/da_pinned_wt",
+    "data_analysis_commit": "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11 (integration pin; clean checkout required)",
+    "interpreter": "<WORKSPACE>\\outputs\\cp_issue189_20261201\\venv\\Scripts\\python.exe",
+    "python": "3.12.4 | packaged by Anaconda, Inc. | (main, Jun 18 2024, 15:03:56) [MSC v.1929 64 bit (AMD64)]",
+    "deps": {
+      "ase": "3.30.0",
+      "jsonschema": "4.26.0",
+      "numpy": "2.5.5",
+      "pymatgen": "2026.10.24"
+    }
+  },
+  "sources": {
+    "docx_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+    "docx_sha_matches_expected": true,
+    "docx_size": 331499,
+    "docx_size_matches_expected": true,
+    "pdf_pages": 58,
+    "pdf_sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
+    "pdf_sha_matches_expected": true,
+    "pdf_size": 2435597,
+    "pdf_url": "http<ABS_PATH>",
+    "pdf_verified_content": {
+      "cu_cu_external_angstrom": 2.441,
+      "cu_cu_internal_angstrom": 2.322,
+      "figure": "3.13",
+      "pdf_page": 38,
+      "printed_page": 27,
+      "section": "3.3.1",
+      "statement": "The copper thirteen icosahedral structure was unequivocally found to be the global minimum.",
+      "table": "3.7"
+    },
+    "seed_line_sha256": "26658c8973ffcb261d937f250261b3dafb813cafe63bf645c0e508aa9c9224bc",
+    "toml_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+    "toml_sha_matches_expected": true
+  },
+  "custody": {
+    "integration_status": "AVAILABLE",
+    "registrations": [
+      {
+        "label": "frozen_rev1_docx",
+        "artifact_id": "ART-E438DC49CFF44C83",
+        "custody_record": {
+          "artifact_id": "ART-E438DC49CFF44C83",
+          "custody_class": "original_as_received",
+          "format_id": "unknown",
+          "original_name": "CORR_DFT_Computational_Plan_v4.1_Frozen_Rev1.docx",
+          "parse_status": "not_attempted",
+          "receipt_time": "2026-12-01T08:17:24.594744+00:00",
+          "schema_version": "1.0.0",
+          "sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+          "size_bytes": 331499,
+          "source_class": "literature_document",
+          "use_status": "undecided"
+        },
+        "resolved_sha_matches": true
+      },
+      {
+        "label": "chalmers_literature_pdf",
+        "artifact_id": "ART-3B045D7D61BA4FBB",
+        "custody_record": {
+          "artifact_id": "ART-3B045D7D61BA4FBB",
+          "custody_class": "original_as_received",
+          "format_id": "pdf_document",
+          "original_name": "chalmers_239149.pdf",
+          "parse_status": "not_attempted",
+          "receipt_time": "2026-12-01T08:17:24.602745+00:00",
+          "schema_version": "1.0.0",
+          "sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
+          "size_bytes": 2435597,
+          "source_class": "literature_document",
+          "use_status": "undecided"
+        },
+        "resolved_sha_matches": true
+      }
+    ],
+    "bound_to_run": false,
+    "reason": "owner-intake compiler emits no manifest.evidence_sources; Manifest is immutable; no official entry registers secondary sources on an existing owner-intake Run"
+  },
+  "compile": {
+    "claims": 70,
+    "compilation_status": "NEEDS_REVIEW",
+    "diagnostics_count": 12,
+    "evidence": 70,
+    "intake_source_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+    "intake_source_type": "owner_intake",
+    "manifest_has_evidence_sources": false,
+    "pending_fields": 185,
+    "toml_sha_matches_intake_sha256": true,
+    "wp1_spin_conflict_present": false
+  },
+  "run": {
+    "manifest_canonical_sha256": "ad6e70b6b74fd2b3bdd38b729560c2bcc9f1b34096ad36a3e8674223ef4ac0b4",
+    "manifest_file_sha256": "724f96b334dd7bd5840c00d4f9d93b30c4a55f82c91f994ece3b05c3658accdb",
+    "project_run_id": "project-f7430a18ac494bc9",
+    "run_root": "<WORKSPACE>\\outputs\\cp_issue189_20261201\\runs\\project_runs\\project-f7430a18ac494bc9",
+    "status": "RUNNING",
+    "toml_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48"
+  },
+  "inventory": {
+    "cluster_target_ids": [
+      "target-cluster-321ffd8734"
+    ],
+    "inventory_sha256": "da75b5dfe583b0cf639db98344f63d29e9d49c53bd628f39688408a4d694df05",
+    "provenance_frozen_docx_sha256": null,
+    "provenance_source_type": "owner_intake",
+    "status": "INVENTORY_READY",
+    "target_count": 12
+  },
+  "selection": {
+    "artifact_registered": false,
+    "builder_invoked": false,
+    "selected_target_ids": [
+      "target-cluster-321ffd8734"
+    ],
+    "selection_sha256": "1d2b95cc85ab7f5b5d9f36b1b4b5fc016a30f420a2335b72be551c45401479f5",
+    "status": "SELECTION_RECORDED"
+  },
+  "planner_baseline_with_custody": {
+    "candidate_pipeline_blockers": null,
+    "candidate_pipeline_status": null,
+    "component_plan_blockers": [],
+    "component_plan_status": "NOT_APPLICABLE_FOR_MODEL_FAMILY",
+    "evidence_gaps": [
+      {
+        "code": "MODEL_SCIENTIFIC_ROLE_MISSING",
+        "field_path": "model_recipe.target_definition.scientific_role"
+      },
+      {
+        "code": "MODEL_FAMILY_UNRESOLVED",
+        "field_path": "model_recipe.model_type"
+      }
+    ],
+    "planner_status": "BLOCKED",
+    "status": "BLOCKED"
+  },
+  "explicit_inputs": {
+    "composition": "Cu13 / Cu / 13 (primary TOML claim systems.Cu-20.cluster.formula@line=281)",
+    "number_of_shells": 2,
+    "overlay_note": "in-memory planning-input overlay only; the immutable Run Manifest was not modified",
+    "seed_distances_angstrom": {
+      "cu_cu_external": 2.441,
+      "cu_cu_internal": 2.322
+    },
+    "seed_line_sha256": "26658c8973ffcb261d937f250261b3dafb813cafe63bf645c0e508aa9c9224bc",
+    "seed_note": "owner-provided idealized unrelaxed Cartesian seed built from the literature average distances; not the paper's relaxed coordinates",
+    "seed_source": "http<ABS_PATH> (printed p.27, Table 3.7; custody artifact ART-3B045D7D61BA4FBB)",
+    "shape": "icosahedral (Frozen Rev1 DOCX P17/T4R1; custody artifact ART-E438DC49CFF44C83)"
+  },
+  "planner_with_explicit_inputs": {
+    "candidate_pipeline_blockers": [
+      "SEMANTIC_INPUT_TOO_LARGE"
+    ],
+    "candidate_pipeline_status": "NOT_RUN_COMPONENT_PLAN_UNAVAILABLE",
+    "component_plan_blockers": [
+      "SEMANTIC_INPUT_TOO_LARGE"
+    ],
+    "component_plan_status": "BLOCKED",
+    "evidence_gaps": [
+      {
+        "code": "FINITE_CLUSTER_COMPOSITION_MISSING",
+        "field_path": "model_recipe.composition"
+      },
+      {
+        "code": "FINITE_CLUSTER_SHAPE_UNSUPPORTED",
+        "field_path": "model_recipe.construction_steps.parameters.shape"
+      }
+    ],
+    "planner_result_sha256": "045f8afd0b121cef4cacdc7e13178caf814ac4ee1bd5b878624103324c9b515b",
+    "status": "BLOCKED"
+  },
+  "deterministic_candidate_path": {
+    "blockers": [
+      "EXPLICIT_CRYSTAL_STRUCTURE_OR_PHASE_CONTEXT_REQUIRED"
+    ],
+    "candidate_set": {
+      "candidate_count": 3,
+      "candidate_set_id": "finite-cluster-set-5c15bdab74cfcdd0f29f",
+      "candidates": [
+        {
+          "actual_atom_count": 13,
+          "candidate_id": "finite-cluster-acbde1b1ec16076e3221",
+          "count_probe": {
+            "coordinates_exported": false,
+            "lattice_constant_angstrom": 1.0,
+            "lattice_reference_evidence_id": null,
+            "lattice_reference_source_sha256": null,
+            "meaning": "NON_PHYSICAL_UNIT_SCALE_FOR_ATOM_COUNT_ONLY"
+          },
+          "geometry_family": "icosahedron",
+          "parameters": {
+            "number_of_shells": 2
+          }
+        },
+        {
+          "actual_atom_count": 13,
+          "candidate_id": "finite-cluster-34040f13db8832619253",
+          "count_probe": {
+            "coordinates_exported": false,
+            "lattice_constant_angstrom": 1.0,
+            "lattice_reference_evidence_id": null,
+            "lattice_reference_source_sha256": null,
+            "meaning": "NON_PHYSICAL_UNIT_SCALE_FOR_ATOM_COUNT_ONLY"
+          },
+          "geometry_family": "decahedron",
+          "parameters": {
+            "p": 2,
+            "q": 2,
+            "r": 0
+          }
+        },
+        {
+          "actual_atom_count": 13,
+          "candidate_id": "finite-cluster-480df56eff477faff4c5",
+          "count_probe": {
+            "coordinates_exported": false,
+            "lattice_constant_angstrom": 1.0,
+            "lattice_reference_evidence_id": null,
+            "lattice_reference_source_sha256": null,
+            "meaning": "NON_PHYSICAL_UNIT_SCALE_FOR_ATOM_COUNT_ONLY"
+          },
+          "geometry_family": "cuboctahedron",
+          "parameters": {
+            "cutoff": 1,
+            "length": 3
+          }
+        }
+      ],
+      "shape_resolution": {
+        "evidence_ref": null,
+        "explicit_shape": null,
+        "selected_candidate_ids": [],
+        "selection_status": "NOT_SELECTED",
+        "status": "UNRESOLVED"
+      },
+      "status": "CANDIDATES_READY_SHAPE_UNRESOLVED"
+    },
+    "candidate_set_validation": "PASS",
+    "composition_record": {
+      "element": "Cu",
+      "normalized_composition": {
+        "Cu": 13
+      },
+      "normalized_formula": "Cu13",
+      "raw_formula": "Cu13",
+      "source_evidence_ref": {
+        "evidence_id": "intake-field-3848c59e4486b4e3599d",
+        "locator": {
+          "kind": "field",
+          "value": "systems.Cu-20.cluster.formula@line=281"
+        },
+        "notes": "Manifest evidence block kind: toml_field",
+        "scope": "Owner TOML Intake field",
+        "source_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+        "source_type": "owner_intake",
+        "source_uri": "<OWNER_INTAKE_TOML>"
+      },
+      "source_location": {
+        "kind": "field",
+        "value": "systems.Cu-20.cluster.formula@line=281"
+      },
+      "source_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+      "status": "PARSED",
+      "total_atom_count": 13
+    },
+    "lattice_pending_reasons": [
+      "EXPLICIT_CRYSTAL_STRUCTURE_OR_PHASE_CONTEXT_REQUIRED"
+    ],
+    "lattice_reference_result_status": "PENDING",
+    "status": "CANDIDATES_READY_SHAPE_UNRESOLVED"
+  },
+  "boundary_probe": {
+    "docx_evidence_ref": {
+      "captured_at": "2026-12-01T08:17:26.183167+00:00",
+      "evidence_id": "docx-art-e438dc49cff44c83-paragraph-17",
+      "locator": {
+        "kind": "paragraph",
+        "value": "word/document.xml#paragraph=17"
+      },
+      "notes": "Data_analysis custody Artifact ART-E438DC49CFF44C83 (original_as_received, literature_document); secondary source, not the Run primary source",
+      "scope": "Frozen Rev1 DOCX icosahedral Cu13 statement (P17/T4R1)",
+      "source_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+      "source_type": "document",
+      "source_uri": "CORR_DFT_Computational_Plan_v4.1_Frozen_Rev1.docx"
+    },
+    "exclusion_conditions": {
+      "source_sha256_mismatch": true,
+      "source_type_mismatch": true
+    },
+    "expected_source_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+    "expected_source_type": "owner_intake",
+    "note": "in-memory diagnostic copies; the immutable Run/Manifest was not modified; the DOCX EvidenceRef is now custody-backed (real Data_analysis Artifact)",
+    "probeA_same_target_with_docx_ref": {
+      "docx_shape_claim_scoped_in": false,
+      "scoped_claim_fields": [
+        "systems.Cu-20.cluster.atom_count",
+        "systems.Cu-20.cluster.charge",
+        "systems.Cu-20.cluster.formula",
+        "systems.Cu-20.cluster.multiplicities"
+      ],
+      "toml_formula_claim_scoped_in": true
+    },
+    "probeB_real_target_scope": {
+      "docx_shape_claim_scoped_in": false,
+      "scoped_claim_fields": [
+        "systems.Cu-20.cluster.atom_count",
+        "systems.Cu-20.cluster.charge",
+        "systems.Cu-20.cluster.formula",
+        "systems.Cu-20.cluster.multiplicities"
+      ],
+      "toml_formula_claim_scoped_in": true
+    }
+  },
+  "engine_with_explicit_shape_constraint": {
+    "candidate_count": 1,
+    "candidate_set_validation": "PASS",
+    "candidates": [
+      {
+        "actual_atom_count": 13,
+        "candidate_id": "finite-cluster-acbde1b1ec16076e3221",
+        "candidate_sha256": "acbde1b1ec16076e32215599afe86ae201649f32ef3b810385db4c58206c8e23",
+        "count_probe": {
+          "coordinates_exported": false,
+          "lattice_constant_angstrom": 1.0,
+          "lattice_reference_evidence_id": null,
+          "lattice_reference_source_sha256": null,
+          "meaning": "NON_PHYSICAL_UNIT_SCALE_FOR_ATOM_COUNT_ONLY"
+        },
+        "geometry_family": "icosahedron",
+        "parameters": {
+          "number_of_shells": 2
+        }
+      }
+    ],
+    "generation": {
+      "ase_version": "3.30.0",
+      "candidate_count": 1,
+      "constructor_calls": 6,
+      "deterministic": true,
+      "generator_id": "pipeline.finite_cluster_ase_candidates",
+      "generator_version": "1.0.0",
+      "limits": {
+        "max_candidates": 128,
+        "max_constructor_calls": 256,
+        "max_decahedron_p": 5,
+        "max_decahedron_q": 5,
+        "max_decahedron_r": 3,
+        "max_icosahedron_shells": 6,
+        "max_octahedron_cutoff": 4,
+        "max_octahedron_length": 8,
+        "max_target_atoms": 2000
+      },
+      "pymatgen_version": "2026.10.24",
+      "truncated": false,
+      "wulff_evidence_ids": []
+    },
+    "note": "production engine called directly with the explicit shape constraint; count-only (lattice 1.0), no coordinates",
+    "scientific_approval": false,
+    "shape_resolution": {
+      "evidence_ref": {
+        "captured_at": "2026-12-01T08:17:26.183167+00:00",
+        "evidence_id": "docx-art-e438dc49cff44c83-paragraph-17",
+        "locator": {
+          "kind": "paragraph",
+          "value": "word/document.xml#paragraph=17"
+        },
+        "notes": "Data_analysis custody Artifact ART-E438DC49CFF44C83 (original_as_received, literature_document); secondary source, not the Run primary source",
+        "scope": "Frozen Rev1 DOCX icosahedral Cu13 statement (P17/T4R1)",
+        "source_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+        "source_type": "document",
+        "source_uri": "CORR_DFT_Computational_Plan_v4.1_Frozen_Rev1.docx"
+      },
+      "explicit_shape": "icosahedron",
+      "selected_candidate_ids": [],
+      "selection_status": "NOT_SELECTED",
+      "status": "EXPLICIT_CONSTRAINT_ONLY_NOT_SELECTED"
+    },
+    "status": "CANDIDATES_READY_SHAPE_CONSTRAINED"
+  },
+  "lattice_resolver": {
+    "candidate_reference_classes": null,
+    "network_accessed": null,
+    "pending_reasons": [
+      "EXPLICIT_CRYSTAL_STRUCTURE_OR_PHASE_CONTEXT_REQUIRED"
+    ],
+    "request": {
+      "crystal_structure": null,
+      "element": "Cu",
+      "literature_available": "Chalmers 2016 Table 3.7 provides NN distances only; no phase/prototype or lattice constant",
+      "phase": null,
+      "requires_single_lattice": true,
+      "target_constructor": "ase.cluster.Icosahedron"
+    },
+    "result_status": "PENDING",
+    "selected_reference": null
+  },
+  "builder_preflight": {
+    "decision_required": [
+      "lattice_constant_angstrom must be an explicit positive finite number"
+    ],
+    "lattice_constant_angstrom": "NOT SUPPLIED (no source-backed value; literature distances are not an FCC lattice constant)",
+    "output_exists": false,
+    "recipe": {
+      "element": "Cu",
+      "expected_composition": {
+        "Cu": 13
+      },
+      "number_of_shells": 2,
+      "shape": "icosahedron"
+    },
+    "result_status": "NEEDS_DECISION"
+  },
+  "registry_preflight": {
+    "builder_descriptor": {
+      "descriptor_id": "pipeline.structure.finite_cluster_construction",
+      "descriptor_version": "1.0.1",
+      "execution_status": "PLANNABLE_ONLY",
+      "integration_status": "PLANNABLE_ONLY",
+      "reason": "The generic Builder contract is registered for planning. Construction remains PLANNABLE_ONLY until one geometry candidate is explicitly selected and the required independent build/read-back validator is registered; this descriptor does not select geometry or authorize execution.",
+      "validator_operation_id": null
+    },
+    "finite_cluster_build_readback_validator": "NOT_REGISTERED (builder descriptor validator_operation_id is null)",
+    "query_rejected": [
+      {
+        "capability_id": "structure.finite_cluster.ase_candidate_enumerator",
+        "operation_id": "enumerate_ase_cluster_candidates",
+        "reason": "element applicability is not verified for the requested elements"
+      },
+      {
+        "capability_id": "structure.finite_cluster.ase_builder",
+        "operation_id": "build_finite_metal_cluster",
+        "reason": "element applicability is not verified for the requested elements; geometry 'icosahedron' is not declared"
+      }
+    ],
+    "query_selected": [],
+    "registered_validator_operations": [
+      "validate_source_structure_provenance",
+      "validate_fragment_atom_provenance",
+      "validate_coordination_topology",
+      "validate_candidate_topology",
+      "validate_candidate_geometry",
+      "validate_geometry_report_lineage",
+      "validate_topology_report_lineage"
+    ],
+    "route_capability": "READY",
+    "route_status": "SUPPORTED"
+  },
+  "operation_policy_defaults": {
+    "classification": "OPERATION_DEFAULT (policy, not scientific evidence)",
+    "operation_descriptor_ref": {
+      "descriptor_id": "pipeline.structure.finite_cluster_construction",
+      "descriptor_sha256": "bc935fe2e93749aff48c89e595908bfe7faf18870237aaa181b87c902801fdb5",
+      "descriptor_version": "1.0.1"
+    },
+    "parameter_sources": {
+      "vacuum_padding_per_side_angstrom": [
+        {
+          "default_id": "finite_cluster.vacuum_padding_per_side_angstrom",
+          "operation_descriptor_id": "pipeline.structure.finite_cluster_construction",
+          "operation_descriptor_sha256": "bc935fe2e93749aff48c89e595908bfe7faf18870237aaa181b87c902801fdb5",
+          "operation_descriptor_version": "1.0.1",
+          "parameter_path": "vacuum_padding_per_side_angstrom",
+          "source_kind": "OPERATION_DEFAULT",
+          "value_sha256": "c72ae9676454d7cc0014583a9d0a2e28553d5c62f087c7562b5307ebd1cc84c8"
+        }
+      ]
+    },
+    "parameters": {
+      "vacuum_padding_per_side_angstrom": 15.0
+    },
+    "status": "READY"
+  },
+  "seed_verification": {
+    "all_finite": true,
+    "assessment": "owner-provided idealized icosahedral seed; distances consistent with the literature Table 3.7 averages; NOT a Builder output, NOT registered, NOT approved",
+    "atom_count": 13,
+    "center_outer_min_max_angstrom": [
+      2.322,
+      2.322
+    ],
+    "elements": [
+      "Cu"
+    ],
+    "file_written": false,
+    "literature_reference": {
+      "cu_cu_external": 2.441,
+      "cu_cu_internal": 2.322
+    },
+    "outer_outer_min_max_angstrom": [
+      2.441495,
+      4.644
+    ]
+  },
+  "cartesian_seed_interface": "NO official public entry accepts a Cartesian seed for a finite cluster (build_finite_metal_cluster recipe contract has no coordinate input; build_explicit_coordination_complex is the stk metal-ligand route)",
+  "geometry_gate": {
+    "composition_and_element": "MET (Cu13 parsed from TOML claim)",
+    "shape_evidence_ref_same_run": "NOT_MET (mixed-source boundary excludes the custody-backed DOCX ref)",
+    "number_of_shells": "CONFIRMED by exact-count engine enumeration (2 -> 13)",
+    "lattice_resolved": "NOT_MET (PENDING EXPLICIT_CRYSTAL_STRUCTURE_OR_PHASE_CONTEXT_REQUIRED)",
+    "builder_route": "NOT_MET (PLANNABLE_ONLY; element applicability not verified; geometry not declared; no independent read-back validator)",
+    "cartesian_seed_entry": "NOT_MET (no official entry)"
+  },
+  "structure_file": null,
+  "minimal_next_step": "owner supplies one source-backed lattice_constant_angstrom with phase/prototype context (literature NN distances must not be used as an FCC lattice constant), OR owner authorizes an explicit Cartesian-seed / NN-distance-scale Builder input contract to be registered online; online must additionally fix the mixed-source boundary, add an owner-intake evidence_sources registration entry, fix SEMANTIC_INPUT_TOO_LARGE, and promote the Builder route off PLANNABLE_ONLY with an independent read-back validator",
+  "boundaries": [
+    "no geometry materialized",
+    "no fake provider",
+    "no Registry bypass",
+    "no count-only candidate or 1.0 A structure called a physical structure",
+    "no CP2K/DFT/xTB/MACE/energy/HPC",
+    "no Artifact Approval/Freeze",
+    "no code/test/config/dependency/PR/user-file edits",
+    "no private content, coordinates, absolute paths or raw logs uploaded"
+  ]
+}
