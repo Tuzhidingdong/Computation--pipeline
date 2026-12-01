@@ -57,6 +57,32 @@ class ProjectLifecycle:
           FOREIGN KEY(project_run_id) REFERENCES project_lifecycle_runs(project_run_id)
         );
         """)
+        # Additive migration: extend the existing WorkflowStore decision ledger.
+        existing_columns = {
+            str(row["name"]) for row in self.db.execute(
+                "PRAGMA table_info(scientific_decision_records)"
+            ).fetchall()
+        }
+        owner_columns = {
+            "record_kind": "TEXT", "target_id": "TEXT",
+            "owner_identity": "TEXT", "owner_authority": "TEXT",
+            "source_refs_json": "TEXT", "context_refs_json": "TEXT",
+            "record_sha256": "TEXT", "record_json": "TEXT",
+            "created_at": "REAL", "revoked_at": "REAL",
+            "revoked_by": "TEXT", "revocation_reason": "TEXT",
+        }
+        for column, column_type in owner_columns.items():
+            if column not in existing_columns:
+                self.db.execute(
+                    f"ALTER TABLE scientific_decision_records ADD COLUMN {column} {column_type}"
+                )
+        self.db.execute(
+            "UPDATE scientific_decision_records SET record_kind='DOSSIER' WHERE record_kind IS NULL"
+        )
+        self.db.execute(
+            "UPDATE scientific_decision_records SET created_at=approved_at WHERE created_at IS NULL"
+        )
+
     def discard_created_run(self, run_id: str) -> None:
         """Rollback a partially-created Project Run before it becomes externally usable."""
         self.db.execute("BEGIN IMMEDIATE")
@@ -261,7 +287,8 @@ class ProjectLifecycle:
 
     def approved_scientific_decisions(self, run_id: str) -> list[dict]:
         rows = self.db.execute(
-            "SELECT * FROM scientific_decision_records WHERE project_run_id=? AND status='APPROVED' ORDER BY approved_at",
+            "SELECT * FROM scientific_decision_records WHERE project_run_id=? AND status='APPROVED' "
+            "AND COALESCE(record_kind,'DOSSIER')='DOSSIER' ORDER BY approved_at",
             (run_id,),
         ).fetchall()
         result = []
@@ -284,11 +311,14 @@ class ProjectLifecycle:
         record_id = decision_record_id or ("decision-record-" + uuid.uuid4().hex[:16])
         now = time.time()
         self.db.execute(
-            "INSERT INTO scientific_decision_records VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO scientific_decision_records (decision_record_id, project_run_id, decision_id, "
+            "issue_id, field_path, option_id, selected_value_json, approved_by, approved_at, rationale, "
+            "dossier_id, dossier_sha256, evidence_ids_json, new_project_run_id, status, record_kind, created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (record_id, project_run_id, decision_id, issue_id, field_path, option_id,
              json.dumps(selected_value, ensure_ascii=False, sort_keys=True), approved_by, now,
              rationale, dossier_id, dossier_sha256,
-             json.dumps(sorted(set(evidence_ids)), ensure_ascii=False), None, "APPROVED"),
+             json.dumps(sorted(set(evidence_ids)), ensure_ascii=False), None, "APPROVED", "DOSSIER", now),
         )
         self.store.event(project_run_id, None, "SCIENTIFIC_DECISION_APPROVED",
                          {"decision_record_id": record_id, "decision_id": decision_id,
@@ -301,7 +331,8 @@ class ProjectLifecycle:
         """Return only approvals explicitly attached to this exact child revision."""
         rows = self.db.execute(
             "SELECT * FROM scientific_decision_records "
-            "WHERE new_project_run_id=? AND status='APPROVED' ORDER BY approved_at",
+            "WHERE new_project_run_id=? AND status='APPROVED' "
+            "AND COALESCE(record_kind,'DOSSIER')='DOSSIER' ORDER BY approved_at",
             (run_id,),
         ).fetchall()
         result = []
@@ -311,6 +342,229 @@ class ProjectLifecycle:
             item["evidence_ids"] = json.loads(item.pop("evidence_ids_json") or "[]")
             result.append(item)
         return result
+
+    @staticmethod
+    def _owner_record_payload(record: Mapping[str, Any]) -> dict:
+        return {key: value for key, value in record.items()
+                if key not in {"record_sha256", "decision_record"}}
+
+    def create_owner_scientific_decision_record(
+        self, *, project_run_id: str, target_id: str, decision_key: str,
+        decision_value: Any, owner_identity: str, owner_authority: str,
+        rationale: str, source_refs: list[Mapping[str, Any]],
+        context_refs: list[Mapping[str, Any]], authorization_ref: Mapping[str, Any],
+    ) -> dict:
+        """Persist one explicitly authorized immutable Owner decision in this Run."""
+        from datetime import datetime, timezone
+        import hashlib
+
+        run = self.run_info(project_run_id)
+        project_id = str(run["project_id"])
+        if not all(str(value or "").strip() for value in (
+            target_id, decision_key, owner_identity, owner_authority, rationale,
+        )):
+            raise ValueError("Owner DecisionRecord requires target, key, owner, authority and rationale")
+        if decision_value is None:
+            raise ValueError("Owner decision value must be explicit and non-null")
+        if not source_refs:
+            raise ValueError("Owner DecisionRecord requires at least one same-Run source EvidenceRef")
+        if not context_refs:
+            raise ValueError("Owner DecisionRecord requires same-Run context references")
+        if not isinstance(authorization_ref, Mapping) or not authorization_ref.get("authorization_id"):
+            raise ValueError("Owner DecisionRecord requires a verified owner authorization reference")
+
+        active = self.db.execute(
+            "SELECT decision_record_id FROM scientific_decision_records "
+            "WHERE project_run_id=? AND target_id=? AND field_path=? "
+            "AND record_kind='OWNER' AND status='APPROVED'",
+            (project_run_id, target_id, decision_key),
+        ).fetchall()
+        if active:
+            raise RuntimeError(
+                f"an active Owner DecisionRecord already exists for {decision_key!r} and target {target_id!r}; "
+                "revoke it explicitly before submitting a replacement"
+            )
+
+        decision_record_id = "decision-record-" + uuid.uuid4().hex[:20]
+        decision_id = "owner-decision-" + uuid.uuid4().hex[:20]
+        created_at = time.time()
+        created_at_iso = datetime.fromtimestamp(created_at, timezone.utc).isoformat()
+        evidence_ids = sorted({
+            str(item.get("evidence_id")) for item in source_refs
+            if isinstance(item, Mapping) and item.get("evidence_id")
+        })
+        if len(evidence_ids) != len(source_refs):
+            raise ValueError("each Owner source reference must be an identified EvidenceRef")
+        payload = {
+            "schema_version": "owner-decision-record/v1",
+            "decision_record_id": decision_record_id,
+            "decision_id": decision_id,
+            "project_id": project_id,
+            "project_run_id": project_run_id,
+            "target_id": target_id,
+            "decision_key": decision_key,
+            "decision_value": decision_value,
+            "owner_identity": owner_identity,
+            "owner_authority": owner_authority,
+            "rationale": rationale,
+            "source_refs": [dict(item) for item in source_refs],
+            "context_refs": [dict(item) for item in context_refs],
+            "authorization_ref": dict(authorization_ref),
+            "created_at": created_at_iso,
+            "status": "APPROVED",
+        }
+        canonical = json.dumps(
+            payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+        record_sha256 = hashlib.sha256(canonical).hexdigest()
+        approval_ref = {
+            "object_type": "LifecycleOwnerDecisionRecord",
+            "object_id": decision_record_id,
+            "schema_version": "1.0.0",
+            "sha256": record_sha256,
+        }
+        task2_record = {
+            "decision_id": decision_id,
+            "subject": decision_key,
+            "selection_mode": "C_MISSING_DECISIVE_INFORMATION",
+            "status": "APPROVED_BY_USER",
+            "selected_value": decision_value,
+            "source_evidence_refs": [dict(item) for item in source_refs],
+            "applicable_scope": f"Project {project_id}; Run {project_run_id}; target {target_id}",
+            "target_id": target_id,
+            "candidates": [{
+                "candidate_id": "owner-selected-" + decision_id,
+                "value": decision_value,
+                "evidence_refs": [dict(item) for item in source_refs],
+                "compatibility_status": "OWNER_EXPLICIT",
+            }],
+            "excluded_candidates": [],
+            "assumptions": [],
+            "uncertainties": [],
+            "requires_user_approval": False,
+            "approval_ref": approval_ref,
+            "missing_information": [],
+            "minimum_questions": [],
+            "owner_identity": owner_identity,
+            "owner_authority": owner_authority,
+        }
+        record = {**payload, "record_sha256": record_sha256, "decision_record": task2_record}
+        record_json = json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        self.db.execute(
+            "INSERT INTO scientific_decision_records (decision_record_id, project_run_id, decision_id, "
+            "issue_id, field_path, option_id, selected_value_json, approved_by, approved_at, rationale, "
+            "dossier_id, dossier_sha256, evidence_ids_json, new_project_run_id, status, record_kind, "
+            "target_id, owner_identity, owner_authority, source_refs_json, context_refs_json, record_sha256, "
+            "record_json, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                decision_record_id, project_run_id, decision_id, "OWNER_SUBMITTED",
+                decision_key, "OWNER_EXPLICIT_VALUE",
+                json.dumps(decision_value, ensure_ascii=False, sort_keys=True),
+                owner_identity, created_at, rationale, "", "",
+                json.dumps(evidence_ids, ensure_ascii=False), None, "APPROVED", "OWNER",
+                target_id, owner_identity, owner_authority,
+                json.dumps([dict(item) for item in source_refs], ensure_ascii=False, sort_keys=True),
+                json.dumps([dict(item) for item in context_refs], ensure_ascii=False, sort_keys=True),
+                record_sha256, record_json, created_at,
+            ),
+        )
+        self.store.event(project_run_id, None, "OWNER_SCIENTIFIC_DECISION_RECORDED", {
+            "decision_record_id": decision_record_id, "decision_id": decision_id,
+            "decision_key": decision_key, "target_id": target_id,
+            "owner_identity": owner_identity, "owner_authority": owner_authority,
+            "record_sha256": record_sha256,
+        })
+        return self.owner_scientific_decision_record(decision_record_id)
+
+    def owner_scientific_decision_record(self, decision_record_id: str) -> dict:
+        """Read back an Owner decision and verify its immutable canonical digest."""
+        import hashlib
+        row = self.db.execute(
+            "SELECT * FROM scientific_decision_records "
+            "WHERE decision_record_id=? AND record_kind='OWNER'",
+            (decision_record_id,),
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"unknown Owner DecisionRecord: {decision_record_id}")
+        item = dict(row)
+        raw = item.get("record_json")
+        if not isinstance(raw, str) or not raw:
+            raise ValueError("Owner DecisionRecord immutable payload is missing")
+        record = json.loads(raw)
+        if not isinstance(record, Mapping):
+            raise ValueError("Owner DecisionRecord payload is malformed")
+        payload = self._owner_record_payload(record)
+        canonical = json.dumps(
+            payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+        digest = hashlib.sha256(canonical).hexdigest()
+        if digest != str(item.get("record_sha256") or "").lower() or digest != str(record.get("record_sha256") or "").lower():
+            raise ValueError("Owner DecisionRecord SHA-256 read-back verification failed")
+        run_info = self.run_info(str(item["project_run_id"]))
+        decision = record.get("decision_record")
+        if (
+            str(record.get("decision_record_id") or "") != decision_record_id
+            or str(record.get("project_run_id") or "") != str(item.get("project_run_id") or "")
+            or str(record.get("project_id") or "") != str(run_info["project_id"])
+            or str(record.get("target_id") or "") != str(item.get("target_id") or "")
+            or str(record.get("decision_key") or "") != str(item.get("field_path") or "")
+            or str(record.get("owner_identity") or "") != str(item.get("owner_identity") or "")
+            or not isinstance(decision, Mapping)
+        ):
+            raise ValueError("Owner DecisionRecord read-back identity mismatch")
+        approval_ref = decision.get("approval_ref")
+        if (
+            not isinstance(approval_ref, Mapping)
+            or approval_ref.get("object_type") != "LifecycleOwnerDecisionRecord"
+            or approval_ref.get("object_id") != decision_record_id
+            or str(approval_ref.get("sha256") or "").lower() != digest
+        ):
+            raise ValueError("Owner DecisionRecord Planner approval_ref does not pin its immutable record")
+        item["record"] = dict(record)
+        item["decision_record"] = dict(decision)
+        item["selected_value"] = json.loads(item.pop("selected_value_json"))
+        item["source_refs"] = json.loads(item.pop("source_refs_json") or "[]")
+        item["context_refs"] = json.loads(item.pop("context_refs_json") or "[]")
+        item["evidence_ids"] = json.loads(item.pop("evidence_ids_json") or "[]")
+        return item
+
+    def owner_scientific_decision_records_for_run(self, project_run_id: str) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT decision_record_id FROM scientific_decision_records "
+            "WHERE project_run_id=? AND record_kind='OWNER' ORDER BY created_at",
+            (project_run_id,),
+        ).fetchall()
+        return [self.owner_scientific_decision_record(str(row["decision_record_id"])) for row in rows]
+
+    def revoke_owner_scientific_decision_record(
+        self, decision_record_id: str, *, revoked_by: str, reason: str,
+    ) -> dict:
+        if not str(revoked_by or "").strip() or not str(reason or "").strip():
+            raise ValueError("revocation requires revoked_by and a non-empty reason")
+        item = self.owner_scientific_decision_record(decision_record_id)
+        if item.get("status") != "APPROVED":
+            raise RuntimeError("only an active Owner DecisionRecord can be revoked")
+        revoked_at = time.time()
+        updated = self.db.execute(
+            "UPDATE scientific_decision_records SET status='REVOKED', revoked_at=?, "
+            "revoked_by=?, revocation_reason=? WHERE decision_record_id=? "
+            "AND record_kind='OWNER' AND status='APPROVED'",
+            (revoked_at, revoked_by, reason, decision_record_id),
+        )
+        if updated.rowcount != 1:
+            raise RuntimeError("Owner DecisionRecord revocation did not persist")
+        self.store.event(str(item["project_run_id"]), None, "OWNER_SCIENTIFIC_DECISION_REVOKED", {
+            "decision_record_id": decision_record_id,
+            "record_sha256": item["record_sha256"],
+            "revoked_by": revoked_by,
+            "reason": reason,
+        })
+        return {
+            "decision_record_id": decision_record_id,
+            "record_sha256": item["record_sha256"],
+            "status": "REVOKED",
+            "revoked_at": revoked_at,
+        }
 
     def attach_decision_revision(self, decision_record_id: str, new_project_run_id: str) -> None:
         row = self.db.execute(
