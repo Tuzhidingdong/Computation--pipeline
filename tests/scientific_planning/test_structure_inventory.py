@@ -472,7 +472,6 @@ def test_project_run_inventory_and_user_selection_are_persisted_without_builder_
         manifest_id = "MAN-1111111111111111"
         manifest["manifest_id"] = manifest_id
         manifest["project_run_id"] = run_id
-        manifest["provenance"] = {"manifest_id": manifest_id, "project_run_id": run_id}
         run_id = pipeline.lifecycle.create(PROJECT_ID, manifest, project_run_id=run_id)
         run_root = pipeline.output_root / run_id
         source_root = run_root / "source"
