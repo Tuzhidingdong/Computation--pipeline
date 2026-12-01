@@ -2712,7 +2712,13 @@ class ProjectPipeline:
                 "workflow_created": False,
                 "calculation_plan_created": False,
             }
-        return {"status": "READY", "scope": scope, "target": target}
+        return {
+            "status": "READY",
+            "scope": scope,
+            "target": target,
+            "structure_inventory_sha256": scope["inventory"]["inventory_sha256"],
+            "structure_selection_sha256": scope["selection"]["selection_sha256"],
+        }
 
     def generate_models(self, run_id: str, model_config: Mapping[str, Any] | None = None, *,
                         data_analysis_api, preview_renderer, structure_writer=None,
