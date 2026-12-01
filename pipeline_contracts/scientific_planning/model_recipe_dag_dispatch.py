@@ -188,8 +188,8 @@ def execute_model_recipe_v11_dag(
             operation_runner = _test_seams["operation_runner"]
             validator_runner = _test_seams["validator_runner"]
         else:
-            registry = _public_provider_registry()
             validators = _public_validator_module()
+            registry = _public_provider_registry()
             descriptors = registry.operation_descriptors(model_recipe.get("model_type"))
             operation_runner = _registry_operation_runner(registry, model_recipe, calculator_bindings)
             validator_runner = _public_validator_runner(validators)
