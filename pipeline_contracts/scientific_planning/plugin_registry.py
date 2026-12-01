@@ -208,8 +208,8 @@ class ModelPluginRegistry:
             if supported_compositions is not None:
                 requested = dict(composition) if isinstance(composition, Mapping) else None
                 declared = [dict(item) for item in supported_compositions if isinstance(item, Mapping)]
-                if requested is None or requested not in declared:
-                    reasons.append("exact composition applicability is not verified for the requested composition")
+                if requested is not None and requested not in declared:
+                    reasons.append("exact composition is not in the verified supported-composition set")
             platforms = descriptor.get("platforms") or []
             if platform and (platforms == ["NOT_ASSESSED"] or platform not in platforms):
                 reasons.append(f"platform applicability for {platform!r} is not verified")
@@ -220,7 +220,13 @@ class ModelPluginRegistry:
                     "reason": "; ".join(reasons),
                 })
             else:
-                selected.append(dict(descriptor))
+                selected_row = dict(descriptor)
+                if supported_compositions is not None and composition is None:
+                    # Pre-composition planning may see the route, but this is
+                    # not authority to execute it for an unknown composition.
+                    selected_row["query_scope_status"] = "COMPOSITION_UNRESOLVED_PLANNING_ONLY"
+                    selected_row["query_execution_eligible"] = False
+                selected.append(selected_row)
         return {"selected": selected, "rejected": rejected}
 
     def invoke(self, operation: str, arguments: Mapping[str, Any],
