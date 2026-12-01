@@ -251,6 +251,35 @@ def test_approved_cu13_selection_invokes_registered_builder_and_independent_vali
     assert result["execution"]["artifact_registration"] == "NOT_PERFORMED"
     assert result["execution"]["freeze_status"] == "NOT_FROZEN"
 
+    dag = result["construction_dag"]
+    assert dag["status"] == "CANDIDATES_READY_FOR_REVIEW", dag["diagnostics"]
+    assert dag["provenance"]["execution_order"] == [
+        "prepare-selected-finite-cluster-build-request",
+        "build-selected-finite-cluster-candidate",
+    ]
+    assert dag["step_states"] == {
+        "prepare-selected-finite-cluster-build-request": "SUCCEEDED",
+        "build-selected-finite-cluster-candidate": "SUCCEEDED",
+    }
+    assert len(dag["step_receipts"]) == 2
+    assert all(receipt["receipt_sha256"] for receipt in dag["step_receipts"])
+    prepare_receipt = next(
+        receipt for receipt in dag["step_receipts"]
+        if receipt["step_id"] == "prepare-selected-finite-cluster-build-request"
+    )
+    builder_receipt = next(
+        receipt for receipt in dag["step_receipts"]
+        if receipt["step_id"] == "build-selected-finite-cluster-candidate"
+    )
+    prepared_output = prepare_receipt["outputs"][0]
+    builder_input = builder_receipt["input_refs"]["build_request"]
+    assert builder_input["output_id"] == prepared_output["output_id"]
+    assert builder_input["sha256"] == prepared_output["sha256"]
+    assert builder_input["data_type"] == "selected_finite_cluster_parameter_build_request"
+    assert builder_receipt["validations"][0]["status"] == "PASS"
+    assert dag["provenance"]["scientific_approval"] is False
+    assert dag["provenance"]["candidate_approval_state"] == "UNAPPROVED"
+
 
 def test_parent_run_candidate_approval_rebinds_only_when_exact_ids_and_evidence_survive_child_run(tmp_path):
     parent_plan = _cu13_plan()
