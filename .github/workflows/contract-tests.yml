@@ -90,7 +90,9 @@ jobs:
         run: python -m pytest -q tests/scientific_planning/test_task4b_joint_e2e.py
       - name: Run ModelRecipe Planner and Project Model Flow regressions
         run: python -m pytest -q tests/scientific_planning/test_model_recipe_planner.py tests/scientific_planning/test_project_model_flow.py
-      - name: Run full pytest suite
-        run: python -m pytest -q
+      - name: Run generic Intake compiler focused regression tests
+        run: python -m pytest -q tests/intake_generalization/test_generic_compiler.py
       - name: Compile contract modules
         run: python -m compileall -q pipeline_contracts tests examples
+      - name: Run full pytest suite
+        run: python -m pytest -q
