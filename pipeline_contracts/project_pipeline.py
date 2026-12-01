@@ -4095,11 +4095,14 @@ class ProjectPipeline:
         self, run_id: str, *, candidate_id: str,
         independent_validation_reports: Sequence[Mapping[str, Any]],
     ) -> dict:
-        """Attach externally persisted #169 Geometry/Topology reports to a blocked candidate."""
+        """Attach #169 reports and resume only when every registered candidate is validated."""
         generate_stage = self.lifecycle.stage(run_id, "MODEL_GENERATE")
         validate_stage = self.lifecycle.stage(run_id, "MODEL_VALIDATE")
         if generate_stage["status"] != "COMPLETED" or validate_stage["status"] != "BLOCKED":
-            raise RuntimeError("independent reports can only be attached after candidate Artifact registration and a blocked MODEL_VALIDATE")
+            raise RuntimeError(
+                "independent reports can only be attached after candidate Artifact registration "
+                "and a blocked MODEL_VALIDATE"
+            )
         pipeline_path_value = validate_stage["outputs"].get("pipeline_result")
         if not pipeline_path_value or not Path(pipeline_path_value).is_file():
             raise FileNotFoundError("blocked MODEL_VALIDATE pipeline result is unavailable")
@@ -4108,13 +4111,18 @@ class ProjectPipeline:
         if pipeline_result.get("status") != "AWAITING_INDEPENDENT_VALIDATION":
             raise ValueError("pipeline result is not awaiting independent validation")
         candidates = pipeline_result.get("candidate_results")
-        if not isinstance(candidates, list):
-            raise ValueError("pipeline result candidate_results is malformed")
-        candidate = next((item for item in candidates
-                          if isinstance(item, Mapping) and item.get("candidate_id") == candidate_id), None)
+        if not isinstance(candidates, list) or not candidates:
+            raise ValueError("pipeline result candidate_results is malformed or empty")
+        candidate = next(
+            (item for item in candidates
+             if isinstance(item, dict) and item.get("candidate_id") == candidate_id),
+            None,
+        )
         if not isinstance(candidate, dict):
             raise KeyError(f"unknown candidate in this Project Run: {candidate_id}")
-        if not isinstance(independent_validation_reports, Sequence) or isinstance(independent_validation_reports, (str, bytes)):
+        if not isinstance(independent_validation_reports, Sequence) or isinstance(
+            independent_validation_reports, (str, bytes)
+        ):
             raise ValueError("independent_validation_reports must be a JSON array")
 
         root = self._run_root(run_id)
@@ -4123,24 +4131,35 @@ class ProjectPipeline:
             raise ValueError("Project Manifest changed after this candidate was generated")
         model_recipe_sha = str(pipeline_result.get("model_recipe_sha256") or "").lower()
         model_recipe_path = generate_stage["outputs"].get("model_recipe_path")
-        if not model_recipe_path or not Path(model_recipe_path).is_file() or _sha256(model_recipe_path).lower() != model_recipe_sha:
+        if (
+            not model_recipe_path or not Path(model_recipe_path).is_file()
+            or _sha256(model_recipe_path).lower() != model_recipe_sha
+        ):
             raise ValueError("ModelRecipe bytes changed or are unavailable; stale candidate validation is prohibited")
         scope = self._single_target_structure_selection_gate(
-            run_id,
-            expected_model_family=str(pipeline_result.get("model_type") or ""),
+            run_id, expected_model_family=str(pipeline_result.get("model_type") or ""),
         )
         if scope.get("status") != "READY":
-            raise RuntimeError("current target selection is no longer ready: " + json.dumps(scope.get("diagnostics") or [], ensure_ascii=False))
-        if (str(scope.get("structure_inventory_sha256") or "").lower()
-                != str(pipeline_result.get("structure_inventory_sha256") or "").lower()
-                or str(scope.get("structure_selection_sha256") or "").lower()
-                != str(pipeline_result.get("structure_selection_sha256") or "").lower()):
+            raise RuntimeError(
+                "current target selection is no longer ready: "
+                + json.dumps(scope.get("diagnostics") or [], ensure_ascii=False)
+            )
+        if (
+            str(scope.get("structure_inventory_sha256") or "").lower()
+            != str(pipeline_result.get("structure_inventory_sha256") or "").lower()
+            or str(scope.get("structure_selection_sha256") or "").lower()
+            != str(pipeline_result.get("structure_selection_sha256") or "").lower()
+        ):
             raise ValueError("Structure Inventory or Selection changed after candidate generation")
 
-        report_values = [dict(item) for item in independent_validation_reports if isinstance(item, Mapping)]
+        report_values = [
+            dict(item) for item in independent_validation_reports
+            if isinstance(item, Mapping)
+        ]
         if len(report_values) != len(independent_validation_reports):
             raise ValueError("independent validation report array contains a malformed item")
         candidate["independent_validation_reports"] = copy.deepcopy(report_values)
+
         builder_result_path = pipeline_result.get("structure_generation_result_path")
         if not builder_result_path or not Path(builder_result_path).is_file():
             raise FileNotFoundError("persisted structure generation result is unavailable")
@@ -4148,54 +4167,97 @@ class ProjectPipeline:
         builder_candidates = builder_result.get("candidate_structures")
         if not isinstance(builder_candidates, list):
             raise ValueError("persisted candidate structure array is malformed")
-        matches = [item for item in builder_candidates
-                   if isinstance(item, dict) and item.get("candidate_id") == candidate_id]
-        if len(matches) != 1:
+        builder_matches = [
+            item for item in builder_candidates
+            if isinstance(item, dict) and item.get("candidate_id") == candidate_id
+        ]
+        if len(builder_matches) != 1:
             raise ValueError("candidate is not represented exactly once in the persisted Builder result")
-        matches[0]["independent_validation_reports"] = copy.deepcopy(report_values)
+        builder_matches[0]["independent_validation_reports"] = copy.deepcopy(report_values)
 
-        receipt_path = root / "model_validation" / ("recipe-" + model_recipe_sha[:16]) / candidate_id / "independent_validation_receipt.json"
         run_info = self.lifecycle.run_info(run_id)
-        receipt = _build_candidate_validation_receipt(
-            project_id=str(run_info["project_id"]),
-            project_run_id=run_id,
-            run_root=root,
-            candidate_id=candidate_id,
-            artifact_id=str(candidate.get("artifact_id") or ""),
-            structure_path=str(candidate.get("structure_path") or ""),
-            structure_sha256=str(candidate.get("structure_sha256") or ""),
-            candidate_sha256=str(candidate.get("candidate_sha256") or ""),
-            builder_request_id=str(candidate.get("builder_request_id") or ""),
-            source_artifact_ids=list(candidate.get("source_artifact_ids") or []),
-            independent_validation_reports=report_values,
-            manifest_sha256=manifest_sha,
-            structure_inventory_sha256=str(pipeline_result.get("structure_inventory_sha256") or ""),
-            structure_selection_sha256=str(pipeline_result.get("structure_selection_sha256") or ""),
-            model_recipe_id=str(pipeline_result.get("model_recipe_id") or ""),
-            model_recipe_sha256=model_recipe_sha,
-            receipt_path=receipt_path,
-        )
-        candidate["independent_validation_receipt"] = receipt
-        candidate["independent_validation_receipt_path"] = receipt["receipt_path"]
-        candidate["independent_validation_receipt_sha256"] = receipt["receipt_sha256"]
-        pipeline_result["status"] = "VALIDATION_COMPLETED_REVIEW_REQUIRED"
+        verified_receipts = []
+        pending_candidate_ids = []
+        for current in candidates:
+            if not isinstance(current, dict):
+                raise ValueError("pipeline candidate_results contains a malformed item")
+            current_id = str(current.get("candidate_id") or "")
+            current_reports = current.get("independent_validation_reports")
+            if not isinstance(current_reports, list) or not current_reports:
+                pending_candidate_ids.append(current_id)
+                continue
+            receipt_path_value = current.get("independent_validation_receipt_path")
+            if not receipt_path_value:
+                receipt_path_value = (
+                    root / "model_validation" / ("recipe-" + model_recipe_sha[:16])
+                    / current_id / "independent_validation_receipt.json"
+                )
+            receipt = _build_candidate_validation_receipt(
+                project_id=str(run_info["project_id"]),
+                project_run_id=run_id,
+                run_root=root,
+                candidate_id=current_id,
+                artifact_id=str(current.get("artifact_id") or ""),
+                structure_path=str(current.get("structure_path") or ""),
+                structure_sha256=str(current.get("structure_sha256") or ""),
+                candidate_sha256=str(current.get("candidate_sha256") or ""),
+                builder_request_id=str(current.get("builder_request_id") or ""),
+                source_artifact_ids=list(current.get("source_artifact_ids") or []),
+                independent_validation_reports=current_reports,
+                manifest_sha256=manifest_sha,
+                structure_inventory_sha256=str(pipeline_result.get("structure_inventory_sha256") or ""),
+                structure_selection_sha256=str(pipeline_result.get("structure_selection_sha256") or ""),
+                model_recipe_id=str(pipeline_result.get("model_recipe_id") or ""),
+                model_recipe_sha256=model_recipe_sha,
+                receipt_path=receipt_path_value,
+            )
+            stored_receipt = current.get("independent_validation_receipt")
+            if isinstance(stored_receipt, Mapping):
+                for field in ("receipt_sha256", "receipt_path", "receipt_file_sha256"):
+                    if str(stored_receipt.get(field) or "") != str(receipt.get(field) or ""):
+                        raise ValueError(
+                            f"previously attached candidate validation receipt changed for {current_id!r}"
+                        )
+                if (
+                    str(current.get("independent_validation_receipt_sha256") or "").lower()
+                    != str(receipt.get("receipt_sha256") or "").lower()
+                ):
+                    raise ValueError(f"stored validation receipt digest changed for {current_id!r}")
+            current["independent_validation_receipt"] = receipt
+            current["independent_validation_receipt_path"] = receipt["receipt_path"]
+            current["independent_validation_receipt_sha256"] = receipt["receipt_sha256"]
+            verified_receipts.append({
+                "candidate_id": current_id,
+                "receipt_path": receipt["receipt_path"],
+                "receipt_sha256": receipt["receipt_sha256"],
+                "receipt_file_sha256": receipt["receipt_file_sha256"],
+            })
+
+        builder_result["candidate_structures"] = [
+            dict(item) if not isinstance(item, dict) else item for item in builder_candidates
+        ]
         pipeline_result["candidate_results"] = candidates
-        pipeline_result["validation_completed_candidate_id"] = candidate_id
-        _write_json(builder_result_path, builder_result)
-        _write_json(pipeline_path, pipeline_result)
-        self.lifecycle.transition(
-            run_id, "MODEL_VALIDATE", "COMPLETED",
-            outputs={
-                "candidate_ids": [str(item.get("candidate_id")) for item in candidates if isinstance(item, Mapping)],
-                "validation_receipt_path": receipt["receipt_path"],
-                "validation_receipt_sha256": receipt["receipt_sha256"],
-                "validation_receipt_file_sha256": receipt["receipt_file_sha256"],
-                "required_validators": ["validate_candidate_geometry", "validate_candidate_topology"],
-                "pipeline_result": str(pipeline_path),
-            },
-        )
-        # Resume the downstream lifecycle directly from persisted candidate
-        # outputs. Do not call the Builder again or register duplicate Artifacts.
+        if pending_candidate_ids:
+            pipeline_result["status"] = "AWAITING_INDEPENDENT_VALIDATION"
+            pipeline_result["pending_validation_candidate_ids"] = sorted(pending_candidate_ids)
+            pipeline_result["validated_candidate_ids"] = sorted(
+                item["candidate_id"] for item in verified_receipts
+            )
+            _write_json(builder_result_path, builder_result)
+            _write_json(pipeline_path, pipeline_result)
+            return {
+                "status": "INDEPENDENT_VALIDATION_PENDING",
+                "project_run_id": run_id,
+                "validated_candidate_ids": pipeline_result["validated_candidate_ids"],
+                "pending_candidate_ids": sorted(pending_candidate_ids),
+                "next_action": "Attach the exact #169 Geometry and Topology reports for each remaining candidate in this Project Run.",
+                "workflow_created": False,
+                "calculation_plan_created": False,
+            }
+
+        # Build and validate the complete review package before advancing any
+        # lifecycle stage, so a renderer/package failure leaves MODEL_VALIDATE
+        # blocked and the caller can retry without rerunning Builder or registration.
         from projects.corr_dft_v4_1.model_plugin.review import build_review_package
         from .integrations.ase_geometry_preview import render_geometry_preview
         if not callable(render_geometry_preview):
@@ -4203,7 +4265,10 @@ class ProjectPipeline:
         review_dir = root / "model_review" / ("recipe-" + model_recipe_sha[:16])
         review_candidates = []
         for current in candidates:
-            validation = current.get("validation_report") if isinstance(current.get("validation_report"), Mapping) else {}
+            validation = (
+                current.get("validation_report")
+                if isinstance(current.get("validation_report"), Mapping) else {}
+            )
             review_candidates.append({
                 "candidate_id": current["candidate_id"],
                 "structure_path": current["structure_path"],
@@ -4224,48 +4289,61 @@ class ProjectPipeline:
         review_package = _load_json(review_path)
         if review_package.get("review_status") != "AWAITING_USER_REVIEW":
             raise RuntimeError("candidate review package did not reach AWAITING_USER_REVIEW")
+
         pipeline_result["status"] = "AWAITING_APPROVAL"
         pipeline_result["candidate_results"] = candidates
         pipeline_result["review_package"] = review_package
         pipeline_result["review_package_path"] = str(review_path)
         pipeline_result["review_status"] = review_package.get("review_status")
+        pipeline_result["validation_receipts"] = verified_receipts
+        _write_json(builder_result_path, builder_result)
         _write_json(pipeline_path, pipeline_result)
+
+        self.lifecycle.transition(
+            run_id, "MODEL_VALIDATE", "COMPLETED",
+            outputs={
+                "candidate_ids": [str(item.get("candidate_id")) for item in candidates],
+                "validation_receipts": verified_receipts,
+                "required_validators": ["validate_candidate_geometry", "validate_candidate_topology"],
+                "pipeline_result": str(pipeline_path),
+            },
+        )
         self.lifecycle.transition(
             run_id, "MODEL_REVIEW", "COMPLETED",
             outputs={
                 "review_package_path": str(review_path),
                 "review_status": review_package.get("review_status"),
-                "candidate_ids": [str(item.get("candidate_id")) for item in candidates if isinstance(item, Mapping)],
-                "validation_receipt_sha256": receipt["receipt_sha256"],
+                "candidate_ids": [str(item.get("candidate_id")) for item in candidates],
+                "validation_receipts": verified_receipts,
             },
         )
+        selected_candidate_id = candidate_id
         self.lifecycle.transition(
             run_id, "MODEL_APPROVAL", "AWAITING_APPROVAL",
             outputs={
                 "pipeline_result": str(pipeline_path),
-                "candidate_ids": [str(item.get("candidate_id")) for item in candidates if isinstance(item, Mapping)],
-                "candidate_id": candidate_id,
+                "candidate_ids": [str(item.get("candidate_id")) for item in candidates],
+                "candidate_id": selected_candidate_id,
                 "review_package_path": str(review_path),
                 "review_package": review_package,
                 "planning_mode": "scientific_planning_core",
                 "model_recipe_sha256": model_recipe_sha,
-                "data_analysis_project_root": str(pipeline_result.get("data_analysis_project_root") or (root / "model_candidates")),
-                "validation_receipt_path": receipt["receipt_path"],
-                "validation_receipt_sha256": receipt["receipt_sha256"],
+                "data_analysis_project_root": str(
+                    pipeline_result.get("data_analysis_project_root") or (root / "model_candidates")
+                ),
+                "validation_receipts": verified_receipts,
             },
         )
         self.store.event(run_id, None, "INDEPENDENT_MODEL_VALIDATION_COMPLETED", {
-            "candidate_id": candidate_id,
-            "validation_receipt_sha256": receipt["receipt_sha256"],
-            "artifact_id": candidate.get("artifact_id"),
-            "structure_sha256": candidate.get("structure_sha256"),
+            "candidate_ids": [str(item.get("candidate_id")) for item in candidates],
+            "validation_receipts": verified_receipts,
             "review_package_path": str(review_path),
         })
         return {
             "status": "AWAITING_APPROVAL",
             "project_run_id": run_id,
-            "candidate_id": candidate_id,
-            "validation_receipt": receipt,
+            "candidate_id": selected_candidate_id,
+            "validation_receipts": verified_receipts,
             "review_package_path": str(review_path),
             "next_action": "The same Project Run is now awaiting explicit model approval. Supply the approver, rationale and EvidenceRef IDs from this Run.",
             "workflow_created": False,
