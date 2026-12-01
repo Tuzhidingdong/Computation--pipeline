@@ -368,86 +368,212 @@ def _discover(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str,
 
     raw_query = arguments.get("query_spec")
     evidence = arguments.get("source_search_evidence")
-    if not isinstance(raw_query, Mapping):
+    plan = None
+    if isinstance(raw_query, Mapping):
+        if not isinstance(evidence, Mapping):
+            return _blocked("SOURCE_SEARCH_EVIDENCE_MISSING", "source_search_evidence must identify the EvidenceRef authorizing this query.")
+        query_pairs = [(dict(raw_query), dict(evidence))]
+    else:
         try:
-            derived = _component_plan_query(arguments)
+            derived = _component_plan_queries(arguments)
         except (TypeError, ValueError) as exc:
             return _blocked("COMPONENT_PLAN_SOURCE_QUERY_BLOCKED", str(exc))
         if derived is None:
-            return _blocked("SOURCE_QUERY_NOT_DECLARED", "Pass a validated ComponentPlan or an explicit source-backed query_spec; query terms are never invented.")
-        raw_query, evidence = derived
-    
-    if not isinstance(evidence, Mapping):
-        return _blocked("SOURCE_SEARCH_EVIDENCE_MISSING", "source_search_evidence must identify the evidence authorizing this query.")
-    evidence_id = str(evidence.get("evidence_id") or "").strip()
-    evidence_sha = _require_sha(evidence.get("source_sha256", evidence.get("sha256")), "source_search_evidence SHA-256")
-    locator = evidence.get("locator") or evidence.get("uri")
-    if not evidence_id or not locator:
-        return _blocked("SOURCE_SEARCH_EVIDENCE_INVALID", "query evidence requires evidence_id, SHA-256 and locator.")
-    allowed = {
-        "query_id", "query_kind", "formula", "required_elements", "excluded_elements",
-        "min_distinct_elements", "max_distinct_elements", "free_text", "smarts",
-    }
-    query_values = {key: value for key, value in raw_query.items() if key in allowed}
-    query_values["source_evidence_locator"] = locator if isinstance(locator, str) else json.dumps(locator, sort_keys=True, ensure_ascii=False)
-    query_values["source_evidence_sha256"] = evidence_sha
-    try:
-        query = CODQuerySpec(**query_values)
-    except (TypeError, ValueError) as exc:
-        return _blocked("SOURCE_QUERY_INVALID", str(exc))
+            return _blocked("SOURCE_QUERY_NOT_DECLARED", "Pass a validated ComponentPlan or an explicit source-backed query_spec; exact whole-target formula searches are not inferred.")
+        plan, query_pairs = derived
+
     max_results = arguments.get("max_records", 20)
     if isinstance(max_results, bool) or not isinstance(max_results, int) or not 1 <= max_results <= 100:
         return _blocked("SOURCE_QUERY_LIMIT_INVALID", "max_records must be an integer from 1 to 100.")
     max_fetch = arguments.get("max_cif_retrievals", min(max_results, 10))
-    if isinstance(max_fetch, bool) or not isinstance(max_fetch, int) or not 0 <= max_fetch <= max_results:
-        return _blocked("SOURCE_FETCH_LIMIT_INVALID", "max_cif_retrievals must be between 0 and max_records.")
+    if isinstance(max_fetch, bool) or not isinstance(max_fetch, int) or not 1 <= max_fetch <= max_results:
+        return _blocked("SOURCE_FETCH_LIMIT_INVALID", "max_cif_retrievals must be between 1 and max_records.")
 
-    client = CODClient()
+    model_recipe = arguments.get("_model_recipe") or {}
+    approved_records = arguments.get("approved_decision_records")
+    if not isinstance(approved_records, list):
+        approved_records = model_recipe.get("decision_records") or []
+    client_factory = arguments.get("_cod_client_factory")
     try:
-        search = CODDiscoveryClient(client).search(query, max_results=max_results)
+        client = client_factory() if callable(client_factory) else CODClient()
+    except Exception as exc:
+        return _blocked("COD_CLIENT_INITIALIZATION_FAILED", f"{type(exc).__name__}: {exc}")
+
+    query_results = []
+    unique_hits: dict[str, dict[str, Any]] = {}
+    try:
+        discovery = CODDiscoveryClient(client)
+        for raw_query, query_evidence in query_pairs[:12]:
+            if not isinstance(query_evidence, Mapping):
+                return _blocked("SOURCE_SEARCH_EVIDENCE_INVALID", "each role query requires a source EvidenceRef.")
+            evidence_id = str(query_evidence.get("evidence_id") or "").strip()
+            evidence_sha = _require_sha(query_evidence.get("source_sha256", query_evidence.get("sha256")), "source search EvidenceRef SHA-256")
+            locator = query_evidence.get("locator") or query_evidence.get("uri")
+            if isinstance(locator, Mapping):
+                locator = locator.get("value")
+            if not evidence_id or not isinstance(locator, str) or not locator.strip():
+                return _blocked("SOURCE_SEARCH_EVIDENCE_INVALID", "query evidence requires an EvidenceRef ID and locator.")
+            allowed = {
+                "query_id", "query_kind", "formula", "required_elements", "excluded_elements",
+                "min_distinct_elements", "max_distinct_elements", "free_text", "smarts",
+            }
+            query_values = {key: value for key, value in raw_query.items() if key in allowed}
+            query_values["source_evidence_locator"] = str(locator)
+            query_values["source_evidence_sha256"] = evidence_sha
+            query = CODQuerySpec(**query_values)
+            result = discovery.search(query, max_results=max_results)
+            query_results.append({
+                "query": query.as_dict(),
+                "query_url": result.query_url,
+                "total_records": result.total_records,
+                "returned_count": result.returned_count,
+                "truncated": result.truncated,
+                "http_status": result.http_status,
+                "requested_at_utc": result.requested_at_utc,
+                "completed_at_utc": result.completed_at_utc,
+                "response_bytes": result.response_bytes,
+                "response_url": result.response_url,
+                "evidence_id": evidence_id,
+            })
+            for row in result.records:
+                cod_id = str(row.get("file", row.get("cod_id", row.get("id", "")))).strip()
+                if not cod_id.isdigit():
+                    continue
+                hit = unique_hits.setdefault(cod_id, {
+                    "cod_id": cod_id,
+                    "metadata": dict(row),
+                    "query_contexts": [],
+                    "evidence_ids": [],
+                })
+                hit["query_contexts"].append({
+                    "query_id": query.query_id,
+                    "query_kind": query.query_kind,
+                    "free_text": query.free_text,
+                    "formula": query.formula,
+                    "evidence_id": evidence_id,
+                })
+                if evidence_id not in hit["evidence_ids"]:
+                    hit["evidence_ids"].append(evidence_id)
+
+        if not unique_hits:
+            return _blocked("COD_NO_REUSABLE_SOURCE_MATCHES", "COD returned no reusable records for the evidence-backed component-role queries.")
         entries = []
         root = Path(output_dir).expanduser().resolve() / "cod_sources"
-        for index, row in enumerate(search.records[:max_fetch]):
-            cod_id = str(row.get("file", row.get("cod_id", row.get("id", "")))).strip()
-            if not cod_id.isdigit():
-                continue
-            metadata = dict(row)
-            metadata["_cod_query_url"] = search.query_url
+        for cod_id, hit in list(unique_hits.items())[:max_fetch]:
+            metadata = dict(hit["metadata"])
+            metadata["_cod_query_contexts"] = hit["query_contexts"]
             entry = client.fetch_entry(cod_id, metadata_row=metadata, output_dir=root / cod_id)
-            entries.append(entry.as_record())
+            record = entry.as_record()
+            record["source"]["query_contexts"] = hit["query_contexts"]
+            record["source"]["component_role_evidence_ids"] = hit["evidence_ids"]
+            entries.append(record)
     except Exception as exc:
         return _blocked("COD_DISCOVERY_FAILED", f"{type(exc).__name__}: {exc}")
 
+    if not entries:
+        return _blocked("COD_CIF_RETRIEVAL_EMPTY", "COD returned candidate metadata but no CIF bytes were fetched and verified.")
     artifact_hashes = {
         item["raw_cif_artifact"]["artifact_id"]: item["raw_cif_artifact"]["sha256"]
         for item in entries
     }
+    candidate_resolution = None
+    if isinstance(plan, Mapping):
+        try:
+            from .candidate_resolver import (
+                RESOLVER_OPERATION,
+                canonical_sha256 as resolver_sha256,
+                resolve_candidate_ids,
+            )
+            candidate_contents = []
+            for entry in entries:
+                content = {
+                    "source_database": "Crystallography Open Database",
+                    "cod_id": str(entry["source"]["cod_id"]),
+                    "formula": entry.get("parsed_structure", {}).get("formula"),
+                    "source_uri": entry["raw_cif_artifact"].get("uri"),
+                    "source_sha256": entry["raw_cif_artifact"]["sha256"],
+                    "query_contexts": entry["source"].get("query_contexts", []),
+                }
+                candidate_contents.append({
+                    "candidate_id": f"COD-{entry['source']['cod_id']}",
+                    "content": content,
+                    "content_sha256": resolver_sha256(content),
+                })
+            plan_sha = resolver_sha256({key: value for key, value in plan.items() if key != "plan_sha256"})
+            candidate_set_id = "cod-component-sources-" + plan_sha[:16]
+            candidate_set_sha = resolver_sha256(candidate_contents)
+            source_evidence_ids = sorted({
+                evidence_id
+                for item in candidate_contents
+                for context in item["content"]["query_contexts"]
+                for evidence_id in [context.get("evidence_id")]
+                if evidence_id
+            })
+            unresolved_slots = []
+            if len(candidate_contents) > 1:
+                unresolved_slots.append({
+                    "slot_id": "source_structure_selection",
+                    "question": "Which source structure should be used as the reusable component parent for this ComponentPlan?",
+                    "candidate_ids": [item["candidate_id"] for item in candidate_contents],
+                    "evidence_ids": source_evidence_ids,
+                })
+            candidate_resolution = resolve_candidate_ids(
+                component_plan_id=str(plan["plan_id"]),
+                component_plan_sha256=plan_sha,
+                candidate_set_id=candidate_set_id,
+                candidate_set_sha256=candidate_set_sha,
+                candidate_records=candidate_contents,
+                evidence_refs=list(plan.get("source_evidence_refs") or []),
+                approved_decision_records=[
+                    item for item in approved_records
+                    if isinstance(item, Mapping) and item.get("status") == "APPROVED_BY_USER"
+                ],
+                unresolved_scientific_slots=unresolved_slots,
+                resolver_policy={
+                    "policy_id": "pipeline.fragment_first.cod_source_selection",
+                    "policy_version": "1.0.0",
+                    "allowed_operations": [RESOLVER_OPERATION],
+                    "model_ranking_enabled": False,
+                    "max_candidates": min(32, max(1, len(candidate_contents))),
+                    "max_unresolved_slots": 8,
+                    "timeout_seconds": 5,
+                },
+            )
+        except Exception as exc:
+            return _blocked("CANDIDATE_RESOLVER_CONTRACT_FAILED", f"{type(exc).__name__}: {exc}")
+
     payload = {
         "schema_version": "1.0.0",
         "source_database": "Crystallography Open Database",
-        "query": query.as_dict(),
-        "query_url": search.query_url,
-        "total_records": search.total_records,
-        "returned_count": search.returned_count,
-        "truncated": search.truncated,
+        "queries": query_results,
+        "total_candidate_count": len(unique_hits),
+        "retrieved_cif_count": len(entries),
+        "truncated": any(item["truncated"] for item in query_results),
         "entries": entries,
+        "candidate_resolution": candidate_resolution,
         "limitations": [
             "COD CIF bytes and ASE-derived extxyz are external/local sources, not Data_analysis registered Artifacts.",
-            "A COD hit is a source candidate, not structural equivalence or scientific approval.",
-            "CIF-to-fragment conversion is not inferred from elemental composition.",
+            "COD candidates are reusable-source parents, not proof of structural equivalence or scientific approval.",
+            "No whole-target formula query is generated from ComponentPlan composition; searches are scoped to evidence-backed component roles.",
+            "CIF-to-fragment conversion is allowed only through the separately audited format/atom-map gate.",
         ],
     }
+    query_digest = _sha_bytes(json.dumps(
+        [item["query"] for item in query_results],
+        sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+    ).encode("utf-8"))
     return _typed_result(
         "discover_standard_structure_sources", output_dir, payload,
         {
-            "source_evidence_ref_ids": [evidence_id],
-            "query_filter_value_sha256": _sha_bytes(json.dumps(query.as_dict(), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")),
+            "source_evidence_ref_ids": sorted({
+                item["evidence_id"] for item in query_results
+            }),
+            "query_filter_value_sha256": query_digest,
             "source_database_record_id": [item["source"]["cod_id"] for item in entries],
-            "source_artifact_sha256": artifact_hashes or {"query_sha256": evidence_sha},
+            "source_artifact_sha256": artifact_hashes,
         },
         provider_id="cod_source_discovery",
     )
-
 
 def _resolve(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str, Any]:
     from .structure_sources.cod import _parse_cif
