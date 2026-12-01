@@ -17,7 +17,7 @@
   "default_parameters": {
     "vacuum_padding_per_side_angstrom": {
       "default_id": "finite_cluster.vacuum_padding_per_side_angstrom",
-      "value": 15.0,
+      "value": 15,
       "unit": "angstrom",
       "semantics": "15.0 Å is added beyond both negative and positive coordinate extrema on each Cartesian axis; each resulting cell dimension is the atom-position extent plus 30.0 Å.",
       "default_source": "Checked-in, versioned Pipeline operation descriptor; generic operational fallback.",
@@ -47,6 +47,38 @@
         "finite_cluster_candidate_set"
       ],
       "required": true
+    },
+    {
+      "input_name": "selected_candidate_id",
+      "data_type": "string",
+      "accepted_data_types": [
+        "string"
+      ],
+      "required": true
+    },
+    {
+      "input_name": "project_run_binding",
+      "data_type": "project_run_binding",
+      "accepted_data_types": [
+        "project_run_binding"
+      ],
+      "required": true
+    },
+    {
+      "input_name": "construction_parameters",
+      "data_type": "finite_cluster_cartesian_seed_parameters",
+      "accepted_data_types": [
+        "finite_cluster_cartesian_seed_parameters"
+      ],
+      "required": true
+    },
+    {
+      "input_name": "source_evidence_refs",
+      "data_type": "source_evidence_ref_collection",
+      "accepted_data_types": [
+        "source_evidence_ref_collection"
+      ],
+      "required": true
     }
   ],
   "output_contract": [
@@ -56,19 +88,24 @@
       "format_id": "application/vnd.pipeline.structure-candidate+json",
       "schema_version": "1.0.0",
       "validator_operation_id": "validate_finite_cluster_build_readback",
-      "validator_status": "NOT_REGISTERED",
+      "validator_status": "VERIFIED",
       "provenance_requirements": [
         "candidate_set_sha256",
         "selected_geometry_candidate_id",
-        "operation_descriptor_ref",
-        "vacuum_padding_per_side_angstrom",
+        "project_run_id",
+        "manifest_sha256",
+        "inventory_sha256",
+        "selection_sha256",
+        "source_evidence_refs",
+        "construction_parameters",
         "output_structure_sha256",
         "actual_atom_count",
-        "composition_readback"
+        "composition_readback",
+        "independent_validation_receipt"
       ]
     }
   ],
-  "integration_status": "PLANNABLE_ONLY",
-  "execution_status": "PLANNABLE_ONLY",
-  "reason": "The generic Builder contract is registered for planning. Construction remains PLANNABLE_ONLY until one geometry candidate is explicitly selected and the required independent build/read-back validator is registered; this descriptor does not select geometry or authorize execution."
+  "integration_status": "VERIFIED_FOR_SCOPE",
+  "execution_status": "AVAILABLE",
+  "reason": "Only a source-bound unary Cu13 icosahedral unrelaxed Cartesian seed is executable. The selected two-shell candidate and all Project Run, Manifest, Inventory, Selection and EvidenceRef bindings are mandatory. No bulk lattice constant, other element, composition, shape, relaxation or scientific approval is inferred."
 }
