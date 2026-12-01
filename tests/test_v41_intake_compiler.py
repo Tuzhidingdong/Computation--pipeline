@@ -1042,7 +1042,10 @@ def test_owner_intake_project_run_reaches_finite_cluster_candidate_planner_after
         assert candidate_pipeline["status"] not in {
             "NOT_RUN_COMPONENT_PLAN_UNAVAILABLE",
             "FINITE_CLUSTER_PLANNING_ADAPTER_UNAVAILABLE",
-        }, candidate_pipeline
+        }, {
+            "candidate_pipeline": candidate_pipeline,
+            "component_plan_result": planner.get("component_plan_result"),
+        }
         composition = candidate_pipeline["composition_record"]
         assert composition["status"] == "PARSED"
         assert composition["normalized_composition"] == {"Cu": 13}
