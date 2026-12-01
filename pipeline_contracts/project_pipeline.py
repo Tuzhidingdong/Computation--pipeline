@@ -124,8 +124,11 @@ def _build_candidate_validation_receipt(
     from .scientific_planning.bundle import canonical_sha256
 
     root = Path(run_root).expanduser().resolve(strict=True)
-    structure = Path(structure_path).expanduser().resolve(strict=True)
-    if structure.is_symlink() or not structure.is_file():
+    raw_structure = Path(structure_path).expanduser()
+    if raw_structure.is_symlink():
+        raise ValueError("candidate structure must not be a symlink")
+    structure = raw_structure.resolve(strict=True)
+    if not structure.is_file():
         raise ValueError("candidate structure must be a regular non-symlink file")
     actual_structure_sha = _sha256(structure).lower()
     expected_structure_sha = str(structure_sha256 or "").lower()
@@ -175,8 +178,11 @@ def _build_candidate_validation_receipt(
         if not report_id or not re.fullmatch(r"[0-9a-f]{64}", output_report_sha):
             raise ValueError(f"{validator_id} immutable report identity/digest is missing")
 
-        report_path = Path(report_path_value).expanduser().resolve(strict=True)
-        if report_path.is_symlink() or not report_path.is_file():
+        raw_report_path = Path(report_path_value).expanduser()
+        if raw_report_path.is_symlink():
+            raise ValueError(f"{validator_id} report must not be a symlink")
+        report_path = raw_report_path.resolve(strict=True)
+        if not report_path.is_file():
             raise ValueError(f"{validator_id} report must be a regular non-symlink file")
         try:
             report_path.relative_to(root)
@@ -281,8 +287,10 @@ def _build_candidate_validation_receipt(
     destination = Path(receipt_path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+    if destination.is_symlink():
+        raise FileExistsError("candidate validation receipt path must not be a symlink")
     if destination.exists():
-        if destination.is_symlink() or destination.read_text(encoding="utf-8") != serialized:
+        if destination.read_text(encoding="utf-8") != serialized:
             raise FileExistsError("candidate validation receipt already exists with different content")
     else:
         destination.write_text(serialized, encoding="utf-8")
@@ -3707,7 +3715,10 @@ class ProjectPipeline:
         planning_sha = str(pipeline_result.get("manifest_planning_input_sha256") or "").lower()
         if not planning_path_value:
             raise ValueError("same-Run Manifest Planning Input path is missing")
-        planning_path = Path(str(planning_path_value)).expanduser().resolve(strict=True)
+        raw_planning_path = Path(str(planning_path_value)).expanduser()
+        if raw_planning_path.is_symlink():
+            raise ValueError("Manifest Planning Input must not be a symlink")
+        planning_path = raw_planning_path.resolve(strict=True)
         try:
             planning_path.relative_to(root)
         except ValueError as exc:
@@ -3746,8 +3757,11 @@ class ProjectPipeline:
                 or artifact_ref.get("source_system") != "Data_analysis"
                 or artifact_ref.get("verified") is not True):
             raise ValueError("candidate Data_analysis ArtifactRef is not bound to the exact candidate structure SHA")
-        structure_path = Path(str(candidate.get("structure_path") or "")).expanduser().resolve(strict=True)
-        if structure_path.is_symlink() or not structure_path.is_file() or _sha256(structure_path).lower() != structure_sha:
+        raw_structure_path = Path(str(candidate.get("structure_path") or "")).expanduser()
+        if raw_structure_path.is_symlink():
+            raise ValueError("candidate structure Artifact must not be a symlink")
+        structure_path = raw_structure_path.resolve(strict=True)
+        if not structure_path.is_file() or _sha256(structure_path).lower() != structure_sha:
             raise ValueError("candidate structure Artifact bytes changed before model approval")
 
         report_receipts = candidate.get("independent_validation_reports")
@@ -3781,8 +3795,11 @@ class ProjectPipeline:
             raise ValueError("candidate's persisted independent validation receipt is stale or has changed")
 
         review_path_value = pipeline_result.get("review_package_path")
-        review_path = Path(str(review_path_value)).expanduser().resolve(strict=True) if review_path_value else None
-        if review_path is None or review_path.is_symlink() or not review_path.is_file():
+        raw_review_path = Path(str(review_path_value)).expanduser() if review_path_value else None
+        if raw_review_path is not None and raw_review_path.is_symlink():
+            raise ValueError("candidate Review package must not be a symlink")
+        review_path = raw_review_path.resolve(strict=True) if raw_review_path else None
+        if review_path is None or not review_path.is_file():
             raise FileNotFoundError("same-Run candidate Review package is unavailable")
         try:
             review_path.relative_to(root)
@@ -3967,8 +3984,11 @@ class ProjectPipeline:
         context_file_sha = str(freeze_stage["outputs"].get("approval_context_file_sha256") or "").lower()
         if not context_path_value:
             raise ValueError("frozen model Artifact has no immutable same-Run approval context")
-        context_path = Path(context_path_value).expanduser().resolve(strict=True)
-        if context_path.is_symlink() or not context_path.is_file() or _sha256(context_path).lower() != context_file_sha:
+        raw_context_path = Path(context_path_value).expanduser()
+        if raw_context_path.is_symlink():
+            raise ValueError("immutable model approval context must not be a symlink")
+        context_path = raw_context_path.resolve(strict=True)
+        if not context_path.is_file() or _sha256(context_path).lower() != context_file_sha:
             raise ValueError("immutable model approval context file changed after freeze")
         context = _load_json_mapping(context_path, label="Project Model Approval Context")
         from .scientific_planning.bundle import canonical_sha256
