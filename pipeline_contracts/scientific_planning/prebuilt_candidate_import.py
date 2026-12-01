@@ -323,7 +323,6 @@ def prepare_prebuilt_candidate_import(
     if (target_info.get("project") or {}).get("project_id") not in (None, project_id):
         raise ValueError("consumer Manifest project_id differs from the Project Run")
 
-    from .structure_inventory import canonical_sha256 as inventory_sha256
     # The bundle canonicalizer is the same JSON digest contract used by the
     # current Inventory/Selection records.
     source_inventory_sha = _verify_inventory(
