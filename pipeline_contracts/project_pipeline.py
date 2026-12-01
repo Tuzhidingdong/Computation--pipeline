@@ -1773,16 +1773,6 @@ class ProjectPipeline:
         compiler/build contract; an explicit model_specs list remains a direct
         compatibility override.
         """
-        evidence_review = self.build_manifest_evidence_review(run_id)
-        if evidence_review.get("status") != "EVIDENCE_REVIEW_READY":
-            return {
-                **evidence_review,
-                "status": "EVIDENCE_REVIEW_BLOCKED",
-                "no_builder_invoked": True,
-                "no_artifact_registered": True,
-                "workflow_created": False,
-                "calculation_plan_created": False,
-            }
         manifest = self.lifecycle.manifest(run_id)
         blocking = [x for x in manifest.get("diagnostics", []) if x.get("blocks_execution")]
         config = dict(model_config or {})
@@ -1798,6 +1788,16 @@ class ProjectPipeline:
         if manifest.get("unresolved_definitions") and legacy_override:
             raise RuntimeError("legacy explicit ModelSpec override remains blocked by unresolved Manifest definitions")
         if not legacy_override and not legacy_manifest_compilation:
+            evidence_review = self.build_manifest_evidence_review(run_id)
+            if evidence_review.get("status") != "EVIDENCE_REVIEW_READY":
+                return {
+                    **evidence_review,
+                    "status": "EVIDENCE_REVIEW_BLOCKED",
+                    "no_builder_invoked": True,
+                    "no_artifact_registered": True,
+                    "workflow_created": False,
+                    "calculation_plan_created": False,
+                }
             return self._generate_models_from_manifest_planning(
                 run_id, model_config=config, data_analysis_api=data_analysis_api,
                 preview_renderer=preview_renderer, project_profile=project_profile,
