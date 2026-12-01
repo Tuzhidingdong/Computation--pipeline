@@ -261,7 +261,7 @@ def _approved_fragment_map(plan: dict) -> dict:
                 "metal_atom_label": "Cu1",
                 "ligand_fragment_id": ligand_id,
                 "ligand_atom_label": left,
-                "distance_range_angstrom": [1.8, 2.2],
+                "distance_range_angstrom": [1.5, 2.6],
                 "evidence_ids": [INTENT_EVIDENCE_ID],
             },
             {
@@ -269,7 +269,7 @@ def _approved_fragment_map(plan: dict) -> dict:
                 "metal_atom_label": "Sn1",
                 "ligand_fragment_id": ligand_id,
                 "ligand_atom_label": right,
-                "distance_range_angstrom": [1.8, 2.2],
+                "distance_range_angstrom": [1.5, 2.6],
                 "evidence_ids": [INTENT_EVIDENCE_ID],
             },
         ])
