@@ -656,6 +656,7 @@ def _project_selected_finite_cluster_source_facts(
             add_sources("composition", composition, formula_refs)
             if len(composition) == 1:
                 element = next(iter(composition))
+                add_fact("element", element, formula_refs)
                 add_sources("element", element, formula_refs)
     elif len(parsed_groups) > 1:
         all_refs = [
