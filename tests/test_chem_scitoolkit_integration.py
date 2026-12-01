@@ -38,6 +38,8 @@ def _valid_public_api():
 
 
 def _configure_loader(monkeypatch, tmp_path: Path, *, validator=None, commit=PIN):
+    # The production loader prepends its checkout to sys.path; isolate that mutation per test.
+    monkeypatch.setattr(chem_scitoolkit.sys, "path", list(sys.path))
     checkout = tmp_path / "chem-scitoolkit"
     package_root = checkout / "my_sci_toolkit"
     cp2k_root = package_root / "simulation" / "cp2k"
