@@ -1,4 +1,4 @@
-"""Pinned chem-scitoolkit PR #1 adapter for local finite-system CP2K input preparation."""
+"""Pinned chem-scitoolkit public CP2K API adapter for local input preparation."""
 from __future__ import annotations
 
 import importlib
@@ -9,8 +9,9 @@ import subprocess
 import sys
 from typing import Any
 
-EXPECTED_CHEM_SCI_TOOLKIT_COMMIT = "fcdb0405b0336a50bab46947039a700505a2a00a"
+EXPECTED_CHEM_SCI_TOOLKIT_COMMIT = "2f5a65d62529ba1477a185dd6d13c9a233fbdf06"
 EXPECTED_REPOSITORY = "Tuzhidingdong/chem-scitoolkit"
+CP2K_PUBLIC_API_MODULE = "my_sci_toolkit.simulation.cp2k"
 
 
 class ChemSciToolkitIntegrationUnavailable(RuntimeError):
@@ -25,10 +26,25 @@ def _git(checkout: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
+def _require_named_parameters(function: Any, required: set[str], label: str) -> None:
+    try:
+        parameters = inspect.signature(function).parameters
+    except (TypeError, ValueError) as exc:
+        raise ChemSciToolkitIntegrationUnavailable(
+            f"{label} has no inspectable public signature"
+        ) from exc
+    missing = required.difference(parameters)
+    if missing:
+        raise ChemSciToolkitIntegrationUnavailable(
+            f"{label} missing public parameters: " + ", ".join(sorted(missing))
+        )
+
+
 def build_chem_scitoolkit_integration(source_root: str | Path) -> dict[str, Any]:
-    """Load only the exact reviewed PR #1 source tree; never launch CP2K or a scheduler."""
+    """Load only the exact reviewed runtime pin via its public CP2K package API."""
     checkout = Path(source_root).expanduser().resolve(strict=True)
-    builder_file = checkout / "my_sci_toolkit" / "simulation" / "cp2k" / "builder.py"
+    package_root = checkout / "my_sci_toolkit"
+    builder_file = package_root / "simulation" / "cp2k" / "builder.py"
     if not builder_file.is_file():
         raise ChemSciToolkitIntegrationUnavailable(
             "source_root must be a chem-scitoolkit repository root containing my_sci_toolkit"
@@ -47,7 +63,6 @@ def build_chem_scitoolkit_integration(source_root: str | Path) -> dict[str, Any]
     if dirty:
         raise ChemSciToolkitIntegrationUnavailable("chem-scitoolkit checkout is dirty")
 
-    package_root = checkout / "my_sci_toolkit"
     cached = sys.modules.get("my_sci_toolkit")
     if cached is not None:
         origin = getattr(cached, "__file__", None)
@@ -59,32 +74,42 @@ def build_chem_scitoolkit_integration(source_root: str | Path) -> dict[str, Any]
         sys.path.insert(0, str(checkout))
     importlib.invalidate_caches()
     try:
-        builder_module = importlib.import_module("my_sci_toolkit.simulation.cp2k.builder")
-        workflow_module = importlib.import_module("my_sci_toolkit.simulation.cp2k.dft_workflows")
-        builder_class = getattr(builder_module, "CP2KInputBuilder")
-        validator = getattr(workflow_module, "validate_cp2k_input")
+        cp2k_module = importlib.import_module(CP2K_PUBLIC_API_MODULE)
+        builder_class = getattr(cp2k_module, "CP2KInputBuilder")
+        validator = getattr(cp2k_module, "validate_cp2k_input")
     except (ImportError, AttributeError) as exc:
         raise ChemSciToolkitIntegrationUnavailable(
-            f"pinned Builder/linter import failed: {type(exc).__name__}: {exc}"
+            f"pinned public CP2K Builder/linter import failed: {type(exc).__name__}: {exc}"
         ) from exc
 
+    if not callable(builder_class) or not callable(validator):
+        raise ChemSciToolkitIntegrationUnavailable("pinned public CP2K Builder/linter is not callable")
+    module_origin = Path(getattr(cp2k_module, "__file__", "")).resolve()
+    if not module_origin.is_file() or not module_origin.is_relative_to(package_root.resolve()):
+        raise ChemSciToolkitIntegrationUnavailable(
+            "CP2K public API module was imported from outside the pinned checkout"
+        )
+
+    constructor_required = {
+        "project_name", "run_type", "functional", "cutoff_ry",
+        "rel_cutoff_ry", "ot_method", "periodic",
+    }
+    _require_named_parameters(builder_class, constructor_required, "CP2KInputBuilder.__init__")
     build = getattr(builder_class, "build_finite_system", None)
-    if not callable(build) or not callable(validator):
-        raise ChemSciToolkitIntegrationUnavailable("pinned Builder/linter is not callable")
-    required = {
+    if not callable(build):
+        raise ChemSciToolkitIntegrationUnavailable(
+            "pinned CP2KInputBuilder.build_finite_system is not callable"
+        )
+    build_required = {
         "atoms", "cell", "kind_definitions", "total_charge", "multiplicity", "uks",
         "cell_periodicity", "poisson_periodicity", "poisson_solver", "center_coordinates",
         "basis_file_name", "potential_file_name", "xc_functional", "cutoff_ry",
         "rel_cutoff_ry", "run_type", "scf_method", "eps_scf", "max_scf",
     }
-    missing = required.difference(inspect.signature(build).parameters)
-    if missing:
-        raise ChemSciToolkitIntegrationUnavailable(
-            "build_finite_system missing public parameters: " + ", ".join(sorted(missing))
-        )
-    validator_parameters = inspect.signature(validator).parameters
-    if "input_path" not in validator_parameters:
-        raise ChemSciToolkitIntegrationUnavailable("validate_cp2k_input signature is incompatible")
+    _require_named_parameters(build, build_required, "CP2KInputBuilder.build_finite_system")
+    _require_named_parameters(
+        validator, {"input_path", "base_dir"}, "validate_cp2k_input(input_path, base_dir=...)"
+    )
 
     origins = {
         "builder": Path(inspect.getsourcefile(builder_class)).resolve(),
@@ -102,6 +127,8 @@ def build_chem_scitoolkit_integration(source_root: str | Path) -> dict[str, Any]
         "library_version": version,
         "api_repository": EXPECTED_REPOSITORY,
         "api_commit": actual,
+        "api_module": CP2K_PUBLIC_API_MODULE,
+        "api_module_origin": str(module_origin),
         "builder_origin": str(origins["builder"]),
         "validator_origin": str(origins["validator"]),
         "status": "AVAILABLE",
