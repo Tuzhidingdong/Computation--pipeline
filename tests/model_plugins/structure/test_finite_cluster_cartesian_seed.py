@@ -221,14 +221,19 @@ def test_registry_exposes_only_exact_cu13_icosahedron_route():
     assert "build_finite_metal_cluster" not in [row["operation_id"] for row in wrong_element["selected"]]
 
 
-def test_registry_refuses_legacy_generic_builder_even_though_direct_legacy_api_remains_compatible(tmp_path: Path):
+def test_registry_keeps_legacy_generic_builder_invocation_compatible_without_advertising_it(tmp_path: Path):
+    query = MODEL_PLUGIN_REGISTRY.query_operations(
+        "FINITE_CLUSTER", elements=["Ni"], geometry="decahedron", composition={"Ni": 13}
+    )
+    assert "build_finite_metal_cluster" not in [row["operation_id"] for row in query["selected"]]
     result = MODEL_PLUGIN_REGISTRY.invoke(
         "build_finite_metal_cluster",
-        {"shape": "decahedron", "element": "Ni", "p": 2, "q": 2, "r": 0, "lattice_constant_angstrom": 3.52},
+        {"shape": "decahedron", "element": "Ni", "p": 2, "q": 2, "r": 0, "lattice_constant_angstrom": 3.52,
+         "vacuum_padding_per_side_angstrom": 10.0},
         output_dir=tmp_path,
     )
-    assert result["status"] == "NEEDS_DECISION"
-    assert not (tmp_path / "ase_finite_metal_cluster.extxyz").exists()
+    assert result["status"] == "STRUCTURE_BUILT_FOR_REVIEW", result
+    assert Path(result["output_record"]["path"]).is_file()
 
 
 def test_builder_and_validator_descriptors_share_registered_receipt_contract():
