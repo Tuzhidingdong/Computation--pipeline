@@ -215,41 +215,25 @@ def _confirm_synthetic_target_scope(pipeline: ProjectPipeline, run_id: str):
     return inventory_result, selection_result
 
 
-def _approve_synthetic_source_identity(pipeline: ProjectPipeline, run_id: str):
-    """SYNTHETIC_TEST only: explicitly approve the exact source identity on this child Run."""
-    review = pipeline.build_manifest_evidence_review(run_id)
-    package = review.get("package")
-    if not isinstance(package, dict):
-        raise AssertionError(f"SYNTHETIC_TEST child Evidence Review has no package: {review}")
-    matches = [
-        item for item in package.get("review_items", [])
-        if item.get("field_path") == "source_document.identity"
-        and item.get("category") == "OWNER_CONFIRMATION_REQUIRED"
-        and item.get("blocks_evidence_review") is True
-    ]
-    if len(matches) != 1:
-        raise AssertionError(
-            "SYNTHETIC_TEST child Run must expose exactly one blocking source identity item: "
-            f"{matches!r}"
-        )
-    item = matches[0]
-    result = pipeline.approve_evidence_review_owner(
-        run_id,
-        field_path="source_document.identity",
-        selected_value=item["raw_value"],
-        approved_by="SYNTHETIC_TEST project owner",
-        rationale=(
-            "SYNTHETIC_TEST explicitly confirms this exact Frozen DOCX filename and SHA "
-            "as the baseline for this child Project Run."
-        ),
-        evidence_ids=list(item.get("evidence_ref_ids") or []),
-    )
-    if result.get("status") != "EVIDENCE_REVIEW_READY":
-        raise AssertionError(
-            "SYNTHETIC_TEST source identity approval did not clear the child Evidence Review: "
-            f"{result.get('diagnostics') or result.get('gate')}"
-        )
-    return result
+def _assert_synthetic_legacy_docx_review_inherited(
+    pipeline: ProjectPipeline, parent_run_id: str, child_run_id: str,
+):
+    """Assert only the exact, hash-pinned legacy DOCX review was inherited."""
+    child_stage = pipeline.lifecycle.stage(child_run_id, "EVIDENCE_REVIEW")
+    outputs = child_stage.get("outputs") or {}
+    manifest_path = pipeline._run_root(child_run_id) / "manifest.json"
+    source_stage = pipeline.lifecycle.stage(parent_run_id, "DOCX_INGEST")
+    source_path = Path(source_stage.get("outputs", {}).get("source_docx", ""))
+    if child_stage.get("status") != "COMPLETED":
+        raise AssertionError(f"SYNTHETIC_TEST child Evidence Review is not complete: {child_stage}")
+    if outputs.get("legacy_docx_review_inherited") is not True:
+        raise AssertionError(f"SYNTHETIC_TEST child did not record the legacy review inheritance: {outputs}")
+    if outputs.get("source_project_run_id") != parent_run_id:
+        raise AssertionError(f"SYNTHETIC_TEST review inheritance is not bound to the parent Run: {outputs}")
+    if not source_path.is_file() or outputs.get("reviewed_source_sha256") != _sha(source_path):
+        raise AssertionError(f"SYNTHETIC_TEST inherited DOCX SHA does not match retained bytes: {outputs}")
+    if not manifest_path.is_file() or outputs.get("manifest_sha256") != _sha(manifest_path):
+        raise AssertionError(f"SYNTHETIC_TEST inherited review is not bound to the child Manifest: {outputs}")
 
 
 def _make_manifest_and_endpoints(root: Path):
@@ -555,9 +539,11 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     self.assertEqual(attached[0]["new_project_run_id"], child_run_id)
                     self.assertEqual(approval_result["planning_status"], "READY")
 
-                    # The scientific choice is separate from approving the exact
-                    # Frozen DOCX baseline on this child Project Run.
-                    _approve_synthetic_source_identity(pipeline, child_run_id)
+                    # The child inherits only the exact, hash-pinned legacy DOCX
+                    # review; the scientific Decision remains a distinct same-Run act.
+                    _assert_synthetic_legacy_docx_review_inherited(
+                        pipeline, parent_run_id, child_run_id,
+                    )
 
                     # A scientific Decision approval is not a structure-scope approval.
                     # Record the one exact SYNTHETIC_TEST target selection before Task 3.
@@ -876,9 +862,11 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     self.assertEqual(len(attached), 1)
                     self.assertEqual(attached[0]["option_id"], selected["candidate_id"])
 
-                    # Reconfirm the same exact source identity in the child Run;
-                    # the parent Run's review marker is not inherited as approval.
-                    _approve_synthetic_source_identity(pipeline, child_run_id)
+                    # The child's legacy source review must remain bound to the
+                    # same retained DOCX bytes and its own exact Manifest SHA.
+                    _assert_synthetic_legacy_docx_review_inherited(
+                        pipeline, parent_run_id, child_run_id,
+                    )
 
                     # A scientific Decision approval is not a structure-scope approval.
                     # Create and explicitly select the single SYNTHETIC_TEST target first.
