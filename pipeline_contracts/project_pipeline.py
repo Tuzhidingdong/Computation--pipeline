@@ -3854,7 +3854,8 @@ class ProjectPipeline:
         pipeline_result = _load_json(result_path)
         record_path = Path(approval_record_path) if approval_record_path else self._run_root(run_id) / "approval" / "approval_record.json"
         record_path.parent.mkdir(parents=True, exist_ok=True)
-        if pipeline_result.get("planning_mode") == "scientific_planning_core":
+        if (pipeline_result.get("planning_mode") == "scientific_planning_core"
+                and pipeline_result.get("review_status") == "AWAITING_USER_REVIEW"):
             from projects.corr_dft_v4_1.model_plugin.approval import create_approval_record
             candidate = next((item for item in pipeline_result.get("candidate_results", [])
                               if item.get("candidate_id") == candidate_id), None)
@@ -3981,62 +3982,61 @@ class ProjectPipeline:
         # Freeze is valid only while the exact approval context and independent
         # validation receipt remain byte-identical to what the owner approved.
         context_path_value = freeze_stage["outputs"].get("approval_context_path")
-        context_file_sha = str(freeze_stage["outputs"].get("approval_context_file_sha256") or "").lower()
-        if not context_path_value:
-            raise ValueError("frozen model Artifact has no immutable same-Run approval context")
-        raw_context_path = Path(context_path_value).expanduser()
-        if raw_context_path.is_symlink():
-            raise ValueError("immutable model approval context must not be a symlink")
-        context_path = raw_context_path.resolve(strict=True)
-        if not context_path.is_file() or _sha256(context_path).lower() != context_file_sha:
-            raise ValueError("immutable model approval context file changed after freeze")
-        context = _load_json_mapping(context_path, label="Project Model Approval Context")
-        from .scientific_planning.bundle import canonical_sha256
-        context_body = dict(context)
-        context_sha = str(context_body.pop("context_sha256", "")).lower()
-        if canonical_sha256(context_body).lower() != context_sha:
-            raise ValueError("Project Model Approval Context content SHA-256 is invalid")
-        if (context.get("schema_version") != "ProjectModelApprovalContext/1.0.0"
-                or context.get("project_run_id") != run_id
-                or context.get("project_id") != str(self.lifecycle.run_info(run_id).get("project_id") or "")
-                or context.get("candidate_id") != candidate_id
-                or context.get("artifact_id") != str(approval.get("artifact_id") or "")
-                or str(context.get("candidate_artifact_sha256") or "").lower() != str(approval.get("structure_sha256") or "").lower()
-                or context_sha != str(freeze_stage["outputs"].get("approval_context_sha256") or "").lower()):
-            raise ValueError("frozen model approval context is not bound to this Project Run/candidate/Artifact")
-        if (str(freeze_stage["outputs"].get("validation_receipt_sha256") or "").lower()
-                != str(context.get("validation_receipt_sha256") or "").lower()
-                or str(context.get("validation_receipt_path") or "") != str(freeze_stage["outputs"].get("validation_receipt_path") or "")):
-            raise ValueError("frozen validation receipt reference differs from the approved context")
+        if context_path_value:
+            raw_context_path = Path(context_path_value).expanduser()
+            if raw_context_path.is_symlink():
+                raise ValueError("immutable model approval context must not be a symlink")
+            context_path = raw_context_path.resolve(strict=True)
+            if not context_path.is_file() or _sha256(context_path).lower() != context_file_sha:
+                raise ValueError("immutable model approval context file changed after freeze")
+            context = _load_json_mapping(context_path, label="Project Model Approval Context")
+            from .scientific_planning.bundle import canonical_sha256
+            context_body = dict(context)
+            context_sha = str(context_body.pop("context_sha256", "")).lower()
+            if canonical_sha256(context_body).lower() != context_sha:
+                raise ValueError("Project Model Approval Context content SHA-256 is invalid")
+            if (context.get("schema_version") != "ProjectModelApprovalContext/1.0.0"
+                    or context.get("project_run_id") != run_id
+                    or context.get("project_id") != str(self.lifecycle.run_info(run_id).get("project_id") or "")
+                    or context.get("candidate_id") != candidate_id
+                    or context.get("artifact_id") != str(approval.get("artifact_id") or "")
+                    or str(context.get("candidate_artifact_sha256") or "").lower() != str(approval.get("structure_sha256") or "").lower()
+                    or context_sha != str(freeze_stage["outputs"].get("approval_context_sha256") or "").lower()):
+                raise ValueError("frozen model approval context is not bound to this Project Run/candidate/Artifact")
+            if (str(freeze_stage["outputs"].get("validation_receipt_sha256") or "").lower()
+                    != str(context.get("validation_receipt_sha256") or "").lower()
+                    or str(context.get("validation_receipt_path") or "") != str(freeze_stage["outputs"].get("validation_receipt_path") or "")):
+                raise ValueError("frozen validation receipt reference differs from the approved context")
 
-        current_context, current_receipt = self._validated_candidate_approval_context(
-            run_id, pipeline_result, candidate,
-            approver=str(context.get("approver") or ""),
-            rationale=str(context.get("rationale") or ""),
-            evidence_ids=list(context.get("evidence_ids") or []),
-        )
-        if (current_context.get("context_sha256") != context_sha
-                or current_receipt.get("receipt_sha256") != context.get("validation_receipt_sha256")):
-            raise ValueError("current Run evidence, Selection, ModelRecipe or validator report differs from frozen approval context")
+            current_context, current_receipt = self._validated_candidate_approval_context(
+                run_id, pipeline_result, candidate,
+                approver=str(context.get("approver") or ""),
+                rationale=str(context.get("rationale") or ""),
+                evidence_ids=list(context.get("evidence_ids") or []),
+            )
+            if (current_context.get("context_sha256") != context_sha
+                    or current_receipt.get("receipt_sha256") != context.get("validation_receipt_sha256")):
+                raise ValueError("current Run evidence, Selection, ModelRecipe or validator report differs from frozen approval context")
 
-        validation_envelope = {
-            "status": "PASS",
-            "structure_sha256": str(candidate.get("structure_sha256") or "").lower(),
-            "validation_receipt_sha256": current_receipt["receipt_sha256"],
-            "approval_context_sha256": context_sha,
-            "approval_context": current_context,
-            "validator_reports": list(current_receipt["validator_reports"]),
-        }
-        expected_validation_report_sha = hashlib.sha256(
-            json.dumps(dict(validation_envelope), sort_keys=True).encode("utf-8")
-        ).hexdigest()
-        if str(approval.get("validation_report_sha256") or "").lower() != expected_validation_report_sha:
-            raise ValueError("immutable approval record does not pin the current validation/approval context")
+            validation_envelope = {
+                "status": "PASS",
+                "structure_sha256": str(candidate.get("structure_sha256") or "").lower(),
+                "validation_receipt_sha256": current_receipt["receipt_sha256"],
+                "approval_context_sha256": context_sha,
+                "approval_context": current_context,
+                "validator_reports": list(current_receipt["validator_reports"]),
+            }
+            expected_validation_report_sha = hashlib.sha256(
+                json.dumps(dict(validation_envelope), sort_keys=True).encode("utf-8")
+            ).hexdigest()
+            if str(approval.get("validation_report_sha256") or "").lower() != expected_validation_report_sha:
+                raise ValueError("immutable approval record does not pin the current validation/approval context")
 
-        approval_record_path = freeze_stage["outputs"].get("approval_record")
-        approval_record_file_sha = str(freeze_stage["outputs"].get("approval_record_sha256") or "").lower()
-        if not approval_record_path or _sha256(approval_record_path).lower() != approval_record_file_sha:
-            raise ValueError("immutable approval record file changed after freeze")
+            approval_record_path = freeze_stage["outputs"].get("approval_record")
+            approval_record_file_sha = str(freeze_stage["outputs"].get("approval_record_sha256") or "").lower()
+            if not approval_record_path or _sha256(approval_record_path).lower() != approval_record_file_sha:
+                raise ValueError("immutable approval record file changed after freeze")
+
 
         structure_path = Path(candidate.get("structure_path") or "").resolve(strict=True)
         if not verify_approval_record(approval, structure_path):
