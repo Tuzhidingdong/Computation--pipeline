@@ -92,6 +92,7 @@ def _recipe(steps: list[dict]) -> dict:
     evidence = _evidence()
     return {
         "schema_version": MODEL_RECIPE_DAG_VERSION,
+        "project_run_id": "SYNTHETIC_TEST-project-run",
         "recipe_id": "SYNTHETIC_TEST-model-recipe-dag",
         "model_type": "COORDINATION_COMPLEX",
         "plugin_id": "SYNTHETIC_TEST_ONLY",
