@@ -247,9 +247,13 @@ def test_compiler_owner_intake_field_locator_preserves_exact_path_line_and_sha(t
         manifest_sha256=MANIFEST_SHA,
     )
     source_sha = manifest["intake_source"]["sha256"]
+    formula_evidence = next(
+        item for item in manifest["evidence"]
+        if item.get("field_path") == "systems.Cu-20.cluster.formula"
+    )
     owner_ref = next(
         ref for ref in result["evidence_refs"]
-        if ref["source_type"] == "owner_intake"
+        if ref["evidence_id"] == formula_evidence["evidence_id"]
     )
     assert owner_ref["locator"] == {
         "kind": "field",
@@ -318,34 +322,73 @@ def test_mixed_owner_intake_and_frozen_docx_sources_keep_separate_identities(tmp
 
 def test_invalid_owner_line_and_invalid_or_mismatched_source_sha_fail_closed(tmp_path):
     manifest = _compile_synthetic_owner_intake(tmp_path)
-    manifest["evidence"][0]["source"]["line"] = 0
+    formula_evidence = next(
+        item for item in manifest["evidence"]
+        if item.get("field_path") == "systems.Cu-20.cluster.formula"
+    )
+    evidence_id = formula_evidence["evidence_id"]
+    formula_evidence["source"]["line"] = 0
     result = adapt_manifest_for_scientific_planning(
         manifest, project_id="corr_dft_v4_1", project_run_id="bad-line",
         manifest_sha256=MANIFEST_SHA,
     )
-    assert result["evidence_refs"] == []
-    assert any("positive source line" in item["reason"]
-               for item in result["unresolved_or_unmapped"])
+    assert all(ref["evidence_id"] != evidence_id for ref in result["evidence_refs"])
+    assert any(
+        evidence_id in item.get("evidence_ids", []) and "positive source line" in item["reason"]
+        for item in result["unresolved_or_unmapped"]
+    )
 
     manifest = _compile_synthetic_owner_intake(tmp_path)
-    manifest["evidence"][0]["source_sha256"] = "not-a-sha256"
+    formula_evidence = next(
+        item for item in manifest["evidence"]
+        if item.get("field_path") == "systems.Cu-20.cluster.formula"
+    )
+    evidence_id = formula_evidence["evidence_id"]
+    formula_evidence["source"].pop("line")
+    result = adapt_manifest_for_scientific_planning(
+        manifest, project_id="corr_dft_v4_1", project_run_id="missing-line",
+        manifest_sha256=MANIFEST_SHA,
+    )
+    assert all(ref["evidence_id"] != evidence_id for ref in result["evidence_refs"])
+    assert any(
+        evidence_id in item.get("evidence_ids", []) and "positive source line" in item["reason"]
+        for item in result["unresolved_or_unmapped"]
+    )
+
+    manifest = _compile_synthetic_owner_intake(tmp_path)
+    formula_evidence = next(
+        item for item in manifest["evidence"]
+        if item.get("field_path") == "systems.Cu-20.cluster.formula"
+    )
+    evidence_id = formula_evidence["evidence_id"]
+    formula_evidence["source_sha256"] = "not-a-sha256"
     result = adapt_manifest_for_scientific_planning(
         manifest, project_id="corr_dft_v4_1", project_run_id="bad-sha",
         manifest_sha256=MANIFEST_SHA,
     )
-    assert result["evidence_refs"] == []
-    assert any("64-character SHA-256" in item["reason"]
-               for item in result["unresolved_or_unmapped"])
+    assert all(ref["evidence_id"] != evidence_id for ref in result["evidence_refs"])
+    assert any(
+        evidence_id in item.get("evidence_ids", []) and "64-character SHA-256" in item["reason"]
+        for item in result["unresolved_or_unmapped"]
+    )
 
     manifest = _compile_synthetic_owner_intake(tmp_path)
-    manifest["evidence"][0]["source_sha256"] = "c" * 64
+    formula_evidence = next(
+        item for item in manifest["evidence"]
+        if item.get("field_path") == "systems.Cu-20.cluster.formula"
+    )
+    evidence_id = formula_evidence["evidence_id"]
+    formula_evidence["source_sha256"] = "c" * 64
     result = adapt_manifest_for_scientific_planning(
         manifest, project_id="corr_dft_v4_1", project_run_id="mismatched-sha",
         manifest_sha256=MANIFEST_SHA,
     )
-    assert result["evidence_refs"] == []
-    assert any("source_type/SHA does not match any declared, custody-verified source" in item["reason"]
-               for item in result["unresolved_or_unmapped"])
+    assert all(ref["evidence_id"] != evidence_id for ref in result["evidence_refs"])
+    assert any(
+        evidence_id in item.get("evidence_ids", [])
+        and "source_type/SHA does not match any declared, custody-verified source" in item["reason"]
+        for item in result["unresolved_or_unmapped"]
+    )
 
 
 def test_duplicate_evidence_ids_with_conflicting_source_identity_are_unresolved(tmp_path):
