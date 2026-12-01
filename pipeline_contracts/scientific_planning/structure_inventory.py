@@ -69,6 +69,131 @@ def canonical_sha256(value: Any) -> str:
 def _valid_sha(value: Any) -> bool:
     return isinstance(value, str) and bool(_SHA256.fullmatch(value.lower()))
 
+def _inventory_source_registry(
+    provenance: Mapping[str, Any], *, primary_source_type: str, primary_source_sha256: str,
+) -> tuple[dict[str, dict], set[str]]:
+    """Validate each primary/secondary source identity independently.
+
+    Legacy Task-1 payloads without an evidence_sources summary remain primary-only.
+    Secondary EvidenceRefs require the adapter's custody-verified Data_analysis
+    Artifact summary; they are never compared with the primary source digest.
+    """
+    registry: dict[str, dict] = {}
+    invalid: set[str] = set()
+    if "evidence_sources" not in provenance:
+        return ({
+            "manifest-primary": {
+                "source_id": "manifest-primary",
+                "source_type": primary_source_type,
+                "source_sha256": primary_source_sha256.lower(),
+                "custody": "project_run_primary_source",
+            }
+        }, invalid)
+
+    raw_sources = provenance.get("evidence_sources")
+    if not isinstance(raw_sources, list):
+        return {}, {"manifest-primary"}
+    seen_artifacts: dict[str, str] = {}
+    source_counts: dict[str, int] = {}
+    for raw in raw_sources:
+        if not isinstance(raw, Mapping):
+            continue
+        source_id = raw.get("source_id")
+        if not isinstance(source_id, str) or not source_id.strip():
+            continue
+        source_id = source_id.strip()
+        source_counts[source_id] = source_counts.get(source_id, 0) + 1
+        if source_counts[source_id] > 1:
+            invalid.add(source_id)
+            registry.pop(source_id, None)
+            continue
+        source_type = raw.get("source_type")
+        source_sha = raw.get("source_sha256")
+        if (
+            not isinstance(source_type, str) or not source_type
+            or not _valid_sha(source_sha)
+        ):
+            invalid.add(source_id)
+            continue
+        candidate = dict(raw)
+        candidate["source_id"] = source_id
+        candidate["source_sha256"] = str(source_sha).lower()
+        if source_id == "manifest-primary":
+            if (
+                source_type != primary_source_type
+                or str(source_sha).lower() != primary_source_sha256.lower()
+                or raw.get("custody") != "project_run_primary_source"
+            ):
+                invalid.add(source_id)
+                continue
+        else:
+            artifact_id = raw.get("artifact_id")
+            uri = raw.get("source_uri")
+            file_name = raw.get("file_name")
+            size_bytes = raw.get("size_bytes")
+            relative_path = raw.get("relative_path")
+            schema_version = raw.get("schema_version")
+            source_class = raw.get("source_class")
+            parse_status = raw.get("parse_status")
+            quality_status = raw.get("quality_status")
+            eligibility = raw.get("analysis_eligibility")
+            use_status = raw.get("use_status")
+            allowed_source_classes = {
+                "instrument_raw", "instrument_export", "author_processed",
+                "computational_output", "ml_output", "published_dataset",
+                "literature_document", "manuscript_asset", "other", "unknown",
+            }
+            allowed_parse = {"not_attempted", "parsed", "partial", "failed", "unsupported", "ambiguous"}
+            allowed_quality = {
+                "not_assessed", "acceptable", "acceptable_with_caveat",
+                "suspect", "failed_qc", "unreadable",
+            }
+            allowed_eligibility = {
+                "not_assessed", "eligible", "eligible_with_caveat",
+                "ineligible", "pending_author_decision",
+            }
+            allowed_use = {"undecided", "candidate", "used", "not_used", "pending_author_decision"}
+            path_text = relative_path.replace("\\", "/") if isinstance(relative_path, str) else ""
+            path_parts = path_text.split("/")
+            path_is_safe = bool(
+                path_text and not path_text.startswith("/")
+                and ":" not in path_parts[0]
+                and all(part not in {"", ".", ".."} for part in path_parts)
+            )
+            if (
+                not isinstance(artifact_id, str)
+                or not re.fullmatch(r"ART-[A-F0-9]{16}", artifact_id)
+                or uri != f"data-analysis://artifact/{artifact_id}"
+                or raw.get("custody") != "data_analysis_artifact_registry_record"
+                or raw.get("custody_class") != "original_as_received"
+                or not isinstance(file_name, str) or not file_name.strip()
+                or "/" in file_name or "\\" in file_name
+                or not isinstance(size_bytes, int) or isinstance(size_bytes, bool) or size_bytes <= 0
+                or not isinstance(schema_version, str) or not schema_version.strip()
+                or source_class not in allowed_source_classes
+                or not path_is_safe
+                or parse_status not in allowed_parse
+                or quality_status not in allowed_quality
+                or eligibility not in allowed_eligibility
+                or use_status not in allowed_use
+            ):
+                invalid.add(source_id)
+                continue
+            other_source = seen_artifacts.get(artifact_id)
+            if other_source is not None and other_source != source_id:
+                invalid.update({other_source, source_id})
+                registry.pop(other_source, None)
+                continue
+            seen_artifacts[artifact_id] = source_id
+        registry[source_id] = candidate
+
+    for source_id in invalid:
+        registry.pop(source_id, None)
+    if source_counts.get("manifest-primary", 0) != 1:
+        invalid.add("manifest-primary")
+        registry.pop("manifest-primary", None)
+    return registry, invalid
+
 
 def _safe_name(value: Any) -> str | None:
     if isinstance(value, str) and value.strip():
@@ -680,6 +805,10 @@ def build_structure_inventory(
         raise TypeError("builder_routes must be a mapping")
 
     targets = _collect_targets(manifest, profile, manifest_sha256, profile_sha256)
+    source_registry, invalid_source_ids = _inventory_source_registry(
+        provenance, primary_source_type=expected_source_type,
+        primary_source_sha256=str(expected_source_sha256),
+    )
     refs = task1_planning_input.get("evidence_refs")
     refs_by_id: dict[str, dict] = {}
     invalid_evidence_ref_ids: set[str] = set()
@@ -698,11 +827,27 @@ def build_structure_inventory(
             continue
         if evidence_id in invalid_evidence_ref_ids:
             continue
+        source_id = candidate.get("source_id") or "manifest-primary"
+        if not isinstance(source_id, str) or not source_id.strip():
+            source_id = "invalid-source-id"
+        source_id = source_id.strip()
+        source = source_registry.get(source_id)
         locator = candidate.get("locator")
-        if (candidate.get("source_type") != expected_source_type
-                or str(candidate.get("source_sha256") or "").lower() != str(expected_source_sha256).lower()
-                or not isinstance(locator, Mapping)
-                or not locator.get("kind") or not locator.get("value")):
+        source_uri = source.get("source_uri") if source else None
+        uri_matches = (
+            candidate.get("source_uri") == source_uri
+            if source_id != "manifest-primary" or candidate.get("source_uri") is not None
+            else True
+        )
+        if (
+            source is None or source_id in invalid_source_ids
+            or candidate.get("source_type") != source.get("source_type")
+            or str(candidate.get("source_sha256") or "").lower()
+                != str(source.get("source_sha256") or "").lower()
+            or not uri_matches
+            or not isinstance(locator, Mapping)
+            or not locator.get("kind") or not locator.get("value")
+        ):
             invalid_evidence_ref_ids.add(evidence_id)
             refs_by_id.pop(evidence_id, None)
             continue
