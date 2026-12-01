@@ -68,10 +68,10 @@ def _field_entries(schema_pack: Any) -> list[dict[str, Any]]:
         source = []
         names = (
             "field_path", "path", "type", "description", "description_zh", "unit",
-            "allowed_values", "enum", "constraints", "validation", "items",
+            "allowed_values", "enum", "constraints", "validation", "items", "items_type",
             "scope_dimensions", "applicability", "applicability_predicate", "applies_when",
-            "stage", "missing_behavior", "owner_confirmation_required",
-            "object_schema", "object_schema_status", "schema",
+            "stage", "target_stage", "missing_behavior", "owner_confirmation_required",
+            "evidence_policy", "object_schema", "object_schema_status", "schema",
         )
         for path, spec in raw_fields.items():
             if isinstance(spec, Mapping):
