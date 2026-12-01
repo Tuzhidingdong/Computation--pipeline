@@ -739,10 +739,24 @@ def _extract_explicit_cif_fragments(arguments: Mapping[str, Any], output_dir: st
         ):
             approved_by_id[decision_id] = dict(record)
 
-    def decision_matches(decision_id: Any, expected: Mapping[str, Any]) -> bool:
+    def decision_matches(
+        decision_id: Any,
+        expected: Mapping[str, Any],
+        *,
+        collection_key: str | None = None,
+    ) -> bool:
         record = approved_by_id.get(str(decision_id or ""))
         selected_value = record.get("selected_value") if record else None
-        return isinstance(selected_value, Mapping) and all(selected_value.get(key) == value for key, value in expected.items())
+        if not isinstance(selected_value, Mapping):
+            return False
+        if collection_key is None:
+            return all(selected_value.get(key) == value for key, value in expected.items())
+        rows = selected_value.get(collection_key)
+        return isinstance(rows, list) and any(
+            isinstance(item, Mapping)
+            and all(item.get(key) == value for key, value in expected.items())
+            for item in rows
+        )
 
     try:
         atoms, parsed, _ = _parse_cif(cif_path.read_bytes())
@@ -987,7 +1001,7 @@ def _extract_explicit_cif_fragments(arguments: Mapping[str, Any], output_dir: st
             "ligand_atom_label": edge.get("ligand_atom_label"),
             "distance_range_angstrom": edge.get("distance_range_angstrom"),
         }
-        if not decision_matches(decision_id, edge_decision):
+        if not decision_matches(decision_id, edge_decision, collection_key="coordination_edges"):
             return _blocked("CIF_COORDINATION_EDGE_NOT_APPROVED", f"coordination_edges[{index}] must exactly match an APPROVED_BY_USER DecisionRecord referenced by ComponentPlan.")
         evidence_ids_used.update(str(value) for value in evidence_ids)
         evidence_ids_used.add(str(decision_id))
@@ -1125,6 +1139,64 @@ def _extract(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str, 
     else:
         resolved_payload = {}
     specs = args.get("fragment_specs")
+    if not specs and isinstance(args.get("component_plan"), Mapping):
+        plan = args["component_plan"]
+        approved_records = args.get("approved_decision_records") or []
+        plan_decision_refs = set(str(value) for value in (plan.get("decision_record_refs") or []))
+        cod_evidence = (args.get("resolved_source_evidence_refs") or [{}])[0]
+        approved_map = next((
+            item for item in approved_records
+            if isinstance(item, Mapping)
+            and str(item.get("decision_id") or "") in plan_decision_refs
+            and item.get("subject") == "fragment_role_atom_mapping"
+            and item.get("status") == "APPROVED_BY_USER"
+            and item.get("approval_ref")
+            and isinstance(item.get("selected_value"), Mapping)
+        ), None)
+        if isinstance(approved_map, Mapping):
+            selected = dict(approved_map["selected_value"])
+            selected_fragments = selected.get("fragments")
+            selected_edges = selected.get("coordination_edges")
+            same_source = (
+                str(selected.get("cod_id") or "") == str(args.get("cod_id") or "")
+                and str(selected.get("source_sha256") or "").lower() == str(cod_evidence.get("source_sha256") or "").lower()
+            )
+            if not same_source:
+                return _blocked("FRAGMENT_MAP_SOURCE_SCOPE_MISMATCH", "Approved fragment mapping does not bind the currently selected COD ID and exact source CIF SHA-256.")
+            if not isinstance(selected_fragments, list) or not selected_fragments or not isinstance(selected_edges, list) or not selected_edges:
+                return _blocked("FRAGMENT_MAP_DECISION_INCOMPLETE", "Approved fragment mapping must contain explicit fragments and coordination_edges.")
+            normalized = []
+            for index, raw_fragment in enumerate(selected_fragments):
+                if not isinstance(raw_fragment, Mapping):
+                    return _blocked("FRAGMENT_MAP_DECISION_INVALID", f"approved fragments[{index}] must be an object.")
+                fragment = dict(raw_fragment)
+                for required in ("fragment_id", "role", "source_atom_labels", "evidence_ids"):
+                    if required not in fragment:
+                        return _blocked("FRAGMENT_MAP_DECISION_INCOMPLETE", f"approved fragments[{index}] lacks {required}.")
+                fragment["source"] = {
+                    "path": next(
+                        (item.get("source_path") for item in resolved_payload.get("resolved_sources", [])
+                         if str(item.get("cod_id")) == str(args.get("cod_id"))),
+                        None,
+                    ),
+                    "sha256": str(cod_evidence.get("source_sha256") or ""),
+                }
+                fragment["decision_record_ids"] = [str(approved_map["decision_id"])]
+                normalized.append(fragment)
+            for edge_index, edge in enumerate(selected_edges):
+                if not isinstance(edge, Mapping):
+                    return _blocked("FRAGMENT_MAP_DECISION_INVALID", f"approved coordination_edges[{edge_index}] must be an object.")
+            args["fragment_specs"] = normalized
+            args["coordination_edges"] = [
+                {**dict(edge), "decision_record_id": str(approved_map["decision_id"])}
+                for edge in selected_edges
+            ]
+            args["excluded_source_atom_labels"] = list(selected.get("excluded_source_atom_labels") or [])
+            if "random_seed" in selected:
+                args["random_seed"] = selected["random_seed"]
+            if "internal_bond_distance_tolerance_angstrom" in selected:
+                args["internal_bond_distance_tolerance_angstrom"] = selected["internal_bond_distance_tolerance_angstrom"]
+            specs = args["fragment_specs"]
     if isinstance(specs, list) and specs and isinstance(specs[0], Mapping):
         source = specs[0].get("source")
         if isinstance(source, Mapping) and str(source.get("path") or "").lower().endswith(".cif"):
