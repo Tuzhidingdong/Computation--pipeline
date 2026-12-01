@@ -332,6 +332,14 @@ def test_wrong_sha_corrupt_bytes_and_unsupported_format_fail_closed(tmp_path):
     assert result.status == "BLOCKED"
     assert result.issues[0].code == "SOURCE_SHA_MISMATCH"
 
+    unverified = _verified(tmp_path, payload, "artifact-unverified-custody", "sdf")
+    object.__setattr__(unverified, "read_back_verification", {"verification": "SYNTHETIC_TEST"})
+    unverified_result = extract_fragment_records(
+        [unverified], [_req(unverified)], component_plan=_plan([unverified])
+    )
+    assert unverified_result.status == "BLOCKED"
+    assert unverified_result.issues[0].code == "UNVERIFIED_SOURCE_ARTIFACT"
+
     corrupt = _verified(tmp_path, b"truncated SDF", "artifact-corrupt", "sdf")
     corrupt_result = extract_fragment_records(
         [corrupt], [_req(corrupt)], component_plan=_plan([corrupt])
