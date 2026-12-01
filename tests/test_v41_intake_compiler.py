@@ -946,12 +946,8 @@ def test_owner_intake_project_run_reaches_finite_cluster_candidate_planner_after
         # registered operations; this does not claim LLM semantic reasoning.
         payload = json.loads(request["user_payload"])
         selected_ids = set(payload["structure_selection"]["selected_target_ids"])
-        target_rows = [
-            item for item in payload["structure_inventory"]["targets"]
-            if item.get("target_id") in selected_ids
-        ]
-        assert len(target_rows) == 1, target_rows
-        target = target_rows[0]
+        target = payload["structure_inventory"]["selected_target"]
+        assert target["target_id"] in selected_ids, target
         formula_ref = next(
             item for item in target["source_evidence_refs"]
             if "field=systems.Cu-20.cluster.formula" in item["locator"]["value"]
@@ -1041,12 +1037,18 @@ def test_owner_intake_project_run_reaches_finite_cluster_candidate_planner_after
         assert planner["model_recipe"]["model_type"] == "FINITE_CLUSTER"
         candidate_pipeline = planner["candidate_pipeline_result"]
         assert isinstance(candidate_pipeline, dict), planner
+        for blocker in (planner.get("component_plan_result") or {}).get("blockers") or []:
+            if blocker.get("code") == "SEMANTIC_INPUT_TOO_LARGE":
+                print("SEMANTIC_INPUT_SIZE_DIAGNOSTICS=" + json.dumps(blocker.get("details", {}), sort_keys=True))
         assert planner["provenance"]["source_type"] == "owner_intake"
         assert planner["provenance"]["frozen_docx_sha256"] is None
         assert candidate_pipeline["status"] not in {
             "NOT_RUN_COMPONENT_PLAN_UNAVAILABLE",
             "FINITE_CLUSTER_PLANNING_ADAPTER_UNAVAILABLE",
-        }, candidate_pipeline
+        }, {
+            "candidate_pipeline": candidate_pipeline,
+            "component_plan_result": planner.get("component_plan_result"),
+        }
         composition = candidate_pipeline["composition_record"]
         assert composition["status"] == "PARSED"
         assert composition["normalized_composition"] == {"Cu": 13}
