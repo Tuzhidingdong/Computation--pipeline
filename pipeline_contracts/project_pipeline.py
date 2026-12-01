@@ -1161,10 +1161,6 @@ class ProjectPipeline:
         run_id = "project-" + uuid.uuid4().hex[:16]
         manifest["manifest_id"] = manifest_id
         manifest["project_run_id"] = run_id
-        provenance = manifest.get("provenance")
-        provenance = dict(provenance) if isinstance(provenance, Mapping) else {}
-        provenance.update({"manifest_id": manifest_id, "project_run_id": run_id})
-        manifest["provenance"] = provenance
         self.lifecycle.create(project_id, manifest, project_run_id=run_id)
         root = self._run_root(run_id)
         root.mkdir(parents=True, exist_ok=False)

@@ -47,7 +47,7 @@ _KNOWN_MANIFEST_KEYS = {
     "profile_field_provenance", "profile_reconciliation", "evidence",
     "diagnostics", "compilation_status", "source_document", "confirmations",
     "intake_source", "intake_decision_records", "confirmed_resolutions",
-    "project_decision_records", "wp1_plan",
+    "project_decision_records", "wp1_plan", "manifest_id", "project_run_id",
 }
 
 
@@ -351,6 +351,16 @@ def adapt_manifest_for_scientific_planning(
     project_id = _nonempty_string(project_id, "project_id")
     project_run_id = _nonempty_string(project_run_id, "project_run_id")
     manifest_sha256 = _sha256(manifest_sha256, "manifest_sha256", required=True)
+
+    declared_run_id = manifest.get("project_run_id")
+    if declared_run_id is not None and declared_run_id != project_run_id:
+        raise ValueError("Manifest project_run_id does not match the requested Project Run")
+    declared_manifest_id = manifest.get("manifest_id")
+    if declared_manifest_id is not None and (
+        not isinstance(declared_manifest_id, str)
+        or not re.fullmatch(r"MAN-[A-F0-9]{16}", declared_manifest_id)
+    ):
+        raise ValueError("Manifest manifest_id is malformed")
 
     manifest_project = manifest.get("project")
     manifest_project = manifest_project if isinstance(manifest_project, Mapping) else {}
