@@ -159,7 +159,7 @@ def test_approved_cu13_selection_invokes_registered_builder_and_independent_vali
     )
 
     assert result["candidate_resolution"]["selected_candidate_ids"] == [approval["selected_value"]]
-    assert result["builder_handoff"]["status"] == "VALIDATED_UNAPPROVED_STRUCTURE_CANDIDATE"
+    assert result["builder_handoff"]["status"] == "VALIDATED_UNAPPROVED_STRUCTURE_CANDIDATE", (result["builder_handoff"], result["builder_result"])
     assert result["builder_result"]["status"] == "STRUCTURE_BUILT_FOR_REVIEW"
     assert result["validator_result"]["status"] == "PASS"
     assert result["builder_handoff"]["output_record"]["sha256"] == result["validator_result"]["output_sha256"]
@@ -200,7 +200,7 @@ def test_parent_run_candidate_approval_rebinds_only_when_exact_ids_and_evidence_
     assert child["parameter_candidate_set"]["candidate_set_id"] != parent_set["candidate_set_id"]
     assert child["candidate_ids"] == parent["candidate_ids"]
     assert child["candidate_resolution"]["selected_candidate_ids"] == [approval["selected_value"]]
-    assert child["builder_handoff"]["status"] == "VALIDATED_UNAPPROVED_STRUCTURE_CANDIDATE"
+    assert child["builder_handoff"]["status"] == "VALIDATED_UNAPPROVED_STRUCTURE_CANDIDATE", (child["builder_handoff"], child["builder_result"])
     assert child["validator_result"]["status"] == "PASS"
 
 
