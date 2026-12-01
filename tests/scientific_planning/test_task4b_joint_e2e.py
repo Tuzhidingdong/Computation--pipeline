@@ -324,6 +324,7 @@ def _make_manifest_and_endpoints(root: Path):
             "evidence_id": evidence_id,
             "source": {"paragraph": index},
             "block_kind": "paragraph",
+            "text": excerpt,
             "excerpt": excerpt,
         })
 
@@ -355,7 +356,15 @@ def _make_manifest_and_endpoints(root: Path):
             "size_bytes": len(frozen_bytes),
             "parser": "SYNTHETIC_TEST",
         },
+        "systems": [],
+        "models": [],
+        "method": {},
+        "tasks": [],
         "diagnostics": [],
+        "compilation_status": "NEEDS_REVIEW",
+        "field_provenance": {},
+        "profile_field_provenance": {},
+        "profile_reconciliation": [],
         "unresolved_definitions": [],
         "unresolved_structured_fields": [],
         "claims": claims,
@@ -379,6 +388,9 @@ def _make_manifest_and_endpoints(root: Path):
             ],
         }],
         "profile_overlay": {
+            "source_kind": "profile",
+            "profile_source": "SYNTHETIC_TEST",
+            "profile_version": "SYNTHETIC_TEST",
             "values": {"project_id": _PROJECT_ID, "systems": {}},
         },
         "confirmations": [],
@@ -398,12 +410,17 @@ def _persist_dossier_from_task2_proposal(
         for ref in refs:
             evidence_id = str(ref["evidence_id"])
             supporting_ids.append(evidence_id)
+            # The Task 1 EvidenceRef is already bound to the Frozen DOCX.
+            # Preserve that exact identity; do not mint a second "literature"
+            # EvidenceRef under the same evidence_id.
             evidence_matrix_by_id[evidence_id] = {
                 "evidence_id": evidence_id,
                 "title": f"SYNTHETIC_TEST {evidence_id}",
                 "excerpt": evidence_text[evidence_id],
                 "source_urls": [],
                 "locator": dict(ref["locator"]),
+                "source_evidence_ref": dict(ref),
+                "full_text_sha256": str(ref["source_sha256"]),
                 "polarity": "SUPPORTS",
             }
         options.append({
