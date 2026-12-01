@@ -1564,9 +1564,18 @@ def plan_model_recipe_from_context(
                 ]
                 if not valid_refs:
                     continue
+                parameter_decision = approved_by_subject.get(
+                    f"model_recipe.construction_steps.parameters.{name}"
+                )
+                is_approved_parameter = (
+                    isinstance(parameter_decision, Mapping)
+                    and parameter_decision.get("status") == "APPROVED_BY_USER"
+                    and parameter_decision.get("selected_value") is not None
+                    and _equivalent(parameter_decision.get("selected_value"), value)
+                )
                 source_kind = (
                     "STRUCTURE_REFERENCE" if name == "lattice_constant_angstrom"
-                    else "APPROVED_DECISION" if name in approved_parameter_names
+                    else "APPROVED_DECISION" if is_approved_parameter
                     else "MANIFEST_EVIDENCE"
                 )
                 row = {
