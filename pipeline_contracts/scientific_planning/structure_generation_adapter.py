@@ -14,7 +14,7 @@ import json
 import math
 from pathlib import Path
 import re
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from pipeline_contracts.scientific_planning.plugin_registry import (
     MODEL_PLUGIN_REGISTRY,
@@ -851,7 +851,78 @@ def _execute_v41(step: Mapping[str, Any], root: Path, recipe: Mapping[str, Any])
     return records, failures
 
 
-def execute_model_recipe(model_recipe: Mapping[str, Any], *, output_dir: str | Path) -> dict:
+def _execute_model_recipe_dag(
+    model_recipe: Mapping[str, Any],
+    *,
+    output_dir: str | Path,
+    external_inputs: Mapping[str, Mapping[str, Any]] | None = None,
+    retry_failed_steps: Sequence[str] = (),
+) -> dict:
+    """Execute the v1.1 typed DAG through the existing ModelPluginRegistry facade."""
+    descriptor_reader = getattr(MODEL_PLUGIN_REGISTRY, "operation_descriptors", None)
+    if not callable(descriptor_reader):
+        return {
+            "status": IMPLEMENTATION_GAP,
+            "candidate_structures": [],
+            "provenance": {"recipe_id": model_recipe.get("recipe_id"), "step_execution": "NOT_STARTED"},
+            "diagnostics": [{
+                "code": "MODEL_RECIPE_DAG_EXECUTOR_NOT_INTEGRATED",
+                "message": "The existing ModelPluginRegistry has no operation_descriptors() API; refusing to execute v1.1 construction_steps through the legacy sequential Builder path.",
+            }],
+        }
+    try:
+        descriptors = descriptor_reader(model_recipe.get("model_type"))
+    except Exception as exc:
+        return {
+            "status": IMPLEMENTATION_GAP,
+            "candidate_structures": [],
+            "provenance": {"recipe_id": model_recipe.get("recipe_id"), "step_execution": "NOT_STARTED"},
+            "diagnostics": [{
+                "code": "OPERATION_CATALOG_UNAVAILABLE",
+                "message": f"{type(exc).__name__}: {exc}",
+            }],
+        }
+
+    def invoke_operation(step, resolved_inputs, step_dir):
+        arguments = dict(step.get("parameters") or {})
+        for input_name, record in resolved_inputs.items():
+            if input_name in arguments and arguments[input_name] != record:
+                raise ValueError(f"input binding {input_name!r} conflicts with an explicit step parameter")
+            arguments[input_name] = dict(record)
+        return MODEL_PLUGIN_REGISTRY.invoke(
+            str(step["operation_id"]), arguments, output_dir=step_dir
+        )
+
+    def invoke_validator(output_binding, output_record, step_dir):
+        validator_id = output_binding.get("validator_operation_id")
+        if not isinstance(validator_id, str) or not validator_id:
+            raise ValueError("output binding has no independent validator_operation_id")
+        return MODEL_PLUGIN_REGISTRY.invoke(
+            validator_id, {"output": dict(output_record)}, output_dir=step_dir
+        )
+
+    import sys
+    from .construction_step_orchestrator import orchestrate_model_recipe_dag
+
+    return orchestrate_model_recipe_dag(
+        model_recipe,
+        output_dir=output_dir,
+        operation_descriptors=descriptors,
+        operation_runner=invoke_operation,
+        validator_runner=invoke_validator,
+        external_inputs=external_inputs,
+        platform=sys.platform,
+        retry_failed_steps=retry_failed_steps,
+    )
+
+
+def execute_model_recipe(
+    model_recipe: Mapping[str, Any],
+    *,
+    output_dir: str | Path,
+    external_inputs: Mapping[str, Mapping[str, Any]] | None = None,
+    retry_failed_steps: Sequence[str] = (),
+) -> dict:
     """Execute each explicit ModelRecipe construction step using registered builders.
 
     Standard ModelRecipe steps select a registered route by operation_id and
@@ -862,6 +933,16 @@ def execute_model_recipe(model_recipe: Mapping[str, Any], *, output_dir: str | P
     if not isinstance(model_recipe, Mapping):
         return {"status": FAILED_VALIDATION, "candidate_structures": [], "provenance": {},
                 "diagnostics": [{"code": "INVALID_MODEL_RECIPE", "message": "model_recipe must be a Mapping."}]}
+
+    # A typed v1.1 DAG must never fall through to the v1.0 sequential Builder
+    # loop, which cannot resolve STEP_OUTPUT fan-out/fan-in bindings or receipts.
+    if model_recipe.get("schema_version") == "1.1.0":
+        return _execute_model_recipe_dag(
+            model_recipe,
+            output_dir=output_dir,
+            external_inputs=external_inputs,
+            retry_failed_steps=retry_failed_steps,
+        )
 
     recipe_sha256 = _recipe_sha(model_recipe)
     plan, blocked_status, diagnostics = _preflight(model_recipe)

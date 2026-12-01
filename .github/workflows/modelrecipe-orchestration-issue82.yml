@@ -1,0 +1,55 @@
+name: ModelRecipe construction-step orchestration acceptance
+
+on:
+  push:
+    branches:
+      - "feat/model-recipe-step-orchestration-issue82-20261130"
+    paths:
+      - "pipeline_contracts/scientific_planning/construction_step_orchestrator.py"
+      - "pipeline_contracts/scientific_planning/structure_generation_adapter.py"
+      - "tests/scientific_planning/test_construction_step_orchestrator.py"
+      - "docs/architecture/FRAGMENT_FIRST_MODELRECIPE_ORCHESTRATION_ISSUE_82.md"
+      - ".github/workflows/modelrecipe-orchestration-issue82.yml"
+  pull_request:
+    paths:
+      - "pipeline_contracts/scientific_planning/construction_step_orchestrator.py"
+      - "pipeline_contracts/scientific_planning/structure_generation_adapter.py"
+      - "tests/scientific_planning/test_construction_step_orchestrator.py"
+      - "docs/architecture/FRAGMENT_FIRST_MODELRECIPE_ORCHESTRATION_ISSUE_82.md"
+      - ".github/workflows/modelrecipe-orchestration-issue82.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  construction-step-orchestration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out tested commit
+        uses: actions/checkout@v4
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run synthetic DAG orchestration and fail-closed regressions
+        env:
+          MODELRECIPE_ORCHESTRATION_ARTIFACT_DIR: ${{ runner.temp }}/modelrecipe-orchestration-acceptance
+        run: |
+          set -euo pipefail
+          python -m unittest discover -s tests/scientific_planning -p 'test_construction_step_orchestrator.py' -v
+      - name: Compile orchestration runtime, adapter and tests
+        if: always()
+        run: |
+          python -m compileall -q pipeline_contracts/scientific_planning/construction_step_orchestrator.py
+          python -m compileall -q pipeline_contracts/scientific_planning/structure_generation_adapter.py
+          python -m compileall -q tests/scientific_planning/test_construction_step_orchestrator.py
+      - name: Upload synthetic receipts and acceptance report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: modelrecipe-orchestration-issue82-synthetic-acceptance
+          path: ${{ runner.temp }}/modelrecipe-orchestration-acceptance/
+          if-no-files-found: warn
+          retention-days: 14
