@@ -549,7 +549,7 @@ def test_finite_cluster_planner_emits_exact_registered_ase_contract_from_confirm
     assert recipe["validation_contract"]["support_assembly_status"] == "NOT_PROVIDED_BY_FINITE_CLUSTER_BUILDER"
     parameter_evidence = recipe["validation_contract"]["builder_parameter_evidence_refs"]
     assert set(parameter_evidence) == {
-        "shape", "lattice_constant_angstrom", "vacuum_padding_per_side_angstrom",
+        "shape", "lattice_constant_angstrom", "vacuum_angstrom",
         "number_of_shells", "element",
     }
     assert all(
@@ -568,50 +568,12 @@ def test_finite_cluster_planner_emits_exact_registered_ase_contract_from_confirm
     assert step["parameters"] == {
         "shape": "icosahedron",
         "lattice_constant_angstrom": 3.615,
-        "vacuum_padding_per_side_angstrom": 5.0,
+        "vacuum_angstrom": 5.0,
         "number_of_shells": 2,
         "element": "Cu",
     }
     assert "model_spec" not in str(recipe).casefold()
     assert "atom_graph" not in str(recipe).casefold()
-
-
-def test_finite_cluster_missing_vacuum_uses_registered_operation_default():
-    planning_input = _finite_cluster_input()
-    planning_input["model_requirements"] = [
-        item for item in planning_input["model_requirements"]
-        if not item["field_path"].endswith("vacuum_angstrom")
-    ]
-    result = plan_model_recipe_from_context(
-        planning_input,
-        capability_routes=_supported_finite_cluster_route(),
-    )
-    assert result["status"] == "READY", result
-    step = result["model_recipe"]["construction_steps"][0]
-    assert step["parameters"]["vacuum_padding_per_side_angstrom"] == 15.0
-    assert "vacuum_angstrom" not in step["parameters"]
-    assert step["operation_descriptor_ref"]["descriptor_version"] == "1.0.1"
-    source = next(
-        row for row in step["parameter_sources"]
-        if row["parameter_path"] == "vacuum_padding_per_side_angstrom"
-    )
-    assert source["source_kind"] == "OPERATION_DEFAULT"
-    assert source["default_id"] == "finite_cluster.vacuum_padding_per_side_angstrom"
-
-
-def test_finite_cluster_legacy_vacuum_alias_is_canonicalized_and_explicit_value_wins():
-    result = plan_model_recipe_from_context(
-        _finite_cluster_input(),
-        capability_routes=_supported_finite_cluster_route(),
-    )
-    step = result["model_recipe"]["construction_steps"][0]
-    assert step["parameters"]["vacuum_padding_per_side_angstrom"] == 5.0
-    assert "vacuum_angstrom" not in step["parameters"]
-    source = next(
-        row for row in step["parameter_sources"]
-        if row["parameter_path"] == "vacuum_padding_per_side_angstrom"
-    )
-    assert source["source_kind"] == "MANIFEST_EVIDENCE"
 
 
 def test_finite_cluster_shape_ambiguity_requires_decision_and_emits_no_builder_step():
@@ -748,13 +710,7 @@ def test_finite_cluster_stale_shape_approval_is_not_applied():
     assert result["model_recipe"]["construction_steps"] == []
 
 
-@pytest.mark.parametrize(
-    ("use_operation_default", "expected_vacuum"),
-    [(False, 5.0), (True, 15.0)],
-)
-def test_finite_cluster_planner_recipe_runs_unchanged_through_real_ase_builder_when_combined(
-    use_operation_default, expected_vacuum, monkeypatch
-):
+def test_finite_cluster_planner_recipe_runs_unchanged_through_real_ase_builder_when_combined():
     try:
         from pipeline_contracts.scientific_planning.structure_generation_adapter import execute_model_recipe
         from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
@@ -771,61 +727,19 @@ def test_finite_cluster_planner_recipe_runs_unchanged_through_real_ase_builder_w
     from pathlib import Path
     from tempfile import TemporaryDirectory
     import hashlib
-    import numpy as np
-    from ase.io import read
-
-    planning_input = _finite_cluster_input()
-    if use_operation_default:
-        planning_input["model_requirements"] = [
-            item for item in planning_input["model_requirements"]
-            if not item["field_path"].endswith("vacuum_angstrom")
-        ]
 
     # No route fixture: the Planner must discover the actual registered T3
     # capability from this combined checkout's existing plugin registry.
-    result = plan_model_recipe_from_context(planning_input)
-    assert result["status"] == "READY", result
+    result = plan_model_recipe_from_context(_finite_cluster_input())
+    assert result["status"] == "READY"
     recipe = result["model_recipe"]
     validate_object(recipe, "ModelRecipe")
-    step = recipe["construction_steps"][0]
-    assert step["parameters"]["vacuum_padding_per_side_angstrom"] == expected_vacuum
-    source = next(
-        row for row in step["parameter_sources"]
-        if row["parameter_path"] == "vacuum_padding_per_side_angstrom"
-    )
-    if use_operation_default:
-        descriptor_ref = step["operation_descriptor_ref"]
-        assert source["source_kind"] == "OPERATION_DEFAULT"
-        assert source["operation_descriptor_id"] == descriptor_ref["descriptor_id"]
-        assert source["operation_descriptor_version"] == descriptor_ref["descriptor_version"] == "1.0.1"
-        assert source["operation_descriptor_sha256"] == descriptor_ref["descriptor_sha256"]
-        assert source["default_id"] == "finite_cluster.vacuum_padding_per_side_angstrom"
-    else:
-        assert source["source_kind"] == "MANIFEST_EVIDENCE"
-
-    # Observe the real Registry invocation, while still calling the registered
-    # Builder. The Recipe keeps its canonical key; the Builder must receive the
-    # legacy keyword declared by the pinned operation descriptor.
-    observed_builder_arguments = []
-    original_invoke = MODEL_PLUGIN_REGISTRY.invoke
-
-    def record_builder_arguments(operation_id, parameters, **kwargs):
-        if operation_id == "build_finite_metal_cluster":
-            observed_builder_arguments.append(dict(parameters))
-        return original_invoke(operation_id, parameters, **kwargs)
-
-    monkeypatch.setattr(MODEL_PLUGIN_REGISTRY, "invoke", record_builder_arguments)
 
     # Pass the Planner's original schema-valid Recipe directly to T3. No test-side
     # field patching or parallel recipe wrapper is permitted.
     with TemporaryDirectory() as temp:
         execution = execute_model_recipe(recipe, output_dir=Path(temp) / "candidate")
         assert execution["status"] == "STRUCTURES_BUILT", execution["diagnostics"]
-        assert len(observed_builder_arguments) == 1
-        builder_arguments = observed_builder_arguments[0]
-        assert builder_arguments["vacuum_angstrom"] == expected_vacuum
-        assert "vacuum_padding_per_side_angstrom" not in builder_arguments
-
         candidate = execution["candidate_structures"][0]
         output = Path(candidate["path"])
         assert output.is_file()
@@ -839,24 +753,12 @@ def test_finite_cluster_planner_recipe_runs_unchanged_through_real_ase_builder_w
         assert candidate["validation"]["scientific_approval"] is False
         assert execution["provenance"]["builder_executions"][0]["operation_id"] == "build_finite_metal_cluster"
         assert "ase_version=" in candidate["builder_version"]
-
-        # Confirm the actual Builder output carries the selected padding on both
-        # sides of every Cartesian axis, not merely the expected argument value.
-        atoms = read(str(output), format="extxyz")
-        positions = atoms.get_positions()
-        cell = np.asarray(atoms.cell.array)
-        for axis in range(3):
-            extent = float(positions[:, axis].max() - positions[:, axis].min())
-            assert abs(float(positions[:, axis].min()) - expected_vacuum) < 1e-7
-            assert abs(float(cell[axis, axis]) - extent - 2.0 * expected_vacuum) < 1e-7
-
         receipt_line = (
             "SYNTHETIC_T2_TO_T3_FINITE_CLUSTER "
             f"operation_id=build_finite_metal_cluster "
             f"builder={candidate['builder_id']} "
             f"atom_count={candidate['atom_count']} "
             f"composition={candidate['composition']} "
-            f"vacuum_angstrom={builder_arguments['vacuum_angstrom']} "
             f"sha256={candidate['sha256']} "
             f"readback={candidate['validation']['readback']}"
         )

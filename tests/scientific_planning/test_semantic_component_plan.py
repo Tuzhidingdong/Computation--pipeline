@@ -225,6 +225,124 @@ def _keys_deep(value):
             yield from _keys_deep(child)
 
 
+def test_finite_cluster_component_plan_does_not_require_coordination_topology():
+    context = _semantic_context()
+    inventory = context["structure_inventory"]
+    inventory["targets"][0]["model_family"] = "FINITE_CLUSTER"
+    inventory.pop("inventory_sha256", None)
+    inventory["inventory_sha256"] = canonical_sha256(inventory)
+    context["structure_selection"] = _selection(inventory)
+
+    response = _provider_output()
+    response["topology_intent"] = None
+    response["topology_evidence_ids"] = []
+    response["allowed_operation_intents"] = ["build_finite_metal_cluster"]
+    response["candidate_requests"] = []
+
+    result = compile_component_plan(
+        _planning_input(), context,
+        operation_descriptors=[{"operation_id": "build_finite_metal_cluster"}],
+        transport=_transport(response),
+        require_topology=False,
+    )
+
+    assert result["component_plan"] is not None, result
+    plan = result["component_plan"]
+    validate_component_plan(plan)
+    assert plan["model_family"] == "FINITE_CLUSTER"
+    assert plan["topology_intent"] is None
+    assert not any(
+        item["field_path"] == "topology_intent" and item["required_to_proceed"]
+        for item in plan["uncertainty_slots"]
+    )
+
+
+def test_finite_cluster_component_plan_survives_missing_operation_descriptor_as_pending():
+    context = _semantic_context()
+    inventory = context["structure_inventory"]
+    inventory["targets"][0]["model_family"] = "FINITE_CLUSTER"
+    inventory.pop("inventory_sha256", None)
+    inventory["inventory_sha256"] = canonical_sha256(inventory)
+    context["structure_selection"] = _selection(inventory)
+
+    response = _provider_output()
+    response["topology_intent"] = None
+    response["topology_evidence_ids"] = []
+    response["allowed_operation_intents"] = []
+    response["candidate_requests"] = []
+
+    result = compile_component_plan(
+        _planning_input(), context,
+        operation_descriptors=[],
+        transport=_transport(response),
+        require_topology=False,
+    )
+
+    assert result["component_plan"] is not None, result
+    plan = result["component_plan"]
+    validate_component_plan(plan)
+    assert plan["model_family"] == "FINITE_CLUSTER"
+    assert plan["allowed_operation_intents"] == []
+    pending = [
+        item for item in plan["uncertainty_slots"]
+        if item["field_path"] == "construction.operation_descriptor"
+    ]
+    assert len(pending) == 1
+    assert pending[0]["status"] == "PENDING"
+    assert pending[0]["required_to_proceed"] is False
+
+
+def test_finite_cluster_component_plan_preserves_owner_intake_source_identity():
+    planning_input = _planning_input()
+    owner_evidence = deepcopy(EVIDENCE)
+    owner_evidence.update({
+        "source_type": "owner_intake",
+        "source_uri": "SYNTHETIC_TEST-intake.toml",
+        "source_sha256": DOCX_SHA,
+        "locator": {"kind": "record", "value": "line=17;field=systems.Cu-20.cluster.formula"},
+    })
+    planning_input["evidence_refs"] = [owner_evidence]
+    planning_input["project"]["frozen_docx_sha256"] = None
+    planning_input["project"]["source_document_sha256"] = DOCX_SHA
+    planning_input["project"]["source_type"] = "owner_intake"
+    planning_input["provenance"]["frozen_docx_sha256"] = None
+    planning_input["provenance"]["source_document_sha256"] = DOCX_SHA
+    planning_input["provenance"]["source_type"] = "owner_intake"
+
+    context = _semantic_context()
+    inventory = context["structure_inventory"]
+    target = inventory["targets"][0]
+    target["model_family"] = "FINITE_CLUSTER"
+    target["source_evidence_refs"] = [owner_evidence]
+    target["source_evidence_ids"] = [owner_evidence["evidence_id"]]
+    inventory["provenance"]["frozen_docx_sha256"] = None
+    inventory["provenance"]["source_document_sha256"] = DOCX_SHA
+    inventory["provenance"]["source_type"] = "owner_intake"
+    inventory.pop("inventory_sha256", None)
+    inventory["inventory_sha256"] = canonical_sha256(inventory)
+    context["structure_selection"] = _selection(inventory)
+
+    response = _provider_output()
+    response["topology_intent"] = None
+    response["topology_evidence_ids"] = []
+    response["allowed_operation_intents"] = ["build_finite_metal_cluster"]
+    response["candidate_requests"] = []
+    result = compile_component_plan(
+        planning_input,
+        context,
+        operation_descriptors=structure_operation_descriptors("FINITE_CLUSTER"),
+        transport=_transport(response),
+        require_topology=False,
+    )
+
+    assert result["component_plan"] is not None, result
+    validate_component_plan(result["component_plan"])
+    provenance = result["component_plan"]["provenance"]
+    assert provenance["source_type"] == "owner_intake"
+    assert provenance["source_document_sha256"] == DOCX_SHA
+    assert provenance["frozen_docx_sha256"] is None
+
+
 def test_valid_component_plan_is_typed_evidence_bound_and_hash_stable():
     planning_input = _planning_input()
     context = _semantic_context()
@@ -284,7 +402,7 @@ def test_missing_topology_intent_is_retained_as_a_required_uncertainty_slot():
         operation_descriptors=structure_operation_descriptors("COORDINATION_COMPLEX"),
         transport=_transport(response),
     )
-    assert result["component_plan"] is not None
+    assert result["component_plan"] is not None, result
     plan = result["component_plan"]
     assert plan["status"] == "BLOCKED"
     assert any(
@@ -308,7 +426,7 @@ def test_conflicting_confirmed_source_values_are_preserved_and_blocked():
         operation_descriptors=structure_operation_descriptors("COORDINATION_COMPLEX"),
         transport=_transport(),
     )
-    assert result["component_plan"] is not None
+    assert result["component_plan"] is not None, result
     plan = result["component_plan"]
     composition_facts = [
         item for item in plan["source_facts"]
@@ -429,7 +547,7 @@ def test_atomistic_source_text_is_redacted_before_the_llm_sees_it():
         operation_descriptors=structure_operation_descriptors("COORDINATION_COMPLEX"),
         transport=_transport(calls=calls),
     )
-    assert result["component_plan"] is not None
+    assert result["component_plan"] is not None, result
     payload = calls[0]["user_payload"]
     assert "donor atom O1" not in payload
     assert "Cu1-O2" not in payload

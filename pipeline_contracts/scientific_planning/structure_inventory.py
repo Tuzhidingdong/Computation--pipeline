@@ -544,7 +544,7 @@ def render_structure_inventory_markdown(inventory: Mapping[str, Any]) -> str:
         f"- Project Run ID: `{inventory['project_run_id']}`",
         f"- Inventory SHA-256: `{inventory['inventory_sha256']}`",
         f"- Manifest SHA-256: `{inventory['provenance']['manifest_sha256']}`",
-        f"- Frozen DOCX SHA-256: `{inventory['provenance']['frozen_docx_sha256']}`",
+        f"- Source document SHA-256: `{inventory['provenance'].get('source_document_sha256') or inventory['provenance'].get('frozen_docx_sha256')}`",
         f"- Project Profile SHA-256: `{inventory['provenance']['project_profile_sha256']}`",
         f"- Target count: **{len(targets)}**",
         "",
@@ -632,8 +632,10 @@ def build_structure_inventory(
     project_id: str,
     project_run_id: str,
     manifest_sha256: str,
-    frozen_docx_sha256: str,
+    frozen_docx_sha256: str | None = None,
     profile_sha256: str,
+    source_document_sha256: str | None = None,
+    source_type: str | None = None,
     profile_source: str | None = None,
     profile_path: str | None = None,
     builder_routes: Mapping[str, Any] | None = None,
@@ -641,8 +643,7 @@ def build_structure_inventory(
     """Build an immutable, read-only inventory from one exact Project Run."""
     if not isinstance(manifest, Mapping) or not isinstance(profile, Mapping) or not isinstance(task1_planning_input, Mapping):
         raise TypeError("Manifest, Project Profile and Task 1 output must be mappings")
-    for name, value in (("manifest_sha256", manifest_sha256), ("frozen_docx_sha256", frozen_docx_sha256),
-                        ("profile_sha256", profile_sha256)):
+    for name, value in (("manifest_sha256", manifest_sha256), ("profile_sha256", profile_sha256)):
         if not _valid_sha(value):
             raise ValueError(f"{name} must be an exact SHA-256 digest")
     identity = task1_planning_input.get("project") or {}
@@ -651,8 +652,23 @@ def build_structure_inventory(
         raise ValueError("Task 1 output Project/Run identity does not match the requested inventory")
     if str(provenance.get("manifest_sha256") or "").lower() != manifest_sha256.lower():
         raise ValueError("Task 1 output is not bound to the current retained Manifest SHA")
-    if str(provenance.get("frozen_docx_sha256") or "").lower() != frozen_docx_sha256.lower():
-        raise ValueError("Task 1 output Frozen DOCX SHA does not match the retained source bytes")
+    expected_source_type = source_type or provenance.get("source_type") or "document"
+    expected_source_sha256 = (
+        source_document_sha256 or provenance.get("source_document_sha256")
+        or frozen_docx_sha256 or provenance.get("frozen_docx_sha256")
+    )
+    if expected_source_type not in {"document", "owner_intake"} or not _valid_sha(expected_source_sha256):
+        raise ValueError("Task 1 output must retain a supported source_type and exact source-document SHA-256")
+    if expected_source_type == "document":
+        if frozen_docx_sha256 and frozen_docx_sha256.lower() != str(expected_source_sha256).lower():
+            raise ValueError("Frozen DOCX SHA does not match the source-document SHA")
+        task_source_sha = provenance.get("frozen_docx_sha256") or provenance.get("source_document_sha256")
+    else:
+        if frozen_docx_sha256:
+            raise ValueError("owner_intake source must not be supplied as a Frozen DOCX SHA")
+        task_source_sha = provenance.get("source_document_sha256")
+    if str(task_source_sha or "").lower() != str(expected_source_sha256).lower():
+        raise ValueError("Task 1 output source SHA does not match the retained source bytes")
     if str(profile.get("project_id") or project_id) != project_id:
         raise ValueError("Project Profile project_id does not match this Project Run")
 
@@ -682,8 +698,8 @@ def build_structure_inventory(
         if evidence_id in invalid_evidence_ref_ids:
             continue
         locator = candidate.get("locator")
-        if (candidate.get("source_type") != "document"
-                or str(candidate.get("source_sha256") or "").lower() != frozen_docx_sha256.lower()
+        if (candidate.get("source_type") != expected_source_type
+                or str(candidate.get("source_sha256") or "").lower() != str(expected_source_sha256).lower()
                 or not isinstance(locator, Mapping)
                 or not locator.get("kind") or not locator.get("value")):
             invalid_evidence_ref_ids.add(evidence_id)
@@ -704,10 +720,25 @@ def build_structure_inventory(
         for group, record in task1_records:
             path = str(record.get("source_manifest_path") or "")
             record_ids = record.get("evidence_ids") if isinstance(record.get("evidence_ids"), list) else []
-            path_related = any(
-                source["source_type"] == "manifest"
-                and path == source["source_path"]
-                for source in target["source_records"]
+            raw_claim = record.get("raw_claim") if isinstance(record.get("raw_claim"), Mapping) else {}
+            source_field = record.get("source_field") or raw_claim.get("field")
+            field_parts = (
+                [part for part in str(source_field).split(".") if part]
+                if isinstance(source_field, str) else []
+            )
+            scoped_parent = ".".join(field_parts[:-1]) if len(field_parts) >= 3 else ""
+            normalise_scope_path = lambda value: re.sub(r"\[\d+\]", "", str(value)).removeprefix("project_profile.").removeprefix("manifest.")
+            source_paths = {
+                normalise_scope_path(source.get("source_path") or "")
+                for source in target["source_records"] if isinstance(source, Mapping)
+            }
+            path_related = (
+                any(
+                    source["source_type"] == "manifest"
+                    and path == source["source_path"]
+                    for source in target["source_records"]
+                )
+                or bool(scoped_parent and scoped_parent in source_paths)
             )
             if path_related:
                 for evidence_id in record_ids:
@@ -755,7 +786,11 @@ def build_structure_inventory(
         "project_run_id": project_run_id,
         "provenance": {
             "manifest_sha256": manifest_sha256.lower(),
-            "frozen_docx_sha256": frozen_docx_sha256.lower(),
+            "frozen_docx_sha256": (
+                str(expected_source_sha256).lower() if expected_source_type == "document" else None
+            ),
+            "source_document_sha256": str(expected_source_sha256).lower(),
+            "source_type": expected_source_type,
             "project_profile_sha256": profile_sha256.lower(),
             "project_profile_source": profile_source,
             "project_profile_path": profile_path,
@@ -798,9 +833,19 @@ def validate_structure_inventory(inventory: Mapping[str, Any]) -> None:
     provenance = inventory.get("provenance")
     if not isinstance(provenance, Mapping):
         raise ValueError("Structure Inventory provenance is missing")
-    for field in ("manifest_sha256", "frozen_docx_sha256", "project_profile_sha256", "task1_planning_input_sha256"):
+    for field in ("manifest_sha256", "project_profile_sha256", "task1_planning_input_sha256"):
         if not _valid_sha(provenance.get(field)):
             raise ValueError(f"Structure Inventory provenance {field} is not a SHA-256 digest")
+    source_type = provenance.get("source_type", "document")
+    if source_type == "document":
+        source_sha = provenance.get("frozen_docx_sha256") or provenance.get("source_document_sha256")
+        if not _valid_sha(source_sha):
+            raise ValueError("Structure Inventory Frozen DOCX source SHA-256 is missing or invalid")
+    elif source_type == "owner_intake":
+        if provenance.get("frozen_docx_sha256") is not None or not _valid_sha(provenance.get("source_document_sha256")):
+            raise ValueError("Structure Inventory owner Intake source SHA-256 is missing or incorrectly labelled")
+    else:
+        raise ValueError(f"Structure Inventory source_type is unsupported: {source_type}")
 
 
 def create_selection_record(

@@ -2251,6 +2251,57 @@ def _semantic_component_context(
             "scope_error": f"{type(exc).__name__}: {exc}",
         }
 
+def _persist_finite_cluster_candidate_set(
+    run_root: str | Path,
+    candidate_pipeline_result: Mapping[str, Any] | None,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Validate and persist an unselected finite-cluster geometry sidecar.
+
+    This is a planning artifact only. It never invokes a Builder or selects a
+    candidate. The immutable filename and reference are bound to the engine's
+    candidate-set identity/SHA, independently of the legacy topology space.
+    """
+    if not isinstance(candidate_pipeline_result, Mapping):
+        return None, None
+    result = deepcopy(dict(candidate_pipeline_result))
+    raw_candidate_set = result.get("candidate_set")
+    if not isinstance(raw_candidate_set, Mapping):
+        return result, None
+
+    from .finite_cluster_candidates import validate_finite_cluster_candidate_set
+
+    candidate_set = dict(raw_candidate_set)
+    validate_finite_cluster_candidate_set(candidate_set)
+    candidate_set_sha = str(candidate_set.get("candidate_set_sha256") or "")
+    candidate_set_id = str(candidate_set.get("candidate_set_id") or "")
+    if len(candidate_set_sha) != 64 or not candidate_set_id:
+        raise ValueError(
+            "FINITE_CLUSTER candidate sidecar must carry its immutable candidate_set_id and SHA-256"
+        )
+
+    sidecar_directory = Path(run_root) / "candidate_sets"
+    sidecar_directory.mkdir(parents=True, exist_ok=True)
+    sidecar_path = sidecar_directory / f"{candidate_set_id}-{candidate_set_sha}.json"
+    artifact_sha = canonical_sha256(candidate_set)
+    write_immutable_json(sidecar_path, candidate_set)
+    sidecar_ref = {
+        "semantic_role": "FINITE_CLUSTER_GEOMETRY_CANDIDATES",
+        "candidate_set_id": candidate_set_id,
+        "candidate_set_sha256": candidate_set_sha,
+        "artifact_sha256": artifact_sha,
+        "path": str(sidecar_path),
+        "selection_status": str(
+            (candidate_set.get("shape_resolution") or {}).get("selection_status")
+            or "NOT_SELECTED"
+        ),
+        "scientific_approval": False,
+    }
+    result["candidate_set_sidecar_ref"] = sidecar_ref
+    result["candidate_set_sidecar_path"] = str(sidecar_path)
+    result["candidate_set_artifact_sha256"] = artifact_sha
+    return result, sidecar_ref
+
+
 def prepare_manifest_model_planning(
     pipeline, run_id: str, *, profile_path: str | Path | None = None,
     data_analysis_api=None, data_analysis_project_root: str | Path | None = None,
@@ -2426,6 +2477,16 @@ def prepare_manifest_model_planning(
     if not isinstance(planner_result, Mapping):
         raise TypeError("Task 2 ModelRecipe planner must return a Mapping")
     planner_result = dict(planner_result)
+    candidate_pipeline_result, candidate_set_sidecar_ref = _persist_finite_cluster_candidate_set(
+        run_root,
+        planner_result.get("candidate_pipeline_result"),
+    )
+    candidate_set_sidecar_path = (
+        candidate_pipeline_result.get("candidate_set_sidecar_path")
+        if isinstance(candidate_pipeline_result, Mapping) else None
+    )
+    if isinstance(candidate_pipeline_result, Mapping):
+        planner_result["candidate_pipeline_result"] = candidate_pipeline_result
     component_plan_result = planner_result.get("component_plan_result")
     if isinstance(component_plan_result, Mapping):
         component_plan_result = dict(component_plan_result)
@@ -2549,6 +2610,10 @@ def prepare_manifest_model_planning(
         "component_plan_sha256": (
             str(component_plan.get("plan_sha256"))
             if isinstance(component_plan, Mapping) else None
+        ),
+        "candidate_set_sidecar_ref": candidate_set_sidecar_ref,
+        "candidate_set_sidecar_path": (
+            str(candidate_set_sidecar_path) if candidate_set_sidecar_path is not None else None
         ),
         "semantic_provider": deepcopy(
             component_plan_result.get("provider") or {"status": "NOT_REQUESTED"}

@@ -301,6 +301,133 @@ def _fragment_first_operation_descriptors() -> list[dict[str, Any]]:
     return descriptors
 
 
+def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
+    """Versioned capability contracts for the existing finite-cluster route.
+
+    Planning is supported; materialization remains PLANNABLE_ONLY until a
+    selected geometry, source-compatible physical lattice and required
+    independent build/read-back validation are available.
+    """
+    return [
+        {
+            "schema_version": "1.0.0",
+            "capability_id": "structure.finite_cluster.ase_candidate_enumerator",
+            "capability_version": "1.0.0",
+            "operation_id": "enumerate_ase_cluster_candidates",
+            "operation_version": "1.0.0",
+            "operation_type": "geometry_candidate_enumeration",
+            "provider_id": "pymatgen_ase_candidate_engine",
+            "provider": "pymatgen Composition + ASE Icosahedron/Decahedron/Octahedron/Wulff count engine",
+            "model_families": ["FINITE_CLUSTER"],
+            "supported_elements": {"status": "NOT_ASSESSED", "elements": []},
+            "geometry_types": ["icosahedron", "decahedron", "octahedron", "wulff"],
+            "geometry_applicability_status": "NOT_ASSESSED",
+            "platform_applicability_status": "NOT_ASSESSED",
+            "input_contract": [
+                {
+                    "input_name": "cluster_formula_evidence",
+                    "data_type": "source_evidence_ref",
+                    "accepted_data_types": ["source_evidence_ref"],
+                    "required": True,
+                }
+            ],
+            "output_contract": [
+                {
+                    "output_name": "geometry_candidate_set",
+                    "data_type": "finite_cluster_candidate_set",
+                    "format_id": "application/vnd.pipeline.finite-cluster-candidate-set+json",
+                    "schema_version": "finite_cluster_candidate_set/1.0.0",
+                    "validator_operation_id": "validate_finite_cluster_candidate_set",
+                    "validator_status": "VERIFIED",
+                    "provenance_requirements": [
+                        "composition_source_sha256",
+                        "composition_evidence_id",
+                        "ase_version",
+                        "pymatgen_version",
+                        "constructor_parameters",
+                        "actual_atom_count",
+                        "candidate_sha256",
+                        "candidate_set_sha256",
+                    ],
+                }
+            ],
+            "dependencies": [
+                {"name": "ASE", "version": "3.30.0", "required": True, "status": "VERIFIED"},
+                {"name": "pymatgen", "version": "2026.10.24", "required": True, "status": "VERIFIED"},
+            ],
+            "source_evidence_refs": [],
+            "source_evidence_status": "NOT_PINNED",
+            "license_status": "VERIFIED",
+            "applicability_status": "NOT_ASSESSED",
+            "platforms": ["NOT_ASSESSED"],
+            "invariants": ["EXACT_REQUESTED_ATOM_COUNT", "EXACT_UNARY_COMPOSITION", "NO_AUTO_SELECTION"],
+            "limits": {"status": "BOUNDED_BY_FINITE_CLUSTER_CANDIDATE_SET_LIMITS"},
+            "required_limit_fields": ["max_target_atoms", "max_candidates", "max_constructor_calls"],
+            "known_failure_modes": ["FORMULA_EVIDENCE_MISSING", "ALLOY_ORDERING_UNRESOLVED", "OPTIONAL_DEPENDENCY_UNAVAILABLE"],
+            "integration_status": "PLANNABLE_ONLY",
+            "execution_status": "PLANNABLE_ONLY",
+            "reason": "The source-scoped candidate engine is integrated for planning. A geometry remains unselected; this operation never materializes coordinates or implies scientific approval.",
+        },
+        {
+            "schema_version": "1.0.0",
+            "capability_id": "structure.finite_cluster.ase_builder",
+            "capability_version": "1.0.0",
+            "operation_id": "build_finite_metal_cluster",
+            "operation_version": "1.0.0",
+            "operation_type": "structure_construction",
+            "provider_id": "ase_finite_metal_cluster",
+            "provider": "ASE native unary finite-metal-cluster constructors",
+            "model_families": ["FINITE_CLUSTER"],
+            "supported_elements": {"status": "NOT_ASSESSED", "elements": []},
+            "geometry_types": ["icosahedron", "decahedron", "octahedron", "wulff"],
+            "geometry_applicability_status": "NOT_ASSESSED",
+            "platform_applicability_status": "NOT_ASSESSED",
+            "input_contract": [
+                {
+                    "input_name": "geometry_candidate_set",
+                    "data_type": "finite_cluster_candidate_set",
+                    "accepted_data_types": ["finite_cluster_candidate_set"],
+                    "required": True,
+                }
+            ],
+            "output_contract": [
+                {
+                    "output_name": "candidate_structure",
+                    "data_type": "structure_candidate",
+                    "format_id": "application/vnd.pipeline.structure-candidate+json",
+                    "schema_version": "1.0.0",
+                    "validator_operation_id": "validate_finite_cluster_build_readback",
+                    "validator_status": "NOT_REGISTERED",
+                    "provenance_requirements": [
+                        "candidate_set_sha256",
+                        "selected_geometry_candidate_id",
+                        "operation_descriptor_ref",
+                        "vacuum_padding_per_side_angstrom",
+                        "output_structure_sha256",
+                        "actual_atom_count",
+                        "composition_readback",
+                    ],
+                }
+            ],
+            "dependencies": [
+                {"name": "ASE", "version": "3.30.0", "required": True, "status": "VERIFIED"}
+            ],
+            "source_evidence_refs": [],
+            "source_evidence_status": "NOT_PINNED",
+            "license_status": "VERIFIED",
+            "applicability_status": "NOT_ASSESSED",
+            "platforms": ["NOT_ASSESSED"],
+            "invariants": ["UNARY_COMPOSITION_ONLY", "NO_IMPLICIT_GEOMETRY_SELECTION", "ISOLATED_CLUSTER_ONLY"],
+            "limits": {"status": "NOT_DECLARED; materialization is plan-only"},
+            "required_limit_fields": ["max_atoms", "max_output_bytes"],
+            "known_failure_modes": ["GEOMETRY_NOT_SELECTED", "LATTICE_REFERENCE_PENDING", "ALLOY_ORDERING_UNRESOLVED"],
+            "integration_status": "PLANNABLE_ONLY",
+            "execution_status": "PLANNABLE_ONLY",
+            "reason": "The Builder is available through the existing Registry, but the Planner must not invoke it until one candidate has been selected and all required source-bound construction inputs are available.",
+        },
+    ]
+
+
 def plugin_routes() -> dict[str, dict[str, Any]]:
     """Return capability routes without silently substituting another algorithm."""
     import importlib.util
@@ -314,6 +441,7 @@ def plugin_routes() -> dict[str, dict[str, Any]]:
             "entrypoint": "build_finite_metal_cluster",
             "dependencies": ["ase>=3.23"],
             "reason": None if ase_available else "ASE is not installed.",
+            "operations": _finite_cluster_operation_descriptors(),
         },
         "molecule/conformer": {
             "status": "SUPPORTED" if rdkit_available and ase_available else "UNSUPPORTED",
@@ -378,15 +506,13 @@ def plugin_routes() -> dict[str, dict[str, Any]]:
 
 
 def structure_operation_descriptors(model_type: str | None = None) -> list[dict[str, Any]]:
-    """Query route capabilities and versioned operation policies through one registry API."""
+    """Query typed operation declarations from the existing structure plugin routes."""
     routes = plugin_routes()
-    selected: list[dict[str, Any]] = []
-    target_family: str | None = None
+    selected = []
     if model_type is None:
         route_values = routes.values()
     else:
         key = str(model_type).strip()
-        upper = key.upper().replace(" ", "_")
         aliases = {
             "COORDINATION_COMPLEX": "coordination complex / fragment workflow",
             "COORDINATION": "coordination complex / fragment workflow",
@@ -394,59 +520,14 @@ def structure_operation_descriptors(model_type: str | None = None) -> list[dict[
             "FINITE_METAL_CLUSTER": "finite metal cluster",
             "CLUSTER": "finite metal cluster",
         }
-        route_key = aliases.get(upper, key)
-        route = routes.get(route_key)
+        route = routes.get(aliases.get(key.upper(), key))
         route_values = [route] if isinstance(route, Mapping) else []
-        if route_key == "finite metal cluster":
-            target_family = "FINITE_CLUSTER"
-        elif route_key == "coordination complex / fragment workflow":
-            target_family = "COORDINATION_COMPLEX"
-        elif upper in {"MOLECULE", "CONFORMER", "CRYSTAL", "SURFACE", "SLAB", "ADSORPTION", "INTERFACE", "EXPLICIT_SOLVENT", "TRANSITION_STATE_PATH"}:
-            target_family = upper
-        else:
-            target_family = None
     for route in route_values:
         if not isinstance(route, Mapping):
             continue
         operations = route.get("operations")
         if isinstance(operations, list):
             selected.extend(dict(item) for item in operations if isinstance(item, Mapping))
-
-    # Versioned operation policies are exposed through this same public registry
-    # query. Historical descriptor versions remain loadable for pinned Recipes,
-    # while the current descriptor contributes the typed capability contract.
-    from .operation_policy import list_operation_descriptors
-    versioned = [
-        item for item in list_operation_descriptors()
-        if item.get("capability_id")
-        and (target_family is None if model_type is None else target_family in (item.get("model_families") or []))
-    ]
-    for descriptor in versioned:
-        identity = (
-            descriptor.get("capability_id"),
-            descriptor.get("capability_version"),
-            descriptor.get("operation_id"),
-            descriptor.get("provider_id"),
-        )
-        matches = [
-            index for index, item in enumerate(selected)
-            if (
-                item.get("capability_id"), item.get("capability_version"),
-                item.get("operation_id"), item.get("provider_id"),
-            ) == identity
-        ]
-        if not matches:
-            selected.append(dict(descriptor))
-            continue
-        for index in matches:
-            existing = selected[index]
-            for field in ("operation_id", "provider_id", "input_contract", "output_contract"):
-                if existing.get(field) != descriptor.get(field):
-                    raise ValueError(
-                        "registered route capability conflicts with its pinned operation descriptor: "
-                        f"{identity!r} ({field})"
-                    )
-            selected[index] = dict(descriptor)
     return selected
 
 

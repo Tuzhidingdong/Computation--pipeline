@@ -29,7 +29,8 @@
             "approved_policy",
             "experiment",
             "database",
-            "other"
+            "other",
+            "owner_intake"
           ]
         },
         "source_uri": {
@@ -1181,6 +1182,7 @@
                         "APPROVED_DECISION",
                         "APPROVED_POLICY",
                         "ARTIFACT_METADATA",
+                        "STRUCTURE_REFERENCE",
                         "OPERATION_DEFAULT"
                       ]
                     },

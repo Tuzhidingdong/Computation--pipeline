@@ -22,7 +22,7 @@ scientific model.
 | wulff | ase.cluster.wulff.wulff_construction | surfaces, surface_energies_ev_angstrom2, target_atom_count, lattice_structure, rounding |
 
 Every route additionally requires element, lattice_constant_angstrom, and
-vacuum_padding_per_side_angstrom. Lattice constants are never silently taken from ASE's element
+vacuum_angstrom. Lattice constants are never silently taken from ASE's element
 table. Wulff accepts only cubic fcc, bcc, or sc structures, requires one explicit
 surface-energy value per Miller surface, and makes the rounding behavior
 (closest, above, or below) explicit. The requested Wulff atom count is
@@ -49,7 +49,7 @@ construction-relevant excerpt, not a second or standalone Recipe schema:
       "element": "Cu",
       "number_of_shells": 2,
       "lattice_constant_angstrom": 3.615,
-      "vacuum_padding_per_side_angstrom": 5.0
+      "vacuum_angstrom": 5.0
     },
     "expected_artifacts": [
       "candidate_structure", "builder_provenance", "readback_validation"
@@ -83,18 +83,6 @@ IDs scoped to the generated candidate (candidate_id:atom:index); these are
 builder-local IDs, not source atom IDs. No bond graph or coordination topology
 is inferred. topology_status remains NOT_EVALUATED_BY_BUILDER,
 relaxation_status remains NOT_PERFORMED, and scientific_approval is false.
-
-## Versioned padding semantics
-
-The operation descriptor defaults to 15.0 Å per side for an isolated cluster.
-ASE Atoms.center(vacuum=value) places the same amount on all sides, so each
-cell dimension increases by 30.0 Å. This operational default is not a CORR
-scientific setting. The former 5.0 Å synthetic QA value was an explicit test,
-not project policy. The legacy vacuum_angstrom input alias remains accepted.
-
-This value is not used for periodic-cell dimensions, slab vacuum, or CP2K MT.
-The CP2K cell must independently satisfy the selected Poisson solver's
-electronic-density requirements.
 
 ## Tool / Skill assessment
 

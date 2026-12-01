@@ -36,6 +36,7 @@ _OPERATION_WHITELIST = frozenset({
     "validate_candidate_topology",
     "cluster_topology_consistent_candidates",
     "package_review_candidates",
+    "build_finite_metal_cluster",
 })
 _SHA_RE = re.compile(r"^[a-fA-F0-9]{64}$")
 _INJECTION_PATTERNS = (
@@ -540,6 +541,7 @@ def compile_component_plan(
     approved_decisions: Sequence[Mapping[str, Any]] = (),
     operation_descriptors: Sequence[Mapping[str, Any]] = (),
     transport: SemanticTransport | None = None,
+    require_topology: bool = True,
 ) -> dict[str, Any]:
     """Compile one selected target into ComponentPlan v1.0.0 without atomistic authority.
 
@@ -558,10 +560,29 @@ def compile_component_plan(
     project_run_id = str(project.get("project_run_id") or "")
     manifest_sha = str(project.get("manifest_sha256") or manifest_provenance.get("manifest_sha256") or "").lower()
     frozen_sha = str(project.get("frozen_docx_sha256") or manifest_provenance.get("frozen_docx_sha256") or "").lower()
+    source_document_sha = str(
+        project.get("source_document_sha256")
+        or manifest_provenance.get("source_document_sha256")
+        or frozen_sha
+    ).lower()
+    source_type = str(
+        project.get("source_type")
+        or manifest_provenance.get("source_type")
+        or "document"
+    )
 
     blockers: list[dict[str, Any]] = []
-    if not project_id or not project_run_id or not _is_sha(manifest_sha) or not _is_sha(frozen_sha):
-        blockers.append({"code": "SEMANTIC_INPUT_IDENTITY_INCOMPLETE", "message": "Project/Run and Manifest/Frozen DOCX SHA identity must be complete."})
+    if (
+        not project_id or not project_run_id or not _is_sha(manifest_sha)
+        or not _is_sha(source_document_sha)
+        or source_type not in {"document", "owner_intake"}
+        or (source_type == "document" and not _is_sha(frozen_sha))
+        or (source_type == "owner_intake" and frozen_sha)
+    ):
+        blockers.append({
+            "code": "SEMANTIC_INPUT_IDENTITY_INCOMPLETE",
+            "message": "Project/Run, Manifest SHA, source type and exact source-document SHA identity must be complete; Owner Intake must not be relabelled as Frozen DOCX.",
+        })
 
     inventory = context.get("structure_inventory")
     selection = context.get("structure_selection")
@@ -787,7 +808,14 @@ def compile_component_plan(
         str(item.get("operation_id")) for item in operation_descriptors
         if isinstance(item, Mapping) and item.get("operation_id") in _OPERATION_WHITELIST
     }
-    if not operation_ids:
+    operation_registry_pending = (
+        not operation_ids
+        and not require_topology
+        and str(target.get("model_family") or "").upper() in {
+            "FINITE_CLUSTER", "FINITE_METAL_CLUSTER", "CLUSTER",
+        }
+    )
+    if not operation_ids and not operation_registry_pending:
         blockers.append({
             "code": "SEMANTIC_OPERATION_REGISTRY_EMPTY",
             "message": "No currently registered operation descriptor matches the ComponentPlan operation whitelist.",
@@ -939,6 +967,14 @@ def compile_component_plan(
         composition = dict(raw_composition)
 
     uncertainty_slots = deepcopy(proposal.get("uncertainty_slots", []))
+    if operation_registry_pending:
+        uncertainty_slots.append({
+            "field_path": "construction.operation_descriptor",
+            "status": "PENDING",
+            "reason": "No versioned FINITE_CLUSTER operation descriptor is registered; the component remains plannable, but no construction DAG step or default parameter is inferred.",
+            "evidence_ids": [],
+            "required_to_proceed": False,
+        })
     role_value = str(target.get("role") or "") or None
     model_family = str(target.get("model_family") or "") or None
     if not composition:
@@ -965,7 +1001,7 @@ def compile_component_plan(
             "evidence_ids": [],
             "required_to_proceed": True,
         })
-    if not proposal.get("topology_intent"):
+    if require_topology and not proposal.get("topology_intent"):
         uncertainty_slots.append({
             "field_path": "topology_intent",
             "status": "MISSING",
@@ -1151,7 +1187,10 @@ def compile_component_plan(
         ],
         "provenance": {
             "project_id": project_id, "project_run_id": project_run_id,
-            "manifest_sha256": manifest_sha, "frozen_docx_sha256": frozen_sha,
+            "manifest_sha256": manifest_sha,
+            "frozen_docx_sha256": frozen_sha if source_type == "document" else None,
+            "source_document_sha256": source_document_sha,
+            "source_type": source_type,
             "profile_sha256": profile_sha, "inventory_sha256": inventory_sha,
             "selection_sha256": selection_sha,
             "input_context_sha256": canonical_sha256(input_payload),

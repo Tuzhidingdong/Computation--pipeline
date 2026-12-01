@@ -947,8 +947,14 @@ def _execute_model_recipe_dag(
             if input_name in arguments and arguments[input_name] != record:
                 raise ValueError(f"input binding {input_name!r} conflicts with an explicit step parameter")
             arguments[input_name] = dict(record)
+        operation = str(step["operation_id"])
+        builder_arguments, mapping_error = _map_builder_arguments(
+            operation, arguments, step.get("operation_descriptor_ref")
+        )
+        if mapping_error or not isinstance(builder_arguments, Mapping):
+            raise ValueError(mapping_error or "Builder arguments could not be mapped")
         return MODEL_PLUGIN_REGISTRY.invoke(
-            str(step["operation_id"]), arguments, output_dir=step_dir
+            operation, dict(builder_arguments), output_dir=step_dir
         )
 
     def invoke_validator(output_binding, output_record, step_dir):
