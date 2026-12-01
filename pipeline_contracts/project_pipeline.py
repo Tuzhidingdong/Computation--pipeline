@@ -94,6 +94,176 @@ def _retained_manifest_source(
     return source_type, source_path, actual_sha
 
 
+
+
+def _build_model_recipe_external_inputs(
+    recipe: Mapping[str, Any],
+    *,
+    project_run_id: str,
+    manifest: Mapping[str, Any],
+    ingest_outputs: Mapping[str, Any],
+    evidence_review_outputs: Mapping[str, Any],
+    planning_input: Mapping[str, Any],
+    data_analysis_api,
+    data_analysis_project_root: str | Path | None,
+) -> dict[str, dict[str, Any]]:
+    """Resolve the exact #170 DAG external EvidenceRef and Data_analysis inputs for one Run."""
+    if recipe.get("schema_version") != "1.1.0":
+        raise ValueError("typed DAG external inputs are only built for ModelRecipe 1.1.0")
+    if str(recipe.get("project_run_id") or "") != project_run_id:
+        raise ValueError("ModelRecipe project_run_id does not match the executing Project Run")
+    project = planning_input.get("project") if isinstance(planning_input.get("project"), Mapping) else {}
+    if str(project.get("project_run_id") or "") != project_run_id:
+        raise ValueError("Manifest Planning Input belongs to a different Project Run")
+
+    source_type, source_path, source_sha = _retained_manifest_source(manifest, ingest_outputs)
+    reviewed_type = str(evidence_review_outputs.get("evidence_review_source_type") or "")
+    reviewed_sha = str(evidence_review_outputs.get("evidence_review_source_sha256") or "").lower()
+    if reviewed_type != source_type or reviewed_sha != source_sha:
+        raise ValueError("completed Evidence Review does not pin the same retained source type/SHA as this Run")
+
+    raw_evidence_refs = recipe.get("source_evidence_refs")
+    if not isinstance(raw_evidence_refs, list):
+        raise ValueError("ModelRecipe source_evidence_refs must be an array")
+    evidence_by_id: dict[str, dict[str, Any]] = {}
+    for ref in raw_evidence_refs:
+        if not isinstance(ref, Mapping):
+            raise ValueError("ModelRecipe source_evidence_refs contains a malformed EvidenceRef")
+        evidence_id = str(ref.get("evidence_id") or "")
+        if not evidence_id:
+            raise ValueError("ModelRecipe EvidenceRef has no evidence_id")
+        if evidence_id in evidence_by_id and evidence_by_id[evidence_id] != dict(ref):
+            raise ValueError(f"ModelRecipe EvidenceRef ID {evidence_id!r} is ambiguous")
+        evidence_by_id[evidence_id] = dict(ref)
+
+    raw_planning_refs = planning_input.get("evidence_refs")
+    if not isinstance(raw_planning_refs, list):
+        raise ValueError("same-Run Manifest Planning Input has no EvidenceRef array")
+    planning_evidence_by_id = {
+        str(ref.get("evidence_id")): dict(ref)
+        for ref in raw_planning_refs
+        if isinstance(ref, Mapping) and ref.get("evidence_id")
+    }
+
+    artifact_by_id: dict[str, dict[str, Any]] = {}
+    for key in ("input_artifact_refs", "source_artifact_refs"):
+        values = recipe.get(key) or []
+        if not isinstance(values, list):
+            raise ValueError(f"ModelRecipe {key} must be an array")
+        for ref in values:
+            if not isinstance(ref, Mapping):
+                raise ValueError(f"ModelRecipe {key} contains a malformed ObjectRef")
+            artifact_id = str(ref.get("object_id") or "")
+            if not artifact_id:
+                raise ValueError(f"ModelRecipe {key} contains an ObjectRef without object_id")
+            if ref.get("object_type") != "DataAnalysisArtifact":
+                raise ValueError(f"ModelRecipe Artifact {artifact_id!r} is not a DataAnalysisArtifact ObjectRef")
+            if artifact_id in artifact_by_id and artifact_by_id[artifact_id] != dict(ref):
+                raise ValueError(f"conflicting ModelRecipe Artifact ObjectRefs share object_id {artifact_id!r}")
+            artifact_by_id[artifact_id] = dict(ref)
+
+    bindings: dict[tuple[str, str], dict[str, Any]] = {}
+    steps = recipe.get("construction_steps")
+    if not isinstance(steps, list) or not steps:
+        raise ValueError("ModelRecipe 1.1.0 requires a non-empty construction_steps array")
+    for step in steps:
+        if not isinstance(step, Mapping):
+            raise ValueError("ModelRecipe construction_steps contains a malformed step")
+        input_bindings = step.get("input_bindings") or []
+        if not isinstance(input_bindings, list):
+            raise ValueError(f"{step.get('step_id')}: input_bindings must be an array")
+        for binding in input_bindings:
+            if not isinstance(binding, Mapping):
+                raise ValueError(f"{step.get('step_id')}: input binding must be an object")
+            kind = str(binding.get("source_kind") or "")
+            if kind not in {"MANIFEST_EVIDENCE", "DATA_ANALYSIS_ARTIFACT"}:
+                continue
+            source_ref = str(binding.get("source_ref") or "")
+            if not source_ref:
+                raise ValueError(f"{step.get('step_id')}: external input source_ref is missing")
+            key = (kind, source_ref)
+            contract = {
+                "data_type": str(binding.get("data_type") or ""),
+                "format_id": str(binding.get("expected_format_id") or ""),
+                "schema_version": binding.get("expected_schema_version"),
+                "expected_sha256": str(binding.get("expected_sha256") or "").lower(),
+            }
+            if not contract["data_type"] or not contract["format_id"]:
+                raise ValueError(f"{step.get('step_id')}: external input requires declared data_type and expected_format_id")
+            if key in bindings and bindings[key] != contract:
+                raise ValueError(f"external source {source_ref!r} has conflicting DAG input contracts")
+            bindings[key] = contract
+
+    external_inputs: dict[str, dict[str, Any]] = {}
+    for (kind, source_ref), contract in bindings.items():
+        if kind == "MANIFEST_EVIDENCE":
+            ref = evidence_by_id.get(source_ref)
+            planning_ref = planning_evidence_by_id.get(source_ref)
+            if ref is None or planning_ref is None or ref != planning_ref:
+                raise ValueError(f"Manifest EvidenceRef {source_ref!r} is not present unchanged in both the ModelRecipe and same-Run Planning Input")
+            if (str(ref.get("source_type") or "") != source_type
+                    or str(ref.get("source_sha256") or "").lower() != source_sha
+                    or not isinstance(ref.get("locator"), Mapping)
+                    or not ref["locator"].get("kind") or ref["locator"].get("value") in (None, "")):
+                raise ValueError(f"Manifest EvidenceRef {source_ref!r} does not pin the exact retained {source_type} source and a usable locator")
+            if contract["expected_sha256"] and contract["expected_sha256"] != source_sha:
+                raise ValueError(f"Manifest EvidenceRef {source_ref!r} differs from the DAG's expected source SHA-256")
+            external_inputs[source_ref] = {
+                "verified": True,
+                "evidence_id": source_ref,
+                "project_run_id": project_run_id,
+                "source_type": source_type,
+                "source_uri": str(ref.get("source_uri") or source_path.name),
+                "source_sha256": source_sha,
+                "sha256": source_sha,
+                "locator": deepcopy(dict(ref["locator"])),
+                "path": str(source_path),
+                "data_type": contract["data_type"],
+                "format_id": contract["format_id"],
+                "schema_version": str(contract["schema_version"] or "1.0.0"),
+            }
+            continue
+
+        ref = artifact_by_id.get(source_ref)
+        if ref is None:
+            raise ValueError(f"Data_analysis Artifact {source_ref!r} is not declared in this Run's ModelRecipe")
+        artifact_sha = str(ref.get("sha256") or "").lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", artifact_sha):
+            raise ValueError(f"Data_analysis Artifact {source_ref!r} has no valid SHA-256")
+        if contract["expected_sha256"] and contract["expected_sha256"] != artifact_sha:
+            raise ValueError(f"Data_analysis Artifact {source_ref!r} differs from the DAG's expected SHA-256")
+        ref_run = str(ref.get("project_run_id") or "")
+        if ref_run and ref_run != project_run_id:
+            raise ValueError(f"Data_analysis Artifact {source_ref!r} is explicitly owned by another Project Run")
+        if data_analysis_project_root is None:
+            raise ValueError("the existing Data_analysis project root is required to resolve ModelRecipe Artifact inputs")
+        if not callable(getattr(data_analysis_api, "resolve_artifact_path", None)):
+            raise ValueError("Data_analysis resolve_artifact_path API is required for ModelRecipe Artifact inputs")
+        artifact_root = Path(data_analysis_project_root).expanduser().resolve(strict=True)
+        raw_path = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), source_ref)).expanduser()
+        if raw_path.is_symlink():
+            raise ValueError(f"Data_analysis Artifact {source_ref!r} resolved to a symlink")
+        artifact_path = raw_path.resolve(strict=True)
+        if not artifact_path.is_file() or _sha256(artifact_path).lower() != artifact_sha:
+            raise ValueError(f"Data_analysis Artifact {source_ref!r} bytes do not match the immutable ModelRecipe ObjectRef SHA")
+        external_inputs[source_ref] = {
+            "verified": True,
+            "artifact_id": source_ref,
+            "object_type": "DataAnalysisArtifact",
+            "project_run_id": project_run_id,
+            "sha256": artifact_sha,
+            "path": str(artifact_path),
+            "uri": artifact_path.as_uri(),
+            "artifact_schema_version": str(ref.get("schema_version") or ""),
+            "artifact_format_id": ref.get("format_id"),
+            "data_type": contract["data_type"],
+            "format_id": contract["format_id"],
+            "schema_version": str(contract["schema_version"] or ref.get("schema_version") or "1.0.0"),
+        }
+
+    return external_inputs
+
+
 def _write_json(path: str | Path, payload: Any) -> Path:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
