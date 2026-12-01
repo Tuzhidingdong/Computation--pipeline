@@ -199,6 +199,7 @@ def test_profile_conflicts_are_retained_by_field_and_scope_without_copying_profi
     profile = {
         "project_id": "demo-project",
         "profile_version": "3.0.0",
+        "source_path": "profile.json",
         "values": {
             "systems": {
                 "alpha": {"cutoff": 350},
@@ -224,6 +225,8 @@ def test_profile_conflicts_are_retained_by_field_and_scope_without_copying_profi
     # Preserve the legacy aliases for each field's single, unambiguous scope.
     assert rows["systems.alpha.cutoff"]["profile_value"] == 350
     assert rows["systems.beta.cutoff"]["profile_value"] == 400
+    assert rows["systems.alpha.cutoff"]["profile_source"] == "profile.json"
+    assert rows["systems.beta.cutoff"]["profile_source"] == "profile.json"
     assert all(claim["source_type"] == "owner_intake" for claim in result.manifest["claims"])
     assert result.manifest["profile_field_provenance"]["systems.alpha.cutoff"]["source_kind"] == "profile"
 
@@ -546,6 +549,7 @@ def test_profile_value_compatibility_projection_does_not_collapse_multiple_scope
     assert conflicts == []
     assert result["status"] == "multi_scope"
     assert result["profile_value"] is None
+    assert result["profile_source"] is None
     assert [
         row["profile_values"]
         for row in result["scoped_reconciliation"]
