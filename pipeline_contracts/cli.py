@@ -637,10 +637,13 @@ def main(argv=None, *, intake_adapter_registry=None):
             )
         except (OSError, ValueError, TypeError, KeyError) as exc:
             return _generic_cli_error("TEMPLATE_INPUT_ERROR", exc)
+        rendered_bytes = rendered.encode("utf-8")
         try:
             target = Path(args.output).expanduser().resolve()
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(rendered, encoding="utf-8")
+            # Write the exact bytes that are hashed below. Path.write_text() uses
+            # platform text-mode newline translation on Windows (LF -> CRLF).
+            target.write_bytes(rendered_bytes)
         except (OSError, ValueError) as exc:
             return _generic_cli_error("OUTPUT_ERROR", exc, exit_code=1)
         _emit_json({
@@ -650,7 +653,7 @@ def main(argv=None, *, intake_adapter_registry=None):
             "schema_pack_version": schema_pack.schema_pack_version,
             "project_id": project_profile.get("project_id") if project_profile else None,
             "profile_version": project_profile.get("profile_version") if project_profile else None,
-            "template_sha256": hashlib.sha256(rendered.encode("utf-8")).hexdigest(),
+            "template_sha256": hashlib.sha256(rendered_bytes).hexdigest(),
             "diagnostics": [],
         })
         return 0
