@@ -484,6 +484,18 @@ def test_generic_compiler_accepts_second_pack_and_preserves_existing_manifest_co
     assert all(item["source_type"] == "owner_intake" for item in manifest["evidence"])
     assert all(item["source_sha256"] == source_sha for item in manifest["evidence"])
     assert all(item["source"]["line"] > 0 for item in manifest["evidence"])
+    evidence_by_path = {item["field_path"]: item for item in manifest["evidence"]}
+    for field_path, expected_line in (
+        ("task.kind", 9),
+        ("task.label", 10),
+        ("grid.shape", 15),
+        ("grid.axis_labels", 16),
+        ("grid.unit", 17),
+        ("execution.mode", 20),
+        ("outputs.formats", 23),
+    ):
+        assert evidence_by_path[field_path]["source"]["line"] == expected_line
+        assert evidence_by_path[field_path]["source_sha256"] == source_sha
     reconciliation = {item["field"]: item for item in manifest["profile_reconciliation"]}
     assert reconciliation["task.label"]["status"] == "conflict"
     assert reconciliation["task.profile_tag"]["status"] == "profile_only"
@@ -508,3 +520,9 @@ def test_generic_compiler_accepts_second_pack_and_preserves_existing_manifest_co
     )
     serialized = json.dumps(manifest)
     assert "Cu-20" not in serialized and "SnCu-20" not in serialized and "retain_all_six" not in serialized
+    round_trip = json.loads(json.dumps(manifest, ensure_ascii=False, sort_keys=True))
+    assert canonical_sha256(round_trip) == canonical_sha256(manifest)
+    assert round_trip["intake_source"]["sha256"] == source_sha
+    round_trip_evidence = {item["field_path"]: item for item in round_trip["evidence"]}
+    assert round_trip_evidence["grid.shape"]["source"]["line"] == 15
+    assert round_trip_evidence["grid.shape"]["source_sha256"] == source_sha
