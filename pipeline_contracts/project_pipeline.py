@@ -2974,16 +2974,24 @@ class ProjectPipeline:
             expected_validator_receipt_file_sha256=expected_validator_receipt_file_sha256,
         )
 
+        def safe_consumer_path(relative_value: str, label: str) -> Path:
+            relative_path = Path(relative_value)
+            if relative_path.is_absolute() or ".." in relative_path.parts:
+                raise ValueError(f"{label} must be a contained Project Run-relative path")
+            current = target_root
+            for part in relative_path.parts:
+                current = current / part
+                if current.is_symlink():
+                    raise ValueError(f"{label} and its parent directories must not be symlinks")
+            resolved = current.resolve()
+            try:
+                resolved.relative_to(target_root)
+            except ValueError as exc:
+                raise ValueError(f"{label} escapes the consumer Project Run") from exc
+            return resolved
+
         relative_structure = str(import_record["consumer"]["imported_structure_relative_path"])
-        raw_destination = target_root / relative_structure
-        if raw_destination.is_symlink():
-            raise ValueError("consumer prebuilt structure destination must not be a symlink")
-        for parent in raw_destination.parents:
-            if parent == target_root.parent:
-                break
-            if parent.is_symlink():
-                raise ValueError("consumer prebuilt structure parent must not be a symlink")
-        destination = raw_destination.resolve()
+        destination = safe_consumer_path(relative_structure, "consumer prebuilt structure")
         try:
             destination.relative_to(target_root)
         except ValueError as exc:
@@ -3005,7 +3013,8 @@ class ProjectPipeline:
             temporary.replace(destination)
             destination.chmod(0o444)
 
-        record_path = target_root / "prebuilt_candidate_imports" / candidate_id / "import_record.json"
+        record_relative = f"prebuilt_candidate_imports/{candidate_id}/import_record.json"
+        record_path = safe_consumer_path(record_relative, "prebuilt import record")
         record_path.parent.mkdir(parents=True, exist_ok=True)
         serialized_record = json.dumps(import_record, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
         if record_path.is_symlink():
@@ -3019,7 +3028,8 @@ class ProjectPipeline:
         self.lifecycle.record_prebuilt_candidate_import(run_id, candidate_id, import_record)
 
         review_record = build_prebuilt_candidate_review(import_record)
-        review_path = target_root / "prebuilt_candidate_reviews" / f"{candidate_id}.json"
+        review_relative = f"prebuilt_candidate_reviews/{candidate_id}.json"
+        review_path = safe_consumer_path(review_relative, "prebuilt candidate Review")
         review_path.parent.mkdir(parents=True, exist_ok=True)
         serialized_review = json.dumps(review_record, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
         if review_path.is_symlink():
