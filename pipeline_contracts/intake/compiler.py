@@ -336,6 +336,18 @@ def _validate_object(
         raise IntakeCompilationError(
             f"object field {path} at line {line} contains unknown members: {', '.join(unknown)}"
         )
+    constraints = spec.get("constraints")
+    if isinstance(constraints, Mapping):
+        minimum = constraints.get("min_properties")
+        maximum = constraints.get("max_properties")
+        if minimum is not None and len(value) < minimum:
+            raise IntakeCompilationError(
+                f"object field {path} at line {line} has fewer than {minimum} properties"
+            )
+        if maximum is not None and len(value) > maximum:
+            raise IntakeCompilationError(
+                f"object field {path} at line {line} has more than {maximum} properties"
+            )
     result: dict[str, Any] = {}
     for key, item in value.items():
         child_spec = properties[key]
@@ -343,6 +355,18 @@ def _validate_object(
             raise IntakeCompilationError(f"object member schema for {path}.{key} is malformed")
         result[str(key)], _ = _coerce_value(f"{path}.{key}", item, child_spec, line)
     return result, None
+
+
+def _array_item_valid(value: Any, item_type: str) -> bool:
+    if item_type == "string":
+        return isinstance(value, str)
+    if item_type == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if item_type == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
+    if item_type == "boolean":
+        return isinstance(value, bool)
+    return item_type == "object" and isinstance(value, Mapping)
 
 
 def _coerce_value(
@@ -372,17 +396,31 @@ def _coerce_value(
     elif kind == "boolean":
         valid = isinstance(value, bool)
     elif kind in {"string_array", "array<string>"}:
-        valid = isinstance(value, list) and all(isinstance(item, str) for item in value)
+        valid = isinstance(value, list) and all(_array_item_valid(item, "string") for item in value)
     elif kind in {"integer_array", "array<integer>"}:
-        valid = isinstance(value, list) and all(
-            isinstance(item, int) and not isinstance(item, bool) for item in value
-        )
+        valid = isinstance(value, list) and all(_array_item_valid(item, "integer") for item in value)
     elif kind in {"number_array", "array<number>"}:
-        valid = isinstance(value, list) and all(
-            isinstance(item, (int, float)) and not isinstance(item, bool) for item in value
-        )
+        valid = isinstance(value, list) and all(_array_item_valid(item, "number") for item in value)
+    elif kind == "boolean_array":
+        valid = isinstance(value, list) and all(_array_item_valid(item, "boolean") for item in value)
     elif kind in {"array", "list"}:
         valid = isinstance(value, list)
+        item_type = spec.get("items_type")
+        if valid and item_type:
+            invalid_indexes = [
+                index for index, item in enumerate(value)
+                if not _array_item_valid(item, str(item_type))
+            ]
+            if invalid_indexes:
+                raise IntakeCompilationError(
+                    f"invalid item type for {path} at line {line}; "
+                    f"expected {item_type} at indexes {invalid_indexes}"
+                )
+            if item_type == "object":
+                value = [
+                    _validate_object(item, f"{path}[{index}]", spec, line)[0]
+                    for index, item in enumerate(value)
+                ]
     elif kind == "object":
         return _validate_object(value, path, spec, line)
     else:
@@ -396,7 +434,7 @@ def _coerce_value(
     unit: str | None = str(declared_unit) if isinstance(declared_unit, str) and declared_unit else None
     if actual_unit:
         candidates = [declared_unit] if isinstance(declared_unit, str) else []
-        if isinstance(allowed_units, list):
+        if isinstance(allowed_units, (list, tuple)):
             candidates.extend(item for item in allowed_units if isinstance(item, str))
         if not candidates:
             raise IntakeCompilationError(
@@ -408,24 +446,26 @@ def _coerce_value(
                 f"invalid unit '{actual_unit}' for {path} at line {line}; expected one of: {expected_text}"
             )
         unit = actual_unit
-    elif isinstance(allowed_units, list) and allowed_units and unit:
+    elif isinstance(allowed_units, (list, tuple)) and allowed_units and unit:
         if not any(_normalise_unit(unit) == _normalise_unit(str(item)) for item in allowed_units):
             raise IntakeCompilationError(f"declared unit '{unit}' is not allowed for {path}")
 
     allowed = _constraint(spec, "allowed_values", _constraint(spec, "enum"))
     if allowed is not None:
-        if not isinstance(allowed, list):
-            raise IntakeCompilationError(f"allowed_values for {path} must be a list")
+        if not isinstance(allowed, (list, tuple)):
+            raise IntakeCompilationError(f"allowed_values for {path} must be an array")
         if value not in allowed:
             raise IntakeCompilationError(
-                f"invalid value for {path} at line {line}; allowed values are {allowed!r}"
+                f"invalid value for {path} at line {line}; allowed values are {list(allowed)!r}"
             )
 
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         if not math.isfinite(float(value)):
             raise IntakeCompilationError(f"non-finite number for {path} at line {line}")
-        minimum = _constraint(spec, "minimum", _constraint(spec, "min"))
-        maximum = _constraint(spec, "maximum", _constraint(spec, "max"))
+        constraints = spec.get("constraints")
+        constraints = constraints if isinstance(constraints, Mapping) else {}
+        minimum = _constraint(spec, "minimum", _constraint(spec, "min", constraints.get("minimum")))
+        maximum = _constraint(spec, "maximum", _constraint(spec, "max", constraints.get("maximum")))
         exclusive_minimum = _constraint(spec, "exclusive_minimum")
         exclusive_maximum = _constraint(spec, "exclusive_maximum")
         if minimum is not None and value < minimum:
@@ -436,6 +476,23 @@ def _coerce_value(
             raise IntakeCompilationError(f"value for {path} at line {line} must be greater than {exclusive_minimum}")
         if exclusive_maximum is not None and value >= exclusive_maximum:
             raise IntakeCompilationError(f"value for {path} at line {line} must be less than {exclusive_maximum}")
+
+    constraints = spec.get("constraints")
+    constraints = constraints if isinstance(constraints, Mapping) else {}
+    if isinstance(value, str):
+        minimum_length = constraints.get("min_length")
+        maximum_length = constraints.get("max_length")
+        if minimum_length is not None and len(value) < minimum_length:
+            raise IntakeCompilationError(f"value for {path} at line {line} is shorter than {minimum_length} characters")
+        if maximum_length is not None and len(value) > maximum_length:
+            raise IntakeCompilationError(f"value for {path} at line {line} is longer than {maximum_length} characters")
+    if isinstance(value, list):
+        minimum_items = constraints.get("min_items")
+        maximum_items = constraints.get("max_items")
+        if minimum_items is not None and len(value) < minimum_items:
+            raise IntakeCompilationError(f"value for {path} at line {line} has fewer than {minimum_items} items")
+        if maximum_items is not None and len(value) > maximum_items:
+            raise IntakeCompilationError(f"value for {path} at line {line} has more than {maximum_items} items")
     return value, unit
 
 
