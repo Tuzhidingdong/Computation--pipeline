@@ -3113,6 +3113,7 @@ class ProjectPipeline:
                     "EVIDENCE_REVIEW_BLOCKED",
                     stage="EVIDENCE_REVIEW",
                     evidence_review=evidence_review,
+                    diagnostics=list(evidence_review.get("diagnostics") or []),
                     planning=planning_flow.get("planning"),
                     planning_input_path=planning_flow.get("planning_input_path"),
                     planning_input_sha256=planning_flow.get("planning_input_sha256"),
