@@ -2468,7 +2468,59 @@ def prepare_manifest_model_planning(
             "no_artifact_registered": True,
             "workflow_created": False,
         }
+    if selected_target_id:
+        active_keys = {
+            (str(row.get("target_id") or ""), str(row.get("field_path") or ""))
+            for row in active_owner_rows
+        }
+        expired_current = [
+            row for row in owner_rows
+            if isinstance(row, Mapping)
+            and row.get("status") == "EXPIRED"
+            and str(row.get("target_id") or "") == selected_target_id
+            and (selected_target_id, str(row.get("field_path") or "")) not in active_keys
+        ]
+        if expired_current:
+            return {
+                "status": "BLOCKED",
+                "stage": "OWNER_DECISION_VALIDATION",
+                "diagnostics": [{
+                    "code": "OWNER_DECISION_EXPIRED",
+                    "decision_record_id": row.get("decision_record_id"),
+                    "decision_key": row.get("field_path"),
+                    "target_id": selected_target_id,
+                    "expires_at": row.get("expires_at"),
+                } for row in expired_current],
+                "planning_input": planning_input,
+                "no_builder_invoked": True,
+                "no_artifact_registered": True,
+                "workflow_created": False,
+            }
     if active_owner_rows:
+        expected_context_refs = [
+            {
+                "ref_type": "PROJECT_RUN_MANIFEST",
+                "project_id": project_id,
+                "project_run_id": run_id,
+                "sha256": str(provenance.get("manifest_sha256") or "").lower(),
+            },
+            {
+                "ref_type": "STRUCTURE_INVENTORY",
+                "project_run_id": run_id,
+                "sha256": str((target_scope.get("inventory") or {}).get("inventory_sha256") or ""),
+            },
+            {
+                "ref_type": "STRUCTURE_SELECTION",
+                "project_run_id": run_id,
+                "sha256": str((target_scope.get("selection") or {}).get("selection_sha256") or ""),
+            },
+            {"ref_type": "TARGET", "project_run_id": run_id, "target_id": selected_target_id},
+        ]
+        source_refs_by_id = {
+            str(item.get("evidence_id")): dict(item)
+            for item in planning_input.get("evidence_refs", [])
+            if isinstance(item, Mapping) and item.get("evidence_id")
+        }
         for owner_row in active_owner_rows:
             if str(owner_row.get("target_id") or "") != selected_target_id:
                 return {
@@ -2494,13 +2546,12 @@ def prepare_manifest_model_planning(
                     "no_builder_invoked": True, "no_artifact_registered": True,
                     "workflow_created": False,
                 }
-            source_ids = {
-                str(item.get("evidence_id")) for item in planning_input.get("evidence_refs", [])
-                if isinstance(item, Mapping) and item.get("evidence_id")
-            }
+            stored_source_refs = owner_row.get("source_refs") or []
             if any(
-                not isinstance(ref, Mapping) or str(ref.get("evidence_id") or "") not in source_ids
-                for ref in owner_row.get("source_refs", [])
+                not isinstance(ref, Mapping)
+                or str(ref.get("evidence_id") or "") not in source_refs_by_id
+                or canonical_sha256(source_refs_by_id[str(ref.get("evidence_id"))]) != canonical_sha256(dict(ref))
+                for ref in stored_source_refs
             ):
                 return {
                     "status": "BLOCKED", "stage": "OWNER_DECISION_VALIDATION",
@@ -2510,6 +2561,19 @@ def prepare_manifest_model_planning(
                     }],
                     "planning_input": planning_input,
                     "no_builder_invoked": True, "no_artifact_registered": True,
+                    "workflow_created": False,
+                }
+            if canonical_sha256(owner_row.get("context_refs") or []) != canonical_sha256(expected_context_refs):
+                return {
+                    "status": "BLOCKED", "stage": "OWNER_DECISION_VALIDATION",
+                    "diagnostics": [{
+                        "code": "OWNER_DECISION_CONTEXT_MISMATCH",
+                        "decision_record_id": owner_row.get("decision_record_id"),
+                        "message": "Manifest, Inventory, Selection or target context changed after the Owner decision was recorded.",
+                    }],
+                    "planning_input": planning_input,
+                    "no_builder_invoked": True,
+                    "no_artifact_registered": True,
                     "workflow_created": False,
                 }
             owner_decisions.append(dict(decision_record))
