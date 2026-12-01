@@ -1046,7 +1046,23 @@ def test_owner_intake_project_run_reaches_finite_cluster_candidate_planner_after
                 print("SEMANTIC_INPUT_SIZE_DIAGNOSTICS=" + json.dumps(blocker.get("details", {}), sort_keys=True))
         assert planner["provenance"]["source_type"] == "owner_intake"
         assert planner["provenance"]["frozen_docx_sha256"] is None
-        assert result["status"] == "PLANNABLE_WITH_UNRESOLVED_CANDIDATES"
+        assert result["status"] == "PLANNABLE_WITH_UNRESOLVED_CANDIDATES", {
+            "result_status": result.get("status"),
+            "planner_status": planner.get("status"),
+            "recipe_status": (planner.get("model_recipe") or {}).get("status"),
+            "evidence_gaps": planner.get("evidence_gaps"),
+            "implementation_gaps": planner.get("implementation_gaps"),
+            "component_plan_status": planner.get("component_plan_status"),
+            "component_plan_blockers": (planner.get("component_plan_result") or {}).get("blockers"),
+            "candidate_status": candidate_pipeline.get("status"),
+            "candidate_blockers": candidate_pipeline.get("blockers"),
+            "candidate_set": {
+                "status": (candidate_pipeline.get("candidate_set") or {}).get("status"),
+                "scientific_approval": (candidate_pipeline.get("candidate_set") or {}).get("scientific_approval"),
+                "shape_resolution": (candidate_pipeline.get("candidate_set") or {}).get("shape_resolution"),
+                "count": len((candidate_pipeline.get("candidate_set") or {}).get("geometry_candidates") or []),
+            },
+        }
         assert candidate_pipeline["status"] == "CANDIDATES_READY_SHAPE_UNRESOLVED"
         assert candidate_pipeline["lattice_reference_input"] is None
         assert candidate_pipeline["lattice_reference_result"]["status"] != "RESOLVED"
