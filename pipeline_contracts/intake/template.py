@@ -7,7 +7,6 @@ project-specific code.
 from __future__ import annotations
 
 import json
-import math
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -54,10 +53,20 @@ def _field_entries(schema_pack: Any) -> list[dict[str, Any]]:
     raw_fields = _get(schema_pack, "fields", "field_specs")
     if isinstance(raw_fields, Mapping):
         source = []
+        names = (
+            "field_path", "path", "type", "description", "description_zh", "unit",
+            "allowed_values", "enum", "constraints", "validation", "items",
+            "scope_dimensions", "applicability", "applicability_predicate", "applies_when",
+            "stage", "missing_behavior", "owner_confirmation_required",
+            "object_schema", "object_schema_status", "schema",
+        )
         for path, spec in raw_fields.items():
-            if not isinstance(spec, Mapping):
+            if isinstance(spec, Mapping):
+                item = dict(spec)
+            else:
+                item = {name: getattr(spec, name) for name in names if hasattr(spec, name)}
+            if not item:
                 raise TypeError(f"schema field {path!r} must be a mapping or field-spec object")
-            item = dict(spec)
             item.setdefault("field_path", str(path))
             source.append(item)
     elif isinstance(raw_fields, Sequence) and not isinstance(raw_fields, (str, bytes)):
@@ -84,10 +93,10 @@ def _field_entries(schema_pack: Any) -> list[dict[str, Any]]:
             item = dict(raw)
         else:
             names = (
-                "type", "description", "unit", "allowed_values", "constraints",
-                "scope_dimensions", "applicability", "applicability_predicate",
-                "stage", "missing_behavior", "owner_confirmation_required",
-                "object_schema", "object_schema_status",
+                "type", "description", "description_zh", "unit", "allowed_values", "enum",
+                "constraints", "validation", "items", "scope_dimensions", "applicability",
+                "applicability_predicate", "applies_when", "stage", "missing_behavior",
+                "owner_confirmation_required", "object_schema", "object_schema_status", "schema",
             )
             item = {name: getattr(raw, name) for name in names if hasattr(raw, name)}
         item["field_path"] = path
