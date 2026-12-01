@@ -13,9 +13,9 @@ A finite-cluster formula, shape, or construction parameter is projected only whe
 3. Every claim EvidenceRef is present in both the current planning input and that selected target's EvidenceRef set, is schema-valid, and has its own source SHA, source URI, and explicit locator.
 4. Owner Intake evidence is bound to the retained Owner Intake source SHA. A secondary Frozen DOCX is eligible only when its own EvidenceRef (including its own SHA and locator) is present in the same Run and selected target. No evidence is borrowed from another Run or from an unreferenced document.
 
-The existing strict formula parser is reused with explicit `cluster` scope. A literal such as `Cu13` may yield the source fact `{"Cu": 13}`; the unary element may be projected as `Cu`. An Inventory composition is not used as a substitute when the selected target has no qualifying formula claim or when its strict formula parse conflicts with the Inventory value.
+The existing strict formula parser is reused with explicit `cluster` scope. A literal such as `Cu13` may yield the source fact `{"Cu": 13}`; the unary element may be projected as `Cu`. An Inventory composition is not used as a substitute when the selected target has no qualifying formula claim or when its strict formula parse conflicts with the Inventory value. A secondary Frozen Plan DOCX may independently ground an explicit phrase such as `icosahedral Cu13` only through that DOCX's own EvidenceRef, SHA, locator, and same-Run selected-target membership.
 
-Explicit source literals with a pending confirmation status may be retained as **source facts only**. They are not converted into approved DecisionRecords or scientific approvals. Competing formula/shape values remain conflicting uncertainty slots.
+Explicit source literals with a pending confirmation status may be retained as **source facts only**, accompanied by a `PENDING` source-confirmation uncertainty slot. They are not converted into approved DecisionRecords or scientific approvals. Competing formula/shape values remain conflicting uncertainty slots.
 
 ## Missing semantic provider behavior
 
