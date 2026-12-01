@@ -696,3 +696,35 @@ def test_bad_cod_record_without_original_cif_bytes_is_not_accepted():
     )
     assert result["status"] == "PENDING"
     assert "original cif_bytes" in result["rejected_candidates"][0]["reason"]
+
+
+
+def test_resolver_result_is_independent_of_source_record_input_order():
+    request = LatticeReferenceRequest(
+        element="Cu",
+        crystal_structure="fcc",
+        phase="alpha",
+        requires_single_lattice=True,
+    )
+    valid_project = _project_reference(record_id="project-valid")
+    rejected_project = _project_reference(record_id="project-invalid")
+    rejected_project["source_sha256"] = "not-a-sha256"
+    valid_cod = _entry("11220")
+    rejected_cod = _entry("11221", formula_status="MISMATCH")
+
+    forward = resolve_lattice_reference(
+        request,
+        project_references=[rejected_project, valid_project],
+        cod_records=[rejected_cod, valid_cod],
+        include_ase_reference_state=False,
+    )
+    reverse = resolve_lattice_reference(
+        request,
+        project_references=[valid_project, rejected_project],
+        cod_records=[valid_cod, rejected_cod],
+        include_ase_reference_state=False,
+    )
+
+    assert forward == reverse
+    assert forward["provenance"]["result_sha256"] == reverse["provenance"]["result_sha256"]
+    validate_lattice_reference_result(forward)
