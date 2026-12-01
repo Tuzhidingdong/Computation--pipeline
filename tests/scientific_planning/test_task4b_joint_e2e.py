@@ -567,7 +567,7 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                         data_analysis_project_root=da_root,
                     )
 
-                self.assertEqual(final_result["status"], "AWAITING_APPROVAL")
+                self.assertEqual(final_result["status"], "AWAITING_APPROVAL", final_result)
                 self.assertEqual(call_order[-3:], ["T1", "T2", "T3"])
                 self.assertGreaterEqual(call_order.count("T1"), 3)
                 self.assertGreaterEqual(call_order.count("T2"), 3)
@@ -887,7 +887,7 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                         preview_renderer=render_geometry_preview,
                         data_analysis_project_root=da_root,
                     )
-                    self.assertEqual(final_result["status"], "AWAITING_APPROVAL")
+                    self.assertEqual(final_result["status"], "AWAITING_APPROVAL", final_result)
                     self.assertEqual(len(task3_results), 1)
                     approved_inputs = task2_approved_inputs[-1]
                     self.assertEqual(len(approved_inputs), 1)
