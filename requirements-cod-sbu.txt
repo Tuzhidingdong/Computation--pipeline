@@ -1,0 +1,3 @@
+# Optional SBU/ligand/topology/open-metal-site analysis for known periodic structures.
+-r requirements-cod-source.txt
+mofstructure==0.1.9.1

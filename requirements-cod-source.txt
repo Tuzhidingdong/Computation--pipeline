@@ -1,0 +1,3 @@
+# Required only for COD CIF parsing and ASE structure read-back.
+# The COD HTTP client itself uses Python's standard library.
+ase>=3.23
