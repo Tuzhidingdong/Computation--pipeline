@@ -625,10 +625,15 @@ class OptionalLiveUpstreamIntegrationTests(unittest.TestCase):
             original_run_job_analysis = provider_api.run_job_analysis
             invocations = []
             responses = []
+            provider_errors = []
 
             def observe_and_forward(payload, *, project_root):
                 invocations.append(dict(payload))
-                response = original_run_job_analysis(payload, project_root=project_root)
+                try:
+                    response = original_run_job_analysis(payload, project_root=project_root)
+                except Exception as exc:
+                    provider_errors.append(f"{type(exc).__name__}: {exc}")
+                    raise
                 responses.append(response)
                 return response
 
@@ -670,20 +675,25 @@ class OptionalLiveUpstreamIntegrationTests(unittest.TestCase):
                 self.assertEqual(outcome.status, TaskStatus.FAILED, outcome.error)
                 self.assertTrue(outcome.error)
                 retained_response = outcome.result.get("job_analysis_response")
-                if retained_response is not None:
-                    self.assertEqual(retained_response.get("status"), responses[0]["status"])
+                if responses:
+                    self.assertEqual(len(responses), 1)
+                    if retained_response is not None:
+                        self.assertEqual(retained_response.get("status"), responses[0]["status"])
+                    else:
+                        self.assertTrue(outcome.result.get("job_analysis_error"))
                 else:
-                    # Provider exceptions are captured by the Pipeline adapter as
-                    # job_analysis_error. They still prove the real public function
-                    # was called; don't mislabel the Provider-side exception as a
-                    # missing caller invocation or convert it into a mock result.
+                    # A Provider exception is also an observed call to the real
+                    # entry point: invocation was recorded immediately before the
+                    # original function, and the exact exception is retained here.
+                    self.assertEqual(len(provider_errors), 1, provider_errors)
                     self.assertTrue(outcome.result.get("job_analysis_error"))
                 print(
                     "LIVE_JOB_ANALYSIS_PROVIDER_RESPONSE "
                     + json.dumps(
                         {
-                            "status": responses[0].get("status"),
-                            "blocking_reasons": responses[0].get("blocking_reasons", []),
+                            "status": responses[0].get("status") if responses else None,
+                            "blocking_reasons": responses[0].get("blocking_reasons", []) if responses else [],
+                            "provider_exception": provider_errors[0] if provider_errors else None,
                             "adapter_error": outcome.result.get("job_analysis_error"),
                         },
                         ensure_ascii=False,
