@@ -16,6 +16,7 @@ from pipeline_contracts.scientific_planning.model_recipe_planner import (
     plan_model_recipe_from_context,
 )
 from pipeline_contracts.scientific_planning.semantic_component_plan import (
+    _semantic_profile_projection,
     canonical_sha256,
     compile_component_plan,
     validate_component_plan,
@@ -223,6 +224,47 @@ def _keys_deep(value):
     elif isinstance(value, list):
         for child in value:
             yield from _keys_deep(child)
+
+
+def test_semantic_profile_projection_retains_global_method_and_scope_constraints():
+    profile = {
+        "project_id": "SYNTHETIC_TEST-project",
+        "description": "SYNTHETIC_TEST global thermodynamic scope",
+        "method": {
+            "engine": "SYNTHETIC_TEST-CP2K",
+            "xc": "SYNTHETIC_TEST-PBE",
+            "dispersion": "SYNTHETIC_TEST-D3(BJ)",
+            "cutoff_ry": 500,
+            "periodicity": "NONE",
+            "poisson_solver": "MT",
+            "scf_eps_scf_ha": {"geometry_optimization": 1e-6},
+        },
+        "scientific_scope": {
+            "reaction_intermediate": "*HCCO",
+            "thermodynamic_only": True,
+            "prohibited": ["NEB", "transition-state search"],
+        },
+        "topology_requirements": {
+            "formula_alone_is_insufficient": True,
+            "explicit_elements": True,
+        },
+        # Target catalogs and unrelated systems must not enter the semantic prompt.
+        "systems": {
+            "SYNTHETIC_TEST-unselected": {
+                "cluster": {"formula": "SYNTHETIC_TEST-private formula"}
+            }
+        },
+    }
+
+    projected = _semantic_profile_projection(profile)
+    assert projected["method"]["engine"] == "SYNTHETIC_TEST-CP2K"
+    assert projected["method"]["xc"] == "SYNTHETIC_TEST-PBE"
+    assert projected["method"]["dispersion"] == "SYNTHETIC_TEST-D3(BJ)"
+    assert projected["method"]["scf_eps_scf_ha"]["geometry_optimization"] == 1e-6
+    assert projected["scientific_scope"]["thermodynamic_only"] is True
+    assert projected["scientific_scope"]["prohibited"] == ["NEB", "transition-state search"]
+    assert projected["topology_requirements"]["formula_alone_is_insufficient"] is True
+    assert "systems" not in projected
 
 
 def test_finite_cluster_component_plan_does_not_require_coordination_topology():
