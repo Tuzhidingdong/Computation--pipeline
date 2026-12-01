@@ -111,6 +111,12 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
     if operation == "build_finite_metal_cluster":
         if output_dir is None:
             raise ValueError("finite metal cluster generation requires an explicit output directory")
+        if "geometry_candidate_set" not in args or "construction_parameters" not in args:
+            from pipeline_contracts.model_plugins.structure.core import decision_result
+            return decision_result(
+                "ModelPluginRegistry exposes only the source-backed unary Cu13 icosahedral Cartesian seed; legacy generic ASE constructors are not executable through this route",
+                plugin="ase_finite_metal_cluster",
+            )
         output = Path(output_dir) / "ase_finite_metal_cluster.extxyz"
         return build_finite_metal_cluster(args, output_path=output)
     if operation == "build_explicit_solvent_box":
