@@ -9,7 +9,7 @@ import subprocess
 import sys
 from typing import Any
 
-EXPECTED_CHEM_SCI_TOOLKIT_COMMIT = "fcdb0405b0336a50bab46947039a700505a2a00a"
+EXPECTED_CHEM_SCI_TOOLKIT_COMMIT = "2f5a65d62529ba1477a185dd6d13c9a233fbdf06"
 EXPECTED_REPOSITORY = "Tuzhidingdong/chem-scitoolkit"
 
 
