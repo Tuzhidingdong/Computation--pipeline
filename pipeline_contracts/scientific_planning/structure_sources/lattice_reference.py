@@ -676,7 +676,7 @@ def _coerce_cod_input(raw: Any) -> tuple[Mapping[str, Any], bytes, Mapping[str, 
 def _cod_input_order_key(raw: Any) -> tuple[str, str, str, str]:
     """Stable ordering for a COD input collection, independent of caller order."""
     try:
-        record, cif_bytes, context, _, cache_sha = _coerce_cod_input(raw)
+        record, cif_bytes, _, _, cache_sha = _coerce_cod_input(raw)
         source = record.get("source") if isinstance(record.get("source"), Mapping) else {}
         cod_id = str(source.get("cod_id") or "")
         record_sha = _sha256_json(_jsonable(dict(record)))
