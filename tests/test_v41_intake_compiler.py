@@ -696,6 +696,16 @@ def test_project_pipeline_owner_intake_preserves_toml_identity_through_inventory
         with patch("pipeline_contracts.model_plugins.structure.plugin_routes", return_value={}):
             generated = pipeline.build_structure_inventory(run_id)
 
+            # Selection recomputes Inventory through the same production entry;
+            # keep the synthetic Builder registry stable for both calls.
+            selected = pipeline.select_structure_targets(
+                run_id,
+                mode="ALL",
+                selected_by="SYNTHETIC_TEST_OWNER",
+                rationale="SYNTHETIC_TEST: validate the source-preserving selection handoff",
+                expected_inventory_sha256=generated["inventory_sha256"],
+            )
+
         inventory = generated["inventory"]
         task1_path = Path(generated["task1_planning_input_path"])
         task1 = json.loads(task1_path.read_text(encoding="utf-8"))
@@ -744,13 +754,6 @@ def test_project_pipeline_owner_intake_preserves_toml_identity_through_inventory
             manifest["profile_overlay"]["values"]
         )
 
-        selected = pipeline.select_structure_targets(
-            run_id,
-            mode="ALL",
-            selected_by="SYNTHETIC_TEST_OWNER",
-            rationale="SYNTHETIC_TEST: validate the source-preserving selection handoff",
-            expected_inventory_sha256=generated["inventory_sha256"],
-        )
         validated = pipeline.validate_structure_selection(run_id)
         assert selected["builder_invoked"] is False
         assert selected["artifact_registered"] is False
