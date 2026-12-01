@@ -46,8 +46,8 @@ The PR should remain Draft/open/unmerged until hosted checks and local acceptanc
 
 ## End-to-end provider-chain acceptance (2026-12-01)
 
-Hosted run: https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46632889697  
-Test artifact: https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46632315043/artifacts/15479228592  
+Hosted run (latest PR HEAD): https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46633112455  
+Test artifact: https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46633112455/artifacts/15480746105  
 Test file: \`tests/scientific_planning/test_fragment_first_runtime_e2e.py\`
 
 The public-safe synthetic fixture invokes the actual registered provider functions in this order:
