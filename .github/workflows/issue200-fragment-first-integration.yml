@@ -60,6 +60,10 @@ jobs:
         env:
           FRAGMENT_SEARCH_ARTIFACT_DIR: ${{ runner.temp }}/issue200-fragment-search
         run: python -m pytest -q tests/model_plugins/structure/test_fragment_search.py
+      - name: Run the full COD-to-unapproved-package provider chain
+        env:
+          FRAGMENT_SEARCH_ARTIFACT_DIR: ${{ runner.temp }}/issue200-fragment-search
+        run: python -m pytest -q tests/scientific_planning/test_fragment_first_runtime_e2e.py
       - name: Test ModelRecipe DAG, Planner and executor contracts
         run: |
           python -m pytest -q \
