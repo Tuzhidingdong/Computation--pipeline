@@ -353,6 +353,7 @@ class ProjectLifecycle:
         decision_value: Any, owner_identity: str, owner_authority: str,
         rationale: str, source_refs: list[Mapping[str, Any]],
         context_refs: list[Mapping[str, Any]], authorization_ref: Mapping[str, Any],
+        expires_at: str | None = None,
     ) -> dict:
         """Persist one explicitly authorized immutable Owner decision in this Run."""
         from datetime import datetime, timezone
@@ -389,6 +390,17 @@ class ProjectLifecycle:
         decision_id = "owner-decision-" + uuid.uuid4().hex[:20]
         created_at = time.time()
         created_at_iso = datetime.fromtimestamp(created_at, timezone.utc).isoformat()
+        expires_at_iso = None
+        if expires_at is not None:
+            try:
+                parsed_expiry = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise ValueError("expires_at must be an ISO-8601 datetime with timezone") from exc
+            if parsed_expiry.tzinfo is None:
+                raise ValueError("expires_at must include an explicit timezone")
+            if parsed_expiry.timestamp() <= created_at:
+                raise ValueError("expires_at must be later than DecisionRecord creation time")
+            expires_at_iso = parsed_expiry.astimezone(timezone.utc).isoformat()
         evidence_ids = sorted({
             str(item.get("evidence_id")) for item in source_refs
             if isinstance(item, Mapping) and item.get("evidence_id")
@@ -411,6 +423,7 @@ class ProjectLifecycle:
             "context_refs": [dict(item) for item in context_refs],
             "authorization_ref": dict(authorization_ref),
             "created_at": created_at_iso,
+            "expires_at": expires_at_iso,
             "status": "APPROVED",
         }
         canonical = json.dumps(
@@ -504,16 +517,58 @@ class ProjectLifecycle:
             raise ValueError("Owner DecisionRecord SHA-256 read-back verification failed")
         run_info = self.run_info(str(item["project_run_id"]))
         decision = record.get("decision_record")
+        source_refs = json.loads(item.get("source_refs_json") or "[]")
+        context_refs = json.loads(item.get("context_refs_json") or "[]")
+        selected_value = json.loads(item.get("selected_value_json") or "null")
+        evidence_ids = json.loads(item.get("evidence_ids_json") or "[]")
+        canonical_json = lambda value: json.dumps(
+            value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+        record_source_ids = sorted({
+            str(ref.get("evidence_id")) for ref in record.get("source_refs", [])
+            if isinstance(ref, Mapping) and ref.get("evidence_id")
+        }) if isinstance(record.get("source_refs"), list) else []
+        decision_source_refs = decision.get("source_evidence_refs") if isinstance(decision, Mapping) else None
         if (
             str(record.get("decision_record_id") or "") != decision_record_id
+            or str(record.get("decision_id") or "") != str(item.get("decision_id") or "")
             or str(record.get("project_run_id") or "") != str(item.get("project_run_id") or "")
             or str(record.get("project_id") or "") != str(run_info["project_id"])
             or str(record.get("target_id") or "") != str(item.get("target_id") or "")
             or str(record.get("decision_key") or "") != str(item.get("field_path") or "")
             or str(record.get("owner_identity") or "") != str(item.get("owner_identity") or "")
+            or str(record.get("owner_authority") or "") != str(item.get("owner_authority") or "")
+            or canonical_json(record.get("decision_value")) != canonical_json(selected_value)
+            or canonical_json(record.get("source_refs")) != canonical_json(source_refs)
+            or canonical_json(record.get("context_refs")) != canonical_json(context_refs)
+            or canonical_json(record_source_ids) != canonical_json(evidence_ids)
             or not isinstance(decision, Mapping)
+            or canonical_json(decision_source_refs) != canonical_json(source_refs)
+            or canonical_json(decision.get("selected_value")) != canonical_json(record.get("decision_value"))
         ):
-            raise ValueError("Owner DecisionRecord read-back identity mismatch")
+            raise ValueError("Owner DecisionRecord read-back identity or column integrity mismatch")
+        expires_at = record.get("expires_at")
+        if expires_at is not None:
+            try:
+                parsed_expiry = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise ValueError("Owner DecisionRecord expires_at is malformed") from exc
+            if parsed_expiry.tzinfo is None:
+                raise ValueError("Owner DecisionRecord expires_at has no timezone")
+            if item.get("status") == "APPROVED" and parsed_expiry.timestamp() <= time.time():
+                changed = self.db.execute(
+                    "UPDATE scientific_decision_records SET status='EXPIRED' "
+                    "WHERE decision_record_id=? AND record_kind='OWNER' AND status='APPROVED'",
+                    (decision_record_id,),
+                )
+                if changed.rowcount == 1:
+                    self.store.event(str(item["project_run_id"]), None, "OWNER_SCIENTIFIC_DECISION_EXPIRED", {
+                        "decision_record_id": decision_record_id,
+                        "record_sha256": digest,
+                        "expires_at": expires_at,
+                    })
+                item["status"] = "EXPIRED"
+        item["expires_at"] = expires_at
         approval_ref = decision.get("approval_ref")
         if (
             not isinstance(approval_ref, Mapping)
@@ -524,10 +579,10 @@ class ProjectLifecycle:
             raise ValueError("Owner DecisionRecord Planner approval_ref does not pin its immutable record")
         item["record"] = dict(record)
         item["decision_record"] = dict(decision)
-        item["selected_value"] = json.loads(item.pop("selected_value_json"))
-        item["source_refs"] = json.loads(item.pop("source_refs_json") or "[]")
-        item["context_refs"] = json.loads(item.pop("context_refs_json") or "[]")
-        item["evidence_ids"] = json.loads(item.pop("evidence_ids_json") or "[]")
+        item["selected_value"] = selected_value
+        item["source_refs"] = source_refs
+        item["context_refs"] = context_refs
+        item["evidence_ids"] = evidence_ids
         return item
 
     def owner_scientific_decision_records_for_run(self, project_run_id: str) -> list[dict]:
