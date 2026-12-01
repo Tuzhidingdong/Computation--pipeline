@@ -25,7 +25,8 @@ SELECTION_SHA = "d" * 64
 def _report(root: Path, validator_id: str, structure_sha: str, *,
             candidate_id: str = CANDIDATE_ID,
             builder_request_id: str = "SYNTHETIC_TEST_BUILDER_REQUEST",
-            source_ids: list[str] | None = None) -> dict:
+            source_ids: list[str] | None = None,
+            candidate_sha: str = CANDIDATE_SHA) -> dict:
     source_ids = list(SOURCE_IDS if source_ids is None else source_ids)
     body = {
         "schema_version": "StructureValidationReport/1.0.0",
@@ -40,7 +41,7 @@ def _report(root: Path, validator_id: str, structure_sha: str, *,
             "candidate_id": candidate_id,
             "builder_request_id": builder_request_id,
         },
-        "input_sha256s": {"candidate": CANDIDATE_SHA},
+        "input_sha256s": {"candidate": candidate_sha},
         "output_sha256s": {"builder_structure": structure_sha},
         "policy_ref": "SYNTHETIC_TEST_POLICY",
         "policy_sha256": "e" * 64,
@@ -103,13 +104,18 @@ def _receipt(root: Path, reports: list[dict], *,
     )
 
 
-def _passing_reports(root: Path) -> list[dict]:
+def _passing_reports(
+    root: Path, *, candidate_sha: str = CANDIDATE_SHA,
+    builder_request_id: str = "SYNTHETIC_TEST_BUILDER_REQUEST",
+) -> list[dict]:
     structure = root / "registered_candidate.extxyz"
     structure.write_bytes(b"SYNTHETIC_TEST registered candidate bytes\n")
     digest = hashlib.sha256(structure.read_bytes()).hexdigest()
     return [
-        _report(root, "validate_candidate_geometry", digest),
-        _report(root, "validate_candidate_topology", digest),
+        _report(root, "validate_candidate_geometry", digest,
+                candidate_sha=candidate_sha, builder_request_id=builder_request_id),
+        _report(root, "validate_candidate_topology", digest,
+                candidate_sha=candidate_sha, builder_request_id=builder_request_id),
     ]
 
 
@@ -153,6 +159,20 @@ def test_geometry_and_topology_must_validate_identical_structure_bytes(tmp_path)
     # Change both report file and receipt metadata to a different structure digest.
     reports[1] = _report(tmp_path, "validate_candidate_topology", other_digest)
     with pytest.raises(ValueError, match="exact registered candidate Artifact bytes"):
+        _receipt(tmp_path, reports)
+
+
+def test_reports_must_match_registered_candidate_definition_sha(tmp_path):
+    reports = _passing_reports(tmp_path, candidate_sha="f" * 64)
+
+    with pytest.raises(ValueError, match="candidate definition SHA-256 differs from the registered candidate"):
+        _receipt(tmp_path, reports)
+
+
+def test_reports_must_match_registered_builder_request_id(tmp_path):
+    reports = _passing_reports(tmp_path, builder_request_id="SYNTHETIC_TEST_OTHER_BUILDER_REQUEST")
+
+    with pytest.raises(ValueError, match="Builder request ID differs from the registered candidate"):
         _receipt(tmp_path, reports)
 
 
