@@ -177,7 +177,8 @@ def _blocked(code: str, message: str, *, provider=None, details=None) -> dict[st
         "status": "BLOCKED", "intent": None,
         "blockers": [{"code": code, "message": message}],
         "provider": deepcopy(dict(provider or {
-            "status": "NOT_CALLED", "kind": "NONE", "live_provider_used": False,
+            "status": "NOT_CALLED", "kind": "NONE",
+            "live_provider_configured": None, "live_provider_used": False,
         })),
         "details": deepcopy(dict(details or {})),
     }

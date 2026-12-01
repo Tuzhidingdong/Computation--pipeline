@@ -249,6 +249,8 @@ def test_prompt_injection_is_scanned_before_transport():
     result = compile_semantic_intent([source], transport=_transport(calls=calls))
     assert result["intent"] is None
     assert result["blockers"][0]["code"] == "SEMANTIC_PROMPT_INJECTION_REJECTED"
+    assert result["provider"]["live_provider_configured"] is None
+    assert result["provider"]["live_provider_used"] is False
     assert calls == []
 
 
