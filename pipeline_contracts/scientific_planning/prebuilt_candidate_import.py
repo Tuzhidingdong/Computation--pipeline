@@ -579,7 +579,7 @@ def prepare_prebuilt_candidate_import(
             "candidate_id": candidate_id,
             "candidate_sha256": candidate_sha,
             "target_model_family": "FINITE_CLUSTER",
-            "pbc_contract": [false, false, false],
+            "pbc_contract": [False, False, False],
             "imported_structure_relative_path": target_structure_rel,
         },
         "state": {
