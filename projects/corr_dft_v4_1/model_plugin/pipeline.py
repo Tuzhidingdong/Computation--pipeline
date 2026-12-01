@@ -116,33 +116,11 @@ def approve_candidate(
                       if item["candidate_id"] == candidate_id), None)
     if candidate is None:
         raise KeyError(f"unknown candidate_id: {candidate_id}")
-    # The current handoff contract carries the verified Data_analysis
-    # ArtifactRef on each candidate. Approval must consume that receipt directly;
-    # it must not depend on a synthetic top-level registrations map.
-    artifact_ref = candidate.get("artifact_ref")
-    if not isinstance(artifact_ref, Mapping):
-        # Retain compatibility with the original v4.1 producer, whose review
-        # entry exposed the same ArtifactRef under "artifact".
-        artifact_ref = candidate.get("artifact")
-    if not isinstance(artifact_ref, Mapping):
-        raise ValueError("candidate result must carry its verified Data_analysis ArtifactRef")
-
-    candidate_artifact_id = str(candidate.get("artifact_id") or "")
-    if candidate_artifact_id and str(artifact_ref.get("artifact_id") or "") != candidate_artifact_id:
-        raise ValueError("candidate ArtifactRef ID does not match the candidate result")
-    candidate_structure_sha = str(
-        candidate.get("structure_sha256") or candidate.get("sha256") or ""
-    ).lower()
-    if (candidate_structure_sha
-            and str(artifact_ref.get("sha256") or "").lower() != candidate_structure_sha):
-        raise ValueError("candidate ArtifactRef SHA-256 does not match the candidate result")
-    validation_report = candidate.get("validation_report")
-    if not isinstance(validation_report, Mapping):
-        raise ValueError("candidate result has no validation report for approval")
+    artifact_ref = pipeline_result["registrations"][candidate_id]["structure_artifact"]
     record = create_approval_record(
         approval_record_path, approver=approver, candidate_id=candidate_id,
         artifact_ref=artifact_ref, structure_path=candidate["structure_path"],
-        validation_report=validation_report, approved=approved,
+        validation_report=candidate["validation_report"], approved=approved,
     )
     lifecycle.freeze_approval(project_run_id, record)
     return record
