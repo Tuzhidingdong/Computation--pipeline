@@ -95,7 +95,7 @@ def test_exact_unapproved_structure_output_is_adapted_with_raw_dag_lineage(tmp_p
     )
 
     assert adapted["status"] == "STRUCTURES_BUILT"
-    assert adapted["candidate_structures"][0]["structure_sha256"] == digest
+    assert adapted["candidate_structures"][0]["sha256"] == digest
     assert adapted["candidate_structures"][0]["builder_id"] == "SYNTHETIC_TEST_provider"
     assert adapted["candidate_structures"][0]["source_artifacts"] == [{
         "artifact_id": ARTIFACT_ID,
