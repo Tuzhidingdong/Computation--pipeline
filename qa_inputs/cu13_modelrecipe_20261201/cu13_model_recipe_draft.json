@@ -1,0 +1,140 @@
+{
+  "schema_version": "1.0.0",
+  "recipe_id": "model-recipe-cu13-isolated-spin-preflight-draft-20261201",
+  "model_type": "FINITE_CLUSTER",
+  "plugin_id": "ase_finite_metal_cluster",
+  "plugin_version": "1.0.0",
+  "input_artifact_refs": [],
+  "source_artifact_refs": [],
+  "target_definition": {
+    "scientific_role": "Isolated Cu13 icosahedral cluster baseline for the v4.1 WP1 spin-state preflight (M=2,4,6), and a component reference for later assembly onto the Cu-20 and SnCu-20 coordination supports; it is not either complete supported catalyst.",
+    "model_origin": "GENERATED"
+  },
+  "composition": {
+    "Cu": 13
+  },
+  "topology": {
+    "geometry_type": "ICOSAHEDRAL",
+    "constructor_origin": "Existing source-backed Cartesian Cu13 seed; do not regenerate",
+    "atom_count": 13,
+    "shell_count": 2,
+    "periodic_boundary_conditions": false,
+    "coordination_description": "1 central Cu atom + 12 outer-shell Cu atoms",
+    "reference_distances_angstrom": {
+      "center_to_outer_shell": 2.322,
+      "outer_shell_nearest_neighbor": 2.441
+    },
+    "geometry_state": "IDEALIZED_UNRELAXED"
+  },
+  "electronic_state": {
+    "charge": 0,
+    "multiplicity": null,
+    "spin_label": "UNRESOLVED_GROUND_STATE; evaluate separate multiplicity candidates 2, 4 and 6",
+    "source_evidence_refs": []
+  },
+  "construction_steps": [],
+  "constraints": [
+    "Reuse the exact existing extxyz bytes identified in validation_contract.structure_input; do not rerun any Builder.",
+    "Do not alter the original producer Run, Manifest, Inventory, Selection, CandidateSet, structure file or Validator receipt.",
+    "This recipe represents an isolated unary Cu13 component only; it does not represent Cu-20, SnCu-20, the 83/84-atom supported model, a surface, or an adsorbate system.",
+    "Keep the supplied 13-atom geometry unchanged for the requested spin single-point input preview; do not relax or optimize coordinates.",
+    "Generate one independent CP2K ENERGY input deck for each of M=2, M=4 and M=6; do not choose or rank a ground state.",
+    "No CP2K execution, energy evaluation, geometry optimization, Data_analysis registration, scientific approval, Freeze, workflow creation or HPC submission is authorized by this DRAFT."
+  ],
+  "validation_contract": {
+    "execution_status": "NOT_EXECUTED",
+    "scientific_approval": false,
+    "artifact_approval": false,
+    "freeze_status": "NOT_FROZEN",
+    "geometry_status": "IDEALIZED_UNRELAXED_NOT_APPROVED",
+    "construction_scope": "ISOLATED_FINITE_METAL_CLUSTER_COMPONENT_ONLY",
+    "support_assembly_status": "NOT_PROVIDED; PENDING_SEPARATE_SOURCE_BACKED_SUPPORT_FRAGMENT_MODEL",
+    "complete_model_assembly_status": "NOT_PROVIDED",
+    "topology_status": "SOURCE_BACKED_IDEALIZED_SEED; NOT_SCIENTIFICALLY_APPROVED",
+    "candidate_selection_status": "LOCAL_EXECUTION_BINDING_ONLY; NOT_OFFICIAL_CANDIDATE_SELECTION_ARTIFACT",
+    "data_analysis_artifact_registration_status": "NOT_VERIFIED; DO_NOT_ASSUME_REGISTERED",
+    "structure_input": {
+      "source_run_id": "project-df70061a019647ea",
+      "source_manifest_sha256": "5260448de0f09955e5621bfa15e46c2674ed10f4418db9111f2fd9ebe6598b17",
+      "source_inventory_sha256": "db903fb265cd4a9c07e38fe5e8054321e9f91cd23f99e6610feb4cd5c7bd4198",
+      "source_selection_sha256": "1b41cc69572f0011719bf2b08ed672e823ee4f8652de88b946a805493ce5274a",
+      "selection_semantics": "LOCAL_EXECUTION_BINDING_ONLY_NOT_OFFICIAL_CANDIDATE_SELECTION_ARTIFACT",
+      "target_id": "target-cluster-321ffd8734",
+      "candidate_id": "finite-cluster-acbde1b1ec16076e3221",
+      "candidate_sha256": "acbde1b1ec16076e32215599afe86ae201649f32ef3b810385db4c58206c8e23",
+      "candidate_set_id": "finite-cluster-set-4861501e1718c42d3adc",
+      "candidate_set_sha256": "4861501e1718c42d3adc94991ceeea54a6276fb15a49e5cf8b5f917869301be6",
+      "structure_relative_path": "outputs/cp_issue206_20261201/builder/ase_finite_metal_cluster.extxyz",
+      "structure_format": "extxyz",
+      "structure_size_bytes": 6610,
+      "structure_sha256": "e51b5231dd4a2853d78c457c4c036f2bf4b16e86b883a61763daf5d74e4a857c",
+      "validator_receipt_sha256": "bf076353a5d43851df5e16d2d46e14bf6d408c6830421a00d000da9360c1cffa",
+      "validator_status": "PASS",
+      "validator_scope": "Original producer-run exact output bytes only; does not automatically validate any copied/imported consumer-run file.",
+      "structure_state": "IDEALIZED_UNRELAXED_NOT_APPROVED",
+      "atom_count": 13,
+      "composition": {
+        "Cu": 13
+      },
+      "pbc": false
+    },
+    "electronic_state_assumptions": {
+      "charge": 0,
+      "charge_status": "PROVISIONAL_NEUTRAL_CLUSTER_INPUT_ASSUMPTION; MUST BE REVIEWED BEFORE ANY CALCULATION",
+      "pseudopotential_valence_electrons_per_Cu": 11,
+      "derived_total_valence_electrons": 143,
+      "spin_multiplicity_candidates": [
+        2,
+        4,
+        6
+      ],
+      "multiplicity_status": "CANDIDATES_ONLY; NO GROUND_STATE_SELECTED"
+    },
+    "method_profile_reference": "cu13_cp2k_spin_preflight_profile.json",
+    "method_profile_status": "DRAFT_PREVIEW_ONLY",
+    "formal_planner_status": "NOT_A_FORMAL_PLANNER_OUTPUT; HAND-AUTHORED DRAFT FOR LOCAL DOWNSTREAM-GENERATOR ACCEPTANCE"
+  },
+  "source_evidence_refs": [],
+  "decision_records": [],
+  "evidence_gaps": [
+    {
+      "code": "EXISTING_STRUCTURE_NOT_BOUND_AS_REGISTERED_ARTIFACT",
+      "field_path": "model_recipe.input_artifact_refs",
+      "why_decisive": "The existing producer-run structure is identified by exact local path and SHA but no verified cross-run Data_analysis Artifact binding is supplied in this handoff.",
+      "minimum_question": "The online cross-Run import/binding work (#223) must establish an immutable consumer-run reference before this can become a formal Planner input."
+    },
+    {
+      "code": "MODEL_FAMILY_AND_ROLE_NOT_PERSISTED_AS_FORMAL_OWNER_DECISION",
+      "field_path": "model_recipe.model_type / model_recipe.target_definition.scientific_role",
+      "why_decisive": "This file expresses the user's requested draft scope but does not create an authenticated Owner DecisionRecord.",
+      "minimum_question": "Persist the two values through the official Owner DecisionRecord path before formal Planner readiness."
+    },
+    {
+      "code": "ISOLATED_CLUSTER_CHARGE_REQUIRES_OWNER_REVIEW",
+      "field_path": "model_recipe.electronic_state.charge",
+      "why_decisive": "Neutrality is a provisional input assumption for the isolated Cu13 fragment; the frozen plan explicitly states neutral complete supported models but the isolated-fragment charge is not separately promoted here as an approved decision.",
+      "minimum_question": "Confirm charge 0 before any energy calculation or execution."
+    },
+    {
+      "code": "SUPPORT_FRAGMENT_ASSEMBLY_NOT_PROVIDED",
+      "field_path": "model_recipe.validation_contract.support_assembly_status",
+      "why_decisive": "The scientific target in the v4.1 plan is Cu13 supported on Cu-20 or SnCu-20, but their 70/71-atom support geometries and explicit fragment connectivity are not part of this 13-atom input.",
+      "minimum_question": "Complete the separate support FragmentRecord/ModelRecipe and approved placement before representing either supported catalyst."
+    },
+    {
+      "code": "SPIN_GROUND_STATE_NOT_SELECTED",
+      "field_path": "model_recipe.electronic_state.multiplicity",
+      "why_decisive": "The v4.1 task plan calls for M=2,4,6 as isolated Cu13 candidate states; it does not establish one selected ground-state multiplicity.",
+      "minimum_question": "Retain all three separate single-point candidates and defer ranking/selection until scientific review of results."
+    }
+  ],
+  "status": "DRAFT",
+  "provenance": {
+    "source_evidence_refs": [],
+    "generated_by": {
+      "component_id": "assistant_authored_provisional_modelrecipe",
+      "version": "1.0.0"
+    },
+    "transform_sha256": "5515d6cc790796e2b84e47f3966ad0c26ed2451973c63883fb12846b7f5c16f5"
+  }
+}
