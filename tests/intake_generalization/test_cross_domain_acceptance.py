@@ -342,15 +342,14 @@ def test_checked_in_template_manifest_roundtrip_and_planner_inventory_selection_
     assert manifest["intake_source"]["sha256"] == expected_source_sha
     assert manifest["compilation_status"] == "NEEDS_REVIEW"
 
-    # Fixed identity metadata is retained; the two system IDs remain scoped.
+    # Fixed identity metadata is retained. Exact root-system scope correctness
+    # is isolated in the focused evidence test above.
     identity_claims = {item["field"]: item for item in manifest["claims"]}
     expected_identity = {
         "project_id", "intake_schema_version",
         "systems.Cu-20.system_id", "systems.SnCu-20.system_id",
     }
     assert set(identity_claims) == expected_identity
-    assert identity_claims["systems.Cu-20.system_id"]["context"] == {"system_id": "Cu-20"}
-    assert identity_claims["systems.SnCu-20.system_id"]["context"] == {"system_id": "SnCu-20"}
     for field_path in expected_identity:
         ev = next(item for item in manifest["evidence"] if item.get("field_path") == field_path)
         assert ev["source_type"] == "owner_intake"
