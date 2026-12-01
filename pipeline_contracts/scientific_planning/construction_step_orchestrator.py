@@ -581,6 +581,87 @@ def _idempotency_key(recipe_sha: str, step: Mapping[str, Any], inputs: Mapping[s
     })
 
 
+_CANDIDATE_VALIDATOR_IDS = {"validate_candidate_geometry", "validate_candidate_topology"}
+
+
+def _candidate_validation_report(
+    report: Mapping[str, Any], attempt_root: Path,
+) -> tuple[str, str, str, dict[str, Any]] | None:
+    """Re-open and preserve a #169 Geometry/Topology report without rewriting it.
+
+    The returned report mapping is the exact validator result (including the
+    report file path/hash added by the validator). The separately derived
+    structure SHA is used only as the candidate-attachment key.
+    """
+    validator_id = report.get("validator_id")
+    if validator_id not in _CANDIDATE_VALIDATOR_IDS:
+        return None
+    if report.get("status") != "PASS" or report.get("operation_id") != validator_id:
+        raise ConstructionStepError(
+            "CANDIDATE_VALIDATION_FAILED",
+            f"Independent candidate validator {validator_id!r} did not return its own PASS report.",
+        )
+    candidate_id = report.get("candidate_id")
+    report_path_value = report.get("report_path")
+    report_file_sha = report.get("report_file_sha256")
+    report_id = report.get("report_id")
+    report_content_sha = report.get("output_report_sha256")
+    output_hashes = report.get("output_sha256s")
+    structure_sha = output_hashes.get("builder_structure") if isinstance(output_hashes, Mapping) else None
+    required_text = {
+        "candidate_id": candidate_id,
+        "report_path": report_path_value,
+        "report_id": report_id,
+    }
+    if any(not isinstance(value, str) or not value.strip() for value in required_text.values()):
+        raise ConstructionStepError(
+            "INDEPENDENT_VALIDATION_RECEIPT_INVALID",
+            f"{validator_id}: immutable report receipt identity/path fields are incomplete.",
+        )
+    for label, digest in (("report_file_sha256", report_file_sha),
+                          ("output_report_sha256", report_content_sha),
+                          ("output_sha256s.builder_structure", structure_sha)):
+        if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
+            raise ConstructionStepError(
+                "INDEPENDENT_VALIDATION_RECEIPT_INVALID",
+                f"{validator_id}: {label} is missing or is not a SHA-256 digest.",
+            )
+    report_path = _contained_file(attempt_root, report_path_value, label=f"{validator_id} report")
+    raw = report_path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != report_file_sha:
+        raise ConstructionStepError(
+            "INDEPENDENT_VALIDATION_REPORT_SHA_MISMATCH",
+            f"{validator_id}: persisted report file bytes do not match report_file_sha256.",
+        )
+    try:
+        persisted = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ConstructionStepError(
+            "INDEPENDENT_VALIDATION_REPORT_INVALID",
+            f"{validator_id}: persisted report is not UTF-8 JSON.",
+        ) from exc
+    if not isinstance(persisted, Mapping):
+        raise ConstructionStepError("INDEPENDENT_VALIDATION_REPORT_INVALID", f"{validator_id}: report root is not an object.")
+    persisted_body = dict(persisted)
+    persisted_digest = persisted_body.pop("output_report_sha256", None)
+    if persisted_digest != report_content_sha or canonical_sha256(persisted_body) != report_content_sha:
+        raise ConstructionStepError(
+            "INDEPENDENT_VALIDATION_REPORT_CONTENT_SHA_MISMATCH",
+            f"{validator_id}: report content SHA-256 does not match the persisted report body.",
+        )
+    for key in ("validator_id", "status", "report_id", "candidate_id", "output_sha256s"):
+        if persisted.get(key) != report.get(key):
+            raise ConstructionStepError(
+                "INDEPENDENT_VALIDATION_REPORT_CHANGED",
+                f"{validator_id}: returned report metadata differs from the immutable persisted report ({key}).",
+            )
+    if not isinstance(report.get("input_ids"), Mapping):
+        raise ConstructionStepError("INDEPENDENT_VALIDATION_RECEIPT_INVALID", f"{validator_id}: input_ids are missing.")
+    source_ids = report["input_ids"].get("source_artifact_ids")
+    if not isinstance(source_ids, list) or not source_ids or any(not isinstance(item, str) or not item for item in source_ids):
+        raise ConstructionStepError("INDEPENDENT_VALIDATION_RECEIPT_INVALID", f"{validator_id}: source Artifact IDs are missing.")
+    return str(validator_id), str(candidate_id), str(structure_sha), _jsonable(dict(report))
+
 def _write_step_receipt(
     receipt_root: Path,
     recipe: Mapping[str, Any],
@@ -764,6 +845,7 @@ def orchestrate_model_recipe_dag(
     root.mkdir(parents=True, exist_ok=True)
     receipt_root = root / "receipts"
     outputs_by_ref: dict[str, dict[str, Any]] = {}
+    candidate_validation_reports: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
     receipts: list[dict[str, Any]] = []
     diagnostics: list[dict[str, str]] = []
     states: dict[str, str] = {}
@@ -891,6 +973,41 @@ def orchestrate_model_recipe_dag(
                         "sha256": digest,
                         "provenance": provenance,
                     }
+                    candidate_id = raw_output.get("candidate_id") or provenance.get("candidate_id")
+                    if candidate_id:
+                        record["candidate_id"] = str(candidate_id)
+                    raw_candidate_reports = raw_output.get("independent_validation_reports") or []
+                    if not isinstance(raw_candidate_reports, list):
+                        raise ConstructionStepError(
+                            "INDEPENDENT_VALIDATION_RECEIPT_INVALID",
+                            f"{step_id}.{output_name}: independent_validation_reports must be a list.",
+                        )
+                    for raw_report in raw_candidate_reports:
+                        if not isinstance(raw_report, Mapping):
+                            raise ConstructionStepError("INDEPENDENT_VALIDATION_RECEIPT_INVALID", f"{step_id}.{output_name}: validator report must be an object.")
+                        report_info = _candidate_validation_report(raw_report, attempt_root)
+                        if report_info is None:
+                            continue
+                        validator_id, report_candidate_id, structure_sha, preserved_report = report_info
+                        if candidate_id and str(candidate_id) != report_candidate_id:
+                            raise ConstructionStepError("INDEPENDENT_VALIDATION_CANDIDATE_MISMATCH", f"{validator_id}: report candidate_id differs from its provider output.")
+                        matching_inputs = [
+                            value for value in resolved.values()
+                            if value.get("sha256") == structure_sha
+                            and (not (value.get("candidate_id") or (value.get("provenance") or {}).get("candidate_id"))
+                                 or str(value.get("candidate_id") or (value.get("provenance") or {}).get("candidate_id")) == report_candidate_id)
+                        ]
+                        if not matching_inputs:
+                            raise ConstructionStepError(
+                                "INDEPENDENT_VALIDATION_STRUCTURE_MISMATCH",
+                                f"{validator_id}: report does not identify the exact structure bytes supplied to this validation step.",
+                            )
+                        report_key = (report_candidate_id, structure_sha)
+                        reports_for_candidate = candidate_validation_reports.setdefault(report_key, {})
+                        previous_report = reports_for_candidate.get(validator_id)
+                        if previous_report and previous_report.get("report_id") != preserved_report.get("report_id"):
+                            raise ConstructionStepError("INDEPENDENT_VALIDATION_RECEIPT_CONFLICT", f"{validator_id}: conflicting immutable reports for one candidate/structure.")
+                        reports_for_candidate[validator_id] = preserved_report
                     validation = validator_runner(binding, record, attempt_root)
                     if not isinstance(validation, Mapping) or validation.get("status") != "PASS" or validation.get("operation_id") != binding.get("validator_operation_id"):
                         raise ConstructionStepError("CANDIDATE_VALIDATION_FAILED", f"{step_id}.{output_name}: independent validator {binding.get('validator_operation_id')!r} did not return a matching PASS report.")
@@ -949,7 +1066,28 @@ def orchestrate_model_recipe_dag(
         record for record in outputs_by_ref.values()
         if str(record.get("candidate_state") or "").upper() in {"CANDIDATE", "VALIDATED_CANDIDATE", "REVIEW_READY"}
     ]
-    if all_succeeded:
+    attached_report_keys: set[tuple[str, str]] = set()
+    for candidate in candidate_outputs:
+        provenance = candidate.get("provenance") if isinstance(candidate.get("provenance"), Mapping) else {}
+        candidate_id = str(candidate.get("candidate_id") or provenance.get("candidate_id") or "")
+        structure_sha = str(candidate.get("sha256") or "")
+        report_key = (candidate_id, structure_sha)
+        reports = candidate_validation_reports.get(report_key, {}) if candidate_id and structure_sha else {}
+        candidate["independent_validation_reports"] = [
+            reports[validator_id] for validator_id in ("validate_candidate_geometry", "validate_candidate_topology")
+            if validator_id in reports
+        ]
+        if reports:
+            candidate["candidate_id"] = candidate_id
+            attached_report_keys.add(report_key)
+    unattached = sorted(key for key in candidate_validation_reports if key not in attached_report_keys)
+    if unattached:
+        diagnostics.append({
+            "code": "INDEPENDENT_VALIDATION_REPORT_UNATTACHED",
+            "message": "Geometry/Topology validator reports could not be attached to an exact candidate output SHA: "
+                       + ", ".join(f"{candidate_id}:{structure_sha}" for candidate_id, structure_sha in unattached),
+        })
+    if all_succeeded and not unattached:
         status = "CANDIDATES_READY_FOR_REVIEW"
     elif any(item.get("code") == "DECISION_REQUIRED" for item in diagnostics):
         status = "DECISION_REQUIRED"
