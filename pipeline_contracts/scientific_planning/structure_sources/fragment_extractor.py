@@ -325,6 +325,39 @@ def _verify_source(source: VerifiedSourceArtifact, *, max_source_bytes: int) -> 
         raise _Blocked("SOURCE_SIZE_MISMATCH", "VerifiedSourceArtifact byte size does not match its bytes")
     if len(payload) > max_source_bytes:
         raise _Blocked("SOURCE_LIMIT_EXCEEDED", "source exceeds max_source_bytes")
+    verification = source.read_back_verification
+    required_verification = {
+        "verified": True,
+        "artifact_id_resolved": True,
+        "opened_through": "data_analysis.artifact_store.open_artifact",
+        "record_identity_verified": True,
+        "sha256_verified": True,
+        "size_verified": True,
+    }
+    if not isinstance(verification, Mapping) or any(
+        verification.get(key) != value for key, value in required_verification.items()
+    ):
+        raise _Blocked(
+            "UNVERIFIED_SOURCE_ARTIFACT",
+            "VerifiedSourceArtifact lacks the complete Data_analysis Artifact-ID/open_artifact read-back attestation",
+        )
+    if str(verification.get("sha256", "")).lower() != actual or verification.get("byte_size") != len(payload):
+        raise _Blocked(
+            "UNVERIFIED_SOURCE_ARTIFACT",
+            "Data_analysis read-back attestation SHA-256 or byte size does not match the supplied source bytes",
+        )
+    artifact_ref = source.artifact_ref
+    if (
+        not isinstance(artifact_ref, Mapping)
+        or artifact_ref.get("object_type") != "DataAnalysisArtifact"
+        or artifact_ref.get("object_id") != source.artifact_id
+        or artifact_ref.get("schema_version") != source.artifact_record_schema_version
+        or str(artifact_ref.get("sha256", "")).lower() != actual
+    ):
+        raise _Blocked(
+            "ARTIFACT_RECORD_MISMATCH",
+            "VerifiedSourceArtifact ObjectRef does not match the Data_analysis Artifact ID, schema version and source SHA-256",
+        )
     record = source.verified_record_metadata
     if not isinstance(record, Mapping) or record.get("artifact_id") != source.artifact_id:
         raise _Blocked("ARTIFACT_RECORD_MISMATCH", "verified Data_analysis Artifact record identity does not match")
