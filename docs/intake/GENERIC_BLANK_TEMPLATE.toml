@@ -1,0 +1,160 @@
+# 通用 Intake 空白模板
+# UTF-8 TOML；可用普通文本编辑器修改，并用 Python 3.11+ 标准库 tomllib 检查语法。
+#
+# 这是供不同领域任务起步使用的空白记录，不是某个学科的固定字段目录。
+# 没有真实信息的字段请继续保持注释或直接省略；不要填猜测值、"TBD"、空字符串或伪造的零。
+# 本文件不预设项目编号、对象类型、阶段数量、软件、参数、计算资源或专业数据结构。
+#
+# [project]、[task]、[scope]、[resource_context] 均可按需填写或整段删除。
+# 下方 [[...]] 重复记录示例默认全部注释：需要几条就复制几条，并逐条填写。
+# 不适用的部分可以留空或删除；不要为了符合模板而创造不存在的内容。
+
+[project]
+# name = "项目名称（可选）"
+# identifier = "项目已有标识（可选；没有就省略）"
+# owner_or_contact = "负责人或联系对象（可选）"
+# background = "与本任务直接相关的背景（可选）"
+# notes = "其他说明（可选）"
+
+[task]
+# title = "任务名称（可选）"
+# research_question_or_need = "希望解决的问题或实际需求"
+# objective = "本任务要达到的目标"
+# questions_to_answer = ["希望明确回答的问题一", "问题二"]
+# intended_use = "结果将用于什么用途（可选）"
+# notes = "其他任务说明（可选）"
+
+[scope]
+# included = ["本任务包含的范围或内容"]
+# excluded = ["明确不处理的范围或内容"]
+# assumptions = ["当前采用且尚需留意的假设"]
+# boundaries = ["适用边界、限制或前提"]
+
+[resource_context]
+# 仅在资源或运行环境会影响任务方案时填写；不适用可删除本节。
+# environment = "运行环境或工作条件（可选）"
+# available_resources = "已知可用资源（可选）"
+# limits = "时间、存储、设备、访问权限等限制（按需填写）"
+# notes = "其他资源说明（可选）"
+
+# -----------------------------------------------------------------------------
+# 以下是可重复记录。每条记录均为可选项；按实际数量复制对应区块。
+# -----------------------------------------------------------------------------
+
+# [[research_objects]]
+# name = "对象、数据集、材料、样本或待处理内容的名称"
+# description = "对象是什么，以及它与任务的关系"
+# category_or_type = "对象类别（如有必要再填写；不设固定分类）"
+# identifier = "已有标识（可选）"
+# location = "文件位置、存储位置或对象所在位置（可选）"
+# version_or_date = "版本、批次或日期（可选）"
+# notes = "对象范围、状态或其他说明（可选）"
+# source_refs = ["source-id"]
+
+# [[stages]]
+# name = "阶段或步骤名称"
+# purpose = "本阶段要完成什么"
+# actions = ["主要操作或工作内容"]
+# inputs = ["本阶段使用的输入或前置结果"]
+# outputs = ["本阶段产生的结果"]
+# depends_on = ["前置阶段或条件（可选）"]
+# completion_condition = "判断本阶段完成的条件（可选）"
+# notes = "其他说明（可选）"
+
+# [[methods_and_tools]]
+# name = "方法、软件、设备或工具名称"
+# role = "它在任务中的用途"
+# version = "版本或型号（知道时填写）"
+# configuration_notes = "设置、选项或使用方式；只填写已知内容"
+# selection_reason = "选择该方法或工具的依据（可选）"
+# source_refs = ["source-id"]
+
+# [[inputs]]
+# name = "输入文件、数据或其他输入项名称"
+# kind = "输入项类别（可选，自行描述）"
+# origin = "来源、提供方或获取方式"
+# location = "文件路径、链接或存放位置"
+# version_or_date = "版本、批次或日期（可选）"
+# format = "文件格式或数据格式（可选）"
+# purpose = "该输入在任务中的用途"
+# checksum = "校验值（可选；注明算法，例如 SHA-256）"
+# notes = "访问限制、完整性或其他说明（可选）"
+# source_refs = ["source-id"]
+
+# [[constraints]]
+# kind = "约束、假设、排除项、边界或限制（按实际情况描述）"
+# description = "约束的具体内容"
+# applies_to = "适用的对象、阶段或任务范围（可选）"
+# reason = "原因或依据（可选）"
+# source_refs = ["source-id"]
+# decision_ref = "相关决策记录 ID（如适用）"
+
+# [[expected_outputs]]
+# name = "预期结果或交付物名称"
+# description = "结果应包含什么、解决什么问题"
+# format = "预期文件格式或呈现形式（可选）"
+# destination = "保存或交付位置（可选）"
+# intended_use = "结果的用途（可选）"
+# notes = "其他说明（可选）"
+
+# [[acceptance_criteria]]
+# criterion = "可检查的验收要求"
+# applies_to = "对应的结果、对象或阶段（可选）"
+# pass_condition = "满足要求时应观察到什么；尽量写成可判断的条件"
+# verification_method = "如何检查或复核"
+# evidence = "需要保留的检查记录或证据（可选）"
+
+# [[resource_requirements]]
+# resource = "需要或可用的资源"
+# requirement = "资源数量、能力或条件（按需描述）"
+# unit = "单位（适用时填写）"
+# availability = "已具备、需要申请、受限或尚不清楚（按事实填写）"
+# applies_to = "对应的任务或阶段（可选）"
+# notes = "其他说明（可选）"
+
+# [[open_questions]]
+# question = "尚未明确的问题"
+# why_it_matters = "它会影响什么"
+# needed_from = "需要谁或哪类来源提供答案（可选）"
+# next_action = "下一步如何澄清（可选）"
+# related_item = "关联的对象、阶段或记录 ID（可选）"
+
+# [[source_records]]
+# source_id = "本文件中唯一且便于引用的来源标识"
+# source_type = "文件、网页、数据记录、沟通记录、测量记录等（按实际描述）"
+# title = "来源名称或标题"
+# location_or_locator = "文件路径、网址、页码、章节、表格、段落或其他精确位置"
+# version_or_date = "来源版本或日期（可选）"
+# file_sha256 = "原始文件 SHA-256（文件来源适用且能够可靠计算时填写）"
+# fact_or_excerpt = "来源明确支持的事实或简短摘录"
+# extraction_notes = "提取方式及必要上下文（可选）"
+# uncertainty = "识别到的歧义、缺失或不确定性（没有则省略）"
+
+# [[references]]
+# reference_id = "便于引用的参考资料标识"
+# title = "资料标题"
+# author_or_organization = "作者或发布机构（可选）"
+# publication_or_version = "发布日期、版本或编号（可选）"
+# url = "网址或可访问链接（可选）"
+# locator = "页码、章节、图表、段落或其他定位信息（可选）"
+# accessed_on = "访问日期（在线资料适用时填写）"
+# relevance = "该资料支持或说明什么"
+
+# [[pending_items]]
+# item = "尚未补齐的信息或未解决事项"
+# why_pending = "目前为什么无法确认"
+# needed_information = "还需要什么信息"
+# next_action = "建议的补充动作（可选）"
+# responsible_party = "负责补充或确认的人（可选）"
+
+# [[decision_records]]
+# decision_id = "便于引用的决策标识"
+# question = "需要负责人作出的明确选择或批准事项"
+# options_considered = ["已讨论的选项（可选）"]
+# chosen_option = "负责人明确选择的内容；未决定时省略"
+# status = "pending / confirmed / rejected，或项目约定的清晰状态"
+# decided_by = "作出决定的负责人；未决定时省略"
+# decided_on = "决定日期；未决定时省略"
+# rationale = "作出决定的理由"
+# evidence_refs = ["source-id"]
+# impact = "该决定影响的范围或后续事项（可选）"
