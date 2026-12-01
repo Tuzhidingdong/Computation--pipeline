@@ -2658,6 +2658,9 @@ class ProjectPipeline:
                 }
                 validation_path = candidate_dir / "validation_report.json"
                 _write_json(validation_path, report)
+                independent_reports = candidate.get("independent_validation_reports") or []
+                if not isinstance(independent_reports, list):
+                    raise ValueError(f"{candidate_id}: independent_validation_reports must be an array")
                 normalized.append({
                     "candidate_id": candidate_id,
                     "source_path": str(source_path),
@@ -2668,6 +2671,10 @@ class ProjectPipeline:
                     "metadata_path": str(metadata_path),
                     "validation_report_path": str(validation_path),
                     "validation_report": report,
+                    "independent_validation_reports": copy.deepcopy(independent_reports),
+                    "candidate_sha256": candidate.get("candidate_sha256"),
+                    "builder_request_id": (candidate.get("builder_request") or {}).get("request_id")
+                        if isinstance(candidate.get("builder_request"), Mapping) else None,
                     "builder_metadata": metadata,
                     "atom_ids": atom_ids,
                     "composition": actual_composition,
@@ -2871,6 +2878,10 @@ class ProjectPipeline:
                     "artifact_id": artifact_id,
                     "structure_sha256": item["structure_sha256"],
                     "artifact_ref": artifact_ref,
+                    "source_artifact_ids": list(item["parent_artifact_ids"]),
+                    "candidate_sha256": item.get("candidate_sha256"),
+                    "builder_request_id": item.get("builder_request_id"),
+                    "independent_validation_reports": copy.deepcopy(item.get("independent_validation_reports") or []),
                     "validation_report": item["validation_report"],
                     "validation_report_path": item["validation_report_path"],
                     "topology_path": item["topology_path"],
