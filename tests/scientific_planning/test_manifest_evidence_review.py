@@ -1015,7 +1015,7 @@ def _mixed_source_owner_intake_manifest(*, mixed_sources: bool = True) -> dict:
     return manifest
 
 
-def _owner_intake_planning_input(manifest: dict, *, run_id: str = PROJECT_RUN_ID) -> dict:
+def _mixed_source_mixed_source_owner_intake_planning_input(manifest: dict, *, run_id: str = PROJECT_RUN_ID) -> dict:
     return adapt_manifest_for_scientific_planning(
         manifest,
         project_id=PROJECT_ID,
@@ -1025,7 +1025,7 @@ def _owner_intake_planning_input(manifest: dict, *, run_id: str = PROJECT_RUN_ID
 
 
 def _build_owner_intake_review(manifest: dict, planning_input: dict | None = None) -> dict:
-    planning_input = planning_input or _owner_intake_planning_input(manifest)
+    planning_input = planning_input or _mixed_source_owner_intake_planning_input(manifest)
     return build_manifest_evidence_review(
         manifest,
         planning_input,
@@ -1037,7 +1037,7 @@ def _build_owner_intake_review(manifest: dict, planning_input: dict | None = Non
 
 def test_owner_intake_and_custody_verified_docx_pdf_sources_share_one_review_lineage():
     manifest = _mixed_source_owner_intake_manifest(mixed_sources=True)
-    planning_input = _owner_intake_planning_input(manifest)
+    planning_input = _mixed_source_owner_intake_planning_input(manifest)
     package = _build_owner_intake_review(manifest, planning_input)
 
     refs = {item["evidence_id"]: item for item in package["evidence_refs"]}
@@ -1100,7 +1100,7 @@ def test_owner_intake_and_custody_verified_docx_pdf_sources_share_one_review_lin
 )
 def test_mixed_source_evidence_ref_mutation_is_a_blocking_source_conflict(field, bad_value):
     manifest = _mixed_source_owner_intake_manifest(mixed_sources=True)
-    planning_input = _owner_intake_planning_input(manifest)
+    planning_input = _mixed_source_owner_intake_planning_input(manifest)
     target = next(
         item for item in planning_input["evidence_refs"]
         if item["evidence_id"] == "ev-secondary-pdf"
