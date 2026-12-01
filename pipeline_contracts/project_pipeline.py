@@ -2976,6 +2976,7 @@ class ProjectPipeline:
                 "model_type": recipe.get("model_family") or recipe.get("model_type"),
                 "model_recipe_id": recipe.get("recipe_id"),
                 "model_recipe_sha256": recipe_sha,
+                "data_analysis_project_root": str(artifact_root),
                 "planning_bundle_id": planning.get("bundle_id"),
                 "planning_bundle_sha256": planning.get("bundle_sha256"),
                 "manifest_sha256": manifest_sha,
@@ -3082,6 +3083,7 @@ class ProjectPipeline:
             "model_type": recipe.get("model_family") or recipe.get("model_type"),
             "model_recipe_id": recipe.get("recipe_id"),
             "model_recipe_sha256": recipe_sha,
+            "data_analysis_project_root": str(artifact_root),
             "planning_bundle_id": planning.get("bundle_id"),
             "planning_bundle_sha256": planning.get("bundle_sha256"),
             "manifest_planning_input_path": planning_flow.get("planning_input_path"),
@@ -3623,7 +3625,7 @@ class ProjectPipeline:
                 "review_package": review_package,
                 "planning_mode": "scientific_planning_core",
                 "model_recipe_sha256": model_recipe_sha,
-                "data_analysis_project_root": str(root / "model_candidates"),
+                "data_analysis_project_root": str(pipeline_result.get("data_analysis_project_root") or (root / "model_candidates")),
                 "validation_receipt_path": receipt["receipt_path"],
                 "validation_receipt_sha256": receipt["receipt_sha256"],
             },
@@ -3646,8 +3648,186 @@ class ProjectPipeline:
             "calculation_plan_created": False,
         }
 
+    def _validated_candidate_approval_context(
+        self, run_id: str, pipeline_result: Mapping[str, Any],
+        candidate: Mapping[str, Any], *,
+        approver: str, rationale: str, evidence_ids: Sequence[str],
+    ) -> tuple[dict, dict]:
+        """Re-verify current same-Run scientific evidence before approval/freeze."""
+        from .scientific_planning.bundle import canonical_sha256
+
+        if not str(approver or "").strip() or not str(rationale or "").strip():
+            raise ValueError("explicit model approval requires approver and rationale")
+        selected_evidence_ids = sorted({str(value).strip() for value in evidence_ids if str(value).strip()})
+        if not selected_evidence_ids:
+            raise ValueError("explicit model approval requires at least one EvidenceRef from this Project Run")
+
+        root = self._run_root(run_id).resolve(strict=True)
+        run_info = self.lifecycle.run_info(run_id)
+        project_id = str(run_info.get("project_id") or "")
+        if not project_id:
+            raise ValueError("Project Run has no project_id")
+        if str(pipeline_result.get("project_run_id") or run_id) != run_id:
+            raise ValueError("candidate pipeline result belongs to a different Project Run")
+
+        manifest_path = root / "manifest.json"
+        manifest_sha = _sha256(manifest_path).lower()
+        receipt_seed = candidate.get("independent_validation_receipt")
+        if not isinstance(receipt_seed, Mapping):
+            raise ValueError("candidate has no same-Run independent validation receipt")
+        expected_manifest_sha = str(receipt_seed.get("manifest_sha256") or "").lower()
+        if manifest_sha != expected_manifest_sha:
+            raise ValueError("Project Manifest changed after independent validation; approval is stale")
+
+        generate_stage = self.lifecycle.stage(run_id, "MODEL_GENERATE")
+        model_recipe_path_value = generate_stage.get("outputs", {}).get("model_recipe_path")
+        model_recipe_sha = str(pipeline_result.get("model_recipe_sha256") or "").lower()
+        if (not model_recipe_path_value or not Path(model_recipe_path_value).is_file()
+                or _sha256(model_recipe_path_value).lower() != model_recipe_sha):
+            raise ValueError("ModelRecipe bytes changed or are unavailable; approval is stale")
+        if str(receipt_seed.get("model_recipe_sha256") or "").lower() != model_recipe_sha:
+            raise ValueError("independent validation receipt is not bound to the current ModelRecipe")
+
+        scope = self._single_target_structure_selection_gate(
+            run_id,
+            expected_model_family=str(pipeline_result.get("model_type") or ""),
+        )
+        if scope.get("status") != "READY":
+            raise RuntimeError(
+                "current target selection is not READY: "
+                + json.dumps(scope.get("diagnostics") or [], ensure_ascii=False)
+            )
+        inventory_sha = str(scope.get("structure_inventory_sha256") or "").lower()
+        selection_sha = str(scope.get("structure_selection_sha256") or "").lower()
+        if (inventory_sha != str(receipt_seed.get("structure_inventory_sha256") or "").lower()
+                or selection_sha != str(receipt_seed.get("structure_selection_sha256") or "").lower()):
+            raise ValueError("Structure Inventory or Selection changed after independent validation; approval is stale")
+
+        planning_path_value = pipeline_result.get("manifest_planning_input_path")
+        planning_sha = str(pipeline_result.get("manifest_planning_input_sha256") or "").lower()
+        if not planning_path_value:
+            raise ValueError("same-Run Manifest Planning Input path is missing")
+        planning_path = Path(str(planning_path_value)).expanduser().resolve(strict=True)
+        try:
+            planning_path.relative_to(root)
+        except ValueError as exc:
+            raise ValueError("Manifest Planning Input is outside this Project Run") from exc
+        if _sha256(planning_path).lower() != planning_sha:
+            raise ValueError("Manifest Planning Input bytes changed after candidate generation")
+        planning_input = _load_json_mapping(planning_path, label="same-Run Manifest Planning Input")
+        if str(planning_input.get("project_run_id") or "") != run_id:
+            raise ValueError("Manifest Planning Input belongs to a different Project Run")
+        raw_refs = planning_input.get("evidence_refs")
+        if not isinstance(raw_refs, list):
+            raise ValueError("same-Run Manifest Planning Input has no EvidenceRef array")
+        refs_by_id = {
+            str(item.get("evidence_id")): dict(item)
+            for item in raw_refs
+            if isinstance(item, Mapping) and item.get("evidence_id")
+        }
+        missing_ids = sorted(set(selected_evidence_ids) - set(refs_by_id))
+        if missing_ids:
+            raise ValueError(
+                "approval Evidence IDs are not present in this Run's Manifest Planning Input: "
+                + ", ".join(missing_ids)
+            )
+        selected_refs = [refs_by_id[evidence_id] for evidence_id in selected_evidence_ids]
+        for ref in selected_refs:
+            if not ref.get("source_sha256") or not ref.get("source_type"):
+                raise ValueError("approval EvidenceRef must retain source_type and source_sha256")
+
+        artifact_ref = candidate.get("artifact_ref")
+        if not isinstance(artifact_ref, Mapping):
+            raise ValueError("candidate Data_analysis ArtifactRef is missing")
+        artifact_id = str(candidate.get("artifact_id") or "")
+        structure_sha = str(candidate.get("structure_sha256") or "").lower()
+        if (not artifact_id or artifact_ref.get("artifact_id") != artifact_id
+                or str(artifact_ref.get("sha256") or "").lower() != structure_sha
+                or artifact_ref.get("source_system") != "Data_analysis"
+                or artifact_ref.get("verified") is not True):
+            raise ValueError("candidate Data_analysis ArtifactRef is not bound to the exact candidate structure SHA")
+        structure_path = Path(str(candidate.get("structure_path") or "")).expanduser().resolve(strict=True)
+        if structure_path.is_symlink() or not structure_path.is_file() or _sha256(structure_path).lower() != structure_sha:
+            raise ValueError("candidate structure Artifact bytes changed before model approval")
+
+        report_receipts = candidate.get("independent_validation_reports")
+        if not isinstance(report_receipts, list):
+            raise ValueError("candidate independent_validation_reports array is missing")
+        receipt_path = (
+            root / "model_validation" / ("recipe-" + model_recipe_sha[:16])
+            / str(candidate.get("candidate_id") or "") / "independent_validation_receipt.json"
+        )
+        receipt = _build_candidate_validation_receipt(
+            project_id=project_id,
+            project_run_id=run_id,
+            run_root=root,
+            candidate_id=str(candidate.get("candidate_id") or ""),
+            artifact_id=artifact_id,
+            structure_path=structure_path,
+            structure_sha256=structure_sha,
+            source_artifact_ids=list(candidate.get("source_artifact_ids") or []),
+            independent_validation_reports=report_receipts,
+            manifest_sha256=manifest_sha,
+            structure_inventory_sha256=inventory_sha,
+            structure_selection_sha256=selection_sha,
+            model_recipe_id=str(pipeline_result.get("model_recipe_id") or ""),
+            model_recipe_sha256=model_recipe_sha,
+            receipt_path=receipt_path,
+        )
+        if (str(candidate.get("independent_validation_receipt_sha256") or "").lower()
+                != str(receipt.get("receipt_sha256") or "").lower()
+                or str(candidate.get("independent_validation_receipt_path") or "") != str(receipt.get("receipt_path") or "")
+                or str(receipt_seed.get("receipt_sha256") or "").lower() != str(receipt.get("receipt_sha256") or "").lower()):
+            raise ValueError("candidate's persisted independent validation receipt is stale or has changed")
+
+        review_path_value = pipeline_result.get("review_package_path")
+        review_path = Path(str(review_path_value)).expanduser().resolve(strict=True) if review_path_value else None
+        if review_path is None or review_path.is_symlink() or not review_path.is_file():
+            raise FileNotFoundError("same-Run candidate Review package is unavailable")
+        try:
+            review_path.relative_to(root)
+        except ValueError as exc:
+            raise ValueError("candidate Review package is outside this Project Run") from exc
+        review_package = _load_json_mapping(review_path, label="candidate Review package")
+        if review_package.get("review_status") != "AWAITING_USER_REVIEW":
+            raise ValueError("candidate Review package is not awaiting explicit user review")
+
+        source_stage = self.lifecycle.stage(run_id, "EVIDENCE_REVIEW")
+        source_type = str(source_stage.get("outputs", {}).get("evidence_review_source_type") or (
+            "owner_intake" if isinstance(self.lifecycle.manifest(run_id).get("intake_source"), Mapping) else "document"
+        ))
+        context = {
+            "schema_version": "ProjectModelApprovalContext/1.0.0",
+            "project_id": project_id,
+            "project_run_id": run_id,
+            "candidate_id": str(candidate.get("candidate_id") or ""),
+            "artifact_id": artifact_id,
+            "candidate_artifact_sha256": structure_sha,
+            "source_type": source_type,
+            "manifest_sha256": manifest_sha,
+            "manifest_planning_input_sha256": planning_sha,
+            "structure_inventory_sha256": inventory_sha,
+            "structure_selection_sha256": selection_sha,
+            "model_recipe_id": str(pipeline_result.get("model_recipe_id") or ""),
+            "model_recipe_sha256": model_recipe_sha,
+            "validation_receipt_path": receipt["receipt_path"],
+            "validation_receipt_sha256": receipt["receipt_sha256"],
+            "validation_receipt_file_sha256": receipt["receipt_file_sha256"],
+            "review_package_path": str(review_path),
+            "review_package_sha256": _sha256(review_path),
+            "evidence_ids": selected_evidence_ids,
+            "evidence_refs": selected_refs,
+            "approver": str(approver).strip(),
+            "rationale": str(rationale).strip(),
+            "decision": "APPROVED",
+        }
+        context["context_sha256"] = canonical_sha256(context)
+        return context, receipt
+
     def approve_model(self, run_id: str, *, candidate_id: str, approver: str,
-                      approved: bool, approval_record_path: str | Path | None = None) -> dict:
+                      approved: bool, rationale: str | None = None,
+                      evidence_ids: Sequence[str] | None = None,
+                      approval_record_path: str | Path | None = None) -> dict:
         if approved is not True:
             raise ValueError("only an explicit affirmative approval is supported; no implicit approval")
         stage = self.lifecycle.stage(run_id, "MODEL_APPROVAL")
@@ -3663,19 +3843,74 @@ class ProjectPipeline:
                               if item.get("candidate_id") == candidate_id), None)
             if candidate is None:
                 raise KeyError(f"unknown Planning Core model candidate {candidate_id!r}")
+            if _stage_status(self.lifecycle, run_id, "MODEL_VALIDATE") != "COMPLETED":
+                raise RuntimeError("model approval requires completed independent Geometry + Topology validation")
+            if _stage_status(self.lifecycle, run_id, "MODEL_REVIEW") != "COMPLETED":
+                raise RuntimeError("model approval requires a completed target-scoped Review package")
+            context, receipt = self._validated_candidate_approval_context(
+                run_id, pipeline_result, candidate,
+                approver=approver,
+                rationale=rationale or "",
+                evidence_ids=evidence_ids or [],
+            )
+            context_path = self._run_root(run_id) / "approval" / f"model_approval_context_{candidate_id}.json"
+            context_path.parent.mkdir(parents=True, exist_ok=True)
+            context_payload = json.dumps(context, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+            if context_path.exists():
+                if context_path.is_symlink() or context_path.read_text(encoding="utf-8") != context_payload:
+                    raise FileExistsError("same-Run model approval context already exists with different content")
+            else:
+                context_path.write_text(context_payload, encoding="utf-8")
+                context_path.chmod(0o444)
+            validation_envelope = {
+                "status": "PASS",
+                "structure_sha256": str(candidate["structure_sha256"]).lower(),
+                "validation_receipt_sha256": receipt["receipt_sha256"],
+                "approval_context_sha256": context["context_sha256"],
+                "approval_context": context,
+                "validator_reports": list(receipt["validator_reports"]),
+            }
             record = create_approval_record(
                 record_path, approver=approver, candidate_id=candidate_id,
                 artifact_ref=candidate["artifact_ref"], structure_path=candidate["structure_path"],
-                validation_report=candidate["validation_report"], approved=True,
+                validation_report=validation_envelope, approved=True,
             )
+            record["approval_context_sha256"] = context["context_sha256"]
+            record["validation_receipt_sha256"] = receipt["receipt_sha256"]
+            # The approval module wrote an immutable record. Context fields are
+            # therefore stored in the lifecycle envelope, not mutated afterward.
             self.lifecycle.freeze_approval(run_id, record)
             freeze_outputs = self.lifecycle.stage(run_id, "MODEL_ARTIFACT_FREEZE")["outputs"]
             freeze_outputs.update({
                 "approval_record": str(record_path),
                 "approval_record_sha256": _sha256(record_path),
+                "approval_context_path": str(context_path),
+                "approval_context_file_sha256": _sha256(context_path),
+                "approval_context_sha256": context["context_sha256"],
+                "validation_receipt_path": receipt["receipt_path"],
+                "validation_receipt_sha256": receipt["receipt_sha256"],
+                "validation_receipt_file_sha256": receipt["receipt_file_sha256"],
+                "evidence_ids": context["evidence_ids"],
+                "approver": context["approver"],
+                "rationale": context["rationale"],
             })
             self.lifecycle.transition(run_id, "MODEL_ARTIFACT_FREEZE", "COMPLETED",
                                       outputs=freeze_outputs)
+            candidate["approval_context_path"] = str(context_path)
+            candidate["approval_context_sha256"] = context["context_sha256"]
+            pipeline_result["candidate_results"] = [
+                dict(item) if item.get("candidate_id") != candidate_id else candidate
+                for item in pipeline_result.get("candidate_results", [])
+            ]
+            _write_json(result_path, pipeline_result)
+            self.store.event(run_id, None, "MODEL_ARTIFACT_FROZEN_WITH_VALIDATION_RECEIPT", {
+                "candidate_id": candidate_id,
+                "artifact_id": record["artifact_id"],
+                "structure_sha256": record["structure_sha256"],
+                "validation_receipt_sha256": receipt["receipt_sha256"],
+                "approval_context_sha256": context["context_sha256"],
+                "approval_record_sha256": _sha256(record_path),
+            })
             return record
 
         record = approve_candidate(
