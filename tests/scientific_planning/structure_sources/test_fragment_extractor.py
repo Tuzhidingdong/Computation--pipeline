@@ -520,3 +520,82 @@ def test_missing_optional_rdkit_returns_dependency_unavailable(tmp_path, monkeyp
     )
     assert result.status == "BLOCKED"
     assert result.issues[0].code == "DEPENDENCY_UNAVAILABLE"
+
+
+def test_candidate_engine_consumes_cif_extracted_fragment_lineage_without_rdkit(tmp_path):
+    pytest.importorskip("ase")
+    from pipeline_contracts.scientific_planning.structure_candidates import generate_structure_candidates
+
+    source = _verified(tmp_path, _cif(), "artifact-cif-candidate", "cif")
+    evidence_id = f"ev-{source.artifact_id}"
+    plan = _plan([source], topology=True)
+    result = extract_fragment_records(
+        [source],
+        [
+            {
+                "artifact_id": source.artifact_id,
+                "fragment_id": "metal-cu-cif",
+                "role": "metal",
+                "evidence_ref_id": evidence_id,
+                "source_atom_ids": ["Cu1"],
+                "metal_anchor_atom_id": "Cu1",
+                "metal_anchor_provenance": {
+                    "evidence_ref_ids": [evidence_id],
+                    "decision_record_ids": [],
+                },
+            },
+            {
+                "artifact_id": source.artifact_id,
+                "fragment_id": "ligand-oc-cif",
+                "role": "ligand",
+                "evidence_ref_id": evidence_id,
+                "source_atom_ids": ["O1", "C1"],
+                "donor_atom_ids": ["O1"],
+                "donor_provenance": {
+                    "evidence_ref_ids": [evidence_id],
+                    "decision_record_ids": [],
+                },
+            },
+        ],
+        component_plan=plan,
+    )
+    assert result.status == "EXTRACTED", result.issues
+    records = [dict(row) for row in result.fragment_records]
+    space = {
+        "schema_version": "candidate_space/1.0.0",
+        "parent_component_plan_id": plan["plan_id"],
+        "parent_component_plan_sha256": plan["plan_sha256"],
+        "topology_options": [{
+            "option_id": "synthetic-cif-cu-o-edge",
+            "coordination_mode": "monodentate",
+            "provenance": {
+                "evidence_ref_ids": ["ev-topology"],
+                "decision_record_ids": [],
+            },
+            "edge_slots": [{
+                "slot_id": "synthetic-cif-cu-o-slot",
+                "metal_fragment_id": "metal-cu-cif",
+                "metal_atom_id": "Cu1",
+                "ligand_fragment_id": "ligand-oc-cif",
+                "allowed_donor_atom_ids": ["O1"],
+            }],
+        }],
+    }
+    candidates = generate_structure_candidates(plan, records, candidate_space=space)
+    assert candidates["status"] == "CANDIDATES_READY"
+    candidate = candidates["candidates"][0]
+    lineage = {
+        (atom["source_artifact_id"], atom["source_atom_id"])
+        for atom in candidate["atoms"]
+    }
+    assert lineage == {
+        (source.artifact_id, "Cu1"),
+        (source.artifact_id, "O1"),
+        (source.artifact_id, "C1"),
+    }
+    assert len(candidate["internal_bonds"]) == 1
+    assert len(candidate["coordination_edges"]) == 1
+    assert candidate["coordination_edges"][0]["source_donor_atom_id"] == "O1"
+    assert candidate["geometry"]["status"] == "NOT_GENERATED"
+    assert candidate["builder_request"]["status"] == "BLOCKED"
+    assert candidate["approval"]["scientific_approval"] is False
