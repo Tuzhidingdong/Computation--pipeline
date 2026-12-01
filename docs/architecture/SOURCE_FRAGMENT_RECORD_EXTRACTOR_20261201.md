@@ -83,3 +83,48 @@ The source-backed SDF fixture tests/fixtures/source-backed/1XP0_ligand.sdf is co
 Unit tests use a clearly labeled SYNTHETIC_TEST VerifiedSourceArtifact wrapper to isolate parser behavior while using the actual source fixture bytes. They do not claim that a synthetic wrapper is real Data_analysis custody acceptance. The separate real Data_analysis API integration acceptance remains owned by Issue #104 and requires its pinned Data_analysis environment.
 
 The extractor does not call Builder, geometry search, calculators, energy ranking, Review/Approval/Freeze, DFT, HPC, or Slurm.
+
+
+## Redacted machine-readable FragmentRecord example
+
+The following is a schema-shaped illustrative record. Artifact ID, path, URI and digest are deliberately redacted placeholders and are not resolvable source evidence.
+
+```json
+{
+  "schema_version": "fragment_record/1.0.0",
+  "fragment_id": "redacted-metal-fragment",
+  "role": "metal",
+  "source": {
+    "artifact_id": "ARTIFACT-REDACTED",
+    "path": "/redacted/data-analysis/artifacts/ARTIFACT-REDACTED",
+    "uri": "redacted://source-record",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "evidence_ref": {
+    "evidence_id": "EVIDENCE-REDACTED"
+  },
+  "parser": {
+    "name": "redacted-source-parser",
+    "version": "0.0.0"
+  },
+  "extraction": {
+    "method": "explicit-source-atom-selection",
+    "version": "source-fragment-extraction/1.0.0"
+  },
+  "atoms": [
+    {
+      "source_atom_id": "Cu1",
+      "element": "Cu"
+    }
+  ],
+  "atom_ids": [
+    "Cu1"
+  ],
+  "connectivity_status": "EXPLICIT",
+  "bonds": [],
+  "donor_atom_ids": [],
+  "metal_anchor_atom_id": "Cu1"
+}
+```
+
+This example demonstrates shape only. It must never be used as a real ComponentPlan input, Artifact record or chemistry decision.
