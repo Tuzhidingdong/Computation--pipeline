@@ -66,7 +66,7 @@ Record interpreter version, commands, exit codes, counts, warnings, exact branch
 
 ## Read-only live preflight and import command
 
-Only run this section after both blockers above are genuinely cleared on an approved disposable consumer Run. Never test by mutating the historical #206 or already-used #219 Run.
+Only run this section after both blockers above are genuinely cleared on a newly-created disposable consumer Run in the same Project/state database. Never test by mutating the historical #206 or already-used #219 Run. The target Run ID and target ID in the sample are deliberately placeholders; replace them only with the freshly-created Run and its own official candidate-bound Selection values.
 
 The expected Inventory/Selection digest arguments below are read from the actual, official `validate_structure_selection` response; they are not inferred from a filename or substituted with a file-byte hash.
 
@@ -75,8 +75,10 @@ from pathlib import Path
 from pipeline_contracts.project_pipeline import ProjectPipeline
 
 source_run_id = "project-df70061a019647ea"
-target_run_id = "project-6ffc30faa1e141e2"
-target_id = "target-cluster-321ffd8734"
+# Create a NEW disposable consumer Run in the same Project/state database.
+# Never re-use or mutate the already-used #219 Run shown in the evidence table.
+target_run_id = "<new-disposable-consumer-project-run-id>"
+target_id = "<target-id-from-that-new-run-candidate-bound-selection>"
 
 pipeline = ProjectPipeline(state_db, output_root)
 try:
