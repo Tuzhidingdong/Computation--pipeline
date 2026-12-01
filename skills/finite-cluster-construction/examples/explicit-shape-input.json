@@ -1,0 +1,53 @@
+{
+  "example_kind": "SYNTHETIC_FIXTURE_ONLY_NOT_SCIENTIFIC_EVIDENCE",
+  "component_scope": {
+    "project_id": "SYNTHETIC_TEST_PROJECT",
+    "project_run_id": "SYNTHETIC_TEST_RUN",
+    "target_id": "SYNTHETIC_CLUSTER_COMPONENT",
+    "model_family": "FINITE_CLUSTER",
+    "scope": "cluster"
+  },
+  "composition_claim": {
+    "formula": "Ag13",
+    "scope": "cluster",
+    "source_field": "components.cluster.formula",
+    "evidence_ref": {
+      "evidence_id": "SYNTHETIC_TEST_AG13_FORMULA",
+      "source_type": "document",
+      "source_uri": "synthetic://cluster-source",
+      "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "locator": {
+        "kind": "paragraph",
+        "value": "paragraph=4"
+      },
+      "scope": "Synthetic test fixture only",
+      "notes": "Not a scientific source and not an approval."
+    }
+  },
+  "geometry_constraint": {
+    "value": "icosahedron",
+    "evidence_ref": {
+      "evidence_id": "SYNTHETIC_TEST_AG13_SHAPE",
+      "source_type": "document",
+      "source_uri": "synthetic://cluster-source",
+      "source_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "locator": {
+        "kind": "paragraph",
+        "value": "paragraph=5"
+      },
+      "scope": "Synthetic test fixture only",
+      "notes": "Filters candidates; does not select one."
+    }
+  },
+  "lattice_context": {
+    "element": "Ag",
+    "crystal_structure": "fcc",
+    "phase": "alpha",
+    "note": "Context must itself be source-backed in a real project."
+  },
+  "operation_policy": {
+    "operation_id": "build_finite_metal_cluster",
+    "descriptor_version": "1.0.0",
+    "note": "Read the descriptor and its SHA at runtime; do not copy a default into this request."
+  }
+}
