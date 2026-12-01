@@ -35,6 +35,14 @@ def canonical_sha256(value: Any) -> str:
     return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
 
 
+def _read_extxyz_utf8(path: str | Path):
+    """Independently read extxyz through UTF-8, never the Windows locale default."""
+    from ase.io import read as ase_read
+
+    with Path(path).open("r", encoding="utf-8", newline="") as stream:
+        return ase_read(stream, index=0, format="extxyz")
+
+
 def _sha(value: Any) -> str | None:
     return value.lower() if isinstance(value, str) and _SHA256.fullmatch(value) else None
 
@@ -1468,9 +1476,8 @@ def validate_finite_cluster_build_readback(
         if not raw:
             raise ValueError("Builder extxyz output is empty")
         try:
-            from ase.io import read as ase_read
             ase_version = importlib.metadata.version("ase")
-            atoms = ase_read(str(structure_path), index=0, format="extxyz")
+            atoms = _read_extxyz_utf8(structure_path)
         except (ImportError, importlib.metadata.PackageNotFoundError) as exc:
             raise _Blocked("pinned ASE is required for independent extxyz read-back") from exc
         except Exception as exc:
