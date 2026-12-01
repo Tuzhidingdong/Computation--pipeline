@@ -13,7 +13,6 @@ from pipeline_contracts.scientific_planning.finite_cluster_candidates import (
     DEFAULT_LIMITS,
     _build_candidate_record,
     _candidate_set_result,
-    _sha256,
 )
 from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
 from pipeline_contracts.scientific_planning.structure_inventory import (
@@ -222,7 +221,7 @@ def _source_structure(
     candidate_set: dict,
     formula_ref: dict,
     shape_ref: dict,
-) -> tuple[Path, Path, dict]:
+) -> tuple[Path, Path, dict, dict]:
     candidate = candidate_set["geometry_candidates"][0]
     run_binding = {
         "project_run_id": source_run_id,
