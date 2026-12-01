@@ -402,6 +402,11 @@ def _build_evidence_refs(
                     "size_bytes": artifact_size,
                     "custody_class": artifact_custody_class,
                     "source_class": artifact_source_class,
+                    "artifact_schema_version": artifact.get("schema_version"),
+                    "artifact_parse_status": artifact.get("parse_status"),
+                    "artifact_quality_status": artifact.get("quality_status"),
+                    "artifact_analysis_eligibility": artifact.get("analysis_eligibility"),
+                    "artifact_use_status": artifact.get("use_status"),
                     "custody": "data_analysis_artifact_registry_record",
                 })
 

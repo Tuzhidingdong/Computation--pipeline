@@ -337,6 +337,16 @@ def test_mixed_owner_intake_and_frozen_docx_sources_keep_separate_identities(tmp
     assert result["provenance"]["intake_source"]["sha256"] == intake_sha
     assert result["provenance"]["frozen_docx_sha256"] is None
     assert next(item for item in result["provenance"]["evidence_sources"] if item["source_id"] == "frozen-plan-docx")["artifact_id"] == "ART-SYNTHETIC-FROZEN-PLAN"
+    frozen_source = next(
+        item for item in result["provenance"]["evidence_sources"]
+        if item["source_id"] == "frozen-plan-docx"
+    )
+    assert frozen_source["artifact_schema_version"] == "1.0.0"
+    assert frozen_source["artifact_parse_status"] == "parsed"
+    assert frozen_source["artifact_quality_status"] == "not_assessed"
+    assert frozen_source["artifact_analysis_eligibility"] == "not_assessed"
+    assert frozen_source["artifact_use_status"] == "undecided"
+    assert frozen_source["custody_class"] == "original_as_received"
     assert {item["source_id"] for item in result["provenance"]["evidence_sources"]} == {
         "manifest-primary", "frozen-plan-docx",
     }
