@@ -90,6 +90,26 @@ class ProjectLifecycle:
             "WHERE record_kind='OWNER' AND status='APPROVED'"
         )
 
+        # Cross-Run prebuilt candidate handoffs are a separate append-only
+        # ledger. They must not masquerade as MODEL_GENERATE/MODEL_VALIDATE
+        # stage completion or as model approval records.
+        self.db.executescript("""
+        CREATE TABLE IF NOT EXISTS prebuilt_candidate_import_records(
+          project_run_id TEXT NOT NULL, candidate_id TEXT NOT NULL,
+          record_sha256 TEXT NOT NULL, record_json TEXT NOT NULL,
+          created_at REAL NOT NULL,
+          PRIMARY KEY(project_run_id, candidate_id),
+          FOREIGN KEY(project_run_id) REFERENCES project_lifecycle_runs(project_run_id)
+        );
+        CREATE TABLE IF NOT EXISTS prebuilt_candidate_review_records(
+          project_run_id TEXT NOT NULL, candidate_id TEXT NOT NULL,
+          record_sha256 TEXT NOT NULL, record_json TEXT NOT NULL,
+          created_at REAL NOT NULL,
+          PRIMARY KEY(project_run_id, candidate_id),
+          FOREIGN KEY(project_run_id) REFERENCES project_lifecycle_runs(project_run_id)
+        );
+        """)
+
     def discard_created_run(self, run_id: str) -> None:
         """Rollback a partially-created Project Run before it becomes externally usable."""
         self.db.execute("BEGIN IMMEDIATE")
@@ -719,6 +739,145 @@ class ProjectLifecycle:
         ).fetchone()
         if updated is None or str(updated["new_project_run_id"] or "") != new_project_run_id:
             raise RuntimeError("scientific decision revision attachment did not persist")
+
+
+    @staticmethod
+    def _prebuilt_record_digest(record: Mapping[str, Any]) -> str:
+        from .scientific_planning.bundle import canonical_sha256
+        return canonical_sha256({
+            key: value for key, value in record.items()
+            if key not in {"record_sha256", "review_record_sha256"}
+        })
+
+    def record_prebuilt_candidate_import(
+        self, run_id: str, candidate_id: str, record: Mapping[str, Any],
+    ) -> dict:
+        """Persist an immutable consumer-side reference to a producer Run artifact."""
+        from .scientific_planning.prebuilt_candidate_import import IMPORT_SCHEMA_VERSION
+
+        if record.get("schema_version") != IMPORT_SCHEMA_VERSION:
+            raise ValueError("unsupported prebuilt candidate import schema")
+        consumer = record.get("consumer")
+        if (not isinstance(consumer, Mapping)
+                or consumer.get("project_run_id") != run_id
+                or consumer.get("candidate_id") != candidate_id
+                or record.get("status") != "IMPORTED_PENDING_UNAPPROVED"):
+            raise ValueError("prebuilt candidate import must be pending and bound to this consumer Run/candidate")
+        actual = self._prebuilt_record_digest(record)
+        supplied = str(record.get("record_sha256") or "").lower()
+        if supplied != actual:
+            raise ValueError("prebuilt candidate import record SHA-256 is invalid")
+        encoded = json.dumps(dict(record), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        existing = self.db.execute(
+            "SELECT record_sha256, record_json FROM prebuilt_candidate_import_records "
+            "WHERE project_run_id=? AND candidate_id=?",
+            (run_id, candidate_id),
+        ).fetchone()
+        if existing is not None:
+            if existing["record_sha256"] != actual or existing["record_json"] != encoded:
+                raise FileExistsError("a different immutable prebuilt import already exists for this Run/candidate")
+            return json.loads(existing["record_json"])
+        self.db.execute(
+            "INSERT INTO prebuilt_candidate_import_records VALUES(?,?,?,?,?)",
+            (run_id, candidate_id, actual, encoded, time.time()),
+        )
+        self.store.event(run_id, "PREBUILT_CANDIDATE_IMPORT", "IMPORTED_PENDING_UNAPPROVED", {
+            "import_id": record.get("import_id"),
+            "candidate_id": candidate_id,
+            "producer_project_run_id": (record.get("producer") or {}).get("project_run_id"),
+            "consumer_project_run_id": run_id,
+            "record_sha256": actual,
+            "builder_invoked": False,
+            "model_generate_completed": False,
+            "scientific_approval": False,
+            "artifact_approval": False,
+            "freeze": False,
+        })
+        return dict(record)
+
+    def prebuilt_candidate_import(self, run_id: str, candidate_id: str) -> dict | None:
+        row = self.db.execute(
+            "SELECT record_json, record_sha256 FROM prebuilt_candidate_import_records "
+            "WHERE project_run_id=? AND candidate_id=?",
+            (run_id, candidate_id),
+        ).fetchone()
+        if row is None:
+            return None
+        value = json.loads(row["record_json"])
+        if self._prebuilt_record_digest(value) != row["record_sha256"]:
+            raise ValueError("persisted prebuilt candidate import record has been tampered with")
+        return value
+
+    def prebuilt_candidate_imports(self, run_id: str) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT candidate_id FROM prebuilt_candidate_import_records "
+            "WHERE project_run_id=? ORDER BY created_at, candidate_id",
+            (run_id,),
+        ).fetchall()
+        return [
+            record for row in rows
+            if (record := self.prebuilt_candidate_import(run_id, str(row["candidate_id"]))) is not None
+        ]
+
+    def record_prebuilt_candidate_review(
+        self, run_id: str, candidate_id: str, record: Mapping[str, Any],
+    ) -> dict:
+        from .scientific_planning.prebuilt_candidate_import import REVIEW_SCHEMA_VERSION
+
+        if record.get("schema_version") != REVIEW_SCHEMA_VERSION:
+            raise ValueError("unsupported prebuilt candidate Review schema")
+        if (record.get("consumer_project_run_id") != run_id
+                or record.get("candidate_id") != candidate_id
+                or record.get("candidate_status") != "PENDING_UNAPPROVED"
+                or record.get("review_status") != "AWAITING_USER_REVIEW"
+                or record.get("consumer_run_validation_status") != "NOT_PERFORMED"
+                or record.get("scientific_approval") is not False
+                or record.get("artifact_approval") is not False
+                or record.get("freeze") is not False):
+            raise ValueError("prebuilt candidate Review must remain pending and bound to this consumer Run")
+        actual = self._prebuilt_record_digest(record)
+        supplied = str(record.get("review_record_sha256") or "").lower()
+        if supplied != actual:
+            raise ValueError("prebuilt candidate Review record SHA-256 is invalid")
+        encoded = json.dumps(dict(record), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        existing = self.db.execute(
+            "SELECT record_sha256, record_json FROM prebuilt_candidate_review_records "
+            "WHERE project_run_id=? AND candidate_id=?",
+            (run_id, candidate_id),
+        ).fetchone()
+        if existing is not None:
+            if existing["record_sha256"] != actual or existing["record_json"] != encoded:
+                raise FileExistsError("a different immutable prebuilt Review already exists for this Run/candidate")
+            return json.loads(existing["record_json"])
+        self.db.execute(
+            "INSERT INTO prebuilt_candidate_review_records VALUES(?,?,?,?,?)",
+            (run_id, candidate_id, actual, encoded, time.time()),
+        )
+        self.store.event(run_id, "PREBUILT_CANDIDATE_REVIEW", "AWAITING_USER_REVIEW", {
+            "review_id": record.get("review_id"),
+            "candidate_id": candidate_id,
+            "review_record_sha256": actual,
+            "producer_validator_status": "PASS_SOURCE_RUN_ONLY",
+            "consumer_run_validation_status": "NOT_PERFORMED",
+            "scientific_approval": False,
+            "artifact_approval": False,
+            "freeze": False,
+        })
+        return dict(record)
+
+    def prebuilt_candidate_reviews(self, run_id: str) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT candidate_id, record_json, record_sha256 FROM prebuilt_candidate_review_records "
+            "WHERE project_run_id=? ORDER BY created_at, candidate_id",
+            (run_id,),
+        ).fetchall()
+        records = []
+        for row in rows:
+            value = json.loads(row["record_json"])
+            if self._prebuilt_record_digest(value) != row["record_sha256"]:
+                raise ValueError("persisted prebuilt candidate Review record has been tampered with")
+            records.append(value)
+        return records
 
     def create_calculation_run(self, run_id: str, candidate_id: str, structure_path: str | Path,
                                plan: CalculationPlan, controller) -> str:
