@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import fields as dataclass_fields, is_dataclass
 from typing import Any
 
 from .evidence import canonical_json
@@ -17,6 +18,8 @@ _PROFILE_METADATA_KEYS = {
 def _plain_mapping(value: Any) -> dict[str, Any]:
     if isinstance(value, Mapping):
         return dict(value)
+    if is_dataclass(value) and not isinstance(value, type):
+        return {item.name: getattr(value, item.name) for item in dataclass_fields(value)}
     if hasattr(value, "__dict__"):
         return {
             str(key): item for key, item in vars(value).items()
