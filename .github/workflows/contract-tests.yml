@@ -29,10 +29,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y packmol
-      - name: Install Pipeline and literature acquisition test dependencies
+      - name: Install Pipeline, literature and finite-cluster planning test dependencies
         run: |
-          python -m pip install pytest ase rdkit jsonschema
+          python -m pip install pytest jsonschema ase rdkit
           python -m pip install -r requirements-literature-acquisition.txt
+          python -m pip install -r requirements-finite-cluster-modelrecipe.txt
       - name: Mark pinned Data_analysis real-API test as independent local acceptance
         env:
           PIPELINE_DATA_ANALYSIS_SOURCE_ROOT: ""
@@ -82,6 +83,8 @@ jobs:
           name: scientific-reasoning-decision-dossier-mock-demo
           path: ${{ runner.temp }}/scientific-reasoning-mock-demo/
           if-no-files-found: warn
+      - name: Run focused chem-scitoolkit CP2K adapter contract tests
+        run: python -m pytest -q tests/test_chem_scitoolkit_integration.py
       - name: Run mock contract tests
         run: python -m unittest discover -s tests -v
       - name: Run project pipeline E2E regressions
