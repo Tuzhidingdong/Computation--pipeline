@@ -956,15 +956,32 @@ def _blocked(*blockers: Mapping[str, Any], details: Mapping[str, Any] | None = N
 
 
 _SEMANTIC_PROFILE_KEYS = frozenset({
-    "project_id", "scientific_planning", "intent", "research_question",
+    # Project identity and high-level scientific intent.
+    "project_id", "description", "scientific_planning", "intent", "research_question",
     "scientific_goal", "scientific_objective", "objective", "aim", "goal",
     "scientific_role", "model_role", "target_role", "purpose",
-    "method", "methods", "methodology", "method_constraints",
-    "method_requirements", "scientific_constraints", "constraints",
+    # Global method / calculation constraints. Keep the leaves used by actual
+    # Project Profiles (for example CP2K, PBE, D3(BJ), MT, cutoffs and tolerances).
+    "method", "methods", "methodology", "method_constraints", "method_requirements",
     "calculation_method", "electronic_structure_method", "theory_level",
-    "functional", "basis_set", "pseudopotential", "boundary_conditions",
-    "periodic_boundary_conditions", "vacuum", "solvation", "temperature",
-    "pressure", "environment", "model_type", "model_family", "structure_type",
+    "engine", "xc", "dispersion", "cutoff_ry", "rel_cutoff_ry",
+    "spin_polarized", "smearing_temperature_k", "periodicity", "poisson_solver",
+    "cell_sizes_angstrom", "force_threshold_ev_per_angstrom", "scf_eps_scf_ha",
+    "geometry_optimization", "local_hessian_force", "local_hessian",
+    "displacement_angstrom", "frozen_support_and_cu13", "che",
+    "temperature", "temperature_k", "potential_v_vs_rhe", "pressure",
+    "sccs_dielectric", "basis_sensitivity", "functional", "basis_set",
+    "pseudopotential", "boundary_conditions", "periodic_boundary_conditions",
+    "vacuum", "solvation", "environment",
+    # Explicit scientific scope and high-level topology requirements.
+    "scientific_scope", "reaction_intermediate", "protonation_products",
+    "thermodynamic_only", "prohibited", "topology_requirements",
+    "formula_alone_is_insufficient", "explicit_elements",
+    "explicit_covalent_bonds_and_orders", "explicit_formal_charges",
+    "explicit_spin_candidates", "explicit_3d_construction_constraints",
+    # Generic global constraints / registered operation metadata.
+    "scientific_constraints", "constraints", "constraint", "field_path", "value",
+    "required", "status", "model_type", "model_family", "structure_type",
     "operation_metadata", "operation_constraints", "construction_constraints",
 })
 
