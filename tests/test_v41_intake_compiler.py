@@ -1037,6 +1037,9 @@ def test_owner_intake_project_run_reaches_finite_cluster_candidate_planner_after
         assert planner["model_recipe"]["model_type"] == "FINITE_CLUSTER"
         candidate_pipeline = planner["candidate_pipeline_result"]
         assert isinstance(candidate_pipeline, dict), planner
+        for blocker in (planner.get("component_plan_result") or {}).get("blockers") or []:
+            if blocker.get("code") == "SEMANTIC_INPUT_TOO_LARGE":
+                print("SEMANTIC_INPUT_SIZE_DIAGNOSTICS=" + json.dumps(blocker.get("details", {}), sort_keys=True))
         assert planner["provenance"]["source_type"] == "owner_intake"
         assert planner["provenance"]["frozen_docx_sha256"] is None
         assert candidate_pipeline["status"] not in {
