@@ -649,8 +649,8 @@ def test_project_neutral_owner_intake_finite_cluster_fixtures_reach_modelrecipe_
         if row["parameter_path"] == "vacuum_padding_per_side_angstrom"
     )
     assert default_row["source_kind"] == "OPERATION_DEFAULT"
-    assert default_row["operation_descriptor_version"] == "1.0.0"
-    assert build_step["operation_descriptor_ref"]["descriptor_version"] == "1.0.0"
+    assert default_row["operation_descriptor_version"] == "1.0.1"
+    assert build_step["operation_descriptor_ref"]["descriptor_version"] == "1.0.1"
     descriptors = structure_operation_descriptors("FINITE_CLUSTER")
     validate_model_recipe_dag(recipe, capability_descriptors=descriptors)
     assert recipe["validation_contract"]["scientific_approval"] is False
