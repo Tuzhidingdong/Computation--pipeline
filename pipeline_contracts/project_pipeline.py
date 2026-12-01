@@ -622,8 +622,8 @@ def _build_candidate_validation_receipt(
             "report_file_sha256": actual_report_file_sha,
             "report_id": report_id,
             "output_report_sha256": output_report_sha,
-            "candidate_sha256": candidate_sha,
-            "builder_request_id": builder_request_id,
+            "candidate_sha256": observed_candidate_sha,
+            "builder_request_id": observed_builder_request_id,
             "builder_structure_sha256": expected_structure_sha,
             "source_artifact_ids": source_ids,
         }
