@@ -3366,6 +3366,19 @@ class ProjectPipeline:
             raise ValueError("Structure Inventory Project identity mismatch")
         validate_structure_inventory(inventory)
         provenance = inventory.get("provenance") or {}
+        _, current_secondary_binding = self._manifest_with_secondary_evidence_bindings(
+            run_id, str(info.get("project_id") or ""), manifest, manifest_sha,
+        )
+        expected_binding_sha = (
+            str(current_secondary_binding.get("binding_sha256") or "").lower()
+            if current_secondary_binding else None
+        )
+        recorded_binding_sha = provenance.get("secondary_evidence_binding_sha256")
+        recorded_binding_sha = (
+            str(recorded_binding_sha).lower() if recorded_binding_sha is not None else None
+        )
+        if recorded_binding_sha != expected_binding_sha:
+            raise ValueError("Structure Selection is stale: the Run's secondary Evidence binding revision changed")
         ingest_stage = self.lifecycle.stage(run_id, "DOCX_INGEST")
         ingest_outputs = ingest_stage.get("outputs") or {}
         current_source_type, current_source_path, current_source_sha = _retained_manifest_source(
@@ -3416,6 +3429,7 @@ class ProjectPipeline:
         from .scientific_planning.structure_inventory import canonical_sha256
         if canonical_sha256(task1) != str(provenance.get("task1_planning_input_sha256") or ""):
             raise ValueError("Structure Inventory Task 1 planning input SHA does not match its immutable record")
+        self._validate_secondary_evidence_binding_refs(current_secondary_binding, task1)
 
         validate_selection_record(selection, inventory, current_manifest_sha256=manifest_sha)
         candidate_set = None
