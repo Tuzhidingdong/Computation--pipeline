@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -88,7 +89,7 @@ def _patch_run_validation(monkeypatch, pipeline):
     })
 
 
-def _submit(pipeline, run_id):
+def _submit(pipeline, run_id, *, expires_at=None):
     return pipeline.submit_owner_scientific_decision(
         run_id,
         target_id=TARGET,
@@ -100,6 +101,7 @@ def _submit(pipeline, run_id):
         rationale="SYNTHETIC_TEST explicit Owner choice.",
         source_evidence_ids=["SYNTHETIC_TEST_EVIDENCE"],
         owner_authorizer=_authorized,
+        expires_at=expires_at,
     )
 
 
@@ -327,3 +329,98 @@ def test_planner_exposes_pending_owner_requirements_and_applies_only_exact_targe
     assert accepted["model_recipe"]["model_type"] == "FINITE_CLUSTER"
     assert accepted["model_recipe"]["target_definition"]["scientific_role"] == "SYNTHETIC_TEST target role"
     assert accepted["owner_decision_requirements"] == []
+
+
+
+def test_expired_owner_decisions_are_marked_expired_without_mutating_record_sha(tmp_path, monkeypatch):
+    import time
+
+    pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
+    try:
+        run_id = _create_run(pipeline)
+        _patch_run_validation(monkeypatch, pipeline)
+        expires_at = (datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat()
+        first = _submit(pipeline, run_id, expires_at=expires_at)
+        original_time = time.time
+        with monkeypatch.context() as patch_time:
+            patch_time.setattr(
+                "pipeline_contracts.project_lifecycle.time.time",
+                lambda: original_time() + 7200,
+            )
+            expired = pipeline.lifecycle.owner_scientific_decision_record(first["decision_record_id"])
+        assert expired["status"] == "EXPIRED"
+        assert expired["expires_at"] == expires_at
+        assert expired["record_sha256"] == first["record_sha256"]
+        assert expired["record"]["status"] == "APPROVED"
+        assert pipeline.lifecycle.owner_scientific_decision_records_for_run(run_id)[0]["status"] == "EXPIRED"
+    finally:
+        pipeline.close()
+
+
+def test_owner_decision_rejects_an_expiry_in_the_past(tmp_path, monkeypatch):
+    pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
+    try:
+        run_id = _create_run(pipeline)
+        _patch_run_validation(monkeypatch, pipeline)
+        expired_at = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+        with pytest.raises(ValueError, match="expires_at must be later"):
+            _submit(pipeline, run_id, expires_at=expired_at)
+        assert pipeline.lifecycle.owner_scientific_decision_records_for_run(run_id) == []
+    finally:
+        pipeline.close()
+
+
+def test_planner_blocks_when_manifest_inventory_or_selection_context_changed(tmp_path, monkeypatch):
+    from pipeline_contracts.scientific_planning import planning_orchestrator
+
+    pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
+    try:
+        run_id = _create_run(pipeline)
+        _patch_run_validation(monkeypatch, pipeline)
+        _submit(pipeline, run_id)
+
+        # Simulate a later immutable Selection revision in the same Project Run.
+        monkeypatch.setattr(pipeline, "validate_structure_selection", lambda _run: {
+            "selection": {
+                "selected_target_ids": [TARGET],
+                "selection_sha256": "e" * 64,
+            },
+            "inventory": {"inventory_sha256": "c" * 64},
+        })
+        adapter_evidence = _evidence()
+
+        def task1_adapter(manifest, *, project_id, project_run_id, manifest_sha256):
+            return {
+                "schema_version": "manifest-planning-input/v1",
+                "project": {"project_id": project_id, "project_run_id": project_run_id},
+                "provenance": {"manifest_sha256": manifest_sha256},
+                "evidence_refs": [adapter_evidence],
+            }
+
+        def load_api(module_name, function_name):
+            if module_name.endswith("manifest_adapter"):
+                return task1_adapter
+            if module_name.endswith("model_recipe_planner"):
+                return lambda *_args, **_kwargs: pytest.fail(
+                    "SYNTHETIC_TEST stale Owner decision must block before Planner consumption"
+                )
+            return None
+
+        monkeypatch.setattr(
+            planning_orchestrator, "_semantic_component_context",
+            lambda *_args, **_kwargs: {},
+        )
+        monkeypatch.setattr(
+            planning_orchestrator, "_load_required_model_flow_function", load_api,
+        )
+        result = planning_orchestrator.prepare_manifest_model_planning(pipeline, run_id)
+        assert result["status"] == "BLOCKED"
+        assert result["stage"] == "OWNER_DECISION_VALIDATION"
+        assert any(
+            item["code"] == "OWNER_DECISION_CONTEXT_MISMATCH"
+            for item in result["diagnostics"]
+        )
+        assert result["no_builder_invoked"] is True
+        assert result["no_artifact_registered"] is True
+    finally:
+        pipeline.close()
