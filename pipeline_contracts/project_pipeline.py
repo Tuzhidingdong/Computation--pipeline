@@ -2293,8 +2293,11 @@ class ProjectPipeline:
                     field_path=source_key,
                 )
 
+            planning_manifest, secondary_binding = self._manifest_with_secondary_evidence_bindings(
+                run_id, project_id, manifest, manifest_sha,
+            )
             planning_input = adapt_manifest_for_scientific_planning(
-                manifest, project_id=project_id, project_run_id=run_id,
+                planning_manifest, project_id=project_id, project_run_id=run_id,
                 manifest_sha256=manifest_sha,
             )
             if not isinstance(planning_input, Mapping):
@@ -2303,6 +2306,7 @@ class ProjectPipeline:
                     "Manifest adapter did not return a mapping.",
                 )
             planning_input = dict(planning_input)
+            self._validate_secondary_evidence_binding_refs(secondary_binding, planning_input)
             identity = planning_input.get("project") or {}
             provenance = planning_input.get("provenance") or {}
             if (
@@ -2389,7 +2393,7 @@ class ProjectPipeline:
             planning_input["approved_decisions"] = approved_decisions
 
             package = build_manifest_evidence_review(
-                manifest, planning_input,
+                planning_manifest, planning_input,
                 expected_manifest_sha256=manifest_sha,
                 expected_source_sha256=source_sha,
                 source_type=source_type,
@@ -2462,6 +2466,12 @@ class ProjectPipeline:
                 "evidence_review_manifest_sha256": manifest_sha,
                 "evidence_review_source_sha256": source_sha,
                 "evidence_review_source_type": source_type,
+                "secondary_evidence_binding_revision": (
+                    secondary_binding.get("revision") if secondary_binding else None
+                ),
+                "secondary_evidence_binding_sha256": (
+                    secondary_binding.get("binding_sha256") if secondary_binding else None
+                ),
                 "evidence_review_blockers": list(package_gate.get("blockers") or []),
                 "downstream_implementation_blockers": list(
                     package_gate.get("downstream_implementation_blockers") or []
@@ -2482,6 +2492,12 @@ class ProjectPipeline:
                 "project_run_id": run_id,
                 "package_id": package_id,
                 "package_sha256": package_sha.lower(),
+                "secondary_evidence_binding_revision": (
+                    secondary_binding.get("revision") if secondary_binding else None
+                ),
+                "secondary_evidence_binding_sha256": (
+                    secondary_binding.get("binding_sha256") if secondary_binding else None
+                ),
                 "package_path": str(package_path),
                 "markdown_path": str(markdown_path) if isinstance(markdown, str) else None,
                 "gate": dict(package_gate),
@@ -3062,10 +3078,14 @@ class ProjectPipeline:
         # Rebuild Task 1 from the exact current Manifest SHA, or verify the cached
         # result against this Run before reusing it. This is read-only with respect
         # to chemistry and does not promote unconfirmed claims.
+        inventory_manifest, secondary_binding = self._manifest_with_secondary_evidence_bindings(
+            run_id, project_id, manifest, manifest_sha,
+        )
         task1 = adapt_manifest_for_scientific_planning(
-            manifest, project_id=project_id, project_run_id=run_id,
+            inventory_manifest, project_id=project_id, project_run_id=run_id,
             manifest_sha256=manifest_sha,
         )
+        self._validate_secondary_evidence_binding_refs(secondary_binding, task1)
         task1_identity = task1.get("project") or {}
         task1_provenance = task1.get("provenance") or {}
         task1_source_type = str(task1_provenance.get("source_type") or "document")
@@ -3091,8 +3111,12 @@ class ProjectPipeline:
 
         from pipeline_contracts.model_plugins.structure import plugin_routes
         inventory = build_structure_inventory(
-            manifest, profile, task1, project_id=project_id, project_run_id=run_id,
-            manifest_sha256=manifest_sha, frozen_docx_sha256=frozen_docx_sha,
+            inventory_manifest, profile, task1, project_id=project_id, project_run_id=run_id,
+            manifest_sha256=manifest_sha,
+            secondary_evidence_binding_sha256=(
+                secondary_binding.get("binding_sha256") if secondary_binding else None
+            ),
+            frozen_docx_sha256=frozen_docx_sha,
             source_document_sha256=source_sha, source_type=source_type,
             profile_sha256=profile_sha, profile_source=profile_origin,
             profile_path=str(profile_path) if profile_path is not None else None,
@@ -3152,6 +3176,12 @@ class ProjectPipeline:
             "source_document_sha256": source_sha,
             "frozen_docx_sha256": frozen_docx_sha,
             "task1_planning_input_sha256": inventory["provenance"]["task1_planning_input_sha256"],
+            "secondary_evidence_binding_revision": (
+                secondary_binding.get("revision") if secondary_binding else None
+            ),
+            "secondary_evidence_binding_sha256": (
+                secondary_binding.get("binding_sha256") if secondary_binding else None
+            ),
         }
         self.store.event(
             run_id, None,
