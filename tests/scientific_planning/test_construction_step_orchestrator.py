@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import importlib.util
 import os
 from pathlib import Path
 import shutil
@@ -771,6 +772,7 @@ class TestIssue170AdditionalContracts(unittest.TestCase):
             self.assertEqual(len(calls), 10)
             self.assertEqual(len(result["step_receipts"]), 10)
 
+    @unittest.skipUnless(importlib.util.find_spec("numpy") is not None, "NumPy is not installed in this lightweight workflow.")
     def test_current_public_provider_exports_match_issue84_issue86_contracts(self):
         from pipeline_contracts.model_plugins import structure
         from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
