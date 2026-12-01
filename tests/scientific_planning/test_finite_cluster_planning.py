@@ -828,6 +828,7 @@ def test_same_run_primary_toml_and_custodied_secondary_docx_claims_are_both_acce
         "missing_artifact_id",
         "missing_artifact_schema",
         "mismatched_artifact_sha",
+        "mismatched_artifact_uri",
         "missing_locator",
         "target_ids_refs_mismatch",
     ],
@@ -845,6 +846,8 @@ def test_secondary_docx_claim_is_rejected_without_exact_same_run_custody(rejecti
         secondary.pop("artifact_schema_version")
     elif rejection == "mismatched_artifact_sha":
         secondary["source_sha256"] = "d" * 64
+    elif rejection == "mismatched_artifact_uri":
+        secondary["source_uri"] = "data-analysis://artifact/SYNTHETIC_TEST-wrong-artifact"
     elif rejection == "missing_locator":
         shape_without_locator = {**shape, "locator": {}}
         planning_input["evidence_refs"] = [
@@ -927,7 +930,8 @@ def test_formula_claim_not_attached_to_selected_target_evidence_is_not_used():
     other_evidence = {
         **deepcopy(FORMULA_EVIDENCE),
         "evidence_id": "SYNTHETIC_TEST-other-component-evidence",
-        "source_sha256": "e" * 64,
+        # Same primary Run source, but this EvidenceRef is not attached to the selected target.
+        "source_sha256": DOCX_SHA,
     }
     result = build_finite_cluster_planning_context(
         _planning_input(evidence=other_evidence),
