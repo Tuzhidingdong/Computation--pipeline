@@ -120,6 +120,8 @@ def _lookup_path(root: Any, path: str) -> tuple[bool, Any]:
     for part in path.split(".") if path else ():
         if isinstance(current, Mapping) and part in current:
             current = current[part]
+        elif current is not None and hasattr(current, part):
+            current = getattr(current, part)
         else:
             return False, None
     return True, current
@@ -282,9 +284,8 @@ def _field_comments(field: Mapping[str, Any], *, indent: str = "# ") -> list[str
     stage = _get(field, "stage")
     if stage not in (None, ""):
         details.append(f"stage={_comment(stage)}")
-    missing = _get(field, "missing_behavior")
-    if missing not in (None, ""):
-        details.append(f"missing_behavior={_comment(missing)}")
+    missing = _get(field, "missing_behavior") or "pending"
+    details.append(f"missing_behavior={_comment(missing)}")
     confirmation = _get(field, "owner_confirmation_required")
     if confirmation is not None:
         details.append(f"owner_confirmation_required={str(bool(confirmation)).lower()}")
