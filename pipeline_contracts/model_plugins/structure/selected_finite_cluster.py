@@ -319,8 +319,10 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
         ):
             raise SelectedFiniteClusterBuildError("policy-derived atom count lost its exact ENUMERATION_POLICY provenance")
     else:
-        if source_composition.get("explicit_atom_count") != count:
-            raise SelectedFiniteClusterBuildError("non-policy atom count is not the exact source-backed explicit_atom_count")
+        # The engine's internal parser calls this explicit_atom_count; its
+        # published CandidateSet contract exposes it as source_atom_count.
+        if source_composition.get("source_atom_count") != count:
+            raise SelectedFiniteClusterBuildError("non-policy atom count is not the exact source-backed source_atom_count")
         # ParameterEngine publishes the source link as evidence_ref_id +
         # source_sha256, while the typed ComponentPlan carries the full
         # EvidenceRef. Rejoin only that exact same-Run object; do not construct
