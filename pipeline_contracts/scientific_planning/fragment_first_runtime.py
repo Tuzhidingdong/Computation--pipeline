@@ -15,6 +15,8 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any, Callable
 
+_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+
 _FRAGMENT_OPERATIONS = {
     "build_explicit_coordination_complex",
     "discover_standard_structure_sources",
@@ -1143,12 +1145,29 @@ def _search(arguments: Mapping[str, Any], output_dir: str | Path, calculator_fac
     if not isinstance(seed_records, list) or not seed_records:
         return _blocked("SEARCH_PLACEMENT_SEEDS_EMPTY", "No source-backed placement seeds are available for search.")
     calculator_assessment = arguments.get("calculator_assessment")
-    if not isinstance(calculator_assessment, Mapping) or calculator_assessment.get("status") != "VERIFIED" or calculator_assessment.get("domain_status") != "VERIFIED":
-        return _blocked("CALCULATOR_UNAVAILABLE", "No exact model-family/elements/electronic-state/platform verified calculator assessment was supplied.")
+    if not isinstance(calculator_assessment, Mapping) or not calculator_assessment.get("calculator_id"):
+        return _blocked("CALCULATOR_UNAVAILABLE", "No exact registered calculator assessment was supplied.")
+    if calculator_assessment.get("status") != "VERIFIED" or calculator_assessment.get("domain_status") != "VERIFIED":
+        return _blocked("CALCULATOR_OUT_OF_DOMAIN", "The calculator element/model/electronic-state domain is not VERIFIED.")
     if calculator_factory is None:
         return _blocked("CALCULATOR_UNAVAILABLE", "The ModelPluginRegistry has no injected physical calculator provider; geometric scores and generic EMT are not production substitutes.")
     if calculator_assessment.get("force_support") is not True:
         return _blocked("CALCULATOR_OUT_OF_DOMAIN", "The selected calculator does not declare verified force support.")
+    model_recipe = arguments.get("_model_recipe") or {}
+    families = calculator_assessment.get("supported_model_families")
+    if not isinstance(families, list) or model_recipe.get("model_type") not in families:
+        return _blocked("CALCULATOR_OUT_OF_DOMAIN", "Calculator model-family coverage is not verified for this ModelRecipe.")
+    electronic_state = arguments.get("electronic_state") or model_recipe.get("electronic_state") or {}
+    charge, multiplicity = electronic_state.get("charge"), electronic_state.get("multiplicity")
+    if isinstance(charge, bool) or not isinstance(charge, int) or isinstance(multiplicity, bool) or not isinstance(multiplicity, int):
+        return _blocked("CALCULATOR_OUT_OF_DOMAIN", "An explicit integer charge and multiplicity are required before calculator execution.")
+    if charge not in (calculator_assessment.get("supported_charges") or []) or multiplicity not in (calculator_assessment.get("supported_multiplicities") or []):
+        return _blocked("CALCULATOR_OUT_OF_DOMAIN", "Calculator charge/spin handling is not verified for this recipe.")
+    for evidence_key in ("scope_evidence_sha256", "reference_comparison_sha256"):
+        if not _SHA256_RE.fullmatch(str(calculator_assessment.get(evidence_key) or "")):
+            return _blocked("CALCULATOR_OUT_OF_DOMAIN", f"Calculator {evidence_key} is missing or invalid.")
+    if calculator_assessment.get("reference_comparison_status") != "PASSED" or not isinstance(calculator_assessment.get("method_fingerprint"), Mapping):
+        return _blocked("CALCULATOR_OUT_OF_DOMAIN", "Representative reference comparison and exact method fingerprint are not verified.")
     capability_ref = arguments.get("calculator_capability_ref")
     if not isinstance(capability_ref, Mapping) or not capability_ref.get("capability_id") or not capability_ref.get("provider_id"):
         return _blocked("CALCULATOR_CAPABILITY_REF_MISSING", "The calculator assessment must bind an exact registered capability/provider identity.")
@@ -1182,12 +1201,6 @@ def _search(arguments: Mapping[str, Any], output_dir: str | Path, calculator_fac
     }
     if not isinstance(assessment_elements, list) or not requested_elements.issubset(set(assessment_elements)):
         return _blocked("CALCULATOR_OUT_OF_DOMAIN", "The calculator element scope does not cover the assembled structure.")
-    factory_result = calculator_factory(dict(calculator_assessment))
-    if not isinstance(factory_result, tuple) or len(factory_result) != 2:
-        return _blocked("CALCULATOR_PROVIDER_INVALID", "Injected calculator factory must return (ASE Calculator, provenance Mapping).")
-    calculator, calculator_provenance = factory_result
-    if calculator is None or not isinstance(calculator_provenance, Mapping):
-        return _blocked("CALCULATOR_PROVIDER_INVALID", "Injected calculator/provider provenance is incomplete.")
     seed_root = Path(str(provider_manifest.get("output_dir") or "")).expanduser().resolve()
     if not seed_root.is_dir():
         return _blocked("PLACEMENT_SEED_DIRECTORY_MISSING", "The placement provider output directory is missing.")
@@ -1207,6 +1220,15 @@ def _search(arguments: Mapping[str, Any], output_dir: str | Path, calculator_fac
         seed_config = dict(config)
         seed_config["random_seed"] = int(config["random_seed"]) + seed_index
         seed_out = run_root / f"seed-{seed_index:03d}"
+        seed_assessment = {**dict(calculator_assessment), "seed_structure_path": str(seed_path), "seed_structure_sha256": str(seed["sha256"])}
+        factory_result = calculator_factory(seed_assessment)
+        if not isinstance(factory_result, tuple) or len(factory_result) != 2:
+            failures.append({"seed_id": seed.get("seed_id"), "code": "CALCULATOR_PROVIDER_INVALID"})
+            continue
+        calculator, calculator_provenance = factory_result
+        if calculator is None or not isinstance(calculator_provenance, Mapping):
+            failures.append({"seed_id": seed.get("seed_id"), "code": "CALCULATOR_PROVIDER_INVALID"})
+            continue
         result = run_constrained_minima_hopping(
             {"path": str(seed_path), "sha256": str(seed["sha256"])},
             topology,
@@ -1273,7 +1295,10 @@ def _search(arguments: Mapping[str, Any], output_dir: str | Path, calculator_fac
         } for item in search_reports],
         "failures": failures,
         "candidate_selection_policy": "retain all minima; mark review eligibility only from force convergence, exact topology, fixed-atom preservation and nonbonded-overlap checks; never sort or select by energy",
-        "calculator_provenance": dict(calculator_provenance),
+        "calculator_provenance": [
+            dict(item.get("provider_result", {}).get("calculator", {}))
+            for item in search_reports
+        ],
         "calculator_capability_ref": dict(capability_ref),
         "scientific_approval": False,
     }
@@ -1349,7 +1374,7 @@ def _optimise_readback(arguments: Mapping[str, Any], output_dir: str | Path) -> 
             "input_structure_sha256": search_sha,
             "output_structure_sha256": {item["candidate_id"]: item["sha256"] for item in optimized},
             "calculator_capability_ref": dict(payload_in.get("calculator_capability_ref") or {}),
-            "method_fingerprint_sha256": _sha_bytes(json.dumps(payload_in.get("calculator_provenance") or {}, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")),
+            "method_fingerprint_sha256": _sha_bytes(json.dumps(payload_in.get("calculator_provenance") or [], sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")),
             "charge": (arguments.get("electronic_state") or (arguments.get("_model_recipe") or {}).get("electronic_state") or {}).get("charge"),
             "multiplicity": (arguments.get("electronic_state") or (arguments.get("_model_recipe") or {}).get("electronic_state") or {}).get("multiplicity"),
             "convergence_status": "ALL_RETAINED_CANDIDATES_CONVERGED",
@@ -1568,8 +1593,11 @@ def _validate_file_output(arguments: Mapping[str, Any], operation_id: str) -> di
             digest = fragment.get("source", {}).get("sha256")
             evidence = fragment.get("evidence_ref") or {}
             valid = valid and sha_file_matches(source, digest)
-            valid = valid and evidence.get("derived_artifact_sha256") == digest
-            valid = valid and bool(evidence.get("derived_from_source_artifact_id"))
+            if evidence.get("derived_artifact_sha256") is not None:
+                valid = valid and evidence.get("derived_artifact_sha256") == digest
+                valid = valid and bool(evidence.get("derived_from_source_artifact_id"))
+            else:
+                valid = valid and str(evidence.get("sha256") or evidence.get("source_sha256") or "").lower() == digest.lower()
         require(bool(valid), "ONE_TO_ONE_SOURCE_FRAGMENT_ATOM_MAP")
     elif operation_id == "validate_coordination_topology":
         topology_path = payload.get("topology_path")
