@@ -659,6 +659,12 @@ def validate_finite_cluster_candidate_set(candidate_set: Mapping[str, Any]) -> N
             f"{'.'.join(str(x) for x in error.absolute_path) or '$'}: {error.message}"
             for error in errors[:20])
         raise ValueError("finite-cluster candidate-set schema validation failed: " + detail)
+    candidate_ids = [
+        row.get("candidate_id") for row in candidate_set["geometry_candidates"]
+        if isinstance(row, Mapping)
+    ]
+    if len(candidate_ids) != len(set(candidate_ids)):
+        raise ValueError("finite-cluster CandidateSet contains duplicate candidate IDs")
     source = candidate_set["source_composition"]
     composition = dict(source["normalized_composition"])
     source_ref = source["source_evidence_ref"]

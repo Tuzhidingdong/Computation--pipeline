@@ -2474,8 +2474,12 @@ class ProjectPipeline:
         self, run_id: str, *, mode: str, selected_by: str, rationale: str,
         expected_inventory_sha256: str, target_ids: Sequence[str] = (),
         project_profile_path: str | Path | None = None,
+        selected_target_id: str | None = None,
+        candidate_set: Mapping[str, Any] | None = None,
+        selected_candidate_id: str | None = None,
+        expected_candidate_set_sha256: str | None = None,
     ) -> dict:
-        """Append an explicit execution-scope Selection Record; never starts a Builder."""
+        """Append an explicit target/candidate Selection; never starts a Builder."""
         from .scientific_planning.structure_inventory import create_selection_record
 
         current = self.build_structure_inventory(
@@ -2488,11 +2492,49 @@ class ProjectPipeline:
         revision_root.mkdir(parents=True, exist_ok=True)
         prior_revisions = sorted(revision_root.glob("selection_revision_*.json"))
         revision = int(prior_revisions[-1].stem.rsplit("_", 1)[-1]) + 1 if prior_revisions else 1
+        candidate_set_path = None
+        candidate_file = None
+        if candidate_set is not None:
+            from .scientific_planning.finite_cluster_candidates import validate_finite_cluster_candidate_set
+            validate_finite_cluster_candidate_set(candidate_set)
+            candidate_set_id = str(candidate_set.get("candidate_set_id") or "")
+            if not candidate_set_id:
+                raise ValueError("CandidateSet has no official candidate_set_id")
+            run_root = self._run_root(run_id)
+            candidate_root = run_root / "structure_candidate_sets"
+            candidate_file = candidate_root / f"{candidate_set_id}.json"
+            candidate_set_path = f"structure_candidate_sets/{candidate_set_id}.json"
+            run_root_real = run_root.resolve(strict=True)
+            if candidate_root.exists():
+                try:
+                    candidate_root.resolve(strict=True).relative_to(run_root_real)
+                except ValueError as exc:
+                    raise ValueError("Project Run CandidateSet directory escapes its Run") from exc
+            if candidate_file.exists():
+                try:
+                    candidate_file.resolve(strict=True).relative_to(run_root_real)
+                except ValueError as exc:
+                    raise ValueError("persisted CandidateSet path escapes its Project Run") from exc
+                existing_candidate_set = _load_json_mapping(candidate_file, label="persisted CandidateSet")
+                if existing_candidate_set != dict(candidate_set):
+                    raise ValueError("an existing immutable CandidateSet ID resolves to different content")
         selection = create_selection_record(
             inventory, mode=mode, target_ids=target_ids,
             selected_by=selected_by, rationale=rationale,
             selection_revision=revision,
+            selected_target_id=selected_target_id,
+            candidate_set=candidate_set,
+            selected_candidate_id=selected_candidate_id,
+            expected_candidate_set_sha256=expected_candidate_set_sha256,
+            candidate_set_path=candidate_set_path,
         )
+        if candidate_file is not None and not candidate_file.exists():
+            candidate_file.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                candidate_file.parent.resolve(strict=True).relative_to(self._run_root(run_id).resolve(strict=True))
+            except ValueError as exc:
+                raise ValueError("Project Run CandidateSet directory escapes its Run") from exc
+            _write_json(candidate_file, dict(candidate_set))
         revision_path = revision_root / f"selection_revision_{revision:04d}.json"
         _write_json(revision_path, selection)
         latest_path = self._run_root(run_id) / "structure_selection.json"
@@ -2512,6 +2554,10 @@ class ProjectPipeline:
             "selection_sha256": selection["selection_sha256"],
             "inventory_sha256": inventory["inventory_sha256"],
             "selected_target_ids": selection["selected_target_ids"],
+            "selected_candidate_id": selection.get("selected_candidate_id"),
+            "selected_candidate_sha256": selection.get("selected_candidate_sha256"),
+            "candidate_set_id": selection.get("candidate_set_id"),
+            "candidate_set_sha256": selection.get("candidate_set_sha256"),
             "excluded_target_ids": selection["excluded_target_ids"],
             "scientific_approval": "NOT_GRANTED_BY_SCOPE_SELECTION",
         })
@@ -2520,6 +2566,7 @@ class ProjectPipeline:
             "project_run_id": run_id,
             "selection_path": str(latest_path),
             "revision_path": str(revision_path),
+            "candidate_set_path": str(candidate_file) if candidate_file is not None else None,
             "selection": selection,
             "selected_targets": selected_targets,
             "builder_invoked": False,
@@ -2603,6 +2650,27 @@ class ProjectPipeline:
             raise ValueError("Structure Inventory Task 1 planning input SHA does not match its immutable record")
 
         validate_selection_record(selection, inventory, current_manifest_sha256=manifest_sha)
+        candidate_set = None
+        if selection.get("candidate_selection_status") == "SELECTED":
+            candidate_path = (root / str(selection.get("candidate_set_path") or "")).resolve(strict=True)
+            try:
+                candidate_path.relative_to(root.resolve(strict=True))
+            except ValueError as exc:
+                raise ValueError("persisted CandidateSet path escapes its Project Run") from exc
+            candidate_set = _load_json_mapping(candidate_path, label="selected CandidateSet")
+            from .scientific_planning.finite_cluster_candidates import validate_finite_cluster_candidate_set
+            validate_finite_cluster_candidate_set(candidate_set)
+            if (
+                candidate_set.get("candidate_set_id") != selection.get("candidate_set_id")
+                or candidate_set.get("candidate_set_sha256") != selection.get("candidate_set_sha256")
+            ):
+                raise ValueError("persisted CandidateSet ID/SHA does not match the official Selection")
+            matches = [
+                row for row in candidate_set.get("geometry_candidates", [])
+                if isinstance(row, Mapping) and row.get("candidate_id") == selection.get("selected_candidate_id")
+            ]
+            if len(matches) != 1 or matches[0].get("candidate_sha256") != selection.get("selected_candidate_sha256"):
+                raise ValueError("persisted selected candidate ID/SHA does not match the official Selection")
 
         selection_root = root / "structure_selections"
         selection_revisions = sorted(selection_root.glob("selection_revision_*.json"))
@@ -2614,7 +2682,7 @@ class ProjectPipeline:
         if (not selection_revisions or not matching_selections
                 or matching_selections[-1] != selection_revisions[-1]):
             raise ValueError("latest Structure Selection pointer does not match the newest append-only Selection Record")
-        return {"inventory": inventory, "selection": selection}
+        return {"inventory": inventory, "selection": selection, "candidate_set": candidate_set}
 
     def _single_target_structure_selection_gate(
         self, run_id: str, *, expected_model_family: str | None = None,

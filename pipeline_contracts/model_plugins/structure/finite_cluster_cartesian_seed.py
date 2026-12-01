@@ -389,7 +389,9 @@ def build_source_backed_cu13_icosahedron(
         return decision_result("Builder output path already exists; existing files are never overwritten", plugin=plugin)
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        write(str(temporary), atoms, format="extxyz")
+        # extxyz embeds Unicode provenance; do not inherit locale/code-page encoding.
+        with temporary.open("w", encoding="utf-8", newline="\n") as stream:
+            write(stream, atoms, format="extxyz")
         temporary.replace(target)
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
         artifact = artifact_record(target, target.parent)

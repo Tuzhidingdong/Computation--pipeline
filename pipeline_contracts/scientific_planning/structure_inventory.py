@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import re
+from pathlib import Path
 from typing import Any
 
 INVENTORY_SCHEMA_VERSION = "structure-inventory/v1"
@@ -856,8 +857,13 @@ def create_selection_record(
     selected_by: str,
     rationale: str,
     selection_revision: int,
+    selected_target_id: str | None = None,
+    candidate_set: Mapping[str, Any] | None = None,
+    selected_candidate_id: str | None = None,
+    expected_candidate_set_sha256: str | None = None,
+    candidate_set_path: str | None = None,
 ) -> dict:
-    """Create an explicit scope choice; this never approves scientific assumptions."""
+    """Create an immutable scope record, optionally bound to one exact candidate."""
     validate_structure_inventory(inventory)
     mode = str(mode or "").strip().upper()
     all_ids = [x["target_id"] for x in inventory["targets"]]
@@ -891,6 +897,63 @@ def create_selection_record(
         raise ValueError("selected_by is required")
     if not isinstance(rationale, str) or not rationale.strip():
         raise ValueError("rationale is required")
+    if selected_target_id is None and len(selected) == 1:
+        selected_target_id = selected[0]
+    if selected_target_id is not None and (
+        not isinstance(selected_target_id, str) or selected_target_id not in selected
+    ):
+        raise ValueError("selected_target_id must identify one selected Inventory target")
+
+    candidate_status = "NOT_SELECTED"
+    candidate_record = None
+    normalized_path = None
+    if candidate_set is None:
+        if any(value is not None for value in (
+            selected_candidate_id, expected_candidate_set_sha256, candidate_set_path,
+        )):
+            raise ValueError("candidate ID, CandidateSet SHA and path require candidate_set")
+    else:
+        if not isinstance(candidate_set, Mapping):
+            raise ValueError("candidate_set must be a CandidateSet mapping")
+        if len(selected) != 1 or not selected_target_id:
+            raise ValueError("candidate selection must bind exactly one selected target")
+        if not isinstance(selected_candidate_id, str) or not selected_candidate_id.strip():
+            raise ValueError("selected_candidate_id is required with candidate_set")
+        if not isinstance(expected_candidate_set_sha256, str) or not _SHA256.fullmatch(expected_candidate_set_sha256):
+            raise ValueError("expected_candidate_set_sha256 must be a SHA-256 digest")
+        from .finite_cluster_candidates import validate_finite_cluster_candidate_set
+        validate_finite_cluster_candidate_set(candidate_set)
+        candidate_set_id = candidate_set.get("candidate_set_id")
+        candidate_set_sha256 = candidate_set.get("candidate_set_sha256")
+        if not isinstance(candidate_set_id, str) or not re.fullmatch(r"finite-cluster-set-[0-9a-f]{20}", candidate_set_id):
+            raise ValueError("CandidateSet ID is malformed")
+        if str(candidate_set_sha256 or "").lower() != expected_candidate_set_sha256.lower():
+            raise ValueError("CandidateSet SHA does not match expected_candidate_set_sha256")
+        expected_path = f"structure_candidate_sets/{candidate_set_id}.json"
+        normalized_path = candidate_set_path.replace("\\", "/") if isinstance(candidate_set_path, str) else ""
+        if normalized_path != expected_path:
+            raise ValueError("candidate_set_path must be the exact CandidateSet path inside this Project Run")
+        matches = [
+            row for row in candidate_set.get("geometry_candidates", [])
+            if isinstance(row, Mapping) and row.get("candidate_id") == selected_candidate_id
+        ]
+        if len(matches) != 1:
+            raise ValueError("selected_candidate_id must match exactly one candidate in CandidateSet")
+        candidate_record = dict(matches[0])
+        target = next(item for item in inventory["targets"] if item["target_id"] == selected_target_id)
+        if target.get("composition") != candidate_set.get("composition"):
+            raise ValueError("CandidateSet composition does not match selected Inventory target")
+        if target.get("atom_count") != candidate_set.get("requested_atom_count"):
+            raise ValueError("CandidateSet atom count does not match selected Inventory target")
+        target_refs = {
+            item.get("evidence_id"): item for item in target.get("source_evidence_refs", [])
+            if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str)
+        }
+        for raw_ref in candidate_set.get("source_evidence_refs", []):
+            if not isinstance(raw_ref, Mapping) or target_refs.get(raw_ref.get("evidence_id")) != dict(raw_ref):
+                raise ValueError("CandidateSet EvidenceRef is not retained unchanged by selected Inventory target")
+        candidate_status = "SELECTED"
+
     record = {
         "schema_version": SELECTION_SCHEMA_VERSION,
         "project_id": inventory["project_id"],
@@ -898,16 +961,30 @@ def create_selection_record(
         "selection_revision": selection_revision,
         "mode": mode,
         "selected_target_ids": selected,
+        "selected_target_id": selected_target_id,
         "excluded_target_ids": [x for x in all_ids if x not in set(selected)],
         "manifest_sha256": inventory["provenance"]["manifest_sha256"],
         "inventory_sha256": inventory["inventory_sha256"],
         "selected_by": selected_by.strip(),
         "rationale": rationale.strip(),
         "created_at": datetime.now(timezone.utc).isoformat(),
+        "candidate_selection_status": candidate_status,
         "scientific_approval": "NOT_GRANTED_BY_SCOPE_SELECTION",
         "status": "CONFIRMED",
     }
+    if candidate_set is not None and candidate_record is not None:
+        record.update({
+            "candidate_set_id": candidate_set["candidate_set_id"],
+            "candidate_set_sha256": candidate_set["candidate_set_sha256"],
+            "candidate_set_path": normalized_path,
+            "selected_candidate_id": candidate_record["candidate_id"],
+            "selected_candidate_sha256": candidate_record["candidate_sha256"],
+        })
     record["selection_sha256"] = canonical_sha256(record)
+    validate_selection_record(
+        record, inventory,
+        current_manifest_sha256=inventory["provenance"]["manifest_sha256"],
+    )
     return record
 
 
@@ -917,9 +994,33 @@ def validate_selection_record(
     *,
     current_manifest_sha256: str,
 ) -> None:
+    """Validate Selection schema, immutable bindings and optional candidate identity."""
     validate_structure_inventory(inventory)
     if not isinstance(selection, Mapping) or selection.get("schema_version") != SELECTION_SCHEMA_VERSION:
         raise ValueError("unsupported or malformed Structure Selection Record")
+    try:
+        from jsonschema import Draft202012Validator
+    except ImportError as exc:
+        raise RuntimeError("Structure Selection schema validation requires jsonschema") from exc
+    schema_path = (
+        Path(__file__).resolve().parents[2]
+        / "docs" / "architecture" / "schemas" / "structure-selection.schema.json"
+    )
+    try:
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"official Structure Selection schema cannot be loaded: {exc}") from exc
+    schema_errors = sorted(
+        Draft202012Validator(schema).iter_errors(selection),
+        key=lambda error: (tuple(str(x) for x in error.absolute_path), error.message),
+    )
+    if schema_errors:
+        detail = "; ".join(
+            f"selection schema error at {list(error.absolute_path)!r}: {error.message}"
+            for error in schema_errors[:10]
+        )
+        raise ValueError("Structure Selection JSON Schema validation failed: " + detail)
+
     expected = str(selection.get("selection_sha256") or "").lower()
     actual = canonical_sha256({k: v for k, v in selection.items() if k != "selection_sha256"})
     if not _valid_sha(expected) or actual != expected:
@@ -959,6 +1060,39 @@ def validate_selection_record(
         raise ValueError("SPECIFIED selection must be an explicit subset, not an implicit ALL")
     if selection.get("status") != "CONFIRMED" or selection.get("scientific_approval") != "NOT_GRANTED_BY_SCOPE_SELECTION":
         raise ValueError("Structure Selection status/approval semantics are invalid")
+
+    # Missing candidate_selection_status is a historical target-only record.
+    candidate_status = selection.get("candidate_selection_status")
+    candidate_fields = (
+        "candidate_set_id", "candidate_set_sha256", "candidate_set_path",
+        "selected_candidate_id", "selected_candidate_sha256",
+    )
+    if candidate_status == "NOT_SELECTED":
+        if any(selection.get(key) is not None for key in candidate_fields):
+            raise ValueError("NOT_SELECTED Selection must not carry candidate identity fields")
+    elif candidate_status == "SELECTED":
+        if len(selected) != 1 or selection.get("selected_target_id") != selected[0]:
+            raise ValueError("candidate Selection must bind exactly one selected target")
+        if not isinstance(selection.get("candidate_set_id"), str) or not re.fullmatch(
+            r"finite-cluster-set-[0-9a-f]{20}", selection["candidate_set_id"]
+        ):
+            raise ValueError("candidate Selection CandidateSet ID is invalid")
+        if not _valid_sha(selection.get("candidate_set_sha256")):
+            raise ValueError("candidate Selection CandidateSet SHA is invalid")
+        if not isinstance(selection.get("selected_candidate_id"), str) or not re.fullmatch(
+            r"finite-cluster-[0-9a-f]{20}", selection["selected_candidate_id"]
+        ):
+            raise ValueError("candidate Selection selected_candidate_id is invalid")
+        if not _valid_sha(selection.get("selected_candidate_sha256")):
+            raise ValueError("candidate Selection selected_candidate_sha256 is invalid")
+        expected_path = f"structure_candidate_sets/{selection['candidate_set_id']}.json"
+        if selection.get("candidate_set_path") != expected_path:
+            raise ValueError("candidate Selection CandidateSet path is invalid")
+    elif candidate_status is None:
+        if any(selection.get(key) is not None for key in candidate_fields):
+            raise ValueError("candidate identity fields require candidate_selection_status")
+    else:
+        raise ValueError("candidate_selection_status must be SELECTED or NOT_SELECTED")
 
 
 __all__ = [

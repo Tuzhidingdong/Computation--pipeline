@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from copy import deepcopy
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from pipeline_contracts.scientific_planning.finite_cluster_candidates import (
     DEFAULT_LIMITS,
     _build_candidate_record,
     _candidate_set_result,
+    _sha256,
 )
 from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
 
@@ -195,6 +197,189 @@ def test_cu13_cartesian_builder_and_independent_registry_validator_pass(tmp_path
         "icosahedral_shell_edge_network",
         "embedded_run_candidate_evidence_lineage",
     }
+
+
+def test_builder_writes_unicode_provenance_as_utf8_without_locale_override(tmp_path: Path):
+    recipe = _recipe()
+    center_ref = recipe["construction_parameters"]["distance_evidence_refs"]["center_shell_distance"]
+    center_ref["source_uri"] = "synthetic://issue209/lattice-distance/Å-镁"
+    output_dir = tmp_path / "builder-utf8"
+    built = MODEL_PLUGIN_REGISTRY.invoke(
+        "build_finite_metal_cluster", recipe, output_dir=output_dir
+    )
+    assert built["status"] == "STRUCTURE_BUILT_FOR_REVIEW", built
+    structure_path = Path(built["output_record"]["path"])
+    payload = structure_path.read_bytes()
+    assert "Å".encode("utf-8") in payload
+    assert "镁".encode("utf-8") in payload
+    with structure_path.open("r", encoding="utf-8", newline="") as stream:
+        atoms = read(stream, format="extxyz")
+    provenance = json.loads(atoms.info["pipeline_finite_cluster_provenance_json"])
+    assert any(
+        item["source_uri"] == "synthetic://issue209/lattice-distance/Å-镁"
+        for item in provenance["source_evidence_refs"]
+    )
+    assert built["output_record"]["sha256"] == hashlib.sha256(payload).hexdigest()
+    report = _validate(tmp_path, recipe, built)
+    assert report["status"] == "PASS", report
+    assert report["output_sha256s"]["builder_structure"] == built["output_record"]["sha256"]
+
+
+def test_official_selection_binds_one_candidate_and_rejects_mismatched_identity():
+    from pipeline_contracts.scientific_planning.structure_inventory import (
+        canonical_sha256, create_selection_record, validate_selection_record,
+    )
+
+    candidate_set, formula_ref, shape_ref = _candidate_set()
+    candidate = candidate_set["geometry_candidates"][0]
+    inventory = {
+        "schema_version": "structure-inventory/v1",
+        "project_id": "SYNTHETIC_TEST-project",
+        "project_run_id": "project-0123456789abcdef",
+        "provenance": {
+            "manifest_sha256": "1" * 64,
+            "project_profile_sha256": "2" * 64,
+            "task1_planning_input_sha256": "3" * 64,
+            "source_type": "owner_intake",
+            "source_document_sha256": "4" * 64,
+            "frozen_docx_sha256": None,
+        },
+        "selection_policy": {},
+        "target_count": 1,
+        "targets": [{
+            "target_id": "SYNTHETIC_TEST-cu13-target",
+            "composition": {"Cu": 13},
+            "atom_count": 13,
+            "source_evidence_refs": [formula_ref, shape_ref],
+        }],
+    }
+    inventory["inventory_sha256"] = canonical_sha256(inventory)
+    selection = create_selection_record(
+        inventory, mode="ALL", selected_by="SYNTHETIC_TEST",
+        rationale="Bind one exact Cu13 candidate for the next Builder handoff.",
+        selection_revision=1, candidate_set=candidate_set,
+        selected_target_id=inventory["targets"][0]["target_id"],
+        selected_candidate_id=candidate["candidate_id"],
+        expected_candidate_set_sha256=candidate_set["candidate_set_sha256"],
+        candidate_set_path=f"structure_candidate_sets/{candidate_set['candidate_set_id']}.json",
+    )
+    validate_selection_record(
+        selection, inventory,
+        current_manifest_sha256=inventory["provenance"]["manifest_sha256"],
+    )
+    assert selection["candidate_selection_status"] == "SELECTED"
+    assert selection["selected_target_id"] == inventory["targets"][0]["target_id"]
+    assert selection["candidate_set_id"] == candidate_set["candidate_set_id"]
+    assert selection["candidate_set_sha256"] == candidate_set["candidate_set_sha256"]
+    assert selection["selected_candidate_id"] == candidate["candidate_id"]
+    assert selection["selected_candidate_sha256"] == candidate["candidate_sha256"]
+    assert selection["project_run_id"] == inventory["project_run_id"]
+    assert selection["manifest_sha256"] == inventory["provenance"]["manifest_sha256"]
+    assert selection["inventory_sha256"] == inventory["inventory_sha256"]
+    assert selection["scientific_approval"] == "NOT_GRANTED_BY_SCOPE_SELECTION"
+
+    with pytest.raises(ValueError, match="CandidateSet SHA"):
+        create_selection_record(
+            inventory, mode="ALL", selected_by="SYNTHETIC_TEST",
+            rationale="Reject a wrong CandidateSet digest.", selection_revision=2,
+            candidate_set=candidate_set, selected_candidate_id=candidate["candidate_id"],
+            expected_candidate_set_sha256="f" * 64,
+            candidate_set_path=f"structure_candidate_sets/{candidate_set['candidate_set_id']}.json",
+        )
+    with pytest.raises(ValueError, match="exactly one candidate"):
+        create_selection_record(
+            inventory, mode="ALL", selected_by="SYNTHETIC_TEST",
+            rationale="Reject an unknown candidate.", selection_revision=2,
+            candidate_set=candidate_set, selected_candidate_id="finite-cluster-" + "0" * 20,
+            expected_candidate_set_sha256=candidate_set["candidate_set_sha256"],
+            candidate_set_path=f"structure_candidate_sets/{candidate_set['candidate_set_id']}.json",
+        )
+    with pytest.raises(ValueError, match="selected Inventory target"):
+        create_selection_record(
+            inventory, mode="ALL", selected_by="SYNTHETIC_TEST",
+            rationale="Reject a target outside the selected scope.", selection_revision=2,
+            candidate_set=candidate_set, selected_target_id="wrong-target",
+            selected_candidate_id=candidate["candidate_id"],
+            expected_candidate_set_sha256=candidate_set["candidate_set_sha256"],
+            candidate_set_path=f"structure_candidate_sets/{candidate_set['candidate_set_id']}.json",
+        )
+
+    foreign_inventory = deepcopy(inventory)
+    foreign_inventory["project_run_id"] = "project-fedcba9876543210"
+    foreign_inventory["inventory_sha256"] = canonical_sha256({
+        key: value for key, value in foreign_inventory.items() if key != "inventory_sha256"
+    })
+    with pytest.raises(ValueError, match="Project/Run identity"):
+        validate_selection_record(
+            selection, foreign_inventory,
+            current_manifest_sha256=foreign_inventory["provenance"]["manifest_sha256"],
+        )
+
+    duplicate_set = deepcopy(candidate_set)
+    duplicate_set["geometry_candidates"].append(deepcopy(duplicate_set["geometry_candidates"][0]))
+    duplicate_set["generation"]["candidate_count"] = 2
+    duplicate_body = {
+        key: value for key, value in duplicate_set.items()
+        if key not in {"candidate_set_id", "candidate_set_sha256"}
+    }
+    duplicate_sha = _sha256(duplicate_body)
+    duplicate_set["candidate_set_sha256"] = duplicate_sha
+    duplicate_set["candidate_set_id"] = f"finite-cluster-set-{duplicate_sha[:20]}"
+    with pytest.raises(ValueError, match="duplicate candidate IDs"):
+        create_selection_record(
+            inventory, mode="ALL", selected_by="SYNTHETIC_TEST",
+            rationale="Reject duplicate candidate identity.", selection_revision=2,
+            candidate_set=duplicate_set, selected_candidate_id=candidate["candidate_id"],
+            expected_candidate_set_sha256=duplicate_sha,
+            candidate_set_path=f"structure_candidate_sets/{duplicate_set['candidate_set_id']}.json",
+        )
+
+    corrupt_set = deepcopy(candidate_set)
+    corrupt_set["geometry_candidates"][0]["candidate_sha256"] = "f" * 64
+    corrupt_body = {
+        key: value for key, value in corrupt_set.items()
+        if key not in {"candidate_set_id", "candidate_set_sha256"}
+    }
+    corrupt_sha = _sha256(corrupt_body)
+    corrupt_set["candidate_set_sha256"] = corrupt_sha
+    corrupt_set["candidate_set_id"] = f"finite-cluster-set-{corrupt_sha[:20]}"
+    with pytest.raises(ValueError, match="fingerprint mismatch"):
+        create_selection_record(
+            inventory, mode="ALL", selected_by="SYNTHETIC_TEST",
+            rationale="Reject a tampered candidate fingerprint.", selection_revision=2,
+            candidate_set=corrupt_set, selected_candidate_id=candidate["candidate_id"],
+            expected_candidate_set_sha256=corrupt_sha,
+            candidate_set_path=f"structure_candidate_sets/{corrupt_set['candidate_set_id']}.json",
+        )
+
+    not_selected = create_selection_record(
+        inventory, mode="ALL", selected_by="SYNTHETIC_TEST",
+        rationale="Record scope without choosing a geometry candidate.", selection_revision=2,
+    )
+    assert not_selected["candidate_selection_status"] == "NOT_SELECTED"
+    historical = deepcopy(not_selected)
+    historical.pop("candidate_selection_status")
+    historical.pop("selected_target_id")
+    historical["selection_sha256"] = canonical_sha256({
+        key: value for key, value in historical.items() if key != "selection_sha256"
+    })
+    validate_selection_record(
+        historical, inventory,
+        current_manifest_sha256=inventory["provenance"]["manifest_sha256"],
+    )
+    assert "selected_candidate_id" not in historical
+    assert "candidate_set_id" not in historical
+    contradictory_legacy = deepcopy(historical)
+    contradictory_legacy["selected_candidate_id"] = candidate["candidate_id"]
+    contradictory_legacy["selection_sha256"] = canonical_sha256({
+        key: value for key, value in contradictory_legacy.items()
+        if key != "selection_sha256"
+    })
+    with pytest.raises(ValueError, match="candidate identity fields require candidate_selection_status"):
+        validate_selection_record(
+            contradictory_legacy, inventory,
+            current_manifest_sha256=inventory["provenance"]["manifest_sha256"],
+        )
 
 
 def test_registry_exposes_only_exact_cu13_icosahedron_route():
