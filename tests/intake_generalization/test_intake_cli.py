@@ -100,7 +100,8 @@ def test_generate_template_is_deterministic_and_parses_as_toml(cli_fixture, caps
     assert first_payload["schema_pack_id"] == cli_fixture["pack_id"]
     assert first_payload["schema_pack_version"] == cli_fixture["pack_version"]
     assert first_payload["profile_version"] == "0.1.0"
-    assert first_payload["template_sha256"] == hashlib.sha256(first.read_bytes()).hexdigest()
+    first_bytes = first.read_bytes()
+    assert first_payload["template_sha256"] == hashlib.sha256(first_bytes).hexdigest()
     parsed = tomllib.loads(first.read_text(encoding="utf-8"))
     assert parsed["schema_pack_id"] == cli_fixture["pack_id"]
     assert parsed["schema_pack_version"] == cli_fixture["pack_version"]
@@ -109,7 +110,9 @@ def test_generate_template_is_deterministic_and_parses_as_toml(cli_fixture, caps
 
     assert main([*common, "--output", str(second)]) == 0
     second_payload = json.loads(capsys.readouterr().out)
-    assert first.read_bytes() == second.read_bytes()
+    second_bytes = second.read_bytes()
+    assert first_bytes == second_bytes
+    assert second_payload["template_sha256"] == hashlib.sha256(second_bytes).hexdigest()
     assert second_payload["template_sha256"] == first_payload["template_sha256"]
 
 
