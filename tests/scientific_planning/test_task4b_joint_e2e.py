@@ -1442,3 +1442,271 @@ class TestTask4BActualJointE2E(unittest.TestCase):
             finally:
                 pipeline.close()
 
+
+
+def test_same_run_independent_validation_review_approval_and_freeze_round_trip():
+    """SYNTHETIC_TEST: exercise the complete post-Builder lifecycle without a real approval."""
+    from pipeline_contracts.project_pipeline import _write_json
+
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        pipeline = ProjectPipeline(root / "workflow.sqlite", root / "runs")
+        manifest, frozen_bytes, _ = _make_manifest_and_endpoints(root)
+        run_id, frozen_path = _new_parent_run(pipeline, root, manifest, frozen_bytes)
+        run_root = pipeline._run_root(run_id)
+        da_root = root / "data-analysis"
+        api = RecordingFakeDataAnalysisAPI(da_root)
+        api.register_inputs(
+            da_root, frozen_path,
+            source_class="literature_document",
+            received_from="SYNTHETIC_TEST lifecycle approval fixture",
+        )
+        source_artifact_id = api.source_artifact_id
+
+        inventory_result, selection_result = _confirm_synthetic_target_scope(pipeline, run_id)
+        inventory_sha = inventory_result["inventory_sha256"]
+        selection_sha = selection_result["selection"]["selection_sha256"]
+
+        # The old DOCX review marker is retained, but approval still pins the exact
+        # source type/SHA and one EvidenceRef from this Run.
+        source_sha = _sha(frozen_path)
+        pipeline.lifecycle.transition(
+            run_id, "EVIDENCE_REVIEW", "COMPLETED",
+            outputs={
+                "reviewed": True,
+                "evidence_review_source_type": "document",
+                "evidence_review_source_sha256": source_sha,
+            },
+        )
+
+        recipe_id = "SYNTHETIC_TEST-RECIPE"
+        recipe_path = _write_json(run_root / "model_recipe.json", {
+            "schema_version": "1.1.0",
+            "recipe_id": recipe_id,
+            "model_type": "TRANSITION_STATE_PATH",
+        })
+        recipe_sha = _sha(recipe_path)
+
+        planning_input_path = _write_json(run_root / "manifest_planning_input.json", {
+            "schema_version": "manifest-planning-input/v1",
+            "project": {"project_id": _PROJECT_ID, "project_run_id": run_id},
+            "project_run_id": run_id,
+            "evidence_refs": [{
+                "evidence_id": "ev-model-neb",
+                "source_type": "document",
+                "source_uri": frozen_path.name,
+                "source_sha256": source_sha,
+                "locator": {"kind": "paragraph", "value": "2"},
+            }],
+        })
+
+        structure = Atoms(
+            "OH2",
+            positions=[[0.0, 0.0, 0.0], [0.9572, 0.0, 0.0], [-0.239987, 0.927297, 0.0]],
+            cell=[12.0, 12.0, 12.0],
+            pbc=False,
+        )
+        candidate_id = "SYNTHETIC_TEST-lifecycle-candidate"
+        structure.new_array(
+            "atom_id",
+            np.asarray([f"{candidate_id}:atom:{index:06d}" for index in range(1, 4)], dtype=str),
+        )
+        stored_structure = da_root / "data" / "derived" / "synthetic_candidate.extxyz"
+        stored_structure.parent.mkdir(parents=True, exist_ok=True)
+        write(str(stored_structure), structure, format="extxyz")
+        registered = api.register_derived_artifact(
+            da_root,
+            stored_structure,
+            source_artifact_ids=[source_artifact_id],
+            format_id="extxyz",
+            provenance={
+                "project_run_id": run_id,
+                "model_recipe_id": recipe_id,
+                "model_recipe_sha256": recipe_sha,
+                "candidate_id": candidate_id,
+            },
+        )
+        structure_sha = registered["sha256"]
+        candidate_sha = canonical_sha256({
+            "candidate_id": candidate_id,
+            "recipe_id": recipe_id,
+            "structure_sha256": structure_sha,
+        })
+        builder_request_id = "SYNTHETIC_TEST-BUILDER-REQUEST"
+
+        topology_path = _write_json(run_root / "candidate_topology.json", {
+            "atoms": [
+                {"atom_id": f"{candidate_id}:atom:000001", "element": "O"},
+                {"atom_id": f"{candidate_id}:atom:000002", "element": "H"},
+                {"atom_id": f"{candidate_id}:atom:000003", "element": "H"},
+            ],
+            "bonds": [
+                {"atom1": f"{candidate_id}:atom:000001", "atom2": f"{candidate_id}:atom:000002", "kind": "covalent"},
+                {"atom1": f"{candidate_id}:atom:000001", "atom2": f"{candidate_id}:atom:000003", "kind": "covalent"},
+            ],
+        })
+        validation_report = {
+            "status": "PASS",
+            "structure_sha256": structure_sha,
+            "formula": "H2O",
+            "composition": {"H": 2, "O": 1},
+            "atom_count": 3,
+            "charge": 0,
+            "multiplicity": 1,
+        }
+        candidate = {
+            "candidate_id": candidate_id,
+            "candidate_sha256": candidate_sha,
+            "builder_request_id": builder_request_id,
+            "source_artifact_ids": [source_artifact_id],
+            "artifact_id": registered["artifact_id"],
+            "artifact_ref": {
+                "artifact_id": registered["artifact_id"],
+                "sha256": structure_sha,
+                "source_system": "Data_analysis",
+                "verified": True,
+                "uri": stored_structure.resolve().as_uri(),
+            },
+            "structure_path": str(stored_structure),
+            "structure_sha256": structure_sha,
+            "topology_path": str(topology_path),
+            "composition": {"H": 2, "O": 1},
+            "atom_count": 3,
+            "coordination": [],
+            "validation_report": validation_report,
+            "independent_validation_reports": [],
+        }
+        builder_result_path = _write_json(run_root / "structure_generation_result.json", {
+            "status": "STRUCTURES_BUILT",
+            "candidate_structures": [{
+                "candidate_id": candidate_id,
+                "independent_validation_reports": [],
+            }],
+        })
+        manifest_sha = _sha(run_root / "manifest.json")
+        pipeline_result_path = _write_json(run_root / "model_pipeline_result.json", {
+            "status": "AWAITING_INDEPENDENT_VALIDATION",
+            "project_run_id": run_id,
+            "planning_mode": "scientific_planning_core",
+            "model_type": "TRANSITION_STATE_PATH",
+            "manifest_sha256": manifest_sha,
+            "structure_inventory_sha256": inventory_sha,
+            "structure_selection_sha256": selection_sha,
+            "model_recipe_id": recipe_id,
+            "model_recipe_sha256": recipe_sha,
+            "manifest_planning_input_path": str(planning_input_path),
+            "manifest_planning_input_sha256": _sha(planning_input_path),
+            "structure_generation_result_path": str(builder_result_path),
+            "data_analysis_project_root": str(da_root),
+            "candidate_results": [candidate],
+        })
+        pipeline.lifecycle.transition(
+            run_id, "MODEL_GENERATE", "COMPLETED",
+            outputs={
+                "model_recipe_path": str(recipe_path),
+                "structure_generation_result_path": str(builder_result_path),
+            },
+        )
+        pipeline.lifecycle.transition(
+            run_id, "MODEL_VALIDATE", "BLOCKED",
+            outputs={"pipeline_result": str(pipeline_result_path), "reason": "awaiting independent reports"},
+        )
+
+        def make_report(validator_id: str) -> dict:
+            body = {
+                "schema_version": "StructureValidationReport/1.0.0",
+                "validator_id": validator_id,
+                "validator_version": "SYNTHETIC_TEST-1.0",
+                "operation_id": validator_id,
+                "status": "PASS",
+                "candidate_id": candidate_id,
+                "builder_request_id": builder_request_id,
+                "input_ids": {
+                    "source_artifact_ids": [source_artifact_id],
+                    "candidate_id": candidate_id,
+                    "builder_request_id": builder_request_id,
+                },
+                "input_sha256s": {"candidate": candidate_sha},
+                "output_sha256s": {"builder_structure": structure_sha},
+                "provenance": {
+                    "source_artifact_ids": [source_artifact_id],
+                    "candidate_id": candidate_id,
+                    "builder_request_id": builder_request_id,
+                },
+                "checks": [{"check_id": "SYNTHETIC_TEST", "status": "PASS"}],
+                "violations": [],
+                "blockers": [],
+                "warnings": [],
+            }
+            report = dict(body)
+            report["report_id"] = "validation-report-" + canonical_sha256(body)[:24]
+            report["output_report_sha256"] = canonical_sha256(report)
+            path = run_root / "validator_reports" / f"{validator_id}.json"
+            _write_json(path, report)
+            return {
+                "validator_id": validator_id,
+                "status": "PASS",
+                "candidate_id": candidate_id,
+                "report_path": str(path),
+                "report_file_sha256": _sha(path),
+                "report_id": report["report_id"],
+                "output_report_sha256": report["output_report_sha256"],
+            }
+
+        reports = [
+            make_report("validate_candidate_geometry"),
+            make_report("validate_candidate_topology"),
+        ]
+        try:
+            attached = pipeline.attach_independent_validation_reports(
+                run_id,
+                candidate_id=candidate_id,
+                independent_validation_reports=reports,
+            )
+            assert attached["status"] == "AWAITING_APPROVAL"
+            assert pipeline.lifecycle.stage(run_id, "MODEL_VALIDATE")["status"] == "COMPLETED"
+            assert pipeline.lifecycle.stage(run_id, "MODEL_REVIEW")["status"] == "COMPLETED"
+            assert pipeline.lifecycle.stage(run_id, "MODEL_APPROVAL")["status"] == "AWAITING_APPROVAL"
+
+            # Missing rationale/EvidenceRefs cannot create an approval or freeze.
+            with pytest.raises(ValueError, match="approver and rationale"):
+                pipeline.approve_model(
+                    run_id, candidate_id=candidate_id, approver="SYNTHETIC_TEST owner",
+                    approved=True,
+                )
+            with pytest.raises(ValueError, match="not present in this Run"):
+                pipeline.approve_model(
+                    run_id, candidate_id=candidate_id, approver="SYNTHETIC_TEST owner",
+                    approved=True, rationale="SYNTHETIC_TEST approval attempt",
+                    evidence_ids=["SYNTHETIC_TEST-foreign-evidence"],
+                )
+            assert pipeline.lifecycle.stage(run_id, "MODEL_ARTIFACT_FREEZE")["status"] == "PENDING"
+
+            record = pipeline.approve_model(
+                run_id,
+                candidate_id=candidate_id,
+                approver="SYNTHETIC_TEST owner",
+                approved=True,
+                rationale="SYNTHETIC_TEST explicit same-Run approval after inspecting the validated candidate.",
+                evidence_ids=["ev-model-neb"],
+            )
+            assert record["approval_status"] == "APPROVED"
+            freeze = pipeline.lifecycle.stage(run_id, "MODEL_ARTIFACT_FREEZE")
+            assert freeze["status"] == "COMPLETED"
+            assert freeze["outputs"]["validation_receipt_sha256"]
+            assert freeze["outputs"]["approval_context_sha256"]
+            assert freeze["outputs"]["approval_record_sha256"]
+
+            approval, approved_candidate, resolved, artifact_root = pipeline._approved_model_inputs(
+                run_id, api, da_root,
+            )
+            assert approval["artifact_id"] == registered["artifact_id"]
+            assert resolved.read_bytes() == stored_structure.read_bytes()
+            assert approved_candidate["candidate_id"] == candidate_id
+            assert artifact_root == da_root.resolve()
+
+            stored_structure.write_bytes(stored_structure.read_bytes() + b"SYNTHETIC_TEST post-freeze mutation")
+            with pytest.raises(ValueError, match="approved structure bytes"):
+                pipeline._approved_model_inputs(run_id, api, da_root)
+        finally:
+            pipeline.close()
