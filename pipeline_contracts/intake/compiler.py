@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, fields as dataclass_fields, is_dataclass
 from pathlib import Path
 from typing import Any, Callable
 import hashlib
@@ -108,6 +108,8 @@ class IntakeAdapterRegistry:
 def _object_fields(value: Any, *, name: str) -> dict[str, Any]:
     if isinstance(value, Mapping):
         return dict(value)
+    if is_dataclass(value) and not isinstance(value, type):
+        return {item.name: getattr(value, item.name) for item in dataclass_fields(value)}
     if hasattr(value, "__dict__"):
         return {
             str(key): item for key, item in vars(value).items()
@@ -119,6 +121,8 @@ def _object_fields(value: Any, *, name: str) -> dict[str, Any]:
 def _field_spec_mapping(value: Any) -> dict[str, Any]:
     if isinstance(value, Mapping):
         return dict(value)
+    if is_dataclass(value) and not isinstance(value, type):
+        return {item.name: getattr(value, item.name) for item in dataclass_fields(value)}
     if hasattr(value, "__dict__"):
         return {
             str(key): item for key, item in vars(value).items()
@@ -390,11 +394,13 @@ def _pending_record(
 def _pending_overrides(
     data: Mapping[str, Any],
     fields: Mapping[str, Mapping[str, Any]],
-) -> dict[str, str]:
+    assignments: Mapping[str, int],
+    tables: Mapping[str, int],
+) -> dict[str, dict[str, Any]]:
     raw_items = data.get("pending_fields", [])
     if not isinstance(raw_items, list):
         raise IntakeCompilationError("pending_fields must be an array of TOML tables")
-    result: dict[str, str] = {}
+    result: dict[str, dict[str, Any]] = {}
     for index, item in enumerate(raw_items):
         if not isinstance(item, Mapping):
             raise IntakeCompilationError(f"pending_fields[{index}] must be a TOML table")
@@ -410,7 +416,13 @@ def _pending_overrides(
             raise IntakeCompilationError(f"pending_fields[{index}].reason must be a non-empty string")
         if path in result:
             raise IntakeCompilationError(f"duplicate pending_fields path '{path}'")
-        result[path] = reason.strip()
+        table_path = f"pending_fields.#{index}"
+        line = (
+            _line_for(f"{table_path}.field_path", assignments, tables)
+            or _line_for(f"{table_path}.path", assignments, tables)
+            or tables.get(table_path)
+        )
+        result[path] = {"reason": reason.strip(), "line": line}
     return result
 
 
@@ -610,7 +622,7 @@ def compile_intake(
             line = _line_for(path, assignments, tables)
             suffix = f" at line {line}" if line is not None else ""
             raise IntakeCompilationError(f"unknown canonical field path '{path}'{suffix}")
-    pending_overrides = _pending_overrides(data, fields)
+    pending_overrides = _pending_overrides(data, fields, assignments, tables)
 
     owner_claims: list[dict[str, Any]] = []
     owner_evidence: list[dict[str, Any]] = []
@@ -720,12 +732,14 @@ def compile_intake(
                     "evidence_ids": [evidence_id] if evidence_id else [],
                 }
         else:
+            override = pending_overrides.get(path, {})
             if path in values and _pending_value(values[path]):
-                reason = pending_overrides.get(
-                    path, "Field is explicitly empty or marked pending; no owner value was asserted."
+                reason = override.get(
+                    "reason", "Field is explicitly empty or marked pending; no owner value was asserted."
                 )
             else:
-                reason = pending_overrides.get(path, "Field was omitted from the owner Intake.")
+                reason = override.get("reason", "Field was omitted from the owner Intake.")
+            pending_line = line if line is not None else override.get("line")
             missing_behavior = str(spec.get("missing_behavior", "pending")).casefold()
             if missing_behavior in {"error", "reject", "required_error"}:
                 raise IntakeCompilationError(
@@ -738,7 +752,7 @@ def compile_intake(
             else:
                 missing_status = "pending"
             unresolved.append(_pending_record(
-                path, spec, reason, line=line, scope=scope, status=missing_status,
+                path, spec, reason, line=pending_line, scope=scope, status=missing_status,
             ))
             field_provenance[path] = {
                 "status": missing_status, "source_kind": "owner_intake_pending",
