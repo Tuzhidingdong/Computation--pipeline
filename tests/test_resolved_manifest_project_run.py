@@ -56,6 +56,20 @@ def _make_inputs(root: Path) -> dict:
     parent = dict(compile_v41_docx(docx_path, plan_version="SYNTHETIC_TEST").manifest)
     parent["synthetic_test_fixture"] = "SYNTHETIC_TEST"
 
+    # This adapter acceptance fixture represents a historical unresolved parent
+    # Manifest from before the integrated Profile count was reconciled. The current
+    # Profile no longer emits this stale mismatch; it is retained here only to
+    # keep the legacy start-resolved parent-shape contract covered synthetically.
+    parent.setdefault("diagnostics", []).append({
+        "code": "WP1_FRAGMENT_SPIN_COUNT_MISMATCH",
+        "severity": "error",
+        "field": "tasks.WP1.isolated_fragment_spin_candidate_count",
+        "detailed_list_count": 6,
+        "summary_count": 4,
+        "blocks_execution": True,
+        "synthetic_test_legacy_fixture": True,
+    })
+
     # Keep at least one explicit unresolved item so the resolved Manifest remains
     # NEEDS_REVIEW after the two WP1 blockers are resolved.
     if not parent.get("unresolved_definitions"):
