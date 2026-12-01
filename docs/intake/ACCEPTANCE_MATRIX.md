@@ -328,7 +328,7 @@ The pack defines only <code>task.*</code>, <code>grid.*</code>, <code>execution.
 - owner claims/evidence carry the owner Intake SHA and line locators;
 - the same-field disagreement remains a conflict;
 - the Profile-only tag does not become an owner Claim;
-- an omitted review note remains pending;
+- an omitted review note remains pending, while a separate planning-stage required field becomes a stage blocker;
 - no chemistry/system/WP/Resolver assumptions leak into generic core source.
 
 Planned imports are pinned to the child issue ownership:
