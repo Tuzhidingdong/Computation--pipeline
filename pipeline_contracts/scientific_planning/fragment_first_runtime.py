@@ -1809,54 +1809,244 @@ def _cluster(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str, 
     optimized_payload = _record_from_step_input(optimized_ref)
     geometry_payload = _record_from_step_input(geom_ref)
     topology_payload = _record_from_step_input(topo_ref)
+    topology = optimized_payload.get("topology")
+    if not isinstance(topology, Mapping):
+        return _blocked("CANDIDATE_CLUSTER_TOPOLOGY_MISSING", "optimized candidate bundle does not carry the exact assembled topology.")
+    try:
+        import networkx as nx
+        import numpy as np
+        from ase.io import read as ase_read
+    except ImportError as exc:
+        return _blocked("SYMMETRY_CLUSTER_DEPENDENCY_MISSING", f"{type(exc).__name__}: install the pinned fragment-search optional dependencies.")
+
+    atom_records = topology.get("atoms") or []
+    bond_records = topology.get("bonds") or []
+    if not atom_records or not bond_records:
+        return _blocked("CANDIDATE_CLUSTER_GRAPH_INCOMPLETE", "source topology must contain atom and bond records.")
+    graph = nx.Graph()
+    for index, atom in enumerate(atom_records):
+        graph.add_node(index, element=str(atom.get("element") or ""),
+                       role=str(atom.get("fragment_role", atom.get("role")) or ""),
+                       charge=int(atom.get("formal_charge") or 0))
+    atom_index = {str(atom["atom_id"]): index for index, atom in enumerate(atom_records)}
+    for bond in bond_records:
+        left, right = str(bond.get("atom1_id")), str(bond.get("atom2_id"))
+        if left not in atom_index or right not in atom_index:
+            return _blocked("CANDIDATE_CLUSTER_GRAPH_INVALID", "source topology bond references an unknown atom.")
+        graph.add_edge(atom_index[left], atom_index[right],
+                       kind=str(bond.get("kind") or ""),
+                       order=float(bond.get("bond_order") or 0))
+
+    def node_match(a, b):
+        return all(a.get(key) == b.get(key) for key in ("element", "role", "charge"))
+
+    def edge_match(a, b):
+        return a.get("kind") == b.get("kind") and math.isclose(
+            float(a.get("order") or 0), float(b.get("order") or 0), abs_tol=1e-8
+        )
+
+    matcher = nx.algorithms.isomorphism.GraphMatcher(graph, graph, node_match=node_match, edge_match=edge_match)
+    automorphisms = []
+    for mapping in matcher.isomorphisms_iter():
+        automorphisms.append([mapping[index] for index in range(len(atom_records))])
+        if len(automorphisms) > 512:
+            return _blocked("TOPOLOGY_AUTOMORPHISM_LIMIT_EXCEEDED", "source graph has more than 512 symmetry-preserving automorphisms; clustering refuses an incomplete search.")
+    if not automorphisms:
+        return _blocked("TOPOLOGY_AUTOMORPHISM_INVALID", "source topology has no identity automorphism.")
+
+    threshold = optimized_payload.get("cluster_rmsd_threshold_angstrom")
+    if isinstance(threshold, bool) or not isinstance(threshold, (int, float)) or not math.isfinite(float(threshold)) or threshold <= 0:
+        return _blocked("CLUSTER_RMSD_THRESHOLD_MISSING", "source search did not provide a positive RMSD threshold.")
     geom_by_id = {item.get("candidate_id"): item for item in geometry_payload.get("reports", [])}
     topo_by_id = {item.get("candidate_id"): item for item in topology_payload.get("reports", [])}
-    groups = {}
-    for candidate in optimized_payload.get("candidate_structures", []):
-        candidate_id = candidate.get("candidate_id")
+    accepted = []
+    for item in optimized_payload.get("candidate_structures", []):
+        candidate_id = item.get("candidate_id")
         if geom_by_id.get(candidate_id, {}).get("geometry_status") != "PASS" or topo_by_id.get(candidate_id, {}).get("topology_status") != "PASS":
             continue
-        # Preserve the clusters created by the pinned search's identity-aware
-        # alignment. Do not rank within a cluster by the reported energy.
-        # PR #86 cluster IDs are scoped to an individual MinimaHopping run;
-        # include the source placement seed to prevent cross-run ID collisions.
-        key = f"{candidate.get('source_seed_id')}:{candidate.get('cluster_id') or candidate_id}"
-        groups.setdefault(key, []).append(candidate_id)
+        path = Path(str(item.get("path") or "")).expanduser().resolve()
+        if not path.is_file() or _sha_file(path) != str(item.get("sha256") or "").lower():
+            return _blocked("CANDIDATE_CLUSTER_SHA_MISMATCH", f"candidate changed before clustering: {path}")
+        atoms = ase_read(str(path), format="extxyz")
+        ids = [str(value) for value in atoms.arrays.get("atom_id", [])]
+        expected_ids = [str(atom["atom_id"]) for atom in atom_records]
+        if len(atoms) != len(atom_records) or ids != expected_ids:
+            return _blocked("CANDIDATE_CLUSTER_ATOM_MAP_MISMATCH", f"candidate {candidate_id} no longer matches the exact assembled atom order.")
+        accepted.append({
+            **dict(item),
+            "geometry_report": geom_by_id[candidate_id],
+            "topology_report": topo_by_id[candidate_id],
+            "_atoms": atoms,
+        })
+    if not accepted:
+        return _blocked("NO_TOPOLOGY_VALID_CLUSTERS", "No candidate passed both independent geometry and topology validators.")
+
+    def aligned_rmsd(reference, candidate):
+        best = math.inf
+        p_all = np.asarray(reference.positions, dtype=float)
+        q_all = np.asarray(candidate.positions, dtype=float)
+        p_center = p_all.mean(axis=0)
+        for permutation in automorphisms:
+            q = q_all[permutation]
+            q_center = q.mean(axis=0)
+            p = p_all - p_center
+            q = q - q_center
+            u, _, vh = np.linalg.svd(q.T @ p)
+            correction = np.eye(3)
+            correction[2, 2] = 1.0 if np.linalg.det(u @ vh) >= 0 else -1.0
+            aligned = q @ (u @ correction @ vh) + p_center
+            rmsd = float(np.sqrt(np.mean(np.sum((aligned - p_all) ** 2, axis=1))))
+            best = min(best, rmsd)
+            if best <= 1e-8:
+                break
+        return best
+
+    representatives = []
+    assignments = {}
+    for item in accepted:
+        selected = None
+        for group in representatives:
+            if aligned_rmsd(group["_atoms"], item["_atoms"]) <= float(threshold):
+                selected = group["cluster_id"]
+                break
+        if selected is None:
+            selected = f"symmetry-cluster-{len(representatives):03d}"
+            representatives.append({"cluster_id": selected, "_atoms": item["_atoms"]})
+        assignments[item["candidate_id"]] = selected
+
     graph_sha = _sha_bytes(json.dumps({
         "atoms": [
-            {key: item.get(key) for key in ("atom_id", "element", "fragment_id", "fragment_role")}
-            for item in topology.get("atoms", []) if isinstance(item, Mapping)
+            {key: atom.get(key) for key in ("atom_id", "element", "fragment_id", "fragment_role")}
+            for atom in atom_records
         ],
-        "bonds": topology.get("bonds") or [],
+        "bonds": bond_records,
         "coordination_edges": topology.get("coordination_edges") or [],
     }, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
     clusters = [
-        {"cluster_id": key, "candidate_ids": sorted(values), "graph_sha256": graph_sha,
-         "selection": "all retained; no energy ranking"}
-        for key, values in sorted(groups.items())
+        {
+            "cluster_id": group["cluster_id"],
+            "candidate_ids": sorted([candidate_id for candidate_id, key in assignments.items() if key == group["cluster_id"]]),
+            "graph_sha256": graph_sha,
+            "symmetry_method": "topology-preserving graph automorphisms + Kabsch aligned RMSD",
+            "rmsd_threshold_angstrom": float(threshold),
+            "automorphism_count": len(automorphisms),
+            "selection": "all retained; no energy ranking",
+        }
+        for group in representatives
     ]
-    if not clusters:
-        return _blocked("NO_TOPOLOGY_VALID_CLUSTERS", "No cluster contains candidates passing both independent validator outputs.")
+    accepted_by_id = {item["candidate_id"]: item for item in accepted}
+    retained_ids = sorted(assignments)
+    report_set_sha = _sha_bytes(json.dumps({
+        "geometry": geometry_payload.get("reports", []),
+        "topology": topology_payload.get("reports", []),
+    }, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
     payload = {
         "schema_version": "1.0.0",
         "clusters": clusters,
-        "retained_candidate_ids": sorted({value for group in clusters for value in group["candidate_ids"]}),
-        "clustering_policy": "reuse PR #86 aligned-RMSD cluster identity after independent graph/geometry validation; no cross-candidate physical-energy ranking",
+        "candidate_to_cluster": assignments,
+        "candidate_structures": [
+            {key: value for key, value in accepted_by_id[candidate_id].items() if key != "_atoms"}
+            for candidate_id in retained_ids
+        ],
+        "retained_candidate_ids": retained_ids,
+        "topology": dict(topology),
+        "source_evidence_refs": list(optimized_payload.get("source_evidence_refs") or []),
+        "geometry_report_source_sha256": str(geom_ref.get("sha256") or ""),
+        "topology_report_source_sha256": str(topo_ref.get("sha256") or ""),
+        "validation_report_set_sha256": report_set_sha,
+        "clustering_policy": "topology-preserving automorphism maps + Kabsch aligned RMSD; energy is diagnostic only and never ranks candidates",
+        "scientific_approval": False,
+    }
+    provenance = {
+        "candidate_structure_sha256s": {item["candidate_id"]: item["sha256"] for item in payload["candidate_structures"]},
+        "canonical_graph_hashes": {group["cluster_id"]: graph_sha for group in clusters},
+        "geometry_alignment_method": "networkx topology-preserving graph automorphisms + Kabsch aligned RMSD",
+        "geometry_similarity_threshold": float(threshold),
+        "cluster_assignments": clusters,
+        "retained_candidate_ids": retained_ids,
+        "clustering_receipt_sha256": _sha_bytes(json.dumps(clusters, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")),
     }
     return _typed_result(
-        "cluster_topology_consistent_candidates", output_dir, payload,
-        {
-            "candidate_structure_sha256s": {item["candidate_id"]: item["sha256"] for item in optimized_payload.get("candidate_structures", [])},
-            "canonical_graph_hashes": {key: graph_sha for key in groups},
-            "geometry_alignment_method": "PR #86 ASE aligned RMSD; source atom ID order preserved",
-            "geometry_similarity_threshold": "recorded_by_PR86_search_report",
-            "cluster_assignments": clusters,
-            "retained_candidate_ids": payload["retained_candidate_ids"],
-            "clustering_receipt_sha256": _sha_bytes(json.dumps(clusters, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")),
-        },
-        provider_id="topology_aware_candidate_clusterer",
+        "cluster_topology_consistent_candidates", output_dir, payload, provenance,
+        provider_id="symmetry_aware_topology_candidate_clusterer",
     )
 
+
+def _package_review_candidates(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str, Any]:
+    cluster_ref = arguments.get("candidate_clusters")
+    if not isinstance(cluster_ref, Mapping) or not cluster_ref.get("path"):
+        return _blocked("CANDIDATE_PACKAGE_INPUT_MISSING", "package_review_candidates requires the candidate_clusters STEP_OUTPUT.")
+    cluster_payload = _record_from_step_input(cluster_ref)
+    candidate_records = cluster_payload.get("candidate_structures")
+    retained_ids = cluster_payload.get("retained_candidate_ids")
+    if not isinstance(candidate_records, list) or not isinstance(retained_ids, list) or not retained_ids:
+        return _blocked("CANDIDATE_PACKAGE_EMPTY", "No independently validated candidates are available to package.")
+    candidate_by_id = {item.get("candidate_id"): item for item in candidate_records if isinstance(item, Mapping)}
+    candidate_packages = []
+    for candidate_id in retained_ids:
+        item = candidate_by_id.get(candidate_id)
+        if not isinstance(item, Mapping):
+            return _blocked("CANDIDATE_PACKAGE_LINEAGE_MISSING", f"candidate {candidate_id!r} has no validated structure record.")
+        path = Path(str(item.get("path") or "")).expanduser().resolve()
+        digest = str(item.get("sha256") or "").lower()
+        if not path.is_file() or _sha_file(path) != digest:
+            return _blocked("CANDIDATE_PACKAGE_SHA_MISMATCH", f"candidate changed before handoff: {path}")
+        candidate_packages.append({
+            "candidate_id": candidate_id,
+            "candidate_state": "UNAPPROVED",
+            "artifact_handoff": {
+                "path": str(path), "format_id": "extxyz",
+                "media_type": "chemical/x-extxyz", "sha256": digest,
+                "registration_status": "NOT_REGISTERED",
+            },
+            "source_seed_id": item.get("source_seed_id"),
+            "minimum_id": item.get("minimum_id"),
+            "cluster_id": cluster_payload.get("candidate_to_cluster", {}).get(candidate_id),
+            "geometry_validation": item.get("geometry_report"),
+            "topology_validation": item.get("topology_report"),
+        })
+    model_recipe = arguments.get("_model_recipe") or {}
+    recipe_sha = _sha_bytes(json.dumps(model_recipe, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+    source_hashes = {}
+    for ref in cluster_payload.get("source_evidence_refs", []):
+        if isinstance(ref, Mapping) and ref.get("evidence_id"):
+            source_hashes[str(ref["evidence_id"])] = str(ref.get("source_sha256") or ref.get("sha256") or "")
+    construction_receipts = {"candidate_clusters": str(cluster_ref.get("sha256") or "")}
+    validation_receipts = {
+        "geometry_reports": cluster_payload.get("geometry_report_source_sha256"),
+        "topology_reports": cluster_payload.get("topology_report_source_sha256"),
+        "validation_report_set": cluster_payload.get("validation_report_set_sha256"),
+    }
+    package = {
+        "schema_version": "1.0.0",
+        "package_id": "unapproved-handoff-" + _sha_bytes(json.dumps({"recipe_sha256": recipe_sha, "candidate_ids": retained_ids}, sort_keys=True, separators=(",", ":")).encode("utf-8"))[:20],
+        "recipe_sha256": recipe_sha,
+        "candidate_ids": retained_ids,
+        "candidate_approval_status": "UNAPPROVED",
+        "candidate_packages": candidate_packages,
+        "candidate_resolution": cluster_payload.get("candidate_resolution"),
+        "source_artifact_sha256s": source_hashes,
+        "construction_receipt_sha256s": construction_receipts,
+        "validation_report_sha256s": validation_receipts,
+        "artifact_registration": "NOT_PERFORMED",
+        "scientific_approval": False,
+        "review_lifecycle": "HANDOFF_PACKAGE_ONLY; existing Review/Approval workflow not invoked",
+    }
+    package["review_package_sha256"] = _sha_bytes(json.dumps(package, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+    payload = {"schema_version": "1.0.0", "packages": [package], "candidate_count": len(candidate_packages)}
+    provenance = {
+        "recipe_sha256": recipe_sha,
+        "candidate_ids": retained_ids,
+        "source_artifact_sha256s": source_hashes,
+        "construction_receipt_sha256s": construction_receipts,
+        "validation_report_sha256s": validation_receipts,
+        "candidate_approval_status": "UNAPPROVED",
+        "review_package_sha256": package["review_package_sha256"],
+    }
+    return _typed_result(
+        "package_review_candidates", output_dir, payload, provenance,
+        provider_id="unapproved_candidate_artifact_handoff_packager",
+    )
 
 def _validate_file_output(arguments: Mapping[str, Any], operation_id: str) -> dict[str, Any]:
     output = arguments.get("output")
