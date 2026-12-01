@@ -2131,7 +2131,8 @@ class ProjectPipeline:
 
     def generate_models(self, run_id: str, model_config: Mapping[str, Any] | None = None, *,
                         data_analysis_api, preview_renderer, structure_writer=None,
-                        validator=None, project_profile: Mapping[str, Any] | None = None,
+                        validator=None, calculator_bindings: Mapping[str, Mapping[str, Any]] | None = None,
+                        project_profile: Mapping[str, Any] | None = None,
                         project_profile_path: str | Path | None = None,
                         data_analysis_project_root: str | Path | None = None) -> dict:
         """Build/register/review candidates from a Project Run.
@@ -2168,8 +2169,8 @@ class ProjectPipeline:
                 }
             return self._generate_models_from_manifest_planning(
                 run_id, model_config=config, data_analysis_api=data_analysis_api,
-                preview_renderer=preview_renderer, project_profile=project_profile,
-                project_profile_path=project_profile_path,
+                preview_renderer=preview_renderer, calculator_bindings=calculator_bindings,
+                project_profile=project_profile, project_profile_path=project_profile_path,
                 data_analysis_project_root=data_analysis_project_root,
             )
         automatic = not legacy_override
@@ -2400,6 +2401,7 @@ class ProjectPipeline:
     def _generate_models_from_manifest_planning(
         self, run_id: str, *, model_config: Mapping[str, Any] | None,
         data_analysis_api, preview_renderer,
+        calculator_bindings: Mapping[str, Mapping[str, Any]] | None = None,
         project_profile: Mapping[str, Any] | None = None,
         project_profile_path: str | Path | None = None,
         data_analysis_project_root: str | Path | None = None,
@@ -2572,6 +2574,39 @@ class ProjectPipeline:
                 no_artifact_registered=True,
             )
 
+        external_inputs: dict[str, dict[str, Any]] = {}
+        if recipe.get("schema_version") == "1.1.0":
+            try:
+                planning_input = planning_flow.get("planning_input")
+                if not isinstance(planning_input, Mapping):
+                    raise ValueError("Task 1 Manifest Planning Input is missing from the current Task 2 result")
+                external_inputs = _build_model_recipe_external_inputs(
+                    recipe,
+                    project_run_id=run_id,
+                    manifest=self.lifecycle.manifest(run_id),
+                    ingest_outputs=self.lifecycle.stage(run_id, "DOCX_INGEST").get("outputs") or {},
+                    evidence_review_outputs=self.lifecycle.stage(run_id, "EVIDENCE_REVIEW").get("outputs") or {},
+                    planning_input=planning_input,
+                    data_analysis_api=data_analysis_api,
+                    data_analysis_project_root=artifact_root,
+                )
+            except (FileNotFoundError, OSError, TypeError, ValueError, RuntimeError) as exc:
+                return persist_status(
+                    "BLOCKED",
+                    stage="MODEL_RECIPE_EXTERNAL_INPUTS",
+                    model_recipe_id=recipe.get("recipe_id"),
+                    model_recipe_sha256=recipe_sha,
+                    diagnostics=[{
+                        "code": "MODEL_RECIPE_EXTERNAL_INPUTS_INVALID",
+                        "error_type": type(exc).__name__,
+                        "message": str(exc),
+                    }],
+                    no_builder_invoked=True,
+                    no_artifact_registered=True,
+                    workflow_created=False,
+                    calculation_plan_created=False,
+                )
+
         try:
             from .scientific_planning.planning_orchestrator import _load_required_model_flow_function
             structure_builder = _load_required_model_flow_function(
@@ -2640,7 +2675,12 @@ class ProjectPipeline:
                     no_artifact_registered=True,
                 )
             output_dir.mkdir(parents=True, exist_ok=True)
-            builder_result = structure_builder(recipe, output_dir=output_dir)
+            builder_result = structure_builder(
+                recipe,
+                output_dir=output_dir,
+                external_inputs=external_inputs,
+                calculator_bindings=calculator_bindings,
+            )
             if not isinstance(builder_result, Mapping):
                 raise TypeError("Task 3 execute_model_recipe must return a Mapping")
             builder_result = dict(builder_result)
