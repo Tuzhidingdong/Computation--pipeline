@@ -295,3 +295,186 @@ def test_adapter_must_be_explicitly_registered_and_its_result_is_namespaced(tmp_
         "result": {"project_id": "demo-project", "schema_pack_id": "synthetic-compute"},
     }
     assert result.manifest["claims"][0]["field_path"] == "method.engine"
+
+
+def test_immutable_schema_pack_dataclass_api_is_consumed_without_mapping_shim(tmp_path):
+    from dataclasses import dataclass
+    from types import MappingProxyType
+    from typing import Any
+
+    @dataclass(frozen=True)
+    class FieldSpec:
+        field_path: str
+        field_id: str | None
+        type: str
+        description: str
+        unit: str | None
+        allowed_values: tuple[Any, ...]
+        constraints: Any
+        scope_dimensions: tuple[str, ...]
+        applicability: Any
+        target_stage: str
+        missing_behavior: str
+        owner_confirmation_required: bool
+        evidence_policy: Any
+        items_type: str | None
+        object_schema: Any
+
+    @dataclass(frozen=True)
+    class ObjectMemberSpec:
+        field_path: str
+        type: str
+        description: str
+        unit: str | None
+        allowed_values: tuple[Any, ...]
+        constraints: Any
+
+    @dataclass(frozen=True)
+    class ObjectSchemaSpec:
+        schema_id: str
+        schema_version: str
+        label: str
+        description: str
+        fields: tuple[ObjectMemberSpec, ...]
+        required_fields: tuple[str, ...]
+
+    @dataclass(frozen=True)
+    class SchemaPack:
+        schema_format_version: str
+        schema_pack_id: str
+        schema_pack_version: str
+        label: str
+        description: str
+        scope_dimensions: tuple[str, ...]
+        fields: tuple[FieldSpec, ...]
+        object_schemas: tuple[ObjectSchemaSpec, ...]
+
+    common = {
+        "constraints": MappingProxyType({}),
+        "applicability": MappingProxyType({"all": ()}),
+        "evidence_policy": MappingProxyType({"required": False, "accepted_sources": ()}),
+    }
+    fields = (
+        FieldSpec(
+            field_path="task.kind", field_id="task-kind", type="string",
+            description="Synthetic task category.", unit=None,
+            allowed_values=("example_operation",), scope_dimensions=("task",),
+            target_stage="intake", missing_behavior="input_error",
+            owner_confirmation_required=False, items_type=None, object_schema=None,
+            **common,
+        ),
+        FieldSpec(
+            field_path="task.label", field_id="task-label", type="string",
+            description="Synthetic display label.", unit=None,
+            allowed_values=("demo", "sample"), scope_dimensions=("task",),
+            target_stage="intake", missing_behavior="optional",
+            owner_confirmation_required=False, items_type=None, object_schema=None,
+            **common,
+        ),
+        FieldSpec(
+            field_path="task.retry_limit", field_id="retry-limit", type="integer",
+            description="Bounded synthetic count.", unit=None,
+            allowed_values=(), constraints=MappingProxyType({"minimum": 0, "maximum": 3}),
+            scope_dimensions=("execution",), applicability=MappingProxyType({"all": ()}),
+            target_stage="planning", missing_behavior="optional",
+            owner_confirmation_required=False,
+            evidence_policy=common["evidence_policy"], items_type=None, object_schema=None,
+        ),
+        FieldSpec(
+            field_path="task.samples", field_id="samples", type="array",
+            description="Synthetic integer samples.", unit=None,
+            allowed_values=(), constraints=MappingProxyType({"min_items": 1, "max_items": 3}),
+            scope_dimensions=("execution",), applicability=MappingProxyType({"all": ()}),
+            target_stage="planning", missing_behavior="optional",
+            owner_confirmation_required=False,
+            evidence_policy=common["evidence_policy"], items_type="integer", object_schema=None,
+        ),
+        FieldSpec(
+            field_path="task.context", field_id="task-context", type="object",
+            description="Opaque object with no member contract.", unit=None,
+            allowed_values=(), scope_dimensions=("task",),
+            target_stage="intake", missing_behavior="pending",
+            owner_confirmation_required=False, items_type=None,
+            object_schema=MappingProxyType({"status": "unspecified"}),
+            **common,
+        ),
+        FieldSpec(
+            field_path="task.metadata", field_id="task-metadata", type="object",
+            description="Versioned synthetic metadata.", unit=None,
+            allowed_values=(), scope_dimensions=("task",),
+            target_stage="planning", missing_behavior="optional",
+            owner_confirmation_required=False, items_type=None,
+            object_schema=MappingProxyType({
+                "status": "referenced",
+                "schema_id": "example.task-metadata",
+                "schema_version": "1.0.0",
+            }),
+            **common,
+        ),
+        FieldSpec(
+            field_path="task.required_by_stage", field_id="stage-required", type="string",
+            description="Missing field used to test stage blocker status.", unit=None,
+            allowed_values=(), scope_dimensions=("task",),
+            target_stage="planning", missing_behavior="stage_blocker",
+            owner_confirmation_required=False, items_type=None, object_schema=None,
+            **common,
+        ),
+    )
+    object_schema = ObjectSchemaSpec(
+        schema_id="example.task-metadata",
+        schema_version="1.0.0",
+        label="Synthetic metadata",
+        description="A small versioned object schema.",
+        fields=(
+            ObjectMemberSpec(
+                field_path="label", type="string", description="Metadata label.",
+                unit=None, allowed_values=(), constraints=MappingProxyType({}),
+            ),
+        ),
+        required_fields=("label",),
+    )
+    pack = SchemaPack(
+        schema_format_version="1.0.0",
+        schema_pack_id="example.immutable-task-pack",
+        schema_pack_version="1.0.0",
+        label="Synthetic immutable schema pack",
+        description="Test-only shape matching the public #129 dataclasses.",
+        scope_dimensions=("task", "execution"),
+        fields=fields,
+        object_schemas=(object_schema,),
+    )
+    text = (
+        _header(pack_id=pack.schema_pack_id, version=pack.schema_pack_version, project_id="typed-project")
+        + '\n[task]\n'
+        + 'kind = "example_operation"\n'
+        + 'label = "demo"\n'
+        + 'retry_limit = 2\n'
+        + 'samples = [1, 2]\n'
+        + '\n[task.context]\nopaque = true\n'
+        + '\n[task.metadata]\nlabel = "sample"\n'
+    )
+    result, _ = _compile(tmp_path, text, pack)
+
+    by_path = {claim["field_path"]: claim for claim in result.manifest["claims"]}
+    assert set(by_path) == {
+        "task.kind", "task.label", "task.retry_limit", "task.samples", "task.metadata",
+    }
+    assert by_path["task.label"]["value"] == "demo"
+    assert by_path["task.samples"]["value"] == [1, 2]
+    assert by_path["task.metadata"]["value"] == {"label": "sample"}
+    assert not any(claim["field_path"] == "task.context" for claim in result.manifest["claims"])
+    opaque = next(
+        item for item in result.manifest["unresolved_structured_fields"]
+        if item["field_path"] == "task.context"
+    )
+    assert opaque["status"] == "pending_schema"
+    stage_pending = next(
+        item for item in result.manifest["unresolved_structured_fields"]
+        if item["field_path"] == "task.required_by_stage"
+    )
+    assert stage_pending["stage"] == "planning"
+    assert stage_pending["status"] == "stage_blocker"
+    assert any(
+        item["code"] == "INTAKE_STAGE_FIELD_MISSING" and item["blocks_execution"]
+        for item in result.manifest["diagnostics"]
+    )
