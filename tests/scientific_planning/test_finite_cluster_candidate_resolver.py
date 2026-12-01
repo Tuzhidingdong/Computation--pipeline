@@ -127,6 +127,7 @@ def _semantic_intent(refs, formula_ref, *, explicit_shape: bool, shape_ref):
         "reason": "No explicit source-backed cluster shape is available.",
         "evidence_ids": [],
         "required_to_proceed": True,
+        "source_evidence_refs": [],
     }]
     authority = {
         "structure_output_created": False,
@@ -437,6 +438,11 @@ def _subset_provider(request, *, timeout_seconds):
         assert any(
             row["evidence_ref"]["evidence_id"] == "evidence-cu13-open-parameter"
             for row in request["source_backed_evidence"]
+        )
+        assert any(
+            "Cu13 copper cluster" in row["snippet"]
+            for row in request["source_backed_evidence"]
+            if row["evidence_ref"]["evidence_id"] == "evidence-cu13-formula"
         )
     # Rank only the last item. The adapter must retain and append all omitted IDs.
     ranked = [ids[-1]]
