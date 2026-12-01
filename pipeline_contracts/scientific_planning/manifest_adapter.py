@@ -44,7 +44,7 @@ _KNOWN_MANIFEST_KEYS = {
     "tasks", "task_count_claims", "dependencies", "input_outputs", "resources",
     "scientific_constraints", "claims", "unresolved_definitions",
     "unresolved_structured_fields", "field_provenance", "profile_overlay",
-    "profile_field_provenance", "profile_reconciliation", "evidence",
+    "profile_field_provenance", "profile_reconciliation", "evidence", "evidence_sources",
     "diagnostics", "compilation_status", "source_document", "confirmations",
     "intake_source", "intake_decision_records", "confirmed_resolutions",
     "project_decision_records", "wp1_plan",
