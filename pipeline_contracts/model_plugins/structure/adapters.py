@@ -437,12 +437,13 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
             "provider_id": "ase_finite_metal_cluster",
             "provider": "Typed selected-candidate adapter over the existing ASE native Builder",
             "model_families": ["FINITE_CLUSTER"],
-            "supported_elements": {"status": "VERIFIED", "elements": ["Cu"]},
-            "geometry_types": ["icosahedron"],
+            "supported_elements": {"status": "VERIFIED", "elements": ["Cu", "Au"]},
+            "geometry_types": ["icosahedron", "cuboctahedron"],
             "geometry_applicability_status": "VERIFIED",
             "platform_applicability_status": "VERIFIED",
             "verified_scopes": [
                 {"element": "Cu", "composition": {"Cu": 13}, "geometry": "icosahedron", "constructor": "ase.cluster.Icosahedron"},
+                {"element": "Au", "composition": {"Au": 13}, "geometry": "cuboctahedron", "constructor": "ase.cluster.Octahedron"},
             ],
             "input_contract": [
                 {"input_name": "build_request", "data_type": "selected_finite_cluster_build_request", "accepted_data_types": ["selected_finite_cluster_build_request", "selected_finite_cluster_parameter_build_request"], "required": True}
@@ -476,7 +477,7 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
             "known_failure_modes": ["NO_APPROVED_SELECTION", "CANDIDATE_SHA_MISMATCH", "UNSUPPORTED_SCOPE", "MISSING_SCALE_EVIDENCE"],
             "integration_status": "VERIFIED_FOR_SCOPE",
             "execution_status": "AVAILABLE",
-            "reason": "Only Cu13 icosahedron via ase.cluster.Icosahedron is enabled for this typed parameter-candidate request path. Other element/count/geometry/constructor combinations remain blocked.",
+            "reason": "The registered operation retains its two CI-verified scopes. The typed finite-cluster parameter-candidate v2 ModelRecipe path is restricted to Cu13 icosahedron; Au13 cuboctahedron remains a separate legacy request scope.",
             "upstream_parameter_candidate_adapter_status": "VERIFIED_FOR_CU13_ICOSAHEDRON_PARAMETER_SET_V1",
         },
         {
@@ -489,12 +490,13 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
             "provider_id": "ase_extxyz_independent_readback_validator",
             "provider": "Independent exact-byte extxyz read-back and finite-cluster integrity checks",
             "model_families": ["FINITE_CLUSTER"],
-            "supported_elements": {"status": "VERIFIED", "elements": ["Cu"]},
-            "geometry_types": ["icosahedron"],
+            "supported_elements": {"status": "VERIFIED", "elements": ["Cu", "Au"]},
+            "geometry_types": ["icosahedron", "cuboctahedron"],
             "geometry_applicability_status": "VERIFIED",
             "platform_applicability_status": "VERIFIED",
             "verified_scopes": [
                 {"element": "Cu", "composition": {"Cu": 13}, "geometry": "icosahedron", "constructor": "ase.cluster.Icosahedron"},
+                {"element": "Au", "composition": {"Au": 13}, "geometry": "cuboctahedron", "constructor": "ase.cluster.Octahedron"},
             ],
             "input_contract": [
                 {"input_name": "build_request", "data_type": "selected_finite_cluster_build_request", "accepted_data_types": ["selected_finite_cluster_build_request"], "required": True},
@@ -523,7 +525,7 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
             "known_failure_modes": ["OUTPUT_SHA_MISMATCH", "FORMAT_MISMATCH", "COMPOSITION_MISMATCH", "LINEAGE_MISMATCH"],
             "integration_status": "VERIFIED_FOR_SCOPE",
             "execution_status": "AVAILABLE",
-            "reason": "Independent exact-byte read-back is registered only for Cu13 icosahedron via ase.cluster.Icosahedron on this typed parameter-candidate request path.",
+            "reason": "Independent exact-byte read-back retains the two CI-verified registry scopes; the typed parameter-candidate v2 ModelRecipe path uses only Cu13 icosahedron.",
             "upstream_parameter_candidate_adapter_status": "VERIFIED_FOR_CU13_ICOSAHEDRON_PARAMETER_SET_V1",
         },
     ])
