@@ -1,0 +1,345 @@
+{
+  "issue": "Tuzhidingdong/Computation--pipeline#206",
+  "role": "local Windows tester-only execution through PR #195 official Registry Builder + independent Validator",
+  "verdict": "SUCCESS_STRUCTURE_BUILT_FOR_REVIEW_AND_INDEPENDENT_VALIDATOR_PASS",
+  "code": {
+    "deps": {
+      "ase": "3.30.0",
+      "jsonschema": "4.26.0",
+      "numpy": "2.5.5",
+      "pymatgen": "2026.10.24"
+    },
+    "input_branch": "qa/local-cu13-cartesian-builder-input-20261201",
+    "input_commit": "0da7c4f3b389ae91e99163e63061059d02362969",
+    "integration_head": "7e0f2da27bfd897cfd94bca0a412828166495404",
+    "pipeline_worktree": "<TEMP>/opencode/cp195_wt",
+    "pr195_head": "7e0f2da27bfd897cfd94bca0a412828166495404",
+    "python_version": "3.12.4 | packaged by Anaconda, Inc. | (main, Jun 18 2024, 15:03:56) [MSC v.1929 64 bit (AMD64)]",
+    "sys_executable": "<WORKSPACE>\\outputs\\cp_issue206_20261201\\venv\\Scripts\\python.exe",
+    "worktree_status_short": ""
+  },
+  "sources": {
+    "docx_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+    "docx_sha_matches": true,
+    "docx_size": 331499,
+    "input_blob_sha256": "10cf45820b96be27792b21936f4b227c80ec55af",
+    "input_blob_sha_matches": true,
+    "input_note": "QA branch file fetched byte-exact via the branch-commit tarball; verified against the stated git blob SHA-1 10cf45820b96be27792b21936f4b227c80ec55af",
+    "input_size_bytes": 8538,
+    "pdf_sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
+    "pdf_sha_matches": true,
+    "toml_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+    "toml_sha_matches": true
+  },
+  "input_contract": {
+    "candidate_set_id": "finite-cluster-set-4861501e1718c42d3adc",
+    "candidate_set_id_matches": true,
+    "candidate_set_sha256": "4861501e1718c42d3adc94991ceeea54a6276fb15a49e5cf8b5f917869301be6",
+    "candidate_set_sha_matches": true,
+    "candidate_set_validation": "PASS (schema + fingerprint)",
+    "count_probe_meaning": "NON_PHYSICAL_UNIT_SCALE_FOR_ATOM_COUNT_ONLY",
+    "input_package_note_present": true,
+    "model_family": "FINITE_CLUSTER",
+    "selected_candidate_id": "finite-cluster-acbde1b1ec16076e3221",
+    "selected_candidate_match_count": 1,
+    "selected_candidate_sha256": "acbde1b1ec16076e32215599afe86ae201649f32ef3b810385db4c58206c8e23",
+    "selected_candidate_sha_matches": true,
+    "source_evidence_ref_ids": [
+      "intake-field-3848c59e4486b4e3599d",
+      "docx-art-e438dc49cff44c83-paragraph-17",
+      "chalmers-2016-cu13-table3.7-center-shell-distance",
+      "chalmers-2016-cu13-table3.7-shell-neighbor-distance"
+    ]
+  },
+  "custody_resolution": [
+    {
+      "artifact_id": "ART-E438DC49CFF44C83",
+      "evidence_id": "docx-art-e438dc49cff44c83-paragraph-17",
+      "ref_source_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+      "resolved_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+      "resolved_size": 331499,
+      "sha_matches_reference": true
+    },
+    {
+      "artifact_id": "ART-3B045D7D61BA4FBB",
+      "evidence_id": "chalmers-2016-cu13-table3.7-center-shell-distance",
+      "ref_source_sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
+      "resolved_sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
+      "resolved_size": 2435597,
+      "sha_matches_reference": true
+    },
+    {
+      "artifact_id": "ART-3B045D7D61BA4FBB",
+      "evidence_id": "chalmers-2016-cu13-table3.7-shell-neighbor-distance",
+      "ref_source_sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
+      "resolved_sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
+      "resolved_size": 2435597,
+      "sha_matches_reference": true
+    }
+  ],
+  "run": {
+    "manifest_file_sha256": "5260448de0f09955e5621bfa15e46c2674ed10f4418db9111f2fd9ebe6598b17",
+    "project_run_id": "project-df70061a019647ea",
+    "run_root": "<WORKSPACE>\\outputs\\cp_issue206_20261201\\runs\\project_runs\\project-df70061a019647ea",
+    "status": "RUNNING",
+    "toml_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48"
+  },
+  "inventory": {
+    "cluster_target_ids": [
+      "target-cluster-321ffd8734"
+    ],
+    "inventory_sha256": "db903fb265cd4a9c07e38fe5e8054321e9f91cd23f99e6610feb4cd5c7bd4198",
+    "provenance_frozen_docx_sha256": null,
+    "provenance_source_type": "owner_intake",
+    "status": "INVENTORY_READY",
+    "target_count": 12
+  },
+  "selection": {
+    "artifact_registered": false,
+    "builder_invoked": false,
+    "mode": "SPECIFIED",
+    "selected_target_ids": [
+      "target-cluster-321ffd8734"
+    ],
+    "selection_revision": 1,
+    "selection_sha256": "1b41cc69572f0011719bf2b08ed672e823ee4f8652de88b946a805493ce5274a",
+    "status": "SELECTION_RECORDED"
+  },
+  "candidate_selection_receipt": {
+    "classification": "LOCAL_EXECUTION_BINDING",
+    "receipt_sha256": "c332776bb5ab83ad8ff2fec987a31b5376d327d4a4ff2b527da166e20ac0df08",
+    "note": "official select_structure_targets records target scope only; this content-addressed local receipt binds the authorized candidate; NOT an official Artifact/Selection/approval",
+    "binding_ids_derivation": "manifest_id/inventory_id/selection_id are locally derived content addresses <record>@<sha256[:16]> because official records carry SHA-256 but no object IDs"
+  },
+  "builder": {
+    "status": "STRUCTURE_BUILT_FOR_REVIEW",
+    "plugin": "ase_finite_metal_cluster",
+    "output_record": {
+      "format_id": "extxyz",
+      "media_type": "chemical/x-extxyz",
+      "path": "<WORKSPACE>/outputs/cp_issue206_20261201/builder/ase_finite_metal_cluster.extxyz",
+      "role": "builder_structure",
+      "sha256": "e51b5231dd4a2853d78c457c4c036f2bf4b16e86b883a61763daf5d74e4a857c",
+      "size_bytes": 6610
+    },
+    "provenance_keys": [
+      "ase_version",
+      "builder_operation_id",
+      "candidate_set_sha256",
+      "output_sha256",
+      "project_run_id",
+      "scientific_approval",
+      "seed_status",
+      "selected_candidate_id"
+    ]
+  },
+  "validator": {
+    "status": "PASS",
+    "checks": [
+      {
+        "check_id": "builder_structure_sha256",
+        "status": "PASS",
+        "observed": "e51b5231dd4a2853d78c457c4c036f2bf4b16e86b883a61763daf5d74e4a857c"
+      },
+      {
+        "check_id": "builder_structure_size",
+        "status": "PASS",
+        "observed": 6610
+      },
+      {
+        "check_id": "extxyz_format",
+        "status": "PASS",
+        "observed": null
+      },
+      {
+        "check_id": "exact_cu13_composition",
+        "status": "PASS",
+        "observed": {
+          "atom_count": 13,
+          "composition": {
+            "Cu": 13
+          }
+        }
+      },
+      {
+        "check_id": "finite_cartesian_coordinates",
+        "status": "PASS",
+        "observed": null
+      },
+      {
+        "check_id": "isolated_nonperiodic_cluster",
+        "status": "PASS",
+        "observed": [
+          false,
+          false,
+          false
+        ]
+      },
+      {
+        "check_id": "stable_atom_identity_and_order",
+        "status": "PASS",
+        "observed": [
+          "Cu13:center",
+          "Cu13:shell:01",
+          "Cu13:shell:02",
+          "Cu13:shell:03",
+          "Cu13:shell:04",
+          "Cu13:shell:05",
+          "Cu13:shell:06",
+          "Cu13:shell:07",
+          "Cu13:shell:08",
+          "Cu13:shell:09",
+          "Cu13:shell:10",
+          "Cu13:shell:11",
+          "Cu13:shell:12"
+        ]
+      },
+      {
+        "check_id": "cartesian_seed_coordinates",
+        "status": "PASS",
+        "observed": {
+          "max_abs_delta_angstrom": 4.652807916727397e-09
+        }
+      },
+      {
+        "check_id": "center_shell_distance",
+        "status": "PASS",
+        "observed": [
+          2.321999992820489,
+          2.3220000013269946,
+          2.3219999980777977,
+          2.3220000065843034,
+          2.321999992820489,
+          2.3220000013269946,
+          2.3219999980777977,
+          2.3220000065843034,
+          2.321999992820489,
+          2.3219999980777977,
+          2.3220000013269946,
+          2.3220000065843034
+        ]
+      },
+      {
+        "check_id": "icosahedral_shell_edge_network",
+        "status": "PASS",
+        "observed": {
+          "matching_edges": 30,
+          "vertex_degrees": {
+            "1": 5,
+            "2": 5,
+            "3": 5,
+            "4": 5,
+            "5": 5,
+            "6": 5,
+            "7": 5,
+            "8": 5,
+            "9": 5,
+            "10": 5,
+            "11": 5,
+            "12": 5
+          }
+        }
+      },
+      {
+        "check_id": "isolated_cell_padding",
+        "status": "PASS",
+        "observed": [
+          [
+            33.95042235398687,
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            33.95042235398687,
+            0.0
+          ],
+          [
+            0.0,
+            0.0,
+            33.95042235398687
+          ]
+        ]
+      },
+      {
+        "check_id": "embedded_run_candidate_evidence_lineage",
+        "status": "PASS",
+        "observed": {
+          "candidate_id": "finite-cluster-acbde1b1ec16076e3221",
+          "project_run_id": "project-df70061a019647ea",
+          "seed_status": "IDEALIZED_UNRELAXED_NOT_APPROVED"
+        }
+      }
+    ],
+    "violations": [],
+    "blockers": [],
+    "warnings": []
+  },
+  "independent_tester_readback": {
+    "file_sha256": "e51b5231dd4a2853d78c457c4c036f2bf4b16e86b883a61763daf5d74e4a857c",
+    "size_bytes": 6610,
+    "format": "extxyz",
+    "atom_count": 13,
+    "composition": {
+      "Cu": 13
+    },
+    "pbc": [
+      false,
+      false,
+      false
+    ],
+    "all_finite": true,
+    "center_shell_distances_angstrom": {
+      "min": 2.321999992820489,
+      "max": 2.3220000065843034,
+      "target": 2.322,
+      "tolerance": 0.001
+    },
+    "outer_nearest_neighbor_30_edges_angstrom": {
+      "min": 2.4414952764153384,
+      "max": 2.4414952900000007,
+      "target": 2.441,
+      "tolerance": 0.001
+    },
+    "atom_ids": [
+      "Cu13:center",
+      "Cu13:shell:01",
+      "Cu13:shell:02",
+      "Cu13:shell:03",
+      "Cu13:shell:04",
+      "Cu13:shell:05",
+      "Cu13:shell:06",
+      "Cu13:shell:07",
+      "Cu13:shell:08",
+      "Cu13:shell:09",
+      "Cu13:shell:10",
+      "Cu13:shell:11",
+      "Cu13:shell:12"
+    ],
+    "seed_status": "IDEALIZED_UNRELAXED_NOT_APPROVED",
+    "scientific_approval": false
+  },
+  "validation_report_receipt": {
+    "path": "<WORKSPACE>/outputs/cp_issue206_20261201/builder/validation/validate_finite_cluster_build_readback.json",
+    "sha256": "bf076353a5d43851df5e16d2d46e14bf6d408c6830421a00d000da9360c1cffa",
+    "size_bytes": 10015
+  },
+  "environment_defect": {
+    "symptom": "Windows GBK locale: PR #195 extxyz write raised UnicodeEncodeError on non-GBK character (from EvidenceRef text) - Builder FAILED",
+    "mitigation": "PYTHONUTF8=1 runtime mode only (no code change, no Registry bypass, no gate relaxation)",
+    "upstream_fix": "write extxyz with explicit UTF-8 encoding"
+  },
+  "stack_notes": {
+    "pr195_base": "c22dba8f (integration/modelrecipe-construction-dag-20261201; contains #167 and #174 lines; does NOT contain #185/#186/#187)",
+    "compile_diagnostics": 13,
+    "wp1_spin_conflict_present": true,
+    "inventory_builder_parameter_check": "still reflects the legacy bulk-lattice route (lattice/shape/vacuum missing); the PR #195 Cartesian route uses its own typed contract and they are not mixed"
+  },
+  "boundaries": [
+    "no code/test/config/dependency/PR edits",
+    "no push/merge",
+    "no CP2K/DFT/xTB/MACE/energy/relaxation/HPC",
+    "no Artifact Approval/Freeze/scientific approval",
+    "structure file and validator receipt kept local only; no private TOML/DOCX content, coordinates, raw logs or absolute paths uploaded"
+  ]
+}
