@@ -544,6 +544,7 @@ def run_finite_cluster_parameter_pipeline(
         )
         builder_result = None
         validator_result = None
+        construction_dag = None
         builder_handoff: dict[str, Any] = {
             "status": "NOT_SELECTED_PENDING_APPROVED_DECISION",
             "reason": "Builder remains dormant until the existing Resolver validates an approved owner DecisionRecord.",
@@ -555,6 +556,7 @@ def run_finite_cluster_parameter_pipeline(
             "scientific_approval": False,
             "artifact_registration": "NOT_PERFORMED",
             "freeze_status": "NOT_FROZEN",
+            "step_receipts": [],
         }
         if selected_ids:
             if len(selected_ids) != 1 or not isinstance(resolution_result, Mapping) or resolution_result.get("requires_decision") is not False:
@@ -581,61 +583,28 @@ def run_finite_cluster_parameter_pipeline(
                 if isinstance(intent, Mapping):
                     build_request["semantic_intent"] = deepcopy(dict(intent))
                 try:
-                    from .plugin_registry import MODEL_PLUGIN_REGISTRY
-                    execution["builder_invoked"] = True
-                    builder_result = MODEL_PLUGIN_REGISTRY.invoke(
-                        "build_selected_finite_cluster_candidate",
-                        {"build_request": build_request},
+                    from .model_recipe_finite_cluster_dag import run_selected_finite_cluster_builder_dag
+                    dag_execution = run_selected_finite_cluster_builder_dag(
+                        build_request,
                         output_dir=builder_output_dir,
                     )
-                    output_record = builder_result.get("output_record") if isinstance(builder_result, Mapping) else None
-                    if (
-                        not isinstance(builder_result, Mapping)
-                        or builder_result.get("status") != "STRUCTURE_BUILT_FOR_REVIEW"
-                        or not isinstance(output_record, Mapping)
-                        or not output_record.get("path")
-                        or not output_record.get("sha256")
-                    ):
-                        reasons = (
-                            (builder_result or {}).get("decision_required")
-                            or (builder_result or {}).get("errors")
-                            or ["Registered Builder did not return a verified output record."]
-                        )
-                        builder_handoff = {
-                            "status": "BUILDER_BLOCKED",
-                            "reason": "; ".join(str(item) for item in reasons),
-                        }
-                    else:
-                        execution["coordinates_generated"] = True
-                        execution["validator_invoked"] = True
-                        validator_result = MODEL_PLUGIN_REGISTRY.invoke(
-                            "validate_selected_finite_cluster_candidate_readback",
-                            {
-                                "build_request": build_request,
-                                "output_record": deepcopy(dict(output_record)),
-                            },
-                            output_dir=Path(builder_output_dir) / "validation",
-                        )
-                        if validator_result.get("status") == "PASS":
-                            builder_handoff = {
-                                "status": "VALIDATED_UNAPPROVED_STRUCTURE_CANDIDATE",
-                                "reason": "Exact extxyz bytes passed the registered independent read-back Validator; scientific approval and freeze remain pending.",
-                                "output_record": deepcopy(dict(output_record)),
-                                "validation_report_sha256": validator_result.get("report_sha256"),
-                                "validation_report_path": validator_result.get("report_path"),
-                            }
-                        else:
-                            builder_handoff = {
-                                "status": "INDEPENDENT_VALIDATOR_FAILED",
-                                "reason": "; ".join(
-                                    str(item.get("message") or item.get("code") or "validation failure")
-                                    for item in validator_result.get("violations", [])
-                                    if isinstance(item, Mapping)
-                                ) or "Independent read-back Validator did not return PASS.",
-                            }
+                    construction_dag = dag_execution.get("construction_dag")
+                    builder_result = dag_execution.get("builder_result")
+                    validator_result = dag_execution.get("validator_result")
+                    builder_handoff = deepcopy(dict(dag_execution.get("builder_handoff") or {
+                        "status": "BUILDER_DAG_FAILED",
+                        "reason": "Typed Builder construction DAG returned no handoff.",
+                    }))
+                    execution.update(deepcopy(dict(dag_execution.get("execution") or {})))
+                    execution["builder_invoked"] = bool(execution.get("builder_invoked"))
+                    execution["coordinates_generated"] = bool(execution.get("coordinates_generated"))
+                    execution["validator_invoked"] = bool(execution.get("validator_invoked"))
+                    execution["scientific_approval"] = False
+                    execution["artifact_registration"] = "NOT_PERFORMED"
+                    execution["freeze_status"] = "NOT_FROZEN"
                 except Exception as exc:
                     builder_handoff = {
-                        "status": "BUILDER_OR_VALIDATOR_FAILED",
+                        "status": "BUILDER_DAG_FAILED",
                         "reason": f"{type(exc).__name__}: {exc}",
                     }
         return {
@@ -656,6 +625,7 @@ def run_finite_cluster_parameter_pipeline(
             "builder_handoff": builder_handoff,
             "builder_result": deepcopy(dict(builder_result)) if isinstance(builder_result, Mapping) else None,
             "validator_result": deepcopy(dict(validator_result)) if isinstance(validator_result, Mapping) else None,
+            "construction_dag": deepcopy(dict(construction_dag)) if isinstance(construction_dag, Mapping) else None,
             "execution": execution,
         }
     except Exception as exc:
