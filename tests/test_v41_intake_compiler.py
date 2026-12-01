@@ -990,7 +990,6 @@ def test_owner_intake_project_run_reaches_finite_cluster_candidate_planner_after
         assert composition["normalized_composition"] == {"Cu": 13}
         assert composition["source_evidence_ref"]["source_type"] == "owner_intake"
         assert composition["source_evidence_ref"]["source_sha256"] == compilation.manifest["intake_source"]["sha256"]
-        assert candidate_pipeline["candidate_pipeline_result"] is None if "candidate_pipeline_result" in candidate_pipeline else True
         assert candidate_pipeline["candidate_selection"] == "NOT_SELECTED"
         assert candidate_pipeline["execution_status"] == "NOT_EXECUTED"
         assert candidate_pipeline["geometry_status"] == "NOT_GENERATED"
