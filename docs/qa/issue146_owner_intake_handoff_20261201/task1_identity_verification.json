@@ -1,0 +1,18 @@
+{
+  "schema_version": "manifest-planning-input/v1",
+  "project_id_match": true,
+  "project_run_id_match": true,
+  "manifest_sha_match": true,
+  "source_type": "owner_intake",
+  "source_document_sha_matches_toml": true,
+  "frozen_docx_sha_is_null": true,
+  "intake_source_present": true,
+  "owner_evidence_ref_count": 70,
+  "total_evidence_ref_count": 70,
+  "all_owner_refs_have_locator": true,
+  "profile_not_relabelled_as_owner_claim": true,
+  "field_provenance_source_kinds": [
+    "owner_intake",
+    "owner_intake_pending"
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "code_head": "cec2b1317d56418fc7fc22c6ce7dd4b295169c67",
+  "base_head": "4737c364dbea5dfcd3344a900a8cf28ad895de2e",
+  "input_identity": "owner TOML sha verified against Manifest intake_source (values withheld)",
+  "source_stage_outputs_keys": [
+    "source_docx",
+    "source_sha256",
+    "source_size_bytes"
+  ],
+  "inventory_status": "INVENTORY_READY",
+  "inventory_error": null,
+  "task1_identity_ok": null,
+  "task1_source_type": null,
+  "task1_frozen_docx_null": true,
+  "selection_status": "SELECTION_RECORDED",
+  "selection_builder_invoked": false,
+  "selection_artifact_registered": false,
+  "planning_status": "BLOCKED",
+  "planner_status": "BLOCKED",
+  "evidence_gap_codes": [
+    "MODEL_FAMILY_UNRESOLVED",
+    "MODEL_SCIENTIFIC_ROLE_MISSING"
+  ],
+  "implementation_gap_codes": [],
+  "workflow_created": false,
+  "exception": null
+}
