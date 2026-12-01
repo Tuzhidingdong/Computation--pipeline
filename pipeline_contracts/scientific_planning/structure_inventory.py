@@ -759,6 +759,7 @@ def build_structure_inventory(
     project_run_id: str,
     manifest_sha256: str,
     frozen_docx_sha256: str | None = None,
+    secondary_evidence_binding_sha256: str | None = None,
     profile_sha256: str,
     source_document_sha256: str | None = None,
     source_type: str | None = None,
@@ -772,6 +773,8 @@ def build_structure_inventory(
     for name, value in (("manifest_sha256", manifest_sha256), ("profile_sha256", profile_sha256)):
         if not _valid_sha(value):
             raise ValueError(f"{name} must be an exact SHA-256 digest")
+    if secondary_evidence_binding_sha256 is not None and not _valid_sha(secondary_evidence_binding_sha256):
+        raise ValueError("secondary_evidence_binding_sha256 must be an exact SHA-256 digest when supplied")
     identity = task1_planning_input.get("project") or {}
     provenance = task1_planning_input.get("provenance") or {}
     if str(identity.get("project_id") or "") != project_id or str(identity.get("project_run_id") or "") != project_run_id:
@@ -942,6 +945,10 @@ def build_structure_inventory(
             "project_profile_path": profile_path,
             "task1_planning_input_sha256": canonical_sha256(task1_planning_input),
             "task1_schema_version": task1_planning_input.get("schema_version"),
+            "secondary_evidence_binding_sha256": (
+                secondary_evidence_binding_sha256.lower()
+                if secondary_evidence_binding_sha256 is not None else None
+            ),
         },
         "selection_policy": {
             "available_modes": ["ALL", "SPECIFIED"],
