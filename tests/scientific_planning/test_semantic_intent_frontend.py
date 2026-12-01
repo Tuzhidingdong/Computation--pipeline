@@ -83,7 +83,20 @@ def test_vague_copper_cluster_is_not_upgraded_to_cu13():
 
 def test_explicit_formula_and_shape_are_quote_verified_and_normalized():
     source = _source("Build a Cu13 icosahedral copper cluster catalyst.")
-    proposal = _proposal(source_facts=[
+    proposal = _proposal(
+        component_roles=[{
+            "role": "metal_core",
+            "description": "Cu13 copper cluster",
+            "evidence_quote": "Cu13 copper cluster",
+            "evidence_ids": ["SYNTHETIC_TEST-cu13"],
+        }],
+        interpretations=[{
+            "field_path": "target.model_family",
+            "candidate_value": "FINITE_CLUSTER",
+            "rationale": "A source excerpt describes a copper cluster; family remains a candidate.",
+            "evidence_ids": ["SYNTHETIC_TEST-cu13"],
+        }],
+        source_facts=[
         {
             "field_path": "composition.cluster_formula",
             "raw_value": "Cu13",
