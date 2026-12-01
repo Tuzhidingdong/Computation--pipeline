@@ -2,6 +2,7 @@
 from __future__ import annotations
 import argparse
 import json
+import hashlib
 from pathlib import Path
 
 from .calculation_plan import CalculationPlan, compile_initial_tasks
@@ -14,6 +15,126 @@ def _emit_json(payload, *, indent=2):
     """ASCII-safe stdout for legacy Windows console encodings; files remain UTF-8."""
     import sys
     sys.stdout.write(json.dumps(payload, ensure_ascii=True, indent=indent, default=str) + "\n")
+
+
+def _read_cli_json_object(path, *, label, attach_source=False):
+    """Read a JSON object without executing or importing user-supplied code."""
+    source = Path(path).expanduser()
+    try:
+        raw = source.read_bytes()
+    except OSError as exc:
+        raise ValueError(f"cannot read {label} file {source}: {exc}") from exc
+    try:
+        value = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"{label} must be a UTF-8 JSON object: {exc}") from exc
+    if not isinstance(value, dict):
+        raise ValueError(f"{label} must contain a JSON object")
+    result = dict(value)
+    if attach_source:
+        result["source_path"] = str(source.resolve())
+        result["source_sha256"] = hashlib.sha256(raw).hexdigest()
+    return result
+
+
+def _load_cli_schema_pack(args):
+    """Resolve one exact, validated Schema Pack from an explicit directory registry."""
+    from .intake.registry import SchemaPackRegistry
+
+    directory = (
+        Path(args.schema_pack_dir).expanduser()
+        if args.schema_pack_dir
+        else Path(__file__).resolve().parent / "intake" / "schemas"
+    )
+    registry = SchemaPackRegistry.from_directory(directory)
+    pack = registry.get(args.schema_pack_id, args.schema_pack_version)
+    if pack is not None:
+        return pack
+    versions = registry.versions(args.schema_pack_id)
+    if versions:
+        raise ValueError(
+            f"schema pack version mismatch for {args.schema_pack_id}: "
+            f"requested {args.schema_pack_version}; registered versions: {', '.join(versions)}"
+        )
+    raise ValueError(
+        f"schema pack is not registered: {args.schema_pack_id}@{args.schema_pack_version} "
+        f"(registry directory: {directory.resolve()})"
+    )
+
+
+def _load_cli_project_profile(args):
+    """Load an explicitly selected Project Profile and verify its exact version."""
+    profile_path = args.project_profile
+    selected_version = args.profile_version
+    if not profile_path:
+        if selected_version:
+            raise ValueError("--profile-version requires --project-profile")
+        return None
+    if not selected_version:
+        raise ValueError("--profile-version is required with --project-profile")
+    profile = _read_cli_json_object(
+        profile_path, label="Project Profile", attach_source=True,
+    )
+    project_id = profile.get("project_id")
+    actual_version = profile.get("profile_version")
+    if not isinstance(project_id, str) or not project_id.strip():
+        raise ValueError("Project Profile must declare a non-empty project_id")
+    if not isinstance(actual_version, str) or not actual_version.strip():
+        raise ValueError("Project Profile must declare a non-empty profile_version")
+    if actual_version != selected_version:
+        raise ValueError(
+            f"Project Profile version mismatch: requested {selected_version}; "
+            f"file declares {actual_version}"
+        )
+    return profile
+
+
+def _resolve_cli_intake_adapter(adapter_id, registry):
+    """Resolve only an already-registered in-process adapter; never import a ref."""
+    if adapter_id is None:
+        return None
+    from .intake.compiler import IntakeAdapterRegistry
+
+    if not isinstance(adapter_id, str) or not adapter_id.strip():
+        raise ValueError("--adapter-id must be a non-empty registered adapter ID")
+    if any(token in adapter_id for token in ("/", "\\", ":", "..")):
+        raise ValueError(
+            "--adapter-id must be a registry key; module paths and import references are unsafe"
+        )
+    if not isinstance(registry, IntakeAdapterRegistry):
+        raise ValueError(
+            f"adapter '{adapter_id}' is not available: no explicit IntakeAdapterRegistry "
+            "was supplied by the embedding application"
+        )
+    try:
+        return registry.resolve(adapter_id)
+    except KeyError as exc:
+        raise ValueError(str(exc)) from exc
+
+
+def _add_generic_schema_pack_arguments(command):
+    command.add_argument("--schema-pack-id", required=True,
+                         help="exact registered Task Schema Pack ID")
+    command.add_argument("--schema-pack-version", required=True,
+                         help="exact registered Task Schema Pack version; no latest fallback")
+    command.add_argument(
+        "--schema-pack-dir",
+        help="directory containing validated *.schema-pack.json files "
+             "(default: the package's built-in schema registry)",
+    )
+
+
+def _add_generic_profile_arguments(command):
+    command.add_argument("--project-profile", help="JSON Project Profile file; values remain separate from owner Intake")
+    command.add_argument(
+        "--profile-version",
+        help="exact Project Profile version; required whenever --project-profile is supplied",
+    )
+
+
+def _generic_cli_error(code, error, *, exit_code=2):
+    _emit_json({"valid": False, "error_code": code, "error": str(error)})
+    return exit_code
 
 
 def _project_result_exit_code(result) -> int:
@@ -285,7 +406,8 @@ def _project_cli(args) -> int:
         pipeline.close()
 
 
-def main(argv=None):
+def main(argv=None, *, intake_adapter_registry=None):
+    """Run the CLI; adapters are accepted only from an explicit in-process registry."""
     parser=argparse.ArgumentParser(prog="computation-pipeline")
     sub=parser.add_subparsers(dest="command",required=True)
 
@@ -445,6 +567,29 @@ def main(argv=None):
     p.add_argument("--model-spec",help="JSON ModelSpec bundle; required on first resume before candidate generation")
     p.add_argument("--calculation-plan",help="complete CalculationPlan JSON; required before calculation after approval")
 
+    generate_template = sub.add_parser(
+        "generate-intake-template",
+        help="generate a deterministic project-neutral TOML Intake template from an exact registered Schema Pack",
+    )
+    _add_generic_schema_pack_arguments(generate_template)
+    _add_generic_profile_arguments(generate_template)
+    generate_template.add_argument("--task-context", help="optional JSON task/applicability context")
+    generate_template.add_argument("--output", required=True)
+
+    compile_intake_parser = sub.add_parser(
+        "compile-intake",
+        help="compile a generic owner TOML Intake into the existing Project Manifest contract",
+    )
+    compile_intake_parser.add_argument("intake_file")
+    _add_generic_schema_pack_arguments(compile_intake_parser)
+    _add_generic_profile_arguments(compile_intake_parser)
+    compile_intake_parser.add_argument(
+        "--adapter-id",
+        help="exact ID of an adapter already registered by the embedding application",
+    )
+    compile_intake_parser.add_argument("--plan-version")
+    compile_intake_parser.add_argument("--output", required=True)
+
     for name in ("compile-docx", "compile-v41-docx"):
         p=sub.add_parser(name); p.add_argument("docx_file")
         p.add_argument("--plan-version"); p.add_argument("--output", required=True)
@@ -476,6 +621,75 @@ def main(argv=None):
         if name=="report": p.add_argument("--output")
     args=parser.parse_args(argv)
 
+    if args.command == "generate-intake-template":
+        try:
+            schema_pack = _load_cli_schema_pack(args)
+            project_profile = _load_cli_project_profile(args)
+            task_context = (
+                _read_cli_json_object(args.task_context, label="Task Context")
+                if args.task_context else None
+            )
+            from .intake.template import generate_intake_template
+            rendered = generate_intake_template(
+                schema_pack=schema_pack,
+                project_profile=project_profile,
+                task_context=task_context,
+            )
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            return _generic_cli_error("TEMPLATE_INPUT_ERROR", exc)
+        try:
+            target = Path(args.output).expanduser().resolve()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(rendered, encoding="utf-8")
+        except (OSError, ValueError) as exc:
+            return _generic_cli_error("OUTPUT_ERROR", exc, exit_code=1)
+        _emit_json({
+            "valid": True,
+            "template": str(target),
+            "schema_pack_id": schema_pack.schema_pack_id,
+            "schema_pack_version": schema_pack.schema_pack_version,
+            "project_id": project_profile.get("project_id") if project_profile else None,
+            "profile_version": project_profile.get("profile_version") if project_profile else None,
+            "template_sha256": hashlib.sha256(rendered.encode("utf-8")).hexdigest(),
+            "diagnostics": [],
+        })
+        return 0
+    if args.command == "compile-intake":
+        try:
+            schema_pack = _load_cli_schema_pack(args)
+            project_profile = _load_cli_project_profile(args)
+            adapter = _resolve_cli_intake_adapter(args.adapter_id, intake_adapter_registry)
+            from .intake.compiler import compile_intake
+            result = compile_intake(
+                args.intake_file,
+                schema_pack=schema_pack,
+                profile=project_profile,
+                adapter=adapter,
+                plan_version=args.plan_version,
+            )
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            return _generic_cli_error("COMPILATION_ERROR", exc)
+        try:
+            written = write_manifest(result, args.output)
+        except (OSError, ValueError) as exc:
+            return _generic_cli_error("OUTPUT_ERROR", exc, exit_code=1)
+        manifest = result.manifest
+        intake_source = manifest.get("intake_source", {})
+        _emit_json({
+            "valid": True,
+            "manifest": str(written.resolve()),
+            "compilation_status": manifest.get("compilation_status"),
+            "schema_pack_id": schema_pack.schema_pack_id,
+            "schema_pack_version": schema_pack.schema_pack_version,
+            "source_sha256": intake_source.get("sha256"),
+            "pending_records": list(manifest.get("unresolved_structured_fields", [])),
+            "conflict_records": list(manifest.get("source_conflicts", [])),
+            "decision_records": list(manifest.get("intake_decision_records", [])),
+            "diagnostics": [dict(item) for item in result.diagnostics],
+        })
+        # Partial, valid Intakes are successful compilations; their pending records
+        # remain reviewable in the Manifest and do not turn the command into a failure.
+        return 0
     if args.command == "project":
         return _project_cli(args)
     if args.command == "compile-docx":
