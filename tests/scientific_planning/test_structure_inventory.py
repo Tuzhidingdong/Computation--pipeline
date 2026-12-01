@@ -56,14 +56,17 @@ def _target(target_id: str, name: str, element: str, evidence_id: str) -> dict:
     }
 
 
-def _candidate_set_for_inventory_target(target: dict) -> dict:
+def _candidate_set_for_inventory_target(
+    target: dict, *, composition_ref: dict | None = None, shape_ref: dict | None = None,
+) -> dict:
     """Build a valid synthetic CandidateSet from EvidenceRefs retained by one target."""
     from pipeline_contracts.scientific_planning.finite_cluster_candidates import (
         DEFAULT_LIMITS, _build_candidate_record, _candidate_set_result,
     )
     refs = target.get("source_evidence_refs") or []
     assert refs, target
-    source_ref = refs[0]
+    source_ref = composition_ref or refs[0]
+    shape_evidence = shape_ref or source_ref
     composition = dict(target["composition"])
     ordered = list(composition)
     formula = "".join(
@@ -103,7 +106,7 @@ def _candidate_set_for_inventory_target(target: dict) -> dict:
     return _candidate_set_result(
         status="CANDIDATES_READY_SHAPE_CONSTRAINED",
         composition_record=composition_record, ase_version="3.30.0",
-        shape="icosahedron", shape_evidence=source_ref, limits=DEFAULT_LIMITS,
+        shape="icosahedron", shape_evidence=shape_evidence, limits=DEFAULT_LIMITS,
         candidates=[candidate], rejected=[], constructor_calls=1,
         truncated=False, unresolved=[],
     )
@@ -191,6 +194,219 @@ def test_human_inventory_markdown_is_multiline_and_lists_every_target_and_blocke
     assert "Builder" in rendered
     assert "Missing:" in rendered
     assert "Blockers:" in rendered
+
+
+
+
+def _mixed_owner_intake_inputs():
+    """Build a synthetic Owner Intake Run with two cited sources and one unrelated PDF."""
+    manifest = {
+        "project": {"project_id": PROJECT_ID},
+        "intake_source": {
+            "source_type": "owner_intake",
+            "file_name": "SYNTHETIC_TEST.toml",
+            "sha256": MANIFEST_SHA,
+        },
+        "source_document": {
+            "file_name": "SYNTHETIC_TEST.toml",
+            "sha256": MANIFEST_SHA,
+        },
+        "evidence": [
+            {
+                "evidence_id": "ev-owner-formula", "source_id": "manifest-primary",
+                "source_type": "owner_intake", "source_sha256": MANIFEST_SHA,
+                "source_uri": "SYNTHETIC_TEST.toml",
+                "field_path": "systems.Cu-20.cluster.formula",
+                "source": {"line": 5},
+            },
+            {
+                "evidence_id": "ev-docx-shape", "source_id": "secondary-plan-docx",
+                "source_type": "document", "source_sha256": DOCX_SHA,
+                "source_uri": "data-analysis://artifact/ART-0123456789ABCDEF",
+                "source": {"part": "word/document.xml", "paragraph": 17},
+            },
+            {
+                "evidence_id": "ev-unrelated-pdf", "source_id": "secondary-literature-pdf",
+                "source_type": "document", "source_sha256": "d" * 64,
+                "source_uri": "data-analysis://artifact/ART-FEDCBA9876543210",
+                "source": {"page": 4},
+            },
+        ],
+        "systems": [
+            _target(
+                "target-cu", "Cu isolated fragment", "Cu", "ev-owner-formula"
+            ),
+        ],
+    }
+    manifest["systems"][0]["evidence_ids"].append("ev-docx-shape")
+    profile = {"project_id": PROJECT_ID, "systems": {}}
+    docx_source = {
+        "source_id": "secondary-plan-docx",
+        "source_type": "document",
+        "source_sha256": DOCX_SHA,
+        "source_uri": "data-analysis://artifact/ART-0123456789ABCDEF",
+        "artifact_id": "ART-0123456789ABCDEF",
+        "file_name": "SYNTHETIC_TEST_plan.docx",
+        "size_bytes": 1234,
+        "custody_class": "original_as_received",
+        "source_class": "literature_document",
+        "schema_version": "1.0.0",
+        "relative_path": "data/original_received/SYNTHETIC_BATCH/SYNTHETIC_TEST_plan.docx",
+        "parse_status": "parsed",
+        "quality_status": "not_assessed",
+        "analysis_eligibility": "not_assessed",
+        "use_status": "undecided",
+        "custody": "data_analysis_artifact_registry_record",
+    }
+    pdf_source = {
+        "source_id": "secondary-literature-pdf",
+        "source_type": "document",
+        "source_sha256": "d" * 64,
+        "source_uri": "data-analysis://artifact/ART-FEDCBA9876543210",
+        "artifact_id": "ART-FEDCBA9876543210",
+        "file_name": "SYNTHETIC_TEST_literature.pdf",
+        "size_bytes": 2345,
+        "custody_class": "original_as_received",
+        "source_class": "literature_document",
+        "schema_version": "1.0.0",
+        "relative_path": "data/original_received/SYNTHETIC_BATCH/SYNTHETIC_TEST_literature.pdf",
+        "parse_status": "parsed",
+        "quality_status": "not_assessed",
+        "analysis_eligibility": "not_assessed",
+        "use_status": "undecided",
+        "custody": "data_analysis_artifact_registry_record",
+    }
+    task1 = {
+        "schema_version": "manifest-planning-input/v1",
+        "project": {"project_id": PROJECT_ID, "project_run_id": RUN_ID},
+        "provenance": {
+            "manifest_sha256": MANIFEST_SHA,
+            "source_document_sha256": MANIFEST_SHA,
+            "source_type": "owner_intake",
+            "frozen_docx_sha256": None,
+            "evidence_sources": [
+                {
+                    "source_id": "manifest-primary",
+                    "source_type": "owner_intake",
+                    "source_sha256": MANIFEST_SHA,
+                    "source_uri": "SYNTHETIC_TEST.toml",
+                    "file_name": "SYNTHETIC_TEST.toml",
+                    "custody": "project_run_primary_source",
+                },
+                docx_source,
+                pdf_source,
+            ],
+        },
+        "evidence_refs": [
+            {
+                "evidence_id": "ev-owner-formula", "source_id": "manifest-primary",
+                "source_type": "owner_intake", "source_sha256": MANIFEST_SHA,
+                "source_uri": "SYNTHETIC_TEST.toml",
+                "locator": {"kind": "field", "value": "systems.Cu-20.cluster.formula@line=5"},
+            },
+            {
+                "evidence_id": "ev-docx-shape", "source_id": "secondary-plan-docx",
+                "source_type": "document", "source_sha256": DOCX_SHA,
+                "source_uri": "data-analysis://artifact/ART-0123456789ABCDEF",
+                "locator": {"kind": "paragraph", "value": "word/document.xml#paragraph=17"},
+            },
+            {
+                "evidence_id": "ev-unrelated-pdf", "source_id": "secondary-literature-pdf",
+                "source_type": "document", "source_sha256": "d" * 64,
+                "source_uri": "data-analysis://artifact/ART-FEDCBA9876543210",
+                "locator": {"kind": "page", "value": "4"},
+            },
+        ],
+        "systems": [
+            {
+                "source_manifest_path": "systems[0]",
+                "evidence_ids": ["ev-owner-formula", "ev-docx-shape"],
+            },
+        ],
+        "model_requirements": [],
+    }
+    return manifest, profile, task1
+
+
+def _mixed_owner_intake_inventory(manifest, profile, task1):
+    return build_structure_inventory(
+        manifest, profile, task1,
+        project_id=PROJECT_ID, project_run_id=RUN_ID,
+        manifest_sha256=MANIFEST_SHA,
+        source_document_sha256=MANIFEST_SHA,
+        source_type="owner_intake",
+        secondary_evidence_binding_sha256="e" * 64,
+        profile_sha256=PROFILE_SHA,
+        builder_routes=BUILDER_ROUTES,
+    )
+
+
+def test_owner_intake_inventory_retains_secondary_docx_ref_without_global_pdf_attachment():
+    manifest, profile, task1 = _mixed_owner_intake_inputs()
+    inventory = _mixed_owner_intake_inventory(manifest, profile, task1)
+    target = inventory["targets"][0]
+    refs = {item["evidence_id"]: item for item in target["source_evidence_refs"]}
+
+    assert set(target["source_evidence_ids"]) == {"ev-owner-formula", "ev-docx-shape"}
+    assert set(refs) == {"ev-owner-formula", "ev-docx-shape"}
+    assert refs["ev-owner-formula"]["locator"] == {
+        "kind": "field", "value": "systems.Cu-20.cluster.formula@line=5",
+    }
+    assert refs["ev-docx-shape"]["locator"] == {
+        "kind": "paragraph", "value": "word/document.xml#paragraph=17",
+    }
+    assert refs["ev-owner-formula"]["source_sha256"] == MANIFEST_SHA
+    assert refs["ev-docx-shape"]["source_sha256"] == DOCX_SHA
+    assert inventory["provenance"]["source_type"] == "owner_intake"
+    assert inventory["provenance"]["frozen_docx_sha256"] is None
+    assert inventory["provenance"]["secondary_evidence_binding_sha256"] == "e" * 64
+    assert all(item["status"] == "READY" for item in inventory["targets"])
+
+
+def test_mixed_source_candidate_bound_selection_requires_and_accepts_both_exact_refs():
+    manifest, profile, task1 = _mixed_owner_intake_inputs()
+    inventory = _mixed_owner_intake_inventory(manifest, profile, task1)
+    target = inventory["targets"][0]
+    refs = {item["evidence_id"]: item for item in target["source_evidence_refs"]}
+    candidate_set = _candidate_set_for_inventory_target(
+        target,
+        composition_ref=refs["ev-owner-formula"],
+        shape_ref=refs["ev-docx-shape"],
+    )
+    candidate_id = candidate_set["geometry_candidates"][0]["candidate_id"]
+    selected = create_selection_record(
+        inventory, mode="ALL", selected_by="SYNTHETIC_TEST",
+        rationale="SYNTHETIC_TEST exact mixed-source EvidenceRefs are retained on the target",
+        selection_revision=1, selected_target_id=target["target_id"],
+        candidate_set=candidate_set, selected_candidate_id=candidate_id,
+        expected_candidate_set_sha256=candidate_set["candidate_set_sha256"],
+        candidate_set_path=f"structure_candidate_sets/{candidate_set['candidate_set_id']}.json",
+    )
+    assert selected["candidate_selection_status"] == "SELECTED"
+    assert set(selected["candidate_set"]["source_evidence_refs"][0]["evidence_id"] for _ in [0]) == {
+        "ev-owner-formula",
+    }
+    assert {
+        item["evidence_id"] for item in candidate_set["source_evidence_refs"]
+    } == {"ev-owner-formula", "ev-docx-shape"}
+
+
+@pytest.mark.parametrize("mutation", ["secondary_sha", "artifact_custody", "artifact_uri"])
+def test_owner_intake_inventory_rejects_tampered_secondary_source_identity(mutation):
+    manifest, profile, task1 = _mixed_owner_intake_inputs()
+    if mutation == "secondary_sha":
+        task1["evidence_refs"][1]["source_sha256"] = "f" * 64
+    elif mutation == "artifact_custody":
+        task1["provenance"]["evidence_sources"][1]["custody_class"] = "derived"
+    else:
+        task1["evidence_refs"][1]["source_uri"] = "data-analysis://artifact/ART-0000000000000000"
+    inventory = _mixed_owner_intake_inventory(manifest, profile, task1)
+    target = inventory["targets"][0]
+    assert target["status"] == "MISSING_SOURCE_EVIDENCE"
+    assert target["evidence_status"] == "NOT_VERIFIED"
+    assert "ev-docx-shape" not in {
+        item["evidence_id"] for item in target["source_evidence_refs"]
+    }
 
 
 def test_missing_or_wrong_docx_sha_marks_only_the_cited_target_not_verified():
