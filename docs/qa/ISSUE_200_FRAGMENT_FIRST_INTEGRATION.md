@@ -42,3 +42,43 @@ The #193 ComponentPlan compiler/schema and #195 Candidate Resolver/schema are in
 The dedicated `.github/workflows/issue200-fragment-first-integration.yml` compiles the integrated packages and runs the pinned COD, STK, ASE, ModelRecipe DAG, Planner and construction-executor contract tests. The existing #86 suite uses a synthetic fixture and test-only EMT solely for orchestration acceptance; its energy values are not production chemistry.
 
 The PR should remain Draft/open/unmerged until hosted checks and local acceptance evidence have been reviewed.
+
+
+## End-to-end provider-chain acceptance (2026-12-01)
+
+Hosted run: https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46632889697  
+Test artifact: https://github.com/Tuzhidingdong/Computation--pipeline/actions/runs/46632315043/artifacts/15479228592  
+Test file: \`tests/scientific_planning/test_fragment_first_runtime_e2e.py\`
+
+The public-safe synthetic fixture invokes the actual registered provider functions in this order:
+
+1. COD discovery (two role-specific queries plus one CIF fetch; deterministic test transport returning the exact fixture bytes).
+2. Existing #195 candidate resolution and the COD/ASE source resolver.
+3. Strict P1/ordered CIF → per-role V3000 MOL conversion, preserving original CIF SHA separately from each derived MOL SHA and source atom labels.
+4. Existing pinned STK fragment assembly and read-back.
+5. Four deterministic STK rigid-body placement seeds.
+6. Existing invariant audit.
+7. Existing ASE MinimaHopping provider with a **test-only synthetic harmonic ASE Calculator**; it is not a production chemistry method and no physical energy ranking is claimed.
+8. MinimaHopping-local QuasiNewton minima read-back (no second local optimizer).
+9. Independent geometry and topology validators.
+10. Topology-symmetry graph matching and aligned-RMSD clustering.
+11. Unapproved candidate-package handoff plus independent package validator.
+
+The hosted \`acceptance.json\` records:
+
+- 1 synthetic COD ID; 12 CIF atom sites; 4 source-backed fragments; all 12 source atoms assigned.
+- 4 accepted rigid-body placements and 4 MinimaHopping minima.
+- 4 candidates passed independent geometry and topology validation.
+- 4 distinct topology clusters retained (the E2E test now explicitly asserts at least 2 distinct clusters).
+- All handoff candidates remain \`UNAPPROVED\`; Artifact registration is \`NOT_PERFORMED\`; scientific approval is \`false\`.
+
+Artifact report identity: source CIF SHA-256 \`4fa2a185e568039c2d55ccc51fcc098c1bda59ca16dd43a2e0b5fc421010b80e\`. This is synthetic fixture data, not a real COD scientific structure, CORR input, or evidence for a catalyst.
+
+The dedicated Issue #200 integration workflow passed on head \`6c26508fdeb8d65980ac9b58b66a08dbab3b29df\`. It compiled the integrated providers, passed COD tests, real pinned STK/ASE provider tests, the complete COD-to-unapproved-package E2E, and the ModelRecipe DAG/Planner/Executor contract suite.
+
+### Remaining production gates
+
+- The E2E uses an injected synthetic calculator exclusively to prove the real ASE MinimaHopping orchestration. Production execution still requires a real force-capable calculator whose exact element/model-family/charge-spin/method/platform domain, dependency/license, reference-comparison evidence and bounded limits are verified and registered. The runtime remains fail-closed without it; test-only harmonic energies are not scientific energies.
+- Search provider descriptors are connected but remain \`PLANNABLE_ONLY\` until production scope evidence is registered for the requested chemistry/platform. This is intentional; integration is not equated with production executability.
+- Data_analysis Artifact registration and the existing Review/Approval lifecycle are not invoked by the synthetic hosted test. The result is a SHA-verified handoff package only.
+- Current Draft PR base is PR #93's exact head branch \`audit/modelrecipe-joint-interface-20261130\` at \`6fd9e09c31b86a5a529b63938a32b90f59d362ce\`; no pinned upstream source branch or \`main\` was changed.
