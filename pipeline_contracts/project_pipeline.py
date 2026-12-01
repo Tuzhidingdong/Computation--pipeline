@@ -2622,17 +2622,6 @@ class ProjectPipeline:
             and evidence_outputs.get("reviewed") is True
             and not evidence_outputs.get("evidence_review_package_path")
         )
-        if not legacy_docx_review_completed:
-            evidence_review = self.build_manifest_evidence_review(run_id)
-            if evidence_review.get("status") != "EVIDENCE_REVIEW_READY":
-                return {
-                    **evidence_review,
-                    "status": "EVIDENCE_REVIEW_BLOCKED",
-                    "no_builder_invoked": True,
-                    "no_artifact_registered": True,
-                    "workflow_created": False,
-                    "calculation_plan_created": False,
-                }
         root = self._run_root(run_id)
         root.mkdir(parents=True, exist_ok=True)
         flow_status_path = root / "manifest_model_flow_status.json"
@@ -2727,6 +2716,26 @@ class ProjectPipeline:
                 workflow_created=False,
                 calculation_plan_created=False,
             )
+
+        # Task 1/2 must be allowed to return scientific decisions and missing-input
+        # blockers. Evidence Review is a pre-Builder gate, not a pre-Planner gate.
+        if not legacy_docx_review_completed:
+            evidence_review = self.build_manifest_evidence_review(run_id)
+            if evidence_review.get("status") != "EVIDENCE_REVIEW_READY":
+                return persist_status(
+                    "EVIDENCE_REVIEW_BLOCKED",
+                    stage="EVIDENCE_REVIEW",
+                    evidence_review=evidence_review,
+                    planning=planning_flow.get("planning"),
+                    planning_input_path=planning_flow.get("planning_input_path"),
+                    planning_input_sha256=planning_flow.get("planning_input_sha256"),
+                    model_recipe_id=(planning_flow.get("model_recipe") or {}).get("recipe_id")
+                        if isinstance(planning_flow.get("model_recipe"), Mapping) else None,
+                    no_builder_invoked=True,
+                    no_artifact_registered=True,
+                    workflow_created=False,
+                    calculation_plan_created=False,
+                )
 
         # Do not let the legacy single-target implementation execute a whole
         # multi-target Manifest under a subset selection.
