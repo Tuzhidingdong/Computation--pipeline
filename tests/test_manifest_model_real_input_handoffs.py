@@ -68,8 +68,10 @@ class FakeDataAnalysisAPI:
         artifact = {
             "artifact_id": artifact_id,
             "sha256": digest,
+            "size_bytes": path.stat().st_size,
             "format_id": format_id,
             "parent_artifact_ids": parent_ids,
+            "derived_from_artifact_ids": parent_ids,
             "custody_class": "generated",
             "provenance": dict(provenance or {}),
             "parse_status": kwargs.get("parse_status"),
