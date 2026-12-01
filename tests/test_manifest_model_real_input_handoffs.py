@@ -288,7 +288,55 @@ def _plugin_config() -> dict[str, Any]:
     }
 
 
+def _synthetic_dft_profile_metadata(asset_root: Path) -> dict[str, Any]:
+    """Complete source-linked fixture for local CP2K input contract tests only."""
+    asset_root.mkdir(parents=True, exist_ok=True)
+    basis_path = asset_root / "SYNTHETIC_TEST_BASIS_MOLOPT"
+    potential_path = asset_root / "SYNTHETIC_TEST_GTH_POTENTIALS"
+    basis_path.write_bytes(b"SYNTHETIC_TEST BASIS bytes; not a CP2K calculation input\\n")
+    potential_path.write_bytes(b"SYNTHETIC_TEST POTENTIAL bytes; not a CP2K calculation input\\n")
+    basis_sha = hashlib.sha256(basis_path.read_bytes()).hexdigest()
+    potential_sha = hashlib.sha256(potential_path.read_bytes()).hexdigest()
+    evidence_ids = {
+        "basis": "SYNTHETIC_TEST-EV-BASIS",
+        "potential": "SYNTHETIC_TEST-EV-POTENTIAL",
+        "compatibility": "SYNTHETIC_TEST-EV-BASIS-POTENTIAL-COMPATIBILITY",
+        "runtime": "SYNTHETIC_TEST-EV-CP2K-RUNTIME",
+        "convergence": "SYNTHETIC_TEST-EV-CONVERGENCE",
+    }
+    return {
+        "status": "VALIDATED_FOR_SCOPE",
+        "source_evidence_ids": list(evidence_ids.values()),
+        "basis_potential_compatibility": "VERIFIED",
+        "basis_potential_compatibility_evidence_id": evidence_ids["compatibility"],
+        "basis_potential_compatibility_evidence_sha256": "a" * 64,
+        "basis_potential_file_paths": {
+            "basis": str(basis_path),
+            "potential": str(potential_path),
+        },
+        "basis_potential_file_sha256": {
+            "basis": basis_sha,
+            "potential": potential_sha,
+        },
+        "basis_potential_file_evidence_ids": {
+            "basis": evidence_ids["basis"],
+            "potential": evidence_ids["potential"],
+        },
+        "runtime_validation_status": "PASS",
+        "runtime_evidence_id": evidence_ids["runtime"],
+        "runtime_evidence_sha256": "b" * 64,
+        "runtime_cp2k_version": "SYNTHETIC_TEST_NO_EXECUTION",
+        "supported_cp2k_versions": ["SYNTHETIC_TEST_NO_EXECUTION"],
+        "convergence_status": {
+            "status": "PASS",
+            "evidence_id": evidence_ids["convergence"],
+            "report_sha256": "c" * 64,
+        },
+    }
+
+
 def _plan(structure_path: Path) -> dict[str, Any]:
+    dft_profile = _synthetic_dft_profile_metadata(structure_path.parent / "SYNTHETIC_TEST_DFT_assets")
     return {
         "schema_version": "1.0",
         "plan_id": "synthetic-cp2k-plan",
@@ -341,7 +389,10 @@ def _plan(structure_path: Path) -> dict[str, Any]:
         "analysis": {"operation": "dft.artifact.read", "reader_id": "cp2k-output-tools"},
         "quality_gates": {"geo_opt_converged": {"source": "synthetic"}},
         "retry_policy": {"infrastructure_retries": 0, "scientific_parameter_changes": False},
-        "metadata": {"synthetic_fixture_only": True},
+        "metadata": {
+            "synthetic_fixture_only": True,
+            "dft_configuration_profile": dft_profile,
+        },
     }
 
 
