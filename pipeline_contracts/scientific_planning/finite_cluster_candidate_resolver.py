@@ -451,11 +451,34 @@ def _verify_candidate_set(
             or candidate.get("fingerprint") != f"sha256:{digest}"
         ):
             raise FiniteClusterResolverAdapterError(f"candidate {candidate_id} content SHA/ID/fingerprint mismatch")
+        expected_candidate_fields = {
+            "candidate_id", "candidate_sha256", "fingerprint", "constructor",
+            "constructor_version", "constructor_shape", "parameters", "geometry_family",
+            "formula", "composition", "requested_atom_count", "actual_atom_count",
+            "composition_source_sha256", "composition_evidence_id", "count_probe",
+            "additional_evidence_ids",
+        }
+        if set(candidate) != expected_candidate_fields:
+            raise FiniteClusterResolverAdapterError(
+                f"candidate {candidate_id} fields do not match GeometryCandidate v1.0.0"
+            )
+        constructor = candidate.get("constructor")
+        constructor_contract = {
+            "ase.cluster.Icosahedron": ("icosahedron", {"number_of_shells"}),
+            "ase.cluster.Decahedron": ("decahedron", {"p", "q", "r"}),
+            "ase.cluster.Octahedron": ("octahedron", {"length", "cutoff"}),
+            "ase.cluster.wulff.wulff_construction": ("wulff", {
+                "surfaces", "surface_energies_ev_angstrom2", "target_atom_count",
+                "lattice_structure", "rounding",
+            }),
+        }.get(constructor)
+        parameters = candidate.get("parameters")
         if (
-            candidate.get("constructor") not in _ALLOWED_CONSTRUCTORS
-            or candidate.get("constructor_shape") not in _ALLOWED_CONSTRUCTOR_SHAPES
+            constructor_contract is None
+            or candidate.get("constructor_shape") != constructor_contract[0]
+            or not isinstance(parameters, Mapping)
+            or set(parameters) != constructor_contract[1]
             or candidate.get("geometry_family") not in _ALLOWED_GEOMETRY_FAMILIES
-            or not isinstance(candidate.get("parameters"), Mapping)
             or not isinstance(candidate.get("constructor_version"), str)
             or not candidate.get("constructor_version")
             or candidate.get("formula") != formula
@@ -468,13 +491,61 @@ def _verify_candidate_set(
             or not _shape_matches(candidate, explicit_shape)
         ):
             raise FiniteClusterResolverAdapterError(
-                f"candidate {candidate_id} is incompatible with the published constructor, source composition, ASE version or shape contract"
+                f"candidate {candidate_id} is incompatible with the published constructor, parameter, source composition, ASE version or shape contract"
+            )
+        def positive_int(name: str, minimum: int = 1) -> bool:
+            value = parameters[name]
+            return isinstance(value, int) and not isinstance(value, bool) and value >= minimum
+        if constructor == "ase.cluster.Icosahedron":
+            valid_parameters = positive_int("number_of_shells")
+        elif constructor == "ase.cluster.Decahedron":
+            valid_parameters = positive_int("p") and positive_int("q") and positive_int("r", 0)
+        elif constructor == "ase.cluster.Octahedron":
+            valid_parameters = (
+                positive_int("length") and positive_int("cutoff", 0)
+                and parameters["cutoff"] < parameters["length"]
+            )
+            expected_family = (
+                "regular_octahedron" if parameters["cutoff"] == 0 else
+                "cuboctahedron" if parameters["length"] == 2 * parameters["cutoff"] + 1 else
+                "regular_truncated_octahedron" if parameters["length"] == 3 * parameters["cutoff"] + 1 else
+                "truncated_octahedron"
+            )
+            valid_parameters = valid_parameters and candidate.get("geometry_family") == expected_family
+        else:
+            surfaces = parameters["surfaces"]
+            energies = parameters["surface_energies_ev_angstrom2"]
+            valid_surfaces = isinstance(surfaces, list) and bool(surfaces) and all(
+                isinstance(row, list) and len(row) == 3
+                and all(isinstance(value, int) and not isinstance(value, bool) for value in row)
+                and any(value != 0 for value in row)
+                for row in surfaces
+            )
+            valid_energies = isinstance(energies, list) and len(energies) == len(surfaces or []) and all(
+                isinstance(value, (int, float)) and not isinstance(value, bool)
+                and math.isfinite(float(value)) and float(value) > 0
+                for value in energies
+            )
+            valid_parameters = (
+                valid_surfaces and valid_energies
+                and parameters["target_atom_count"] == atom_count
+                and parameters["lattice_structure"] in {"fcc", "bcc", "sc"}
+                and parameters["rounding"] in {"closest", "above", "below"}
+            )
+        if not valid_parameters:
+            raise FiniteClusterResolverAdapterError(
+                f"candidate {candidate_id} contains invalid constructor parameters"
             )
         count_probe = _obj(candidate.get("count_probe"), f"candidate {candidate_id}.count_probe")
+        if set(count_probe) != {
+            "lattice_constant_angstrom", "meaning", "coordinates_exported",
+            "lattice_reference_evidence_id", "lattice_reference_source_sha256",
+        }:
+            raise FiniteClusterResolverAdapterError(f"candidate {candidate_id} count_probe fields mismatch")
         lattice_scale = count_probe.get("lattice_constant_angstrom")
         if (
             isinstance(lattice_scale, bool) or not isinstance(lattice_scale, (int, float))
-            or lattice_scale <= 0
+            or not math.isfinite(float(lattice_scale)) or float(lattice_scale) <= 0
             or count_probe.get("coordinates_exported") is not False
             or count_probe.get("meaning") not in {
                 "NON_PHYSICAL_UNIT_SCALE_FOR_ATOM_COUNT_ONLY",
