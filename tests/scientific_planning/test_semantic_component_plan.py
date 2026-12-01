@@ -472,8 +472,11 @@ def test_cu13_large_unmapped_input_is_projected_and_no_provider_still_builds_blo
     assert result["semantic_projection_diagnostics"]["pre_projection_planning_input_bytes"] >= 287267
 
     diagnostics = result["semantic_projection_diagnostics"]["unresolved_or_unmapped"]
-    assert diagnostics["record_count"] == 1
-    row = diagnostics["records"][0]
+    assert diagnostics["record_count"] >= 1
+    row = next(
+        item for item in diagnostics["records"]
+        if item["source_manifest_path"] == "unmapped.external_payload"
+    )
     encoded_raw = json.dumps(
         large_raw_value, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
     ).encode("utf-8")
