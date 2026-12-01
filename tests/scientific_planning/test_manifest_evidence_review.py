@@ -793,3 +793,100 @@ def test_wp1_spin_count_diagnostic_stays_blocked_without_complete_owner_candidat
     assert diagnostic["category"] == "OWNER_CONFIRMATION_REQUIRED"
     assert diagnostic["current_state"]["owner_approval_status"] == "PENDING"
     assert diagnostic["blocks_evidence_review"] is True
+
+
+OWNER_INTAKE_SHA = "c" * 64
+
+
+def _owner_intake_manifest() -> dict:
+    manifest = _base_manifest()
+    manifest["project"]["source_format"] = "toml"
+    manifest["source_document"].update({
+        "file_name": "SYNTHETIC_TEST_owner_intake.toml",
+        "sha256": OWNER_INTAKE_SHA,
+        "size_bytes": 64,
+    })
+    manifest["intake_source"] = {
+        "source_type": "owner_intake",
+        "file_name": "SYNTHETIC_TEST_owner_intake.toml",
+        "size_bytes": 64,
+        "sha256": OWNER_INTAKE_SHA,
+        "profile_sha256": "d" * 64,
+    }
+    return manifest
+
+
+def _owner_intake_planning_input(manifest: dict) -> dict:
+    planning = adapt_manifest_for_scientific_planning(
+        manifest,
+        project_id=PROJECT_ID,
+        project_run_id=PROJECT_RUN_ID,
+        manifest_sha256=MANIFEST_SHA,
+    )
+    identity = {
+        "file_name": manifest["intake_source"]["file_name"],
+        "sha256": OWNER_INTAKE_SHA,
+        "source_type": "owner_intake",
+    }
+    planning["owner_approvals"] = [{
+        "approval_id": "SYNTHETIC_TEST-owner-intake-approval",
+        "field_path": "intake_source.identity",
+        "selected_value": identity,
+        "status": "OWNER_APPROVED",
+        "approved_by": "SYNTHETIC_TEST project owner",
+        "rationale": "SYNTHETIC_TEST: approve this exact TOML source identity.",
+        "evidence_ids": [],
+        "manifest_sha256": MANIFEST_SHA,
+        "source_type": "owner_intake",
+        "source_sha256": OWNER_INTAKE_SHA,
+    }]
+    return planning
+
+
+def test_owner_intake_review_preserves_toml_source_type_and_sha_without_docx_alias():
+    manifest = _owner_intake_manifest()
+    planning = _owner_intake_planning_input(manifest)
+    package = build_manifest_evidence_review(
+        manifest,
+        planning,
+        expected_manifest_sha256=MANIFEST_SHA,
+        expected_source_sha256=OWNER_INTAKE_SHA,
+        source_type="owner_intake",
+    )
+
+    lineage = package["source_lineage"]
+    assert lineage["source_type"] == "owner_intake"
+    assert lineage["source_sha256"] == OWNER_INTAKE_SHA
+    assert "frozen_docx_sha256" not in lineage
+    assert all(ref["source_type"] == "owner_intake" for ref in package["evidence_refs"])
+    assert all(ref["source_sha256"] == OWNER_INTAKE_SHA for ref in package["evidence_refs"])
+    identity = next(item for item in package["review_items"] if item["field_path"] == "intake_source.identity")
+    assert identity["current_state"]["owner_approval_status"] == "OWNER_APPROVED"
+
+    schema_path = (
+        Path(__file__).resolve().parents[2]
+        / "docs" / "architecture" / "schemas"
+        / "manifest-evidence-review.schema.json"
+    )
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    assert not list(Draft202012Validator(schema).iter_errors(package))
+
+
+def test_owner_intake_review_rejects_an_evidenceref_from_another_source_type():
+    manifest = _owner_intake_manifest()
+    planning = _owner_intake_planning_input(manifest)
+    planning["evidence_refs"][0]["source_type"] = "document"
+    package = build_manifest_evidence_review(
+        manifest,
+        planning,
+        expected_manifest_sha256=MANIFEST_SHA,
+        expected_source_sha256=OWNER_INTAKE_SHA,
+        source_type="owner_intake",
+    )
+
+    assert package["gate"]["status"] == "EVIDENCE_REVIEW_BLOCKED"
+    assert any(
+        item["category"] == "SOURCE_CONFLICT"
+        and item["field_path"].startswith("evidence_refs")
+        for item in package["review_items"]
+    )
