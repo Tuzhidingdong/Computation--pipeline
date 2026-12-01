@@ -527,6 +527,7 @@ def test_cod_to_unapproved_package_uses_real_fragment_first_providers(tmp_path, 
     assert clustered["provider_id"] == "symmetry_aware_topology_candidate_clusterer"
     clustered_payload = json.loads(Path(clustered_ref["path"]).read_text(encoding="utf-8"))
     assert len(clustered_payload["retained_candidate_ids"]) >= 2
+    assert len(clustered_payload["clusters"]) >= 2
     _validate("validate_cluster_provenance", clustered_ref, artifact_root / "11-validate-clusters")
 
     packaged, package_ref = _invoke(
@@ -556,6 +557,7 @@ def test_cod_to_unapproved_package_uses_real_fragment_first_providers(tmp_path, 
         "assigned_atom_count": extracted_payload["assigned_atom_count"],
         "accepted_placement_count": placement_payload["accepted_placement_count"],
         "validated_candidate_count": len(clustered_payload["retained_candidate_ids"]),
+        "distinct_topology_cluster_count": len(clustered_payload["clusters"]),
         "candidate_ids": package["candidate_ids"],
         "scientific_approval": False,
         "artifact_registration": "NOT_PERFORMED",
