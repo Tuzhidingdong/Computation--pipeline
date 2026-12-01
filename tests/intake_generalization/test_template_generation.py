@@ -226,7 +226,7 @@ def test_generation_is_byte_identical_for_identical_inputs():
     tomllib.loads(first)
 
 
-def test_schema_pack_mapping_form_and_quoted_toml_keys_are_supported():
+def test_schema_pack_mapping_form_and_toml_bare_keys_with_hyphens_are_supported():
     pack = {
         "schema_pack_id": "example.synthetic-key-pack",
         "schema_pack_version": "1.0.0",
@@ -240,7 +240,7 @@ def test_schema_pack_mapping_form_and_quoted_toml_keys_are_supported():
     rendered = generate_intake_template(schema_pack=pack)
     parsed = tomllib.loads(rendered)
     assert parsed["records"]["sample-name"] == {}
-    assert '[records."sample-name"]' in rendered
+    assert '[records.sample-name]' in rendered
 
 
 def test_immutable_dataclass_shaped_pack_and_mappingproxy_metadata_are_supported():
@@ -387,7 +387,7 @@ def test_corr_catalog_adapter_fixture_preserves_paths_and_pending_object_definit
     assert len(fields) == 188  # the two CORR catalog identity fields are represented as generic metadata
     assert "example.corr-v41-test-mapping" in rendered
     assert "corr_dft_v4_1" in rendered
-    assert '[systems."Cu-20"]' in rendered
-    assert '[systems."SnCu-20"]' in rendered
+    assert '[systems.Cu-20]' in rendered
+    assert '[systems.SnCu-20]' in rendered
     assert rendered.count("object_schema_status=unspecified") == 41
     assert "CP2K Quickstep / GPW" not in rendered
