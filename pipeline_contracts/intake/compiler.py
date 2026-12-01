@@ -8,8 +8,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 import hashlib
 import math
 import re
@@ -48,6 +49,60 @@ _QUANTITY = re.compile(
 
 class IntakeCompilationError(ValueError):
     """Invalid owner Intake with deterministic field and/or source-line context."""
+
+
+@dataclass(frozen=True)
+class RegisteredIntakeAdapter:
+    """A caller-supplied adapter obtained from an explicit IntakeAdapterRegistry."""
+
+    adapter_id: str
+    hook: Callable[..., Mapping[str, Any]]
+
+    def apply_intake(
+        self,
+        manifest: Mapping[str, Any],
+        *,
+        schema_pack_id: str,
+        schema_pack_version: str,
+        project_id: str,
+    ) -> Mapping[str, Any]:
+        result = self.hook(
+            deepcopy(dict(manifest)),
+            schema_pack_id=schema_pack_id,
+            schema_pack_version=schema_pack_version,
+            project_id=project_id,
+        )
+        if not isinstance(result, Mapping):
+            raise IntakeCompilationError(
+                f"registered adapter '{self.adapter_id}' must return a mapping"
+            )
+        return result
+
+
+class IntakeAdapterRegistry:
+    """Explicit in-process registry; pack metadata can never name/import Python code."""
+
+    def __init__(self) -> None:
+        self._adapters: dict[str, RegisteredIntakeAdapter] = {}
+
+    def register(
+        self, adapter_id: str, hook: Callable[..., Mapping[str, Any]],
+    ) -> RegisteredIntakeAdapter:
+        if not isinstance(adapter_id, str) or not adapter_id.strip():
+            raise ValueError("adapter_id must be a non-empty string")
+        if not callable(hook):
+            raise TypeError("adapter hook must be callable")
+        if adapter_id in self._adapters:
+            raise ValueError(f"adapter is already registered: {adapter_id}")
+        registered = RegisteredIntakeAdapter(adapter_id, hook)
+        self._adapters[adapter_id] = registered
+        return registered
+
+    def resolve(self, adapter_id: str) -> RegisteredIntakeAdapter:
+        try:
+            return self._adapters[adapter_id]
+        except KeyError as exc:
+            raise KeyError(f"no Intake adapter is registered as '{adapter_id}'") from exc
 
 
 def _object_fields(value: Any, *, name: str) -> dict[str, Any]:
@@ -393,7 +448,7 @@ def _decision_records(
                     f"decision_records[{index}].field_path references an unknown field"
                 )
         status = raw.get("status", "pending")
-        if status not in {"pending", "confirmed", "rejected"}:
+        if not isinstance(status, str) or status not in {"pending", "confirmed", "rejected"}:
             raise IntakeCompilationError(
                 f"decision_records[{index}].status must be pending, confirmed or rejected"
             )
@@ -480,10 +535,13 @@ def compile_intake(
 ) -> CompilationResult:
     """Compile an owner TOML Intake into the existing Project Manifest contract.
 
-    The adapter argument is reserved for explicitly registered, caller-supplied
-    project policy. The core does not import or dynamically resolve adapters.
+    Optional adapters must be resolved from an explicit IntakeAdapterRegistry.
+    The compiler never imports module paths or executes schema-pack-provided code.
     """
-    del adapter  # Domain adapters are invoked by an explicit integration layer, never by pack data.
+    if adapter is not None and not isinstance(adapter, RegisteredIntakeAdapter):
+        raise IntakeCompilationError(
+            "adapter must be a RegisteredIntakeAdapter returned by an explicit IntakeAdapterRegistry"
+        )
     pack_id, pack_version, fields = _normalise_schema_pack(schema_pack)
     source = Path(intake_path)
     try:
@@ -669,7 +727,16 @@ def compile_intake(
             else:
                 reason = pending_overrides.get(path, "Field was omitted from the owner Intake.")
             missing_behavior = str(spec.get("missing_behavior", "pending")).casefold()
-            missing_status = "not_applicable" if missing_behavior in {"not_applicable", "not-applicable"} else "pending"
+            if missing_behavior in {"error", "reject", "required_error"}:
+                raise IntakeCompilationError(
+                    f"required field {path} is missing according to its schema-pack missing_behavior"
+                )
+            if missing_behavior in {"not_applicable", "not-applicable"}:
+                missing_status = "not_applicable"
+            elif missing_behavior in {"optional", "omit"}:
+                missing_status = "optional"
+            else:
+                missing_status = "pending"
             unresolved.append(_pending_record(
                 path, spec, reason, line=line, scope=scope, status=missing_status,
             ))
@@ -772,7 +839,10 @@ def compile_intake(
             "profile_source": profile_info.get("source_path"),
             "profile_sha256": profile_sha,
             "profile_sha256_kind": (
-                "source_bytes" if profile_info.get("source_sha256") else "canonical_profile_mapping"
+                "source_bytes"
+                if isinstance(profile_info.get("source_sha256"), str)
+                and re.fullmatch(r"[0-9a-fA-F]{64}", profile_info["source_sha256"])
+                else "canonical_profile_mapping"
             ),
             "values": deepcopy(profile_map),
         }
@@ -807,7 +877,25 @@ def compile_intake(
     manifest["diagnostics"] = diagnostics
     manifest["compilation_status"] = "NEEDS_REVIEW"
 
+    if adapter is not None:
+        adapter_result = adapter.apply_intake(
+            manifest,
+            schema_pack_id=pack_id,
+            schema_pack_version=pack_version,
+            project_id=project_id,
+        )
+        # Keep adapter output namespaced; it cannot silently replace owner claims,
+        # raw source custody, Manifest identity, or the generic compilation state.
+        canonical_json(adapter_result)
+        manifest["adapter_handoff"] = {
+            "adapter_id": adapter.adapter_id,
+            "result": json_safe(dict(adapter_result)),
+        }
+
     return CompilationResult(manifest, None, tuple(diagnostics))
 
 
-__all__ = ["INTAKE_SCHEMA_VERSION", "IntakeCompilationError", "compile_intake"]
+__all__ = [
+    "INTAKE_SCHEMA_VERSION", "IntakeCompilationError", "IntakeAdapterRegistry",
+    "RegisteredIntakeAdapter", "compile_intake",
+]
