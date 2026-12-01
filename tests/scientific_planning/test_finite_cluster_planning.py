@@ -916,6 +916,12 @@ def test_owner_intake_cu13_partial_component_plan_without_semantic_provider(monk
     assert formula_fact["value"] == {"Cu": 13}
     assert formula_fact["evidence_ids"] == sorted(item["evidence_id"] for item in formula_refs)
     assert any(
+        item["field_path"] == "element"
+        and item["value"] == "Cu"
+        and item["evidence_ids"] == sorted(ref["evidence_id"] for ref in formula_refs)
+        for item in component_plan["source_facts"]
+    )
+    assert any(
         item["field_path"] == "source_confirmation.systems.Cu-20.cluster.formula"
         and item["status"] == "PENDING"
         and item["evidence_ids"] == sorted(ref["evidence_id"] for ref in formula_refs)
