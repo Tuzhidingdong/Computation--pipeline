@@ -889,6 +889,15 @@ def _execute_model_recipe_dag(
             if input_name in arguments and arguments[input_name] != record:
                 raise ValueError(f"input binding {input_name!r} conflicts with an explicit step parameter")
             arguments[input_name] = dict(record)
+        # Downstream source/validator adapters may read only the validated recipe
+        # context; provider code cannot mutate the original ModelRecipe.
+        arguments["_model_recipe"] = dict(model_recipe)
+        if "calculator_assessment" not in arguments and isinstance(model_recipe.get("calculator_assessment"), Mapping):
+            arguments["calculator_assessment"] = dict(model_recipe["calculator_assessment"])
+        if "electronic_state" not in arguments and isinstance(model_recipe.get("electronic_state"), Mapping):
+            arguments["electronic_state"] = dict(model_recipe["electronic_state"])
+        if "composition" not in arguments and isinstance(model_recipe.get("composition"), Mapping):
+            arguments["composition"] = dict(model_recipe["composition"])
         return MODEL_PLUGIN_REGISTRY.invoke(
             str(step["operation_id"]), arguments, output_dir=step_dir
         )
