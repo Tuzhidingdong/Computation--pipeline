@@ -348,6 +348,28 @@ def _extract_explicit_cif_fragments(arguments: Mapping[str, Any], output_dir: st
             evidence_by_id[ref_id] = dict(ref)
     if not evidence_by_id:
         return _blocked("CIF_SOURCE_EVIDENCE_MISMATCH", "no ComponentPlan EvidenceRef identifies the exact downloaded CIF SHA-256.")
+    approved_decisions = arguments.get("approved_decision_records") or []
+    if not isinstance(approved_decisions, list):
+        return _blocked("CIF_DECISION_RECORDS_INVALID", "approved_decision_records must be a list.")
+    decision_refs = set(str(item) for item in (plan.get("decision_record_refs") or []))
+    approved_by_id = {}
+    for record in approved_decisions:
+        if not isinstance(record, Mapping):
+            continue
+        decision_id = str(record.get("decision_id") or "")
+        if (
+            decision_id
+            and decision_id in decision_refs
+            and record.get("status") == "APPROVED_BY_USER"
+            and record.get("approval_ref")
+            and isinstance(record.get("selected_value"), Mapping)
+        ):
+            approved_by_id[decision_id] = dict(record)
+
+    def decision_matches(decision_id: Any, expected: Mapping[str, Any]) -> bool:
+        record = approved_by_id.get(str(decision_id or ""))
+        selected_value = record.get("selected_value") if record else None
+        return isinstance(selected_value, Mapping) and all(selected_value.get(key) == value for key, value in expected.items())
 
     try:
         atoms, parsed, _ = _parse_cif(cif_path.read_bytes())
@@ -419,7 +441,20 @@ def _extract_explicit_cif_fragments(arguments: Mapping[str, Any], output_dir: st
             return _blocked("CIF_FRAGMENT_ATOM_SELECTION_INVALID", f"{fragment_id} must select unique existing CIF atom-site labels.")
         if not isinstance(evidence_ids, list) or not evidence_ids or any(str(value) not in evidence_by_id for value in evidence_ids):
             return _blocked("CIF_FRAGMENT_ROLE_EVIDENCE_MISSING", f"{fragment_id} role/atom selection must cite ComponentPlan source EvidenceRefs.")
+        decision_ids = spec.get("decision_record_ids") or []
+        decision_values = {
+            "fragment_id": fragment_id,
+            "role": role,
+            "source_atom_labels": list(selected),
+        }
+        if role == "metal":
+            decision_values["metal_anchor_atom_label"] = spec.get("metal_anchor_atom_label")
+        else:
+            decision_values["donor_atom_labels"] = list(spec.get("donor_atom_labels") or [])
+        if not isinstance(decision_ids, list) or not any(decision_matches(value, decision_values) for value in decision_ids):
+            return _blocked("CIF_FRAGMENT_DECISION_NOT_APPROVED", f"{fragment_id} role, atom selection and donor/anchor map require an APPROVED_BY_USER DecisionRecord referenced by ComponentPlan.")
         evidence_ids_used.update(str(value) for value in evidence_ids)
+        evidence_ids_used.update(str(value) for value in decision_ids if str(value) in approved_by_id)
         atom_ids = [f"COD{str(arguments.get('cod_id') or 'source')}.{re.sub(r'[^A-Za-z0-9_.-]', '_', str(label))}" for label in selected]
         if any(len(atom_id) > 80 or not safe_id_re.fullmatch(atom_id) for atom_id in atom_ids):
             return _blocked("CIF_SOURCE_ATOM_ID_INVALID", f"{fragment_id} has source labels that cannot be represented as stable local atom IDs.")
@@ -539,8 +574,17 @@ def _extract_explicit_cif_fragments(arguments: Mapping[str, Any], output_dir: st
         if left_fragment and right_fragment and left_fragment != right_fragment:
             # Inter-fragment bonds must be repeated below as an explicit coordination edge.
             if not any(
-                edge.get("metal_fragment_id") == left_fragment and edge.get("ligand_fragment_id") == right_fragment
-                or edge.get("metal_fragment_id") == right_fragment and edge.get("ligand_fragment_id") == left_fragment
+                (
+                    edge.get("metal_fragment_id") == left_fragment
+                    and edge.get("ligand_fragment_id") == right_fragment
+                    and edge.get("metal_atom_label") == bond["label_a"]
+                    and edge.get("ligand_atom_label") == bond["label_b"]
+                ) or (
+                    edge.get("metal_fragment_id") == right_fragment
+                    and edge.get("ligand_fragment_id") == left_fragment
+                    and edge.get("metal_atom_label") == bond["label_b"]
+                    and edge.get("ligand_atom_label") == bond["label_a"]
+                )
                 for edge in (arguments.get("coordination_edges") or [])
                 if isinstance(edge, Mapping)
             ):
@@ -559,17 +603,19 @@ def _extract_explicit_cif_fragments(arguments: Mapping[str, Any], output_dir: st
             return _blocked("CIF_COORDINATION_EDGE_INVALID", f"coordination_edges[{index}] must be an object.")
         evidence_ids = edge.get("evidence_ids") or []
         decision_id = edge.get("decision_record_id")
-        approved_decisions = plan.get("approved_decisions") or plan.get("decision_records") or []
-        decision_ok = any(
-            isinstance(item, Mapping)
-            and item.get("decision_id") == decision_id
-            and item.get("status") == "APPROVED_BY_USER"
-            and item.get("approval_ref")
-            and item.get("selected_value") is not None
-            for item in approved_decisions
-        )
-        if not decision_ok and (not isinstance(evidence_ids, list) or not evidence_ids or any(str(value) not in evidence_by_id for value in evidence_ids)):
-            return _blocked("CIF_COORDINATION_EDGE_EVIDENCE_MISSING", f"coordination_edges[{index}] has no exact source EvidenceRef or approved DecisionRecord.")
+        if not isinstance(evidence_ids, list) or any(str(value) not in evidence_by_id for value in evidence_ids):
+            return _blocked("CIF_COORDINATION_EDGE_EVIDENCE_MISSING", f"coordination_edges[{index}] cites a source EvidenceRef outside the ComponentPlan.")
+        edge_decision = {
+            "metal_fragment_id": edge.get("metal_fragment_id"),
+            "metal_atom_label": edge.get("metal_atom_label"),
+            "ligand_fragment_id": edge.get("ligand_fragment_id"),
+            "ligand_atom_label": edge.get("ligand_atom_label"),
+            "distance_range_angstrom": edge.get("distance_range_angstrom"),
+        }
+        if not decision_matches(decision_id, edge_decision):
+            return _blocked("CIF_COORDINATION_EDGE_NOT_APPROVED", f"coordination_edges[{index}] must exactly match an APPROVED_BY_USER DecisionRecord referenced by ComponentPlan.")
+        evidence_ids_used.update(str(value) for value in evidence_ids)
+        evidence_ids_used.add(str(decision_id))
         metal_id, ligand_id = edge.get("metal_fragment_id"), edge.get("ligand_fragment_id")
         metal_fragment, ligand_fragment = fragment_by_id.get(str(metal_id)), fragment_by_id.get(str(ligand_id))
         metal_label, ligand_label = edge.get("metal_atom_label"), edge.get("ligand_atom_label")
