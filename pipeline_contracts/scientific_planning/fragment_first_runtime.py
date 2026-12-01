@@ -1699,12 +1699,15 @@ def _validate_candidates(arguments: Mapping[str, Any], output_dir: str | Path, *
     if not isinstance(candidates, list) or not candidates:
         return _blocked("CANDIDATE_VALIDATION_EMPTY", "No candidate structures are available for independent validation.")
     topology = arguments.get("topology")
+    assembled_ref = arguments.get("assembled_seeds")
+    if not isinstance(topology, Mapping) and isinstance(assembled_ref, Mapping) and assembled_ref.get("path"):
+        assembled_payload = _record_from_step_input(assembled_ref)
+        topology_path = assembled_payload.get("topology_path")
+        topology_sha = assembled_payload.get("topology_sha256")
+        if topology_path and topology_sha:
+            topology = _load_json(topology_path, expected_sha256=topology_sha)
     if not isinstance(topology, Mapping):
-        inv_ref = arguments.get("invariant_contract")
-        if isinstance(inv_ref, Mapping) and inv_ref.get("path"):
-            topology = _record_from_step_input(inv_ref).get("topology")
-    if not isinstance(topology, Mapping):
-        return _blocked("CANDIDATE_VALIDATION_TOPOLOGY_MISSING", "the exact assembled topology is needed for independent validation.")
+        return _blocked("CANDIDATE_VALIDATION_TOPOLOGY_MISSING", "the exact assembled topology STEP_OUTPUT is required for independent validation.")
     atoms_expected = topology.get("atoms") or []
     bonds_expected = topology.get("bonds") or []
     reports = []
@@ -1726,6 +1729,7 @@ def _validate_candidates(arguments: Mapping[str, Any], output_dir: str | Path, *
                 len(atoms) == len(atoms_expected)
                 and ids == expected_ids
                 and np.isfinite(atoms.positions).all()
+                and atoms.get_chemical_symbols() == [str(item.get("element")) for item in atoms_expected]
             )
         bond_checks = []
         topology_ok = geometry_ok
