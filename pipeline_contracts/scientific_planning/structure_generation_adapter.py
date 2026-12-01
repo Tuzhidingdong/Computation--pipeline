@@ -227,7 +227,9 @@ def _declared_capability_matches(
 
 
 def _map_builder_arguments(
-    operation: str, raw_parameters: Mapping[str, Any]
+    operation: str,
+    raw_parameters: Mapping[str, Any],
+    operation_descriptor_ref: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any] | None, str | None]:
     values = dict(raw_parameters)
     nested = values.pop("arguments", _MISSING)
@@ -240,6 +242,47 @@ def _map_builder_arguments(
         values = dict(nested)
     for key in reserved:
         values.pop(key, None)
+
+    # Recipe parameter names are stable/canonical. Builder keyword names are
+    # adapter contracts and are resolved only from the exact pinned descriptor.
+    if operation == "build_finite_metal_cluster":
+        if isinstance(operation_descriptor_ref, Mapping):
+            from pipeline_contracts.model_plugins.structure.operation_policy import (
+                load_operation_descriptor,
+                operation_descriptor_ref as make_descriptor_ref,
+            )
+            version = operation_descriptor_ref.get("descriptor_version")
+            if not isinstance(version, str) or not version:
+                return None, "finite-cluster operation_descriptor_ref requires descriptor_version"
+            try:
+                descriptor = load_operation_descriptor(operation, version)
+            except (LookupError, TypeError, ValueError) as exc:
+                return None, f"could not load pinned finite-cluster operation descriptor: {exc}"
+            if make_descriptor_ref(descriptor) != dict(operation_descriptor_ref):
+                return None, "finite-cluster operation_descriptor_ref does not match the registered descriptor"
+            contract = descriptor.get("parameter_contract")
+            if not isinstance(contract, Mapping):
+                return None, "pinned finite-cluster descriptor has no parameter_contract"
+            for recipe_parameter, parameter_contract in contract.items():
+                if not isinstance(parameter_contract, Mapping):
+                    return None, f"descriptor parameter contract for {recipe_parameter!r} is invalid"
+                builder_parameter = parameter_contract.get("builder_parameter")
+                if not isinstance(builder_parameter, str) or not builder_parameter:
+                    return None, f"descriptor parameter contract for {recipe_parameter!r} has no Builder keyword"
+                if recipe_parameter not in values:
+                    continue
+                recipe_value = values.pop(recipe_parameter)
+                if builder_parameter in values and values[builder_parameter] != recipe_value:
+                    return None, (
+                        f"canonical Recipe parameter {recipe_parameter!r} conflicts with "
+                        f"Builder keyword {builder_parameter!r}"
+                    )
+                values[builder_parameter] = recipe_value
+        elif "vacuum_padding_per_side_angstrom" in values:
+            return None, (
+                "canonical vacuum_padding_per_side_angstrom requires a pinned "
+                "operation_descriptor_ref to resolve its Builder keyword"
+            )
 
     def take(primary: str, alternate: str) -> Any:
         if primary in values:
@@ -326,11 +369,15 @@ def _finite_cluster_preflight_error(arguments: Mapping[str, Any], recipe: Mappin
     if not isinstance(element, str) or not element.strip():
         return "one explicit element symbol is required; this route does not infer alloy occupancy"
     lattice = arguments.get("lattice_constant_angstrom")
-    vacuum = arguments.get("vacuum_angstrom")
+    legacy_vacuum = arguments.get("vacuum_angstrom")
+    canonical_vacuum = arguments.get("vacuum_padding_per_side_angstrom")
+    if legacy_vacuum is not None and canonical_vacuum is not None and legacy_vacuum != canonical_vacuum:
+        return "vacuum_angstrom conflicts with vacuum_padding_per_side_angstrom"
+    vacuum = canonical_vacuum if canonical_vacuum is not None else legacy_vacuum
     if isinstance(lattice, bool) or not isinstance(lattice, (int, float)) or not math.isfinite(float(lattice)) or float(lattice) <= 0:
         return "lattice_constant_angstrom must be explicit and positive"
     if isinstance(vacuum, bool) or not isinstance(vacuum, (int, float)) or not math.isfinite(float(vacuum)) or float(vacuum) < 0:
-        return "vacuum_angstrom must be explicit and non-negative"
+        return "vacuum_padding_per_side_angstrom must be explicit or materialized by the registered descriptor"
 
     shape_fields = {
         "icosahedron": {"number_of_shells"},
@@ -338,7 +385,7 @@ def _finite_cluster_preflight_error(arguments: Mapping[str, Any], recipe: Mappin
         "octahedron": {"length", "cutoff"},
         "wulff": {"surfaces", "surface_energies_ev_angstrom2", "target_atom_count", "lattice_structure", "rounding"},
     }
-    allowed = {"shape", "element", "lattice_constant_angstrom", "vacuum_angstrom"} | shape_fields[shape]
+    allowed = {"shape", "element", "lattice_constant_angstrom", "vacuum_angstrom", "vacuum_padding_per_side_angstrom"} | shape_fields[shape]
     unknown = sorted(set(arguments) - allowed - {"expected_composition"})
     if unknown:
         return f"unsupported {shape} parameters: {unknown}"
@@ -393,6 +440,15 @@ def _finite_cluster_preflight_error(arguments: Mapping[str, Any], recipe: Mappin
 
 
 def _preflight(recipe: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | None, list[dict[str, str]]]:
+    try:
+        from pipeline_contracts.model_plugins.structure.operation_policy import validate_operation_descriptor_provenance
+        validate_operation_descriptor_provenance(recipe)
+    except (TypeError, ValueError, LookupError) as exc:
+        return [], IMPLEMENTATION_GAP, [{
+            "code": "OPERATION_DESCRIPTOR_PROVENANCE_INVALID",
+            "message": f"{type(exc).__name__}: {exc}",
+        }]
+
     recipe_status = recipe.get("status")
     if isinstance(recipe_status, str) and recipe_status.upper() in {
         "BLOCKED", "DECISION_REQUIRED", "IMPLEMENTATION_GAP", "TOOL_UNAVAILABLE", "DRAFT"
@@ -451,7 +507,9 @@ def _preflight(recipe: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | N
         if not isinstance(raw_parameters, Mapping):
             diagnostics.append({"code": "BUILDER_ARGUMENTS_MISSING", "message": f"{step_id}: parameters/arguments must be a Mapping."})
             continue
-        args, mapping_error = _map_builder_arguments(operation, raw_parameters)
+        args, mapping_error = _map_builder_arguments(
+            operation, raw_parameters, raw_step.get("operation_descriptor_ref")
+        )
         if mapping_error or not isinstance(args, Mapping):
             diagnostics.append({"code": "BUILDER_ARGUMENTS_INVALID", "message": f"{step_id}: {mapping_error or 'Builder arguments could not be mapped'}."})
             continue

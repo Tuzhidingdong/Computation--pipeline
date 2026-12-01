@@ -106,7 +106,7 @@ _REQUIRED_PARAMETERS = {
         "idpp", "validation",
     ),
     "FINITE_CLUSTER": (
-        "shape", "element", "lattice_constant_angstrom", "vacuum_angstrom",
+        "shape", "element", "lattice_constant_angstrom", "vacuum_padding_per_side_angstrom",
     ),
 }
 _CONTAINER_VALUE_FIELDS = {
@@ -134,12 +134,14 @@ _BUILDER_PARAMETER_FIELDS = {
     "metal_site_assignment", "metal_core_topology", "ligand_identity", "ligand_protonation",
     "ligand_denticity", "donor_atom_ids", "coordination_mode", "oxidation_state",
     "shape", "element", "lattice_constant_angstrom", "vacuum_angstrom",
+    "vacuum_padding_per_side_angstrom",
     "number_of_shells", "p", "q", "r", "length", "cutoff",
     "surfaces", "surface_energies_ev_angstrom2", "target_atom_count",
     "lattice_structure", "rounding",
 }
 _CLUSTER_BUILDER_PARAMETERS = {
     "shape", "element", "lattice_constant_angstrom", "vacuum_angstrom",
+    "vacuum_padding_per_side_angstrom",
     "number_of_shells", "p", "q", "r", "length", "cutoff",
     "surfaces", "surface_energies_ev_angstrom2", "target_atom_count",
     "lattice_structure", "rounding",
@@ -831,11 +833,16 @@ def plan_model_recipe_from_context(
 
     params: dict[str, Any] = {}
     parameter_sources: dict[str, list[dict]] = {}
+    approved_parameter_names: set[str] = set()
+    operation_descriptor_ref: dict[str, str] | None = None
+    parameter_source_rows: dict[str, list[dict]] = {}
     if model_type == "FINITE_CLUSTER":
         parameter_options: dict[str, list[dict[str, Any]]] = {}
         for group, record in records:
             for path, value, parent in _flatten_record(record, group):
                 name = _field_token(path)
+                if name == "vacuum_angstrom":
+                    name = "vacuum_padding_per_side_angstrom"
                 if (
                     name not in _CLUSTER_BUILDER_PARAMETERS
                     or value is None
@@ -852,28 +859,44 @@ def plan_model_recipe_from_context(
 
         for name, options in parameter_options.items():
             subject = f"model_recipe.construction_steps.parameters.{name}"
-            selected_value, selected_options = apply_approval(subject, options)
-            if selected_value is not None:
-                params[name] = deepcopy(selected_value)
-                parameter_sources[name] = deepcopy(selected_options[0]["evidence_refs"])
-            elif subject not in approved_by_subject and len(options) == 1:
-                # A unique confirmed source value is deterministic planning input,
-                # not an unapproved scientific choice. Only competing values need
-                # a DecisionRecord; never apply an unmatched/stale approval.
+            if len(options) == 1:
+                # A unique explicit Manifest value outranks a stale approval.
                 params[name] = deepcopy(options[0]["value"])
                 parameter_sources[name] = deepcopy(options[0]["evidence_refs"])
-            elif len(options) > 1:
-                record, proposal = _decision_proposal(
-                    field_path=subject,
-                    options=options,
-                    project_run_id=project_run_id,
-                    question=(
-                        f"Which source-backed {name} value should define the finite-cluster geometry? "
-                        "The Planner will not select a first option or use an ASE default."
-                    ),
-                )
-                decision_records.append(record)
-                decision_proposals.append(proposal)
+            else:
+                selected_value, selected_options = apply_approval(subject, options)
+                if selected_value is not None:
+                    params[name] = deepcopy(selected_value)
+                    parameter_sources[name] = deepcopy(selected_options[0]["evidence_refs"])
+                    approved_parameter_names.add(name)
+                elif len(options) > 1:
+                    record, proposal = _decision_proposal(
+                        field_path=subject,
+                        options=options,
+                        project_run_id=project_run_id,
+                        question=(
+                            f"Which source-backed {name} value should define the finite-cluster geometry? "
+                            "The Planner will not select a first option or use an ASE default."
+                        ),
+                    )
+                    decision_records.append(record)
+                    decision_proposals.append(proposal)
+
+        # Reuse a prior approved choice only while its evidence refs still belong
+        # to the current Manifest planning input.
+        for name in _CLUSTER_BUILDER_PARAMETERS:
+            if name in params:
+                continue
+            decision = approved_by_subject.get(f"model_recipe.construction_steps.parameters.{name}")
+            if not isinstance(decision, Mapping) or decision.get("selected_value") is None:
+                continue
+            refs = decision.get("source_evidence_refs") or []
+            ids = [str(item["evidence_id"]) for item in refs if isinstance(item, Mapping) and item.get("evidence_id")]
+            if not ids or any(item not in evidence_by_id for item in ids):
+                continue
+            params[name] = deepcopy(decision["selected_value"])
+            parameter_sources[name] = [deepcopy(evidence_by_id[item]) for item in ids]
+            approved_parameter_names.add(name)
     else:
         for group, record in records:
             for path, value, parent in _flatten_record(record, group):
@@ -955,6 +978,40 @@ def plan_model_recipe_from_context(
                 # composition already carried by ModelRecipe.composition.
                 params["target_atom_count"] = composition_count
                 parameter_sources["target_atom_count"] = deepcopy(composition_source_refs)
+
+    if model_type == "FINITE_CLUSTER":
+        from pipeline_contracts.model_plugins.structure.operation_policy import materialize_operation_parameters
+        for name, value in params.items():
+            refs = parameter_sources.get(name) or []
+            if not refs:
+                continue
+            subject = f"model_recipe.construction_steps.parameters.{name}"
+            row = {
+                "parameter_path": name,
+                "source_kind": "APPROVED_DECISION" if name in approved_parameter_names else "MANIFEST_EVIDENCE",
+                "evidence_ids": [str(item["evidence_id"]) for item in refs if item.get("evidence_id")],
+                "value_sha256": canonical_sha256(value),
+            }
+            if name in approved_parameter_names:
+                decision = approved_by_subject.get(subject)
+                if decision is None:
+                    continue
+                row["decision_id"] = str(decision["decision_id"])
+            parameter_source_rows[name] = [row]
+
+        materialized = materialize_operation_parameters("build_finite_metal_cluster", params, parameter_source_rows)
+        if materialized.get("status") == "READY":
+            params = deepcopy(materialized["parameters"])
+            parameter_source_rows = deepcopy(materialized["parameter_sources"])
+            operation_descriptor_ref = deepcopy(materialized["operation_descriptor_ref"])
+        else:
+            implementation_gaps.append(evidence_gap(
+                "FINITE_CLUSTER_OPERATION_DESCRIPTOR_UNAVAILABLE",
+                "model_recipe.construction_steps.operation_descriptor_ref",
+                "; ".join(materialized.get("blockers") or ["No registered operation descriptor."]),
+                "Register the operation descriptor; do not use a hardcoded adapter fallback.",
+                evidence_refs,
+            ))
     route: dict = {}
     required_capabilities: list[dict] = []
     rejected_capabilities: list[dict] = []
@@ -1390,13 +1447,21 @@ def plan_model_recipe_from_context(
             operation and not implementation_gaps
             and not (model_type == "FINITE_CLUSTER" and (decision_proposals or evidence_gaps))
         ):
-            construction_steps.append({
+            step = {
                 "step_id": "construct-model-001",
                 "operation_id": str(operation),
                 "inputs": ["confirmed_high_level_requirements", "source_artifacts_when_required"],
                 "parameters": deepcopy(params),
                 "expected_artifacts": ["candidate_structure", "builder_provenance", "readback_validation"],
-            })
+            }
+            if model_type == "FINITE_CLUSTER":
+                step["operation_descriptor_ref"] = deepcopy(operation_descriptor_ref)
+                step["parameter_sources"] = [
+                    deepcopy(row)
+                    for name in sorted(parameter_source_rows)
+                    for row in parameter_source_rows[name]
+                ]
+            construction_steps.append(step)
         recipe_status = "BLOCKED"
         if decision_proposals:
             recipe_status = "DRAFT"
@@ -1456,6 +1521,7 @@ def plan_model_recipe_from_context(
                     "support_assembly_status": "NOT_PROVIDED_BY_FINITE_CLUSTER_BUILDER",
                     "topology_status": "NOT_EVALUATED_BY_FINITE_CLUSTER_BUILDER",
                     "builder_parameter_evidence_refs": deepcopy(parameter_sources),
+                    "builder_parameter_sources": deepcopy(parameter_source_rows),
                 } if model_type == "FINITE_CLUSTER" else {}),
                 **({
                     "workflow_profile": "FRAGMENT_FIRST_COORDINATION_COMPLEX",
@@ -1495,6 +1561,9 @@ def plan_model_recipe_from_context(
                     recipe,
                     capability_descriptors=operation_descriptors,
                 )
+            else:
+                from pipeline_contracts.model_plugins.structure.operation_policy import validate_operation_descriptor_provenance
+                validate_operation_descriptor_provenance(recipe)
         except (TypeError, ValueError) as exc:
             return {
                 "status": "BLOCKED", "model_recipe": None,

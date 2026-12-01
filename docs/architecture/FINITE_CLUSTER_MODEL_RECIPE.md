@@ -140,6 +140,29 @@ References:
 
 No third-party source code was copied. No package was installed or upgraded.
 
+## Versioned operation defaults
+
+The current isolated finite-cluster operation descriptor is
+pipeline.structure.finite_cluster_construction/1.0.1. Its typed capability
+contract is discoverable through the existing
+structure_operation_descriptors("FINITE_CLUSTER") registry query. The earlier
+descriptor 1.0.0 remains available for exact-version Recipe replay.
+
+When no explicit source-backed padding or matching approved DecisionRecord is
+available, descriptor 1.0.1 materializes
+vacuum_padding_per_side_angstrom=15.0 with provenance class OPERATION_DEFAULT.
+This is 15 Å on both the positive and negative face of every Cartesian axis,
+not 15 Å total: each cell dimension equals the atomic coordinate extent plus
+30 Å. The Recipe pins descriptor ID/version/SHA-256. The legacy input name
+vacuum_angstrom remains accepted and is normalized.
+
+The default is a generic, versioned operational fallback for isolated cluster
+geometry construction. It is not a scientific constant, CORR-specific value,
+source evidence, or approval. It does not affect periodic supercells, slab
+vacuum, CP2K CELL, or CP2K MT Poisson settings. See
+FINITE_CLUSTER_OPERATION_DEFAULTS_1_0_1.md for the full current contract and
+FINITE_CLUSTER_OPERATION_DEFAULTS_1_0_0.md for the historical descriptor.
+
 ## CORR boundary
 
 The known Profile information does not establish Cu13 shape, parent crystal,

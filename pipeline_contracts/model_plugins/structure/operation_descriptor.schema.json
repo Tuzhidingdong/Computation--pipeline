@@ -1,0 +1,316 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Pipeline operation descriptor",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "descriptor_id",
+    "descriptor_version",
+    "operation_id",
+    "operation_name",
+    "model_families",
+    "parameter_contract",
+    "default_parameters",
+    "scope",
+    "excluded_scopes"
+  ],
+  "properties": {
+    "schema_version": {
+      "enum": [
+        "1.0.0",
+        "1.1.0"
+      ]
+    },
+    "descriptor_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "descriptor_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "operation_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "operation_name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "model_families": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string"
+      }
+    },
+    "parameter_contract": {
+      "type": "object",
+      "required": [
+        "vacuum_padding_per_side_angstrom"
+      ],
+      "properties": {
+        "vacuum_padding_per_side_angstrom": {
+          "type": "object",
+          "required": [
+            "builder_parameter",
+            "unit",
+            "semantics"
+          ],
+          "properties": {
+            "builder_parameter": {
+              "const": "vacuum_angstrom"
+            },
+            "unit": {
+              "const": "angstrom"
+            },
+            "semantics": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "default_parameters": {
+      "type": "object",
+      "required": [
+        "vacuum_padding_per_side_angstrom"
+      ],
+      "properties": {
+        "vacuum_padding_per_side_angstrom": {
+          "type": "object",
+          "required": [
+            "default_id",
+            "value",
+            "unit",
+            "semantics",
+            "default_source",
+            "rationale"
+          ],
+          "properties": {
+            "default_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "value": {
+              "type": "number",
+              "minimum": 0
+            },
+            "unit": {
+              "const": "angstrom"
+            },
+            "semantics": {
+              "type": "string",
+              "minLength": 1
+            },
+            "default_source": {
+              "type": "string",
+              "minLength": 1
+            },
+            "rationale": {
+              "type": "string",
+              "minLength": 1
+            },
+            "provenance_class": {
+              "const": "OPERATION_DEFAULT"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "scope": {
+      "type": "string",
+      "minLength": 1
+    },
+    "excluded_scopes": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "capability_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "capability_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "operation_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "operation_type": {
+      "type": "string",
+      "minLength": 1
+    },
+    "provider_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "provider": {
+      "type": "string",
+      "minLength": 1
+    },
+    "input_contract": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "input_name",
+          "data_type",
+          "accepted_data_types",
+          "required"
+        ],
+        "properties": {
+          "input_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "data_type": {
+            "type": "string",
+            "minLength": 1
+          },
+          "accepted_data_types": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "output_contract": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "output_name",
+          "data_type",
+          "format_id",
+          "schema_version",
+          "validator_operation_id",
+          "validator_status",
+          "provenance_requirements"
+        ],
+        "properties": {
+          "output_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "data_type": {
+            "type": "string",
+            "minLength": 1
+          },
+          "format_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "schema_version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "validator_operation_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "validator_status": {
+            "enum": [
+              "VERIFIED",
+              "NOT_REGISTERED",
+              "NOT_VERIFIED"
+            ]
+          },
+          "provenance_requirements": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "integration_status": {
+      "enum": [
+        "PLANNABLE_ONLY",
+        "VERIFIED_FOR_SCOPE",
+        "NOT_REGISTERED"
+      ]
+    },
+    "execution_status": {
+      "enum": [
+        "PLANNABLE_ONLY",
+        "AVAILABLE",
+        "EXECUTABLE",
+        "UNAVAILABLE"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "schema_version": {
+            "const": "1.1.0"
+          }
+        },
+        "required": [
+          "schema_version"
+        ]
+      },
+      "then": {
+        "required": [
+          "capability_id",
+          "capability_version",
+          "operation_version",
+          "operation_type",
+          "provider_id",
+          "provider",
+          "input_contract",
+          "output_contract",
+          "integration_status",
+          "execution_status",
+          "reason"
+        ],
+        "properties": {
+          "default_parameters": {
+            "properties": {
+              "vacuum_padding_per_side_angstrom": {
+                "required": [
+                  "provenance_class"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,137 @@
+from __future__ import annotations
+from copy import deepcopy
+import pytest
+from pipeline_contracts.model_plugins.structure.operation_policy import (
+ OperationDescriptorNotFound,list_operation_descriptors,load_operation_descriptor,
+ materialize_operation_parameters,operation_descriptor_ref,validate_operation_descriptor_provenance)
+from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+
+def source(path,value):
+ return {"parameter_path":path,"source_kind":"MANIFEST_EVIDENCE","evidence_ids":["SYNTHETIC_TEST"],
+         "value_sha256":canonical_sha256(value)}
+
+def test_descriptor_is_discoverable_schema_valid_and_versioned():
+ rows=list_operation_descriptors("build_finite_metal_cluster")
+ assert [row["descriptor_version"] for row in rows]==["1.0.0","1.0.1"]
+ legacy=load_operation_descriptor("build_finite_metal_cluster","1.0.0")
+ current=load_operation_descriptor("build_finite_metal_cluster")
+ assert legacy["schema_version"]=="1.0.0"
+ assert current["descriptor_version"]=="1.0.1" and current["schema_version"]=="1.1.0"
+ assert current["default_parameters"]["vacuum_padding_per_side_angstrom"]["provenance_class"]=="OPERATION_DEFAULT"
+ assert current["operation_name"]=="construct_cluster"
+ assert operation_descriptor_ref(current)["descriptor_sha256"]
+
+def test_existing_registry_query_exposes_finite_cluster_capability_contract():
+ from pipeline_contracts.model_plugins.structure import structure_operation_descriptors
+ descriptors=structure_operation_descriptors("FINITE_CLUSTER")
+ matches=[x for x in descriptors if x.get("operation_id")=="build_finite_metal_cluster"]
+ assert len(matches)==1
+ descriptor=matches[0]
+ assert descriptor["descriptor_version"]=="1.0.1"
+ assert descriptor["capability_id"]=="structure.finite_cluster.ase_builder"
+ assert descriptor["capability_version"]=="1.0.0"
+ assert descriptor["operation_version"]=="1.0.0"
+ assert descriptor["model_families"]==["FINITE_CLUSTER"]
+ assert descriptor["input_contract"][0]["input_name"]=="geometry_candidate_set"
+ assert descriptor["output_contract"][0]["output_name"]=="candidate_structure"
+ assert descriptor["default_parameters"]["vacuum_padding_per_side_angstrom"]["provenance_class"]=="OPERATION_DEFAULT"
+ assert "CP2K POISSON/PERIODIC or POISSON_SOLVER settings, including MT" in descriptor["excluded_scopes"]
+ assert not any(x.get("operation_id")=="build_finite_metal_cluster" for x in structure_operation_descriptors("SLAB"))
+
+
+def test_missing_padding_uses_registered_default_and_distinct_source():
+ r=materialize_operation_parameters("build_finite_metal_cluster",
+  {"shape":"icosahedron","element":"Cu","lattice_constant_angstrom":3.615},
+  {"shape":[source("shape","icosahedron")],"element":[source("element","Cu")],
+   "lattice_constant_angstrom":[source("lattice_constant_angstrom",3.615)]})
+ assert r["status"]=="READY" and r["parameters"]["vacuum_padding_per_side_angstrom"]==15.0
+ row=r["parameter_sources"]["vacuum_padding_per_side_angstrom"][0]
+ assert row["source_kind"]=="OPERATION_DEFAULT"
+ assert row["operation_descriptor_version"]=="1.0.1"
+ assert row["operation_descriptor_sha256"]==r["operation_descriptor_ref"]["descriptor_sha256"]
+ assert row["value_sha256"]==canonical_sha256(15.0)
+
+def test_explicit_manifest_value_overrides_default_without_relabeling():
+ r=materialize_operation_parameters("build_finite_metal_cluster",
+  {"vacuum_padding_per_side_angstrom":8.0},
+  {"vacuum_padding_per_side_angstrom":[source("vacuum_padding_per_side_angstrom",8.0)]})
+ assert r["status"]=="READY" and r["parameters"]["vacuum_padding_per_side_angstrom"]==8.0
+ assert r["parameter_sources"]["vacuum_padding_per_side_angstrom"][0]["source_kind"]=="MANIFEST_EVIDENCE"
+
+def test_legacy_alias_normalizes_and_preserves_manifest_source():
+ r=materialize_operation_parameters("build_finite_metal_cluster",{"vacuum_angstrom":6.0},
+  {"vacuum_angstrom":[source("vacuum_angstrom",6.0)]})
+ assert r["parameters"]["vacuum_padding_per_side_angstrom"]==6.0
+ assert "vacuum_angstrom" not in r["parameters"]
+ row=r["parameter_sources"]["vacuum_padding_per_side_angstrom"][0]
+ assert row["parameter_path"]=="vacuum_padding_per_side_angstrom" and row["source_kind"]=="MANIFEST_EVIDENCE"
+
+def test_conflicting_old_and_canonical_parameters_are_rejected():
+ with pytest.raises(ValueError,match="conflicts"):
+  materialize_operation_parameters("build_finite_metal_cluster",
+   {"vacuum_angstrom":5.0,"vacuum_padding_per_side_angstrom":8.0},{})
+
+def test_missing_descriptor_is_pending_and_does_not_invent_default(monkeypatch):
+ from pipeline_contracts.model_plugins.structure import operation_policy
+ def missing(*args,**kwargs): raise OperationDescriptorNotFound("SYNTHETIC_TEST no descriptor")
+ monkeypatch.setattr(operation_policy,"load_operation_descriptor",missing)
+ r=operation_policy.materialize_operation_parameters("build_finite_metal_cluster",{"shape":"icosahedron"},{})
+ assert r["status"]=="PENDING_DESCRIPTOR"
+ assert "vacuum_padding_per_side_angstrom" not in r["parameters"]
+ assert r["operation_descriptor_ref"] is None
+
+def test_descriptor_change_changes_default_and_pinned_recipe_identity(monkeypatch):
+ from pipeline_contracts.model_plugins.structure import operation_policy
+ v1=load_operation_descriptor("build_finite_metal_cluster","1.0.0")
+ latest=load_operation_descriptor("build_finite_metal_cluster","1.0.1")
+ v2=deepcopy(latest); v2["descriptor_version"]="1.0.2"
+ v2["default_parameters"]["vacuum_padding_per_side_angstrom"]["value"]=16.0
+ def load(op,version=None):
+  if version=="1.0.2": return deepcopy(v2)
+  if version=="1.0.0": return deepcopy(v1)
+  return deepcopy(latest)
+ monkeypatch.setattr(operation_policy,"load_operation_descriptor",load)
+ a=operation_policy.materialize_operation_parameters("build_finite_metal_cluster",{}, {})
+ b=operation_policy.materialize_operation_parameters("build_finite_metal_cluster",{}, {},descriptor_version="1.0.2")
+ assert a["parameters"]["vacuum_padding_per_side_angstrom"]==15.0
+ assert b["parameters"]["vacuum_padding_per_side_angstrom"]==16.0
+ assert a["operation_descriptor_ref"]!=b["operation_descriptor_ref"]
+
+def test_recipe_descriptor_default_hash_is_verified():
+ r=materialize_operation_parameters("build_finite_metal_cluster",{}, {})
+ recipe={"schema_version":"1.0.0","decision_records":[],"construction_steps":[{
+  "step_id":"cluster","operation_id":"build_finite_metal_cluster","parameters":r["parameters"],
+  "operation_descriptor_ref":r["operation_descriptor_ref"],
+  "parameter_sources":[x for rows in r["parameter_sources"].values() for x in rows]}]}
+ validate_operation_descriptor_provenance(recipe)
+ changed=deepcopy(recipe)
+ changed["construction_steps"][0]["parameters"]["vacuum_padding_per_side_angstrom"]=12.0
+ with pytest.raises(ValueError,match="SHA-256"): validate_operation_descriptor_provenance(changed)
+
+def test_approved_decision_is_not_relabelled_as_default():
+ r=materialize_operation_parameters("build_finite_metal_cluster",{"vacuum_padding_per_side_angstrom":9.0},
+  {"vacuum_padding_per_side_angstrom":[{"parameter_path":"vacuum_padding_per_side_angstrom",
+   "source_kind":"APPROVED_DECISION","decision_id":"synthetic-decision","value_sha256":canonical_sha256(9.0)}]})
+ assert r["status"]=="READY"
+ assert r["parameter_sources"]["vacuum_padding_per_side_angstrom"][0]["source_kind"]=="APPROVED_DECISION"
+
+
+def test_approved_decision_must_match_parameter_subject_and_selected_value():
+ r=materialize_operation_parameters(
+  "build_finite_metal_cluster",
+  {"vacuum_padding_per_side_angstrom":9.0},
+  {"vacuum_padding_per_side_angstrom":[{"parameter_path":"vacuum_padding_per_side_angstrom",
+   "source_kind":"APPROVED_DECISION","decision_id":"approved-vacuum","value_sha256":canonical_sha256(9.0)}]})
+ recipe={"schema_version":"1.0.0","decision_records":[{
+  "decision_id":"approved-vacuum","status":"APPROVED_BY_USER",
+  "subject":"model_recipe.construction_steps.parameters.vacuum_padding_per_side_angstrom",
+  "selected_value":9.0}],"construction_steps":[{
+  "step_id":"cluster","operation_id":"build_finite_metal_cluster",
+  "parameters":r["parameters"],"operation_descriptor_ref":r["operation_descriptor_ref"],
+  "parameter_sources":[x for rows in r["parameter_sources"].values() for x in rows]}]}
+ validate_operation_descriptor_provenance(recipe)
+ for field,value in (("subject","model_recipe.construction_steps.parameters.shape"),("selected_value",8.0)):
+  changed=deepcopy(recipe)
+  changed["decision_records"][0][field]=value
+  with pytest.raises(ValueError,match="matching approved DecisionRecord"):
+   validate_operation_descriptor_provenance(changed)

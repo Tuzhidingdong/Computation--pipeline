@@ -1180,7 +1180,8 @@
                         "MANIFEST_EVIDENCE",
                         "APPROVED_DECISION",
                         "APPROVED_POLICY",
-                        "ARTIFACT_METADATA"
+                        "ARTIFACT_METADATA",
+                        "OPERATION_DEFAULT"
                       ]
                     },
                     "evidence_ids": {
@@ -1210,6 +1211,22 @@
                     "value_sha256": {
                       "type": "string",
                       "pattern": "^[a-fA-F0-9]{64}$"
+                    },
+                    "operation_descriptor_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "operation_descriptor_version": {
+                      "type": "string",
+                      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+                    },
+                    "operation_descriptor_sha256": {
+                      "type": "string",
+                      "pattern": "^[a-fA-F0-9]{64}$"
+                    },
+                    "default_id": {
+                      "type": "string",
+                      "minLength": 1
                     }
                   },
                   "additionalProperties": false
@@ -1320,6 +1337,29 @@
                   "type": "string",
                   "minLength": 1
                 }
+              },
+              "operation_descriptor_ref": {
+                "type": "object",
+                "required": [
+                  "descriptor_id",
+                  "descriptor_version",
+                  "descriptor_sha256"
+                ],
+                "properties": {
+                  "descriptor_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "descriptor_version": {
+                    "type": "string",
+                    "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+                  },
+                  "descriptor_sha256": {
+                    "type": "string",
+                    "pattern": "^[a-fA-F0-9]{64}$"
+                  }
+                },
+                "additionalProperties": false
               }
             },
             "additionalProperties": false
