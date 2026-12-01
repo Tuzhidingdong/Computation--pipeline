@@ -315,11 +315,26 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
         ):
             raise SelectedFiniteClusterBuildError("policy-derived atom count lost its exact ENUMERATION_POLICY provenance")
     else:
-        if source_composition.get("source_atom_count") != count:
-            raise SelectedFiniteClusterBuildError("non-policy atom count is not the exact source-backed count")
+        if source_composition.get("explicit_atom_count") != count:
+            raise SelectedFiniteClusterBuildError("non-policy atom count is not the exact source-backed explicit_atom_count")
+        # ParameterEngine publishes the source link as evidence_ref_id +
+        # source_sha256, while the typed ComponentPlan carries the full
+        # EvidenceRef. Rejoin only that exact same-Run object; do not construct
+        # a synthetic EvidenceRef or infer its locator/URI.
         count_ref = count_provenance.get("evidence_ref")
-        if not isinstance(count_ref, Mapping) or request_refs.get(str(count_ref.get("evidence_id"))) != dict(count_ref):
-            raise SelectedFiniteClusterBuildError("source-backed atom count has no same-Run EvidenceRef")
+        if isinstance(count_ref, Mapping):
+            matched_ref = request_refs.get(str(count_ref.get("evidence_id")))
+            if matched_ref != dict(count_ref):
+                raise SelectedFiniteClusterBuildError("source-backed atom-count EvidenceRef differs from this Project Run")
+        else:
+            count_evidence_id = str(count_provenance.get("evidence_ref_id") or "")
+            matched_ref = request_refs.get(count_evidence_id)
+            if (
+                not isinstance(matched_ref, Mapping)
+                or str(matched_ref.get("source_sha256") or "").lower()
+                != str(count_provenance.get("source_sha256") or "").lower()
+            ):
+                raise SelectedFiniteClusterBuildError("source-backed atom count has no matching same-Run EvidenceRef ID/SHA")
 
     geometry = candidate.get("geometry_family")
     constructor = candidate.get("constructor")
