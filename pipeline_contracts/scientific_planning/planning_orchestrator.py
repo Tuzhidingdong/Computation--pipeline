@@ -2450,23 +2450,26 @@ def prepare_manifest_model_planning(
     owner_record_reader = getattr(
         pipeline.lifecycle, "owner_scientific_decision_records_for_run", None,
     )
-    if callable(owner_record_reader):
-        if not selected_target_id:
-            return {
-                "status": "BLOCKED",
-                "stage": "OWNER_DECISION_VALIDATION",
-                "diagnostics": [{
-                    "code": "OWNER_DECISION_TARGET_SCOPE_UNAVAILABLE",
-                    "message": "Formal Owner DecisionRecords cannot be consumed without one exact selected target for this Project Run.",
-                }],
-                "planning_input": planning_input,
-                "no_builder_invoked": True,
-                "no_artifact_registered": True,
-                "workflow_created": False,
-            }
-        for owner_row in owner_record_reader(run_id):
-            if owner_row.get("status") != "APPROVED":
-                continue
+    owner_rows = list(owner_record_reader(run_id)) if callable(owner_record_reader) else []
+    active_owner_rows = [
+        row for row in owner_rows
+        if isinstance(row, Mapping) and row.get("status") == "APPROVED"
+    ]
+    if active_owner_rows and not selected_target_id:
+        return {
+            "status": "BLOCKED",
+            "stage": "OWNER_DECISION_VALIDATION",
+            "diagnostics": [{
+                "code": "OWNER_DECISION_TARGET_SCOPE_UNAVAILABLE",
+                "message": "Formal Owner DecisionRecords cannot be consumed without one exact selected target for this Project Run.",
+            }],
+            "planning_input": planning_input,
+            "no_builder_invoked": True,
+            "no_artifact_registered": True,
+            "workflow_created": False,
+        }
+    if active_owner_rows:
+        for owner_row in active_owner_rows:
             if str(owner_row.get("target_id") or "") != selected_target_id:
                 return {
                     "status": "BLOCKED",
