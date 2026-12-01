@@ -201,7 +201,7 @@ def test_cu13_cartesian_builder_and_independent_registry_validator_pass(tmp_path
 def test_builder_writes_unicode_provenance_as_utf8_without_locale_override(tmp_path: Path):
     recipe = _recipe()
     center_ref = recipe["construction_parameters"]["distance_evidence_refs"]["center_shell_distance"]
-    center_ref["source_uri"] = "synthetic://issue209/lattice-distance/Å"
+    center_ref["source_uri"] = "synthetic://issue209/lattice-distance/Å-镁"
     output_dir = tmp_path / "builder-utf8"
     built = MODEL_PLUGIN_REGISTRY.invoke(
         "build_finite_metal_cluster", recipe, output_dir=output_dir
@@ -212,12 +212,14 @@ def test_builder_writes_unicode_provenance_as_utf8_without_locale_override(tmp_p
     # The exact UTF-8 byte sequence proves that ASE did not use a locale/codepage
     # fallback when serializing the Unicode provenance in extxyz.
     assert "Å".encode("utf-8") in payload
-    atoms = read(structure_path, format="extxyz")
+    with structure_path.open("r", encoding="utf-8", newline="") as stream:
+        atoms = read(stream, format="extxyz")
     provenance = json.loads(atoms.info["pipeline_finite_cluster_provenance_json"])
     assert any(
-        item["source_uri"] == "synthetic://issue209/lattice-distance/Å"
+        item["source_uri"] == "synthetic://issue209/lattice-distance/Å-镁"
         for item in provenance["source_evidence_refs"]
     )
+    assert "镁".encode("utf-8") in payload
     assert built["output_record"]["sha256"] == hashlib.sha256(payload).hexdigest()
 
 

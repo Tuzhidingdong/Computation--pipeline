@@ -69,3 +69,26 @@ jobs:
             pipeline_contracts/model_plugins/structure/finite_cluster_cartesian_seed.py \
             tests/scientific_planning/test_structure_validators.py \
             tests/model_plugins/structure/test_finite_cluster_cartesian_seed.py
+
+  windows-utf8-provenance:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "0"
+    steps:
+      - name: Check out exact PR commit
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install focused Builder test dependencies
+        run: python -m pip install "ase==3.30.0" jsonschema pytest
+      - name: Verify Windows legacy encoding mode and GBK console code page
+        shell: pwsh
+        run: |
+          chcp 936
+          python -X utf8=0 -c "import sys; assert sys.flags.utf8_mode == 0, sys.flags; print('utf8_mode=0')"
+      - name: Write, reopen and independently validate Unicode extxyz provenance
+        shell: pwsh
+        run: |
+          python -X utf8=0 -m pytest -q tests/model_plugins/structure/test_finite_cluster_cartesian_seed.py -k unicode_provenance

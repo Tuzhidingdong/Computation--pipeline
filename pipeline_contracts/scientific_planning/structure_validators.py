@@ -20,6 +20,20 @@ VALIDATOR_VERSION = "1.0.0"
 _SHA256 = re.compile(r"^[0-9a-fA-F]{64}$")
 
 
+def _ase_read_structure(path: str | Path, *, index=0, format: str | None = None):
+    """Read extxyz bytes as UTF-8 independently of the host locale/code page."""
+    from ase.io import read as ase_read
+
+    source = Path(path)
+    selected_format = format or ("extxyz" if source.suffix.lower() == ".extxyz" else None)
+    if selected_format == "extxyz":
+        with source.open("r", encoding="utf-8", newline="") as stream:
+            return ase_read(stream, index=index, format="extxyz")
+    if format is None:
+        return ase_read(str(source), index=index)
+    return ase_read(str(source), index=index, format=format)
+
+
 class _Blocked(Exception):
     """A required input, policy, or maintained optional dependency is absent."""
 
@@ -491,8 +505,7 @@ def _validate_builder_mapping(request: Mapping[str, Any], candidate: Mapping[str
         raise ValueError("Builder output atom indices or output atom IDs are missing/duplicated")
     ordered = sorted(mapping, key=lambda item: item["output_atom_index"])
     try:
-        from ase.io import read as ase_read
-        atoms = ase_read(str(structure_path), index=0)
+        atoms = _ase_read_structure(structure_path, index=0)
     except ImportError as exc:
         raise _Blocked("ASE is required to independently re-open Builder XYZ/EXTXYZ/CIF output") from exc
     except Exception as exc:
@@ -985,9 +998,8 @@ def validate_candidate_geometry(
                "Builder structure raw bytes were re-opened and SHA-256 recomputed.",
                observed=actual_sha, expected=expected_sha)
         try:
-            from ase.io import read as ase_read
             ase_version = importlib.metadata.version("ase")
-            atoms = ase_read(str(path), index=0)
+            atoms = _ase_read_structure(path, index=0)
         except (ImportError, importlib.metadata.PackageNotFoundError) as exc:
             raise _Blocked("ASE is required for independent geometry read-back") from exc
         except Exception as exc:
@@ -1468,9 +1480,8 @@ def validate_finite_cluster_build_readback(
         if not raw:
             raise ValueError("Builder extxyz output is empty")
         try:
-            from ase.io import read as ase_read
             ase_version = importlib.metadata.version("ase")
-            atoms = ase_read(str(structure_path), index=0, format="extxyz")
+            atoms = _ase_read_structure(structure_path, index=0, format="extxyz")
         except (ImportError, importlib.metadata.PackageNotFoundError) as exc:
             raise _Blocked("pinned ASE is required for independent extxyz read-back") from exc
         except Exception as exc:
