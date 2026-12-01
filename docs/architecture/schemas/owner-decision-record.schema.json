@@ -19,6 +19,7 @@
     "context_refs",
     "authorization_ref",
     "created_at",
+    "expires_at",
     "status",
     "record_sha256",
     "decision_record"
@@ -143,6 +144,10 @@
     },
     "created_at": {
       "type": "string",
+      "format": "date-time"
+    },
+    "expires_at": {
+      "type": ["string", "null"],
       "format": "date-time"
     },
     "status": {

@@ -493,6 +493,7 @@ class ProjectLifecycle:
 
     def owner_scientific_decision_record(self, decision_record_id: str) -> dict:
         """Read back an Owner decision and verify its immutable canonical digest."""
+        from datetime import datetime
         import hashlib
         row = self.db.execute(
             "SELECT * FROM scientific_decision_records "

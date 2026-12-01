@@ -1976,7 +1976,7 @@ class ProjectPipeline:
         self, run_id: str, *, target_id: str, decision_key: str, decision_value: Any,
         owner_identity: str, owner_authority: str, authorization_ref: str,
         rationale: str, source_evidence_ids: Sequence[str],
-        owner_authorizer,
+        owner_authorizer, expires_at: str | None = None,
     ) -> dict:
         """Submit one exact target-scoped Owner decision after external authorization."""
         from .scientific_planning.bundle import canonical_sha256
@@ -2116,6 +2116,7 @@ class ProjectPipeline:
             owner_authority=str(owner_authority).strip(), rationale=str(rationale).strip(),
             source_refs=source_refs, context_refs=context_refs,
             authorization_ref=verified_authorization_ref,
+            expires_at=expires_at,
         )
         decision = record.get("decision_record") or {}
         read_back = self.lifecycle.owner_scientific_decision_record(str(record["decision_record_id"]))

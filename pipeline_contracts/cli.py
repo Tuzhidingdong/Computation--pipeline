@@ -265,6 +265,7 @@ def _project_cli(args) -> int:
                 rationale=args.rationale,
                 source_evidence_ids=args.evidence_id or [],
                 owner_authorizer=integrations.get("owner_authorizer"),
+                expires_at=args.expires_at,
             )
         elif args.project_action == "revoke-owner-decision":
             integrations = load_integration_factory(
@@ -526,6 +527,7 @@ def main(argv=None):
     p.add_argument("--authorization-ref",required=True)
     p.add_argument("--rationale",required=True)
     p.add_argument("--evidence-id",action="append",default=[],help="same-Run EvidenceRef ID; repeat as needed")
+    p.add_argument("--expires-at",help="optional ISO-8601 expiry with timezone; an expired decision is never consumed")
     p.add_argument("--integration-factory",required=True,help="factory must return a trusted owner_authorizer callback")
     p.add_argument("--data-analysis-project-root")
     p.add_argument("--data-analysis-source-root")
