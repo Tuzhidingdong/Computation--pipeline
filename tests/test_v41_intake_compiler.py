@@ -553,3 +553,61 @@ def test_non_resolving_orientation_scope_remains_pending(tmp_path):
     result = compile_v41_intake(source)
     assert result.manifest["compilation_status"] == "NEEDS_REVIEW"
     assert not result.manifest.get("project_decision_records")
+
+
+def test_checked_in_template_cli_manifest_roundtrip_and_real_adapter_handoff(tmp_path, capsys):
+    import tomllib
+
+    template = Path(__file__).parents[1] / "projects" / "corr_dft_v4_1" / "intake_template.toml"
+    raw = template.read_text(encoding="utf-8")
+    parsed = tomllib.loads(raw)
+    assert parsed["project_id"] == PROJECT_ID
+    expected_source_sha = hashlib.sha256(template.read_bytes()).hexdigest()
+    output = tmp_path / "checked_in_template_manifest.json"
+    exit_code = pipeline_cli_main(["compile-v41-intake", str(template), "--output", str(output)])
+    response = json.loads(capsys.readouterr().out)
+    assert exit_code == 0
+    assert response["valid"] is True
+    manifest = json.loads(output.read_text(encoding="utf-8"))
+    assert manifest["intake_source"]["source_type"] == "owner_intake"
+    assert manifest["intake_source"]["sha256"] == expected_source_sha
+    assert manifest["compilation_status"] == "NEEDS_REVIEW"
+    assert manifest["claims"] == []
+    assert manifest["unresolved_structured_fields"]
+    assert all(item.get("field_path") == item.get("field") for item in manifest["unresolved_structured_fields"])
+
+    roundtrip = tmp_path / "roundtrip_manifest.json"
+    roundtrip.write_text(json.dumps(manifest, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+    loaded = json.loads(roundtrip.read_text(encoding="utf-8"))
+    assert canonical_sha256(loaded) == canonical_sha256(manifest)
+    assert loaded["intake_source"]["sha256"] == expected_source_sha
+
+    manifest_sha = canonical_sha256(loaded)
+    run_id = "checked-in-template-handoff"
+    planning_input = adapt_manifest_for_scientific_planning(
+        loaded, project_id=PROJECT_ID, project_run_id=run_id, manifest_sha256=manifest_sha,
+    )
+    assert planning_input["provenance"]["source_type"] == "owner_intake"
+    assert planning_input["provenance"]["source_document_sha256"] == expected_source_sha
+    recipe_result = plan_model_recipe_from_context(planning_input, capability_routes={})
+    assert recipe_result["status"] in {"BLOCKED", "DECISION_REQUIRED", "TOOL_UNAVAILABLE", "IMPLEMENTATION_GAP"}
+    assert not any(item.get("code") == "PLANNING_INPUT_SCHEMA_UNSUPPORTED" for item in recipe_result.get("evidence_gaps", []))
+
+    profile = load_v41_profile()
+    profile_path = Path(__file__).parents[1] / "projects" / "corr_dft_v4_1" / "project_profile.json"
+    profile_sha = hashlib.sha256(profile_path.read_bytes()).hexdigest()
+    inventory = build_structure_inventory(
+        loaded, profile, planning_input, project_id=PROJECT_ID, project_run_id=run_id,
+        manifest_sha256=manifest_sha, frozen_docx_sha256=None,
+        source_document_sha256=expected_source_sha, source_type="owner_intake",
+        profile_sha256=profile_sha, profile_source="checked-in v4.1 Profile",
+        profile_path=str(profile_path), builder_routes={},
+    )
+    validate_structure_inventory(inventory)
+    selection = create_selection_record(
+        inventory, mode="ALL", selected_by="INTEGRATION_TEST_OWNER",
+        rationale="Record scope selection only; this does not grant scientific approval.",
+        selection_revision=1,
+    )
+    validate_selection_record(selection, inventory, current_manifest_sha256=manifest_sha)
+    assert selection["scientific_approval"] == "NOT_GRANTED_BY_SCOPE_SELECTION"
