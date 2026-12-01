@@ -935,7 +935,27 @@ def create_selection_record(
         ):
             raise ValueError("candidate_set_path must be a safe Project Run-relative path")
         from .finite_cluster_candidates import validate_finite_cluster_candidate_set
+        manifest_id = (inventory.get("provenance") or {}).get("manifest_id")
+        inventory_id = inventory.get("inventory_id")
+        if not isinstance(manifest_id, str) or not manifest_id.strip():
+            raise ValueError("candidate Selection requires an official Manifest ID; historical Runs remain target-only")
+        if not isinstance(inventory_id, str) or not inventory_id.strip():
+            raise ValueError("candidate Selection requires an official Inventory ID; refresh the Inventory first")
         validate_finite_cluster_candidate_set(candidate_set)
+        candidate_rows = candidate_set.get("geometry_candidates")
+        candidate_ids = [
+            row.get("candidate_id") for row in candidate_rows
+            if isinstance(row, Mapping) and isinstance(row.get("candidate_id"), str)
+        ] if isinstance(candidate_rows, list) else []
+        if len(candidate_ids) != len(candidate_rows or []) or len(candidate_ids) != len(set(candidate_ids)):
+            raise ValueError("CandidateSet contains malformed or duplicate candidate IDs")
+        candidate_refs = candidate_set.get("source_evidence_refs")
+        candidate_ref_ids = [
+            row.get("evidence_id") for row in candidate_refs
+            if isinstance(row, Mapping) and isinstance(row.get("evidence_id"), str)
+        ] if isinstance(candidate_refs, list) else []
+        if len(candidate_ref_ids) != len(candidate_refs or []) or len(candidate_ref_ids) != len(set(candidate_ref_ids)):
+            raise ValueError("CandidateSet contains malformed or duplicate EvidenceRef IDs")
         if str(candidate_set.get("candidate_set_sha256") or "").lower() != expected_candidate_set_sha256.lower():
             raise ValueError("CandidateSet SHA does not match expected_candidate_set_sha256")
         matches = [
@@ -1085,6 +1105,10 @@ def validate_selection_record(
             )):
                 raise ValueError("NOT_SELECTED record must not carry candidate identity fields")
         elif candidate_status == "SELECTED":
+            if not isinstance(inventory.get("inventory_id"), str) or not inventory.get("inventory_id"):
+                raise ValueError("candidate Selection requires an official Inventory ID")
+            if not isinstance((inventory.get("provenance") or {}).get("manifest_id"), str) or not (inventory.get("provenance") or {}).get("manifest_id"):
+                raise ValueError("candidate Selection requires an official Manifest ID")
             if len(selected) != 1 or selection.get("selected_target_id") != selected[0]:
                 raise ValueError("candidate Selection must bind exactly one selected target")
             if not isinstance(selection.get("candidate_set_id"), str) or not selection["candidate_set_id"].strip():

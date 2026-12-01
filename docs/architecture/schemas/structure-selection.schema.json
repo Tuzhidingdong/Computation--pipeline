@@ -174,7 +174,9 @@
           "candidate_set_sha256",
           "candidate_set_path",
           "selected_candidate_id",
-          "selected_candidate_sha256"
+          "selected_candidate_sha256",
+          "manifest_id",
+          "inventory_id"
         ]
       }
     },
