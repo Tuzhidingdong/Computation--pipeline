@@ -4292,8 +4292,12 @@ class ProjectPipeline:
         pipeline_result = _load_json(result_path)
         record_path = Path(approval_record_path) if approval_record_path else self._run_root(run_id) / "approval" / "approval_record.json"
         record_path.parent.mkdir(parents=True, exist_ok=True)
+        # The stricter receipt-backed approval route is for the Manifest-first
+        # ProjectLifecycle flow only. Legacy Scientific Planning and DOCX/ModelSpec
+        # approvals retain their established compatibility path.
         if (pipeline_result.get("planning_mode") == "scientific_planning_core"
-                and pipeline_result.get("review_status") == "AWAITING_USER_REVIEW"):
+                and pipeline_result.get("review_status") == "AWAITING_USER_REVIEW"
+                and pipeline_result.get("manifest_planning_input_path")):
             from projects.corr_dft_v4_1.model_plugin.approval import create_approval_record
             candidate = next((item for item in pipeline_result.get("candidate_results", [])
                               if item.get("candidate_id") == candidate_id), None)
@@ -4331,23 +4335,23 @@ class ProjectPipeline:
                 artifact_ref=candidate["artifact_ref"], structure_path=candidate["structure_path"],
                 validation_report=validation_envelope, approved=True,
             )
-            self.lifecycle.freeze_approval(run_id, record)
-            freeze_outputs = self.lifecycle.stage(run_id, "MODEL_ARTIFACT_FREEZE")["outputs"]
-            freeze_outputs.update({
-                "approval_record": str(record_path),
-                "approval_record_sha256": _sha256(record_path),
-                "approval_context_path": str(context_path),
-                "approval_context_file_sha256": _sha256(context_path),
-                "approval_context_sha256": context["context_sha256"],
-                "validation_receipt_path": receipt["receipt_path"],
-                "validation_receipt_sha256": receipt["receipt_sha256"],
-                "validation_receipt_file_sha256": receipt["receipt_file_sha256"],
-                "evidence_ids": context["evidence_ids"],
-                "approver": context["approver"],
-                "rationale": context["rationale"],
-            })
-            self.lifecycle.transition(run_id, "MODEL_ARTIFACT_FREEZE", "COMPLETED",
-                                      outputs=freeze_outputs)
+            self.lifecycle.freeze_approval(
+                run_id,
+                record,
+                additional_outputs={
+                    "approval_record": str(record_path),
+                    "approval_record_sha256": _sha256(record_path),
+                    "approval_context_path": str(context_path),
+                    "approval_context_file_sha256": _sha256(context_path),
+                    "approval_context_sha256": context["context_sha256"],
+                    "validation_receipt_path": receipt["receipt_path"],
+                    "validation_receipt_sha256": receipt["receipt_sha256"],
+                    "validation_receipt_file_sha256": receipt["receipt_file_sha256"],
+                    "evidence_ids": context["evidence_ids"],
+                    "approver": context["approver"],
+                    "rationale": context["rationale"],
+                },
+            )
             candidate["approval_context_path"] = str(context_path)
             candidate["approval_context_sha256"] = context["context_sha256"]
             pipeline_result["candidate_results"] = [
