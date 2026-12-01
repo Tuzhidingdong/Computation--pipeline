@@ -226,7 +226,7 @@ def test_missing_semantic_provider_does_not_suppress_deterministic_engine_or_res
     assert resolution["selected_candidate_ids"] == []
     assert resolution["requires_decision"] is True
     assert resolution["proposed_decision_records"][0]["status"] == "AWAITING_USER_APPROVAL"
-    assert result["builder_handoff"]["status"].startswith("BLOCKED_")
+    assert result["builder_handoff"]["status"] == "NOT_SELECTED_PENDING_APPROVED_DECISION"
     assert result["execution"]["builder_invoked"] is False
     assert result["execution"]["scientific_approval"] is False
 
