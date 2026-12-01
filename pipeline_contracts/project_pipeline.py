@@ -1672,9 +1672,11 @@ class ProjectPipeline:
         from .scientific_planning.bundle import canonical_sha256
 
         directory = self._run_root(run_id) / "secondary_evidence_bindings"
+        if directory.is_symlink():
+            raise ValueError("secondary Evidence binding directory must not be a symlink")
         if not directory.exists():
             return []
-        if directory.is_symlink() or not directory.is_dir():
+        if not directory.is_dir():
             raise ValueError("secondary Evidence binding directory must be a regular Run-owned directory")
         files = sorted(directory.glob("binding_revision_*.json"))
         history: list[dict] = []
@@ -1784,15 +1786,21 @@ class ProjectPipeline:
         from .scientific_planning.bundle import canonical_sha256
 
         history = self._secondary_evidence_binding_history(run_id, project_id)
+        review_stage = self.lifecycle.stage(run_id, "EVIDENCE_REVIEW")
+        review_outputs = review_stage.get("outputs") or {}
         if not history:
+            if any(review_outputs.get(key) not in (None, "") for key in (
+                "secondary_evidence_binding_revision",
+                "secondary_evidence_binding_sha256",
+                "secondary_evidence_binding_path",
+            )):
+                raise ValueError("ProjectLifecycle references a missing secondary Evidence binding revision")
             return deepcopy(dict(manifest)), None
         binding = history[-1]
         if str(binding.get("manifest_sha256") or "").lower() != manifest_sha256.lower():
             raise ValueError(
                 "secondary Evidence binding is stale for this Manifest SHA; create a new Run-scoped binding revision"
             )
-        review_stage = self.lifecycle.stage(run_id, "EVIDENCE_REVIEW")
-        review_outputs = review_stage.get("outputs") or {}
         if (
             review_outputs.get("secondary_evidence_binding_revision") != binding.get("revision")
             or str(review_outputs.get("secondary_evidence_binding_sha256") or "").lower()
@@ -1921,7 +1929,8 @@ class ProjectPipeline:
             raise ValueError("retained Manifest differs from the same Project Run's WorkflowStore Manifest")
         manifest_sha = _sha256(manifest_path)
         if (
-            not re.fullmatch(r"[0-9a-fA-F]{64}", str(expected_manifest_sha256 or ""))
+            not isinstance(expected_manifest_sha256, str)
+            or not re.fullmatch(r"[0-9a-fA-F]{64}", expected_manifest_sha256)
             or expected_manifest_sha256.lower() != manifest_sha.lower()
         ):
             raise ValueError("expected_manifest_sha256 does not match the exact retained Project Run Manifest bytes")
@@ -1945,6 +1954,12 @@ class ProjectPipeline:
         manifest_source_ids = {
             str(item.get("source_id")) for item in raw_manifest_sources
             if isinstance(item, Mapping) and item.get("source_id")
+        }
+        manifest_artifact_ids = {
+            str((item.get("artifact") or {}).get("artifact_id"))
+            for item in raw_manifest_sources
+            if isinstance(item, Mapping) and isinstance(item.get("artifact"), Mapping)
+            and item["artifact"].get("artifact_id")
         }
         history = self._secondary_evidence_binding_history(run_id, project_id)
         previous = history[-1] if history else None
@@ -1972,7 +1987,10 @@ class ProjectPipeline:
                 raise ValueError("secondary source artifact_id must be an official Data_analysis Artifact ID")
             if (
                 not isinstance(evidence_ids, list) or not evidence_ids
-                or any(not isinstance(item, str) or not item.strip() for item in evidence_ids)
+                or any(
+                    not isinstance(item, str) or not item.strip() or item != item.strip()
+                    for item in evidence_ids
+                )
                 or len(evidence_ids) != len(set(evidence_ids))
             ):
                 raise ValueError("each secondary source requires a non-empty, duplicate-free evidence_ids array")
@@ -1990,6 +2008,7 @@ class ProjectPipeline:
             or len(request_artifacts) != len(set(request_artifacts))
             or prior_ids.intersection(request_ids)
             or prior_artifacts.intersection(request_artifacts)
+            or manifest_artifact_ids.intersection(prior_artifacts | set(request_artifacts))
             or manifest_source_ids.intersection(prior_ids | set(request_ids))
         ):
             raise ValueError("duplicate secondary source_id or Data_analysis Artifact identity is not allowed")
