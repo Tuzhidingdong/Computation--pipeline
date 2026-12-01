@@ -311,7 +311,7 @@ def test_competing_source_backed_cluster_parameters_require_a_decision():
     assert recipe["validation_contract"]["execution_status"] == "NOT_EXECUTED"
     proposal = next(
         item for item in result["decision_proposals"]
-        if item["field_path"] == "model_recipe.construction_steps.parameters.shape"
+        if item["subject"] == "model_recipe.construction_steps.parameters.shape"
     )
     assert proposal["recommended_option_id"] is None
     assert len(proposal["options"]) == 2
