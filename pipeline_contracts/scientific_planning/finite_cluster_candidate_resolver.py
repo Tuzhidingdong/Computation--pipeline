@@ -177,12 +177,21 @@ def _verify_intent(value: Mapping[str, Any]) -> tuple[dict[str, Any], str, str]:
             raise FiniteClusterResolverAdapterError(f"SemanticIntent.unresolved_slots[{index}] must be an object")
         refs = slot.get("evidence_ids")
         if (
-            not isinstance(slot.get("field_path"), str)
-            or slot.get("status") not in {"MISSING", "AMBIGUOUS", "CONFLICTING"}
+            set(slot) != {
+                "field_path", "status", "reason", "evidence_ids",
+                "required_to_proceed", "source_evidence_refs",
+            }
+            or not isinstance(slot.get("field_path"), str)
             or not isinstance(slot.get("reason"), str) or not slot["reason"].strip()
+            or len(slot["reason"]) > 500
             or not isinstance(slot.get("required_to_proceed"), bool)
+            or slot.get("status") not in {"MISSING", "AMBIGUOUS", "CONFLICTING"}
             or not isinstance(refs, list)
+            or len(refs) != len(set(refs))
             or any(not isinstance(item, str) or item not in refs_by_id for item in refs)
+            or slot.get("source_evidence_refs") != [
+                deepcopy(refs_by_id[key]) for key in sorted(refs)
+            ]
         ):
             raise FiniteClusterResolverAdapterError(f"SemanticIntent.unresolved_slots[{index}] is invalid")
 
@@ -202,7 +211,14 @@ def _verify_intent(value: Mapping[str, Any]) -> tuple[dict[str, Any], str, str]:
     projection_authority = _obj(
         projection.get("execution_authority"), "semantic_intent.parameter_projection.execution_authority"
     )
-    if any(value is not False for value in projection_authority.values()):
+    projection_authority_fields = {
+        "structure_output_created", "topology_output_created",
+        "decision_records_created", "scientific_approval",
+    }
+    if (
+        set(projection_authority) != projection_authority_fields
+        or any(projection_authority.get(key) is not False for key in projection_authority_fields)
+    ):
         raise FiniteClusterResolverAdapterError("SemanticIntent parameter projection cannot grant execution authority")
     projection_facts = projection.get("source_facts")
     if not isinstance(projection_facts, list):
@@ -248,15 +264,40 @@ def _verify_intent(value: Mapping[str, Any]) -> tuple[dict[str, Any], str, str]:
     } for key in sorted(refs_by_id)])
     if _sha(provenance.get("evidence_identity_sha256"), "semantic_intent.provenance.evidence_identity_sha256") != identity_sha:
         raise FiniteClusterResolverAdapterError("SemanticIntent evidence identity digest mismatch")
-    if not isinstance(provenance.get("payload_bytes"), int) or provenance["payload_bytes"] < 0:
-        raise FiniteClusterResolverAdapterError("SemanticIntent payload_bytes must be a non-negative integer")
+    payload_bytes = provenance.get("payload_bytes")
+    source_count = provenance.get("source_count")
+    if (
+        not isinstance(payload_bytes, int) or isinstance(payload_bytes, bool)
+        or not 1 <= payload_bytes <= 98_304
+        or not isinstance(source_count, int) or isinstance(source_count, bool)
+        or not 1 <= source_count <= 32
+    ):
+        raise FiniteClusterResolverAdapterError("SemanticIntent payload/source counts exceed the published v1 bounds")
 
     provider = _obj(intent.get("provider"), "semantic_intent.provider")
+    provider_fields = {
+        "status", "kind", "live_provider_configured", "live_provider_used",
+    }
     if (
-        provider.get("status") != "SUCCEEDED"
+        set(provider) != provider_fields
+        or provider.get("status") != "SUCCEEDED"
         or provider.get("kind") not in {"INJECTED_TRANSPORT", "ENVIRONMENT_HTTPS"}
         or not isinstance(provider.get("live_provider_configured"), bool)
         or not isinstance(provider.get("live_provider_used"), bool)
+        or (
+            provider.get("kind") == "INJECTED_TRANSPORT"
+            and (
+                provider.get("live_provider_configured") is not False
+                or provider.get("live_provider_used") is not False
+            )
+        )
+        or (
+            provider.get("kind") == "ENVIRONMENT_HTTPS"
+            and (
+                provider.get("live_provider_configured") is not True
+                or provider.get("live_provider_used") is not True
+            )
+        )
     ):
         raise FiniteClusterResolverAdapterError("SemanticIntent provider provenance is invalid")
     return intent, intent_id, digest
@@ -732,7 +773,10 @@ def _evidence_snippets(
         ):
             continue
         try:
-            line = f"{fact.get('field_path')}: {canonical_json(fact.get('value'))}"[:400]
+            value_text = canonical_json(fact.get("value"))
+            quote = fact.get("evidence_quote")
+            quote_text = f"; source excerpt: {quote}" if isinstance(quote, str) and quote else ""
+            line = f"{fact.get('field_path')}: {value_text}{quote_text}"[:600]
         except (TypeError, ValueError):
             continue
         for evidence_id in fact["evidence_ids"]:
