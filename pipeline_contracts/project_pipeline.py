@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import time
+import uuid
 
 from .calculation_plan import CalculationPlan, compile_initial_tasks
 from .plan_compiler.compiler import (
@@ -1156,7 +1157,15 @@ class ProjectPipeline:
             "file_name": source.name, "size_bytes": source.stat().st_size,
             "sha256": source_hash, "compiler": compiler,
         })
-        run_id = self.lifecycle.create(project_id, manifest)
+        manifest_id = "MAN-" + uuid.uuid4().hex[:16].upper()
+        run_id = "project-" + uuid.uuid4().hex[:16]
+        manifest["manifest_id"] = manifest_id
+        manifest["project_run_id"] = run_id
+        provenance = manifest.get("provenance")
+        provenance = dict(provenance) if isinstance(provenance, Mapping) else {}
+        provenance.update({"manifest_id": manifest_id, "project_run_id": run_id})
+        manifest["provenance"] = provenance
+        self.lifecycle.create(project_id, manifest, project_run_id=run_id)
         root = self._run_root(run_id)
         root.mkdir(parents=True, exist_ok=False)
         source_copy = root / "source" / source.name
@@ -2241,6 +2250,7 @@ class ProjectPipeline:
         from .scientific_planning.manifest_adapter import adapt_manifest_for_scientific_planning
         from .scientific_planning.structure_inventory import (
             build_structure_inventory, render_structure_inventory_markdown,
+            canonical_sha256 as canonical_inventory_sha256,
         )
 
         info = self.lifecycle.run_info(run_id)
@@ -2389,12 +2399,17 @@ class ProjectPipeline:
             profile_path=str(profile_path) if profile_path is not None else None,
             builder_routes=plugin_routes(),
         )
+        manifest_id = manifest.get("manifest_id")
+        if isinstance(manifest_id, str) and manifest_id.strip():
+            inventory.setdefault("provenance", {})["manifest_id"] = manifest_id
         revision_root = root / "structure_inventory_revisions"
         revision_root.mkdir(parents=True, exist_ok=True)
         existing_revisions = sorted(revision_root.glob("inventory_revision_*.json"))
         if existing_revisions:
             latest = _load_json_mapping(existing_revisions[-1], label="prior Structure Inventory")
-            if latest.get("inventory_sha256") == inventory.get("inventory_sha256"):
+            current_semantics = {key: value for key, value in inventory.items() if key not in {"inventory_id", "inventory_sha256"}}
+            prior_semantics = {key: value for key, value in latest.items() if key not in {"inventory_id", "inventory_sha256"}}
+            if current_semantics == prior_semantics and isinstance(latest.get("inventory_id"), str):
                 revision_path = existing_revisions[-1]
                 revision = int(revision_path.stem.rsplit("_", 1)[-1])
                 inventory = latest
@@ -2404,6 +2419,11 @@ class ProjectPipeline:
         else:
             revision = 1
             revision_path = revision_root / "inventory_revision_0001.json"
+        if not isinstance(inventory.get("inventory_id"), str):
+            inventory["inventory_id"] = "INV-" + uuid.uuid4().hex[:16].upper()
+            inventory["inventory_sha256"] = canonical_inventory_sha256({
+                key: value for key, value in inventory.items() if key != "inventory_sha256"
+            })
         if not revision_path.exists():
             _write_json(revision_path, inventory)
         revision_markdown_path = revision_root / f"inventory_revision_{revision:04d}.md"
@@ -2459,6 +2479,8 @@ class ProjectPipeline:
         return {
             "status": "INVENTORY_READY",
             "project_run_id": run_id,
+            "inventory_id": inventory.get("inventory_id"),
+            "manifest_id": (inventory.get("provenance") or {}).get("manifest_id"),
             "inventory_revision": revision,
             "inventory_sha256": inventory["inventory_sha256"],
             "inventory_path": str(latest_path),
@@ -2474,56 +2496,79 @@ class ProjectPipeline:
         self, run_id: str, *, mode: str, selected_by: str, rationale: str,
         expected_inventory_sha256: str, target_ids: Sequence[str] = (),
         project_profile_path: str | Path | None = None,
+        selected_target_id: str | None = None,
+        candidate_set: Mapping[str, Any] | None = None,
+        selected_candidate_id: str | None = None,
+        expected_candidate_set_sha256: str | None = None,
     ) -> dict:
-        """Append an explicit execution-scope Selection Record; never starts a Builder."""
+        """Append target/candidate Selection; never starts a Builder or registers an Artifact."""
         from .scientific_planning.structure_inventory import create_selection_record
 
-        current = self.build_structure_inventory(
-            run_id, project_profile_path=project_profile_path,
-        )
+        current = self.build_structure_inventory(run_id, project_profile_path=project_profile_path)
         inventory = current["inventory"]
         if str(expected_inventory_sha256 or "").lower() != inventory["inventory_sha256"]:
             raise ValueError("expected_inventory_sha256 does not match the current Inventory; review the updated list")
         revision_root = self._run_root(run_id) / "structure_selections"
-        revision_root.mkdir(parents=True, exist_ok=True)
         prior_revisions = sorted(revision_root.glob("selection_revision_*.json"))
         revision = int(prior_revisions[-1].stem.rsplit("_", 1)[-1]) + 1 if prior_revisions else 1
+        candidate_set_path = None
+        candidate_file = None
+        if candidate_set is not None:
+            from .scientific_planning.finite_cluster_candidates import validate_finite_cluster_candidate_set
+            validate_finite_cluster_candidate_set(candidate_set)
+            candidate_set_id = str(candidate_set.get("candidate_set_id") or "")
+            if not candidate_set_id:
+                raise ValueError("CandidateSet has no official candidate_set_id")
+            candidate_file = self._run_root(run_id) / "structure_candidate_sets" / f"{candidate_set_id}.json"
+            candidate_set_path = f"structure_candidate_sets/{candidate_set_id}.json"
+            if candidate_file.exists():
+                existing = _load_json_mapping(candidate_file, label="persisted CandidateSet")
+                if existing != dict(candidate_set):
+                    raise ValueError("an existing immutable CandidateSet ID resolves to different content")
         selection = create_selection_record(
             inventory, mode=mode, target_ids=target_ids,
-            selected_by=selected_by, rationale=rationale,
-            selection_revision=revision,
+            selected_by=selected_by, rationale=rationale, selection_revision=revision,
+            selected_target_id=selected_target_id, candidate_set=candidate_set,
+            selected_candidate_id=selected_candidate_id,
+            expected_candidate_set_sha256=expected_candidate_set_sha256,
+            candidate_set_path=candidate_set_path,
         )
+        # Persist CandidateSet only after the official Selection contract succeeds.
+        if candidate_file is not None and not candidate_file.exists():
+            candidate_file.parent.mkdir(parents=True, exist_ok=True)
+            _write_json(candidate_file, dict(candidate_set))
+        revision_root.mkdir(parents=True, exist_ok=True)
         revision_path = revision_root / f"selection_revision_{revision:04d}.json"
         _write_json(revision_path, selection)
         latest_path = self._run_root(run_id) / "structure_selection.json"
         _write_json(latest_path, selection)
         selected = set(selection["selected_target_ids"])
-        selected_targets = [
-            {
-                "target_id": item["target_id"], "name": item["name"],
-                "role": item["role"], "model_family": item.get("model_family"),
-                "composition": item.get("composition"), "atom_count": item.get("atom_count"),
-                "status": item.get("status"), "blocking_reasons": item.get("blocking_reasons", []),
-            }
-            for item in inventory["targets"] if item["target_id"] in selected
-        ]
+        selected_targets = [{
+            "target_id": item["target_id"], "name": item["name"],
+            "role": item["role"], "model_family": item.get("model_family"),
+            "composition": item.get("composition"), "atom_count": item.get("atom_count"),
+            "status": item.get("status"), "blocking_reasons": item.get("blocking_reasons", []),
+        } for item in inventory["targets"] if item["target_id"] in selected]
         self.store.event(run_id, None, "STRUCTURE_SELECTION_CONFIRMED", {
-            "selection_revision": revision,
-            "selection_sha256": selection["selection_sha256"],
-            "inventory_sha256": inventory["inventory_sha256"],
+            "selection_id": selection["selection_id"],
+            "selection_revision": revision, "selection_sha256": selection["selection_sha256"],
+            "inventory_id": inventory.get("inventory_id"), "inventory_sha256": inventory["inventory_sha256"],
             "selected_target_ids": selection["selected_target_ids"],
+            "selected_candidate_id": selection.get("selected_candidate_id"),
+            "selected_candidate_sha256": selection.get("selected_candidate_sha256"),
+            "candidate_set_id": selection.get("candidate_set_id"),
+            "candidate_set_sha256": selection.get("candidate_set_sha256"),
             "excluded_target_ids": selection["excluded_target_ids"],
             "scientific_approval": "NOT_GRANTED_BY_SCOPE_SELECTION",
         })
         return {
-            "status": "SELECTION_RECORDED",
-            "project_run_id": run_id,
-            "selection_path": str(latest_path),
-            "revision_path": str(revision_path),
-            "selection": selection,
-            "selected_targets": selected_targets,
-            "builder_invoked": False,
-            "artifact_registered": False,
+            "status": "SELECTION_RECORDED", "project_run_id": run_id,
+            "manifest_id": (inventory.get("provenance") or {}).get("manifest_id"),
+            "inventory_id": inventory.get("inventory_id"), "selection_id": selection.get("selection_id"),
+            "selection_path": str(latest_path), "revision_path": str(revision_path),
+            "candidate_set_path": str(self._run_root(run_id) / candidate_set_path) if candidate_set_path else None,
+            "selection": selection, "selected_targets": selected_targets,
+            "builder_invoked": False, "artifact_registered": False,
         }
 
     def validate_structure_selection(self, run_id: str) -> dict:
@@ -2602,7 +2647,49 @@ class ProjectPipeline:
         if canonical_sha256(task1) != str(provenance.get("task1_planning_input_sha256") or ""):
             raise ValueError("Structure Inventory Task 1 planning input SHA does not match its immutable record")
 
+        if manifest.get("project_run_id") is not None and manifest.get("project_run_id") != run_id:
+            raise ValueError("retained Manifest Project Run ID does not match this Project Run")
+        manifest_id = manifest.get("manifest_id")
+        if manifest_id is not None and manifest_id != provenance.get("manifest_id"):
+            raise ValueError("Structure Inventory Manifest ID does not match the retained Manifest")
         validate_selection_record(selection, inventory, current_manifest_sha256=manifest_sha)
+        candidate_set = None
+        if selection.get("candidate_selection_status") == "SELECTED":
+            candidate_path = (root / str(selection.get("candidate_set_path") or "")).resolve(strict=True)
+            try:
+                candidate_path.relative_to(root.resolve(strict=True))
+            except ValueError as exc:
+                raise ValueError("persisted CandidateSet path escapes its Project Run") from exc
+            if not candidate_path.is_file():
+                raise FileNotFoundError("persisted CandidateSet is not a regular file")
+            candidate_set = _load_json_mapping(candidate_path, label="selected CandidateSet")
+            from .scientific_planning.finite_cluster_candidates import validate_finite_cluster_candidate_set
+            validate_finite_cluster_candidate_set(candidate_set)
+            if candidate_set.get("candidate_set_id") != selection.get("candidate_set_id") or candidate_set.get("candidate_set_sha256") != selection.get("candidate_set_sha256"):
+                raise ValueError("persisted CandidateSet ID/SHA does not match the official Selection")
+            rows = candidate_set.get("geometry_candidates")
+            candidate_ids = [row.get("candidate_id") for row in rows if isinstance(row, Mapping) and isinstance(row.get("candidate_id"), str)] if isinstance(rows, list) else []
+            if len(candidate_ids) != len(rows or []) or len(candidate_ids) != len(set(candidate_ids)):
+                raise ValueError("persisted CandidateSet contains malformed or duplicate candidate IDs")
+            matches = [row for row in (rows if isinstance(rows, list) else []) if isinstance(row, Mapping) and row.get("candidate_id") == selection.get("selected_candidate_id")]
+            if len(matches) != 1 or matches[0].get("candidate_sha256") != selection.get("selected_candidate_sha256"):
+                raise ValueError("persisted selected candidate ID/SHA does not match the official Selection")
+            selected_targets = [item for item in inventory.get("targets", []) if isinstance(item, Mapping) and item.get("target_id") == selection.get("selected_target_id")]
+            if len(selected_targets) != 1:
+                raise ValueError("candidate Selection does not resolve to exactly one Inventory target")
+            target = selected_targets[0]
+            if target.get("composition") != candidate_set.get("composition"):
+                raise ValueError("persisted CandidateSet composition does not match the selected Inventory target")
+            if target.get("atom_count") != candidate_set.get("requested_atom_count"):
+                raise ValueError("persisted CandidateSet atom count does not match the selected Inventory target")
+            target_refs = {item.get("evidence_id"): dict(item) for item in (target.get("source_evidence_refs") or []) if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str)}
+            candidate_refs = candidate_set.get("source_evidence_refs")
+            candidate_ref_ids = [item.get("evidence_id") for item in candidate_refs if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str)] if isinstance(candidate_refs, list) else []
+            if len(candidate_ref_ids) != len(candidate_refs or []) or len(candidate_ref_ids) != len(set(candidate_ref_ids)):
+                raise ValueError("persisted CandidateSet contains malformed or duplicate EvidenceRef IDs")
+            for raw_ref in candidate_refs if isinstance(candidate_refs, list) else []:
+                if target_refs.get(raw_ref.get("evidence_id")) != dict(raw_ref):
+                    raise ValueError("persisted CandidateSet EvidenceRef is not retained unchanged by the selected Inventory target")
 
         selection_root = root / "structure_selections"
         selection_revisions = sorted(selection_root.glob("selection_revision_*.json"))
@@ -2614,7 +2701,7 @@ class ProjectPipeline:
         if (not selection_revisions or not matching_selections
                 or matching_selections[-1] != selection_revisions[-1]):
             raise ValueError("latest Structure Selection pointer does not match the newest append-only Selection Record")
-        return {"inventory": inventory, "selection": selection}
+        return {"inventory": inventory, "selection": selection, "candidate_set": candidate_set}
 
     def _single_target_structure_selection_gate(
         self, run_id: str, *, expected_model_family: str | None = None,

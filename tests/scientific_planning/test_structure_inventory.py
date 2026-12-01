@@ -109,6 +109,56 @@ def _inventory(manifest=None, profile=None, task1=None):
     )
 
 
+def _cu13_candidate_set_for_target(target: dict) -> dict:
+    """Build one deterministic synthetic Cu13 CandidateSet from target evidence."""
+    from pipeline_contracts.scientific_planning.finite_cluster_candidates import (
+        DEFAULT_LIMITS, _build_candidate_record, _candidate_set_result,
+    )
+
+    composition = dict(target["composition"])
+    assert composition == {"Cu": 13}
+    formula_ref = copy.deepcopy(target["source_evidence_refs"][0])
+    composition_record = {
+        "status": "PARSED", "scope": "cluster", "raw_formula": "Cu13",
+        "normalized_formula": "Cu13", "normalized_composition": composition,
+        "total_atom_count": 13, "element": "Cu", "ordered_elements": ["Cu"],
+        "is_alloy": False, "source_evidence_ref": formula_ref,
+        "source_sha256": formula_ref["source_sha256"],
+        "source_location": formula_ref["locator"],
+        "parser": {
+            "name": "pymatgen.core.Composition",
+            "element_validator": "pymatgen.core.Element",
+            "version": "SYNTHETIC_TEST", "strict": True,
+        },
+    }
+    candidate = _build_candidate_record(
+        constructor="ase.cluster.Icosahedron", ase_version="3.30.0",
+        constructor_shape="icosahedron", parameters={"number_of_shells": 2},
+        geometry_family="icosahedron", formula="Cu13", composition=composition,
+        target_atom_count=13, actual_atom_count=13,
+        source_sha256=formula_ref["source_sha256"], evidence_id=formula_ref["evidence_id"],
+        count_probe={
+            "lattice_constant_angstrom": 1.0,
+            "meaning": "NON_PHYSICAL_UNIT_SCALE_FOR_ATOM_COUNT_ONLY",
+            "coordinates_exported": False,
+            "lattice_reference_evidence_id": None,
+            "lattice_reference_source_sha256": None,
+        },
+    )
+    return _candidate_set_result(
+        status="CANDIDATES_READY_SHAPE_UNRESOLVED",
+        composition_record=composition_record, ase_version="3.30.0",
+        shape=None, shape_evidence=None, limits=DEFAULT_LIMITS,
+        candidates=[candidate], rejected=[], constructor_calls=1,
+        truncated=False,
+        unresolved=[{
+            "field_path": "shape", "status": "MISSING",
+            "reason": "SYNTHETIC_TEST: geometry shape remains unresolved",
+            "evidence_ids": [], "required_to_proceed": True,
+        }],
+    )
+
+
 def test_independent_system_targets_keep_distinct_identity_and_unary_compositions():
     inventory = _inventory()
     assert inventory["target_count"] == 2
@@ -302,6 +352,30 @@ def test_profile_only_targets_are_visible_but_not_misrepresented_as_verified():
     assert "SOURCE_EVIDENCE_NOT_VERIFIABLE" in target["blocking_reasons"]
 
 
+def test_legacy_target_only_selection_remains_readable_without_fabricated_candidate_identity():
+    inventory = _inventory()
+    selection = create_selection_record(
+        inventory, mode="ALL", selected_by="SYNTHETIC_TEST user",
+        rationale="SYNTHETIC_TEST legacy compatibility fixture",
+        selection_revision=1,
+    )
+    # Simulate an immutable historical record created before official object IDs
+    # and candidate-bound Selection fields existed.
+    for key in (
+        "selection_id", "manifest_id", "inventory_id", "selected_target_id",
+        "candidate_selection_status",
+    ):
+        selection.pop(key, None)
+    selection["selection_sha256"] = canonical_sha256({
+        key: value for key, value in selection.items() if key != "selection_sha256"
+    })
+    validate_selection_record(
+        selection, inventory, current_manifest_sha256=MANIFEST_SHA,
+    )
+    assert "selected_candidate_id" not in selection
+    assert "candidate_set_id" not in selection
+
+
 def test_selection_supports_all_or_explicit_subset_and_never_scientifically_approves():
     inventory = _inventory()
     target_ids = [item["target_id"] for item in inventory["targets"]]
@@ -429,14 +503,61 @@ def test_project_run_inventory_and_user_selection_are_persisted_without_builder_
         assert pipeline.lifecycle.stage(run_id, "MODEL_GENERATE")["status"] == "PENDING"
         assert pipeline._single_target_structure_selection_gate(run_id)["diagnostics"][0]["code"] == "STRUCTURE_SELECTION_REQUIRED_OR_STALE"
 
-        target_ids = [item["target_id"] for item in inventory["targets"]]
+        by_element = {next(iter(item["composition"])): item for item in inventory["targets"]}
+        cu_target, sn_target = by_element["Cu"], by_element["Sn"]
+        candidate_set = _cu13_candidate_set_for_target(cu_target)
+        candidate = candidate_set["geometry_candidates"][0]
+        candidate_path = run_root / "structure_candidate_sets" / f'{candidate_set["candidate_set_id"]}.json'
+
+        with self.assertRaisesRegex(ValueError, "CandidateSet composition"):
+            pipeline.select_structure_targets(
+                run_id, mode="SPECIFIED", target_ids=[sn_target["target_id"]],
+                selected_target_id=sn_target["target_id"], candidate_set=candidate_set,
+                selected_candidate_id=candidate["candidate_id"],
+                expected_candidate_set_sha256=candidate_set["candidate_set_sha256"],
+                selected_by="SYNTHETIC_TEST owner", rationale="Reject a candidate assigned to another target",
+                expected_inventory_sha256=generated["inventory_sha256"],
+            )
+        with self.assertRaisesRegex(ValueError, "exactly one candidate"):
+            pipeline.select_structure_targets(
+                run_id, mode="SPECIFIED", target_ids=[cu_target["target_id"]],
+                selected_target_id=cu_target["target_id"], candidate_set=candidate_set,
+                selected_candidate_id="finite-cluster-" + "f" * 20,
+                expected_candidate_set_sha256=candidate_set["candidate_set_sha256"],
+                selected_by="SYNTHETIC_TEST owner", rationale="Reject an unknown candidate",
+                expected_inventory_sha256=generated["inventory_sha256"],
+            )
+        with self.assertRaisesRegex(ValueError, "CandidateSet SHA"):
+            pipeline.select_structure_targets(
+                run_id, mode="SPECIFIED", target_ids=[cu_target["target_id"]],
+                selected_target_id=cu_target["target_id"], candidate_set=candidate_set,
+                selected_candidate_id=candidate["candidate_id"],
+                expected_candidate_set_sha256="0" * 64,
+                selected_by="SYNTHETIC_TEST owner", rationale="Reject a wrong CandidateSet digest",
+                expected_inventory_sha256=generated["inventory_sha256"],
+            )
+        assert not candidate_path.exists(), "Rejected selections must not persist orphan CandidateSets"
+
         selected = pipeline.select_structure_targets(
-            run_id, mode="SPECIFIED", target_ids=[target_ids[0]],
+            run_id, mode="SPECIFIED", target_ids=[cu_target["target_id"]],
+            selected_target_id=cu_target["target_id"], candidate_set=candidate_set,
+            selected_candidate_id=candidate["candidate_id"],
+            expected_candidate_set_sha256=candidate_set["candidate_set_sha256"],
             selected_by="SYNTHETIC_TEST owner",
-            rationale="SYNTHETIC_TEST explicitly scopes the next model preparation run",
+            rationale="SYNTHETIC_TEST binds one exact Cu13 candidate for future preparation",
             expected_inventory_sha256=generated["inventory_sha256"],
         )
         validated = pipeline.validate_structure_selection(run_id)
+        assert candidate_path.is_file()
+        assert validated["candidate_set"] == candidate_set
+        assert validated["selection"]["candidate_selection_status"] == "SELECTED"
+        assert validated["selection"]["selected_target_id"] == cu_target["target_id"]
+        assert validated["selection"]["candidate_set_id"] == candidate_set["candidate_set_id"]
+        assert validated["selection"]["candidate_set_sha256"] == candidate_set["candidate_set_sha256"]
+        assert validated["selection"]["selected_candidate_id"] == candidate["candidate_id"]
+        assert validated["selection"]["selected_candidate_sha256"] == candidate["candidate_sha256"]
+        assert selected["selection_id"] == validated["selection"]["selection_id"]
+        assert selected["selection"]["scientific_approval"] == "NOT_GRANTED_BY_SCOPE_SELECTION"
         assert validated["selection"]["selection_sha256"] == selected["selection"]["selection_sha256"]
         assert selected["builder_invoked"] is False
         assert selected["artifact_registered"] is False
@@ -445,6 +566,58 @@ def test_project_run_inventory_and_user_selection_are_persisted_without_builder_
         assert pipeline.lifecycle.stage(run_id, "MODEL_GENERATE")["status"] == "PENDING"
         assert pipeline.store._db.execute("SELECT COUNT(*) FROM workflow_runs").fetchone()[0] == 0
         assert pipeline._single_target_structure_selection_gate(run_id)["diagnostics"][0]["code"] == "TARGET_SCOPED_EXECUTOR_NOT_IMPLEMENTED"
+
+        original_selection = copy.deepcopy(validated["selection"])
+        selection_revision_path = Path(selected["revision_path"])
+        selection_latest_path = Path(selected["selection_path"])
+        def persist_selection(record):
+            _write_json(selection_revision_path, record)
+            _write_json(selection_latest_path, record)
+
+        tampered = copy.deepcopy(original_selection)
+        tampered["selected_candidate_sha256"] = "0" * 64
+        tampered["selection_sha256"] = canonical_sha256({
+            key: value for key, value in tampered.items() if key != "selection_sha256"
+        })
+        persist_selection(tampered)
+        with self.assertRaisesRegex(ValueError, "selected candidate ID/SHA"):
+            pipeline.validate_structure_selection(run_id)
+        persist_selection(original_selection)
+
+        tampered = copy.deepcopy(original_selection)
+        tampered["selected_target_id"] = sn_target["target_id"]
+        tampered["selected_target_ids"] = [sn_target["target_id"]]
+        tampered["excluded_target_ids"] = [cu_target["target_id"]]
+        tampered["selection_sha256"] = canonical_sha256({
+            key: value for key, value in tampered.items() if key != "selection_sha256"
+        })
+        persist_selection(tampered)
+        with self.assertRaisesRegex(ValueError, "CandidateSet composition"):
+            pipeline.validate_structure_selection(run_id)
+        persist_selection(original_selection)
+
+        tampered = copy.deepcopy(original_selection)
+        tampered["project_run_id"] = "project-0000000000000000"
+        tampered["selection_sha256"] = canonical_sha256({
+            key: value for key, value in tampered.items() if key != "selection_sha256"
+        })
+        persist_selection(tampered)
+        with self.assertRaisesRegex(ValueError, "Project/Run identity"):
+            pipeline.validate_structure_selection(run_id)
+        persist_selection(original_selection)
+
+        original_candidate_bytes = candidate_path.read_bytes()
+        tampered_set = copy.deepcopy(candidate_set)
+        tampered_set["generation"]["generator_version"] = "SYNTHETIC_TEST_TAMPERED"
+        set_body = {key: value for key, value in tampered_set.items()
+                    if key not in {"candidate_set_id", "candidate_set_sha256"}}
+        tampered_set["candidate_set_sha256"] = canonical_sha256(set_body)
+        tampered_set["candidate_set_id"] = "finite-cluster-set-" + tampered_set["candidate_set_sha256"][:20]
+        _write_json(candidate_path, tampered_set)
+        with self.assertRaisesRegex(ValueError, "CandidateSet ID/SHA"):
+            pipeline.validate_structure_selection(run_id)
+        candidate_path.write_bytes(original_candidate_bytes)
+        pipeline.validate_structure_selection(run_id)
 
         # A changed retained Profile invalidates the Selection until the exact source is restored.
         retained_profile_bytes = profile_path.read_bytes()

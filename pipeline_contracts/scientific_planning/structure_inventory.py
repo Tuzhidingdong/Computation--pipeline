@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from datetime import datetime, timezone
+from pathlib import Path
 import hashlib
 import json
 import re
@@ -988,6 +989,10 @@ def create_selection_record(
             "selected_candidate_sha256": candidate_record["candidate_sha256"],
         })
     record["selection_sha256"] = canonical_sha256(record)
+    validate_selection_record(
+        record, inventory,
+        current_manifest_sha256=inventory["provenance"]["manifest_sha256"],
+    )
     return record
 
 
@@ -998,6 +1003,28 @@ def validate_selection_record(
     validate_structure_inventory(inventory)
     if not isinstance(selection, Mapping) or selection.get("schema_version") != SELECTION_SCHEMA_VERSION:
         raise ValueError("unsupported or malformed Structure Selection Record")
+    try:
+        from jsonschema import Draft202012Validator
+    except ImportError as exc:
+        raise RuntimeError("Structure Selection schema validation requires jsonschema") from exc
+    schema_path = (
+        Path(__file__).resolve().parents[2]
+        / "docs" / "architecture" / "schemas" / "structure-selection.schema.json"
+    )
+    try:
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"official Structure Selection schema cannot be loaded: {exc}") from exc
+    schema_errors = sorted(
+        Draft202012Validator(schema).iter_errors(selection),
+        key=lambda error: (tuple(str(x) for x in error.absolute_path), error.message),
+    )
+    if schema_errors:
+        detail = "; ".join(
+            f"selection schema error at {list(error.absolute_path)!r}: {error.message}"
+            for error in schema_errors[:10]
+        )
+        raise ValueError("Structure Selection JSON Schema validation failed: " + detail)
     expected = str(selection.get("selection_sha256") or "").lower()
     actual = canonical_sha256({k: v for k, v in selection.items() if k != "selection_sha256"})
     if not _valid_sha(expected) or actual != expected:

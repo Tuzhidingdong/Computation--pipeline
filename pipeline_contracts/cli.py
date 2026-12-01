@@ -80,12 +80,24 @@ def _project_cli(args) -> int:
         elif args.project_action == "select-structures":
             if not args.confirm_selection:
                 raise ValueError("explicit --confirm-selection is required; selection never starts model generation")
+            candidate_set = None
+            if args.candidate_set_file:
+                candidate_set = json.loads(Path(args.candidate_set_file).read_text(encoding="utf-8"))
+                if not isinstance(candidate_set, dict):
+                    raise ValueError("--candidate-set-file must contain a CandidateSet JSON object")
+                if not args.selected_target_id or not args.selected_candidate_id or not args.expected_candidate_set_sha256:
+                    raise ValueError("CandidateSet selection requires --selected-target-id, --selected-candidate-id and --expected-candidate-set-sha256")
+            elif any((args.selected_target_id, args.selected_candidate_id, args.expected_candidate_set_sha256)):
+                raise ValueError("candidate selection flags require --candidate-set-file")
             result = pipeline.select_structure_targets(
                 args.project_run_id, mode=args.mode,
                 target_ids=args.target_id or [],
                 selected_by=args.selected_by, rationale=args.rationale,
                 expected_inventory_sha256=args.expected_inventory_sha256,
                 project_profile_path=args.project_profile,
+                selected_target_id=args.selected_target_id, candidate_set=candidate_set,
+                selected_candidate_id=args.selected_candidate_id,
+                expected_candidate_set_sha256=args.expected_candidate_set_sha256,
             )
         elif args.project_action == "evidence-review":
             result = pipeline.build_manifest_evidence_review(args.project_run_id)
@@ -355,6 +367,10 @@ def main(argv=None):
     p.add_argument("--selected-by", required=True)
     p.add_argument("--rationale", required=True)
     p.add_argument("--expected-inventory-sha256", required=True)
+    p.add_argument("--candidate-set-file", help="validated CandidateSet JSON to bind one exact candidate")
+    p.add_argument("--selected-target-id")
+    p.add_argument("--selected-candidate-id")
+    p.add_argument("--expected-candidate-set-sha256")
     p.add_argument("--confirm-selection", action="store_true", required=True,
                    help="affirm that this command records the requested selection; it does not grant scientific approval")
     p=project_sub.add_parser(
