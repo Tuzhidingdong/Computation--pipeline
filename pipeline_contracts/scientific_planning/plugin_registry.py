@@ -150,10 +150,12 @@ class ModelPluginRegistry:
                 selected.append(dict(descriptor))
         return {"selected": selected, "rejected": rejected}
 
-    def __init__(self, *, calculator_factory=None) -> None:
-        # A calculator is an injected capability, never selected by a structure
-        # recipe or silently replaced with EMT/a geometric score.
+    def __init__(self, *, calculator_factory=None, cod_client_factory=None) -> None:
+        # Calculators and source transports are injected capabilities. Production
+        # callers must provide scope-verified providers; fixtures may provide
+        # deterministic transports without replacing the COD provider functions.
         self._calculator_factory = calculator_factory
+        self._cod_client_factory = cod_client_factory
 
     def invoke(self, operation: str, arguments: Mapping[str, Any],
                output_dir: str | Path | None = None) -> dict:
@@ -167,6 +169,7 @@ class ModelPluginRegistry:
                 arguments,
                 output_dir=output_dir,
                 calculator_factory=self._calculator_factory,
+                cod_client_factory=self._cod_client_factory,
             )
         return run_structure_plugin(operation, arguments, output_dir)
 
