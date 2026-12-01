@@ -554,6 +554,7 @@ def plan_model_recipe_from_context(
     *,
     capability_routes: Mapping[str, Any] | None = None,
     approved_decisions: Sequence[Mapping[str, Any]] = (),
+    target_id: str | None = None,
     semantic_context: Mapping[str, Any] | None = None,
     semantic_transport=None,
     fragment_records: Sequence[Mapping[str, Any]] | None = None,
@@ -646,6 +647,7 @@ def plan_model_recipe_from_context(
     implementation_gaps: list[dict] = []
     approved_by_subject: dict[str, dict] = {}
     approved_decision_records: list[dict] = []
+    owner_decision_requirements: list[dict] = []
     for raw_decision in approved:
         decision = raw_decision.get("decision_record") if isinstance(raw_decision.get("decision_record"), Mapping) else raw_decision
         try:
@@ -661,9 +663,40 @@ def plan_model_recipe_from_context(
             evidence_gaps.append(evidence_gap(
                 "APPROVED_DECISION_NOT_FINAL", f"approved_decisions.{decision.get('decision_id', 'unknown')}",
                 "A pending proposal cannot be used as an approved model selection.",
-                "Use only an APPROVED_BY_USER DecisionRecord with its approval_ref and selected_value.", evidence_refs,
+                "Use only an APPROVED_BY_USER DecisionRecord with its verified approval_ref and selected_value.", evidence_refs,
             ))
             continue
+        approval_ref = decision.get("approval_ref")
+        is_owner_record = (
+            isinstance(approval_ref, Mapping)
+            and approval_ref.get("object_type") == "LifecycleOwnerDecisionRecord"
+        )
+        if is_owner_record and (
+            not target_id or str(decision.get("target_id") or "") != str(target_id)
+        ):
+            evidence_gaps.append(evidence_gap(
+                "OWNER_DECISION_TARGET_MISMATCH",
+                f"approved_decisions.{decision.get('decision_id', 'unknown')}.target_id",
+                "An Owner DecisionRecord is not bound to the exact selected target for this planning call.",
+                "Submit a decision for the selected target; records are never borrowed across targets.", evidence_refs,
+            ))
+            continue
+        if is_owner_record:
+            owner_refs = decision.get("source_evidence_refs") or []
+            known_refs = {str(item.get("evidence_id")): item for item in evidence_refs}
+            if any(
+                not isinstance(ref, Mapping)
+                or str(ref.get("evidence_id") or "") not in known_refs
+                or canonical_sha256(known_refs[str(ref.get("evidence_id"))]) != canonical_sha256(dict(ref))
+                for ref in owner_refs
+            ):
+                evidence_gaps.append(evidence_gap(
+                    "OWNER_DECISION_SOURCE_REF_MISMATCH",
+                    f"approved_decisions.{decision.get('decision_id', 'unknown')}.source_evidence_refs",
+                    "Owner DecisionRecord source EvidenceRefs do not match this exact Manifest planning input.",
+                    "Re-submit only with EvidenceRefs read from the same Project Run.", evidence_refs,
+                ))
+                continue
         approved_by_subject[str(decision.get("subject") or "")] = dict(decision)
         approved_decision_records.append(dict(decision))
 
@@ -672,6 +705,17 @@ def plan_model_recipe_from_context(
         if decision is None:
             return None, options
         selected = decision.get("selected_value")
+        approval_ref = decision.get("approval_ref") or {}
+        if (
+            approval_ref.get("object_type") == "LifecycleOwnerDecisionRecord"
+            and str(decision.get("target_id") or "") == str(target_id or "")
+        ):
+            # The verified Lifecycle record is an explicit Owner choice, not an
+            # LLM or source-derived selection. It may resolve a previously missing field.
+            return deepcopy(selected), [{
+                "value": deepcopy(selected),
+                "evidence_refs": deepcopy(decision.get("source_evidence_refs") or []),
+            }]
         match = next((item for item in options if _equivalent(item["value"], selected)), None)
         if match is None:
             evidence_gaps.append(evidence_gap(
@@ -688,6 +732,16 @@ def plan_model_recipe_from_context(
     if approved_model_type is not None:
         model_type_value = approved_model_type
     model_type = _normalise_model_type(model_type_value)
+    if (
+        (approved_by_subject.get("model_recipe.model_type", {}).get("approval_ref") or {}).get("object_type")
+        == "LifecycleOwnerDecisionRecord"
+        and model_type is None
+    ):
+        evidence_gaps.append(evidence_gap(
+            "OWNER_MODEL_TYPE_INVALID", "model_recipe.model_type",
+            "The explicit Owner model_type is not a recognized ModelRecipe family.",
+            "Submit one of the registered ModelRecipe model_type values.", evidence_refs,
+        ))
     goals = list(planning_input.get("scientific_goals") or [])
     role_value, role_options, _ = _unique_confirmed(fields, "scientific_role")
     if role_value is None:
@@ -697,6 +751,11 @@ def plan_model_recipe_from_context(
                 if isinstance(candidate, str) and candidate.strip():
                     role_value = candidate.strip()
                     break
+    approved_role, role_options = apply_approval(
+        "model_recipe.target_definition.scientific_role", role_options,
+    )
+    if approved_role is not None:
+        role_value = approved_role
     if role_value is None:
         evidence_gaps.append(evidence_gap(
             "MODEL_SCIENTIFIC_ROLE_MISSING", "model_recipe.target_definition.scientific_role",
@@ -705,6 +764,15 @@ def plan_model_recipe_from_context(
             evidence_refs,
         ))
         role_value = "UNRESOLVED: scientific role required."
+        owner_decision_requirements.append({
+            "decision_key": "model_recipe.target_definition.scientific_role",
+            "status": "NEEDS_OWNER_DECISION",
+            "target_id": target_id,
+            "required_fields": ["decision_value", "owner_identity", "owner_authority",
+                                "authorization_ref", "rationale", "source_evidence_ids"],
+            "question": "What scientific role must this exact target model represent?",
+            "value_contract": "non-empty explicit string; no inferred default",
+        })
 
     decision_records: list[dict] = list(approved_decision_records)
     decision_proposals: list[dict] = []
@@ -726,6 +794,16 @@ def plan_model_recipe_from_context(
             "Identify the intended system/model family (molecule, crystal, surface/slab, adsorption, solvent, or reaction path).",
             evidence_refs,
         ))
+        owner_decision_requirements.append({
+            "decision_key": "model_recipe.model_type",
+            "status": "NEEDS_OWNER_DECISION",
+            "target_id": target_id,
+            "required_fields": ["decision_value", "owner_identity", "owner_authority",
+                                "authorization_ref", "rationale", "source_evidence_ids"],
+            "question": "Which registered model family should represent this exact target?",
+            "value_contract": "one explicit registered ModelRecipe model_type; no inferred default",
+            "allowed_values": sorted(_MODEL_TYPES),
+        })
 
     composition, composition_options, _ = _unique_confirmed(fields, "composition")
     topology, topology_options, _ = _unique_confirmed(fields, "topology")
@@ -1912,6 +1990,7 @@ def plan_model_recipe_from_context(
         # model-family choice means no executable ModelRecipe can yet be emitted.
         # Task 4 seals these records into its hash-protected ModelRecipe placeholder.
         "decision_records": deepcopy(decision_records),
+        "owner_decision_requirements": deepcopy(owner_decision_requirements),
         "decision_proposals": decision_proposals,
         "evidence_gaps": evidence_gaps,
         "implementation_gaps": implementation_gaps,
