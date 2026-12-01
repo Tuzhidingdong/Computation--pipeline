@@ -138,6 +138,7 @@ def test_planner_builds_source_backed_fan_out_fan_in_recipe_without_claiming_exe
     assert recipe is not None
     validate_object(recipe, "ModelRecipe")
     assert recipe["schema_version"] == "1.1.0"
+    assert recipe["project_run_id"] == "SYNTHETIC_TEST-run"
     assert recipe["model_type"] == "COORDINATION_COMPLEX"
     assert recipe["status"] == "BLOCKED"
     assert recipe["plugin_id"] == "model_recipe_fragment_workflow"
