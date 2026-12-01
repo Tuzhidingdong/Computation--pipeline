@@ -378,6 +378,16 @@ def test_prebuilt_candidate_import_is_byte_identical_and_never_completes_builder
                 target_run_id, candidate_id=result["candidate_id"],
                 approver="SYNTHETIC_TEST", approved=True,
             )
+        original_invoke = MODEL_PLUGIN_REGISTRY.invoke
+        def reject_builder(operation_id, *args, **kwargs):
+            if operation_id == "build_finite_metal_cluster":
+                raise AssertionError("import must never invoke a Builder")
+            return original_invoke(operation_id, *args, **kwargs)
+        monkeypatch.setattr(MODEL_PLUGIN_REGISTRY, "invoke", reject_builder)
+        with pytest.raises(RuntimeError, match="generate_models would invoke a Builder"):
+            pipeline.generate_models(
+                target_run_id, data_analysis_api=None, preview_renderer=None,
+            )
     finally:
         pipeline.close()
 
@@ -448,5 +458,37 @@ def test_import_rejects_cross_run_validator_binding(tmp_path: Path, monkeypatch)
         assert source_structure.is_file() and source_receipt.is_file()
         assert not (target_root / "prebuilt_candidate_imports").exists()
         assert pipeline.lifecycle.prebuilt_candidate_imports(target_run_id) == []
+    finally:
+        pipeline.close()
+
+
+def test_import_accepts_explicit_external_readonly_builder_and_receipt_files(
+    tmp_path: Path, monkeypatch,
+):
+    (
+        pipeline, source_run_id, target_run_id, source_root, target_root,
+        source_structure, source_receipt, kwargs, _recipe,
+    ) = _fixture(tmp_path, monkeypatch)
+    try:
+        external_root = tmp_path / "outside-producer-run"
+        external_root.mkdir()
+        external_structure = external_root / "source-structure.extxyz"
+        external_receipt = external_root / "source-validator-report.json"
+        external_structure.write_bytes(source_structure.read_bytes())
+        external_receipt.write_bytes(source_receipt.read_bytes())
+        kwargs["source_structure_path"] = external_structure.as_posix()
+        kwargs["source_validator_receipt_path"] = external_receipt.as_posix()
+
+        result = pipeline.import_existing_structure_candidate(target_run_id, **kwargs)
+        record = pipeline.lifecycle.prebuilt_candidate_import(target_run_id, result["candidate_id"])
+        assert record is not None
+        assert record["producer"]["structure"]["path_scope"] == "EXTERNAL_READ_ONLY"
+        assert record["producer"]["structure"]["source_uri"] == external_structure.resolve().as_uri()
+        assert record["producer"]["validator_receipt_reference"]["path_scope"] == "EXTERNAL_READ_ONLY"
+        assert record["producer"]["validator_receipt_reference"]["source_uri"] == external_receipt.resolve().as_uri()
+        assert external_structure.read_bytes() == source_structure.read_bytes()
+        assert external_receipt.read_bytes() == source_receipt.read_bytes()
+        assert (target_root / result["structure_relative_path"]).read_bytes() == external_structure.read_bytes()
+        assert source_run_id != target_run_id
     finally:
         pipeline.close()
