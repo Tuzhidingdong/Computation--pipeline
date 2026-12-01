@@ -108,9 +108,6 @@ class ProjectLifecycle:
         run_id = project_run_id or ("project-" + uuid.uuid4().hex[:16])
         if not isinstance(run_id, str) or not re.fullmatch(r"project-[0-9a-f]{16}", run_id):
             raise ValueError("project_run_id must be project-<16 lowercase hex>")
-        manifest_run_id = manifest.get("project_run_id") if isinstance(manifest, Mapping) else None
-        if manifest_run_id is not None and manifest_run_id != run_id:
-            raise ValueError("Project Run ID does not match Manifest.project_run_id")
         if self.db.execute("SELECT 1 FROM project_lifecycle_runs WHERE project_run_id=?", (run_id,)).fetchone():
             raise ValueError(f"Project Run ID already exists: {run_id}")
         now = time.time()
