@@ -1,0 +1,236 @@
+{
+  "issue": "Tuzhidingdong/Computation--pipeline#208",
+  "role": "local Windows tester-only downstream execution reusing the verified #206 Cu13 structure; no new Run, no Builder re-run",
+  "verdict": "DOWNSTREAM_BLOCKED_AT_EVIDENCE_REVIEW_GATE_NO_CANDIDATE_ARTIFACT_NO_REVIEW_PACKAGE",
+  "code": {
+    "combined_graph": [
+      "aeaaf23 Merge commit '7e0f2da27bfd897cfd94bca0a412828166495404' into HEAD",
+      "7e0f2da Assert legacy Builder output using its established artifact contract",
+      "d4e3928 Remove stale schema-validation fragment after validator exports"
+    ],
+    "combined_head": "aeaaf233ac479099b533a3fabe222a32c67cba07",
+    "deps": {
+      "ase": "3.30.0",
+      "jsonschema": "4.26.0",
+      "numpy": "2.5.5",
+      "pymatgen": "2026.10.24"
+    },
+    "pr179_head": "0255236947327357e0e1f881048973fdb43e3895",
+    "pr195_head": "7e0f2da27bfd897cfd94bca0a412828166495404",
+    "python_version": "3.12.4 | packaged by Anaconda, Inc. | (main, Jun 18 2024, 15:03:56) [MSC v.1929 64 bit (AMD64)]",
+    "sys_executable": "<WORKSPACE>\\outputs\\cp_issue208_20261201\\venv\\Scripts\\python.exe",
+    "worktree": "<TEMP>/opencode/cp208_wt",
+    "worktree_status_short": ""
+  },
+  "input_reverification": {
+    "candidate_receipt_canonical_sha256": "c332776bb5ab83ad8ff2fec987a31b5376d327d4a4ff2b527da166e20ac0df08",
+    "candidate_receipt_exists": true,
+    "candidate_receipt_recorded_sha256": "c332776bb5ab83ad8ff2fec987a31b5376d327d4a4ff2b527da166e20ac0df08",
+    "candidate_receipt_sha256": "757e5df9b0cee443225fba3cc28e5f047e2f038fac43efd8bc5e73710acb1cea",
+    "candidate_receipt_sha_matches": true,
+    "inventory_record_sha256": "db903fb265cd4a9c07e38fe5e8054321e9f91cd23f99e6610feb4cd5c7bd4198",
+    "inventory_sha_matches": true,
+    "manifest_file_sha256": "5260448de0f09955e5621bfa15e46c2674ed10f4418db9111f2fd9ebe6598b17",
+    "manifest_sha_matches": true,
+    "run_dir_exists": true,
+    "selected_target_ids": [
+      "target-cluster-321ffd8734"
+    ],
+    "selection_record_sha256": "1b41cc69572f0011719bf2b08ed672e823ee4f8652de88b946a805493ce5274a",
+    "selection_sha_matches": true,
+    "selection_target_matches": true,
+    "sha_semantics_note": "Manifest SHA is the file-bytes SHA-256; Inventory/Selection SHAs are the records' internal canonical SHA-256 fields; candidate-receipt SHA is its canonical content SHA (not the file-bytes SHA)",
+    "structure_exists": true,
+    "structure_sha256": "e51b5231dd4a2853d78c457c4c036f2bf4b16e86b883a61763daf5d74e4a857c",
+    "structure_sha_matches": true,
+    "structure_size": 6610,
+    "structure_size_matches": true,
+    "validator_receipt_exists": true,
+    "validator_receipt_sha256": "bf076353a5d43851df5e16d2d46e14bf6d408c6830421a00d000da9360c1cffa",
+    "validator_receipt_sha_matches": true
+  },
+  "run_open": {
+    "lifecycle_opened_on_combined_code": true,
+    "manifest_sha256": "5260448de0f09955e5621bfa15e46c2674ed10f4418db9111f2fd9ebe6598b17",
+    "project_run_id": "project-df70061a019647ea",
+    "stages": {
+      "CALCULATION_PLAN": "PENDING",
+      "DOCX_INGEST": "COMPLETED",
+      "EVIDENCE_REVIEW": "RUNNING",
+      "MODEL_APPROVAL": "PENDING",
+      "MODEL_ARTIFACT_FREEZE": "PENDING",
+      "MODEL_GENERATE": "PENDING",
+      "MODEL_REVIEW": "PENDING",
+      "MODEL_VALIDATE": "PENDING",
+      "PLAN_COMPILE": "COMPLETED",
+      "RESULT_DELIVERY": "PENDING",
+      "WORKFLOW_EXECUTION": "PENDING"
+    },
+    "status": "RUNNING"
+  },
+  "evidence_review": {
+    "status": "EVIDENCE_REVIEW_BLOCKED",
+    "package_id": "evidence-review-ad459b88af8ce8bd8726",
+    "package_sha256": "23737b1a5b814a34aa2b2a388b330a1dbc027c1db9a581b60bad992be0b84de1",
+    "blocker_category_counts": {
+      "OWNER_CONFIRMATION_REQUIRED": 215,
+      "SOURCE_EVIDENCE_MISSING": 2074,
+      "SOURCE_BACKED_FACT": 163,
+      "SCIENTIFIC_DECISION_REQUIRED": 105,
+      "SOURCE_CONFLICT": 13
+    },
+    "blocker_total": 2570,
+    "top_reasons": [
+      {
+        "count": 346,
+        "reason": "Manifest does not satisfy the existing project_manifest.schema.json: None is not of type 'string'"
+      },
+      {
+        "count": 216,
+        "reason": "Manifest does not satisfy the existing project_manifest.schema.json: 'both_missing' is not one of ['consistent"
+      },
+      {
+        "count": 190,
+        "reason": "Manifest does not satisfy the existing project_manifest.schema.json: 'docx_evidence_ids' is a required propert"
+      },
+      {
+        "count": 190,
+        "reason": "Manifest does not satisfy the existing project_manifest.schema.json: 'docx_status' is a required property"
+      },
+      {
+        "count": 183,
+        "reason": "Structured record lacks a complete, current EvidenceRef set; its meaning and source cannot be confirmed."
+      },
+      {
+        "count": 165,
+        "reason": "Profile reconciliation cites missing or unverified DOCX EvidenceRefs."
+      },
+      {
+        "count": 140,
+        "reason": "Manifest does not satisfy the existing project_manifest.schema.json: 'owner_intake' is not one of ['docx_evide"
+      },
+      {
+        "count": 120,
+        "reason": "Manifest does not satisfy the existing project_manifest.schema.json: 'owner_intake_pending' is not one of ['do"
+      },
+      {
+        "count": 120,
+        "reason": "Manifest does not satisfy the existing project_manifest.schema.json: 'pending' is not one of ['docx_evidence',"
+      },
+      {
+        "count": 119,
+        "reason": "Manifest does not satisfy the existing project_manifest.schema.json: 'catalog' is not one of ['docx_evidence',"
+      },
+      {
+        "count": 119,
+        "reason": "Manifest does not satisfy the existing project_manifest.schema.json: 'catalog_only' is not one of ['docx_evide"
+      },
+      {
+        "count": 119,
+        "reason": "Absent or unknown profile provenance cannot be promoted to an approved baseline."
+      }
+    ],
+    "owner_confirmation_items": [
+      "intake_source.identity",
+      "project.plan_version",
+      "tasks.WP1.isolated_fragment_spin_candidate_count",
+      "tasks.WP1.orientation_scope",
+      "profile_overlay.values.description",
+      "profile_overlay.values.known_blockers",
+      "profile_overlay.values.method",
+      "profile_overlay.values.project_id",
+      "profile_overlay.values.schema_version",
+      "profile_overlay.values.scientific_scope",
+      "profile_overlay.values.systems",
+      "profile_overlay.values.tasks",
+      "profile_overlay.values.topology_requirements",
+      "intake_schema_version",
+      "method.basis_sensitivity",
+      "method.cell_sizes_angstrom",
+      "method.che.potential_v_vs_rhe",
+      "method.che.temperature_K",
+      "method.cutoff_ry",
+      "method.dispersion"
+    ],
+    "no_builder_invoked": true,
+    "no_artifact_registered": true,
+    "workflow_created": false,
+    "calculation_plan_created": false
+  },
+  "generate_models_without_api": {
+    "status": "IMPLEMENTATION_GAP",
+    "stage": "DATA_ANALYSIS_INTEGRATION",
+    "diagnostics": [
+      {
+        "code": "DATA_ANALYSIS_ARTIFACT_API_UNAVAILABLE",
+        "message": "The existing Data_analysis register_derived_artifact / resolve_artifact_path API is required."
+      }
+    ]
+  },
+  "generate_models_with_pinned_api": {
+    "status": "BLOCKED",
+    "stage": null,
+    "planner_status": "BLOCKED",
+    "planner_gap_codes": [
+      "MODEL_FAMILY_UNRESOLVED",
+      "MODEL_SCIENTIFIC_ROLE_MISSING"
+    ],
+    "no_builder_invoked": true,
+    "no_artifact_registered": true,
+    "workflow_created": false,
+    "calculation_plan_created": false,
+    "integration": {
+      "api_commit": "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11",
+      "api_repository": "Tuzhidingdong/Data_analysis",
+      "expected_commit": "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11",
+      "module_origins": {
+        "data_analysis.artifact_store": "<USERPROFILE>\\AppData\\Local\\Temp\\opencode\\da_pinned_wt\\src\\data_analysis\\artifact_store.py",
+        "data_analysis.register": "<USERPROFILE>\\AppData\\Local\\Temp\\opencode\\da_pinned_wt\\src\\data_analysis\\register.py"
+      },
+      "status": "AVAILABLE"
+    }
+  },
+  "attach_independent_validation_reports": {
+    "reachable": false,
+    "error": "RuntimeError: independent reports can only be attached after candidate Artifact registration and a blocked MODEL_VALIDATE"
+  },
+  "review": {
+    "status": "BLOCKED",
+    "model_review_package_present": false
+  },
+  "stages_after": {
+    "CALCULATION_PLAN": "PENDING",
+    "DOCX_INGEST": "COMPLETED",
+    "EVIDENCE_REVIEW": "BLOCKED",
+    "MODEL_APPROVAL": "PENDING",
+    "MODEL_ARTIFACT_FREEZE": "PENDING",
+    "MODEL_GENERATE": "PENDING",
+    "MODEL_REVIEW": "PENDING",
+    "MODEL_VALIDATE": "PENDING",
+    "PLAN_COMPILE": "COMPLETED",
+    "RESULT_DELIVERY": "PENDING",
+    "WORKFLOW_EXECUTION": "PENDING"
+  },
+  "candidate_artifact_created": false,
+  "review_package_created": false,
+  "structure_reused_not_regenerated": true,
+  "root_cause": {
+    "primary": "project_manifest.schema.json in the combined #179+#195 stack still enforces the DOCX-lineage Manifest contract (docx_evidence_ids/docx_status required; owner_intake/catalog/pending statuses rejected), so the PR #179 Evidence Review gate blocks every owner-intake Manifest systematically; the owner-intake schema/adapter extensions live on the separate #186/#187 children of #167 which are not in this stack",
+    "secondary": "the Run planning input carries no owner-confirmed model_type/scientific_role (previously used only as in-memory overlays), so the official Manifest-first planner stops at MODEL_FAMILY_UNRESOLVED + MODEL_SCIENTIFIC_ROLE_MISSING"
+  },
+  "minimal_next_steps": [
+    "1. online: merge the owner-intake Manifest schema/adapter extensions (#186/#187 line) into the #179/#195 combined stack, or branch the Evidence Review validation by source_type=owner_intake (PR #179 docs claim owner-intake support but this stack schema still rejects it).",
+    "2. owner decision: approve/confirm the OWNER_CONFIRMATION_REQUIRED items (first intake_source.identity and project.plan_version) and model_recipe.model_type/scientific_role through the official Approval/Decision entries.",
+    "3. online: add candidate-ID recording to the official Selection entry and define the pending/unapproved candidate Artifact registration contract.",
+    "4. once gate and planner are READY, retry generate_models -> attach_independent_validation_reports (with the #206 Validator receipt) -> review."
+  ],
+  "boundaries": [
+    "no code/test/config/dependency/PR edits",
+    "no push/merge",
+    "no new Run (reused #206 Run)",
+    "no Builder re-run",
+    "no Approval/Freeze/manual stage edits",
+    "no CP2K/DFT/xTB/MACE/energy/relaxation/HPC",
+    "no upload of extxyz, private TOML/DOCX content, raw logs or absolute paths"
+  ]
+}
