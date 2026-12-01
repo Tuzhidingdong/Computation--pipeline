@@ -630,8 +630,18 @@ def _resolve(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str, 
             return _blocked("SOURCE_STRUCTURE_READBACK_MISMATCH", "ASE extxyz read-back changed atom count or elemental identities.")
         if _sha_bytes(normalized) != _require_sha(derived.get("sha256"), "normalized structure SHA-256"):
             return _blocked("SOURCE_STRUCTURE_DERIVATION_MISMATCH", "re-parsed COD CIF does not reproduce the recorded normalized extxyz SHA-256.")
+        external_evidence = {
+            "evidence_id": str((entry.get("evidence_ref_candidate") or {}).get("evidence_id") or f"COD-CIF-{entry.get('source', {}).get('cod_id')}"),
+            "source_type": "database",
+            "source_uri": str(artifact.get("uri") or ""),
+            "source_sha256": str(artifact.get("sha256") or ""),
+            "locator": {"kind": "uri", "value": str(artifact.get("uri") or "")},
+            "scope": "exact COD CIF bytes fetched by the fragment-first source resolver",
+            "notes": "External source EvidenceRef candidate; Data_analysis Artifact registration remains NOT_PERFORMED.",
+        }
         resolved.append({
             "cod_id": entry.get("source", {}).get("cod_id"),
+            "source_evidence_ref": external_evidence,
             "source_artifact_id": artifact.get("artifact_id"),
             "source_artifact_sha256": artifact.get("sha256"),
             "source_uri": artifact.get("uri"),
@@ -651,6 +661,7 @@ def _resolve(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str, 
         "resolved_sources": resolved,
         "candidate_resolution": source_payload.get("candidate_resolution") if isinstance(source_payload, Mapping) else None,
         "source_queries": source_payload.get("queries") if isinstance(source_payload, Mapping) else None,
+        "resolved_source_evidence_refs": [item["source_evidence_ref"] for item in resolved],
     }
     return _typed_result(
         "resolve_source_artifacts", output_dir, payload,
@@ -690,34 +701,44 @@ def _extract_explicit_cif_fragments(arguments: Mapping[str, Any], output_dir: st
         if Path(str(item.get("path") or "")).expanduser().resolve() != cif_path or str(item.get("sha256") or "").lower() != cif_sha:
             return _blocked("CIF_SOURCE_MIXED", "one extraction invocation may only map one exact CIF source byte stream.")
 
-    evidence_refs = plan.get("source_evidence_refs")
-    if not isinstance(evidence_refs, list) or not evidence_refs:
-        return _blocked("CIF_SOURCE_EVIDENCE_MISSING", "ComponentPlan.source_evidence_refs must contain the exact CIF source EvidenceRef.")
+    intent_evidence_refs = plan.get("source_evidence_refs")
+    external_source_refs = arguments.get("resolved_source_evidence_refs") or []
+    if not isinstance(intent_evidence_refs, list) or not intent_evidence_refs or not isinstance(external_source_refs, list):
+        return _blocked("CIF_SOURCE_EVIDENCE_MISSING", "ComponentPlan intent EvidenceRefs and resolved COD source EvidenceRefs are both required.")
+    all_evidence_refs = [*intent_evidence_refs, *external_source_refs]
     evidence_by_id = {}
-    for ref in evidence_refs:
+    cif_evidence_by_id = {}
+    for ref in all_evidence_refs:
         if not isinstance(ref, Mapping):
-            return _blocked("CIF_SOURCE_EVIDENCE_INVALID", "ComponentPlan source EvidenceRefs must be objects.")
+            return _blocked("CIF_SOURCE_EVIDENCE_INVALID", "ComponentPlan/COD source EvidenceRefs must be objects.")
         ref_id = str(ref.get("evidence_id") or "").strip()
         ref_sha = str(ref.get("source_sha256", ref.get("sha256", ""))).lower()
-        if ref_id and ref_sha == cif_sha:
+        if ref_id:
             evidence_by_id[ref_id] = dict(ref)
-    if not evidence_by_id:
-        return _blocked("CIF_SOURCE_EVIDENCE_MISMATCH", "no ComponentPlan EvidenceRef identifies the exact downloaded CIF SHA-256.")
+            if ref_sha == cif_sha:
+                cif_evidence_by_id[ref_id] = dict(ref)
+    if not cif_evidence_by_id:
+        return _blocked("CIF_SOURCE_EVIDENCE_MISMATCH", "no resolved COD external EvidenceRef identifies the exact downloaded CIF SHA-256.")
     approved_decisions = arguments.get("approved_decision_records") or []
     if not isinstance(approved_decisions, list):
         return _blocked("CIF_DECISION_RECORDS_INVALID", "approved_decision_records must be a list.")
-    decision_refs = set(str(item) for item in (plan.get("decision_record_refs") or []))
     approved_by_id = {}
     for record in approved_decisions:
         if not isinstance(record, Mapping):
             continue
         decision_id = str(record.get("decision_id") or "")
+        cited_ids = {
+            str(item.get("evidence_id"))
+            for item in record.get("source_evidence_refs", [])
+            if isinstance(item, Mapping) and item.get("evidence_id")
+        }
         if (
             decision_id
-            and decision_id in decision_refs
             and record.get("status") == "APPROVED_BY_USER"
             and record.get("approval_ref")
             and isinstance(record.get("selected_value"), Mapping)
+            and cited_ids
+            and cited_ids.issubset(set(evidence_by_id))
         ):
             approved_by_id[decision_id] = dict(record)
 
@@ -882,19 +903,21 @@ def _extract_explicit_cif_fragments(arguments: Mapping[str, Any], output_dir: st
         ]
         file_path.write_text("\n".join(mol_lines), encoding="utf-8")
         derived_sha = _sha_file(file_path)
-        source_evidence = evidence_by_id[str(evidence_ids[0])]
-        uri = source_evidence.get("uri") or source_evidence.get("source_uri") or source_evidence.get("locator")
+        source_evidence_id = next(iter(cif_evidence_by_id))
+        source_evidence = cif_evidence_by_id[source_evidence_id]
+        uri = source_evidence.get("source_uri") or source_evidence.get("uri") or (source_evidence.get("locator") or {}).get("value")
         if isinstance(uri, Mapping):
             uri = json.dumps(uri, ensure_ascii=False, sort_keys=True)
         if not isinstance(uri, str) or not uri.strip():
-            return _blocked("CIF_EVIDENCE_LOCATOR_MISSING", f"{fragment_id} source EvidenceRef has no URI/locator.")
+            return _blocked("CIF_EVIDENCE_LOCATOR_MISSING", f"{fragment_id} source CIF EvidenceRef has no URI/locator.")
         source_artifact_id = source_evidence.get("source_artifact_id") or source_evidence.get("artifact_id") or f"COD-CIF:{arguments.get('cod_id') or 'source'}"
         evidence_ref = {
-            "evidence_id": str(evidence_ids[0]),
+            "evidence_id": source_evidence_id,
             "uri": uri,
             "source_sha256": cif_sha,
             "derived_artifact_sha256": derived_sha,
             "derived_from_source_artifact_id": str(source_artifact_id),
+            "source_evidence_ids_for_role": list(evidence_ids),
             "locator": {"source_atom_labels": list(selected), "derived_file": file_path.name, "atom_order": list(selected)},
         }
         record = {
@@ -1013,8 +1036,8 @@ def _extract_explicit_cif_fragments(arguments: Mapping[str, Any], output_dir: st
         "fragments": fragment_records,
         "coordination_edges": mapped_edges,
         "source_evidence_refs": [
-            {"evidence_id": item, "source_sha256": cif_sha}
-            for item in sorted(evidence_ids_used)
+            *[dict(evidence_by_id[item]) for item in sorted(evidence_ids_used) if item in evidence_by_id],
+            *[dict(item) for item in cif_evidence_by_id.values()],
         ],
         "excluded_source_atom_labels": list(excluded),
     }
@@ -1028,6 +1051,7 @@ def _extract_explicit_cif_fragments(arguments: Mapping[str, Any], output_dir: st
         "excluded_atom_labels": list(excluded),
         "source_bond_count": len(source_bonds),
         "source_evidence_refs": [dict(value) for value in evidence_by_id.values()],
+        "resolved_source_evidence_refs": [dict(value) for value in cif_evidence_by_id.values()],
         "conversion_policy": "strict P1, ordered occupancy, original atom-site labels, explicit geom_bond order, exact source/decision evidence; no bond, donor, anchor or topology inference",
     }
     return _typed_result(
