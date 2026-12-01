@@ -157,8 +157,10 @@ The integration branch was created from the Issue 168 frozen task base
 `b06621fda3ba43f0ea53b0e09435988fb1efbab8`. The downstream Draft PR targets
 `feat/owner-intake-finite-cluster-bridge-20261201`. At the latest synchronization
 recorded for this PR, that parent branch was at
-`8cbbb391722b04ec3a1bf4b04cd3970cfbb9044d`, twelve commits ahead of the frozen
-task base. Parent-line changes remain on the parent branch; this branch keeps
+`6d3e3a679d1fdc17db6ed56af78e9facdb2b3e46`, thirteen commits ahead of the frozen
+task base. The latest completed CI run for this handoff was evaluated against
+the prior parent snapshot `8cbbb391722b04ec3a1bf4b04cd3970cfbb9044d`; the newer
+parent-only commits have not been represented as validated by those results. Parent-line changes remain on the parent branch; this branch keeps
 the pinned Issue 168 starting point and imports only the exact #104/#105
 source-owned commits listed in the PR ancestry. Refreshing the PR base does not
 rewrite or rebase this branch's task history.
