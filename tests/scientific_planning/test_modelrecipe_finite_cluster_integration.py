@@ -19,7 +19,7 @@ def _ref(evidence_id: str, line: int) -> dict:
     return {
         "evidence_id": evidence_id,
         "source_type": "owner_intake",
-        "source_uri": "synthetic://issue201/owner-intake.toml",
+        "source_uri": "https://example.invalid/issue201/owner-intake.toml",
         "source_sha256": _SOURCE_SHA,
         "locator": {"kind": "line", "value": str(line)},
     }
@@ -52,6 +52,14 @@ def _plan(facts: list[dict]) -> dict:
     }
     body["plan_sha256"] = canonical_sha256(body)
     return body
+
+
+def _planning_input() -> dict:
+    return {
+        "schema_version": "manifest-planning-input/v1",
+        "project": {"project_id": "synthetic-project", "project_run_id": "synthetic-run"},
+        "provenance": {"manifest_sha256": "b" * 64},
+    }
 
 
 def _unavailable_transport(request):
@@ -101,16 +109,12 @@ def _element_only_plan() -> dict:
 
 def test_missing_semantic_provider_does_not_suppress_deterministic_engine_or_resolver():
     result = run_finite_cluster_parameter_pipeline(
-        {
-            "schema_version": "manifest-planning-input/v1",
-            "project": {"project_id": "synthetic-project", "project_run_id": "synthetic-run"},
-            "provenance": {"manifest_sha256": "b" * 64},
-        },
+        _planning_input(),
         _cu13_plan(),
         semantic_transport=_unavailable_transport,
     )
 
-    assert result["status"] == "CANDIDATES_READY"
+    assert result["status"] == "CANDIDATES_READY", result.get("stage_error")
     assert result["semantic_intent"] is None
     assert result["semantic_intent_status"] == "BLOCKED"
     candidate_set = result["parameter_candidate_set"]
@@ -132,12 +136,13 @@ def test_missing_semantic_provider_does_not_suppress_deterministic_engine_or_res
 
 def test_missing_atom_count_does_not_apply_magic_number_policy_implicitly():
     result = run_finite_cluster_parameter_pipeline(
-        {"schema_version": "manifest-planning-input/v1"},
+        _planning_input(),
         _element_only_plan(),
         semantic_transport=None,
     )
 
     candidate_set = result["parameter_candidate_set"]
+    assert candidate_set is not None, result.get("stage_error")
     assert candidate_set["status"] == "PENDING_ATOM_COUNT"
     assert candidate_set["size_enumeration_policy"] is None
     assert candidate_set["size_candidates"] == []
@@ -153,6 +158,7 @@ def test_candidate_content_tampering_is_rejected_before_resolver():
         plan,
         semantic_transport=None,
     )
+    assert result["parameter_candidate_set"] is not None, result.get("stage_error")
     candidate_set = deepcopy(result["parameter_candidate_set"])
     candidate_set["geometry_candidates"][0]["constructor_parameters"]["number_of_shells"] = 99
 
@@ -185,6 +191,7 @@ def test_size_enumeration_requires_explicit_versioned_policy():
         size_enumeration_policy=MAGIC_NUMBER_SIZE_POLICY_V1,
     )
     candidate_set = result["parameter_candidate_set"]
+    assert candidate_set is not None, result.get("stage_error")
     assert candidate_set["size_enumeration_policy"]["provenance_class"] == "ENUMERATION_POLICY"
     assert {row["atom_count"] for row in candidate_set["size_candidates"]} == {13, 38, 55}
     assert result["execution"]["scientific_approval"] is False
