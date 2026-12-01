@@ -308,3 +308,17 @@ def test_atomistic_output_is_rejected():
     result = compile_semantic_intent([source], transport=_transport(proposal))
     assert result["intent"] is None
     assert result["blockers"][0]["code"] == "SEMANTIC_OUTPUT_INVALID"
+
+
+
+def test_unresolved_slot_reason_cannot_invent_physical_numbers():
+    source = _source("A copper cluster catalyst model.")
+    proposal = _proposal(unresolved_slots=[{
+        "field_path": "construction.lattice_constant_angstrom",
+        "status": "MISSING",
+        "reason": "Use a lattice constant of 2.4 angstroms.",
+        "required_to_proceed": True,
+    }])
+    result = compile_semantic_intent([source], transport=_transport(proposal))
+    assert result["intent"] is None
+    assert result["blockers"][0]["code"] == "SEMANTIC_OUTPUT_INVALID"

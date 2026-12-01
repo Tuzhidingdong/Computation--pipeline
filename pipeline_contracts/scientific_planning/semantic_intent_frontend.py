@@ -245,8 +245,8 @@ def _compile_proposal(proposal, refs_by_id, excerpts_by_id):
     roles = []
     for row in proposal["component_roles"]:
         ids = _resolve_ids(row["evidence_ids"], refs_by_id, excerpts_by_id, row["evidence_quote"])
-        if _NUMERIC_RE.search(row["description"]):
-            raise ValueError("component-role descriptions may not introduce numerical construction values")
+        if _NUMERIC_RE.search(row["role"]) or _NUMERIC_RE.search(row["description"]):
+            raise ValueError("component roles may not introduce numerical construction values")
         roles.append({
             "classification": "MODEL_INTERPRETATION", "status": "CANDIDATE",
             "role": row["role"], "description": row["description"],
@@ -335,11 +335,15 @@ def _compile_proposal(proposal, refs_by_id, excerpts_by_id):
             "source_evidence_refs": _refs_for(ids, refs_by_id),
         })
 
-    slots = [{
-        "field_path": _safe_path(row["field_path"]), "status": row["status"],
-        "reason": row["reason"], "evidence_ids": [],
-        "required_to_proceed": row["required_to_proceed"],
-    } for row in proposal["unresolved_slots"]]
+    slots = []
+    for row in proposal["unresolved_slots"]:
+        if _NUMERIC_RE.search(row["reason"]):
+            raise ValueError("unresolved-slot reasons may not introduce physical/numerical values")
+        slots.append({
+            "field_path": _safe_path(row["field_path"]), "status": row["status"],
+            "reason": row["reason"], "evidence_ids": [],
+            "required_to_proceed": row["required_to_proceed"],
+        })
 
     # Keep competing source values; never select one by ordering or recency.
     by_path = {}
@@ -649,8 +653,13 @@ def validate_semantic_intent(intent: Mapping[str, Any]) -> None:
     )):
         raise ValueError("SemanticIntent may not generate structures, approvals, or registered Artifacts")
     projection = intent.get("parameter_projection")
-    if not isinstance(projection, Mapping) or projection.get("source_evidence_refs") != raw_refs:
-        raise ValueError("parameter projection must retain exact source EvidenceRefs")
+    if (
+        not isinstance(projection, Mapping)
+        or projection.get("source_evidence_refs") != raw_refs
+        or projection.get("unresolved_slots") != intent.get("unresolved_slots")
+        or projection.get("decision_record_refs") != []
+    ):
+        raise ValueError("parameter projection must retain exact source EvidenceRefs and unresolved slots")
     for row in projection.get("source_facts", []):
         if (
             not isinstance(row, Mapping) or not isinstance(row.get("field_path"), str)
@@ -658,6 +667,16 @@ def validate_semantic_intent(intent: Mapping[str, Any]) -> None:
             or any(eid not in refs for eid in row["evidence_ids"])
         ):
             raise ValueError("parameter projection contains an unbound fact")
+    for slot in intent.get("unresolved_slots", []):
+        if (
+            not isinstance(slot, Mapping) or not isinstance(slot.get("field_path"), str)
+            or slot.get("status") not in {"MISSING", "AMBIGUOUS", "CONFLICTING"}
+            or not isinstance(slot.get("reason"), str) or not slot["reason"].strip()
+            or _NUMERIC_RE.search(slot["reason"])
+            or not isinstance(slot.get("required_to_proceed"), bool)
+            or any(eid not in refs for eid in slot.get("evidence_ids", []))
+        ):
+            raise ValueError("SemanticIntent contains an invalid or numerical unresolved slot")
     _reject_forbidden_keys(intent)
     _reject_atomistic_text(intent)
     body = {key: value for key, value in intent.items() if key not in {"intent_id", "intent_sha256"}}
