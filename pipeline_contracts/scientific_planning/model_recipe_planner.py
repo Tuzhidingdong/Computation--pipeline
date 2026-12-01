@@ -1696,6 +1696,39 @@ def plan_model_recipe_from_context(
         }
 
 
+    candidate_set_for_status = (
+        candidate_pipeline_result.get("candidate_set")
+        if isinstance(candidate_pipeline_result, Mapping) else None
+    )
+    shape_for_status = (
+        candidate_set_for_status.get("shape_resolution")
+        if isinstance(candidate_set_for_status, Mapping) else None
+    )
+    geometry_rows_for_status = (
+        candidate_set_for_status.get("geometry_candidates")
+        if isinstance(candidate_set_for_status, Mapping) else None
+    )
+    # A verified exact-count candidate pool is independently plannable even
+    # when no physical lattice constant or shape selection exists yet. This is
+    # a draft handoff only: the candidates remain unselected and no Builder is
+    # invoked. Do not turn missing lattice evidence into a hard blocker that
+    # hides a valid, source-backed count-only CandidateSet.
+    finite_cluster_unselected_candidate_pool = (
+        model_type == "FINITE_CLUSTER"
+        and isinstance(candidate_set_for_status, Mapping)
+        and isinstance(shape_for_status, Mapping)
+        and isinstance(geometry_rows_for_status, list)
+        and bool(geometry_rows_for_status)
+        and shape_for_status.get("selection_status") == "NOT_SELECTED"
+        and shape_for_status.get("selected_candidate_ids") == []
+        and candidate_set_for_status.get("scientific_approval") is False
+        and isinstance(candidate_pipeline_result, Mapping)
+        and candidate_pipeline_result.get("candidate_selection") == "NOT_SELECTED"
+        and candidate_pipeline_result.get("execution_status") == "NOT_EXECUTED"
+        and candidate_pipeline_result.get("geometry_status") == "NOT_GENERATED"
+        and candidate_pipeline_result.get("artifact_registration") == "NOT_PERFORMED"
+    )
+
     recipe = None
     if model_type is not None and not (len(model_type_options) > 1):
         construction_steps = []
@@ -1717,9 +1750,19 @@ def plan_model_recipe_from_context(
                 "expected_artifacts": ["candidate_structure", "builder_provenance", "readback_validation"],
             })
         recipe_status = "BLOCKED"
-        if model_type == "FINITE_CLUSTER" and isinstance(finite_cluster_dag_result, Mapping) and finite_cluster_dag_result.get("construction_steps"):
-            # A component-level planning DAG is useful before candidate selection;
-            # the schema-level ModelRecipe remains DRAFT, never review-ready.
+        if (
+            model_type == "FINITE_CLUSTER"
+            and (
+                finite_cluster_unselected_candidate_pool
+                or (
+                    isinstance(finite_cluster_dag_result, Mapping)
+                    and finite_cluster_dag_result.get("construction_steps")
+                )
+            )
+        ):
+            # A validated unselected exact-count pool is a useful planning draft
+            # even before a physical lattice value or construction DAG can be
+            # materialized. It is not a geometry, approval, or Builder request.
             recipe_status = "DRAFT"
         elif decision_proposals:
             recipe_status = "DRAFT"
@@ -1887,10 +1930,15 @@ def plan_model_recipe_from_context(
 
     if (
         model_type == "FINITE_CLUSTER"
-        and isinstance(candidate_pipeline_result, Mapping)
-        and isinstance(candidate_pipeline_result.get("candidate_set"), Mapping)
-        and isinstance(finite_cluster_dag_result, Mapping)
-        and finite_cluster_dag_result.get("construction_steps")
+        and (
+            finite_cluster_unselected_candidate_pool
+            or (
+                isinstance(candidate_pipeline_result, Mapping)
+                and isinstance(candidate_pipeline_result.get("candidate_set"), Mapping)
+                and isinstance(finite_cluster_dag_result, Mapping)
+                and finite_cluster_dag_result.get("construction_steps")
+            )
+        )
     ):
         status = "PLANNABLE_WITH_UNRESOLVED_CANDIDATES"
     elif implementation_gaps:
