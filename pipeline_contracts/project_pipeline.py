@@ -2345,16 +2345,8 @@ class ProjectPipeline:
         if manifest.get("unresolved_definitions") and legacy_override:
             raise RuntimeError("legacy explicit ModelSpec override remains blocked by unresolved Manifest definitions")
         if not legacy_override and not legacy_manifest_compilation:
-            evidence_review = self.build_manifest_evidence_review(run_id)
-            if evidence_review.get("status") != "EVIDENCE_REVIEW_READY":
-                return {
-                    **evidence_review,
-                    "status": "EVIDENCE_REVIEW_BLOCKED",
-                    "no_builder_invoked": True,
-                    "no_artifact_registered": True,
-                    "workflow_created": False,
-                    "calculation_plan_created": False,
-                }
+            # The Manifest-first path owns its single Evidence Review gate below;
+            # avoid building it twice at this public dispatch boundary.
             return self._generate_models_from_manifest_planning(
                 run_id, model_config=config, data_analysis_api=data_analysis_api,
                 preview_renderer=preview_renderer, calculator_bindings=calculator_bindings,
@@ -2610,16 +2602,37 @@ class ProjectPipeline:
         from .scientific_planning.bundle import canonical_sha256
         from .scientific_planning.planning_orchestrator import prepare_manifest_model_planning
 
-        evidence_review = self.build_manifest_evidence_review(run_id)
-        if evidence_review.get("status") != "EVIDENCE_REVIEW_READY":
-            return {
-                **evidence_review,
-                "status": "EVIDENCE_REVIEW_BLOCKED",
-                "no_builder_invoked": True,
-                "no_artifact_registered": True,
-                "workflow_created": False,
-                "calculation_plan_created": False,
-            }
+        run_manifest = self.lifecycle.manifest(run_id)
+        manifest_project = run_manifest.get("project") or {}
+        source_type = (
+            "owner_intake"
+            if isinstance(run_manifest.get("intake_source"), Mapping)
+            or str(manifest_project.get("source_format") or "").lower() == "toml"
+            else "document"
+        )
+        evidence_stage = self.lifecycle.stage(run_id, "EVIDENCE_REVIEW")
+        evidence_outputs = evidence_stage.get("outputs") or {}
+        # Historical DOCX Runs may already have a completed owner review recorded
+        # by the pre-Manifest-Evidence-Review lifecycle. Preserve that exact
+        # compatibility marker; it is not available to Owner Intake TOML Runs or
+        # to new DOCX Runs without a completed review.
+        legacy_docx_review_completed = (
+            source_type == "document"
+            and evidence_stage.get("status") == "COMPLETED"
+            and evidence_outputs.get("reviewed") is True
+            and not evidence_outputs.get("evidence_review_package_path")
+        )
+        if not legacy_docx_review_completed:
+            evidence_review = self.build_manifest_evidence_review(run_id)
+            if evidence_review.get("status") != "EVIDENCE_REVIEW_READY":
+                return {
+                    **evidence_review,
+                    "status": "EVIDENCE_REVIEW_BLOCKED",
+                    "no_builder_invoked": True,
+                    "no_artifact_registered": True,
+                    "workflow_created": False,
+                    "calculation_plan_created": False,
+                }
         root = self._run_root(run_id)
         root.mkdir(parents=True, exist_ok=True)
         flow_status_path = root / "manifest_model_flow_status.json"
