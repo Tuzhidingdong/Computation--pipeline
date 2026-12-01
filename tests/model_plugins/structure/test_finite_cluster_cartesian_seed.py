@@ -369,6 +369,17 @@ def test_official_selection_binds_one_candidate_and_rejects_mismatched_identity(
     )
     assert "selected_candidate_id" not in historical
     assert "candidate_set_id" not in historical
+    contradictory_legacy = deepcopy(historical)
+    contradictory_legacy["selected_candidate_id"] = candidate["candidate_id"]
+    contradictory_legacy["selection_sha256"] = canonical_sha256({
+        key: value for key, value in contradictory_legacy.items()
+        if key != "selection_sha256"
+    })
+    with pytest.raises(ValueError, match="candidate identity fields require candidate_selection_status"):
+        validate_selection_record(
+            contradictory_legacy, inventory,
+            current_manifest_sha256=inventory["provenance"]["manifest_sha256"],
+        )
 
 
 def test_registry_exposes_only_exact_cu13_icosahedron_route():
