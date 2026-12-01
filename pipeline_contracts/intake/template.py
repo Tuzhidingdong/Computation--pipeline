@@ -262,38 +262,39 @@ def _expand_object_schemas(
         required = set(_get(object_schema, "required_fields", default=()) or ())
         members = _get(object_schema, "fields", default=()) or ()
         member_summaries: list[dict[str, Any]] = []
-        if field_type == "object":
-            for member in members:
-                member_name = _get(member, "field_path")
-                if not isinstance(member_name, str) or not member_name:
-                    raise ValueError(f"object schema {schema_id!r} contains an invalid member path")
-                child_path = f"{field['field_path']}.{member_name}"
-                member_summaries.append({
-                    "field_path": member_name,
-                    "type": _get(member, "type"),
-                    "description": _get(member, "description"),
-                    "unit": _get(member, "unit"),
-                    "allowed_values": _get(member, "allowed_values"),
-                    "constraints": _get(member, "constraints"),
-                    "required": member_name in required,
-                })
-                if child_path in known_paths:
-                    continue
-                child = {
-                    "field_path": child_path,
-                    "type": _get(member, "type"),
-                    "description": _get(member, "description"),
-                    "unit": _get(member, "unit"),
-                    "allowed_values": _get(member, "allowed_values"),
-                    "constraints": _get(member, "constraints"),
-                    "scope_dimensions": field.get("scope_dimensions", ()),
-                    "stage": field.get("target_stage", field.get("stage")),
-                    "missing_behavior": field.get("missing_behavior", "pending"),
-                    "owner_confirmation_required": field.get("owner_confirmation_required"),
-                    "__required_object_member__": member_name in required,
-                }
-                expanded.append(child)
-                known_paths.add(child_path)
+        for member in members:
+            member_name = _get(member, "field_path")
+            if not isinstance(member_name, str) or not member_name:
+                raise ValueError(f"object schema {schema_id!r} contains an invalid member path")
+            member_summaries.append({
+                "field_path": member_name,
+                "type": _get(member, "type"),
+                "description": _get(member, "description"),
+                "unit": _get(member, "unit"),
+                "allowed_values": _get(member, "allowed_values"),
+                "constraints": _get(member, "constraints"),
+                "required": member_name in required,
+            })
+            if field_type != "object":
+                continue
+            child_path = f"{field['field_path']}.{member_name}"
+            if child_path in known_paths:
+                continue
+            child = {
+                "field_path": child_path,
+                "type": _get(member, "type"),
+                "description": _get(member, "description"),
+                "unit": _get(member, "unit"),
+                "allowed_values": _get(member, "allowed_values"),
+                "constraints": _get(member, "constraints"),
+                "scope_dimensions": field.get("scope_dimensions", ()),
+                "stage": field.get("target_stage", field.get("stage")),
+                "missing_behavior": field.get("missing_behavior", "pending"),
+                "owner_confirmation_required": field.get("owner_confirmation_required"),
+                "__required_object_member__": member_name in required,
+            }
+            expanded.append(child)
+            known_paths.add(child_path)
 
         parent = dict(field)
         parent["__object_container__"] = field_type == "object" and bool(members)
@@ -345,7 +346,7 @@ def _placeholder(field: Mapping[str, Any]) -> str | None:
         item_type = aliases.get(str(item_type).lower(), str(item_type).lower())
         item_placeholder = {
             "string": '"<string>"', "integer": "<integer>",
-            "number": "<number>", "boolean": "<true-or-false>",
+            "number": "<number>", "boolean": "<true-or-false>", "object": "<object>",
         }.get(item_type, "<value>")
         return f"[{item_placeholder}, ...]"
     if normal == "object":
@@ -364,7 +365,7 @@ def _field_comments(field: Mapping[str, Any], *, indent: str = "# ") -> list[str
     unit = _get(field, "unit")
     if unit not in (None, ""):
         details.append(f"unit={_comment(unit)}")
-    stage = _get(field, "stage")
+    stage = _get(field, "target_stage", "stage")
     if stage not in (None, ""):
         details.append(f"stage={_comment(stage)}")
     missing = _get(field, "missing_behavior") or "pending"
@@ -375,6 +376,9 @@ def _field_comments(field: Mapping[str, Any], *, indent: str = "# ") -> list[str
     scope = _get(field, "scope_dimensions")
     if scope not in (None, "", []):
         details.append(f"scope_dimensions={_json_text(scope)}")
+    items_type = _get(field, "items_type")
+    if items_type:
+        details.append(f"items_type={_comment(items_type)}")
     lines.append(f"{indent}{'; '.join(details)}")
     allowed = _get(field, "allowed_values", "enum")
     if allowed is not None:
@@ -382,17 +386,32 @@ def _field_comments(field: Mapping[str, Any], *, indent: str = "# ") -> list[str
     constraints = _get(field, "constraints", "validation")
     if constraints not in (None, {}, []):
         lines.append(f"{indent}Constraints: {_json_text(constraints)}")
-    if field["type"] in {"object", "dict", "mapping"}:
-        schema = _get(field, "object_schema", "schema")
-        status = _get(field, "object_schema_status", default=_get(schema, "schema_status", "status"))
+    evidence_policy = _get(field, "evidence_policy")
+    if evidence_policy not in (None, {}, []):
+        lines.append(f"{indent}Evidence policy: {_json_text(evidence_policy)}")
+    if field.get("__required_object_member__") is not None:
+        lines.append(
+            f"{indent}required_object_member={str(bool(field['__required_object_member__'])).lower()}"
+        )
+
+    object_array = field["type"] == "array" and items_type == "object"
+    if field["type"] in {"object", "dict", "mapping"} or object_array:
+        schema_ref = _get(field, "object_schema", "schema")
+        status = _get(
+            field, "object_schema_status",
+            default=_get(schema_ref, "status"),
+        )
         if status:
             lines.append(f"{indent}object_schema_status={_comment(status)}")
-        if schema is not None:
-            # Keep the source schema visible without fabricating member definitions.
-            compact = _json_text(schema)
-            lines.append(f"{indent}Object schema preserved: {compact}")
-        elif status in {"unspecified_pending", "unsupported", "pending"}:
+        summary = field.get("__object_schema_summary__")
+        if summary is not None:
+            lines.append(f"{indent}Object schema definition: {_json_text(summary)}")
+        elif schema_ref is not None:
+            lines.append(f"{indent}Object schema reference preserved: {_json_text(schema_ref)}")
+        if status in {"unspecified", "unspecified_pending", "unsupported", "pending"}:
             lines.append(f"{indent}Object members are intentionally unspecified; do not invent them.")
+        elif status == "referenced" and summary is not None:
+            lines.append(f"{indent}Only members from this exact schema ID/version are expanded.")
         else:
             lines.append(f"{indent}Object members are not defined; keep this field pending.")
     return lines
@@ -437,7 +456,7 @@ def generate_intake_template(
         field for field in fields
         if _is_applicable(field, task_context, project_profile)
     ]
-    applicable = _expand_object_schemas(applicable)
+    applicable = _expand_object_schemas(applicable, schema_pack)
 
     lines = [
         "# Generated computational Intake template. Edit only from owner-confirmed sources.",
