@@ -67,7 +67,6 @@ def _make_inputs(root: Path) -> dict:
         "detailed_list_count": 6,
         "summary_count": 4,
         "blocks_execution": True,
-        "synthetic_test_legacy_fixture": True,
     })
 
     # Keep at least one explicit unresolved item so the resolved Manifest remains
