@@ -468,3 +468,109 @@ def test_secondary_source_without_data_analysis_artifact_custody_record_is_unres
     assert all(ref["evidence_id"] != "ev-unverified-docx" for ref in result["evidence_refs"])
     assert any("Data_analysis Artifact custody record is missing" in item["reason"]
                for item in result["unresolved_or_unmapped"])
+
+
+def test_secondary_evidence_hash_and_uri_must_match_registered_artifact():
+    manifest = _compile_synthetic_owner_intake()
+    docx_sha = "d" * 64
+    artifact_id = "ART-SYNTHETIC-FROZEN-PLAN-MISMATCH"
+    artifact_uri = f"data-analysis://artifact/{artifact_id}"
+    manifest["evidence_sources"] = [{
+        "source_id": "frozen-plan-docx",
+        "source_type": "document",
+        "sha256": docx_sha,
+        "source_uri": artifact_uri,
+        "artifact": _synthetic_data_analysis_artifact(
+            artifact_id, "SYNTHETIC_FROZEN_PLAN.docx", docx_sha
+        ),
+    }]
+    manifest["evidence"].append({
+        "evidence_id": "ev-frozen-plan-bad-sha",
+        "source_id": "frozen-plan-docx",
+        "source_type": "document",
+        "source_sha256": "e" * 64,
+        "source_uri": artifact_uri,
+        "source": {"part": "word/document.xml", "paragraph": 9},
+        "block_kind": "paragraph",
+    })
+    result = adapt_manifest_for_scientific_planning(
+        manifest, project_id="corr_dft_v4_1",
+        project_run_id="secondary-evidence-bad-sha",
+        manifest_sha256=MANIFEST_SHA,
+    )
+    assert all(
+        ref["evidence_id"] != "ev-frozen-plan-bad-sha"
+        for ref in result["evidence_refs"]
+    )
+    assert any(
+        "Evidence source SHA-256 does not match the custody-verified source bytes"
+        in item["reason"]
+        for item in result["unresolved_or_unmapped"]
+    )
+
+    manifest = _compile_synthetic_owner_intake()
+    manifest["evidence_sources"] = [{
+        "source_id": "frozen-plan-docx",
+        "source_type": "document",
+        "sha256": docx_sha,
+        "source_uri": artifact_uri,
+        "artifact": _synthetic_data_analysis_artifact(
+            artifact_id, "SYNTHETIC_FROZEN_PLAN.docx", docx_sha
+        ),
+    }]
+    manifest["evidence"].append({
+        "evidence_id": "ev-frozen-plan-bad-uri",
+        "source_id": "frozen-plan-docx",
+        "source_type": "document",
+        "source_sha256": docx_sha,
+        "source_uri": "data-analysis://artifact/ART-OTHER",
+        "source": {"part": "word/document.xml", "paragraph": 9},
+        "block_kind": "paragraph",
+    })
+    result = adapt_manifest_for_scientific_planning(
+        manifest, project_id="corr_dft_v4_1",
+        project_run_id="secondary-evidence-bad-uri",
+        manifest_sha256=MANIFEST_SHA,
+    )
+    assert all(
+        ref["evidence_id"] != "ev-frozen-plan-bad-uri"
+        for ref in result["evidence_refs"]
+    )
+    assert any(
+        "Evidence source URI does not match its declared source identity"
+        in item["reason"]
+        for item in result["unresolved_or_unmapped"]
+    )
+
+    manifest = _compile_synthetic_owner_intake()
+    manifest["evidence_sources"] = [{
+        "source_id": "frozen-plan-docx",
+        "source_type": "document",
+        "sha256": "f" * 64,
+        "source_uri": artifact_uri,
+        "artifact": _synthetic_data_analysis_artifact(
+            artifact_id, "SYNTHETIC_FROZEN_PLAN.docx", docx_sha
+        ),
+    }]
+    manifest["evidence"].append({
+        "evidence_id": "ev-frozen-plan-declaration-bad-sha",
+        "source_id": "frozen-plan-docx",
+        "source_type": "document",
+        "source_sha256": docx_sha,
+        "source": {"part": "word/document.xml", "paragraph": 9},
+        "block_kind": "paragraph",
+    })
+    result = adapt_manifest_for_scientific_planning(
+        manifest, project_id="corr_dft_v4_1",
+        project_run_id="secondary-declaration-bad-sha",
+        manifest_sha256=MANIFEST_SHA,
+    )
+    assert all(
+        ref["evidence_id"] != "ev-frozen-plan-declaration-bad-sha"
+        for ref in result["evidence_refs"]
+    )
+    assert any(
+        "declared source SHA-256 does not match the Data_analysis Artifact SHA-256"
+        in item["reason"]
+        for item in result["unresolved_or_unmapped"]
+    )
