@@ -211,6 +211,28 @@
           "owner_intake"
         ]
       }
+    },
+    {
+      "field_path": "task.required_checkpoint",
+      "type": "string",
+      "description": "SYNTHETIC_TEST: deliberately omitted requirement that blocks only the planning stage.",
+      "unit": null,
+      "scope_dimensions": [
+        "task"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": false,
+      "evidence_policy": {
+        "required": true,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
     }
   ],
   "object_schemas": []
