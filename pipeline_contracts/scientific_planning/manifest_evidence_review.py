@@ -1338,8 +1338,10 @@ def build_manifest_evidence_review(
             blocking=version_approval is None,
             extra={"source_manifest_path": "project.plan_version", "resolution_status": "OWNER_APPROVED" if version_approval else "OWNER_APPROVAL_PENDING"},
         ))
+    source_document_record = manifest_data.get("source_document")
+    source_document_record = source_document_record if isinstance(source_document_record, Mapping) else {}
     for version_key in ("version", "document_version", "revision"):
-        version_value = source_document.get(version_key)
+        version_value = source_document_record.get(version_key)
         if version_value is None:
             continue
         field_path = f"source_document.{version_key}"
