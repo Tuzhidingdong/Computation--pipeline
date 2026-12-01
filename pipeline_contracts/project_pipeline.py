@@ -2575,21 +2575,45 @@ class ProjectPipeline:
             profile_path=str(profile_path) if profile_path is not None else None,
             builder_routes=plugin_routes(),
         )
+        manifest_id = manifest.get("manifest_id")
+        if isinstance(manifest_id, str) and manifest_id:
+            inventory.setdefault("provenance", {})["manifest_id"] = manifest_id
+            inventory["inventory_sha256"] = canonical_sha256({
+                key: value for key, value in inventory.items() if key != "inventory_sha256"
+            })
         revision_root = root / "structure_inventory_revisions"
         revision_root.mkdir(parents=True, exist_ok=True)
         existing_revisions = sorted(revision_root.glob("inventory_revision_*.json"))
         if existing_revisions:
             latest = _load_json_mapping(existing_revisions[-1], label="prior Structure Inventory")
-            if latest.get("inventory_sha256") == inventory.get("inventory_sha256"):
+            current_semantics = {
+                key: value for key, value in inventory.items()
+                if key not in {"inventory_id", "inventory_sha256"}
+            }
+            prior_semantics = {
+                key: value for key, value in latest.items()
+                if key not in {"inventory_id", "inventory_sha256"}
+            }
+            if current_semantics == prior_semantics:
                 revision_path = existing_revisions[-1]
                 revision = int(revision_path.stem.rsplit("_", 1)[-1])
                 inventory = latest
             else:
                 revision = int(existing_revisions[-1].stem.rsplit("_", 1)[-1]) + 1
                 revision_path = revision_root / f"inventory_revision_{revision:04d}.json"
+                if isinstance(manifest_id, str) and manifest_id:
+                    inventory["inventory_id"] = "INV-" + uuid.uuid4().hex[:16].upper()
+                    inventory["inventory_sha256"] = canonical_sha256({
+                        key: value for key, value in inventory.items() if key != "inventory_sha256"
+                    })
         else:
             revision = 1
             revision_path = revision_root / "inventory_revision_0001.json"
+            if isinstance(manifest_id, str) and manifest_id:
+                inventory["inventory_id"] = "INV-" + uuid.uuid4().hex[:16].upper()
+                inventory["inventory_sha256"] = canonical_sha256({
+                    key: value for key, value in inventory.items() if key != "inventory_sha256"
+                })
         if not revision_path.exists():
             _write_json(revision_path, inventory)
         revision_markdown_path = revision_root / f"inventory_revision_{revision:04d}.md"
@@ -2645,6 +2669,8 @@ class ProjectPipeline:
         return {
             "status": "INVENTORY_READY",
             "project_run_id": run_id,
+            "inventory_id": inventory.get("inventory_id"),
+            "manifest_id": (inventory.get("provenance") or {}).get("manifest_id"),
             "inventory_revision": revision,
             "inventory_sha256": inventory["inventory_sha256"],
             "inventory_path": str(latest_path),
@@ -2660,6 +2686,10 @@ class ProjectPipeline:
         self, run_id: str, *, mode: str, selected_by: str, rationale: str,
         expected_inventory_sha256: str, target_ids: Sequence[str] = (),
         project_profile_path: str | Path | None = None,
+        selected_target_id: str | None = None,
+        candidate_set: Mapping[str, Any] | None = None,
+        selected_candidate_id: str | None = None,
+        expected_candidate_set_sha256: str | None = None,
     ) -> dict:
         """Append an explicit execution-scope Selection Record; never starts a Builder."""
         from .scientific_planning.structure_inventory import create_selection_record
@@ -2674,10 +2704,32 @@ class ProjectPipeline:
         revision_root.mkdir(parents=True, exist_ok=True)
         prior_revisions = sorted(revision_root.glob("selection_revision_*.json"))
         revision = int(prior_revisions[-1].stem.rsplit("_", 1)[-1]) + 1 if prior_revisions else 1
+        candidate_set_path = None
+        if candidate_set is not None:
+            from .scientific_planning.finite_cluster_candidates import validate_finite_cluster_candidate_set
+            validate_finite_cluster_candidate_set(candidate_set)
+            candidate_set_id = str(candidate_set.get("candidate_set_id") or "")
+            if not candidate_set_id:
+                raise ValueError("CandidateSet has no official candidate_set_id")
+            candidate_root = self._run_root(run_id) / "structure_candidate_sets"
+            candidate_root.mkdir(parents=True, exist_ok=True)
+            candidate_file = candidate_root / f"{candidate_set_id}.json"
+            if candidate_file.exists():
+                existing_candidate_set = _load_json_mapping(candidate_file, label="persisted CandidateSet")
+                if existing_candidate_set != dict(candidate_set):
+                    raise ValueError("an existing immutable CandidateSet ID resolves to different content")
+            else:
+                _write_json(candidate_file, dict(candidate_set))
+            candidate_set_path = f"structure_candidate_sets/{candidate_set_id}.json"
         selection = create_selection_record(
             inventory, mode=mode, target_ids=target_ids,
             selected_by=selected_by, rationale=rationale,
             selection_revision=revision,
+            selected_target_id=selected_target_id,
+            candidate_set=candidate_set,
+            selected_candidate_id=selected_candidate_id,
+            expected_candidate_set_sha256=expected_candidate_set_sha256,
+            candidate_set_path=candidate_set_path,
         )
         revision_path = revision_root / f"selection_revision_{revision:04d}.json"
         _write_json(revision_path, selection)
@@ -2694,16 +2746,50 @@ class ProjectPipeline:
             for item in inventory["targets"] if item["target_id"] in selected
         ]
         self.store.event(run_id, None, "STRUCTURE_SELECTION_CONFIRMED", {
+            "selection_id": selection["selection_id"],
             "selection_revision": revision,
             "selection_sha256": selection["selection_sha256"],
+            "inventory_id": inventory.get("inventory_id"),
             "inventory_sha256": inventory["inventory_sha256"],
             "selected_target_ids": selection["selected_target_ids"],
+            "selected_candidate_id": selection.get("selected_candidate_id"),
+            "selected_candidate_sha256": selection.get("selected_candidate_sha256"),
+            "candidate_set_id": selection.get("candidate_set_id"),
+            "candidate_set_sha256": selection.get("candidate_set_sha256"),
             "excluded_target_ids": selection["excluded_target_ids"],
             "scientific_approval": "NOT_GRANTED_BY_SCOPE_SELECTION",
         })
+        manifest_path = self._run_root(run_id) / "manifest.json"
+        manifest = _load_json_mapping(manifest_path, label="Project Run Manifest")
+        manifest_sha = _sha256(manifest_path)
+        project_run_binding = None
+        if (
+            manifest.get("manifest_id") and inventory.get("inventory_id")
+            and selection.get("selection_id") and selection.get("selected_target_id")
+            and selection.get("selected_candidate_id")
+        ):
+            project_run_binding = {
+                "project_run_id": run_id,
+                "manifest": {
+                    "manifest_id": manifest["manifest_id"], "sha256": manifest_sha,
+                    "project_run_id": run_id,
+                },
+                "inventory": {
+                    "inventory_id": inventory["inventory_id"],
+                    "sha256": inventory["inventory_sha256"], "project_run_id": run_id,
+                    "selected_target_id": selection["selected_target_id"],
+                },
+                "selection": {
+                    "selection_id": selection["selection_id"],
+                    "sha256": selection["selection_sha256"], "project_run_id": run_id,
+                    "selected_target_id": selection["selected_target_id"],
+                    "selected_candidate_id": selection["selected_candidate_id"],
+                },
+            }
         return {
             "status": "SELECTION_RECORDED",
             "project_run_id": run_id,
+            "project_run_binding": project_run_binding,
             "selection_path": str(latest_path),
             "revision_path": str(revision_path),
             "selection": selection,
@@ -2789,6 +2875,27 @@ class ProjectPipeline:
             raise ValueError("Structure Inventory Task 1 planning input SHA does not match its immutable record")
 
         validate_selection_record(selection, inventory, current_manifest_sha256=manifest_sha)
+        candidate_set = None
+        if selection.get("candidate_selection_status") == "SELECTED":
+            candidate_path = (root / str(selection.get("candidate_set_path") or "")).resolve(strict=True)
+            try:
+                candidate_path.relative_to(root.resolve(strict=True))
+            except ValueError as exc:
+                raise ValueError("persisted CandidateSet path escapes its Project Run") from exc
+            candidate_set = _load_json_mapping(candidate_path, label="selected CandidateSet")
+            from .scientific_planning.finite_cluster_candidates import validate_finite_cluster_candidate_set
+            validate_finite_cluster_candidate_set(candidate_set)
+            if (
+                candidate_set.get("candidate_set_id") != selection.get("candidate_set_id")
+                or candidate_set.get("candidate_set_sha256") != selection.get("candidate_set_sha256")
+            ):
+                raise ValueError("persisted CandidateSet ID/SHA does not match the official Selection")
+            matches = [
+                row for row in candidate_set.get("geometry_candidates", [])
+                if isinstance(row, Mapping) and row.get("candidate_id") == selection.get("selected_candidate_id")
+            ]
+            if len(matches) != 1 or matches[0].get("candidate_sha256") != selection.get("selected_candidate_sha256"):
+                raise ValueError("persisted selected candidate ID/SHA does not match the official Selection")
 
         selection_root = root / "structure_selections"
         selection_revisions = sorted(selection_root.glob("selection_revision_*.json"))
@@ -2800,7 +2907,7 @@ class ProjectPipeline:
         if (not selection_revisions or not matching_selections
                 or matching_selections[-1] != selection_revisions[-1]):
             raise ValueError("latest Structure Selection pointer does not match the newest append-only Selection Record")
-        return {"inventory": inventory, "selection": selection}
+        return {"inventory": inventory, "selection": selection, "candidate_set": candidate_set}
 
     def _single_target_structure_selection_gate(
         self, run_id: str, *, expected_model_family: str | None = None,
