@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import time
+import uuid
 
 from .calculation_plan import CalculationPlan, compile_initial_tasks
 from .plan_compiler.compiler import (
@@ -1127,8 +1128,13 @@ class ProjectPipeline:
         return self.start_from_compilation(source, project_id=project_id,
                                            compilation=compilation, compiler=compiler)
 
-    def start_from_compilation(self, source_path: str | Path, *, project_id: str,
-                               compilation: CompilationResult, compiler: str) -> dict:
+    def start_from_compilation(
+        self, source_path: str | Path, *, project_id: str,
+        compilation: CompilationResult, compiler: str,
+        secondary_evidence_sources: Sequence[Mapping[str, Any]] = (),
+        data_analysis_api: Any | None = None,
+        data_analysis_project_root: str | Path | None = None,
+    ) -> dict:
         """Persist a compilation result; also used by the extracted-block E2E fixture."""
         source = Path(source_path).expanduser().resolve(strict=True)
         source_hash = _sha256(source)
@@ -1156,7 +1162,187 @@ class ProjectPipeline:
             "file_name": source.name, "size_bytes": source.stat().st_size,
             "sha256": source_hash, "compiler": compiler,
         })
-        run_id = self.lifecycle.create(project_id, manifest)
+
+        # Secondary sources must already exist in Data_analysis custody. This
+        # method verifies their registered bytes and requires caller-supplied
+        # document locators; it never registers or copies a second Artifact.
+        if isinstance(secondary_evidence_sources, (str, bytes)) or not isinstance(secondary_evidence_sources, Sequence):
+            raise ValueError("secondary_evidence_sources must be a sequence of Artifact/evidence declarations")
+        secondary_declarations, secondary_evidence, secondary_claims = [], [], []
+        if secondary_evidence_sources:
+            if source_type != "owner_intake":
+                raise ValueError("secondary Artifact evidence can be attached only to an Owner Intake Project Run")
+            if data_analysis_api is None or not callable(getattr(data_analysis_api, "resolve_artifact_path", None)):
+                raise ValueError("the Data_analysis resolve_artifact_path API is required for secondary sources")
+            if data_analysis_project_root is None:
+                raise ValueError("data_analysis_project_root is required for secondary Artifact custody verification")
+            workspace = Path(data_analysis_project_root).expanduser().resolve(strict=True)
+            if not workspace.is_dir():
+                raise ValueError("data_analysis_project_root must be an existing Data_analysis project")
+            existing_sources = manifest.get("evidence_sources", [])
+            existing_evidence = manifest.get("evidence", [])
+            existing_claims = manifest.get("claims", [])
+            if not isinstance(existing_sources, list) or not isinstance(existing_evidence, list) or not isinstance(existing_claims, list):
+                raise ValueError("Manifest evidence_sources, evidence and claims must be arrays")
+            source_ids = {str(x.get("source_id")) for x in existing_sources if isinstance(x, Mapping) and x.get("source_id")}
+            evidence_ids = {str(x.get("evidence_id")) for x in existing_evidence if isinstance(x, Mapping) and x.get("evidence_id")}
+            claim_ids = {str(x.get("claim_id")) for x in existing_claims if isinstance(x, Mapping) and x.get("claim_id")}
+            artifact_ids = set()
+            for index, declaration in enumerate(secondary_evidence_sources):
+                if not isinstance(declaration, Mapping):
+                    raise ValueError(f"secondary_evidence_sources[{index}] must be an object")
+                artifact_id = declaration.get("artifact_id")
+                if not isinstance(artifact_id, str) or not re.fullmatch(r"ART-[A-F0-9]{16}", artifact_id):
+                    raise ValueError(f"secondary_evidence_sources[{index}].artifact_id is not a registered Data_analysis Artifact ID")
+                if artifact_id in artifact_ids:
+                    raise ValueError(f"secondary Artifact is declared more than once: {artifact_id}")
+                artifact_ids.add(artifact_id)
+                record_path = workspace / "registry" / "artifacts" / f"{artifact_id}.json"
+                if record_path.is_symlink():
+                    raise ValueError(f"Data_analysis Artifact record must not be a symlink: {artifact_id}")
+                record_path = record_path.resolve(strict=True)
+                try:
+                    record_path.relative_to(workspace)
+                except ValueError as exc:
+                    raise ValueError("Data_analysis Artifact record resolves outside its project root") from exc
+                record = _load_json_mapping(record_path, label=f"Data_analysis Artifact {artifact_id}")
+                if record.get("artifact_id") != artifact_id:
+                    raise ValueError(f"Data_analysis Artifact record identity mismatch: {artifact_id}")
+                if record.get("custody_class") != "original_as_received":
+                    raise ValueError(f"secondary source {artifact_id} is not original_as_received custody")
+                if record.get("source_class") not in {
+                    "literature_document", "project_document", "owner_supplied_document",
+                    "external_reference", "other",
+                }:
+                    raise ValueError(f"secondary source {artifact_id} has an unsupported source_class")
+                original_name = record.get("original_name")
+                if (not isinstance(original_name, str) or not original_name.strip()
+                        or Path(original_name).name != original_name or "/" in original_name or "\\" in original_name):
+                    raise ValueError(f"secondary source {artifact_id} original_name is not a basename")
+                artifact_sha = str(record.get("sha256") or "").lower()
+                if not re.fullmatch(r"[0-9a-f]{64}", artifact_sha):
+                    raise ValueError(f"secondary source {artifact_id} has an invalid SHA-256")
+                size_bytes = record.get("size_bytes")
+                if isinstance(size_bytes, bool) or not isinstance(size_bytes, int) or size_bytes <= 0:
+                    raise ValueError(f"secondary source {artifact_id} has an invalid size_bytes")
+                if not isinstance(record.get("schema_version"), str) or not record["schema_version"].strip():
+                    raise ValueError(f"secondary source {artifact_id} has no Artifact schema_version")
+                if record.get("parse_status") not in {"not_attempted", "parsed", "partial", "failed", "unsupported"}:
+                    raise ValueError(f"secondary source {artifact_id} has an unsupported parse_status")
+                if record.get("quality_status") not in {"not_assessed", "pass", "warning", "fail", "pending"}:
+                    raise ValueError(f"secondary source {artifact_id} has an unsupported quality_status")
+                if record.get("analysis_eligibility") not in {
+                    "not_assessed", "eligible", "eligible_with_caveat", "ineligible", "pending_author_decision",
+                }:
+                    raise ValueError(f"secondary source {artifact_id} has an unsupported analysis_eligibility")
+                if record.get("use_status") not in {
+                    "undecided", "candidate", "used", "not_used", "pending_author_decision",
+                }:
+                    raise ValueError(f"secondary source {artifact_id} has an unsupported use_status")
+                relative = record.get("relative_path") or record.get("stored_relative_path") or record.get("received_relative_path")
+                if not isinstance(relative, str) or not relative.strip():
+                    raise ValueError(f"secondary source {artifact_id} has no relative custody path")
+                normalized_relative = relative.replace("\\", "/")
+                if normalized_relative.startswith("/") or ":" in normalized_relative.split("/", 1)[0] or any(part == ".." for part in normalized_relative.split("/")):
+                    raise ValueError(f"secondary source {artifact_id} has an unsafe custody path")
+                verified_path = Path(data_analysis_api.resolve_artifact_path(workspace, artifact_id)).resolve(strict=True)
+                try:
+                    verified_path.relative_to(workspace)
+                except ValueError as exc:
+                    raise ValueError("resolved secondary Artifact path escapes the Data_analysis project") from exc
+                if _sha256(verified_path) != artifact_sha or verified_path.stat().st_size != size_bytes:
+                    raise ValueError(f"secondary source {artifact_id} bytes do not match registered SHA/size")
+                evidence_items = declaration.get("evidence")
+                if not isinstance(evidence_items, list) or not evidence_items:
+                    raise ValueError(f"secondary source {artifact_id} requires explicit locator-bearing evidence entries")
+                source_id = "source-" + uuid.uuid4().hex[:16].upper()
+                while source_id in source_ids:
+                    source_id = "source-" + uuid.uuid4().hex[:16].upper()
+                source_ids.add(source_id)
+                source_uri = f"data-analysis://artifact/{artifact_id}"
+                secondary_declarations.append({
+                    "source_id": source_id, "source_type": "document",
+                    "sha256": artifact_sha, "source_uri": source_uri,
+                    "file_name": original_name, "artifact": deepcopy(record),
+                })
+                for evidence_index, evidence_item in enumerate(evidence_items):
+                    if not isinstance(evidence_item, Mapping):
+                        raise ValueError(f"{artifact_id}.evidence[{evidence_index}] must be an object")
+                    evidence_id = evidence_item.get("evidence_id")
+                    if not isinstance(evidence_id, str) or not evidence_id.strip() or evidence_id in evidence_ids:
+                        raise ValueError(f"{artifact_id}.evidence[{evidence_index}] needs a unique explicit evidence_id")
+                    source_locator = evidence_item.get("source")
+                    if not isinstance(source_locator, Mapping):
+                        raise ValueError(f"{artifact_id}.evidence[{evidence_index}] requires an explicit source locator")
+                    locator_keys = {"paragraph", "table", "page", "figure", "section"}
+                    present = locator_keys.intersection(source_locator)
+                    if len(present) != 1:
+                        raise ValueError("secondary locator must identify exactly one paragraph, table, page, figure or section")
+                    locator_kind = next(iter(present))
+                    locator_value = source_locator[locator_kind]
+                    if locator_kind in {"paragraph", "table", "page"}:
+                        if isinstance(locator_value, bool) or not isinstance(locator_value, int) or locator_value < 1:
+                            raise ValueError(f"secondary {locator_kind} locator must be a positive integer")
+                    elif not isinstance(locator_value, str) or not locator_value.strip():
+                        raise ValueError(f"secondary {locator_kind} locator must be a non-empty string")
+                    part = source_locator.get("part")
+                    if part is not None and (
+                        not isinstance(part, str) or not part.strip()
+                        or ".." in part.replace("\\", "/").split("/")
+                    ):
+                        raise ValueError("secondary source part must be a safe non-empty relative name")
+                    block_kind = evidence_item.get("block_kind")
+                    if not isinstance(block_kind, str) or not block_kind.strip():
+                        raise ValueError(f"{artifact_id}.evidence[{evidence_index}].block_kind is required")
+                    evidence_ids.add(evidence_id)
+                    item = {
+                        "evidence_id": evidence_id, "source_id": source_id,
+                        "source_type": "document", "source_sha256": artifact_sha,
+                        "source_uri": source_uri, "source": deepcopy(dict(source_locator)),
+                        "block_kind": block_kind.strip(),
+                    }
+                    if isinstance(evidence_item.get("text"), str) and evidence_item["text"]:
+                        item["text"] = evidence_item["text"]
+                    secondary_evidence.append(item)
+                    claim = evidence_item.get("claim")
+                    if claim is not None:
+                        if not isinstance(claim, Mapping) or not isinstance(claim.get("field"), str) or not claim["field"].strip() or "value" not in claim:
+                            raise ValueError(f"{artifact_id}.evidence[{evidence_index}].claim requires explicit field and value")
+                        claim_id = claim.get("claim_id") or ("claim-" + uuid.uuid4().hex[:16].upper())
+                        if not isinstance(claim_id, str) or not claim_id.strip() or claim_id in claim_ids:
+                            raise ValueError(f"secondary evidence claim_id is missing or duplicated: {claim_id!r}")
+                        claim_ids.add(claim_id)
+                        claim_record = {
+                            "claim_id": claim_id, "field": claim["field"],
+                            "label": str(claim.get("label") or claim["field"]),
+                            "value": deepcopy(claim["value"]), "status": "requires_confirmation",
+                            "evidence_id": evidence_id, "evidence_ids": [evidence_id],
+                            "source": deepcopy(dict(source_locator)),
+                            "source_type": "document", "source_sha256": artifact_sha,
+                            "source_uri": source_uri,
+                        }
+                        if isinstance(claim.get("context"), Mapping):
+                            claim_record["context"] = deepcopy(dict(claim["context"]))
+                        if isinstance(claim.get("source_text"), str):
+                            claim_record["source_text"] = claim["source_text"]
+                        secondary_claims.append(claim_record)
+            manifest["evidence_sources"] = [*existing_sources, *secondary_declarations]
+            manifest["evidence"] = [*existing_evidence, *secondary_evidence]
+            manifest["claims"] = [*existing_claims, *secondary_claims]
+
+        manifest_id = "MAN-" + uuid.uuid4().hex[:16].upper()
+        run_id = "project-" + uuid.uuid4().hex[:16]
+        manifest["manifest_id"] = manifest_id
+        manifest["project_run_id"] = run_id
+        provenance = manifest.get("provenance")
+        provenance = dict(provenance) if isinstance(provenance, Mapping) else {}
+        provenance.update({
+            "manifest_id": manifest_id, "project_run_id": run_id,
+            "source_type": source_type, "primary_source_sha256": source_hash,
+            "secondary_source_ids": [item["source_id"] for item in secondary_declarations],
+        })
+        manifest["provenance"] = provenance
+        self.lifecycle.create(project_id, manifest, project_run_id=run_id)
         root = self._run_root(run_id)
         root.mkdir(parents=True, exist_ok=False)
         source_copy = root / "source" / source.name
