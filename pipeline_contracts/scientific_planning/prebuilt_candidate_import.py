@@ -483,13 +483,31 @@ def prepare_prebuilt_candidate_import(
         raise ValueError("imported extxyz embedded producer provenance must be an object")
     if atoms.info.get("pipeline_finite_cluster_state") != "IDEALIZED_UNRELAXED_NOT_APPROVED":
         raise ValueError("imported structure is not explicitly IDEALIZED_UNRELAXED_NOT_APPROVED")
+    embedded_refs = embedded_provenance.get("source_evidence_refs")
+    candidate_set_refs = source_candidate_set.get("source_evidence_refs")
+    if not isinstance(embedded_refs, list) or not isinstance(candidate_set_refs, list):
+        raise ValueError("imported extxyz / CandidateSet source EvidenceRefs must be explicit arrays")
+    embedded_refs_by_id: dict[str, dict[str, Any]] = {}
+    for item in embedded_refs:
+        if not isinstance(item, Mapping) or not isinstance(item.get("evidence_id"), str):
+            raise ValueError("imported extxyz provenance contains an invalid EvidenceRef")
+        evidence_id = str(item["evidence_id"])
+        if evidence_id in embedded_refs_by_id:
+            raise ValueError("imported extxyz provenance contains duplicate EvidenceRef IDs")
+        embedded_refs_by_id[evidence_id] = dict(item)
+    candidate_refs_valid = all(
+        isinstance(item, Mapping)
+        and isinstance(item.get("evidence_id"), str)
+        and embedded_refs_by_id.get(str(item["evidence_id"])) == dict(item)
+        for item in candidate_set_refs
+    )
     if (embedded_provenance.get("candidate_set_id") != candidate_set_id
             or embedded_provenance.get("candidate_set_sha256") != candidate_set_sha
             or embedded_provenance.get("selected_candidate_id") != candidate_id
             or embedded_provenance.get("composition") != expected_composition
             or embedded_provenance.get("scientific_approval") is not False
             or embedded_provenance.get("seed_status") != "IDEALIZED_UNRELAXED_NOT_APPROVED"
-            or embedded_provenance.get("source_evidence_refs") != source_candidate_set.get("source_evidence_refs")):
+            or not candidate_refs_valid):
         raise ValueError("imported extxyz embedded candidate/CandidateSet/EvidenceRef identity is inconsistent")
 
     receipt_path, receipt_uri, receipt_rel, receipt_bytes = _readonly_source_file(
