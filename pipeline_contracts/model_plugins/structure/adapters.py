@@ -21,6 +21,286 @@ from .core import (
 )
 
 
+
+
+def _fragment_first_operation_descriptors() -> list[dict[str, Any]]:
+    """Operation declarations owned by the existing structure plugin route.
+
+    These are planning contracts only. They deliberately remain PLANNABLE_ONLY
+    until an adapter, licensed dependency, platform and scope-specific validation
+    are registered and verified on the integration baseline.
+    """
+    rows = [
+        ("discover_standard_structure_sources", "source_discovery", "cod_source_discovery",
+         "COD bounded structure discovery", ["source_search_evidence"], "source_artifact_refs", "artifact_reference_collection",
+         "application/vnd.pipeline.artifact-reference-collection+json",
+         "COD discovery adapter is being developed separately; it is not integrated on this base.",
+         ["COD REST API"]),
+        ("resolve_source_artifacts", "source_artifact_resolution", "data_analysis_ase_source_resolver",
+         "Data_analysis Artifact API + ASE", ["source_artifact_refs"], "resolved_sources", "structure_collection",
+         "application/vnd.pipeline.structure-collection+json",
+         "The Artifact resolver and verified structure read-back are not yet wired into the ModelRecipe DAG executor.",
+         ["Data_analysis Artifact API", "ASE"]),
+        ("extract_source_fragments", "fragment_extraction", "molsimplify_fragment_adapter",
+         "molSimplify fragment extraction adapter", ["resolved_sources"], "fragments", "fragment_collection",
+         "application/vnd.pipeline.fragment-collection+json",
+         "molSimplify extraction and stable source-atom/anchor/donor provenance are not yet integrated.",
+         ["molSimplify"]),
+        ("assemble_fragment_topology", "fragment_assembly", "stk_fragment_topology_adapter",
+         "stk BuildingBlock / TopologyGraph adapter", ["fragments"], "assembled_seeds", "structure_collection",
+         "application/vnd.pipeline.structure-collection+json",
+         "The STK coordination topology adapter is pending provider integration; PR #84 is a separate Draft branch.",
+         ["stk"]),
+        ("generate_multi_start_configurations", "initial_configuration_search", "deterministic_multi_start_adapter",
+         "deterministic placement ensemble adapter", ["assembled_seeds"], "placements", "placement_ensemble",
+         "application/vnd.pipeline.placement-ensemble+json",
+         "No bounded, provenance-preserving multi-start operation is registered on this base.",
+         []),
+        ("audit_declared_invariants", "invariant_contract", "structure_invariant_auditor",
+         "declared topology/geometry invariant auditor", ["assembled_seeds"], "invariant_contract", "invariant_contract",
+         "application/vnd.pipeline.invariant-contract+json",
+         "A reusable independent invariant-audit adapter is not registered on this base.",
+         []),
+        ("run_constrained_global_exploration", "global_geometry_search", "ase_constrained_global_search",
+         "ASE MinimaHopping / BasinHopping adapter", ["placements", "invariant_contract"],
+         "exploration_candidates", "structure_collection", "application/vnd.pipeline.structure-collection+json",
+         "ASE search integration and an applicable physical calculator/constraint validation are not verified for the requested coordination chemistry.",
+         ["ASE", "compatible physical calculator"]),
+        ("optimize_local_geometry", "geometry_optimization", "ase_calculator_geometry_optimizer",
+         "ASE local optimizer + compatible calculator adapter", ["exploration_candidates"],
+         "optimized_candidates", "structure_collection", "application/vnd.pipeline.structure-collection+json",
+         "No compatible, scope-verified calculator adapter is registered for this generic coordination-complex route.",
+         ["ASE", "compatible physical calculator"]),
+        ("validate_candidate_geometry", "geometry_validation", "independent_geometry_validator",
+         "independent geometry validator", ["optimized_candidates"], "geometry_reports", "validation_report_collection",
+         "application/vnd.pipeline.validation-report-collection+json",
+         "The generic per-candidate geometry validator is not registered on this base.",
+         []),
+        ("validate_candidate_topology", "topology_validation", "independent_topology_validator",
+         "coordination graph validator", ["optimized_candidates"], "topology_reports", "validation_report_collection",
+         "application/vnd.pipeline.validation-report-collection+json",
+         "The generic topology validator that checks declared coordination edges and atom provenance is not registered on this base.",
+         []),
+        ("cluster_topology_consistent_candidates", "candidate_clustering", "topology_aware_candidate_clusterer",
+         "topology-aware graph / aligned-geometry clusterer", ["geometry_reports", "topology_reports", "optimized_candidates"],
+         "candidate_clusters", "candidate_cluster_collection", "application/vnd.pipeline.candidate-cluster-collection+json",
+         "No registered topology-aware duplicate clustering operation is available on this base.",
+         []),
+        ("package_review_candidates", "candidate_packaging", "existing_review_candidate_adapter",
+         "existing Review / Approval lifecycle adapter", ["candidate_clusters"], "review_packages", "review_candidate_package_collection",
+         "application/vnd.pipeline.review-candidate-package-collection+json",
+         "The existing project-specific Review/Approval lifecycle has no verified generic ModelRecipe package adapter on this base.",
+         ["existing Review / Approval lifecycle"]),
+    ]
+    required_limit_fields = {
+        "discover_standard_structure_sources": ["max_records"],
+        "resolve_source_artifacts": ["max_sources"],
+        "extract_source_fragments": ["max_fragments"],
+        "assemble_fragment_topology": ["max_seed_candidates"],
+        "generate_multi_start_configurations": ["max_placements"],
+        "audit_declared_invariants": ["max_constraints"],
+        "run_constrained_global_exploration": ["max_candidates", "max_iterations"],
+        "optimize_local_geometry": ["max_candidates", "max_steps"],
+        "validate_candidate_geometry": ["max_candidates"],
+        "validate_candidate_topology": ["max_candidates"],
+        "cluster_topology_consistent_candidates": ["max_candidates"],
+        "package_review_candidates": ["max_candidates"],
+    }
+    validator_operations = {
+        "discover_standard_structure_sources": "validate_source_evidence",
+        "resolve_source_artifacts": "validate_source_structure_provenance",
+        "extract_source_fragments": "validate_fragment_atom_provenance",
+        "assemble_fragment_topology": "validate_coordination_topology",
+        "generate_multi_start_configurations": "validate_initial_placement_constraints",
+        "audit_declared_invariants": "validate_invariant_contract",
+        "run_constrained_global_exploration": "validate_global_search_receipt",
+        "optimize_local_geometry": "validate_optimization_receipt",
+        "validate_candidate_geometry": "validate_geometry_report_lineage",
+        "validate_candidate_topology": "validate_topology_report_lineage",
+        "cluster_topology_consistent_candidates": "validate_cluster_provenance",
+        "package_review_candidates": "validate_review_candidate_package",
+    }
+    input_types = {
+        "source_search_evidence": "source_evidence_ref",
+        "source_artifact_refs": "registered_artifact_reference",
+        "resolved_sources": "structure_collection",
+        "fragments": "fragment_collection",
+        "assembled_seeds": "structure_collection",
+        "placements": "placement_ensemble",
+        "invariant_contract": "invariant_contract",
+        "exploration_candidates": "structure_collection",
+        "optimized_candidates": "structure_collection",
+        "geometry_reports": "validation_report_collection",
+        "topology_reports": "validation_report_collection",
+        "candidate_clusters": "candidate_cluster_collection",
+        "energy_evaluations": "energy_evaluation_collection",
+    }
+    provenance_requirements = {
+        "discover_standard_structure_sources": [
+            "source_evidence_ref_ids", "query_filter_value_sha256",
+            "source_database_record_id", "source_artifact_sha256",
+        ],
+        "resolve_source_artifacts": [
+            "source_artifact_object_id", "source_artifact_sha256",
+            "parser_name_version", "normalized_structure_sha256",
+            "readback_validation_report_sha256", "atom_inventory",
+        ],
+        "extract_source_fragments": [
+            "source_artifact_object_id", "source_artifact_sha256",
+            "source_atom_ids", "fragment_atom_ids", "source_to_fragment_atom_id_map",
+            "anchor_atom_ids", "donor_atom_ids", "fragment_internal_connectivity",
+            "fragment_graph_sha256",
+        ],
+        "assemble_fragment_topology": [
+            "parent_fragment_ids", "source_to_assembled_atom_id_maps",
+            "preserved_fragment_internal_edges", "approved_coordination_edges",
+            "anchor_atom_ids", "donor_atom_ids", "assembly_transform_ids",
+            "assembled_graph_sha256",
+        ],
+        "generate_multi_start_configurations": [
+            "parent_seed_id", "placement_id", "recipe_sha256", "deterministic_random_seed",
+            "rigid_body_transform", "preserved_constraints_sha256", "output_structure_sha256",
+        ],
+        "audit_declared_invariants": [
+            "input_structure_sha256", "invariant_policy_ref", "invariant_ids",
+            "validator_version", "per_invariant_results", "audit_receipt_sha256",
+        ],
+        "run_constrained_global_exploration": [
+            "input_ensemble_sha256", "search_algorithm_version", "deterministic_random_seed",
+            "max_candidates", "max_iterations", "calculator_capability_ref",
+            "constraint_set_sha256", "search_receipt_sha256",
+        ],
+        "optimize_local_geometry": [
+            "input_structure_sha256", "output_structure_sha256",
+            "calculator_capability_ref", "method_fingerprint_sha256",
+            "charge", "multiplicity", "convergence_status", "optimization_receipt_sha256",
+        ],
+        "validate_candidate_geometry": [
+            "input_structure_sha256", "validator_id_version",
+            "geometry_check_ids", "per_check_results", "violations",
+            "validation_report_sha256",
+        ],
+        "validate_candidate_topology": [
+            "input_structure_sha256", "expected_graph_sha256", "candidate_graph_sha256",
+            "source_to_candidate_atom_id_map", "expected_coordination_edges",
+            "observed_coordination_edges", "validation_report_sha256",
+        ],
+        "cluster_topology_consistent_candidates": [
+            "candidate_structure_sha256s", "canonical_graph_hashes",
+            "geometry_alignment_method", "geometry_similarity_threshold",
+            "cluster_assignments", "retained_candidate_ids", "clustering_receipt_sha256",
+        ],
+        "package_review_candidates": [
+            "recipe_sha256", "candidate_ids", "source_artifact_sha256s",
+            "construction_receipt_sha256s", "validation_report_sha256s",
+            "candidate_approval_status", "review_package_sha256",
+        ],
+    }
+    descriptors: list[dict[str, Any]] = []
+    for operation_id, operation_type, provider_id, provider, inputs, output_name, data_type, format_id, reason, dependencies in rows:
+        validator_operation_id = validator_operations[operation_id]
+        descriptors.append({
+            "schema_version": "1.0.0",
+            "capability_id": f"structure.fragment_first.{operation_id}",
+            "capability_version": "1.0.0",
+            "operation_id": operation_id,
+            "operation_version": "1.0.0",
+            "operation_type": operation_type,
+            "provider_id": provider_id,
+            "provider": provider,
+            "model_families": ["COORDINATION_COMPLEX"],
+            "supported_elements": {"status": "NOT_ASSESSED", "elements": []},
+            "geometry_types": [],
+            "geometry_applicability_status": "NOT_ASSESSED",
+            "platform_applicability_status": "NOT_ASSESSED",
+            "input_contract": [
+                {
+                    "input_name": name,
+                    "data_type": input_types[name],
+                    "accepted_data_types": (
+                        ["registered_artifact_reference", "artifact_reference_collection"]
+                        if name == "source_artifact_refs" else [input_types[name]]
+                    ),
+                    "required": True,
+                }
+                for name in inputs
+            ],
+            "output_contract": [{
+                "output_name": output_name,
+                "data_type": data_type,
+                "format_id": format_id,
+                "schema_version": "1.0.0",
+                "validator_operation_id": validator_operation_id,
+                "validator_status": "NOT_REGISTERED",
+                "provenance_requirements": provenance_requirements[operation_id],
+            }],
+            "dependencies": [
+                {"name": item, "version": "unknown", "required": True, "status": "NOT_VERIFIED"}
+                for item in dependencies
+            ],
+            "source_evidence_refs": [],
+            "source_evidence_status": "NOT_PINNED",
+            "license_status": "NOT_VERIFIED",
+            "applicability_status": "NOT_ASSESSED",
+            "platforms": ["NOT_ASSESSED"],
+            "invariants": [],
+            "limits": {"status": "NOT_DECLARED; operation is not executable"},
+            "required_limit_fields": required_limit_fields[operation_id],
+            "known_failure_modes": ["PROVIDER_NOT_INTEGRATED", "SCOPE_NOT_VERIFIED"],
+            "integration_status": "PLANNABLE_ONLY",
+            "execution_status": "PLANNABLE_ONLY",
+            "reason": reason,
+        })
+    descriptors.append({
+        "schema_version": "1.0.0",
+        "capability_id": "structure.fragment_first.evaluate_physical_energy",
+        "capability_version": "1.0.0",
+        "operation_id": "evaluate_physical_energy",
+        "operation_version": "1.0.0",
+        "operation_type": "energy_evaluation",
+        "provider_id": "unresolved_physical_calculator",
+        "provider": "No registered applicable calculator",
+        "model_families": ["COORDINATION_COMPLEX"],
+        "supported_elements": {"status": "NOT_ASSESSED", "elements": []},
+        "geometry_types": [],
+        "geometry_applicability_status": "NOT_ASSESSED",
+        "platform_applicability_status": "NOT_ASSESSED",
+        "input_contract": [
+            {"input_name": "optimized_candidates", "data_type": "structure_collection", "required": True},
+            {"input_name": "geometry_reports", "data_type": "validation_report_collection", "required": True},
+            {"input_name": "topology_reports", "data_type": "validation_report_collection", "required": True},
+            {"input_name": "method_electronic_state_evidence", "data_type": "source_evidence_ref", "accepted_data_types": ["source_evidence_ref"], "required": True},
+        ],
+        "output_contract": [{
+            "output_name": "energy_evaluations",
+            "data_type": "energy_evaluation_collection",
+            "format_id": "application/vnd.pipeline.energy-evaluation-collection+json",
+            "schema_version": "1.0.0",
+            "validator_operation_id": "validate_energy_evaluation_receipt",
+            "validator_status": "NOT_REGISTERED",
+            "provenance_requirements": [
+                "input_structure_sha256", "calculator_capability_ref",
+                "calculator_version", "method_fingerprint_sha256", "charge", "multiplicity",
+                "energy_value", "energy_unit", "convergence_status",
+                "calculation_receipt_sha256",
+            ],
+        }],
+        "dependencies": [{"name": "scope-verified calculator", "version": "unknown", "required": True, "status": "NOT_VERIFIED"}],
+        "source_evidence_refs": [],
+        "source_evidence_status": "NOT_PINNED",
+        "license_status": "NOT_VERIFIED",
+        "applicability_status": "NOT_ASSESSED",
+        "platforms": ["NOT_ASSESSED"],
+        "invariants": [],
+        "limits": {"status": "NOT_DECLARED"},
+        "known_failure_modes": ["NO_VERIFIED_CALCULATOR"],
+        "integration_status": "NOT_REGISTERED",
+        "execution_status": "UNAVAILABLE",
+        "reason": "No physical calculator is verified for the requested system/method/environment; energy evaluation and energy ranking are not scheduled.",
+    })
+    return descriptors
+
+
 def plugin_routes() -> dict[str, dict[str, Any]]:
     """Return capability routes without silently substituting another algorithm."""
     import importlib.util
@@ -85,7 +365,39 @@ def plugin_routes() -> dict[str, dict[str, Any]]:
             "entrypoint": "build_neb_initial_path",
             "dependencies": ["ase"],
         },
+        "coordination complex / fragment workflow": {
+            "status": "PLANNABLE_ONLY",
+            "plugin_id": "model_recipe_fragment_workflow",
+            "provider": "existing ModelRecipe operation DAG contracts",
+            "entrypoint": None,
+            "dependencies": [],
+            "reason": "The fragment-first workflow is described by registered PLANNABLE_ONLY operation contracts; provider adapters and the DAG executor are not integrated on this base.",
+            "operations": _fragment_first_operation_descriptors(),
+        },
     }
+
+
+def structure_operation_descriptors(model_type: str | None = None) -> list[dict[str, Any]]:
+    """Query typed operation declarations from the existing structure plugin routes."""
+    routes = plugin_routes()
+    selected = []
+    if model_type is None:
+        route_values = routes.values()
+    else:
+        key = str(model_type).strip()
+        aliases = {
+            "COORDINATION_COMPLEX": "coordination complex / fragment workflow",
+            "COORDINATION": "coordination complex / fragment workflow",
+        }
+        route = routes.get(aliases.get(key.upper(), key))
+        route_values = [route] if isinstance(route, Mapping) else []
+    for route in route_values:
+        if not isinstance(route, Mapping):
+            continue
+        operations = route.get("operations")
+        if isinstance(operations, list):
+            selected.extend(dict(item) for item in operations if isinstance(item, Mapping))
+    return selected
 
 
 def get_model_plugin_route(model_type: str) -> dict[str, Any]:

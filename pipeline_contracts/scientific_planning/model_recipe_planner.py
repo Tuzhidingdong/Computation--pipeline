@@ -12,6 +12,11 @@ from typing import Any
 from .bundle import canonical_sha256, seal_object
 from .contracts import PLANNING_SCHEMA_VERSION, validate_object
 from .decision_policy import evidence_gap
+from .model_recipe_dag import (
+    MODEL_RECIPE_DAG_VERSION,
+    build_fragment_first_steps,
+    validate_model_recipe_dag,
+)
 
 
 _INPUT_SCHEMA = "manifest-planning-input/v1"
@@ -22,7 +27,7 @@ _CONFIRMED = {
 _MODEL_TYPES = {
     "MOLECULE", "CONFORMER", "CRYSTAL", "SURFACE", "SLAB", "ADSORPTION",
     "INTERFACE", "EXPLICIT_SOLVENT", "IMPLICIT_SOLVATION_CONTEXT",
-    "TRANSITION_STATE_PATH", "FINITE_CLUSTER",
+    "TRANSITION_STATE_PATH", "FINITE_CLUSTER", "COORDINATION_COMPLEX",
 }
 _MODEL_TYPE_ALIASES = {
     "MOLECULAR": "MOLECULE", "FINITE_MOLECULE": "MOLECULE",
@@ -34,6 +39,9 @@ _MODEL_TYPE_ALIASES = {
     "CLUSTER": "FINITE_CLUSTER", "METAL_CLUSTER": "FINITE_CLUSTER",
     "FINITE_METAL_CLUSTER": "FINITE_CLUSTER", "ATOM_CLUSTER": "FINITE_CLUSTER",
     "FINITE_ATOM_CLUSTER": "FINITE_CLUSTER",
+    "COORDINATION": "COORDINATION_COMPLEX",
+    "COORDINATION_COMPLEX_MODEL": "COORDINATION_COMPLEX",
+    "METAL_COMPLEX": "COORDINATION_COMPLEX",
 }
 _ROUTE_LABELS = {
     "MOLECULE": "molecule/conformer",
@@ -47,6 +55,7 @@ _ROUTE_LABELS = {
     "IMPLICIT_SOLVATION_CONTEXT": "implicit solvation",
     "TRANSITION_STATE_PATH": "transition-state initial path",
     "FINITE_CLUSTER": "finite metal cluster",
+    "COORDINATION_COMPLEX": "coordination complex / fragment workflow",
 }
 _PLUGIN_IDS = {
     "molecule/conformer": "rdkit_conformer",
@@ -56,6 +65,7 @@ _PLUGIN_IDS = {
     "explicit solvation": "packmol_explicit_solvent",
     "transition-state initial path": "ase_neb_idpp",
     "finite metal cluster": "ase_finite_metal_cluster",
+    "coordination complex / fragment workflow": "model_recipe_fragment_workflow",
 }
 _OPERATION_IDS = {
     "MOLECULE": "build_molecule_conformer_from_smiles",
@@ -101,7 +111,11 @@ _REQUIRED_PARAMETERS = {
 }
 _CONTAINER_VALUE_FIELDS = {
     "composition", "chemical_composition", "formula", "topology", "connectivity",
-    "bonding", "coordination_topology", "box", "endpoint_context", "idpp",
+    "bonding", "coordination_topology", "metal_core_topology", "metal_site_assignment",
+    "ligand_identity", "ligand_identities", "ligand_protonation", "protonation_state",
+    "ligand_denticity", "donor_atom_ids", "donor_atoms", "coordination_mode", "oxidation_state",
+    "geometry_type", "method_fingerprint",
+    "box", "endpoint_context", "idpp",
     "validation", "source_artifact_ref", "slab_artifact_ref", "solute_artifact_ref",
     "initial_artifact_ref", "final_artifact_ref", "adsorbate", "solvents",
 }
@@ -117,6 +131,8 @@ _BUILDER_PARAMETER_FIELDS = {
     "number_of_images", "endpoint_context", "idpp", "validation",
     "optimize", "force_field", "target_site", "phase_or_termination",
     "coverage_or_composition",
+    "metal_site_assignment", "metal_core_topology", "ligand_identity", "ligand_protonation",
+    "ligand_denticity", "donor_atom_ids", "coordination_mode", "oxidation_state",
     "shape", "element", "lattice_constant_angstrom", "vacuum_angstrom",
     "number_of_shells", "p", "q", "r", "length", "cutoff",
     "surfaces", "surface_energies_ev_angstrom2", "target_atom_count",
@@ -151,6 +167,16 @@ _SCIENTIFIC_FIELD_ALIASES = {
     "multiplicity": {"multiplicity", "spin_multiplicity"},
     "spin_label": {"spin_label", "spin_state"},
     "constraints": {"constraint", "constraints", "model_constraints"},
+    "metal_site_assignment": {"metal_site_assignment", "metal_sites", "metal_site_ids"},
+    "metal_core_topology": {"metal_core_topology", "core_topology", "metal_topology"},
+    "ligand_identity": {"ligand_identity", "ligand_identities", "ligand_ids"},
+    "ligand_protonation": {"ligand_protonation", "protonation", "protonation_state"},
+    "ligand_denticity": {"ligand_denticity", "denticity"},
+    "donor_atom_ids": {"donor_atom_ids", "donor_atoms", "donor_atom_selection"},
+    "coordination_mode": {"coordination_mode", "bridging_or_terminal", "bridging_terminal"},
+    "oxidation_state": {"oxidation_state", "metal_oxidation_state"},
+    "geometry_type": {"geometry_type", "coordination_geometry", "molecular_geometry"},
+    "method_fingerprint": {"method_fingerprint", "calculation_method_fingerprint"},
 }
 
 
@@ -729,6 +755,72 @@ def plan_model_recipe_from_context(
             decision_records.append(record)
             decision_proposals.append(proposal)
 
+    coordination_values: dict[str, Any] = {}
+    coordination_value_sources: dict[str, list[dict]] = {}
+    if model_type == "COORDINATION_COMPLEX":
+        coordination_fields = (
+            ("metal_site_assignment", "model_recipe.metal_site_assignment",
+             "Which source-backed metal-site assignment represents the intended coordination core?"),
+            ("metal_core_topology", "model_recipe.metal_core_topology",
+             "Which source-backed metal-core topology is scientifically intended?"),
+            ("ligand_identity", "model_recipe.ligand_identity",
+             "Which ligand identity is intended for this coordination model?"),
+            ("ligand_protonation", "model_recipe.ligand_protonation",
+             "Which ligand protonation state is intended?"),
+            ("ligand_denticity", "model_recipe.ligand_denticity",
+             "Which ligand denticity is intended?"),
+            ("donor_atom_ids", "model_recipe.donor_atom_ids",
+             "Which source-identified donor atom IDs are intended?"),
+            ("coordination_mode", "model_recipe.coordination_mode",
+             "Which coordination mode (for example, bridging or terminal) is intended?"),
+            ("oxidation_state", "model_recipe.oxidation_state",
+             "Which metal oxidation-state assignment is intended?"),
+            ("geometry_type", "model_recipe.geometry_type",
+             "Which coordination geometry is intended?"),
+            ("method_fingerprint", "model_recipe.method_fingerprint",
+             "Which fully specified calculation-method fingerprint is intended for any physical energy evaluation?"),
+        )
+        for field_name, subject, question in coordination_fields:
+            value, options, _ = _unique_confirmed(fields, field_name)
+            approved_value, selected_options = apply_approval(subject, options)
+            if approved_value is not None:
+                value = approved_value
+                approved_record = approved_by_subject.get(subject)
+                source = [{
+                    "parameter_path": field_name,
+                    "source_kind": "APPROVED_DECISION",
+                    "decision_id": str(approved_record["decision_id"]),
+                    "evidence_ids": [
+                        str(item["evidence_id"])
+                        for item in (approved_record.get("source_evidence_refs") or [])
+                        if item.get("evidence_id")
+                    ],
+                    "value_sha256": canonical_sha256(value),
+                }]
+                coordination_value_sources[field_name] = source
+            elif len(options) == 1:
+                selected = options[0]
+                value = deepcopy(selected["value"])
+                refs = selected.get("evidence_refs") or []
+                coordination_value_sources[field_name] = [{
+                    "parameter_path": field_name,
+                    "source_kind": "MANIFEST_EVIDENCE",
+                    "evidence_ids": [str(item["evidence_id"]) for item in refs],
+                    "value_sha256": canonical_sha256(value),
+                }]
+            elif len(options) > 1:
+                record, proposal = _decision_proposal(
+                    field_path=subject,
+                    options=options,
+                    project_run_id=project_run_id,
+                    question=question,
+                )
+                decision_records.append(record)
+                decision_proposals.append(proposal)
+                value = None
+            if value is not None:
+                coordination_values[field_name] = deepcopy(value)
+
     params: dict[str, Any] = {}
     parameter_sources: dict[str, list[dict]] = {}
     if model_type == "FINITE_CLUSTER":
@@ -857,6 +949,8 @@ def plan_model_recipe_from_context(
                 parameter_sources["target_atom_count"] = deepcopy(composition_source_refs)
     route: dict = {}
     required_capabilities: list[dict] = []
+    rejected_capabilities: list[dict] = []
+    dag_plan_result: dict[str, Any] | None = None
     operation = None
     plugin_id = "unresolved"
     route_status = "IMPLEMENTATION_GAP"
@@ -865,40 +959,53 @@ def plan_model_recipe_from_context(
         route_status = str(route.get("status") or "UNSUPPORTED").upper()
         operation = _OPERATION_IDS.get(model_type) or route.get("entrypoint")
         plugin_id = str(route.get("plugin_id") or _PLUGIN_IDS.get(_ROUTE_LABELS.get(model_type, "")) or "unresolved")
-        required_capabilities.append({
-            "capability_id": f"structure_builder.{model_type.casefold()}",
-            "model_type": model_type,
-            "provider": route.get("provider"),
-            "entrypoint": operation,
-            "route_status": route_status,
-            "reason": route.get("reason"),
-        })
-        if finite_cluster_composition_unsupported:
-            route_status = "UNSUPPORTED_FOR_REQUESTED_ALLOY_COMPOSITION"
-            implementation_gaps.append(evidence_gap(
-                "FINITE_CLUSTER_ALLOY_ORDERING_UNAVAILABLE", "model_recipe.composition",
-                "The registered ASE Builder is available only for unary isolated clusters; it cannot assign multi-element alloy sites.",
-                "Use a verified alloy-ordering tool only after its callable API and approved chemical-ordering inputs are available.",
-                evidence_refs,
-            ))
-        elif route_status in {"UNSUPPORTED", "NOT_SUPPORTED", "TOOL_UNAVAILABLE", "MISSING"}:
-            unavailable_code = (
-                "FINITE_CLUSTER_BUILDER_UNAVAILABLE"
-                if model_type == "FINITE_CLUSTER" else "MODEL_BUILDER_UNAVAILABLE"
-            )
-            implementation_gaps.append(evidence_gap(
-                unavailable_code, "model_recipe.plugin_id",
-                str(route.get("reason") or f"No registered Pipeline builder is available for {model_type}."),
-                "This is a software capability gap; no scientific decision or manual coordinate entry is requested.",
-                evidence_refs,
-            ))
-        elif route_status in {"NOT_INTEGRATED", "IMPLEMENTATION_GAP", "PLANNABLE_ONLY"}:
-            implementation_gaps.append(evidence_gap(
-                "MODEL_BUILDER_NOT_INTEGRATED", "model_recipe.plugin_id",
-                str(route.get("reason") or f"The selected builder route for {model_type} is not integrated into the Pipeline."),
-                "Integrate or select a licensed, compatible builder; do not treat this as a scientific choice.",
-                evidence_refs,
-            ))
+        if model_type == "COORDINATION_COMPLEX":
+            # This route is a typed multi-operation plan, not a single Builder.
+            # Capability selection occurs below against descriptors owned by the
+            # existing ModelPluginRegistry; pending providers remain plan-only.
+            if route_status in {"UNSUPPORTED", "NOT_SUPPORTED", "TOOL_UNAVAILABLE", "MISSING"}:
+                implementation_gaps.append(evidence_gap(
+                    "COORDINATION_FRAGMENT_WORKFLOW_UNAVAILABLE",
+                    "model_recipe.plugin_id",
+                    str(route.get("reason") or "The existing registry has no coordination-complex fragment workflow route."),
+                    "Register the required operation descriptors through the existing structure plugin route; do not provide guessed coordinates.",
+                    evidence_refs,
+                ))
+        else:
+            required_capabilities.append({
+                "capability_id": f"structure_builder.{model_type.casefold()}",
+                "model_type": model_type,
+                "provider": route.get("provider"),
+                "entrypoint": operation,
+                "route_status": route_status,
+                "reason": route.get("reason"),
+            })
+            if finite_cluster_composition_unsupported:
+                route_status = "UNSUPPORTED_FOR_REQUESTED_ALLOY_COMPOSITION"
+                implementation_gaps.append(evidence_gap(
+                    "FINITE_CLUSTER_ALLOY_ORDERING_UNAVAILABLE", "model_recipe.composition",
+                    "The verified ASE Builder constructs unary isolated clusters only; it cannot assign multi-element alloy sites.",
+                    "Use a verified alloy-ordering route only after its callable API and approved site-ordering inputs are available.",
+                    evidence_refs,
+                ))
+            elif route_status in {"UNSUPPORTED", "NOT_SUPPORTED", "TOOL_UNAVAILABLE", "MISSING"}:
+                unavailable_code = (
+                    "FINITE_CLUSTER_BUILDER_UNAVAILABLE"
+                    if model_type == "FINITE_CLUSTER" else "MODEL_BUILDER_UNAVAILABLE"
+                )
+                implementation_gaps.append(evidence_gap(
+                    unavailable_code, "model_recipe.plugin_id",
+                    str(route.get("reason") or f"No registered Pipeline builder is available for {model_type}."),
+                    "This is a software capability gap; no scientific decision or manual coordinate entry is requested.",
+                    evidence_refs,
+                ))
+            elif route_status in {"NOT_INTEGRATED", "IMPLEMENTATION_GAP", "PLANNABLE_ONLY"}:
+                implementation_gaps.append(evidence_gap(
+                    "MODEL_BUILDER_NOT_INTEGRATED", "model_recipe.plugin_id",
+                    str(route.get("reason") or f"The selected builder route for {model_type} is not integrated into the Pipeline."),
+                    "Integrate or select a licensed, compatible builder; do not treat this as a scientific choice.",
+                    evidence_refs,
+                ))
 
     missing_parameters = _required_parameter_gaps(model_type or "", params, evidence_refs)
     evidence_gaps.extend(missing_parameters)
@@ -939,10 +1046,196 @@ def plan_model_recipe_from_context(
             found = next((x["evidence_refs"] for x in options if _equivalent(x["value"], value)), [])
             electronic_refs.extend(ref for ref in found if ref["evidence_id"] not in {r["evidence_id"] for r in electronic_refs})
 
+    if model_type == "COORDINATION_COMPLEX":
+        composition_is_normalized = (
+            isinstance(composition, Mapping) and bool(composition)
+            and all(
+                isinstance(symbol, str) and symbol.strip()
+                and isinstance(count, int) and not isinstance(count, bool) and count > 0
+                for symbol, count in composition.items()
+            )
+        )
+        topology_has_vertices = (
+            isinstance(topology, Mapping)
+            and any(isinstance(topology.get(key), list) and bool(topology.get(key))
+                    for key in ("vertices", "nodes", "atoms"))
+        )
+        topology_has_edges = (
+            isinstance(topology, Mapping)
+            and any(isinstance(topology.get(key), list) and bool(topology.get(key))
+                    for key in ("edges", "coordination_edges", "bonds"))
+        )
+        topology_is_explicit = topology_has_vertices and topology_has_edges
+        if not composition_is_normalized:
+            evidence_gaps.append(evidence_gap(
+                "COORDINATION_COMPOSITION_NOT_SOURCE_BACKED",
+                "model_recipe.composition",
+                "A normalized element -> positive-integer atom-count inventory is not uniquely confirmed by linked source EvidenceRefs.",
+                "Attach the source-backed atom inventory or an approved existing DecisionRecord; a formula string is not a normalized atom inventory.",
+                evidence_refs,
+            ))
+        if not topology_is_explicit:
+            evidence_gaps.append(evidence_gap(
+                "COORDINATION_TOPOLOGY_NOT_SOURCE_BACKED",
+                "model_recipe.topology",
+                "The source-backed topology does not contain both explicit vertex/atom identities and edge/bond connectivity.",
+                "Attach a source-backed coordination graph or approve one of the evidence-backed graph alternatives; coordinates are not a substitute for topology.",
+                evidence_refs,
+            ))
+
+        operation_descriptors = route.get("operations")
+        rejected_registry_routes: list[dict] = []
+        if not isinstance(operation_descriptors, list):
+            try:
+                from .plugin_registry import MODEL_PLUGIN_REGISTRY
+                query_result = MODEL_PLUGIN_REGISTRY.query_operations("COORDINATION_COMPLEX")
+                operation_descriptors = query_result.get("selected", [])
+                rejected_registry_routes = query_result.get("rejected", [])
+            except Exception as exc:
+                operation_descriptors = []
+                implementation_gaps.append(evidence_gap(
+                    "MODEL_RECIPE_OPERATION_REGISTRY_UNAVAILABLE",
+                    "model_recipe.construction_steps",
+                    f"The existing ModelPluginRegistry operation catalogue could not be queried: {type(exc).__name__}: {exc}",
+                    "Restore the existing registry facade; no manual coordinates or custom provider names are requested.",
+                    evidence_refs,
+                ))
+        rejected_capabilities.extend(rejected_registry_routes)
+
+        coordination_parameters: dict[str, Any] = {}
+        coordination_parameter_sources: dict[str, list[dict]] = {}
+        if isinstance(composition, Mapping) and composition:
+            coordination_parameters["composition"] = deepcopy(dict(composition))
+            decision = approved_by_subject.get("model_recipe.composition")
+            if decision:
+                coordination_parameter_sources["composition"] = [{
+                    "parameter_path": "composition",
+                    "source_kind": "APPROVED_DECISION",
+                    "decision_id": str(decision["decision_id"]),
+                    "evidence_ids": [
+                        str(item["evidence_id"]) for item in (decision.get("source_evidence_refs") or [])
+                        if item.get("evidence_id")
+                    ],
+                    "value_sha256": canonical_sha256(composition),
+                }]
+            elif composition_refs:
+                coordination_parameter_sources["composition"] = [{
+                    "parameter_path": "composition",
+                    "source_kind": "MANIFEST_EVIDENCE",
+                    "evidence_ids": [str(item["evidence_id"]) for item in composition_refs],
+                    "value_sha256": canonical_sha256(composition),
+                }]
+        if isinstance(topology, Mapping) and topology:
+            coordination_parameters["topology"] = deepcopy(dict(topology))
+            decision = approved_by_subject.get("model_recipe.topology")
+            if decision:
+                coordination_parameter_sources["topology"] = [{
+                    "parameter_path": "topology",
+                    "source_kind": "APPROVED_DECISION",
+                    "decision_id": str(decision["decision_id"]),
+                    "evidence_ids": [
+                        str(item["evidence_id"]) for item in (decision.get("source_evidence_refs") or [])
+                        if item.get("evidence_id")
+                    ],
+                    "value_sha256": canonical_sha256(topology),
+                }]
+            elif topology_refs:
+                coordination_parameter_sources["topology"] = [{
+                    "parameter_path": "topology",
+                    "source_kind": "MANIFEST_EVIDENCE",
+                    "evidence_ids": [str(item["evidence_id"]) for item in topology_refs],
+                    "value_sha256": canonical_sha256(topology),
+                }]
+        for field_name, value in coordination_values.items():
+            if field_name == "method_fingerprint":
+                continue
+            coordination_parameters[field_name] = deepcopy(value)
+            coordination_parameter_sources[field_name] = deepcopy(coordination_value_sources.get(field_name, []))
+
+        include_source_discovery = not bool(input_artifact_refs or source_artifact_refs)
+        operation_parameters = {"assemble_fragment_topology": coordination_parameters}
+        operation_parameter_sources = {
+            "assemble_fragment_topology": [
+                item for rows in coordination_parameter_sources.values() for item in rows
+            ]
+        }
+        method_fingerprint = coordination_values.get("method_fingerprint")
+        if isinstance(method_fingerprint, Mapping):
+            operation_parameters["evaluate_physical_energy"] = {
+                "method_fingerprint": deepcopy(dict(method_fingerprint)),
+            }
+            operation_parameter_sources["evaluate_physical_energy"] = deepcopy(
+                coordination_value_sources.get("method_fingerprint", [])
+            )
+        if include_source_discovery and composition_is_normalized:
+            # Element filters are a lossless projection of the confirmed count
+            # map. No ligand name, SMARTS, donor pattern or topology is invented.
+            required_elements = sorted(str(symbol) for symbol in composition)
+            operation_parameters["discover_standard_structure_sources"] = {
+                "required_elements": required_elements,
+            }
+            operation_parameter_sources["discover_standard_structure_sources"] = [{
+                "parameter_path": "required_elements",
+                "source_kind": "MANIFEST_EVIDENCE",
+                "evidence_ids": [str(item["evidence_id"]) for item in composition_refs],
+                "value_sha256": canonical_sha256(required_elements),
+            }]
+
+        dag_plan_result = build_fragment_first_steps(
+            operation_descriptors=operation_descriptors if isinstance(operation_descriptors, list) else [],
+            source_artifact_refs=input_artifact_refs + source_artifact_refs,
+            source_evidence_refs=evidence_refs,
+            parameter_values=operation_parameters,
+            parameter_sources=operation_parameter_sources,
+            decision_blocked=bool(decision_proposals),
+            evidence_blocked=(
+                bool(evidence_gaps)
+                or not composition_is_normalized
+                or not topology_is_explicit
+            ),
+            include_discovery=include_source_discovery,
+            requested_elements=list(composition) if composition_is_normalized else [],
+            geometry_type=(
+                str(coordination_values["geometry_type"])
+                if isinstance(coordination_values.get("geometry_type"), str) else None
+            ),
+            platform=(
+                str(planning_input.get("execution_platform") or planning_input.get("platform"))
+                if planning_input.get("execution_platform") or planning_input.get("platform") else None
+            ),
+            method_context_confirmed=(
+                isinstance(method_fingerprint, Mapping)
+                and bool(coordination_value_sources.get("method_fingerprint"))
+                and isinstance(charge, int) and not isinstance(charge, bool)
+                and isinstance(multiplicity, int) and not isinstance(multiplicity, bool)
+                and multiplicity > 0 and bool(electronic_refs)
+            ),
+            method_evidence_ids=list(dict.fromkeys(
+                [
+                    str(identifier)
+                    for source in coordination_value_sources.get("method_fingerprint", [])
+                    for identifier in source.get("evidence_ids", [])
+                ] + [str(item["evidence_id"]) for item in electronic_refs]
+            )),
+        )
+        required_capabilities = list(dag_plan_result.get("required_capabilities") or [])
+        rejected_capabilities.extend(dag_plan_result.get("rejected_capabilities") or [])
+        implementation_gaps.extend(dag_plan_result.get("implementation_gaps") or [])
+        implementation_gaps.append(evidence_gap(
+            "MODEL_RECIPE_DAG_EXECUTOR_NOT_INTEGRATED",
+            "model_recipe.construction_steps",
+            "The existing structure-generation adapter cannot yet resolve typed STEP_OUTPUT bindings, fan-out/fan-in dataflow or per-step DAG receipts.",
+            "Integrate the typed DAG executor and Artifact materialization adapter before any multi-operation Recipe is executable.",
+            evidence_refs,
+        ))
+        route_status = "PLANNABLE_ONLY"
+
     recipe = None
     if model_type is not None and not (len(model_type_options) > 1):
         construction_steps = []
-        if (
+        if model_type == "COORDINATION_COMPLEX":
+            construction_steps = list((dag_plan_result or {}).get("construction_steps") or [])
+        elif (
             operation and not implementation_gaps
             and not (model_type == "FINITE_CLUSTER" and (decision_proposals or evidence_gaps))
         ):
@@ -964,11 +1257,11 @@ def plan_model_recipe_from_context(
             recipe_status = "READY_FOR_REVIEW"
 
         body = {
-            "schema_version": PLANNING_SCHEMA_VERSION,
+            "schema_version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" else PLANNING_SCHEMA_VERSION,
             "recipe_id": "",
             "model_type": model_type,
             "plugin_id": plugin_id,
-            "plugin_version": "1.0.0",
+            "plugin_version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" else "1.0.0",
             "input_artifact_refs": input_artifact_refs,
             "source_artifact_refs": source_artifact_refs,
             "target_definition": {
@@ -1013,6 +1306,17 @@ def plan_model_recipe_from_context(
                     "topology_status": "NOT_EVALUATED_BY_FINITE_CLUSTER_BUILDER",
                     "builder_parameter_evidence_refs": deepcopy(parameter_sources),
                 } if model_type == "FINITE_CLUSTER" else {}),
+                **({
+                    "workflow_profile": "FRAGMENT_FIRST_COORDINATION_COMPLEX",
+                    "energy_evaluation_status": (dag_plan_result or {}).get("energy_evaluation_status", "NOT_SCHEDULED"),
+                    "dag_execution_adapter_status": (dag_plan_result or {}).get("dag_execution_adapter_status", "NOT_INTEGRATED"),
+                    "selected_capabilities": deepcopy(required_capabilities),
+                    "rejected_capabilities": deepcopy(rejected_capabilities),
+                    "candidate_state": "UNAPPROVED; existing Review/Approval lifecycle required",
+                    "requested_geometry_type": coordination_values.get("geometry_type"),
+                    "execution_platform": planning_input.get("execution_platform") or planning_input.get("platform"),
+                    "planner_execution_policy": "PLAN_ONLY; no Builder, optimizer, calculator, Artifact registration or approval is invoked",
+                } if model_type == "COORDINATION_COMPLEX" else {}),
             },
             "source_evidence_refs": evidence_refs,
             "decision_records": decision_records,
@@ -1020,7 +1324,7 @@ def plan_model_recipe_from_context(
             "status": recipe_status,
             "provenance": {
                 "source_evidence_refs": evidence_refs,
-                "generated_by": {"component_id": "pipeline.model_recipe_planner", "version": "1.0.0"},
+                "generated_by": {"component_id": "pipeline.model_recipe_planner", "version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" else "1.0.0"},
                 "transform_sha256": canonical_sha256(planning_input),
             },
         }
@@ -1034,6 +1338,11 @@ def plan_model_recipe_from_context(
         )
         try:
             validate_object(recipe, "ModelRecipe")
+            if model_type == "COORDINATION_COMPLEX":
+                validate_model_recipe_dag(
+                    recipe,
+                    capability_descriptors=operation_descriptors,
+                )
         except (TypeError, ValueError) as exc:
             return {
                 "status": "BLOCKED", "model_recipe": None,
@@ -1045,10 +1354,11 @@ def plan_model_recipe_from_context(
                 )],
                 "implementation_gaps": implementation_gaps,
                 "required_capabilities": required_capabilities,
+                "rejected_capabilities": rejected_capabilities,
                 "provenance": {
                     "project_id": project_id, "project_run_id": project_run_id,
                     "manifest_sha256": manifest_sha256, "frozen_docx_sha256": frozen_docx_sha256,
-                    "planner": "pipeline.model_recipe_planner/1.0.0",
+                    "planner": f"pipeline.model_recipe_planner/{MODEL_RECIPE_DAG_VERSION if model_type == 'COORDINATION_COMPLEX' else '1.0.0'}",
                 },
             }
 
@@ -1075,6 +1385,7 @@ def plan_model_recipe_from_context(
         "evidence_gaps": evidence_gaps,
         "implementation_gaps": implementation_gaps,
         "required_capabilities": required_capabilities,
+        "rejected_capabilities": rejected_capabilities,
         "provenance": {
             "project_id": project_id,
             "project_run_id": project_run_id,
@@ -1083,7 +1394,7 @@ def plan_model_recipe_from_context(
             "source_evidence_refs": evidence_refs,
             "pipeline_decision_ids": [item["decision_id"] for item in decision_records],
             "builder_derived_data": "NONE; no builder is invoked by this planner",
-            "planner": "pipeline.model_recipe_planner/1.0.0",
+            "planner": f"pipeline.model_recipe_planner/{MODEL_RECIPE_DAG_VERSION if model_type == 'COORDINATION_COMPLEX' else '1.0.0'}",
             "planning_input_sha256": canonical_sha256(planning_input),
         },
     }
