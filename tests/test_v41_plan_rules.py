@@ -4,20 +4,33 @@ from projects.corr_dft_v4_1.plan_rules import audit_v41_plan, apply_v41_audit, c
 
 
 class V41PlanRulesTests(unittest.TestCase):
-    def test_known_orientation_and_spin_count_ambiguities_block_execution(self):
-        result = audit_v41_plan({})
-        self.assertEqual({item["code"] for item in result}, {
-            "WP1_ORIENTATION_SCOPE_UNRESOLVED", "WP1_FRAGMENT_SPIN_COUNT_MISMATCH"
-        })
+    def test_profile_fragment_spin_counts_reconcile_and_only_orientation_scope_blocks(self):
+        profile = load_v41_profile()
+        wp1 = profile["tasks"]["WP1"]
+        detailed_candidate_count = sum(
+            len(multiplicities)
+            for multiplicities in wp1["isolated_fragment_spin_candidates"].values()
+        )
+        self.assertEqual(detailed_candidate_count, 6)
+        self.assertEqual(wp1["isolated_fragment_spin_candidate_count"], detailed_candidate_count)
+        self.assertEqual(wp1["summary_fragment_single_point_count"], detailed_candidate_count)
+        self.assertNotIn(
+            "WP1_FRAGMENT_SPIN_COUNT_MISMATCH",
+            {item["code"] for item in profile["known_blockers"]},
+        )
+
+        result = audit_v41_plan({}, profile=profile)
+        self.assertEqual(
+            {item["code"] for item in result},
+            {"WP1_ORIENTATION_SCOPE_UNRESOLVED"},
+        )
         self.assertTrue(all(item["blocks_execution"] for item in result))
 
-    def test_orientation_resolution_alone_does_not_silently_resolve_spin_count(self):
+    def test_reconciled_profile_needs_no_fragment_spin_resolution(self):
         result = audit_v41_plan({"confirmed_resolutions": {
             "wp1_orientation_scope": "per_catalyst",
-            "wp1_fragment_spin_count_resolution": "retain_all_six",
         }})
-        self.assertEqual(len(result), 1)
-        self.assertEqual(result[0]["code"], "WP1_FRAGMENT_SPIN_COUNT_MISMATCH")
+        self.assertEqual(result, [])
 
     def test_owner_can_explicitly_retain_all_six_candidates(self):
         result = confirm_v41_resolutions(
@@ -56,7 +69,11 @@ class V41PlanRulesTests(unittest.TestCase):
                     "compilation_status":"BLOCKED"}
         result = apply_v41_audit(original)
         self.assertEqual(result["diagnostics"][0]["code"], "SOURCE_CONFLICT")
-        self.assertEqual(len(result["diagnostics"]), 3)
+        self.assertEqual(len(result["diagnostics"]), 2)
+        self.assertEqual(
+            {item["code"] for item in result["diagnostics"]},
+            {"SOURCE_CONFLICT", "WP1_ORIENTATION_SCOPE_UNRESOLVED"},
+        )
         self.assertEqual(result["compilation_status"], "BLOCKED")
 
 
