@@ -22,7 +22,7 @@ import urllib.parse
 import urllib.request
 
 SCHEMA_VERSION = "component_plan/1.0.0"
-COMPILER_VERSION = "pipeline.semantic_component_plan/1.1.0"
+COMPILER_VERSION = "pipeline.semantic_component_plan/1.0.0"
 _OPERATION_WHITELIST = frozenset({
     "discover_standard_structure_sources",
     "resolve_source_artifacts",
