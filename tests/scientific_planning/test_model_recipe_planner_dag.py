@@ -154,7 +154,7 @@ def test_planner_builds_source_backed_fan_out_fan_in_recipe_without_claiming_exe
     assert all(item["execution_status"] == "PLANNABLE_ONLY" for item in steps.values())
     assert all(item["execution_policy"]["mode"] == "PLAN_ONLY" for item in steps.values())
     assert any(
-        item["code"] == "MODEL_RECIPE_DAG_EXECUTOR_NOT_INTEGRATED"
+        item["code"] == "FRAGMENT_FIRST_PROVIDER_SCOPE_NOT_VERIFIED"
         for item in result["implementation_gaps"]
     )
     assert result["model_recipe"]["validation_contract"]["energy_evaluation_status"] == "NOT_SCHEDULED_NO_VERIFIED_CALCULATOR"
@@ -232,7 +232,7 @@ def test_v11_executor_refuses_before_provider_call_or_output_directory_creation(
     with patch("pipeline_contracts.scientific_planning.structure_generation_adapter.MODEL_PLUGIN_REGISTRY.invoke") as invoke:
         execution = execute_model_recipe(recipe, output_dir=output_dir)
 
-    assert execution["status"] == IMPLEMENTATION_GAP
-    assert execution["diagnostics"][0]["code"] == "MODEL_RECIPE_DAG_EXECUTOR_NOT_INTEGRATED"
+    assert execution["status"] == "TOOL_UNAVAILABLE"
+    assert execution["diagnostics"][0]["code"] == "OPERATION_NOT_VERIFIED"
     assert not output_dir.exists()
     invoke.assert_not_called()
