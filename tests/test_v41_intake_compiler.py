@@ -954,7 +954,8 @@ def test_owner_intake_project_run_reaches_finite_cluster_candidate_planner_after
         assert target["target_id"] in selected_ids, target
         formula_ref = next(
             item for item in target["source_evidence_refs"]
-            if "field=systems.Cu-20.cluster.formula" in item["locator"]["value"]
+            if item["locator"]["kind"] == "field"
+            and item["locator"]["value"].startswith("systems.Cu-20.cluster.formula@line=")
         )
         operation_ids = payload["available_operation_ids"]
         assert "build_finite_metal_cluster" in operation_ids, operation_ids
