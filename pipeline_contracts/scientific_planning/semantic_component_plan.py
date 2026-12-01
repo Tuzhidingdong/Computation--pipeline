@@ -833,15 +833,62 @@ def compile_component_plan(
     # unresolved profile_overlay record when the exact Profile is supplied
     # separately with its verified SHA.
     semantic_planning_input = deepcopy(dict(planning_input))
+    semantic_provenance = semantic_planning_input.get("provenance")
+    if isinstance(semantic_provenance, Mapping):
+        semantic_provenance = deepcopy(dict(semantic_provenance))
+        field_provenance = semantic_provenance.pop("field_provenance", None)
+        if isinstance(field_provenance, Mapping):
+            semantic_provenance["field_provenance_summary"] = {
+                "record_count": len(field_provenance),
+                "note": "Full field provenance remains in the retained Task 1 planning input; source SHA and canonical EvidenceRefs are supplied separately.",
+            }
+        semantic_planning_input["provenance"] = semantic_provenance
+
     unresolved_rows = semantic_planning_input.get("unresolved_or_unmapped")
     if isinstance(unresolved_rows, list):
-        semantic_planning_input["unresolved_or_unmapped"] = [
-            item for item in unresolved_rows
-            if not (
-                isinstance(item, Mapping)
-                and item.get("source_manifest_path") == "profile_overlay"
-            )
-        ]
+        compact_unresolved = []
+        for item in unresolved_rows:
+            if not isinstance(item, Mapping):
+                compact_unresolved.append({
+                    "source_manifest_path": "unresolved_or_unmapped",
+                    "reason": "A non-mapping unresolved value was retained in the full Task 1 planning input.",
+                    "raw_value_omitted": True,
+                })
+                continue
+            source_path = str(item.get("source_manifest_path") or "")
+            if source_path in {
+                "profile_overlay", "profile_field_provenance", "profile_reconciliation",
+            }:
+                continue
+            raw_value = item.get("raw_value")
+            raw_mapping = raw_value if isinstance(raw_value, Mapping) else {}
+            compact = {
+                "source_manifest_path": source_path,
+                "reason": deepcopy(item.get("reason")),
+                "evidence_ids": deepcopy(
+                    item.get("evidence_ids")
+                    if item.get("evidence_ids") is not None
+                    else raw_mapping.get("evidence_ids", [])
+                ),
+                "raw_value_omitted": "raw_value" in item,
+            }
+            for key in (
+                "field_path", "field", "status", "schema_status",
+                "blocks_execution", "object_sha256",
+            ):
+                value = item.get(key, raw_mapping.get(key))
+                if value is not None:
+                    compact[key] = deepcopy(value)
+            source = item.get("source", raw_mapping.get("source"))
+            if isinstance(source, Mapping):
+                compact["source"] = {
+                    key: deepcopy(source[key])
+                    for key in ("file", "line", "record", "section", "figure", "page")
+                    if source.get(key) is not None
+                }
+            compact_unresolved.append(compact)
+        semantic_planning_input["unresolved_or_unmapped"] = compact_unresolved
+
     semantic_inventory = {
         "schema_version": inventory.get("schema_version"),
         "project_id": inventory.get("project_id"),
