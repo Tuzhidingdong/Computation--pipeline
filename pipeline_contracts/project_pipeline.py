@@ -2982,10 +2982,16 @@ class ProjectPipeline:
                 "status": "AWAITING_INDEPENDENT_VALIDATION",
                 "candidate_results": candidate_results,
                 "model_type": recipe.get("model_family") or recipe.get("model_type"),
+                "model_type": recipe.get("model_family") or recipe.get("model_type"),
                 "model_recipe_id": recipe.get("recipe_id"),
                 "model_recipe_sha256": recipe_sha,
                 "data_analysis_project_root": str(artifact_root),
                 "planning_bundle_id": planning.get("bundle_id"),
+                "planning_bundle_sha256": planning.get("bundle_sha256"),
+                "manifest_planning_input_path": planning_flow.get("planning_input_path"),
+                "manifest_planning_input_sha256": planning_flow.get("planning_input_sha256"),
+                "structure_inventory_sha256": scope_gate.get("structure_inventory_sha256"),
+                "structure_selection_sha256": scope_gate.get("structure_selection_sha256"),
                 "planning_bundle_sha256": planning.get("bundle_sha256"),
                 "manifest_sha256": manifest_sha,
                 "structure_inventory_sha256": scope_gate.get("structure_inventory_sha256"),
@@ -3743,9 +3749,18 @@ class ProjectPipeline:
                 + ", ".join(missing_ids)
             )
         selected_refs = [refs_by_id[evidence_id] for evidence_id in selected_evidence_ids]
+        evidence_stage = self.lifecycle.stage(run_id, "EVIDENCE_REVIEW")
+        expected_source_type = str(evidence_stage.get("outputs", {}).get("evidence_review_source_type") or (
+            "owner_intake" if isinstance(self.lifecycle.manifest(run_id).get("intake_source"), Mapping) else "document"
+        ))
+        expected_source_sha = str(evidence_stage.get("outputs", {}).get("evidence_review_source_sha256") or "").lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", expected_source_sha):
+            raise ValueError("same-Run Evidence Review has no retained source SHA-256")
         for ref in selected_refs:
-            if not ref.get("source_sha256") or not ref.get("source_type"):
-                raise ValueError("approval EvidenceRef must retain source_type and source_sha256")
+            if (not ref.get("source_sha256") or not ref.get("source_type")
+                    or str(ref.get("source_type")) != expected_source_type
+                    or str(ref.get("source_sha256")).lower() != expected_source_sha):
+                raise ValueError("approval EvidenceRef does not bind the exact same-Run retained source type/SHA-256")
 
         artifact_ref = candidate.get("artifact_ref")
         if not isinstance(artifact_ref, Mapping):
@@ -3983,6 +3998,7 @@ class ProjectPipeline:
         # validation receipt remain byte-identical to what the owner approved.
         context_path_value = freeze_stage["outputs"].get("approval_context_path")
         if context_path_value:
+            context_file_sha = str(freeze_stage["outputs"].get("approval_context_file_sha256") or "").lower()
             raw_context_path = Path(context_path_value).expanduser()
             if raw_context_path.is_symlink():
                 raise ValueError("immutable model approval context must not be a symlink")
