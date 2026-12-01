@@ -45,8 +45,21 @@ def _comment(value: Any) -> str:
     return text.strip()
 
 
+def _jsonable(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {str(key): _jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(item) for item in value]
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    raise TypeError(f"schema metadata is not JSON-compatible: {type(value).__name__}")
+
+
 def _json_text(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return json.dumps(
+        _jsonable(value), ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False,
+    )
 
 
 def _field_entries(schema_pack: Any) -> list[dict[str, Any]]:
@@ -94,9 +107,10 @@ def _field_entries(schema_pack: Any) -> list[dict[str, Any]]:
         else:
             names = (
                 "type", "description", "description_zh", "unit", "allowed_values", "enum",
-                "constraints", "validation", "items", "scope_dimensions", "applicability",
-                "applicability_predicate", "applies_when", "stage", "missing_behavior",
-                "owner_confirmation_required", "object_schema", "object_schema_status", "schema",
+                "constraints", "validation", "items", "items_type", "scope_dimensions",
+                "applicability", "applicability_predicate", "applies_when", "stage", "target_stage",
+                "missing_behavior", "owner_confirmation_required", "evidence_policy",
+                "object_schema", "object_schema_status", "schema",
             )
             item = {name: getattr(raw, name) for name in names if hasattr(raw, name)}
         item["field_path"] = path
@@ -137,25 +151,32 @@ def _lookup_path(root: Any, path: str) -> tuple[bool, Any]:
 
 
 def _predicate_value(predicate: Any, task_context: Any, project_profile: Any) -> bool | None:
-    """Evaluate a small declarative predicate language; never execute pack code."""
+    """Evaluate the versioned pack's declarative all/any predicate contract."""
     if isinstance(predicate, bool):
         return predicate
     if not isinstance(predicate, Mapping):
-        raise ValueError("applicability predicates must use booleans or declarative mappings")
+        raise ValueError("applicability predicates must use declarative mappings")
 
-    if "all" in predicate:
-        values = [_predicate_value(item, task_context, project_profile) for item in predicate["all"]]
-        return False if False in values else (True if all(item is True for item in values) else None)
-    if "any" in predicate:
-        values = [_predicate_value(item, task_context, project_profile) for item in predicate["any"]]
+    if "all" in predicate or "any" in predicate:
+        operator = "all" if "all" in predicate else "any"
+        children = predicate[operator]
+        if not isinstance(children, (list, tuple)):
+            raise ValueError(f"applicability {operator} must be an array")
+        values = [_predicate_value(item, task_context, project_profile) for item in children]
+        if operator == "all":
+            return False if False in values else (True if all(item is True for item in values) else None)
         return True if True in values else (False if all(item is False for item in values) else None)
-    if "not" in predicate:
-        value = _predicate_value(predicate["not"], task_context, project_profile)
-        return None if value is None else not value
 
-    path = predicate.get("path", predicate.get("context_path", predicate.get("field")))
+    path = predicate.get("field_path", predicate.get("path", predicate.get("context_path")))
+    operator = predicate.get("operator")
+    if operator is None:
+        operator = next(
+            (name for name in ("equals", "not_equals", "in", "not_in", "exists", "not_exists")
+             if name in predicate),
+            None,
+        )
     if not isinstance(path, str) or not path:
-        raise ValueError("applicability predicate requires path/context_path")
+        raise ValueError("applicability predicate requires field_path")
     if path.startswith("task_context."):
         found, actual = _lookup_path(task_context, path[len("task_context."):])
     elif path.startswith("profile."):
@@ -164,21 +185,23 @@ def _predicate_value(predicate: Any, task_context: Any, project_profile: Any) ->
         found, actual = _lookup_path(task_context, path)
         if not found:
             found, actual = _lookup_path(project_profile, path)
+
+    if operator == "exists":
+        return found
+    if operator == "not_exists":
+        return not found
     if not found:
         return None
-
-    operators = [name for name in ("equals", "not_equals", "in", "exists") if name in predicate]
-    if len(operators) != 1:
-        raise ValueError("applicability predicate must declare exactly one comparison operator")
-    operator = operators[0]
-    expected = predicate[operator]
+    expected = predicate.get("value", predicate.get(operator))
     if operator == "equals":
         return actual == expected
     if operator == "not_equals":
         return actual != expected
     if operator == "in":
         return actual in expected if isinstance(expected, (list, tuple, set, frozenset)) else False
-    return (actual is not None) == bool(expected)
+    if operator == "not_in":
+        return actual not in expected if isinstance(expected, (list, tuple, set, frozenset)) else False
+    raise ValueError(f"unsupported applicability operator: {operator!r}")
 
 
 def _is_applicable(field: Mapping[str, Any], task_context: Any, profile: Any) -> bool:
@@ -194,47 +217,96 @@ def _is_applicable(field: Mapping[str, Any], task_context: Any, profile: Any) ->
     return _predicate_value(predicate, task_context, profile) is True
 
 
-def _expand_object_schemas(fields: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Expand only explicitly declared object members; retain pending schemas intact."""
+def _find_object_schema(schema_pack: Any, schema_id: str, schema_version: str) -> Any:
+    schemas = _get(schema_pack, "object_schemas", default=())
+    candidates = schemas.values() if isinstance(schemas, Mapping) else schemas
+    for candidate in candidates or ():
+        if (
+            _get(candidate, "schema_id") == schema_id
+            and _get(candidate, "schema_version") == schema_version
+        ):
+            return candidate
+    return None
+
+
+def _expand_object_schemas(
+    fields: Sequence[dict[str, Any]], schema_pack: Any
+) -> list[dict[str, Any]]:
+    """Expand members only from the exact, separately versioned object schema."""
     expanded: list[dict[str, Any]] = []
     known_paths = {item["field_path"] for item in fields}
 
-    def add_children(parent_path: str, schema: Any) -> bool:
-        properties = _get(schema, "properties")
-        if not isinstance(properties, Mapping) or not properties:
-            return False
-        for name, raw_child in sorted(properties.items(), key=lambda pair: str(pair[0])):
-            child_path = f"{parent_path}.{name}"
-            if child_path in known_paths:
-                continue
-            if not isinstance(raw_child, Mapping):
-                raise ValueError(f"object schema property {child_path!r} must be a mapping")
-            child = dict(raw_child)
-            child["field_path"] = child_path
-            child.setdefault("description", child.get("description", ""))
-            child.setdefault("type", "object" if "properties" in child else "string")
-            expanded.append(child)
-            known_paths.add(child_path)
-            if child["type"] == "object":
-                child_schema = child.get("object_schema", child.get("schema", child))
-                add_children(child_path, child_schema)
-        return True
-
     for field in fields:
-        if field["type"] not in {"object", "dict", "mapping"}:
+        field_type = field["type"]
+        ref = field.get("object_schema")
+        needs_object_schema = field_type == "object" or (
+            field_type == "array" and _get(field, "items_type") == "object"
+        )
+        if not needs_object_schema:
             expanded.append(field)
             continue
-        schema = field.get("object_schema", field.get("schema"))
-        if schema is None:
+
+        status = _get(ref, "status")
+        if status != "referenced":
             expanded.append(field)
             continue
-        had_properties = add_children(field["field_path"], schema)
+
+        schema_id = _get(ref, "schema_id")
+        schema_version = _get(ref, "schema_version")
+        object_schema = _find_object_schema(schema_pack, str(schema_id), str(schema_version))
+        if object_schema is None:
+            raise ValueError(
+                f"referenced object schema {schema_id!r}@{schema_version!r} is not present in the selected pack"
+            )
+
+        required = set(_get(object_schema, "required_fields", default=()) or ())
+        members = _get(object_schema, "fields", default=()) or ()
+        member_summaries: list[dict[str, Any]] = []
+        if field_type == "object":
+            for member in members:
+                member_name = _get(member, "field_path")
+                if not isinstance(member_name, str) or not member_name:
+                    raise ValueError(f"object schema {schema_id!r} contains an invalid member path")
+                child_path = f"{field['field_path']}.{member_name}"
+                member_summaries.append({
+                    "field_path": member_name,
+                    "type": _get(member, "type"),
+                    "description": _get(member, "description"),
+                    "unit": _get(member, "unit"),
+                    "allowed_values": _get(member, "allowed_values"),
+                    "constraints": _get(member, "constraints"),
+                    "required": member_name in required,
+                })
+                if child_path in known_paths:
+                    continue
+                child = {
+                    "field_path": child_path,
+                    "type": _get(member, "type"),
+                    "description": _get(member, "description"),
+                    "unit": _get(member, "unit"),
+                    "allowed_values": _get(member, "allowed_values"),
+                    "constraints": _get(member, "constraints"),
+                    "scope_dimensions": field.get("scope_dimensions", ()),
+                    "stage": field.get("target_stage", field.get("stage")),
+                    "missing_behavior": field.get("missing_behavior", "pending"),
+                    "owner_confirmation_required": field.get("owner_confirmation_required"),
+                    "__required_object_member__": member_name in required,
+                }
+                expanded.append(child)
+                known_paths.add(child_path)
+
         parent = dict(field)
-        parent["__object_container__"] = had_properties
+        parent["__object_container__"] = field_type == "object" and bool(members)
+        parent["__object_schema_summary__"] = {
+            "schema_id": schema_id,
+            "schema_version": schema_version,
+            "label": _get(object_schema, "label"),
+            "description": _get(object_schema, "description"),
+            "required_fields": sorted(required),
+            "members": member_summaries,
+        }
         expanded.append(parent)
 
-    # Schema-derived children may have been appended before their parent. Sorting
-    # restores a stable order while table emission handles parent-before-child.
     expanded.sort(key=lambda item: (item["field_path"].count("."), item["field_path"]))
     return expanded
 
@@ -263,8 +335,10 @@ def _placeholder(field: Mapping[str, Any]) -> str | None:
     if field_type.endswith("_array"):
         item_type = field_type[:-6]
     elif normal == "array":
-        items = _get(field, "items", default={})
-        item_type = _get(items, "type", default="value")
+        item_type = _get(field, "items_type")
+        if item_type is None:
+            items = _get(field, "items", default={})
+            item_type = _get(items, "type", default="value")
     else:
         item_type = None
     if item_type is not None:
