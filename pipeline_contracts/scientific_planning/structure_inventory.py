@@ -11,11 +11,13 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import re
+import uuid
 from typing import Any
 
 INVENTORY_SCHEMA_VERSION = "structure-inventory/v1"
 SELECTION_SCHEMA_VERSION = "structure-selection/v1"
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_OBJECT_ID = re.compile(r"^(?:MAN|INV|SEL)-[A-F0-9]{16}$")
 _NESTED_TARGET_KEYS = {
     "targets", "models", "fragments", "clusters", "states", "references",
     "reference_molecules", "adsorbed_states", "intermediates",
@@ -830,7 +832,19 @@ def validate_structure_inventory(inventory: Mapping[str, Any]) -> None:
     if (not isinstance(inventory.get("project_id"), str) or not inventory["project_id"].strip()
             or not isinstance(inventory.get("project_run_id"), str) or not inventory["project_run_id"].strip()):
         raise ValueError("Structure Inventory Project/Run identity is missing")
+    inventory_id = inventory.get("inventory_id")
+    if inventory_id is not None and (
+        not isinstance(inventory_id, str) or not _OBJECT_ID.fullmatch(inventory_id)
+        or not inventory_id.startswith("INV-")
+    ):
+        raise ValueError("Structure Inventory inventory_id is malformed")
     provenance = inventory.get("provenance")
+    manifest_id = provenance.get("manifest_id") if isinstance(provenance, Mapping) else None
+    if manifest_id is not None and (
+        not isinstance(manifest_id, str) or not _OBJECT_ID.fullmatch(manifest_id)
+        or not manifest_id.startswith("MAN-")
+    ):
+        raise ValueError("Structure Inventory Manifest ID is malformed")
     if not isinstance(provenance, Mapping):
         raise ValueError("Structure Inventory provenance is missing")
     for field in ("manifest_sha256", "project_profile_sha256", "task1_planning_input_sha256"):
@@ -849,15 +863,15 @@ def validate_structure_inventory(inventory: Mapping[str, Any]) -> None:
 
 
 def create_selection_record(
-    inventory: Mapping[str, Any],
-    *,
-    mode: str,
-    target_ids: Sequence[str] = (),
-    selected_by: str,
-    rationale: str,
-    selection_revision: int,
+    inventory: Mapping[str, Any], *, mode: str, target_ids: Sequence[str] = (),
+    selected_by: str, rationale: str, selection_revision: int,
+    selected_target_id: str | None = None,
+    candidate_set: Mapping[str, Any] | None = None,
+    selected_candidate_id: str | None = None,
+    expected_candidate_set_sha256: str | None = None,
+    candidate_set_path: str | None = None,
 ) -> dict:
-    """Create an explicit scope choice; this never approves scientific assumptions."""
+    """Record scope plus an optional immutable CandidateSet/candidate binding."""
     validate_structure_inventory(inventory)
     mode = str(mode or "").strip().upper()
     all_ids = [x["target_id"] for x in inventory["targets"]]
@@ -891,30 +905,94 @@ def create_selection_record(
         raise ValueError("selected_by is required")
     if not isinstance(rationale, str) or not rationale.strip():
         raise ValueError("rationale is required")
+    if selected_target_id is None and len(selected) == 1:
+        selected_target_id = selected[0]
+    if selected_target_id is not None and (
+        not isinstance(selected_target_id, str) or selected_target_id not in selected
+    ):
+        raise ValueError("selected_target_id must identify one selected Inventory target")
+
+    candidate_status, candidate_record = "NOT_SELECTED", None
+    normalized_path = None
+    if candidate_set is None:
+        if any(value is not None for value in (
+            selected_candidate_id, expected_candidate_set_sha256, candidate_set_path,
+        )):
+            raise ValueError("candidate ID, CandidateSet SHA and path require candidate_set")
+    else:
+        if len(selected) != 1 or not selected_target_id:
+            raise ValueError("candidate selection must bind exactly one selected target")
+        if not isinstance(selected_candidate_id, str) or not selected_candidate_id.strip():
+            raise ValueError("selected_candidate_id is required with candidate_set")
+        if not isinstance(expected_candidate_set_sha256, str) or not _SHA256.fullmatch(expected_candidate_set_sha256):
+            raise ValueError("expected_candidate_set_sha256 must be a SHA-256 digest")
+        if not isinstance(candidate_set_path, str) or not candidate_set_path.strip():
+            raise ValueError("candidate_set_path is required so CandidateSet bytes are persisted in this Project Run")
+        normalized_path = candidate_set_path.replace("\\", "/")
+        if normalized_path.startswith("/") or any(
+            part in {"", ".", ".."} for part in normalized_path.split("/")
+        ):
+            raise ValueError("candidate_set_path must be a safe Project Run-relative path")
+        from .finite_cluster_candidates import validate_finite_cluster_candidate_set
+        validate_finite_cluster_candidate_set(candidate_set)
+        if str(candidate_set.get("candidate_set_sha256") or "").lower() != expected_candidate_set_sha256.lower():
+            raise ValueError("CandidateSet SHA does not match expected_candidate_set_sha256")
+        matches = [
+            row for row in candidate_set.get("geometry_candidates", [])
+            if isinstance(row, Mapping) and row.get("candidate_id") == selected_candidate_id
+        ]
+        if len(matches) != 1:
+            raise ValueError("selected_candidate_id must match exactly one candidate in CandidateSet")
+        candidate_record = dict(matches[0])
+        target = next(item for item in inventory["targets"] if item["target_id"] == selected_target_id)
+        if target.get("composition") != candidate_set.get("composition"):
+            raise ValueError("CandidateSet composition does not match selected Inventory target")
+        if target.get("atom_count") != candidate_set.get("requested_atom_count"):
+            raise ValueError("CandidateSet atom count does not match selected Inventory target")
+        target_refs = {
+            item.get("evidence_id"): item for item in target.get("source_evidence_refs", [])
+            if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str)
+        }
+        for raw_ref in candidate_set.get("source_evidence_refs", []):
+            if not isinstance(raw_ref, Mapping) or target_refs.get(raw_ref.get("evidence_id")) != dict(raw_ref):
+                raise ValueError("CandidateSet EvidenceRef is not retained unchanged by selected Inventory target")
+        candidate_status = "SELECTED"
+
     record = {
         "schema_version": SELECTION_SCHEMA_VERSION,
+        "selection_id": "SEL-" + uuid.uuid4().hex[:16].upper(),
         "project_id": inventory["project_id"],
         "project_run_id": inventory["project_run_id"],
+        "manifest_id": (inventory.get("provenance") or {}).get("manifest_id"),
+        "inventory_id": inventory.get("inventory_id"),
         "selection_revision": selection_revision,
         "mode": mode,
         "selected_target_ids": selected,
+        "selected_target_id": selected_target_id,
         "excluded_target_ids": [x for x in all_ids if x not in set(selected)],
         "manifest_sha256": inventory["provenance"]["manifest_sha256"],
         "inventory_sha256": inventory["inventory_sha256"],
         "selected_by": selected_by.strip(),
         "rationale": rationale.strip(),
         "created_at": datetime.now(timezone.utc).isoformat(),
+        "candidate_selection_status": candidate_status,
         "scientific_approval": "NOT_GRANTED_BY_SCOPE_SELECTION",
         "status": "CONFIRMED",
     }
+    if candidate_set is not None and candidate_record is not None:
+        record.update({
+            "candidate_set_id": candidate_set["candidate_set_id"],
+            "candidate_set_sha256": candidate_set["candidate_set_sha256"],
+            "candidate_set_path": normalized_path,
+            "selected_candidate_id": candidate_record["candidate_id"],
+            "selected_candidate_sha256": candidate_record["candidate_sha256"],
+        })
     record["selection_sha256"] = canonical_sha256(record)
     return record
 
 
 def validate_selection_record(
-    selection: Mapping[str, Any],
-    inventory: Mapping[str, Any],
-    *,
+    selection: Mapping[str, Any], inventory: Mapping[str, Any], *,
     current_manifest_sha256: str,
 ) -> None:
     validate_structure_inventory(inventory)
@@ -926,6 +1004,17 @@ def validate_selection_record(
         raise ValueError("Structure Selection Record SHA-256 mismatch")
     if selection.get("project_id") != inventory.get("project_id") or selection.get("project_run_id") != inventory.get("project_run_id"):
         raise ValueError("Structure Selection Record Project/Run identity mismatch")
+    if inventory.get("inventory_id") is not None and selection.get("inventory_id") != inventory.get("inventory_id"):
+        raise ValueError("Structure Selection Inventory ID does not match Inventory")
+    manifest_id = (inventory.get("provenance") or {}).get("manifest_id")
+    if manifest_id is not None and selection.get("manifest_id") != manifest_id:
+        raise ValueError("Structure Selection Manifest ID does not match Inventory")
+    selection_id = selection.get("selection_id")
+    if selection_id is not None and (
+        not isinstance(selection_id, str) or not _OBJECT_ID.fullmatch(selection_id)
+        or not selection_id.startswith("SEL-")
+    ):
+        raise ValueError("Structure Selection selection_id is malformed")
     if str(selection.get("manifest_sha256") or "").lower() != current_manifest_sha256.lower():
         raise ValueError("Structure Selection is stale: the current Manifest SHA changed")
     if selection.get("manifest_sha256") != inventory["provenance"]["manifest_sha256"]:
@@ -933,8 +1022,7 @@ def validate_selection_record(
     if selection.get("inventory_sha256") != inventory.get("inventory_sha256"):
         raise ValueError("Structure Selection is stale: the Inventory SHA changed")
     all_ids = [x["target_id"] for x in inventory["targets"]]
-    selected = selection.get("selected_target_ids")
-    excluded = selection.get("excluded_target_ids")
+    selected, excluded = selection.get("selected_target_ids"), selection.get("excluded_target_ids")
     if (not isinstance(selected, list) or not selected
             or any(not isinstance(x, str) or not x for x in selected)
             or len(selected) != len(set(selected))):
@@ -959,6 +1047,33 @@ def validate_selection_record(
         raise ValueError("SPECIFIED selection must be an explicit subset, not an implicit ALL")
     if selection.get("status") != "CONFIRMED" or selection.get("scientific_approval") != "NOT_GRANTED_BY_SCOPE_SELECTION":
         raise ValueError("Structure Selection status/approval semantics are invalid")
+
+    # Older target-only Selection records remain readable.
+    candidate_status = selection.get("candidate_selection_status")
+    if candidate_status is not None:
+        if candidate_status == "NOT_SELECTED":
+            if any(selection.get(key) is not None for key in (
+                "candidate_set_id", "candidate_set_sha256", "selected_candidate_id",
+                "selected_candidate_sha256", "candidate_set_path",
+            )):
+                raise ValueError("NOT_SELECTED record must not carry candidate identity fields")
+        elif candidate_status == "SELECTED":
+            if len(selected) != 1 or selection.get("selected_target_id") != selected[0]:
+                raise ValueError("candidate Selection must bind exactly one selected target")
+            if not isinstance(selection.get("candidate_set_id"), str) or not selection["candidate_set_id"].strip():
+                raise ValueError("candidate Selection candidate_set_id is missing")
+            if not _valid_sha(selection.get("candidate_set_sha256")):
+                raise ValueError("candidate Selection CandidateSet SHA is invalid")
+            if not isinstance(selection.get("selected_candidate_id"), str) or not selection["selected_candidate_id"].strip():
+                raise ValueError("candidate Selection selected_candidate_id is missing")
+            if not _valid_sha(selection.get("selected_candidate_sha256")):
+                raise ValueError("candidate Selection selected_candidate_sha256 is invalid")
+            path = selection.get("candidate_set_path")
+            normalized = path.replace("\\", "/") if isinstance(path, str) else ""
+            if not normalized or normalized.startswith("/") or any(part in {"", ".", ".."} for part in normalized.split("/")):
+                raise ValueError("candidate Selection CandidateSet path is invalid")
+        else:
+            raise ValueError("candidate_selection_status must be SELECTED or NOT_SELECTED")
 
 
 __all__ = [

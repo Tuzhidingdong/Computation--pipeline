@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Mapping
 import json
+import re
 import time
 import uuid
 
@@ -99,8 +100,16 @@ class ProjectLifecycle:
             self.db.execute("ROLLBACK")
             raise
 
-    def create(self, project_id: str, manifest: Mapping[str, Any]) -> str:
-        run_id = "project-" + uuid.uuid4().hex[:16]
+    def create(
+        self, project_id: str, manifest: Mapping[str, Any], *,
+        project_run_id: str | None = None,
+    ) -> str:
+        """Create a Project Run with an optional prebound, generated ID."""
+        run_id = project_run_id or ("project-" + uuid.uuid4().hex[:16])
+        if not isinstance(run_id, str) or not re.fullmatch(r"project-[0-9a-f]{16}", run_id):
+            raise ValueError("project_run_id must be project-<16 lowercase hex>")
+        if self.db.execute("SELECT 1 FROM project_lifecycle_runs WHERE project_run_id=?", (run_id,)).fetchone():
+            raise ValueError(f"Project Run ID already exists: {run_id}")
         now = time.time()
         payload = json.dumps(dict(manifest), ensure_ascii=False, sort_keys=True)
         self.db.execute("INSERT INTO project_lifecycle_runs VALUES(?,?,?,?,?,?)",
