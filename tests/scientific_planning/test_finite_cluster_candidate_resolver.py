@@ -323,8 +323,12 @@ def _subset_provider(request, *, timeout_seconds):
     assert len(ids) >= 1
     assert request["operation"] == "rank_candidate_ids"
     assert len(request["candidate_descriptions"]) == len(ids)
-    assert all("candidate_id" in item and "content" in item for item in request["candidate_descriptions"])
-    assert "coordinates" not in repr(request["candidate_descriptions"]).casefold()
+    assert all(
+        "candidate_id" in item and "constructor" in item and "parameters" in item
+        and "candidate_content_sha256" in item
+        for item in request["candidate_descriptions"]
+    )
+    assert all("coordinates" not in repr(item).casefold() for item in request["candidate_descriptions"])
     assert request["source_backed_evidence"]
     # Rank only the last item. The adapter must retain and append all omitted IDs.
     ranked = [ids[-1]]
