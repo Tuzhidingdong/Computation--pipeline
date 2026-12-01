@@ -150,8 +150,7 @@
         "required": [
           "evidence_id",
           "source",
-          "block_kind",
-          "text"
+          "block_kind"
         ],
         "properties": {
           "evidence_id": {
@@ -167,7 +166,9 @@
           "block_kind": {
             "enum": [
               "paragraph",
-              "table_cell"
+              "table_cell",
+              "toml_field",
+              "toml_object_pending_schema"
             ]
           },
           "text": {
