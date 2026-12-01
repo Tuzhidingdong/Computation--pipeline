@@ -9,9 +9,11 @@ import hashlib
 import json
 from pathlib import Path
 import textwrap
+from unittest.mock import patch
 
 import pytest
 
+from pipeline_contracts.project_pipeline import ProjectPipeline
 from pipeline_contracts.scientific_planning.bundle import canonical_sha256
 from pipeline_contracts.cli import main as pipeline_cli_main
 from pipeline_contracts.scientific_planning.manifest_adapter import (
@@ -657,3 +659,121 @@ def test_checked_in_template_cli_manifest_roundtrip_and_real_adapter_handoff(tmp
     )
     validate_selection_record(selection, inventory, current_manifest_sha256=manifest_sha)
     assert selection["scientific_approval"] == "NOT_GRANTED_BY_SCOPE_SELECTION"
+
+
+
+def test_project_pipeline_owner_intake_preserves_toml_identity_through_inventory_selection_and_planner(tmp_path):
+    source = _write(tmp_path, _base("""
+        [project]
+        scientific_role = "SYNTHETIC_TEST: candidate model for planning handoff"
+
+        [systems."Cu-20".cluster]
+        formula = "Cu13"
+        atom_count = 13
+        multiplicities = [2, 4, 6]
+    """))
+    compilation = compile_v41_intake(source)
+    intake_sha = hashlib.sha256(source.read_bytes()).hexdigest()
+    pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
+    try:
+        started = pipeline.start_from_compilation(
+            source,
+            project_id=PROJECT_ID,
+            compilation=compilation,
+            compiler="corr_dft_v4_1_intake",
+        )
+        run_id = started["project_run_id"]
+        run_root = pipeline._run_root(run_id)
+        manifest = pipeline.lifecycle.manifest(run_id)
+        ingest_outputs = pipeline.lifecycle.stage(run_id, "DOCX_INGEST")["outputs"]
+
+        # New Owner Intake Runs use a type-specific path key, never source_docx.
+        assert ingest_outputs["source_intake"]
+        assert "source_docx" not in ingest_outputs
+        retained_toml = Path(ingest_outputs["source_intake"])
+        assert hashlib.sha256(retained_toml.read_bytes()).hexdigest() == intake_sha
+
+        with patch("pipeline_contracts.model_plugins.structure.plugin_routes", return_value={}):
+            generated = pipeline.build_structure_inventory(run_id)
+
+        inventory = generated["inventory"]
+        task1_path = Path(generated["task1_planning_input_path"])
+        task1 = json.loads(task1_path.read_text(encoding="utf-8"))
+        manifest_sha = hashlib.sha256((run_root / "manifest.json").read_bytes()).hexdigest()
+
+        assert task1["schema_version"] == "manifest-planning-input/v1"
+        assert task1["project"] == {
+            "project_id": PROJECT_ID,
+            "project_run_id": run_id,
+            "manifest_project_id": PROJECT_ID,
+        }
+        assert task1["provenance"]["manifest_sha256"] == manifest_sha
+        assert task1["provenance"]["source_type"] == "owner_intake"
+        assert task1["provenance"]["source_document_sha256"] == intake_sha
+        assert task1["provenance"]["frozen_docx_sha256"] is None
+        assert task1["provenance"]["intake_source"]["sha256"] == intake_sha
+
+        refs = task1["evidence_refs"]
+        assert refs
+        assert all(item["source_type"] == "owner_intake" for item in refs)
+        assert all(item["source_sha256"] == intake_sha for item in refs)
+        assert any(
+            item["locator"]["kind"] == "record"
+            and ";field=systems.Cu-20.cluster.formula" in item["locator"]["value"]
+            for item in refs
+        )
+
+        # Project Profile provenance remains separate from owner Claims.
+        profile_entry = next(
+            item for item in task1["unresolved_or_unmapped"]
+            if item["source_manifest_path"] == "profile_overlay"
+        )
+        assert profile_entry["raw_value"] == manifest["profile_overlay"]
+        assert profile_entry["evidence_ids"] == []
+        assert all(item.get("source_type") == "owner_intake" for item in manifest["claims"])
+
+        assert inventory["project_id"] == PROJECT_ID
+        assert inventory["project_run_id"] == run_id
+        assert inventory["provenance"]["manifest_sha256"] == manifest_sha
+        assert inventory["provenance"]["source_type"] == "owner_intake"
+        assert inventory["provenance"]["source_document_sha256"] == intake_sha
+        assert inventory["provenance"]["frozen_docx_sha256"] is None
+        assert inventory["provenance"]["task1_planning_input_sha256"] == canonical_sha256(task1)
+        assert inventory["target_count"] > 0
+        assert inventory["provenance"]["project_profile_sha256"] == canonical_sha256(
+            manifest["profile_overlay"]["values"]
+        )
+
+        selected = pipeline.select_structure_targets(
+            run_id,
+            mode="ALL",
+            selected_by="SYNTHETIC_TEST_OWNER",
+            rationale="SYNTHETIC_TEST: validate the source-preserving selection handoff",
+            expected_inventory_sha256=generated["inventory_sha256"],
+        )
+        validated = pipeline.validate_structure_selection(run_id)
+        assert selected["builder_invoked"] is False
+        assert selected["artifact_registered"] is False
+        assert validated["selection"]["project_run_id"] == run_id
+        assert validated["selection"]["manifest_sha256"] == manifest_sha
+        assert validated["inventory"]["provenance"]["source_type"] == "owner_intake"
+
+        # Use the exact persisted Task 1 output with the production Task 2 Planner.
+        recipe_result = plan_model_recipe_from_context(task1, capability_routes={})
+        assert recipe_result["status"] in {
+            "BLOCKED", "DECISION_REQUIRED", "TOOL_UNAVAILABLE", "IMPLEMENTATION_GAP",
+        }
+        assert recipe_result["provenance"]["source_type"] == "owner_intake"
+        assert recipe_result["provenance"]["source_document_sha256"] == intake_sha
+        assert not any(
+            item.get("code") in {
+                "PLANNING_INPUT_SCHEMA_UNSUPPORTED",
+                "PLANNING_INPUT_IDENTITY_INCOMPLETE",
+                "PLANNING_INPUT_EVIDENCE_INVALID",
+            }
+            for item in recipe_result.get("evidence_gaps", [])
+        )
+        assert pipeline.lifecycle.stage(run_id, "MODEL_GENERATE")["status"] == "PENDING"
+        assert pipeline.store._db.execute("SELECT COUNT(*) FROM workflow_runs").fetchone()[0] == 0
+    finally:
+        pipeline.close()
