@@ -120,6 +120,7 @@ def _project_cli(args) -> int:
                 preview_renderer=integrations.get("preview_renderer"),
                 structure_writer=integrations.get("structure_writer"),
                 validator=integrations.get("validator"),
+                calculator_bindings=integrations.get("calculator_bindings"),
                 project_profile_path=args.project_profile,
                 data_analysis_project_root=integrations.get(
                     "data_analysis_project_root", args.data_analysis_project_root
