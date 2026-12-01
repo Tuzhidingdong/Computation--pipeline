@@ -232,7 +232,7 @@ def _fragment_first_operation_descriptors() -> list[dict[str, Any]]:
                 "schema_version": "1.0.0",
                 "validator_operation_id": validator_operation_id,
                 "validator_status": (
-                "NOT_REGISTERED" if operation_id == "package_review_candidates" else "INTEGRATED_NOT_VERIFIED"
+                "NOT_REGISTERED" if operation_id == "package_review_candidates" else "PLANNABLE_ONLY"
             ),
                 "provenance_requirements": provenance_requirements[operation_id],
             }],
