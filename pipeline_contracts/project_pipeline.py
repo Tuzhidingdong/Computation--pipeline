@@ -1577,10 +1577,52 @@ class ProjectPipeline:
                                              confirmer=confirmer, rationale=rationale)
         confirmed["confirmations"][-1]["changes"] = dict(changes)
         confirmed["confirmations"][-1]["recorded_at_unix"] = time.time()
-        # Evidence IDs must remain references to the original DOCX evidence set.
+        # Evidence IDs must remain references to the original retained-source set.
         known = {item.get("evidence_id") for item in manifest.get("evidence", [])}
-        if not set(evidence_ids).issubset(known):
+        selected_ids = {str(value) for value in evidence_ids}
+        if not selected_ids.issubset(known):
             raise ValueError("confirmation references an evidence ID outside this Manifest")
+        confirmation = {
+            "confirmed_by": confirmer,
+            "rationale": rationale,
+            "evidence_ids": sorted(selected_ids),
+            "changes": dict(changes),
+            "recorded_at_unix": confirmed["confirmations"][-1]["recorded_at_unix"],
+        }
+        # Apply the confirmation only to structured records whose complete
+        # EvidenceRef set is covered by this explicit user-selected evidence.
+        for collection in ("systems", "models", "tasks"):
+            records = confirmed.get(collection)
+            if not isinstance(records, list):
+                continue
+            for record in records:
+                if not isinstance(record, dict):
+                    continue
+                record_ids = {
+                    str(value) for value in (record.get("evidence_ids") or [])
+                    if isinstance(value, str) and value
+                }
+                if record_ids and record_ids.issubset(selected_ids):
+                    record["status"] = "CONFIRMED"
+                    record["source_confirmation"] = {
+                        **confirmation,
+                        "evidence_ids": sorted(record_ids),
+                    }
+        unresolved_records = confirmed.get("unresolved_structured_fields")
+        if isinstance(unresolved_records, list):
+            for record in unresolved_records:
+                if not isinstance(record, dict):
+                    continue
+                record_ids = {
+                    str(value) for value in (record.get("evidence_ids") or [])
+                    if isinstance(value, str) and value
+                }
+                if record_ids and record_ids.issubset(selected_ids):
+                    record["status"] = "CONFIRMED"
+                    record["source_confirmation"] = {
+                        **confirmation,
+                        "evidence_ids": sorted(record_ids),
+                    }
         self.lifecycle.update_manifest(run_id, confirmed)
         path = _write_json(self._run_root(run_id) / "manifest.json", confirmed)
         unresolved = confirmed.get("unresolved_definitions", [])
@@ -1983,6 +2025,175 @@ class ProjectPipeline:
             error="Owner approval recorded; rebuild the Evidence Review package to evaluate the complete gate.",
         )
         return self.build_manifest_evidence_review(run_id)
+
+    def _inherit_source_identity_owner_approvals(
+        self, parent_run_id: str, child_run_id: str,
+    ) -> list[dict]:
+        """Rebind only unchanged source-identity and verified Profile baseline approvals."""
+        from .scientific_planning.bundle import canonical_sha256
+
+        parent_info = self.lifecycle.run_info(parent_run_id)
+        child_info = self.lifecycle.run_info(child_run_id)
+        if not parent_info or not child_info or parent_info.get("project_id") != child_info.get("project_id"):
+            raise ValueError("owner approval inheritance requires two Runs in the same Project")
+
+        parent_manifest = self.lifecycle.manifest(parent_run_id)
+        child_manifest = self.lifecycle.manifest(child_run_id)
+        parent_ingest = self.lifecycle.stage(parent_run_id, "DOCX_INGEST").get("outputs") or {}
+        child_ingest_stage = self.lifecycle.stage(child_run_id, "DOCX_INGEST")
+        child_ingest = child_ingest_stage.get("outputs") or {}
+        if str(child_ingest.get("parent_project_run_id") or "") != parent_run_id:
+            raise ValueError("owner approval inheritance requires the exact direct parent Project Run")
+
+        parent_manifest_path = self._run_root(parent_run_id) / "manifest.json"
+        child_manifest_path = self._run_root(child_run_id) / "manifest.json"
+        parent_manifest_sha = _sha256(parent_manifest_path).lower()
+        child_manifest_sha = _sha256(child_manifest_path).lower()
+        parent_source_type, _parent_source_path, parent_source_sha = _retained_manifest_source(
+            parent_manifest, parent_ingest,
+        )
+        child_source_type, _child_source_path, child_source_sha = _retained_manifest_source(
+            child_manifest, child_ingest,
+        )
+        if parent_source_type != child_source_type or parent_source_sha != child_source_sha:
+            raise ValueError("owner approval inheritance requires byte-identical retained parent/child source identity")
+
+        source_key = "intake_source" if parent_source_type == "owner_intake" else "source_document"
+        identity_field_path = f"{source_key}.identity"
+        parent_source = parent_manifest.get(source_key)
+        parent_source = parent_source if isinstance(parent_source, Mapping) else {}
+        child_source = child_manifest.get(source_key)
+        child_source = child_source if isinstance(child_source, Mapping) else {}
+        parent_identity = {
+            "file_name": parent_source.get("file_name"),
+            "sha256": parent_source.get("sha256"),
+        }
+        child_identity = {
+            "file_name": child_source.get("file_name"),
+            "sha256": child_source.get("sha256"),
+        }
+        if parent_source_type == "owner_intake":
+            parent_identity["source_type"] = "owner_intake"
+            child_identity["source_type"] = "owner_intake"
+
+        parent_review = self.lifecycle.stage(parent_run_id, "EVIDENCE_REVIEW")
+        parent_review_outputs = parent_review.get("outputs") or {}
+        parent_approvals = parent_review_outputs.get("owner_approvals") or []
+        child_review_outputs = dict(child_ingest_stage.get("outputs") or {})
+        del child_review_outputs  # the approvals belong to EVIDENCE_REVIEW, not DOCX_INGEST
+        child_stage = self.lifecycle.stage(child_run_id, "EVIDENCE_REVIEW")
+        outputs = dict(child_stage.get("outputs") or {})
+        existing = list(outputs.get("owner_approvals") or [])
+        inherited: list[dict] = []
+
+        parent_overlay = parent_manifest.get("profile_overlay")
+        child_overlay = child_manifest.get("profile_overlay")
+        parent_overlay = parent_overlay if isinstance(parent_overlay, Mapping) else {}
+        child_overlay = child_overlay if isinstance(child_overlay, Mapping) else {}
+        profile_baseline_identical = all(
+            canonical_sha256(parent_overlay.get(key)) == canonical_sha256(child_overlay.get(key))
+            for key in ("source_kind", "profile_source", "profile_version", "values")
+        )
+        profile_source = parent_overlay.get("profile_source")
+        profile_version = str(parent_overlay.get("profile_version") or "")
+        profile_file_verified = False
+        if profile_baseline_identical and isinstance(profile_source, str) and profile_source.strip():
+            profile_path = Path(profile_source).expanduser()
+            if profile_path.is_file() and not profile_path.is_symlink():
+                profile_file_verified = _sha256(profile_path).lower() == profile_version.lower()
+
+        def profile_value(manifest_overlay: Mapping[str, Any], field_path: str) -> tuple[bool, Any]:
+            prefix = "profile_overlay.values."
+            if not field_path.startswith(prefix):
+                return False, None
+            value: Any = manifest_overlay.get("values")
+            for part in field_path[len(prefix):].split("."):
+                if not isinstance(value, Mapping) or part not in value:
+                    return False, None
+                value = value[part]
+            return True, value
+
+        for raw in parent_approvals:
+            if not isinstance(raw, Mapping) or raw.get("status") != "OWNER_APPROVED":
+                continue
+            field_path = str(raw.get("field_path") or "")
+            if (
+                str(raw.get("project_run_id") or parent_run_id) != parent_run_id
+                or str(raw.get("manifest_sha256") or "").lower() != parent_manifest_sha
+                or str(raw.get("source_type") or parent_source_type) != parent_source_type
+                or str(raw.get("source_sha256") or "").lower() != parent_source_sha
+            ):
+                continue
+            if parent_source_type == "document" and (
+                str(raw.get("frozen_docx_sha256") or "").lower() != parent_source_sha
+            ):
+                continue
+
+            inherited_kind = None
+            if (
+                field_path == identity_field_path
+                and canonical_sha256(raw.get("selected_value")) == canonical_sha256(parent_identity)
+                and canonical_sha256(parent_identity) == canonical_sha256(child_identity)
+            ):
+                inherited_kind = "inherited_source_identity"
+            elif field_path.startswith("profile_overlay.values.") and profile_baseline_identical and profile_file_verified:
+                parent_found, parent_value = profile_value(parent_overlay, field_path)
+                child_found, child_value = profile_value(child_overlay, field_path)
+                if (
+                    parent_found and child_found
+                    and canonical_sha256(raw.get("selected_value")) == canonical_sha256(parent_value)
+                    and canonical_sha256(parent_value) == canonical_sha256(child_value)
+                ):
+                    inherited_kind = "inherited_profile_baseline"
+            if inherited_kind is None:
+                continue
+
+            approval_body = {
+                key: value for key, value in dict(raw).items()
+                if key not in {
+                    "approval_id", "project_run_id", "manifest_sha256",
+                    "source_sha256", "source_type", "frozen_docx_sha256",
+                    "source_kind", "inherited_from_project_run_id",
+                }
+            }
+            approval_body.update({
+                "manifest_sha256": child_manifest_sha,
+                "source_sha256": child_source_sha,
+                "source_type": child_source_type,
+                "source_kind": f"project_lifecycle.EVIDENCE_REVIEW.{inherited_kind}",
+            })
+            if child_source_type == "document":
+                approval_body["frozen_docx_sha256"] = child_source_sha
+            approval_body["project_run_id"] = child_run_id
+            approval_body["inherited_from_project_run_id"] = parent_run_id
+            approval_body["approval_id"] = "owner-approval-" + canonical_sha256({
+                key: value for key, value in approval_body.items() if key != "approval_id"
+            })[:20]
+            duplicate = next((
+                item for item in existing + inherited
+                if isinstance(item, Mapping)
+                and item.get("field_path") == field_path
+                and canonical_sha256(item.get("selected_value")) == canonical_sha256(raw.get("selected_value"))
+                and str(item.get("inherited_from_project_run_id") or "") == parent_run_id
+            ), None)
+            inherited.append(dict(duplicate) if duplicate else approval_body)
+
+        if inherited:
+            outputs["owner_approvals"] = existing + [
+                item for item in inherited
+                if not any(
+                    isinstance(existing_item, Mapping)
+                    and existing_item.get("approval_id") == item.get("approval_id")
+                    for existing_item in existing
+                )
+            ]
+            self.lifecycle.transition(
+                child_run_id, "EVIDENCE_REVIEW", "BLOCKED",
+                inputs=child_stage.get("inputs") or {},
+                outputs=outputs,
+                error="Only exact same-source identity/Profile baseline approvals were inherited from the direct parent Run.",
+            )
+        return inherited
 
     def build_structure_inventory(
         self, run_id: str, *, project_profile_path: str | Path | None = None,
