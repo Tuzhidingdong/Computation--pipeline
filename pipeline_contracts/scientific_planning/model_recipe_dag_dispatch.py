@@ -1,0 +1,208 @@
+"""Public ModelRecipe v1.1 DAG dispatch over existing provider/validator callables.
+
+The owning ModelRecipe adapter receives a documented one-line hook separately.
+This module never creates a second Planner, Registry, Validator store or lifecycle.
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+import sys
+
+from .construction_step_orchestrator import ConstructionStepError, orchestrate_model_recipe_dag
+
+_PROVIDER_EXPORTS = (
+    "build_explicit_coordination_complex",
+    "assemble_source_backed_fragments",
+    "generate_rigid_body_placement_seeds",
+    "run_constrained_minima_hopping",
+)
+_VALIDATOR_EXPORTS = (
+    "validate_source_structure_provenance",
+    "validate_fragment_atom_provenance",
+    "validate_coordination_topology",
+    "validate_candidate_geometry",
+    "validate_candidate_topology",
+    "validate_geometry_report_lineage",
+    "validate_topology_report_lineage",
+)
+
+
+def is_model_recipe_v11_dag(model_recipe: Any) -> bool:
+    """Select only a non-empty ModelRecipe v1.1 construction-step DAG."""
+    return (
+        isinstance(model_recipe, Mapping)
+        and model_recipe.get("schema_version") == "1.1.0"
+        and isinstance(model_recipe.get("construction_steps"), list)
+        and bool(model_recipe.get("construction_steps"))
+    )
+
+
+def _blocked(code: str, message: str, status: str = "IMPLEMENTATION_GAP") -> dict[str, Any]:
+    return {
+        "status": status,
+        "candidate_structures": [],
+        "provenance": {
+            "step_execution": "NOT_STARTED",
+            "artifact_registration": "NOT_PERFORMED",
+            "scientific_approval": False,
+        },
+        "diagnostics": [{"code": code, "message": message}],
+    }
+
+
+def _public_provider_registry():
+    from .plugin_registry import MODEL_PLUGIN_REGISTRY
+    from pipeline_contracts.model_plugins import structure
+
+    missing = [name for name in _PROVIDER_EXPORTS if not callable(getattr(structure, name, None))]
+    if missing:
+        raise ConstructionStepError(
+            "PUBLIC_PROVIDER_CONTRACT_UNAVAILABLE",
+            "The #84/#86 public structure callables are unavailable: " + ", ".join(missing),
+            status="BLOCKED",
+        )
+    if not callable(getattr(MODEL_PLUGIN_REGISTRY, "operation_descriptors", None)) or not callable(
+        getattr(MODEL_PLUGIN_REGISTRY, "invoke", None)
+    ):
+        raise ConstructionStepError(
+            "PUBLIC_PROVIDER_REGISTRY_UNAVAILABLE",
+            "The existing ModelPluginRegistry must expose operation_descriptors() and invoke().",
+            status="BLOCKED",
+        )
+    return MODEL_PLUGIN_REGISTRY
+
+
+def _public_validator_module():
+    try:
+        from . import structure_validators
+    except ImportError as exc:
+        raise ConstructionStepError(
+            "PUBLIC_VALIDATOR_CONTRACT_UNAVAILABLE",
+            "The #115 structure_validators public callable module is absent from this integration baseline; "
+            "the DAG route is blocked before output creation or provider invocation.",
+            status="BLOCKED",
+        ) from exc
+    missing = [name for name in _VALIDATOR_EXPORTS if not callable(getattr(structure_validators, name, None))]
+    if missing:
+        raise ConstructionStepError(
+            "PUBLIC_VALIDATOR_CONTRACT_INCOMPLETE",
+            "The #115 public validator contract is incomplete: " + ", ".join(missing),
+            status="BLOCKED",
+        )
+    return structure_validators
+
+
+def _registry_operation_runner(registry, model_recipe, calculator_bindings):
+    def run(step, resolved_inputs, attempt_root):
+        arguments = dict(step.get("parameters") or {})
+        for input_name, record in resolved_inputs.items():
+            if input_name in arguments and arguments[input_name] != record:
+                raise ConstructionStepError(
+                    "INPUT_PARAMETER_CONFLICT",
+                    f"{step['step_id']}: input binding {input_name!r} conflicts with step parameters.",
+                )
+            arguments[input_name] = dict(record)
+        arguments.setdefault("model_recipe_context", {
+            "recipe_id": model_recipe.get("recipe_id"),
+            "project_run_id": model_recipe.get("project_run_id"),
+            "data_classification": model_recipe.get("data_classification", "UNSPECIFIED"),
+        })
+        binding = (calculator_bindings or {}).get(step["step_id"])
+        if binding is not None:
+            arguments["calculator"] = binding["calculator"]
+            arguments["calculator_provenance"] = {
+                key: value for key, value in binding.items() if key != "calculator"
+            }
+        result = registry.invoke(
+            str(step.get("operation_id") or ""), arguments, output_dir=attempt_root
+        )
+        if not isinstance(result, Mapping):
+            raise ConstructionStepError(
+                "STEP_OUTPUT_INVALID",
+                f"{step['step_id']}: registered public provider returned a non-Mapping result.",
+            )
+        if result.get("status") in {"FAILED", "BLOCKED", "ERROR", "NEEDS_DECISION"}:
+            return dict(result)
+        if not isinstance(result.get("outputs"), Mapping):
+            raise ConstructionStepError(
+                "PROVIDER_OUTPUT_CONTRACT_UNMAPPED",
+                f"{step['step_id']}: provider {step.get('operation_id')!r} did not return the declared typed outputs mapping; "
+                "an explicit, reviewed adapter is required. The runtime will not infer outputs from artifact lists or filenames.",
+            )
+        return dict(result)
+
+    return run
+
+
+def _public_validator_runner(validators):
+    def validate(binding, output_record, attempt_root):
+        operation_id = binding.get("validator_operation_id")
+        validator = getattr(validators, str(operation_id or ""), None)
+        if not callable(validator):
+            raise ConstructionStepError(
+                "PUBLIC_VALIDATOR_CONTRACT_UNAVAILABLE",
+                f"Validator callable {operation_id!r} is not exported by the #115 public contract.",
+            )
+        request = {}
+        for key in ("validator_request", "validator_parameters"):
+            value = binding.get(key)
+            if isinstance(value, Mapping):
+                request.update(value)
+        request["output_record"] = dict(output_record)
+        request.setdefault("structure_path", output_record.get("path"))
+        request.setdefault("expected_structure_sha256", output_record.get("sha256"))
+        return validator(request, output_dir=attempt_root)
+
+    return validate
+
+
+def execute_model_recipe_v11_dag(
+    model_recipe: Mapping[str, Any],
+    *,
+    output_dir: str | Path,
+    external_inputs: Mapping[str, Mapping[str, Any]] | None = None,
+    calculator_bindings: Mapping[str, Mapping[str, Any]] | None = None,
+    retry_failed_steps=(),
+    _test_seams: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Execute a v1.1 DAG through public contracts; _test_seams is test-only."""
+    if not is_model_recipe_v11_dag(model_recipe):
+        return _blocked(
+            "MODEL_RECIPE_DAG_NOT_SELECTED",
+            "A non-empty ModelRecipe v1.1 construction_steps list is required.",
+            status="FAILED_VALIDATION",
+        )
+    try:
+        if _test_seams is not None:
+            required = ("operation_descriptors", "operation_runner", "validator_runner")
+            missing = [key for key in required if key not in _test_seams]
+            if missing:
+                raise ConstructionStepError(
+                    "INVALID_TEST_SEAMS",
+                    "Synthetic test seams are incomplete: " + ", ".join(missing),
+                    status="BLOCKED",
+                )
+            descriptors = _test_seams["operation_descriptors"]
+            operation_runner = _test_seams["operation_runner"]
+            validator_runner = _test_seams["validator_runner"]
+        else:
+            registry = _public_provider_registry()
+            validators = _public_validator_module()
+            descriptors = registry.operation_descriptors(model_recipe.get("model_type"))
+            operation_runner = _registry_operation_runner(registry, model_recipe, calculator_bindings)
+            validator_runner = _public_validator_runner(validators)
+        return orchestrate_model_recipe_dag(
+            model_recipe,
+            output_dir=output_dir,
+            operation_descriptors=descriptors,
+            operation_runner=operation_runner,
+            validator_runner=validator_runner,
+            external_inputs=external_inputs,
+            calculator_bindings=calculator_bindings,
+            platform=sys.platform,
+            retry_failed_steps=retry_failed_steps,
+        )
+    except ConstructionStepError as exc:
+        return _blocked(exc.code, str(exc))
