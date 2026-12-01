@@ -262,10 +262,21 @@ def _project_cli(args) -> int:
                 data_analysis_api=integrations.get("data_analysis_api"),
                 data_analysis_project_root=integrations.get("data_analysis_project_root", args.data_analysis_project_root),
             )
+        elif args.project_action == "attach-validation-reports":
+            raw_reports = json.loads(Path(args.reports_json_file).read_text(encoding="utf-8"))
+            if isinstance(raw_reports, dict):
+                raw_reports = raw_reports.get("independent_validation_reports")
+            if not isinstance(raw_reports, list):
+                raise ValueError("--reports-json-file must contain an array or an object with independent_validation_reports")
+            result = pipeline.attach_independent_validation_reports(
+                args.project_run_id, candidate_id=args.candidate_id,
+                independent_validation_reports=raw_reports,
+            )
         elif args.project_action == "approve":
             result = pipeline.approve_model(
                 args.project_run_id, candidate_id=args.candidate_id,
                 approver=args.approver, approved=args.approve,
+                rationale=args.rationale, evidence_ids=args.evidence_id or [],
             )
         elif args.project_action == "resume":
             run_root = pipeline._run_root(args.project_run_id)
@@ -465,9 +476,17 @@ def main(argv=None):
     p.add_argument("--project-profile"); p.add_argument("--integration-factory",help="optional existing Data_analysis API factory")
     p.add_argument("--data-analysis-project-root")
     p.add_argument("--data-analysis-source-root", help="exact Data_analysis Git checkout; required by the pinned PR #11 factory")
+    p=project_sub.add_parser(
+        "attach-validation-reports",
+        help="attach #169 independent Geometry/Topology PASS receipts to one registered candidate in this Project Run",
+    )
+    p.add_argument("project_run_id"); p.add_argument("--state-db",required=True); p.add_argument("--output-root",required=True)
+    p.add_argument("--candidate-id",required=True); p.add_argument("--reports-json-file",required=True)
     p=project_sub.add_parser("approve", help="explicitly approve and freeze a reviewed model candidate")
     p.add_argument("project_run_id"); p.add_argument("--state-db",required=True); p.add_argument("--output-root",required=True)
     p.add_argument("--candidate-id",required=True); p.add_argument("--approver",required=True)
+    p.add_argument("--rationale", help="specific reason for approving this exact validated candidate")
+    p.add_argument("--evidence-id", action="append", default=[], help="EvidenceRef ID from this same Project Run; repeat for multiple IDs")
     p.add_argument("--approve",action="store_true",required=True)
     p=project_sub.add_parser("resume", help="continue model and Mock workflow stages from persisted state")
     p.add_argument("project_run_id"); p.add_argument("--state-db",required=True); p.add_argument("--output-root",required=True)
