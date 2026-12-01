@@ -550,6 +550,7 @@ def plan_model_recipe_from_context(
     *,
     capability_routes: Mapping[str, Any] | None = None,
     approved_decisions: Sequence[Mapping[str, Any]] = (),
+    component_plan: Mapping[str, Any] | None = None,
 ) -> dict:
     """Create a schema-valid ModelRecipe plan from normalized high-level context.
 
@@ -572,6 +573,36 @@ def plan_model_recipe_from_context(
             "implementation_gaps": [], "required_capabilities": [],
             "provenance": {"input_schema": schema_token, "planner": "pipeline.model_recipe_planner/1.0.0"},
         }
+
+    validated_component_plan: dict[str, Any] | None = None
+    component_plan_sha256: str | None = None
+    if component_plan is not None:
+        try:
+            from .semantic_component_plan import validate_component_plan, canonical_sha256 as component_plan_sha
+            validate_component_plan(component_plan)
+            if component_plan.get("status") != "PLANNED_UNAPPROVED":
+                raise ValueError(
+                    f"ComponentPlan status {component_plan.get('status')!r} is not ready for source discovery; resolve its required uncertainty slots first"
+                )
+            component_plan_sha256 = component_plan_sha({
+                key: value for key, value in component_plan.items() if key != "plan_sha256"
+            })
+            if str(component_plan.get("plan_sha256") or "").lower() != component_plan_sha256:
+                raise ValueError("ComponentPlan plan_sha256 does not match its canonical content")
+            if not component_plan.get("component_roles") or not component_plan.get("topology_intent"):
+                raise ValueError("ComponentPlan needs source-backed component_roles and topology_intent")
+            validated_component_plan = deepcopy(dict(component_plan))
+        except (OSError, TypeError, ValueError, RuntimeError) as exc:
+            return {
+                "status": "BLOCKED", "model_recipe": None, "decision_proposals": [],
+                "evidence_gaps": [evidence_gap(
+                    "COMPONENT_PLAN_INVALID", "component_plan",
+                    str(exc), "Repair the upstream SemanticIntent/ComponentPlan contract; do not replace it with a hand-authored atom graph.",
+                    [],
+                )],
+                "implementation_gaps": [], "required_capabilities": [],
+                "provenance": {"planner": f"pipeline.model_recipe_planner/{MODEL_RECIPE_DAG_VERSION}"},
+            }
 
     project = planning_input.get("project") if isinstance(planning_input.get("project"), Mapping) else {}
     input_provenance = planning_input.get("provenance") if isinstance(planning_input.get("provenance"), Mapping) else {}
@@ -1074,12 +1105,12 @@ def plan_model_recipe_from_context(
                 "Attach the source-backed atom inventory or an approved existing DecisionRecord; a formula string is not a normalized atom inventory.",
                 evidence_refs,
             ))
-        if not topology_is_explicit:
+        if not topology_is_explicit and validated_component_plan is None:
             evidence_gaps.append(evidence_gap(
                 "COORDINATION_TOPOLOGY_NOT_SOURCE_BACKED",
                 "model_recipe.topology",
-                "The source-backed topology does not contain both explicit vertex/atom identities and edge/bond connectivity.",
-                "Attach a source-backed coordination graph or approve one of the evidence-backed graph alternatives; coordinates are not a substitute for topology.",
+                "The source-backed topology does not contain both explicit vertex/atom identities and edge/bond connectivity, and no validated ComponentPlan is attached for fragment discovery.",
+                "Attach a source-backed coordination graph or a validated ComponentPlan; source search may run before exact donor/edge decisions, but assembly cannot.",
                 evidence_refs,
             ))
 
@@ -1159,6 +1190,26 @@ def plan_model_recipe_from_context(
                 item for rows in coordination_parameter_sources.values() for item in rows
             ]
         }
+        if validated_component_plan is not None:
+            component_roles = list(validated_component_plan.get("component_roles") or [])
+            plan_evidence_ids = [
+                str(item["evidence_id"])
+                for item in validated_component_plan.get("source_evidence_refs", [])
+                if isinstance(item, Mapping) and item.get("evidence_id")
+            ]
+            plan_sha = str(component_plan_sha256)
+            for operation_id in ("discover_standard_structure_sources", "extract_source_fragments"):
+                if operation_id == "discover_standard_structure_sources" and not include_source_discovery:
+                    continue
+                operation_parameters[operation_id] = {
+                    "component_plan": deepcopy(validated_component_plan),
+                }
+                operation_parameter_sources[operation_id] = [{
+                    "parameter_path": "component_plan",
+                    "source_kind": "MANIFEST_EVIDENCE",
+                    "evidence_ids": plan_evidence_ids,
+                    "value_sha256": plan_sha,
+                }] if plan_evidence_ids else []
         method_fingerprint = coordination_values.get("method_fingerprint")
         if isinstance(method_fingerprint, Mapping):
             operation_parameters["evaluate_physical_energy"] = {
@@ -1187,11 +1238,11 @@ def plan_model_recipe_from_context(
             source_evidence_refs=evidence_refs,
             parameter_values=operation_parameters,
             parameter_sources=operation_parameter_sources,
-            decision_blocked=bool(decision_proposals),
+            decision_blocked=bool(decision_proposals) and validated_component_plan is None,
             evidence_blocked=(
                 bool(evidence_gaps)
                 or not composition_is_normalized
-                or not topology_is_explicit
+                or (not topology_is_explicit and validated_component_plan is None)
             ),
             include_discovery=include_source_discovery,
             requested_elements=list(composition) if composition_is_normalized else [],
@@ -1221,13 +1272,9 @@ def plan_model_recipe_from_context(
         required_capabilities = list(dag_plan_result.get("required_capabilities") or [])
         rejected_capabilities.extend(dag_plan_result.get("rejected_capabilities") or [])
         implementation_gaps.extend(dag_plan_result.get("implementation_gaps") or [])
-        implementation_gaps.append(evidence_gap(
-            "MODEL_RECIPE_DAG_EXECUTOR_NOT_INTEGRATED",
-            "model_recipe.construction_steps",
-            "The existing structure-generation adapter cannot yet resolve typed STEP_OUTPUT bindings, fan-out/fan-in dataflow or per-step DAG receipts.",
-            "Integrate the typed DAG executor and Artifact materialization adapter before any multi-operation Recipe is executable.",
-            evidence_refs,
-        ))
+        # The pinned #88 typed executor is now wired through the existing registry.
+        # Remaining provider/custody gaps are reflected by each exact descriptor and
+        # never bypassed by this planner.
         route_status = "PLANNABLE_ONLY"
 
     recipe = None
@@ -1308,6 +1355,10 @@ def plan_model_recipe_from_context(
                 } if model_type == "FINITE_CLUSTER" else {}),
                 **({
                     "workflow_profile": "FRAGMENT_FIRST_COORDINATION_COMPLEX",
+                    **({"component_plan": deepcopy(validated_component_plan),
+                        "component_plan_sha256": component_plan_sha256,
+                        "component_plan_status": "PLANNED_UNAPPROVED"}
+                       if validated_component_plan is not None else {}),
                     "energy_evaluation_status": (dag_plan_result or {}).get("energy_evaluation_status", "NOT_SCHEDULED"),
                     "dag_execution_adapter_status": (dag_plan_result or {}).get("dag_execution_adapter_status", "NOT_INTEGRATED"),
                     "selected_capabilities": deepcopy(required_capabilities),
