@@ -23,7 +23,7 @@ def _project_result_exit_code(result) -> int:
     for item in (result, nested):
         if isinstance(item, dict):
             statuses.extend([item.get("status"), item.get("project_status")])
-    if "BLOCKED" in statuses or (
+    if "BLOCKED" in statuses or "EVIDENCE_REVIEW_BLOCKED" in statuses or (
         isinstance(result, dict)
         and result.get("planning_status") in {"BLOCKED", "NEEDS_DECISION", "UNSUPPORTED"}
     ):
@@ -86,6 +86,18 @@ def _project_cli(args) -> int:
                 selected_by=args.selected_by, rationale=args.rationale,
                 expected_inventory_sha256=args.expected_inventory_sha256,
                 project_profile_path=args.project_profile,
+            )
+        elif args.project_action == "evidence-review":
+            result = pipeline.build_manifest_evidence_review(args.project_run_id)
+        elif args.project_action == "approve-evidence-owner":
+            selected_value = json.loads(args.selected_value_json)
+            result = pipeline.approve_evidence_review_owner(
+                args.project_run_id,
+                field_path=args.field_path,
+                selected_value=selected_value,
+                approved_by=args.approved_by,
+                rationale=args.rationale,
+                evidence_ids=args.evidence_id or [],
             )
         elif args.project_action == "generate-models":
             run_root = pipeline._run_root(args.project_run_id)
@@ -333,6 +345,25 @@ def main(argv=None):
     p.add_argument("--expected-inventory-sha256", required=True)
     p.add_argument("--confirm-selection", action="store_true", required=True,
                    help="affirm that this command records the requested selection; it does not grant scientific approval")
+    p=project_sub.add_parser(
+        "evidence-review",
+        help="build or refresh a source-aware Evidence Review package for one Project Run; invokes no Builder",
+    )
+    p.add_argument("project_run_id")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+    p=project_sub.add_parser(
+        "approve-evidence-owner",
+        help="record an explicit owner decision for a blocking Evidence Review item in this exact Project Run",
+    )
+    p.add_argument("project_run_id")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+    p.add_argument("--field-path", required=True)
+    p.add_argument("--selected-value-json", required=True)
+    p.add_argument("--approved-by", required=True)
+    p.add_argument("--rationale", required=True)
+    p.add_argument("--evidence-id", action="append", default=[])
     p=project_sub.add_parser(
         "generate-models",
         help="plan model recipes directly from the reviewed Project Run Manifest, invoke the registered Builder, and prepare candidates for explicit review",

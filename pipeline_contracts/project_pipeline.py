@@ -888,6 +888,394 @@ class ProjectPipeline:
                 outputs={"manifest_path": str(path), "manifest_sha256": _sha256(path)})
         return self.status(run_id)
 
+    def build_manifest_evidence_review(
+        self, run_id: str, *, capability_routes: Mapping[str, Any] | None = None,
+    ) -> dict:
+        """Build and persist the deterministic Evidence Review package for this exact Project Run.
+
+        The package is read-only with respect to approvals and scientific choices. Its
+        immutable file reference and digest are recorded in the existing EVIDENCE_REVIEW
+        lifecycle stage. A blocked or stale package never authorizes Builder execution.
+        """
+        from .scientific_planning.bundle import canonical_sha256
+        from .scientific_planning.manifest_adapter import adapt_manifest_for_scientific_planning
+        from .scientific_planning.manifest_evidence_review import build_manifest_evidence_review
+
+        def blocked(category: str, code: str, message: str, *, field_path: str = "evidence_review") -> dict:
+            diagnostic = {
+                "code": code, "category": category, "field_path": field_path,
+                "message": message, "project_run_id": run_id,
+            }
+            result = {
+                "status": "EVIDENCE_REVIEW_BLOCKED",
+                "project_run_id": run_id,
+                "gate": {
+                    "status": "EVIDENCE_REVIEW_BLOCKED", "ready": False,
+                    "blockers": [{
+                        "category": category, "field_path": field_path, "reason": message,
+                    }],
+                    "downstream_implementation_blockers": [],
+                },
+                "diagnostics": [diagnostic],
+                "no_builder_invoked": True, "no_artifact_registered": True,
+                "workflow_created": False, "calculation_plan_created": False,
+            }
+            try:
+                stage = self.lifecycle.stage(run_id, "EVIDENCE_REVIEW")
+                if (
+                    _stage_status(self.lifecycle, run_id, "PLAN_COMPILE") == "COMPLETED"
+                    and stage.get("status") in {"RUNNING", "BLOCKED", "COMPLETED"}
+                ):
+                    outputs = dict(stage.get("outputs") or {})
+                    outputs.update({
+                        "evidence_review_status": "EVIDENCE_REVIEW_BLOCKED",
+                        "evidence_review_diagnostics": [diagnostic],
+                    })
+                    self.lifecycle.transition(
+                        run_id, "EVIDENCE_REVIEW", "BLOCKED",
+                        inputs=stage.get("inputs") or {}, outputs=outputs, error=message,
+                    )
+            except (KeyError, RuntimeError, ValueError):
+                pass
+            return result
+
+        try:
+            info = self.lifecycle.run_info(run_id)
+            project_id = str(info.get("project_id") or "")
+            run_root = self._run_root(run_id)
+            manifest_path = run_root / "manifest.json"
+            if not manifest_path.is_file():
+                return blocked(
+                    "SOURCE_EVIDENCE_MISSING", "RUN_MANIFEST_NOT_PERSISTED",
+                    f"Project Run Manifest is missing: {manifest_path}",
+                )
+            manifest_bytes = manifest_path.read_bytes()
+            try:
+                manifest = json.loads(manifest_bytes.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                return blocked(
+                    "SOURCE_EVIDENCE_MISSING", "RUN_MANIFEST_INVALID",
+                    f"Project Run Manifest is not valid UTF-8 JSON: {type(exc).__name__}",
+                )
+            if not isinstance(manifest, Mapping):
+                return blocked(
+                    "SOURCE_EVIDENCE_MISSING", "RUN_MANIFEST_NOT_OBJECT",
+                    "Project Run Manifest must be a JSON object.",
+                )
+            if canonical_sha256(manifest) != canonical_sha256(info.get("manifest") or {}):
+                return blocked(
+                    "SOURCE_CONFLICT", "LIFECYCLE_MANIFEST_MISMATCH",
+                    "The retained Manifest bytes differ from the Manifest snapshot in ProjectLifecycle.",
+                )
+            manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+
+            ingest_stage = self.lifecycle.stage(run_id, "DOCX_INGEST")
+            ingest_outputs = ingest_stage.get("outputs") or {}
+            try:
+                source_type, source_path, source_sha = _retained_manifest_source(manifest, ingest_outputs)
+            except (OSError, TypeError, ValueError) as exc:
+                source_key = "intake_source" if isinstance(manifest.get("intake_source"), Mapping) else "source_document"
+                return blocked(
+                    "SOURCE_CONFLICT", "RETAINED_SOURCE_IDENTITY_INVALID",
+                    f"{type(exc).__name__}: {exc}",
+                    field_path=source_key,
+                )
+
+            planning_input = adapt_manifest_for_scientific_planning(
+                manifest, project_id=project_id, project_run_id=run_id,
+                manifest_sha256=manifest_sha,
+            )
+            if not isinstance(planning_input, Mapping):
+                return blocked(
+                    "IMPLEMENTATION_GAP", "MANIFEST_ADAPTER_INVALID_OUTPUT",
+                    "Manifest adapter did not return a mapping.",
+                )
+            planning_input = dict(planning_input)
+            identity = planning_input.get("project") or {}
+            provenance = planning_input.get("provenance") or {}
+            if (
+                planning_input.get("schema_version") != "manifest-planning-input/v1"
+                or str(identity.get("project_id") or "") != project_id
+                or str(identity.get("project_run_id") or "") != run_id
+                or str(provenance.get("manifest_sha256") or "").lower() != manifest_sha
+                or str(provenance.get("source_document_sha256") or "").lower() != source_sha
+                or str(provenance.get("source_type") or "") != source_type
+            ):
+                return blocked(
+                    "SOURCE_CONFLICT", "MANIFEST_ADAPTER_LINEAGE_MISMATCH",
+                    "Manifest adapter output does not match the exact Project ID, Project Run ID, Manifest bytes and retained source SHA.",
+                )
+
+            review_stage = self.lifecycle.stage(run_id, "EVIDENCE_REVIEW")
+            stage_outputs = review_stage.get("outputs") or {}
+            raw_owner_approvals = stage_outputs.get("owner_approvals", [])
+            # A matching Manifest/DOCX digest alone is not sufficient to reuse an
+            # approval from an unrelated Run. Cross-Run transfer is accepted only
+            # through _inherit_source_identity_owner_approvals(), which rewrites
+            # the child identity after verifying the direct parent/source lineage.
+            owner_approvals = [
+                dict(item) for item in raw_owner_approvals
+                if isinstance(item, Mapping)
+                and str(item.get("project_run_id") or "") == run_id
+            ] if isinstance(raw_owner_approvals, list) else []
+            planning_input["owner_approvals"] = owner_approvals
+
+            # Lifecycle approvals are accepted only after the existing Dossier,
+            # immutable revision, parent/child and source-EvidenceRef checks pass.
+            approved_decisions = []
+            decision_rows = self.lifecycle.approved_scientific_decisions_for_revision(run_id)
+            decision_evidence_refs = list(planning_input.get("decision_evidence_refs") or [])
+            decision_refs_by_id = {
+                str(item.get("evidence_id")): item
+                for item in decision_evidence_refs
+                if isinstance(item, Mapping) and item.get("evidence_id")
+            }
+            manifest_evidence_refs = {
+                str(item.get("evidence_id")): item
+                for item in planning_input.get("evidence_refs", [])
+                if isinstance(item, Mapping) and item.get("evidence_id")
+            }
+            if decision_rows:
+                from .scientific_planning.planning_orchestrator import _lifecycle_decision_to_task2_record
+                for row in decision_rows:
+                    record = dict(_lifecycle_decision_to_task2_record(self, run_id, row))
+                    # The helper above validates the actual parent revision,
+                    # immutable Dossier, approval, selected option and every
+                    # source EvidenceRef. Bind that record to this exact child
+                    # Run and expose those already-validated Dossier refs to
+                    # the PR #61 validator; they remain references, not copies
+                    # of literature content or new Evidence registry entries.
+                    record["applicable_scope"] = f"Project Run {run_id}"
+                    nested_decision = record.get("decision_record")
+                    if isinstance(nested_decision, Mapping):
+                        nested_decision = dict(nested_decision)
+                        nested_decision["applicable_scope"] = f"Project Run {run_id}"
+                        record["decision_record"] = nested_decision
+                    for ref in record.get("source_evidence_refs", []):
+                        if not isinstance(ref, Mapping) or not ref.get("evidence_id"):
+                            raise ValueError("validated Lifecycle DecisionRecord contains a malformed source EvidenceRef")
+                        evidence_id = str(ref["evidence_id"])
+                        current = manifest_evidence_refs.get(evidence_id)
+                        if current is not None and canonical_sha256(current) != canonical_sha256(ref):
+                            raise ValueError(
+                                f"DecisionRecord EvidenceRef {evidence_id!r} conflicts with a Frozen-DOCX EvidenceRef"
+                            )
+                        current = decision_refs_by_id.get(evidence_id)
+                        if current is not None:
+                            if canonical_sha256(current) != canonical_sha256(ref):
+                                raise ValueError(
+                                    f"DecisionRecord EvidenceRef {evidence_id!r} conflicts with another Dossier EvidenceRef"
+                                )
+                            continue
+                        decision_refs_by_id[evidence_id] = dict(ref)
+                        decision_evidence_refs.append(dict(ref))
+                    approved_decisions.append(record)
+            # Dossier EvidenceRefs stay in a separate, Run-local view. The PR #61
+            # Manifest evidence_refs array remains exclusively SHA-bound to the
+            # retained source and is never polluted with literature source hashes.
+            planning_input["decision_evidence_refs"] = decision_evidence_refs
+            planning_input["approved_decisions"] = approved_decisions
+
+            package = build_manifest_evidence_review(
+                manifest, planning_input,
+                expected_manifest_sha256=manifest_sha,
+                expected_source_sha256=source_sha,
+                source_type=source_type,
+                capability_routes=capability_routes,
+            )
+            if not isinstance(package, Mapping):
+                return blocked(
+                    "IMPLEMENTATION_GAP", "EVIDENCE_REVIEW_API_INVALID_OUTPUT",
+                    "build_manifest_evidence_review did not return a mapping.",
+                )
+            package = dict(package)
+            package_gate = package.get("gate")
+            package_lineage = package.get("source_lineage")
+            if not isinstance(package_gate, Mapping) or not isinstance(package_lineage, Mapping):
+                return blocked(
+                    "IMPLEMENTATION_GAP", "EVIDENCE_REVIEW_PACKAGE_INCOMPLETE",
+                    "Evidence Review package is missing its structured gate or source lineage.",
+                )
+            if (
+                str(package_lineage.get("manifest_sha256") or "").lower() != manifest_sha
+                or str(package_lineage.get("source_sha256") or "").lower() != source_sha
+                or str(package_lineage.get("source_type") or "") != source_type
+                or str((package.get("project") or {}).get("project_id") or "") != project_id
+                or str((package.get("project") or {}).get("project_run_id") or "") != run_id
+            ):
+                return blocked(
+                    "SOURCE_CONFLICT", "EVIDENCE_REVIEW_PACKAGE_LINEAGE_MISMATCH",
+                    "Evidence Review package identity or source SHA does not match this Project Run.",
+                )
+            package_id = str(package.get("package_id") or "")
+            package_sha = str(package.get("evidence_review_package_sha256") or "")
+            if not package_id or not re.fullmatch(r"[0-9a-fA-F]{64}", package_sha):
+                return blocked(
+                    "IMPLEMENTATION_GAP", "EVIDENCE_REVIEW_PACKAGE_DIGEST_MISSING",
+                    "Evidence Review package must include a stable package_id and 64-character package SHA-256.",
+                )
+
+            package_dir = run_root / "evidence_review_packages"
+            package_dir.mkdir(parents=True, exist_ok=True)
+            package_path = package_dir / f"{package_id}.json"
+            markdown_path = package_dir / f"{package_id}.md"
+            if package_path.exists():
+                existing = _load_json_mapping(package_path, label="immutable Evidence Review package")
+                if canonical_sha256(existing) != canonical_sha256(package):
+                    return blocked(
+                        "SOURCE_CONFLICT", "EVIDENCE_REVIEW_PACKAGE_ID_COLLISION",
+                        "An existing immutable Evidence Review package ID resolves to different package bytes.",
+                    )
+            else:
+                _write_json(package_path, package)
+            markdown = package.get("markdown_summary")
+            if isinstance(markdown, str):
+                if markdown_path.exists() and markdown_path.read_text(encoding="utf-8") != markdown:
+                    return blocked(
+                        "SOURCE_CONFLICT", "EVIDENCE_REVIEW_MARKDOWN_COLLISION",
+                        "An existing Evidence Review Markdown package differs for the same package ID.",
+                    )
+                if not markdown_path.exists():
+                    markdown_path.write_text(markdown.rstrip() + "\n", encoding="utf-8")
+
+            ready = package_gate.get("status") == "EVIDENCE_REVIEW_READY" and package_gate.get("ready") is True
+            outputs = dict(stage_outputs)
+            outputs.update({
+                "evidence_review_status": "EVIDENCE_REVIEW_READY" if ready else "EVIDENCE_REVIEW_BLOCKED",
+                "evidence_review_package_id": package_id,
+                "evidence_review_package_path": str(package_path),
+                "evidence_review_markdown_path": str(markdown_path) if isinstance(markdown, str) else None,
+                "evidence_review_package_sha256": package_sha.lower(),
+                "evidence_review_package_file_sha256": _sha256(package_path),
+                "evidence_review_manifest_sha256": manifest_sha,
+                "evidence_review_source_sha256": source_sha,
+                "evidence_review_source_type": source_type,
+                "evidence_review_blockers": list(package_gate.get("blockers") or []),
+                "downstream_implementation_blockers": list(
+                    package_gate.get("downstream_implementation_blockers") or []
+                ),
+            })
+            new_status = "COMPLETED" if ready else "BLOCKED"
+            if (
+                review_stage.get("status") != new_status
+                or outputs != stage_outputs
+            ):
+                self.lifecycle.transition(
+                    run_id, "EVIDENCE_REVIEW", new_status,
+                    inputs=review_stage.get("inputs") or {}, outputs=outputs,
+                    error=None if ready else "Manifest Evidence Review has actionable blockers.",
+                )
+            return {
+                "status": "EVIDENCE_REVIEW_READY" if ready else "EVIDENCE_REVIEW_BLOCKED",
+                "project_run_id": run_id,
+                "package_id": package_id,
+                "package_sha256": package_sha.lower(),
+                "package_path": str(package_path),
+                "markdown_path": str(markdown_path) if isinstance(markdown, str) else None,
+                "gate": dict(package_gate),
+                "diagnostics": list(package_gate.get("blockers") or []),
+                "downstream_implementation_blockers": list(
+                    package_gate.get("downstream_implementation_blockers") or []
+                ),
+                "package": package,
+                "no_builder_invoked": True, "no_artifact_registered": True,
+                "workflow_created": False, "calculation_plan_created": False,
+            }
+        except (KeyError, OSError, TypeError, ValueError, RuntimeError, ImportError) as exc:
+            category = "IMPLEMENTATION_GAP" if isinstance(exc, ImportError) else "SOURCE_CONFLICT"
+            return blocked(
+                category, "EVIDENCE_REVIEW_BUILD_FAILED",
+                f"{type(exc).__name__}: {exc}",
+            )
+
+    def approve_evidence_review_owner(
+        self, run_id: str, *, field_path: str, selected_value: Any,
+        approved_by: str, rationale: str, evidence_ids: Sequence[str] = (),
+    ) -> dict:
+        """Record one explicit owner approval in the existing EVIDENCE_REVIEW stage."""
+        from .scientific_planning.bundle import canonical_sha256
+
+        if not str(approved_by or "").strip() or not str(rationale or "").strip():
+            raise ValueError("approved_by and rationale are required")
+        review = self.build_manifest_evidence_review(run_id)
+        package = review.get("package")
+        if not isinstance(package, Mapping):
+            return review
+        stage = self.lifecycle.stage(run_id, "EVIDENCE_REVIEW")
+        if stage.get("status") == "COMPLETED":
+            raise RuntimeError("Evidence Review is already ready; owner approvals are immutable for this Project Run")
+        if stage.get("status") not in {"RUNNING", "BLOCKED"}:
+            raise RuntimeError(f"owner approval is unavailable while EVIDENCE_REVIEW is {stage.get('status')}")
+        items = [
+            item for item in package.get("review_items", [])
+            if isinstance(item, Mapping)
+            and item.get("field_path") == field_path
+            and item.get("category") == "OWNER_CONFIRMATION_REQUIRED"
+            and item.get("blocks_evidence_review") is True
+        ]
+        if len(items) != 1:
+            raise ValueError(
+                f"field_path {field_path!r} must resolve exactly one blocking OWNER_CONFIRMATION_REQUIRED item in the current package"
+            )
+        if selected_value is None or canonical_sha256(selected_value) != canonical_sha256(items[0].get("raw_value")):
+            raise ValueError("selected_value must exactly match the current package's owner-confirmation value")
+        available_refs = {
+            str(item.get("evidence_id")) for item in package.get("evidence_refs", [])
+            if isinstance(item, Mapping) and item.get("evidence_id")
+        }
+        ids = sorted(set(str(value) for value in evidence_ids))
+        if any(not value for value in ids) or not set(ids).issubset(available_refs):
+            raise ValueError("owner approval EvidenceRef IDs must resolve in the current Project Run package")
+        source_lineage = package.get("source_lineage") or {}
+        approval_body = {
+            "field_path": field_path,
+            "selected_value": selected_value,
+            "status": "OWNER_APPROVED",
+            "approved_by": str(approved_by).strip(),
+            "rationale": str(rationale).strip(),
+            "evidence_ids": ids,
+            "manifest_sha256": str(source_lineage.get("manifest_sha256") or ""),
+            "source_sha256": str(source_lineage.get("source_sha256") or ""),
+            "source_type": str(source_lineage.get("source_type") or "document"),
+        }
+        approval = {
+            **approval_body,
+            "approval_id": "owner-approval-" + canonical_sha256({
+                **approval_body, "project_run_id": run_id,
+            })[:20],
+            "project_run_id": run_id,
+            "source_kind": "project_lifecycle.EVIDENCE_REVIEW",
+        }
+        if approval["source_type"] == "document":
+            approval["frozen_docx_sha256"] = approval["source_sha256"]
+        outputs = dict(stage.get("outputs") or {})
+        approvals = list(outputs.get("owner_approvals") or [])
+        duplicate = next((
+            item for item in approvals
+            if isinstance(item, Mapping)
+            and item.get("field_path") == field_path
+            and canonical_sha256(item.get("selected_value")) == canonical_sha256(selected_value)
+            and str(item.get("manifest_sha256") or "").lower() == approval["manifest_sha256"].lower()
+            and str(item.get("source_sha256") or "").lower() == approval["source_sha256"].lower()
+            and str(item.get("source_type") or "document") == approval["source_type"]
+        ), None)
+        if duplicate:
+            if (
+                duplicate.get("approved_by") != approval["approved_by"]
+                or duplicate.get("rationale") != approval["rationale"]
+                or canonical_sha256(duplicate.get("evidence_ids") or []) != canonical_sha256(ids)
+            ):
+                raise ValueError("a conflicting owner approval already exists for this exact Project Run/source SHA")
+            return self.build_manifest_evidence_review(run_id)
+        approvals.append(approval)
+        outputs["owner_approvals"] = approvals
+        self.lifecycle.transition(
+            run_id, "EVIDENCE_REVIEW", "BLOCKED",
+            inputs=stage.get("inputs") or {}, outputs=outputs,
+            error="Owner approval recorded; rebuild the Evidence Review package to evaluate the complete gate.",
+        )
+        return self.build_manifest_evidence_review(run_id)
+
     def build_structure_inventory(
         self, run_id: str, *, project_profile_path: str | Path | None = None,
     ) -> dict:
@@ -1385,8 +1773,16 @@ class ProjectPipeline:
         compiler/build contract; an explicit model_specs list remains a direct
         compatibility override.
         """
-        if _stage_status(self.lifecycle, run_id, "EVIDENCE_REVIEW") != "COMPLETED":
-            raise RuntimeError("model generation requires completed evidence review")
+        evidence_review = self.build_manifest_evidence_review(run_id)
+        if evidence_review.get("status") != "EVIDENCE_REVIEW_READY":
+            return {
+                **evidence_review,
+                "status": "EVIDENCE_REVIEW_BLOCKED",
+                "no_builder_invoked": True,
+                "no_artifact_registered": True,
+                "workflow_created": False,
+                "calculation_plan_created": False,
+            }
         manifest = self.lifecycle.manifest(run_id)
         blocking = [x for x in manifest.get("diagnostics", []) if x.get("blocks_execution")]
         config = dict(model_config or {})
@@ -1656,8 +2052,16 @@ class ProjectPipeline:
         from .scientific_planning.bundle import canonical_sha256
         from .scientific_planning.planning_orchestrator import prepare_manifest_model_planning
 
-        if _stage_status(self.lifecycle, run_id, "EVIDENCE_REVIEW") != "COMPLETED":
-            raise RuntimeError("model generation requires completed Manifest evidence review")
+        evidence_review = self.build_manifest_evidence_review(run_id)
+        if evidence_review.get("status") != "EVIDENCE_REVIEW_READY":
+            return {
+                **evidence_review,
+                "status": "EVIDENCE_REVIEW_BLOCKED",
+                "no_builder_invoked": True,
+                "no_artifact_registered": True,
+                "workflow_created": False,
+                "calculation_plan_created": False,
+            }
         root = self._run_root(run_id)
         root.mkdir(parents=True, exist_ok=True)
         flow_status_path = root / "manifest_model_flow_status.json"

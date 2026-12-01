@@ -171,7 +171,7 @@ class ProjectLifecycle:
                 "SELECT status FROM project_lifecycle_tasks WHERE project_run_id=? AND stage=?",
                 (run_id, PROJECT_STAGES[stage_index - 1]),
             ).fetchone()
-            if previous is None or previous["status"] != "COMPLETED":
+            if previous is None or (previous["status"] != "COMPLETED" and status != "BLOCKED"):
                 raise RuntimeError(f"{stage} is blocked until {PROJECT_STAGES[stage_index - 1]} completes")
         self.db.execute(
             "UPDATE project_lifecycle_tasks SET status=?,input_json=?,output_json=?,error=?,updated_at=? "
