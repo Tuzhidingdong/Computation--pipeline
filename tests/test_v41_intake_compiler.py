@@ -859,3 +859,41 @@ def test_owner_intake_rejects_renamed_retained_toml_even_when_bytes_match(tmp_pa
                 pipeline.build_structure_inventory(run_id)
     finally:
         pipeline.close()
+
+
+def test_issue166_synthetic_complete_inputs_use_registered_finite_cluster_builder(tmp_path):
+    pytest.importorskip("ase")
+    from ase.io import read
+    from pipeline_contracts.model_plugins.structure import materialize_operation_parameters
+    from pipeline_contracts.model_plugins.structure.adapters import build_finite_metal_cluster
+
+    # Deliberately synthetic software-conformance values. They are not CORR
+    # scientific inputs, source claims, lattice evidence, or an approval.
+    synthetic_parameters = {
+        "shape": "icosahedron",
+        "element": "Cu",
+        "number_of_shells": 1,
+        "lattice_constant_angstrom": 3.14159,
+    }
+    materialized = materialize_operation_parameters(
+        "build_finite_metal_cluster",
+        synthetic_parameters,
+        {},
+        descriptor_version="1.0.1",
+    )
+    assert materialized["status"] == "READY", materialized
+    assert materialized["operation_descriptor_ref"]["descriptor_version"] == "1.0.1"
+    assert materialized["parameter_sources"]["vacuum_padding_per_side_angstrom"][0]["source_kind"] == "OPERATION_DEFAULT"
+
+    output = tmp_path / "SYNTHETIC_TEST_ONLY-finite-cluster.extxyz"
+    result = build_finite_metal_cluster(materialized["parameters"], output_path=output)
+    assert result["status"] == "STRUCTURE_BUILT_FOR_REVIEW", result
+    assert result["validation"]["readback"] == "PASS"
+    assert output.is_file()
+
+    atoms = read(str(output), format="extxyz")
+    assert len(atoms) == result["provenance"]["atom_count"]
+    assert len(atoms) > 0
+    assert set(atoms.get_chemical_symbols()) == {"Cu"}
+    assert result["provenance"]["output_sha256"] == hashlib.sha256(output.read_bytes()).hexdigest()
+    assert result["structure"]["metadata"]["scientific_approval"] is False
