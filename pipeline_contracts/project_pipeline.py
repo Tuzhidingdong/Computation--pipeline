@@ -1962,6 +1962,19 @@ class ProjectPipeline:
             and item["artifact"].get("artifact_id")
         }
         history = self._secondary_evidence_binding_history(run_id, project_id)
+        if history:
+            # Do not extend a broken, stale or Lifecycle-unanchored chain.
+            self._manifest_with_secondary_evidence_bindings(
+                run_id, project_id, manifest, manifest_sha,
+            )
+        else:
+            prior_review_outputs = self.lifecycle.stage(run_id, "EVIDENCE_REVIEW").get("outputs") or {}
+            if any(prior_review_outputs.get(key) not in (None, "") for key in (
+                "secondary_evidence_binding_revision",
+                "secondary_evidence_binding_sha256",
+                "secondary_evidence_binding_path",
+            )):
+                raise ValueError("ProjectLifecycle references a missing secondary Evidence binding revision")
         previous = history[-1] if history else None
         previous_sources = list(previous.get("sources") or []) if previous else []
         requested: list[dict] = []
