@@ -92,10 +92,15 @@ def _validate_evidence_ref(value: Any, field: str) -> dict[str, Any]:
 
 
 def _validate_request_schema(request: Mapping[str, Any]) -> None:
+    schema_name = (
+        "selected-finite-cluster-parameter-build-request.schema.json"
+        if request.get("schema_version") == "selected_finite_cluster_parameter_build_request/1.0.0"
+        else "selected-finite-cluster-build-request.schema.json"
+    )
     schema_path = (
         Path(__file__).resolve().parents[3]
         / "docs" / "architecture" / "schemas"
-        / "selected-finite-cluster-build-request.schema.json"
+        / schema_name
     )
     try:
         import jsonschema
@@ -122,9 +127,324 @@ def _candidate_content(candidate: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+
+def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate a v2 parameter-candidate request without downgrading policy hypotheses to source facts."""
+    from pipeline_contracts.scientific_planning.finite_cluster_parameter_engine import (
+        validate_finite_cluster_parameter_candidate_set,
+    )
+
+    if request.get("schema_version") != "selected_finite_cluster_parameter_build_request/1.0.0":
+        raise SelectedFiniteClusterBuildError("unsupported parameter-candidate build-request schema version")
+    _validate_request_schema(request)
+    candidate_set = deepcopy(dict(request["parameter_candidate_set"]))
+    validate_finite_cluster_parameter_candidate_set(candidate_set)
+
+    plan = deepcopy(dict(request["component_plan"]))
+    if plan.get("schema_version") != "component_plan/1.0.0":
+        raise SelectedFiniteClusterBuildError("parameter-candidate build requires ComponentPlan/1.0.0")
+    plan_sha = _require_sha256(plan.get("plan_sha256"), "component_plan.plan_sha256")
+    plan_body = {key: deepcopy(value) for key, value in plan.items() if key != "plan_sha256"}
+    if canonical_sha256(plan_body) != plan_sha:
+        raise SelectedFiniteClusterBuildError("ComponentPlan body SHA-256 does not match its declared identity")
+    plan_id = str(plan.get("plan_id") or "")
+    if not plan_id:
+        raise SelectedFiniteClusterBuildError("ComponentPlan plan_id is missing")
+    upstream = candidate_set.get("upstream") or {}
+    component_ref = upstream.get("component_plan_ref") or {}
+    if component_ref.get("artifact_id") != plan_id or str(component_ref.get("sha256") or "").lower() != plan_sha:
+        raise SelectedFiniteClusterBuildError("parameter candidate set is not bound to the exact ComponentPlan ID/SHA")
+    plan_provenance = plan.get("provenance") or {}
+    if not all(str(plan_provenance.get(key) or "").strip() for key in ("project_id", "project_run_id", "manifest_sha256")):
+        raise SelectedFiniteClusterBuildError("ComponentPlan lacks Project/Run/Manifest provenance")
+
+    semantic_ref = upstream.get("semantic_intent_ref")
+    semantic = request.get("semantic_intent")
+    if semantic_ref is not None:
+        if not isinstance(semantic, Mapping):
+            raise SelectedFiniteClusterBuildError("candidate set names SemanticIntent but the exact parent object was not supplied")
+        from pipeline_contracts.scientific_planning.semantic_intent_frontend import validate_semantic_intent
+        validate_semantic_intent(semantic)
+        if (
+            semantic_ref.get("artifact_id") != semantic.get("intent_id")
+            or semantic_ref.get("sha256") != semantic.get("intent_sha256")
+        ):
+            raise SelectedFiniteClusterBuildError("parameter candidate set is not bound to the supplied SemanticIntent")
+        plan_refs = {
+            str(item.get("evidence_id")): dict(item)
+            for item in plan.get("source_evidence_refs", [])
+            if isinstance(item, Mapping) and item.get("evidence_id")
+        }
+        for ref in semantic.get("source_evidence_refs", []):
+            if plan_refs.get(str(ref.get("evidence_id"))) != dict(ref):
+                raise SelectedFiniteClusterBuildError("SemanticIntent contains a cross-Run or altered EvidenceRef")
+
+    plan_refs: dict[str, dict[str, Any]] = {}
+    for index, raw in enumerate(plan.get("source_evidence_refs", [])):
+        ref = _validate_evidence_ref(raw, f"component_plan.source_evidence_refs[{index}]")
+        evidence_id = ref["evidence_id"]
+        if evidence_id in plan_refs:
+            raise SelectedFiniteClusterBuildError(f"duplicate ComponentPlan EvidenceRef ID: {evidence_id}")
+        plan_refs[evidence_id] = ref
+
+    request_refs: dict[str, dict[str, Any]] = {}
+    for index, raw in enumerate(request.get("source_evidence_refs", [])):
+        ref = _validate_evidence_ref(raw, f"source_evidence_refs[{index}]")
+        evidence_id = ref["evidence_id"]
+        if evidence_id in request_refs:
+            raise SelectedFiniteClusterBuildError(f"duplicate build-request EvidenceRef ID: {evidence_id}")
+        request_refs[evidence_id] = ref
+        if plan_refs.get(evidence_id) != ref:
+            raise SelectedFiniteClusterBuildError(f"build-request EvidenceRef {evidence_id!r} is not byte-for-byte in the same-Run ComponentPlan")
+
+    for ref in (candidate_set.get("source_composition") or {}).get("source_evidence_refs", []):
+        if not isinstance(ref, Mapping) or request_refs.get(str(ref.get("evidence_id"))) != dict(ref):
+            raise SelectedFiniteClusterBuildError("source-composition EvidenceRef is missing or altered")
+
+    selection = deepcopy(dict(request["selection_result"]))
+    validate_candidate_resolution_result(selection)
+    candidate_set_id = str(candidate_set["candidate_set_id"])
+    candidate_set_sha = _require_sha256(candidate_set.get("candidate_set_sha256"), "parameter_candidate_set.candidate_set_sha256")
+    if (
+        selection.get("candidate_set_id") != candidate_set_id
+        or str(selection.get("candidate_set_sha256") or "").lower() != candidate_set_sha
+    ):
+        raise SelectedFiniteClusterBuildError("Resolver result is not bound to the exact parameter candidate-set ID/SHA")
+    selected_id = request.get("selected_candidate_id")
+    if (
+        not isinstance(selected_id, str)
+        or selection.get("selected_candidate_ids") != [selected_id]
+        or selection.get("requires_decision") is not False
+        or selection.get("decision_status") != "NO_DECISION_REQUIRED"
+        or selection.get("proposed_decision_records") != []
+    ):
+        raise SelectedFiniteClusterBuildError("Builder requires exactly one Resolver-selected candidate and no pending DecisionRecord")
+
+    candidates = candidate_set.get("geometry_candidates")
+    if not isinstance(candidates, list):
+        raise SelectedFiniteClusterBuildError("parameter candidate set geometry_candidates must be a list")
+    matches = [row for row in candidates if isinstance(row, Mapping) and row.get("candidate_id") == selected_id]
+    if len(matches) != 1:
+        raise SelectedFiniteClusterBuildError("selected parameter candidate ID does not resolve exactly once")
+    candidate = deepcopy(dict(matches[0]))
+    candidate_sha = _require_sha256(candidate.get("candidate_sha256"), "parameter candidate candidate_sha256")
+    candidate_content = {
+        key: deepcopy(value) for key, value in candidate.items()
+        if key not in {"candidate_id", "candidate_sha256"}
+    }
+    if canonical_sha256(candidate_content) != candidate_sha:
+        raise SelectedFiniteClusterBuildError("parameter candidate content SHA-256 mismatch")
+    option_rows = [
+        row for row in selection.get("candidate_options", [])
+        if isinstance(row, Mapping) and row.get("candidate_id") == selected_id
+    ]
+    if len(option_rows) != 1 or str(option_rows[0].get("candidate_content_sha256") or "").lower() != candidate_sha:
+        raise SelectedFiniteClusterBuildError("Resolver did not pin the selected parameter candidate's exact content SHA")
+    resolver_hashes = (selection.get("provenance") or {}).get("candidate_content_sha256")
+    if not isinstance(resolver_hashes, Mapping) or str(resolver_hashes.get(selected_id) or "").lower() != candidate_sha:
+        raise SelectedFiniteClusterBuildError("Resolver candidate-content provenance does not match the selected candidate")
+
+    approved = []
+    for index, raw in enumerate(request.get("approved_decision_records", [])):
+        decision = deepcopy(dict(_mapping(raw, f"approved_decision_records[{index}]")))
+        try:
+            validate_object(decision, "DecisionRecord")
+        except Exception as exc:
+            raise SelectedFiniteClusterBuildError(f"approved DecisionRecord {index} is invalid: {exc}") from exc
+        if (
+            decision.get("status") == "APPROVED_BY_USER"
+            and decision.get("approval_ref")
+            and decision.get("subject") == "finite_cluster_candidate_selection"
+            and decision.get("applicable_scope") == f"CandidateSet {candidate_set_id}"
+            and decision.get("selected_value") == selected_id
+            and decision.get("selection_mode") in {"A_EVIDENCE_OR_APPROVED_FACT", "B_APPROVED_POLICY"}
+            and decision.get("requires_user_approval") is False
+        ):
+            approved.append(decision)
+    if len(approved) != 1:
+        raise SelectedFiniteClusterBuildError("exactly one approved, same-CandidateSet owner DecisionRecord is required")
+    approved_decision = approved[0]
+    approved_ids = (selection.get("provenance") or {}).get("approved_decision_ids") or []
+    if approved_decision.get("decision_id") not in approved_ids:
+        raise SelectedFiniteClusterBuildError("Resolver provenance does not identify the supplied approved DecisionRecord")
+    expected_ids = [row.get("candidate_id") for row in candidate_set.get("geometry_candidates", [])]
+    decision_ids = [
+        row.get("candidate_id") for row in approved_decision.get("candidates", [])
+        if isinstance(row, Mapping)
+    ]
+    if len(decision_ids) != len(set(decision_ids)) or set(decision_ids) != set(expected_ids):
+        raise SelectedFiniteClusterBuildError("approved DecisionRecord options do not exactly cover this immutable candidate set")
+    decision_refs = {
+        str(ref.get("evidence_id")): dict(ref)
+        for ref in approved_decision.get("source_evidence_refs", [])
+        if isinstance(ref, Mapping) and ref.get("evidence_id")
+    }
+    if not set(request_refs).issubset(decision_refs):
+        raise SelectedFiniteClusterBuildError("approved DecisionRecord does not cite all source EvidenceRefs supplied to Builder")
+
+    composition = candidate.get("composition_hypothesis")
+    if not isinstance(composition, Mapping) or len(composition) != 1:
+        raise SelectedFiniteClusterBuildError("selected parameter candidate must be explicitly unary")
+    element, count = next(iter(composition.items()))
+    if (
+        not isinstance(element, str) or not element
+        or isinstance(count, bool) or not isinstance(count, int) or count < 1
+        or candidate.get("atom_count") != count
+        or candidate.get("actual_atom_count") != count
+    ):
+        raise SelectedFiniteClusterBuildError("selected parameter candidate count/composition is inconsistent")
+
+    source_composition = candidate_set.get("source_composition") or {}
+    if source_composition.get("element") != element or source_composition.get("is_alloy") is not False:
+        raise SelectedFiniteClusterBuildError("candidate element is not the exact source-backed unary element")
+    count_provenance = candidate.get("atom_count_provenance")
+    if not isinstance(count_provenance, Mapping):
+        raise SelectedFiniteClusterBuildError("atom-count provenance is missing")
+    if count_provenance.get("source_kind") == "ENUMERATION_POLICY":
+        size_policy = candidate_set.get("size_enumeration_policy")
+        if not isinstance(size_policy, Mapping) or (
+            size_policy.get("provenance_class") != "ENUMERATION_POLICY"
+            or count not in size_policy.get("candidate_atom_counts", [])
+            or count_provenance.get("policy_id") != size_policy.get("policy_id")
+            or count_provenance.get("policy_version") != size_policy.get("version")
+            or count_provenance.get("evidence_ref") is not None
+        ):
+            raise SelectedFiniteClusterBuildError("policy-derived atom count lost its exact ENUMERATION_POLICY provenance")
+    else:
+        if source_composition.get("source_atom_count") != count:
+            raise SelectedFiniteClusterBuildError("non-policy atom count is not the exact source-backed count")
+        count_ref = count_provenance.get("evidence_ref")
+        if not isinstance(count_ref, Mapping) or request_refs.get(str(count_ref.get("evidence_id"))) != dict(count_ref):
+            raise SelectedFiniteClusterBuildError("source-backed atom count has no same-Run EvidenceRef")
+
+    geometry = candidate.get("geometry_family")
+    constructor = candidate.get("constructor")
+    scope = _VERIFIED_SCOPES.get((element, count, geometry, constructor))
+    # v2 integration deliberately enables only the already-verified Cu13 icosahedron
+    # whose scale is a source-backed nearest-neighbour distance.
+    if not (element == "Cu" and count == 13 and geometry == "icosahedron" and constructor == "ase.cluster.Icosahedron"):
+        raise SelectedFiniteClusterBuildError("parameter-candidate Builder adapter is not verified for this exact element/count/geometry/constructor")
+    if scope is None or candidate.get("constructor_shape") != scope["builder_shape"]:
+        raise SelectedFiniteClusterBuildError("selected parameter candidate does not match a registered VERIFIED Builder/Validator scope")
+    if candidate.get("constructor_version") != candidate_set.get("generation", {}).get("ase_version"):
+        raise SelectedFiniteClusterBuildError("candidate constructor version differs from parameter candidate-set generation")
+    if (candidate.get("count_probe") or {}).get("coordinates_exported") is not False:
+        raise SelectedFiniteClusterBuildError("non-physical count-probe must not be exported as physical coordinates")
+    constructor_parameters = candidate.get("constructor_parameters")
+    if not isinstance(constructor_parameters, Mapping) or set(constructor_parameters) != {"number_of_shells"} or constructor_parameters.get("number_of_shells") != 1:
+        raise SelectedFiniteClusterBuildError("verified Cu13 icosahedron requires the exact ASE number_of_shells=1 candidate field")
+
+    scale_claims = (candidate_set.get("geometry_scale_resolution") or {}).get("claims")
+    if not isinstance(scale_claims, list):
+        raise SelectedFiniteClusterBuildError("geometry-scale source claims are missing")
+    matching_scale = [
+        row for row in scale_claims
+        if isinstance(row, Mapping) and row.get("kind") == "nearest_neighbor_distance"
+    ]
+    if len(matching_scale) != 1:
+        raise SelectedFiniteClusterBuildError("verified Cu13 icosahedron requires exactly one source-backed nearest_neighbor_distance claim")
+    scale_claim = matching_scale[0]
+    scale_ref = _validate_evidence_ref(scale_claim.get("evidence_ref"), "nearest_neighbor_distance.evidence_ref")
+    if request_refs.get(scale_ref["evidence_id"]) != scale_ref:
+        raise SelectedFiniteClusterBuildError("physical geometry scale EvidenceRef is not in this same-Run ComponentPlan")
+    scale_values = scale_claim.get("values_angstrom")
+    scale_value = _finite_positive(
+        scale_values.get("value") if isinstance(scale_values, Mapping) else None,
+        "nearest_neighbor_distance.value_angstrom",
+    )
+    candidate_scale = (candidate.get("geometry_scale") or {}).get("values_angstrom") or {}
+    if not isinstance(candidate_scale, Mapping) or candidate_scale.get("nearest_neighbor_distance") != {"value": scale_value}:
+        raise SelectedFiniteClusterBuildError("selected candidate geometry-scale value does not match its source-backed scale claim")
+
+    materialized = materialize_operation_parameters("build_finite_metal_cluster", {}, {})
+    if materialized.get("status") != "READY":
+        raise SelectedFiniteClusterBuildError("pinned Builder operation descriptor could not materialize the versioned vacuum default")
+    vacuum = materialized["parameters"].get("vacuum_padding_per_side_angstrom")
+    vacuum_sources = materialized["parameter_sources"].get("vacuum_padding_per_side_angstrom", [])
+    vacuum_ref = materialized.get("operation_descriptor_ref") or {}
+    if (
+        isinstance(vacuum, bool) or not isinstance(vacuum, (int, float))
+        or not math.isfinite(float(vacuum)) or float(vacuum) < 0
+        or len(vacuum_sources) != 1 or vacuum_sources[0].get("source_kind") != "OPERATION_DEFAULT"
+        or vacuum_ref.get("descriptor_version") != "1.0.1"
+    ):
+        raise SelectedFiniteClusterBuildError("per-side vacuum default lacks pinned descriptor provenance")
+
+    # Map the immutable parameter candidate to the existing Builder's internal
+    # constructor shape. The original candidate/set SHA values are retained.
+    internal_candidate = {
+        "candidate_id": selected_id,
+        "candidate_sha256": candidate_sha,
+        "constructor": constructor,
+        "constructor_version": candidate["constructor_version"],
+        "constructor_shape": candidate["constructor_shape"],
+        "geometry_family": geometry,
+        "parameters": deepcopy(dict(constructor_parameters)),
+        "composition": deepcopy(dict(composition)),
+        "requested_atom_count": count,
+        "actual_atom_count": count,
+        "count_probe": deepcopy(dict(candidate["count_probe"])),
+        "formula_hypothesis": candidate.get("formula_hypothesis"),
+        "composition_hypothesis": deepcopy(dict(composition)),
+        "atom_count_provenance": deepcopy(dict(count_provenance)),
+        "geometry_scale": deepcopy(dict(candidate["geometry_scale"])),
+    }
+    parameter_sources = {
+        name: {
+            "parameter_path": name,
+            "source_kind": "CANDIDATE_FIELD",
+            "candidate_id": selected_id,
+            "candidate_sha256": candidate_sha,
+            "candidate_field_path": f"constructor_parameters.{name}",
+            "unit": "1",
+        }
+        for name in constructor_parameters
+    }
+    synthetic_set = {
+        "candidate_set_id": candidate_set_id,
+        "candidate_set_sha256": candidate_set_sha,
+        "generation": {"ase_version": candidate_set.get("generation", {}).get("ase_version")},
+    }
+    return {
+        "request": deepcopy(dict(request)),
+        "candidate_set": synthetic_set,
+        "selection_result": selection,
+        "selected_candidate": internal_candidate,
+        "selected_candidate_id": selected_id,
+        "candidate_sha256": candidate_sha,
+        "candidate_set_sha256": candidate_set_sha,
+        "element": element,
+        "composition": dict(composition),
+        "geometry_family": geometry,
+        "constructor": constructor,
+        "constructor_shape": candidate["constructor_shape"],
+        "constructor_parameters": deepcopy(dict(constructor_parameters)),
+        "constructor_parameter_sources": parameter_sources,
+        "scale_parameter": {
+            "parameter_name": "ase_length_scale_angstrom",
+            "value": scale_value,
+            "unit": "angstrom",
+            "meaning": "NEAREST_NEIGHBOR_DISTANCE",
+            "source_kind": "EVIDENCE_REF",
+            "evidence_ref": scale_ref,
+        },
+        "scale_value_angstrom": scale_value,
+        "scale_evidence_ref": scale_ref,
+        "source_evidence_refs": [deepcopy(item) for item in request_refs.values()],
+        "vacuum_padding_per_side_angstrom": float(vacuum),
+        "vacuum_parameter_source": deepcopy(vacuum_sources[0]),
+        "operation_descriptor_ref": deepcopy(vacuum_ref),
+        "verified_scope": deepcopy(scope),
+        "ase_version": dependency_version("ase", "ase"),
+        "upstream_parameter_candidate_adapter_status": "VERIFIED_FOR_CU13_ICOSAHEDRON_PARAMETER_SET_V1",
+    }
+
+
 def _normalise_request(request: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(request, Mapping):
         raise SelectedFiniteClusterBuildError("build_request must be a Mapping")
+    if request.get("schema_version") == "selected_finite_cluster_parameter_build_request/1.0.0":
+        return _normalise_parameter_request(request)
     _validate_request_schema(request)
     if request.get("schema_version") != BUILD_REQUEST_SCHEMA_VERSION:
         raise SelectedFiniteClusterBuildError("unsupported selected finite-cluster build-request schema version")
@@ -370,7 +690,9 @@ def _embedded_metadata(normalised: Mapping[str, Any]) -> dict[str, Any]:
         "artifact_approval": "NOT_APPROVED",
         "freeze_status": "NOT_FROZEN",
         "lifecycle_status": "PENDING_REVIEW",
-        "upstream_parameter_candidate_adapter_status": UPSTREAM_PARAMETER_ADAPTER_STATUS,
+        "upstream_parameter_candidate_adapter_status": normalised.get("upstream_parameter_candidate_adapter_status", UPSTREAM_PARAMETER_ADAPTER_STATUS),
+        "candidate_set_schema_version": normalised["request"].get("parameter_candidate_set", {}).get("schema_version", normalised["request"].get("candidate_set", {}).get("schema_version")),
+        "selected_parameter_candidate": deepcopy(normalised.get("selected_candidate")),
     }
 
 
@@ -694,7 +1016,7 @@ def validate_selected_finite_cluster_candidate_readback(
             "artifact_approval": "NOT_APPROVED",
             "freeze_status": "NOT_FROZEN",
             "lifecycle_status": "PENDING_REVIEW",
-            "upstream_parameter_candidate_adapter_status": UPSTREAM_PARAMETER_ADAPTER_STATUS,
+            "upstream_parameter_candidate_adapter_status": normalised.get("upstream_parameter_candidate_adapter_status", UPSTREAM_PARAMETER_ADAPTER_STATUS),
         }
 
     root = Path(output_dir).expanduser().resolve()

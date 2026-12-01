@@ -446,7 +446,7 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
                 {"element": "Au", "composition": {"Au": 13}, "geometry": "cuboctahedron", "constructor": "ase.cluster.Octahedron"},
             ],
             "input_contract": [
-                {"input_name": "build_request", "data_type": "selected_finite_cluster_build_request", "accepted_data_types": ["selected_finite_cluster_build_request"], "required": True}
+                {"input_name": "build_request", "data_type": "selected_finite_cluster_build_request", "accepted_data_types": ["selected_finite_cluster_build_request", "selected_finite_cluster_parameter_build_request"], "required": True}
             ],
             "output_contract": [
                 {
