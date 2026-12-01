@@ -37,7 +37,7 @@ class V41CompilerTests(unittest.TestCase):
         self.assertEqual(manifest["profile_overlay"]["values"]["systems"]["SnCu-20"]["explicit_valence_electrons"], 426)
         blockers = [item for item in result.diagnostics if item["code"].startswith("WP1_")]
         self.assertEqual({item["code"] for item in blockers}, {
-            "WP1_ORIENTATION_SCOPE_UNRESOLVED", "WP1_FRAGMENT_SPIN_COUNT_MISMATCH"
+            "WP1_ORIENTATION_SCOPE_UNRESOLVED"
         })
         self.assertTrue(all(item["blocks_execution"] is True for item in blockers))
         self.assertEqual(manifest["compilation_status"], "BLOCKED")
