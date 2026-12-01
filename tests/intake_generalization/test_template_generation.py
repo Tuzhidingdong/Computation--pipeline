@@ -234,7 +234,7 @@ def test_corr_catalog_adapter_fixture_preserves_paths_and_pending_object_definit
     )
     parsed = tomllib.loads(rendered)
 
-    assert len(fields) == 189  # catalog includes one generic metadata field
+    assert len(fields) == 188  # the two generic metadata fields are excluded
     assert parsed["schema_pack_id"] == "corr_dft_v4_1"
     assert parsed["project_id"] == "corr_dft_v4_1"
     assert parsed["profile_version"] == profile["schema_version"]
