@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 _FRAGMENT_OPERATIONS = {
+    "build_explicit_coordination_complex",
     "discover_standard_structure_sources",
     "resolve_source_artifacts",
     "extract_source_fragments",
@@ -417,7 +418,8 @@ def _assemble(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str,
     recipe = arguments.get("recipe")
     if not isinstance(recipe, Mapping):
         return _blocked("ASSEMBLY_RECIPE_MISSING", "assemble_fragment_topology requires the exact explicit source-backed fragment recipe.")
-    result = assemble_source_backed_fragments(recipe, output_dir)
+    assembly_dir = Path(output_dir).expanduser().resolve() / "stk-assembly"
+    result = assemble_source_backed_fragments(recipe, assembly_dir)
     if result.get("status") != "ASSEMBLED_REVIEW_ONLY":
         return {
             "status": "BLOCKED" if result.get("status") == "NEEDS_DECISION" else "FAILED",
@@ -430,7 +432,7 @@ def _assemble(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str,
         "structure_source": {"path": result["structure"]["path"], "sha256": result["structure"]["sha256"]},
         "topology_path": result["topology_path"],
         "topology_sha256": result["topology_sha256"],
-        "assembly_result_path": str(Path(output_dir).resolve() / "assembly_result.json"),
+        "assembly_result_path": str(assembly_dir / "assembly_result.json"),
         "provider_result": result,
         "approval": result.get("approval"),
     }
@@ -464,10 +466,11 @@ def _placement(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str
         topology = _load_json(topology_path, expected_sha256=topology_sha)
     if not isinstance(structure_source, Mapping) or not isinstance(topology, Mapping):
         return _blocked("PLACEMENT_INPUT_MISSING", "multi-start placement requires a verified assembled structure and topology map.")
+    placement_dir = Path(output_dir).expanduser().resolve() / "placement-seeds"
     result = generate_rigid_body_placement_seeds(
         structure_source,
         topology,
-        output_dir,
+        placement_dir,
         placement_count=arguments.get("max_placements", arguments.get("placement_count", 8)),
         random_seed=arguments.get("random_seed"),
         minimum_nonbonded_distance_angstrom=arguments.get("minimum_nonbonded_distance_angstrom"),
@@ -488,12 +491,12 @@ def _placement(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str
         "generate_multi_start_configurations", output_dir, payload,
         {
             "parent_seed_id": topology.get("recipe_sha256"),
-            "placement_id": [item.get("placement_id") for item in result.get("seed_records", [])],
+            "placement_id": [item.get("seed_id") for item in result.get("seed_records", [])],
             "recipe_sha256": topology.get("recipe_sha256"),
             "deterministic_random_seed": arguments.get("random_seed"),
             "rigid_body_transform": [item.get("transforms") for item in result.get("seed_records", [])],
             "preserved_constraints_sha256": payload["topology_sha256"],
-            "output_structure_sha256": {item.get("placement_id"): item.get("sha256") for item in result.get("seed_records", [])},
+            "output_structure_sha256": {item.get("seed_id"): item.get("sha256") for item in result.get("seed_records", [])},
         },
         provider_id="stk_fragment_rigid_body_placement_seeds",
     )
@@ -574,6 +577,12 @@ def invoke_fragment_first_operation(
         return _validate_file_output(args, operation)
     if operation not in _FRAGMENT_OPERATIONS:
         raise ValueError(f"unregistered fragment-first operation: {operation}")
+    if operation == "build_explicit_coordination_complex":
+        from pipeline_contracts.model_plugins.structure.coordination_complex import build_explicit_coordination_complex
+        if output_dir is None:
+            raise ValueError("build_explicit_coordination_complex requires an explicit output directory")
+        destination = Path(output_dir).expanduser().resolve() / "explicit-coordination.extxyz"
+        return build_explicit_coordination_complex(args, output_path=destination)
     if operation in {"run_constrained_global_exploration", "optimize_local_geometry"}:
         if operation == "optimize_local_geometry":
             return _blocked("LOCAL_OPTIMIZER_NOT_SEPARATELY_REGISTERED", "The pinned #86 MinimaHopping provider couples global exploration and local minimization; it is not silently exposed as two independent operations.")
@@ -597,7 +606,12 @@ def invoke_fragment_first_operation(
     raise ValueError(f"no adapter implemented for fragment-first operation: {operation}")
 
 
+def is_fragment_first_operation(operation: str) -> bool:
+    return operation in _FRAGMENT_OPERATIONS or operation in _FRAGMENT_VALIDATORS
+
+
 __all__ = [
     "OUTPUTS",
     "invoke_fragment_first_operation",
+    "is_fragment_first_operation",
 ]
