@@ -470,8 +470,8 @@ def test_secondary_source_without_data_analysis_artifact_custody_record_is_unres
                for item in result["unresolved_or_unmapped"])
 
 
-def test_secondary_evidence_hash_and_uri_must_match_registered_artifact():
-    manifest = _compile_synthetic_owner_intake()
+def test_secondary_evidence_hash_and_uri_must_match_registered_artifact(tmp_path):
+    manifest = _compile_synthetic_owner_intake(tmp_path)
     docx_sha = "d" * 64
     artifact_id = "ART-SYNTHETIC-FROZEN-PLAN-MISMATCH"
     artifact_uri = f"data-analysis://artifact/{artifact_id}"
@@ -508,7 +508,7 @@ def test_secondary_evidence_hash_and_uri_must_match_registered_artifact():
         for item in result["unresolved_or_unmapped"]
     )
 
-    manifest = _compile_synthetic_owner_intake()
+    manifest = _compile_synthetic_owner_intake(tmp_path)
     manifest["evidence_sources"] = [{
         "source_id": "frozen-plan-docx",
         "source_type": "document",
@@ -542,7 +542,7 @@ def test_secondary_evidence_hash_and_uri_must_match_registered_artifact():
         for item in result["unresolved_or_unmapped"]
     )
 
-    manifest = _compile_synthetic_owner_intake()
+    manifest = _compile_synthetic_owner_intake(tmp_path)
     manifest["evidence_sources"] = [{
         "source_id": "frozen-plan-docx",
         "source_type": "document",
