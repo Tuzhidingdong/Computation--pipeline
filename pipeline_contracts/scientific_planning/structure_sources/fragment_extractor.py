@@ -859,18 +859,29 @@ def extract_fragment_records(
                 raise _Blocked("BOND_LIMIT_EXCEEDED", "source bond count exceeds max_bonds_per_fragment")
             if parsed.format_id == "cif":
                 selected_ids = {item["source_atom_id"] for item in selected}
-                selected_disorder: dict[str, list[str]] = {}
+                # _atom_site_disorder_group identifies a disorder component, not
+                # a mutually-exclusive set of every atom in that component.
+                # Only rows at the same source coordinates within the same
+                # explicit disorder group are alternate-site collisions.
+                selected_disorder: dict[tuple[str, tuple[float, ...]], list[str]] = {}
                 for row in parsed.geometry.get("atoms", []):
                     if row.get("source_atom_id") not in selected_ids:
                         continue
                     group = row.get("disorder_group")
-                    if group not in (None, "", ".", "?"):
-                        selected_disorder.setdefault(str(group), []).append(str(row["source_atom_id"]))
+                    coordinates = row.get("coordinates")
+                    if (
+                        group not in (None, "", ".", "?")
+                        and isinstance(coordinates, (list, tuple))
+                        and len(coordinates) == 3
+                    ):
+                        coordinate_key = tuple(float(value) for value in coordinates)
+                        key = (str(group), coordinate_key)
+                        selected_disorder.setdefault(key, []).append(str(row["source_atom_id"]))
                 ambiguous = {key: value for key, value in selected_disorder.items() if len(value) > 1}
                 if ambiguous:
                     raise _Blocked(
                         "AMBIGUOUS_ALTERNATE_SITE",
-                        f"selection includes multiple mutually exclusive CIF disorder alternatives: {ambiguous}",
+                        f"selection includes multiple mutually exclusive CIF disorder alternatives at the same source site: {ambiguous}",
                     )
             record = _make_record(
                 source, source_ref, parsed, request, selected,
