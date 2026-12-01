@@ -81,6 +81,11 @@ def _verify(registration):
     )
 
 
+def test_cp2k_asset_files_block_missing_source_profile_metadata():
+    with pytest.raises(RuntimeError, match="source-backed DFT profile metadata is missing"):
+        _verify_cp2k_basis_potential_assets(None)
+
+
 def test_cp2k_asset_files_require_source_ids_and_exact_bytes(tmp_path):
     metadata = _asset_metadata(tmp_path)
 
