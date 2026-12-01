@@ -1,0 +1,256 @@
+{
+  "issue": "Tuzhidingdong/Computation--pipeline#163",
+  "role": "local Windows tester-only real-input execution; no code/config/dependency/PR edits; no CP2K/DFT/xTB/MACE/Calculator/relaxation/HPC; no Artifact/Approval/Freeze",
+  "verdict": "NO_STRUCTURE_GENERATED_CU20_SNCU20_BLOCKED_NO_PRODUCTION_PATH_COMBINES_OWNER_INTAKE_AND_FINITE_CLUSTER_ENGINE",
+  "code": {
+    "workspace_checkout_head": "70850c97daef550c7939ee316e3adf5ec73492e5",
+    "owner_intake_line": "PR #148 cp148_wt cec2b1317d56418fc7fc22c6ce7dd4b295169c67 (Draft)",
+    "finite_cluster_line": "PR #162 tarball 00e37822a03d5722f8bfed49bfed72a1eb5f672e (Draft); tarball_sha256=4da501deb8151d050ff618cc873ef0021bc8f886702932784b3642d2dfdcf11a",
+    "pr124_head": "a28e5a36abe9d449181aa6a05d0ef789248f7aad (Draft; no owner-intake compiler; same legacy DOCX guards)",
+    "interpreter": "outputs/cp_issue163_20261201/venv (CPython 3.12.4; ase 3.30.0; pymatgen 2026.10.24; jsonschema)"
+  },
+  "input": {
+    "toml_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+    "intake_source_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+    "toml_sha_matches_intake_sha": true,
+    "compiled_manifest_canonical_sha256": "f936894511ade80df26b10cadcf8a5af4d4eccbc074b21146da42eae104ad2eb",
+    "compile_delta_vs_issue80_run": "only source_document.compiler bookkeeping key added by start_from_compilation"
+  },
+  "run": {
+    "project_run_id": "project-d20a45b755b942ae",
+    "manifest_sha256": "b275da4df1980aa18ee11c1462a143059c460b9d319c6caa5b38d34a92f1c4cd",
+    "manifest_canonical_sha256": "0cb029762522c4477ed2c70470c6e3ead1fba804220eb825277f3f63b718047b",
+    "manifest_matches_issue80_run_canonical": true,
+    "issue80_run_manifest_canonical_sha256": "0cb029762522c4477ed2c70470c6e3ead1fba804220eb825277f3f63b718047b",
+    "inventory_sha256": "962795f16ea8ff61ce4bb8a812bd4c17f600e7ec01b3511ba3f085714a41f566",
+    "selection_mode": "SPECIFIED",
+    "selected_target_ids": [
+      "target-cluster-321ffd8734"
+    ]
+  },
+  "execution": [
+    {
+      "step": "compile_v41_intake",
+      "code": "PR #148",
+      "result": {
+        "toml_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+        "manifest_canonical_sha256": "f936894511ade80df26b10cadcf8a5af4d4eccbc074b21146da42eae104ad2eb",
+        "ref_run_manifest_file_sha256": "e20c963661e8803546115270fd56ad168808e588fe20d0460d18b53a325923c3",
+        "ref_run_manifest_canonical_sha256": "0cb029762522c4477ed2c70470c6e3ead1fba804220eb825277f3f63b718047b",
+        "manifest_canonical_matches_ref_run": false,
+        "intake_source_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+        "intake_source_type": "owner_intake",
+        "compilation_status": "NEEDS_REVIEW",
+        "claims": 70,
+        "evidence": 70,
+        "diagnostics_count": 12
+      }
+    },
+    {
+      "step": "start_from_compilation",
+      "code": "PR #162",
+      "result": {
+        "status": "RUNNING",
+        "run": "project-d20a45b755b942ae"
+      }
+    },
+    {
+      "step": "build_structure_inventory",
+      "code": "PR #162",
+      "result": "ERROR ValueError: Task 1 planning input does not preserve exact Project/Run/Manifest/DOCX identity (project_pipeline.py:950)"
+    },
+    {
+      "step": "build_structure_inventory",
+      "code": "PR #148",
+      "result": "INVENTORY_READY, 12 targets"
+    },
+    {
+      "step": "select_structure_targets SPECIFIED target-cluster-321ffd8734",
+      "code": "PR #148",
+      "result": "SELECTION_RECORDED"
+    },
+    {
+      "step": "prepare_manifest_model_planning (no overlay)",
+      "code": "PR #162",
+      "result": {
+        "evidence_gaps": [
+          {
+            "code": "MODEL_SCIENTIFIC_ROLE_MISSING",
+            "field_path": "model_recipe.target_definition.scientific_role",
+            "message": null
+          },
+          {
+            "code": "MODEL_FAMILY_UNRESOLVED",
+            "field_path": "model_recipe.model_type",
+            "message": null
+          }
+        ],
+        "implementation_gaps": [],
+        "planner_result_sha256": "f721e277b89221f639beb7e07f2c58bdee532c46fcef1b44e5822e30d649beaa",
+        "planner_status": "BLOCKED",
+        "planning_input_sha256": "e71b25dcfbb8022b36d616d73ce109bf870f7bfbf55e24ff48fce6d4b7779267",
+        "status": "BLOCKED",
+        "workflow_created": false
+      }
+    },
+    {
+      "step": "plan_model_recipe_from_context (owner-confirmed overlay)",
+      "code": "PR #162",
+      "result": {
+        "planner_status": "BLOCKED",
+        "evidence_gaps": [
+          {
+            "code": "FINITE_CLUSTER_COMPOSITION_MISSING",
+            "field_path": "model_recipe.composition",
+            "message": null
+          }
+        ],
+        "candidate_pipeline_status": "NOT_RUN_COMPONENT_PLAN_UNAVAILABLE",
+        "candidate_pipeline_blockers": [
+          {
+            "code": "SEMANTIC_PROFILE_UNAVAILABLE",
+            "message": "The full retained Project Profile was not supplied."
+          },
+          {
+            "code": "SEMANTIC_PROFILE_SHA_INVALID",
+            "message": "A verified Project Profile SHA-256 is required."
+          },
+          {
+            "code": "SEMANTIC_SCOPE_INVALID",
+            "message": "ValueError: Structure Selection is stale: the retained Frozen DOCX SHA changed"
+          },
+          {
+            "code": "SEMANTIC_PROVIDER_UNAVAILABLE",
+            "message": "LLM semantic provider is not configured; deterministic planning will not be represented as semantic reasoning.",
+            "missing_fields": [
+              "PIPELINE_SEMANTIC_LLM_ENDPOINT",
+              "PIPELINE_SEMANTIC_LLM_MODEL",
+              "PIPELINE_SEMANTIC_LLM_API_KEY"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "step": "plan_project_run defer_model_generation=True",
+      "code": "PR #162",
+      "result": {
+        "model_recipe_sha256": null,
+        "planning_status": "BLOCKED",
+        "readiness_gaps": [],
+        "recipe_status": null,
+        "status": null,
+        "workflow_created": false
+      }
+    },
+    {
+      "step": "build_finite_metal_cluster (source-backed-only recipe)",
+      "code": "PR #162",
+      "result": {
+        "artifacts": [],
+        "decision_required": [
+          "shape must explicitly be icosahedron, decahedron, octahedron, or wulff"
+        ],
+        "errors": null,
+        "output_exists": false,
+        "status": "NEEDS_DECISION"
+      }
+    }
+  ],
+  "inventory_targets": {
+    "finite_cluster": {
+      "target_id": "target-cluster-321ffd8734",
+      "composition": {
+        "Cu": 13
+      },
+      "atom_count": 13,
+      "builder": "SUPPORTED build_finite_metal_cluster",
+      "parameter_completeness_missing": [
+        "lattice_constant_angstrom",
+        "shape",
+        "shape-specific geometry",
+        "vacuum_angstrom"
+      ],
+      "status": "MISSING_SOURCE_EVIDENCE",
+      "blocking_reasons": [
+        "SOURCE_EVIDENCE_NOT_VERIFIABLE",
+        "REQUIRED_BUILDER_PARAMETERS_MISSING"
+      ],
+      "source_evidence_ids_count": 0,
+      "source_record": "project_profile.systems.Cu-20.cluster sha 87df8bd348eb905a9ea6d042f6afca9135382a1cef437d20aadfbbab40be20d5"
+    },
+    "sncu20_cluster_target": "ABSENT (no systems.SnCu-20.cluster profile block; no FINITE_CLUSTER target for SnCu-20)",
+    "complete_models": {
+      "Cu-20": "83 atoms Cu15C28H20O20 NEEDS_CLASSIFICATION",
+      "SnCu-20": "84 atoms Cu14SnC28H20O21 NEEDS_CLASSIFICATION"
+    }
+  },
+  "builder_gate": {
+    "entry": "pipeline_contracts.model_plugins.structure.adapters.build_finite_metal_cluster (adapters.py:908)",
+    "probe_status": "NEEDS_DECISION",
+    "probe_decision_required": [
+      "shape must explicitly be icosahedron, decahedron, octahedron, or wulff"
+    ],
+    "output_written": false,
+    "contract_gates": {
+      "shape": "explicit icosahedron/decahedron/octahedron/wulff (adapters.py:931)",
+      "element": "explicit unary symbol (adapters.py:934)",
+      "lattice_constant_angstrom": "explicit positive finite number (adapters.py:935); no source value exists",
+      "vacuum_padding_per_side_angstrom": "finite non-negative (adapters.py:937); only OPERATION_DEFAULT 15.0 A available",
+      "number_of_shells": "explicit positive int for icosahedron (adapters.py:962)"
+    },
+    "operation_policy_default": {
+      "blockers": [],
+      "operation_descriptor_ref": {
+        "descriptor_id": "pipeline.structure.finite_cluster_construction",
+        "descriptor_sha256": "12f250f2dca2e88f42bfc9631c3d414375ca90d75155748f18c4696db908dd1b",
+        "descriptor_version": "1.0.0"
+      },
+      "parameter_sources": {
+        "vacuum_padding_per_side_angstrom": [
+          {
+            "default_id": "finite_cluster.vacuum_padding_per_side_angstrom",
+            "operation_descriptor_id": "pipeline.structure.finite_cluster_construction",
+            "operation_descriptor_sha256": "12f250f2dca2e88f42bfc9631c3d414375ca90d75155748f18c4696db908dd1b",
+            "operation_descriptor_version": "1.0.0",
+            "parameter_path": "vacuum_padding_per_side_angstrom",
+            "source_kind": "OPERATION_DEFAULT",
+            "value_sha256": "c72ae9676454d7cc0014583a9d0a2e28553d5c62f087c7562b5307ebd1cc84c8"
+          }
+        ]
+      },
+      "parameters": {
+        "vacuum_padding_per_side_angstrom": 15.0
+      },
+      "status": "READY"
+    }
+  },
+  "semantic_scope_failure": {
+    "code": "PR #162 project_pipeline.py:1128 validate_structure_selection",
+    "error": "ValueError: Structure Selection is stale: the retained Frozen DOCX SHA changed",
+    "cause": "owner-intake inventory provenance frozen_docx_sha256=null while validator requires retained source file SHA == provenance frozen_docx_sha256"
+  },
+  "capability_gaps": {
+    "vacuum": "OPERATION_DEFAULT 15.0 A only (descriptor pipeline.structure.finite_cluster_construction v1.0.0 sha 12f250f2dca2e88f42bfc9631c3d414375ca90d75155748f18c4696db908dd1b); policy, not evidence",
+    "lattice": "no source-backed value (30/34 A are non-periodic cell sizes, not lattice constants); resolver requires explicit crystal structure/prototype/phase",
+    "shape_claim_in_run": "absent (DOCX icosahedral statement not registered as hash-pinned Run claim)",
+    "sncu20_composition_claim": "absent in Run planning input",
+    "support_fragments": "none; fragment-first operations are PLANNABLE_ONLY (adapters.py:26-94)",
+    "mace_prescreen": "not authorized by this task"
+  },
+  "minimal_next_steps": [
+    "1. online/dev: merge/rebase PR #148 (cec2b131) into the PR #124/#162 stack (or restack #162 on #148); without it neither Inventory (project_pipeline.py:950) nor Selection validation (project_pipeline.py:1128) accepts owner-intake Runs. Owners: Computation--pipeline online agents; related issues #146/#148 and #112/#161.",
+    "2. owner scientific decision (Data_analysis Issue #81 audit): supply lattice_constant_angstrom (element+phase/prototype+value+unit+condition) for Cu-20 and SnCu-20; MISSING in all project sources; do not use common Cu lattice constants.",
+    "3. owner/process: register shape claim (DOCX icosahedral Cu13 -> schema token) and SnCu-20 cluster formula (same Cu13) as hash-pinned Run-scoped claims/EvidenceRefs.",
+    "4. online/dev: mint hash-pinned EvidenceRefs for profile-derived Inventory target composition so selected target source_evidence_ids is non-empty (currently 0 -> SOURCE_EVIDENCE_NOT_VERIFIABLE).",
+    "5. online/dev (#104-#106): implement real support FragmentRecords + topology/placement adapters (currently PLANNABLE_ONLY); authorize an ASE+MACE pre-screen path for the 15 per-catalyst orientations."
+  ],
+  "boundaries": [
+    "no structure files generated",
+    "no private TOML/Manifest/Evidence bodies, path lists or raw logs uploaded",
+    "no Approval/Freeze/Artifact registration",
+    "no Calculator/DFT/HPC",
+    "no provenance fabrication",
+    "user TOML/Manifest/historical Runs unchanged"
+  ]
+}
