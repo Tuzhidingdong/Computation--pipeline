@@ -110,7 +110,7 @@ _REQUIRED_PARAMETERS = {
     ),
 }
 _CONTAINER_VALUE_FIELDS = {
-    "composition", "chemical_composition", "formula", "topology", "connectivity",
+    "composition", "chemical_composition", "formula", "topology", "connectivity", "coordination_complex_recipe", "explicit_coordination_recipe",
     "bonding", "coordination_topology", "metal_core_topology", "metal_site_assignment",
     "ligand_identity", "ligand_identities", "ligand_protonation", "protonation_state",
     "ligand_denticity", "donor_atom_ids", "donor_atoms", "coordination_mode", "oxidation_state",
@@ -120,7 +120,7 @@ _CONTAINER_VALUE_FIELDS = {
     "initial_artifact_ref", "final_artifact_ref", "adsorbate", "solvents",
 }
 _BUILDER_PARAMETER_FIELDS = {
-    "smiles", "random_seed", "source_artifact_ref", "supercell_matrix",
+    "smiles", "random_seed", "source_artifact_ref", "supercell_matrix", "coordination_complex_recipe", "explicit_coordination_recipe",
     "miller_index", "min_slab_size_angstrom", "min_vacuum_size_angstrom",
     "center_slab", "primitive", "lll_reduce", "reorient_lattice",
     "symmetrically_distinct", "slab_artifact_ref", "adsorbate",
@@ -163,6 +163,7 @@ _SCIENTIFIC_FIELD_ALIASES = {
     "model_origin": {"model_origin", "origin"},
     "composition": {"composition", "chemical_composition", "formula"},
     "topology": {"topology", "connectivity", "bonding", "coordination_topology"},
+    "coordination_complex_recipe": {"coordination_complex_recipe", "explicit_coordination_recipe"},
     "charge": {"charge", "total_charge"},
     "multiplicity": {"multiplicity", "spin_multiplicity"},
     "spin_label": {"spin_label", "spin_state"},
@@ -649,6 +650,13 @@ def plan_model_recipe_from_context(
     evidence_by_id = {str(item["evidence_id"]): item for item in evidence_refs}
     records = _all_records(planning_input)
     fields = _collect_fields(records, evidence_by_id)
+    explicit_coordination_recipe, explicit_recipe_options, _ = _unique_confirmed(fields, "coordination_complex_recipe")
+    explicit_coordination_recipe = dict(explicit_coordination_recipe) if isinstance(explicit_coordination_recipe, Mapping) else None
+    explicit_recipe_refs = next(
+        (item["evidence_refs"] for item in explicit_recipe_options
+         if _equivalent(item["value"], explicit_coordination_recipe)),
+        [],
+    ) if explicit_coordination_recipe is not None else []
     source_ref_ids = {ref["evidence_id"] for ref in evidence_refs}
     approved = [dict(item) for item in approved_decisions if isinstance(item, Mapping)]
     evidence_gaps: list[dict] = []
@@ -990,7 +998,22 @@ def plan_model_recipe_from_context(
         route_status = str(route.get("status") or "UNSUPPORTED").upper()
         operation = _OPERATION_IDS.get(model_type) or route.get("entrypoint")
         plugin_id = str(route.get("plugin_id") or _PLUGIN_IDS.get(_ROUTE_LABELS.get(model_type, "")) or "unresolved")
-        if model_type == "COORDINATION_COMPLEX":
+        if model_type == "COORDINATION_COMPLEX" and explicit_coordination_recipe is not None:
+            # A complete, source-backed explicit recipe retains the pinned #84
+            # single-Builder route. Fragment-first is only selected when a full
+            # coordination recipe is not already supplied.
+            operation = "build_explicit_coordination_complex"
+            plugin_id = "structure_builder.coordination_complex"
+            route_status = "SUPPORTED"
+            required_capabilities.append({
+                "capability_id": "structure_builder.coordination_complex",
+                "model_type": model_type,
+                "provider": "pinned STK explicit coordination Builder (#84)",
+                "entrypoint": operation,
+                "route_status": route_status,
+                "reason": "Complete explicit recipe supplied with source evidence; use the existing #84 Builder.",
+            })
+        elif model_type == "COORDINATION_COMPLEX":
             # This route is a typed multi-operation plan, not a single Builder.
             # Capability selection occurs below against descriptors owned by the
             # existing ModelPluginRegistry; pending providers remain plan-only.
@@ -1077,7 +1100,7 @@ def plan_model_recipe_from_context(
             found = next((x["evidence_refs"] for x in options if _equivalent(x["value"], value)), [])
             electronic_refs.extend(ref for ref in found if ref["evidence_id"] not in {r["evidence_id"] for r in electronic_refs})
 
-    if model_type == "COORDINATION_COMPLEX":
+    if model_type == "COORDINATION_COMPLEX" and explicit_coordination_recipe is None:
         composition_is_normalized = (
             isinstance(composition, Mapping) and bool(composition)
             and all(
@@ -1293,7 +1316,27 @@ def plan_model_recipe_from_context(
     recipe = None
     if model_type is not None and not (len(model_type_options) > 1):
         construction_steps = []
-        if model_type == "COORDINATION_COMPLEX":
+        if model_type == "COORDINATION_COMPLEX" and explicit_coordination_recipe is not None:
+            composition_for_builder = dict(composition) if isinstance(composition, Mapping) else None
+            model_electronic_state = {
+                "charge": charge if isinstance(charge, int) and not isinstance(charge, bool) else None,
+                "multiplicity": multiplicity if isinstance(multiplicity, int) and not isinstance(multiplicity, bool) else None,
+            }
+            builder_parameters = {
+                "coordination_recipe": deepcopy(explicit_coordination_recipe),
+                "source_evidence_refs": deepcopy(evidence_refs),
+                "decision_records": deepcopy(decision_records),
+                "model_electronic_state": model_electronic_state,
+                "model_composition": composition_for_builder,
+            }
+            construction_steps = [{
+                "step_id": "construct-coordination-complex-001",
+                "operation_id": "build_explicit_coordination_complex",
+                "inputs": ["source_evidence_refs", "coordination_recipe"],
+                "parameters": builder_parameters,
+                "expected_artifacts": ["candidate_structure", "topology_sidecar", "builder_provenance", "readback_validation"],
+            }]
+        elif model_type == "COORDINATION_COMPLEX":
             construction_steps = list((dag_plan_result or {}).get("construction_steps") or [])
         elif (
             operation and not implementation_gaps
@@ -1317,11 +1360,11 @@ def plan_model_recipe_from_context(
             recipe_status = "READY_FOR_REVIEW"
 
         body = {
-            "schema_version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" else PLANNING_SCHEMA_VERSION,
+            "schema_version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" and explicit_coordination_recipe is None else PLANNING_SCHEMA_VERSION,
             "recipe_id": "",
             "model_type": model_type,
             "plugin_id": plugin_id,
-            "plugin_version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" else "1.0.0",
+            "plugin_version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" and explicit_coordination_recipe is None else "1.0.0",
             "input_artifact_refs": input_artifact_refs,
             "source_artifact_refs": source_artifact_refs,
             "target_definition": {
@@ -1380,7 +1423,7 @@ def plan_model_recipe_from_context(
                     "requested_geometry_type": coordination_values.get("geometry_type"),
                     "execution_platform": planning_input.get("execution_platform") or planning_input.get("platform"),
                     "planner_execution_policy": "PLAN_ONLY; no Builder, optimizer, calculator, Artifact registration or approval is invoked",
-                } if model_type == "COORDINATION_COMPLEX" else {}),
+                } if model_type == "COORDINATION_COMPLEX" and explicit_coordination_recipe is None else {}),
             },
             "source_evidence_refs": evidence_refs,
             "decision_records": decision_records,
@@ -1388,7 +1431,7 @@ def plan_model_recipe_from_context(
             "status": recipe_status,
             "provenance": {
                 "source_evidence_refs": evidence_refs,
-                "generated_by": {"component_id": "pipeline.model_recipe_planner", "version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" else "1.0.0"},
+                "generated_by": {"component_id": "pipeline.model_recipe_planner", "version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" and explicit_coordination_recipe is None else "1.0.0"},
                 "transform_sha256": canonical_sha256(planning_input),
             },
         }
@@ -1402,7 +1445,7 @@ def plan_model_recipe_from_context(
         )
         try:
             validate_object(recipe, "ModelRecipe")
-            if model_type == "COORDINATION_COMPLEX":
+            if model_type == "COORDINATION_COMPLEX" and explicit_coordination_recipe is None:
                 validate_model_recipe_dag(
                     recipe,
                     capability_descriptors=operation_descriptors,
@@ -1422,7 +1465,7 @@ def plan_model_recipe_from_context(
                 "provenance": {
                     "project_id": project_id, "project_run_id": project_run_id,
                     "manifest_sha256": manifest_sha256, "frozen_docx_sha256": frozen_docx_sha256,
-                    "planner": f"pipeline.model_recipe_planner/{MODEL_RECIPE_DAG_VERSION if model_type == 'COORDINATION_COMPLEX' else '1.0.0'}",
+                    "planner": f"pipeline.model_recipe_planner/{MODEL_RECIPE_DAG_VERSION if model_type == 'COORDINATION_COMPLEX' and explicit_coordination_recipe is None else '1.0.0'}",
                 },
             }
 
