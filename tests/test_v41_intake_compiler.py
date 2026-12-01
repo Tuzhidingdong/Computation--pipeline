@@ -792,3 +792,70 @@ def test_project_pipeline_owner_intake_preserves_toml_identity_through_inventory
         assert pipeline.store._db.execute("SELECT COUNT(*) FROM workflow_runs").fetchone()[0] == 0
     finally:
         pipeline.close()
+
+
+def _start_synthetic_owner_intake_run(tmp_path):
+    source = _write(tmp_path, _base("""
+        [project]
+        scientific_role = "SYNTHETIC_TEST_ONLY: source identity regression fixture"
+        model_type = "FINITE_CLUSTER"
+
+        [systems."Cu-20".cluster]
+        formula = "Cu13"
+        atom_count = 13
+        multiplicities = [2, 4, 6]
+    """))
+    compilation = compile_v41_intake(source)
+    pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
+    started = pipeline.start_from_compilation(
+        source,
+        project_id=PROJECT_ID,
+        compilation=compilation,
+        compiler="corr_dft_v4_1_intake",
+    )
+    return pipeline, source, started["project_run_id"]
+
+
+def test_owner_intake_source_byte_change_invalidates_existing_selection(tmp_path):
+    pipeline, _source, run_id = _start_synthetic_owner_intake_run(tmp_path)
+    try:
+        with patch("pipeline_contracts.model_plugins.structure.plugin_routes", return_value={}):
+            inventory = pipeline.build_structure_inventory(run_id)
+            selected = pipeline.select_structure_targets(
+                run_id,
+                mode="ALL",
+                selected_by="SYNTHETIC_TEST_OWNER",
+                rationale="SYNTHETIC_TEST_ONLY: verify fail-closed source identity revalidation",
+                expected_inventory_sha256=inventory["inventory_sha256"],
+            )
+        assert selected["builder_invoked"] is False
+        assert selected["artifact_registered"] is False
+
+        stage = pipeline.lifecycle.stage(run_id, "DOCX_INGEST")
+        retained = Path(stage["outputs"]["source_intake"])
+        retained.write_bytes(retained.read_bytes() + b"\\n# SYNTHETIC_TEST_ONLY tamper\\n")
+
+        with pytest.raises(ValueError, match="retained Owner Intake TOML bytes do not match"):
+            pipeline.validate_structure_selection(run_id)
+    finally:
+        pipeline.close()
+
+
+def test_owner_intake_rejects_renamed_retained_toml_even_when_bytes_match(tmp_path):
+    pipeline, _source, run_id = _start_synthetic_owner_intake_run(tmp_path)
+    try:
+        stage = pipeline.lifecycle.stage(run_id, "DOCX_INGEST")
+        outputs = dict(stage["outputs"])
+        original = Path(outputs["source_intake"])
+        renamed = original.with_name("SYNTHETIC_TEST_ONLY-renamed.toml")
+        renamed.write_bytes(original.read_bytes())
+        outputs["source_intake"] = str(renamed)
+        pipeline.lifecycle.transition(
+            run_id, "DOCX_INGEST", "COMPLETED", outputs=outputs,
+        )
+
+        with patch("pipeline_contracts.model_plugins.structure.plugin_routes", return_value={}):
+            with pytest.raises(ValueError, match="file name does not match Manifest.intake_source.file_name"):
+                pipeline.build_structure_inventory(run_id)
+    finally:
+        pipeline.close()
