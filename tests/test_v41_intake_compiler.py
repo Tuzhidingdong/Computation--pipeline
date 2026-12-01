@@ -900,3 +900,186 @@ def test_issue166_synthetic_complete_inputs_use_registered_finite_cluster_builde
     assert set(atoms.get_chemical_symbols()) == {"Cu"}
     assert result["provenance"]["output_sha256"] == hashlib.sha256(output.read_bytes()).hexdigest()
     assert result["structure"]["metadata"]["scientific_approval"] is False
+
+
+def test_owner_intake_project_run_reaches_finite_cluster_candidate_planner_after_selection(tmp_path):
+    pytest.importorskip(
+        "pymatgen.core",
+        reason="strict finite-cluster composition parsing is verified in the finite-cluster ModelRecipe CI environment",
+    )
+    import json
+
+    from pipeline_contracts.model_plugins.structure import plugin_routes
+    from pipeline_contracts.scientific_planning.planning_orchestrator import (
+        prepare_manifest_model_planning,
+    )
+
+    source = _write(tmp_path, _base(f'''
+        [project]
+        scientific_role = "SYNTHETIC_TEST_ONLY: isolated cluster candidate-planning fixture"
+
+        [model_recipe]
+        model_type = "FINITE_CLUSTER"
+
+        [systems."Cu-20".cluster]
+        formula = "Cu13"
+        atom_count = 13
+        multiplicities = [2, 4, 6]
+
+        [[decision_records]]
+        decision_id = "synthetic-finite-cluster-model-family"
+        decision = "model_recipe.model_type"
+        status = "confirmed"
+        value = "FINITE_CLUSTER"
+        confirmed_by = "SYNTHETIC_TEST_OWNER"
+        rationale = "SYNTHETIC_TEST_ONLY: exercise the registered FINITE_CLUSTER planning route"
+        evidence_refs = ["{_field_id("model_recipe.model_type")}"]
+
+        [[decision_records]]
+        decision_id = "synthetic-finite-cluster-role"
+        decision = "project.scientific_role"
+        status = "confirmed"
+        value = "SYNTHETIC_TEST_ONLY: isolated cluster candidate-planning fixture"
+        confirmed_by = "SYNTHETIC_TEST_OWNER"
+        rationale = "SYNTHETIC_TEST_ONLY: explicit test purpose only"
+        evidence_refs = ["{_field_id("project.scientific_role")}"]
+    '''))
+    def synthetic_semantic_transport(request):
+        # Test-only deterministic semantic proposal. The real ComponentPlan
+        # compiler still validates schema, selected-target EvidenceRefs and
+        # registered operations; this does not claim LLM semantic reasoning.
+        payload = json.loads(request["user_payload"])
+        selected_ids = set(payload["structure_selection"]["selected_target_ids"])
+        target = payload["structure_inventory"]["selected_target"]
+        assert target["target_id"] in selected_ids, target
+        formula_ref = next(
+            item for item in target["source_evidence_refs"]
+            if "field=systems.Cu-20.cluster.formula" in item["locator"]["value"]
+        )
+        operation_ids = payload["available_operation_ids"]
+        assert "build_finite_metal_cluster" in operation_ids, operation_ids
+        return {
+            "component_roles": [{
+                "role": "isolated_cluster_component",
+                "description": "SYNTHETIC_TEST_ONLY: selected Cu13 cluster component",
+                "evidence_ids": [formula_ref["evidence_id"]],
+            }],
+            "topology_intent": None,
+            "topology_evidence_ids": [],
+            "allowed_operation_intents": ["build_finite_metal_cluster"],
+            "candidate_requests": [{
+                "operation_id": "build_finite_metal_cluster",
+                "intent": "SYNTHETIC_TEST_ONLY: plan an unselected candidate set from the explicit cluster formula",
+                "parameter_paths": ["systems.Cu-20.cluster.formula"],
+                "evidence_ids": [formula_ref["evidence_id"]],
+            }],
+            "constraints": [],
+            "uncertainty_slots": [{
+                "field_path": "cluster.shape",
+                "status": "MISSING",
+                "reason": "SYNTHETIC_TEST_ONLY: keep cluster shape unresolved",
+                "evidence_ids": [],
+                "required_to_proceed": False,
+            }],
+            "decision_record_refs": [],
+        }
+
+    pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
+    try:
+        compilation = compile_v41_intake(source)
+        started = pipeline.start_from_compilation(
+            source,
+            project_id=PROJECT_ID,
+            compilation=compilation,
+            compiler="corr_dft_v4_1_intake",
+        )
+        run_id = started["project_run_id"]
+
+        inventory_result = pipeline.build_structure_inventory(run_id)
+        inventory = inventory_result["inventory"]
+        targets = [
+            item for item in inventory["targets"]
+            if item.get("model_family") == "FINITE_CLUSTER"
+            and item.get("name", "").casefold() == "cluster"
+            and item.get("role") == "isolated_fragment"
+        ]
+        assert len(targets) == 1, inventory["targets"]
+        target = targets[0]
+        assert _field_id("systems.Cu-20.cluster.formula") in target["source_evidence_ids"]
+
+        selection_result = pipeline.select_structure_targets(
+            run_id,
+            mode="SPECIFIED",
+            target_ids=[target["target_id"]],
+            selected_by="SYNTHETIC_TEST_OWNER",
+            rationale="SYNTHETIC_TEST_ONLY: select the exact Cu-20 cluster target for candidate planning",
+            expected_inventory_sha256=inventory_result["inventory_sha256"],
+        )
+        assert selection_result["builder_invoked"] is False
+        assert selection_result["artifact_registered"] is False
+
+        result = prepare_manifest_model_planning(
+            pipeline,
+            run_id,
+            capability_routes=plugin_routes(),
+            semantic_transport=synthetic_semantic_transport,
+        )
+        planner = result["model_recipe_planner_result"]
+        planning_input = result["planning_input"]
+        original_model_type_claim = next(
+            item for item in compilation.manifest["claims"]
+            if item.get("field") == "model_recipe.model_type"
+        )
+        assert original_model_type_claim["status"] == "requires_confirmation"
+        decision_record = next(
+            item for item in planning_input["model_requirements"]
+            if item.get("record_kind") == "owner_decision_record"
+            and item.get("field_path") == "model_recipe.model_type"
+        )
+        assert decision_record["claim_status"] == "confirmed"
+        assert decision_record["evidence_ids"] == [_field_id("model_recipe.model_type")]
+        assert planner["model_recipe"]["model_type"] == "FINITE_CLUSTER"
+        candidate_pipeline = planner["candidate_pipeline_result"]
+        assert isinstance(candidate_pipeline, dict), planner
+        for blocker in (planner.get("component_plan_result") or {}).get("blockers") or []:
+            if blocker.get("code") == "SEMANTIC_INPUT_TOO_LARGE":
+                print("SEMANTIC_INPUT_SIZE_DIAGNOSTICS=" + json.dumps(blocker.get("details", {}), sort_keys=True))
+        assert planner["provenance"]["source_type"] == "owner_intake"
+        assert planner["provenance"]["frozen_docx_sha256"] is None
+        assert result["status"] == "PLANNABLE_WITH_UNRESOLVED_CANDIDATES"
+        assert candidate_pipeline["status"] == "CANDIDATES_READY_SHAPE_UNRESOLVED"
+        assert candidate_pipeline["lattice_reference_input"] is None
+        assert candidate_pipeline["lattice_reference_result"]["status"] != "RESOLVED"
+        candidate_set = candidate_pipeline["candidate_set"]
+        assert candidate_set["shape_resolution"]["explicit_shape"] is None
+        assert candidate_set["shape_resolution"]["selected_candidate_ids"] == []
+        assert candidate_set["shape_resolution"]["selection_status"] == "NOT_SELECTED"
+        assert candidate_set["scientific_approval"] is False
+        assert candidate_set["geometry_candidates"]
+        assert all(
+            item["count_probe"]["coordinates_exported"] is False
+            for item in candidate_set["geometry_candidates"]
+        )
+        assert candidate_pipeline["status"] not in {
+            "NOT_RUN_COMPONENT_PLAN_UNAVAILABLE",
+            "FINITE_CLUSTER_PLANNING_ADAPTER_UNAVAILABLE",
+        }, {
+            "candidate_pipeline": candidate_pipeline,
+            "component_plan_result": planner.get("component_plan_result"),
+        }
+        composition = candidate_pipeline["composition_record"]
+        assert composition["status"] == "PARSED"
+        assert composition["normalized_composition"] == {"Cu": 13}
+        assert composition["source_evidence_ref"]["source_type"] == "owner_intake"
+        assert composition["source_evidence_ref"]["source_sha256"] == compilation.manifest["intake_source"]["sha256"]
+        assert candidate_pipeline["candidate_selection"] == "NOT_SELECTED"
+        assert candidate_pipeline["execution_status"] == "NOT_EXECUTED"
+        assert candidate_pipeline["geometry_status"] == "NOT_GENERATED"
+        assert candidate_pipeline["scientific_approval"] is False
+        assert candidate_pipeline["artifact_registration"] == "NOT_PERFORMED"
+        assert result["candidate_set_sidecar_ref"] is not None
+        assert planner["semantic_provider"]["status"] == "AVAILABLE"
+        assert planner["semantic_provider"]["kind"] == "INJECTED"
+        assert planner["component_plan_result"]["provider"]["kind"] == "INJECTED"
+    finally:
+        pipeline.close()

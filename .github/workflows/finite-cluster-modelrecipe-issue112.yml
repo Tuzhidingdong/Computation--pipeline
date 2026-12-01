@@ -11,6 +11,11 @@ on:
       - "docs/architecture/schemas/scientific-planning.schema.json"
       - "tests/scientific_planning/**"
       - "tests/model_plugins/structure/**"
+      - "tests/test_v41_intake_compiler.py"
+      - "pipeline_contracts/project_pipeline.py"
+      - "pipeline_contracts/cli.py"
+      - "pipeline_contracts/scientific_planning/manifest_adapter.py"
+      - "projects/corr_dft_v4_1/**"
       - "requirements-finite-cluster-modelrecipe.txt"
       - ".github/workflows/finite-cluster-modelrecipe-issue112.yml"
   pull_request:
@@ -21,6 +26,11 @@ on:
       - "docs/architecture/schemas/scientific-planning.schema.json"
       - "tests/scientific_planning/**"
       - "tests/model_plugins/structure/**"
+      - "tests/test_v41_intake_compiler.py"
+      - "pipeline_contracts/project_pipeline.py"
+      - "pipeline_contracts/cli.py"
+      - "pipeline_contracts/scientific_planning/manifest_adapter.py"
+      - "projects/corr_dft_v4_1/**"
       - "requirements-finite-cluster-modelrecipe.txt"
       - ".github/workflows/finite-cluster-modelrecipe-issue112.yml"
   workflow_dispatch:
@@ -57,7 +67,8 @@ jobs:
             tests/scientific_planning/test_model_recipe_planner.py \
             tests/scientific_planning/test_structure_inventory.py \
             tests/scientific_planning/test_manifest_adapter.py \
-            tests/scientific_planning/test_structure_generation_adapter.py
+            tests/scientific_planning/test_structure_generation_adapter.py \
+            tests/test_v41_intake_compiler.py
       - name: Compile modified runtime modules and tests
         if: always()
         run: |

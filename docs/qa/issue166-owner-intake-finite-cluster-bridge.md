@@ -34,12 +34,14 @@ started = pipeline.start_from_compilation(
     compiler="corr_dft_v4_1_intake",
 )
 run_id = started["project_run_id"]
-inventory = pipeline.build_structure_inventory(run_id)
+inventory_result = pipeline.build_structure_inventory(run_id)
+inventory = inventory_result["inventory"]
 print({
     "project_run_id": run_id,
     "target_count": inventory["target_count"],
-    "source_type": inventory["inventory"]["provenance"]["source_type"],
-    "frozen_docx_sha256": inventory["inventory"]["provenance"]["frozen_docx_sha256"],
+    "inventory_sha256": inventory_result["inventory_sha256"],
+    "source_type": inventory["provenance"]["source_type"],
+    "frozen_docx_sha256": inventory["provenance"]["frozen_docx_sha256"],
 })
 ```
 
@@ -47,38 +49,55 @@ For an Owner Intake Run, `source_type` must be `owner_intake` and `frozen_docx_s
 
 ## 3. Validate Selection and call the existing Planner
 
-Selection is a scope operation only. It does not approve a structure or run the Builder.
+Selection is an explicit scope record only. Select the exact target IDs shown in the Inventory; do not silently use `ALL`. Then call the same ProjectPipeline planning entry point used by the integrated flow, which revalidates the Run's Inventory and Selection before invoking the FINITE_CLUSTER Planner.
 
 ```python
-import json
-from pathlib import Path
 from pipeline_contracts.model_plugins.structure import plugin_routes
-from pipeline_contracts.scientific_planning.model_recipe_planner import plan_model_recipe_from_context
+from pipeline_contracts.scientific_planning.planning_orchestrator import (
+    prepare_manifest_model_planning,
+)
 
-selected = pipeline.select_structure_targets(
-    run_id,
-    mode="ALL",  # or the explicitly reviewed target IDs
-    selected_by="<tester-or-owner>",
-    rationale="Record the reviewed target scope; this is not scientific approval.",
-    expected_inventory_sha256=inventory["inventory_sha256"],
-)
-validated = pipeline.validate_structure_selection(run_id)
-task1_path = Path(inventory["task1_planning_input_path"])
-task1 = json.loads(task1_path.read_text(encoding="utf-8"))
-recipe_result = plan_model_recipe_from_context(
-    task1,
-    capability_routes=plugin_routes(),
-)
-print({
-    "planner_status": recipe_result["status"],
-    "model_type": (recipe_result.get("model_recipe") or {}).get("model_type"),
-    "evidence_gaps": [
-        {"code": item.get("code"), "field": item.get("field"), "message": item.get("message")}
-        for item in recipe_result.get("evidence_gaps", [])
-    ],
-    "implementation_gaps": recipe_result.get("implementation_gaps", []),
-})
+# Fill this list only with target IDs explicitly reviewed by the owner.
+selected_target_ids = ["<reviewed-cluster-target-id>"]
+try:
+    selection = pipeline.select_structure_targets(
+        run_id,
+        mode="SPECIFIED",
+        target_ids=selected_target_ids,
+        selected_by="<tester-or-owner>",
+        rationale="Record reviewed execution scope; this is not scientific approval.",
+        expected_inventory_sha256=inventory_result["inventory_sha256"],
+    )
+    assert selection["builder_invoked"] is False
+    assert selection["artifact_registered"] is False
+
+    planning = prepare_manifest_model_planning(
+        pipeline,
+        run_id,
+        capability_routes=plugin_routes(),
+    )
+    planner = planning["model_recipe_planner_result"]
+    candidate = planner.get("candidate_pipeline_result") or {}
+    composition = candidate.get("composition_record") or {}
+    print({
+        "planner_status": planner.get("status"),
+        "source_type": planner.get("provenance", {}).get("source_type"),
+        "frozen_docx_sha256": planner.get("provenance", {}).get("frozen_docx_sha256"),
+        "candidate_status": candidate.get("status"),
+        "cluster_composition": composition.get("normalized_composition"),
+        "candidate_selection": candidate.get("candidate_selection"),
+        "execution_status": candidate.get("execution_status"),
+        "geometry_status": candidate.get("geometry_status"),
+        "scientific_approval": candidate.get("scientific_approval"),
+        "artifact_registration": candidate.get("artifact_registration"),
+        "evidence_gaps": planner.get("evidence_gaps", []),
+        "implementation_gaps": planner.get("implementation_gaps", []),
+    })
+finally:
+    pipeline.close()
 ```
+
+The candidate set is a planning handoff, not a selected geometry or a generated structure. A successful handoff should still report `candidate_selection=NOT_SELECTED`, `execution_status=NOT_EXECUTED`, `geometry_status=NOT_GENERATED`, `scientific_approval=false`, and `artifact_registration=NOT_PERFORMED` until the separate review/approval/execution workflow is explicitly authorized.
 
 Always preserve the emitted Planner status and its exact gaps. Do not fill gaps from the Profile overlay, system names, common lattice values, or guessed structure chemistry. A Cu13 claim is an isolated cluster-component formula; it does not define the complete Cu-20 supported model.
 

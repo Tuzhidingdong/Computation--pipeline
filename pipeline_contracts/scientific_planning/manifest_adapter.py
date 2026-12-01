@@ -449,6 +449,76 @@ def adapt_manifest_for_scientific_planning(
             mapped_method_claim_keys.add(_claim_key(claim))
         _append_missing_evidence(unresolved, path, claim, ids, evidence_by_id)
 
+    # Owner Intake confirmations are separate owner-authored decisions, not
+    # mutations of the original Claims. Map only explicit, evidence-bound
+    # "confirmed" records into the Planner's existing claim-record contract.
+    # The original Claim status remains verbatim (usually requires_confirmation).
+    if source_type == "owner_intake":
+        raw_decisions = manifest.get("intake_decision_records")
+        if isinstance(raw_decisions, list):
+            for index, raw in enumerate(raw_decisions):
+                path = f"intake_decision_records[{index}]"
+                if not isinstance(raw, Mapping):
+                    unresolved.append({
+                        "source_manifest_path": path,
+                        "raw_value": deepcopy(raw),
+                        "reason": "Owner Intake decision record is not a mapping.",
+                        "evidence_ids": [],
+                    })
+                    continue
+                if str(raw.get("status") or "").strip().casefold() != "confirmed":
+                    continue
+                field_path = raw.get("decision")
+                evidence_ids = _ids(raw.get("evidence_refs"))
+                confirmed_by = raw.get("confirmed_by")
+                rationale = raw.get("rationale")
+                value_present = "value" in raw
+                category = _field_category(field_path)
+                valid_evidence = bool(evidence_ids) and all(
+                    evidence_id in evidence_by_id
+                    and evidence_by_id[evidence_id].get("source_type") == "owner_intake"
+                    and evidence_by_id[evidence_id].get("source_sha256") == source_sha256
+                    for evidence_id in evidence_ids
+                )
+                if (
+                    not isinstance(field_path, str) or not field_path.strip()
+                    or category is None
+                    or not value_present
+                    or not isinstance(confirmed_by, str) or not confirmed_by.strip()
+                    or not isinstance(rationale, str) or not rationale.strip()
+                    or not valid_evidence
+                ):
+                    unresolved.append({
+                        "source_manifest_path": path,
+                        "raw_value": deepcopy(dict(raw)),
+                        "reason": "Confirmed Owner Intake decision lacks a losslessly mapped field, explicit value, confirmer, rationale, or verifiable same-source EvidenceRefs; it was not passed to the Planner as confirmed.",
+                        "evidence_ids": evidence_ids,
+                    })
+                    continue
+                locators = [
+                    {
+                        "evidence_id": evidence_id,
+                        "locator": deepcopy(evidence_by_id[evidence_id]["locator"]),
+                    }
+                    for evidence_id in evidence_ids
+                ]
+                groups[category].append({
+                    "record_kind": "owner_decision_record",
+                    "source_manifest_path": path,
+                    "field_path": field_path,
+                    "raw_value": deepcopy(raw.get("value")),
+                    "claim_id": raw.get("decision_id"),
+                    "claim_status": "confirmed",
+                    "evidence_ids": evidence_ids,
+                    "docx_locators": locators,
+                    "source_field": field_path,
+                    "source_context": {
+                        "confirmed_by": confirmed_by,
+                        "rationale": rationale,
+                        "decision_id": raw.get("decision_id"),
+                    },
+                })
+
     # Preserve structured constraints and task-count entries in their categories.
     for source_key, category, record_kind in (
         ("scientific_constraints", "scientific_constraints", "constraint_record"),

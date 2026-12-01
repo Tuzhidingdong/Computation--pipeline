@@ -881,7 +881,10 @@ def plan_project_run(pipeline, run_id: str, *, profile_path: str | Path | None =
             })
     if model_recipe_planner_result is not None:
         planner_status = str(model_recipe_planner_result.get("status") or "").upper()
-        allowed_planner_statuses = {"READY", "DECISION_REQUIRED", "IMPLEMENTATION_GAP", "TOOL_UNAVAILABLE", "BLOCKED"}
+        allowed_planner_statuses = {
+            "READY", "DECISION_REQUIRED", "IMPLEMENTATION_GAP",
+            "TOOL_UNAVAILABLE", "BLOCKED", "PLANNABLE_WITH_UNRESOLVED_CANDIDATES",
+        }
         if planner_status not in allowed_planner_statuses:
             raise ValueError(f"model recipe planner returned unknown status: {planner_status!r}")
         supplied_recipe = model_recipe_planner_result.get("model_recipe")
@@ -2523,7 +2526,10 @@ def prepare_manifest_model_planning(
                 "workflow_created": False,
             }
     planner_status = str(planner_result.get("status") or "").upper()
-    if planner_status not in {"READY", "DECISION_REQUIRED", "IMPLEMENTATION_GAP", "TOOL_UNAVAILABLE", "BLOCKED"}:
+    if planner_status not in {
+        "READY", "DECISION_REQUIRED", "IMPLEMENTATION_GAP",
+        "TOOL_UNAVAILABLE", "BLOCKED", "PLANNABLE_WITH_UNRESOLVED_CANDIDATES",
+    }:
         raise ValueError(f"Task 2 returned an unknown planning status: {planner_status!r}")
     recipe = planner_result.get("model_recipe")
     if recipe is not None:
