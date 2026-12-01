@@ -946,12 +946,8 @@ def test_owner_intake_project_run_reaches_finite_cluster_candidate_planner_after
         # registered operations; this does not claim LLM semantic reasoning.
         payload = json.loads(request["user_payload"])
         selected_ids = set(payload["structure_selection"]["selected_target_ids"])
-        target_rows = [
-            item for item in payload["structure_inventory"]["targets"]
-            if item.get("target_id") in selected_ids
-        ]
-        assert len(target_rows) == 1, target_rows
-        target = target_rows[0]
+        target = payload["structure_inventory"]["selected_target"]
+        assert target["target_id"] in selected_ids, target
         formula_ref = next(
             item for item in target["source_evidence_refs"]
             if "field=systems.Cu-20.cluster.formula" in item["locator"]["value"]
