@@ -680,7 +680,7 @@ def test_project_run_secondary_docx_pdf_binding_flows_to_inventory_and_candidate
                 "source_kind": "profile",
                 "profile_source": "SYNTHETIC_TEST profile",
                 "profile_version": "SYNTHETIC_TEST/1",
-                "values": {},
+                "values": profile,
             },
             "profile_field_provenance": {},
             "profile_reconciliation": [],
