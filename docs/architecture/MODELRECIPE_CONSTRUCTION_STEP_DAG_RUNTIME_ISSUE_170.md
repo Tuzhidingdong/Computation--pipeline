@@ -63,7 +63,15 @@ The object must expose ASE force support and a callable calculation contract. It
 
 Resolved Data_analysis Artifact inputs must include an Artifact ID, valid raw-byte SHA and the same `project_run_id` as the ModelRecipe. Cross-Run inputs are blocked. DAG outputs inherit the Recipe's `project_run_id`, and subsequent `STEP_OUTPUT` consumption checks that ownership again. Existing Manifest EvidenceRefs and external input SHA/type/format/schema checks remain fail-closed.
 
-## 5. Final entrypoint hook — intentionally not applied here
+## 5. Downstream candidate validation receipt contract (#171)
+
+For each candidate structure output, the DAG summary exposes the original #169 `validate_candidate_geometry` and `validate_candidate_topology` results unchanged in `candidate_structures[].independent_validation_reports`. Each array entry retains the persisted report object, including `validator_id`, `status`, `report_path`, `report_file_sha256`, `report_id`, `output_report_sha256`, `candidate_id`, `input_ids.source_artifact_ids`, and `output_sha256s.builder_structure` (the exact structure SHA). No Project Run ID is injected into or used to rewrite the immutable #169 report.
+
+The adapter verifies both report digests against the persisted JSON: raw report bytes against `report_file_sha256`, and canonical report content (excluding the content-digest field itself) against `output_report_sha256`. It also requires the report's `output_sha256s.builder_structure` to match the exact structure SHA of a declared DAG dependency, then attaches reports only to a candidate output with the same `candidate_id` and structure SHA. Missing, changed, cross-candidate, or unattached reports fail closed rather than being silently dropped.
+
+The immutable step receipt stores the original report object alongside the typed report output, so a valid cached DAG re-entry restores the same report references. The outer `validation_report_collection` output is a typed wrapper; the underlying #169 report file and its immutable digests remain untouched. The #171 ProjectLifecycle consumer may independently reopen/hash those report files and enforce the Geometry + Topology PASS pair for the exact registered candidate Artifact.
+
+## 6. Final entrypoint hook — intentionally not applied here
 
 `structure_generation_adapter.py` is owned by another integration lane and is deliberately left untouched. The final integrator must add the following immediately after the existing `model_recipe` Mapping validation in `execute_model_recipe()`, before `_recipe_sha()` or the legacy v1.0 `_preflight()` call:
 
@@ -76,7 +84,7 @@ if model_recipe.get("schema_version") == "1.1.0" and model_recipe.get("construct
 
 This early dispatch makes v1.1 construction steps exclusive to the DAG executor and prohibits silent fall-through into the v1.0 sequential Builder loop. No changes are made here to the adapter, CLI, ProjectPipeline or ProjectLifecycle files.
 
-## 6. Acceptance and scientific boundary
+## 7. Acceptance and scientific boundary
 
 Focused synthetic tests cover deterministic fan-out/fan-in, SHA-bound handoff and corrupt output, immutable receipts and idempotent re-entry, bounded explicit retry, dependency/cycle errors, provider resource limits, cross-Run Artifact rejection, missing/mismatched/force-incapable Calculator preflight, public provider exports and the public DAG entrypoint through the private test seam.
 
