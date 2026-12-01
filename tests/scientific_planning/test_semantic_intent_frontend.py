@@ -120,7 +120,7 @@ def test_conflicting_explicit_formulas_are_preserved_without_selecting_one():
     proposal = _proposal(
         component_roles=[{
             "role": "metal_core",
-            "description": "Cu13 copper cluster",
+            "description": "copper cluster core",
             "evidence_quote": "Cu13 copper cluster",
             "evidence_ids": ["SYNTHETIC_TEST-cu13"],
         }],
