@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from dataclasses import fields as dataclass_fields, is_dataclass
 from typing import Any
 
-from .evidence import canonical_json
+from .evidence import canonical_json, json_safe
 
 
 _PROFILE_METADATA_KEYS = {
@@ -71,6 +71,9 @@ def _scope(spec: Mapping[str, Any], field_path: str) -> dict[str, Any]:
         result = dict(explicit)
     else:
         result = {}
+    dimensions = spec.get("scope_dimensions")
+    if isinstance(dimensions, (list, tuple)):
+        result.setdefault("dimensions", [str(item) for item in dimensions])
     bindings = spec.get("scope_bindings")
     parts = field_path.split(".")
     if isinstance(bindings, Mapping):
@@ -110,7 +113,7 @@ def _profile_facts(
             result.append({
                 "source_kind": "profile",
                 "source_path": item.get("source_path", profile_metadata(profile).get("source_path")),
-                "value": item["value"],
+                "value": json_safe(item["value"]),
                 "scope": dict(item_scope) if isinstance(item_scope, Mapping) else dict(default_scope),
             })
 
@@ -122,7 +125,7 @@ def _profile_facts(
         result.append({
             "source_kind": "profile",
             "source_path": profile_metadata(profile).get("source_path"),
-            "value": value,
+            "value": json_safe(value),
             "scope": dict(default_scope),
         })
     return result
@@ -168,7 +171,7 @@ def reconcile_field(
     if owner_present:
         grouped[scope_key]["facts"].append({
             "source_kind": "owner_intake",
-            "value": owner_value,
+            "value": json_safe(owner_value),
             "evidence_ids": list(owner_evidence_ids),
         })
 
@@ -210,7 +213,7 @@ def reconcile_field(
             "intake_status": "explicit" if owner_present and canonical_json(dict(group["scope"])) == scope_key else "pending",
             "intake_evidence_ids": list(owner_evidence_ids) if owner_present and canonical_json(dict(group["scope"])) == scope_key else [],
             "profile_values": [
-                item.get("value") for item in facts if item["source_kind"] == "profile"
+                json_safe(item.get("value")) for item in facts if item["source_kind"] == "profile"
             ],
             "profile_sources": [
                 item.get("source_path") for item in facts if item["source_kind"] == "profile"
@@ -261,6 +264,6 @@ def profile_field_provenance(
         "profile_version": profile_version,
         "field_path": field_path,
         "scope": dict(scope),
-        "values": values,
+        "values": json_safe(values),
         "evidence_ids": [],
     }
