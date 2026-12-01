@@ -1085,9 +1085,11 @@ def _semantic_unresolved_summary(
             "evidence_ids": evidence_ids,
             "status": str(raw_status)[:80] if raw_status is not None else None,
             "scope": "selected_target" if selected_scope else "other",
+            "disposition": "SUMMARY_ONLY_SELECTED_SCOPE" if selected_scope else "SUMMARY_ONLY_OUT_OF_SCOPE",
             "raw_value_bytes": raw_bytes,
             "raw_value_sha256": raw_digest,
         }
+        entry["summary_bytes"] = len(_semantic_json_bytes(entry))
         entry["summary_sha256"] = canonical_sha256(entry)
         rows.append(entry)
 
