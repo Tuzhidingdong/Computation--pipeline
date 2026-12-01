@@ -215,6 +215,43 @@ def _confirm_synthetic_target_scope(pipeline: ProjectPipeline, run_id: str):
     return inventory_result, selection_result
 
 
+def _approve_synthetic_source_identity(pipeline: ProjectPipeline, run_id: str):
+    """SYNTHETIC_TEST only: explicitly approve the exact source identity on this child Run."""
+    review = pipeline.build_manifest_evidence_review(run_id)
+    package = review.get("package")
+    if not isinstance(package, dict):
+        raise AssertionError(f"SYNTHETIC_TEST child Evidence Review has no package: {review}")
+    matches = [
+        item for item in package.get("review_items", [])
+        if item.get("field_path") == "source_document.identity"
+        and item.get("category") == "OWNER_CONFIRMATION_REQUIRED"
+        and item.get("blocks_evidence_review") is True
+    ]
+    if len(matches) != 1:
+        raise AssertionError(
+            "SYNTHETIC_TEST child Run must expose exactly one blocking source identity item: "
+            f"{matches!r}"
+        )
+    item = matches[0]
+    result = pipeline.approve_evidence_review_owner(
+        run_id,
+        field_path="source_document.identity",
+        selected_value=item["raw_value"],
+        approved_by="SYNTHETIC_TEST project owner",
+        rationale=(
+            "SYNTHETIC_TEST explicitly confirms this exact Frozen DOCX filename and SHA "
+            "as the baseline for this child Project Run."
+        ),
+        evidence_ids=list(item.get("evidence_ref_ids") or []),
+    )
+    if result.get("status") != "EVIDENCE_REVIEW_READY":
+        raise AssertionError(
+            "SYNTHETIC_TEST source identity approval did not clear the child Evidence Review: "
+            f"{result.get('diagnostics') or result.get('gate')}"
+        )
+    return result
+
+
 def _make_manifest_and_endpoints(root: Path):
     frozen_bytes = b"SYNTHETIC_TEST Frozen DOCX source bytes for Task 4B joint E2E\n"
     frozen_sha = hashlib.sha256(frozen_bytes).hexdigest()
@@ -500,6 +537,10 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     self.assertEqual(attached[0]["project_run_id"], parent_run_id)
                     self.assertEqual(attached[0]["new_project_run_id"], child_run_id)
                     self.assertEqual(approval_result["planning_status"], "READY")
+
+                    # The scientific choice is separate from approving the exact
+                    # Frozen DOCX baseline on this child Project Run.
+                    _approve_synthetic_source_identity(pipeline, child_run_id)
 
                     # A scientific Decision approval is not a structure-scope approval.
                     # Record the one exact SYNTHETIC_TEST target selection before Task 3.
@@ -817,6 +858,10 @@ class TestTask4BActualJointE2E(unittest.TestCase):
                     attached = pipeline.lifecycle.approved_scientific_decisions_for_revision(child_run_id)
                     self.assertEqual(len(attached), 1)
                     self.assertEqual(attached[0]["option_id"], selected["candidate_id"])
+
+                    # Reconfirm the same exact source identity in the child Run;
+                    # the parent Run's review marker is not inherited as approval.
+                    _approve_synthetic_source_identity(pipeline, child_run_id)
 
                     # A scientific Decision approval is not a structure-scope approval.
                     # Create and explicitly select the single SYNTHETIC_TEST target first.
