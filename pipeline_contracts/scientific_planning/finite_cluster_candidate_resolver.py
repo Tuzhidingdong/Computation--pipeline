@@ -521,10 +521,36 @@ def resolve_finite_cluster_candidate_set(
     model_id: str | None = None,
 ) -> dict[str, Any]:
     """Bind the three exact parents and call PR #100's Resolver core."""
-    intent, intent_id, intent_sha = _verify_intent(semantic_intent)
-    plan, plan_id, plan_sha, context = _verify_component_plan(component_plan)
+    # Snapshot the caller-owned objects before copying/validating them. This
+    # also catches a provider closure mutating the original objects indirectly.
+    intent_input = _obj(semantic_intent, "semantic_intent")
+    plan_input = _obj(component_plan, "component_plan")
+    candidate_input = _obj(candidate_set, "candidate_set")
+    try:
+        caller_snapshots = {
+            "semantic_intent": canonical_sha256(intent_input),
+            "component_plan": canonical_sha256(plan_input),
+            "candidate_set": canonical_sha256(candidate_input),
+            "parent_refs": canonical_sha256(dict(_obj(parent_refs, "parent_refs"))),
+        }
+    except (TypeError, ValueError) as exc:
+        raise FiniteClusterResolverAdapterError("caller-supplied parent objects are not canonical JSON") from exc
+
+    intent, intent_id, intent_sha = _verify_intent(intent_input)
+    plan, plan_id, plan_sha, context = _verify_component_plan(plan_input)
     if intent["project_id"] != context["project_id"]:
         raise FiniteClusterResolverAdapterError("ScientificIntent and ComponentPlan belong to different projects")
+    intent_evidence = {
+        item["evidence_id"]: item
+        for item in intent.get("source_evidence_refs", [])
+        if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str)
+    }
+    for evidence_id, plan_ref in context["evidence_by_id"].items():
+        intent_ref = intent_evidence.get(evidence_id)
+        if intent_ref is not None and canonical_sha256(intent_ref) != canonical_sha256(plan_ref):
+            raise FiniteClusterResolverAdapterError(
+                f"ScientificIntent and ComponentPlan disagree about EvidenceRef identity {evidence_id}"
+            )
     candidate, candidate_id, candidate_sha, evidence_by_id, records = _verify_candidate_set(
         candidate_set, context["evidence_by_id"]
     )
@@ -586,16 +612,24 @@ def resolve_finite_cluster_candidate_set(
     )
     validate_candidate_resolution_result(result)
 
+    if canonical_sha256(intent_input) != caller_snapshots["semantic_intent"]:
+        raise FiniteClusterResolverAdapterError("caller-owned semantic_intent mutated during Resolver execution")
+    if canonical_sha256(plan_input) != caller_snapshots["component_plan"]:
+        raise FiniteClusterResolverAdapterError("caller-owned ComponentPlan mutated during Resolver execution")
+    if canonical_sha256(candidate_input) != caller_snapshots["candidate_set"]:
+        raise FiniteClusterResolverAdapterError("caller-owned CandidateSet mutated during Resolver execution")
+    if canonical_sha256(dict(parent_refs)) != caller_snapshots["parent_refs"]:
+        raise FiniteClusterResolverAdapterError("caller-owned parent_refs mutated during Resolver execution")
     if canonical_sha256(intent) != intent_snapshot:
-        raise FiniteClusterResolverAdapterError("semantic_intent mutated during Resolver execution")
+        raise FiniteClusterResolverAdapterError("semantic_intent snapshot mutated during Resolver execution")
     if canonical_sha256(plan) != plan_snapshot or _body_sha(plan, {"plan_sha256"}) != plan_sha:
-        raise FiniteClusterResolverAdapterError("ComponentPlan mutated during Resolver execution")
+        raise FiniteClusterResolverAdapterError("ComponentPlan snapshot mutated during Resolver execution")
     if canonical_sha256(candidate) != candidate_snapshot or _body_sha(
         candidate, {"candidate_set_id", "candidate_set_sha256"}
     ) != candidate_sha:
-        raise FiniteClusterResolverAdapterError("CandidateSet mutated during Resolver execution")
+        raise FiniteClusterResolverAdapterError("CandidateSet snapshot mutated during Resolver execution")
     if canonical_sha256(parent_binding) != binding_snapshot:
-        raise FiniteClusterResolverAdapterError("parent bindings mutated during Resolver execution")
+        raise FiniteClusterResolverAdapterError("parent binding snapshot mutated during Resolver execution")
 
     input_material = {
         "parent_refs": parent_binding,
