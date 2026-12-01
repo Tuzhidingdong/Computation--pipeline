@@ -1247,13 +1247,25 @@ class ProjectPipeline:
                 if not isinstance(relative, str) or not relative.strip():
                     raise ValueError(f"secondary source {artifact_id} has no relative custody path")
                 normalized_relative = relative.replace("\\", "/")
-                if normalized_relative.startswith("/") or ":" in normalized_relative.split("/", 1)[0] or any(part == ".." for part in normalized_relative.split("/")):
+                relative_parts = normalized_relative.split("/")
+                if (
+                    normalized_relative.startswith("/")
+                    or ":" in relative_parts[0]
+                    or any(part in {"", ".", ".."} for part in relative_parts)
+                ):
                     raise ValueError(f"secondary source {artifact_id} has an unsafe custody path")
+                declared_path = (workspace / Path(*relative_parts)).resolve(strict=True)
+                try:
+                    declared_path.relative_to(workspace)
+                except ValueError as exc:
+                    raise ValueError("registered secondary Artifact path escapes the Data_analysis project") from exc
                 verified_path = Path(data_analysis_api.resolve_artifact_path(workspace, artifact_id)).resolve(strict=True)
                 try:
                     verified_path.relative_to(workspace)
                 except ValueError as exc:
                     raise ValueError("resolved secondary Artifact path escapes the Data_analysis project") from exc
+                if verified_path != declared_path:
+                    raise ValueError(f"Data_analysis resolver path does not match Artifact {artifact_id} stored_relative_path")
                 if _sha256(verified_path) != artifact_sha or verified_path.stat().st_size != size_bytes:
                     raise ValueError(f"secondary source {artifact_id} bytes do not match registered SHA/size")
                 evidence_items = declaration.get("evidence")
@@ -2455,6 +2467,14 @@ class ProjectPipeline:
         manifest_project_id = str(manifest_project.get("project_id") or project_id)
         if manifest_project_id != project_id:
             raise ValueError("retained Manifest project identity does not match its Project Run")
+        manifest_run_id = manifest.get("project_run_id")
+        if manifest_run_id is not None and manifest_run_id != run_id:
+            raise ValueError("retained Manifest project_run_id does not match its Project Run")
+        manifest_id = manifest.get("manifest_id")
+        if manifest_id is not None and (
+            not isinstance(manifest_id, str) or not re.fullmatch(r"MAN-[A-F0-9]{16}", manifest_id)
+        ):
+            raise ValueError("retained Manifest manifest_id is malformed")
 
         source_outputs = docx_stage.get("outputs") or {}
         source_type, source_path, source_sha = _retained_manifest_source(manifest, source_outputs)
@@ -2711,6 +2731,7 @@ class ProjectPipeline:
         prior_revisions = sorted(revision_root.glob("selection_revision_*.json"))
         revision = int(prior_revisions[-1].stem.rsplit("_", 1)[-1]) + 1 if prior_revisions else 1
         candidate_set_path = None
+        candidate_file = None
         if candidate_set is not None:
             from .scientific_planning.finite_cluster_candidates import validate_finite_cluster_candidate_set
             validate_finite_cluster_candidate_set(candidate_set)
@@ -2718,15 +2739,12 @@ class ProjectPipeline:
             if not candidate_set_id:
                 raise ValueError("CandidateSet has no official candidate_set_id")
             candidate_root = self._run_root(run_id) / "structure_candidate_sets"
-            candidate_root.mkdir(parents=True, exist_ok=True)
             candidate_file = candidate_root / f"{candidate_set_id}.json"
+            candidate_set_path = f"structure_candidate_sets/{candidate_set_id}.json"
             if candidate_file.exists():
                 existing_candidate_set = _load_json_mapping(candidate_file, label="persisted CandidateSet")
                 if existing_candidate_set != dict(candidate_set):
                     raise ValueError("an existing immutable CandidateSet ID resolves to different content")
-            else:
-                _write_json(candidate_file, dict(candidate_set))
-            candidate_set_path = f"structure_candidate_sets/{candidate_set_id}.json"
         selection = create_selection_record(
             inventory, mode=mode, target_ids=target_ids,
             selected_by=selected_by, rationale=rationale,
@@ -2737,6 +2755,9 @@ class ProjectPipeline:
             expected_candidate_set_sha256=expected_candidate_set_sha256,
             candidate_set_path=candidate_set_path,
         )
+        if candidate_file is not None and not candidate_file.exists():
+            candidate_file.parent.mkdir(parents=True, exist_ok=True)
+            _write_json(candidate_file, dict(candidate_set))
         revision_path = revision_root / f"selection_revision_{revision:04d}.json"
         _write_json(revision_path, selection)
         latest_path = self._run_root(run_id) / "structure_selection.json"

@@ -261,6 +261,9 @@ class ProjectPipelineE2ETests(unittest.TestCase):
                 run_id = status["project_run_id"]
                 manifest_path = pipeline._run_root(run_id) / "manifest.json"
                 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                import jsonschema
+                schema_path = Path(__file__).resolve().parents[1] / "schemas" / "project_manifest.schema.json"
+                jsonschema.Draft202012Validator(json.loads(schema_path.read_text(encoding="utf-8"))).validate(manifest)
                 self.assertRegex(manifest["manifest_id"], r"^MAN-[A-F0-9]{16}$")
                 self.assertEqual(manifest["project_run_id"], run_id)
                 self.assertEqual(manifest["provenance"]["project_run_id"], run_id)
