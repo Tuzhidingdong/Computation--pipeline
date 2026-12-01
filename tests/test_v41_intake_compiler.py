@@ -157,7 +157,7 @@ def test_wp1_values_remain_pending_without_independent_owner_decision_records(tm
         [tasks.WP1]
         orientation_scope = "per_catalyst"
         isolated_fragment_spin_candidate_count = 6
-        summary_fragment_single_point_count = 4
+        summary_fragment_single_point_count = 6
 
         [tasks.WP1.isolated_fragment_spin_candidates]
         Cu13 = [2, 4, 6]
@@ -190,12 +190,12 @@ def test_complete_wp1_intake_decisions_delegate_to_existing_v41_resolver(tmp_pat
         _field_id("tasks.WP1.isolated_fragment_spin_candidate_count"),
         _field_id("tasks.WP1.summary_fragment_single_point_count"),
     ]
-    selected_four = [candidate_ids[0], candidate_ids[1], candidate_ids[3], candidate_ids[5]]
+    selected_all = candidate_ids
     source = _write(tmp_path, _base(f'''
         [tasks.WP1]
         orientation_scope = "per_catalyst"
         isolated_fragment_spin_candidate_count = 6
-        summary_fragment_single_point_count = 4
+        summary_fragment_single_point_count = 6
 
         [tasks.WP1.isolated_fragment_spin_candidates]
         Cu13 = [2, 4, 6]
@@ -215,24 +215,24 @@ def test_complete_wp1_intake_decisions_delegate_to_existing_v41_resolver(tmp_pat
         decision_id = "wp1-fragment-spin-retention"
         decision = "wp1_fragment_spin_count_resolution"
         status = "confirmed"
-        value = "select_four_explicitly"
-        selected_fragment_spin_candidates = {selected_four!r}
+        value = "retain_all_six"
+        selected_fragment_spin_candidates = {selected_all!r}
         confirmed_by = "SYNTHETIC_TEST_OWNER"
-        rationale = "SYNTHETIC_TEST: explicitly select four from the detailed six as an owner-provided subset resolution"
+        rationale = "SYNTHETIC_TEST: retain all six candidates matching the reconciled integrated Profile baseline"
         evidence_refs = {spin_evidence!r}
     '''))
 
     result = compile_v41_intake(source)
     manifest = result.manifest
     assert manifest["confirmed_resolutions"]["wp1_orientation_scope"] == "per_catalyst"
-    assert manifest["confirmed_resolutions"]["wp1_fragment_spin_count_resolution"] == "select_four_explicitly"
-    assert manifest["confirmed_resolutions"]["wp1_selected_fragment_spin_candidates"] == selected_four
+    assert manifest["confirmed_resolutions"]["wp1_fragment_spin_count_resolution"] == "retain_all_six"
+    assert manifest["confirmed_resolutions"]["wp1_selected_fragment_spin_candidates"] == selected_all
     assert len(manifest["project_decision_records"]) == 1
     assert len(manifest["intake_decision_records"]) == 2
     assert {item["decision_id"] for item in manifest["intake_decision_records"]} == {
         "wp1-orientation-scope", "wp1-fragment-spin-retention"
     }
-    # Keep the integrated six-candidate Profile baseline while exercising an explicit four-candidate Owner Intake subset.
+    # The integrated six-candidate Profile baseline is retained and explicitly confirmed by this synthetic Owner Intake.
     assert manifest["profile_overlay"]["values"]["tasks"]["WP1"]["summary_fragment_single_point_count"] == 6
     assert manifest["compilation_status"] == "NEEDS_REVIEW"
     assert not any(
