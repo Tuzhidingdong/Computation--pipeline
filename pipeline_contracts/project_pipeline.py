@@ -1041,12 +1041,13 @@ def _legacy_docx_review_is_complete(
     ingest_stage: Mapping[str, Any],
     manifest_sha256: str,
 ) -> bool:
-    """Recognize only the historical DOCX marker or its same-source child inheritance."""
+    """Recognize a historical DOCX review only while the retained source is unchanged."""
     project = manifest.get("project") if isinstance(manifest.get("project"), Mapping) else {}
+    source_document = manifest.get("source_document")
     if (
         isinstance(manifest.get("intake_source"), Mapping)
         or str(project.get("source_format") or "").lower() == "toml"
-        or not isinstance(manifest.get("source_document"), Mapping)
+        or not isinstance(source_document, Mapping)
         or evidence_stage.get("status") != "COMPLETED"
     ):
         return False
@@ -1054,17 +1055,44 @@ def _legacy_docx_review_is_complete(
     ingest_outputs = ingest_stage.get("outputs") or {}
     if not isinstance(outputs, Mapping) or outputs.get("evidence_review_package_path"):
         return False
+    if outputs.get("reviewed") is not True:
+        return False
+
     parent_run_id = str(ingest_outputs.get("parent_project_run_id") or "")
-    source_sha = str((manifest.get("source_document") or {}).get("sha256") or "").lower()
-    if not parent_run_id:
-        return outputs.get("reviewed") is True
-    return (
-        outputs.get("reviewed") is True
-        and outputs.get("legacy_docx_review_inherited") is True
+    if parent_run_id and not (
+        outputs.get("legacy_docx_review_inherited") is True
         and str(outputs.get("source_project_run_id") or "") == parent_run_id
-        and str(outputs.get("reviewed_source_sha256") or "").lower() == source_sha
+        and str(outputs.get("reviewed_source_sha256") or "").lower()
+            == str(source_document.get("sha256") or "").lower()
         and str(outputs.get("manifest_sha256") or "").lower() == str(manifest_sha256).lower()
-    )
+    ):
+        return False
+
+    expected_sha = str(source_document.get("sha256") or "").lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_sha):
+        return False
+    if str(ingest_outputs.get("source_sha256") or "").lower() != expected_sha:
+        return False
+    raw_path = ingest_outputs.get("source_docx")
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        return False
+    source_value = Path(raw_path).expanduser()
+    if source_value.is_symlink():
+        return False
+    try:
+        source_path = source_value.resolve(strict=True)
+        if not source_path.is_file():
+            return False
+        if source_path.name != str(source_document.get("file_name") or ""):
+            return False
+        expected_size = source_document.get("size_bytes")
+        if expected_size is not None and source_path.stat().st_size != expected_size:
+            return False
+        if _sha256(source_path).lower() != expected_sha:
+            return False
+    except OSError:
+        return False
+    return True
 
 
 class ProjectPipeline:
@@ -1725,8 +1753,14 @@ class ProjectPipeline:
                 source_type, source_path, source_sha = _retained_manifest_source(manifest, ingest_outputs)
             except (OSError, TypeError, ValueError) as exc:
                 source_key = "intake_source" if isinstance(manifest.get("intake_source"), Mapping) else "source_document"
+                message = str(exc)
+                code = (
+                    "FROZEN_DOCX_SHA_MISMATCH"
+                    if source_key == "source_document" and "bytes do not match" in message
+                    else "RETAINED_SOURCE_IDENTITY_INVALID"
+                )
                 return blocked(
-                    "SOURCE_CONFLICT", "RETAINED_SOURCE_IDENTITY_INVALID",
+                    "SOURCE_CONFLICT", code,
                     f"{type(exc).__name__}: {exc}",
                     field_path=source_key,
                 )
