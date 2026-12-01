@@ -444,6 +444,16 @@ def test_generic_compiler_accepts_second_pack_and_preserves_existing_manifest_co
     intake_path = SYNTHETIC / "owner_intake.toml"
     profile = _read_json(SYNTHETIC / "project_profile.json")
     pack = loader(pack_path)
+    assert pack.schema_format_version == "1.0.0"
+    assert pack.schema_pack_id == "synthetic.scalar_grid_metadata"
+    assert pack.schema_pack_version == "0.1.0"
+    assert {item.field_path for item in pack.fields} == {
+        "task.kind", "task.label", "task.review_note", "task.profile_tag",
+        "grid.shape", "grid.axis_labels", "grid.unit", "execution.mode",
+        "outputs.formats",
+    }
+    # Pass the actual immutable #129 SchemaPack object into #130 directly;
+    # pre-flattening it here would conceal a cross-lane contract incompatibility.
     result = compile_intake(intake_path, schema_pack=pack, profile=profile)
     manifest = result.manifest
     source_sha = hashlib.sha256(intake_path.read_bytes()).hexdigest()
@@ -464,6 +474,10 @@ def test_generic_compiler_accepts_second_pack_and_preserves_existing_manifest_co
     assert reconciliation["task.profile_tag"]["status"] == "profile_only"
     assert reconciliation["task.profile_tag"]["profile_value"].startswith("SYNTHETIC_TEST:")
     pending = manifest.get("unresolved_structured_fields", [])
-    assert any(item.get("field_path") == "task.review_note" for item in pending)
+    review_note = next(item for item in pending if item.get("field_path") == "task.review_note")
+    assert review_note["missing_behavior"] == "pending"
+    # #129 calls the schema property target_stage; #130 must carry it into the
+    # existing Manifest pending record's stage field.
+    assert review_note["stage"] == "intake"
     serialized = json.dumps(manifest)
     assert "Cu-20" not in serialized and "SnCu-20" not in serialized and "retain_all_six" not in serialized
