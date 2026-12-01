@@ -293,7 +293,7 @@ def _source_structure(
         "source_manifest_sha256": source_manifest_sha,
         "source_inventory_sha256": source_scope["inventory"]["inventory_sha256"],
         "source_selection_sha256": source_scope["selection"]["selection_sha256"],
-    }
+    }, recipe
 
 
 def _fixture(tmp_path: Path, monkeypatch):
@@ -304,7 +304,7 @@ def _fixture(tmp_path: Path, monkeypatch):
     refs = [formula_ref, shape_ref]
     source_scope = _scope(source_run_id, source_root, source_manifest_sha, candidate_set, refs)
     target_scope = _scope(target_run_id, target_root, target_manifest_sha, candidate_set, refs)
-    source_structure, source_receipt, expected = _source_structure(
+    source_structure, source_receipt, expected, recipe = _source_structure(
         pipeline, source_run_id, source_root, source_manifest_sha,
         source_scope, candidate_set, formula_ref, shape_ref,
     )
@@ -326,7 +326,7 @@ def _fixture(tmp_path: Path, monkeypatch):
         "expected_validator_receipt_file_sha256": expected["validator_file_sha256"],
         "target_id": TARGET_ID,
     }
-    return pipeline, source_run_id, target_run_id, source_root, target_root, source_structure, source_receipt, kwargs
+    return pipeline, source_run_id, target_run_id, source_root, target_root, source_structure, source_receipt, kwargs, recipe
 
 
 def test_prebuilt_candidate_import_is_byte_identical_and_never_completes_builder_stages(
@@ -334,7 +334,7 @@ def test_prebuilt_candidate_import_is_byte_identical_and_never_completes_builder
 ):
     (
         pipeline, source_run_id, target_run_id, source_root, target_root,
-        source_structure, source_receipt, kwargs,
+        source_structure, source_receipt, kwargs, _recipe,
     ) = _fixture(tmp_path, monkeypatch)
     try:
         original_structure = source_structure.read_bytes()
@@ -385,7 +385,7 @@ def test_prebuilt_candidate_import_is_byte_identical_and_never_completes_builder
 def test_import_rejects_structure_byte_tampering_before_consumer_write(tmp_path: Path, monkeypatch):
     (
         pipeline, _source_run_id, target_run_id, _source_root, target_root,
-        source_structure, _source_receipt, kwargs,
+        source_structure, _source_receipt, kwargs, _recipe,
     ) = _fixture(tmp_path, monkeypatch)
     try:
         source_structure.write_bytes(source_structure.read_bytes() + b"\nSYNTHETIC_TEST_TAMPER")
@@ -399,14 +399,51 @@ def test_import_rejects_structure_byte_tampering_before_consumer_write(tmp_path:
 
 def test_import_rejects_cross_run_validator_binding(tmp_path: Path, monkeypatch):
     (
-        pipeline, source_run_id, target_run_id, _source_root, target_root,
-        source_structure, source_receipt, kwargs,
+        pipeline, source_run_id, target_run_id, source_root, target_root,
+        source_structure, source_receipt, kwargs, recipe,
     ) = _fixture(tmp_path, monkeypatch)
     try:
-        # The source receipt is genuine, but the call attempts to relabel the
-        # other Run as its producer. Its embedded Run ID must win.
-        kwargs["source_run_id"] = target_run_id
-        with pytest.raises(ValueError, match="producer Run binding is invalid"):
+        # Produce a structurally valid file and Validator report that both claim
+        # a different producer Run. Their internal hashes agree, but the actual
+        # source Run's official Inventory/Selection remain bound to source_run_id.
+        from ase.io import read, write
+
+        atoms = read(source_structure.as_posix(), format="extxyz")
+        embedded = json.loads(atoms.info["pipeline_finite_cluster_provenance_json"])
+        foreign_run_id = "SYNTHETIC_TEST_foreign_producer_run"
+        foreign_binding = deepcopy(recipe["project_run_binding"])
+        foreign_binding["project_run_id"] = foreign_run_id
+        for name in ("manifest", "inventory", "selection"):
+            foreign_binding[name]["project_run_id"] = foreign_run_id
+        embedded["project_run_binding"] = foreign_binding
+        atoms.info["pipeline_finite_cluster_provenance_json"] = json.dumps(
+            embedded, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        )
+        foreign_structure = source_root / "builder" / "foreign-producer-structure.extxyz"
+        write(foreign_structure.as_posix(), atoms, format="extxyz")
+        foreign_recipe = deepcopy(recipe)
+        foreign_recipe["project_run_binding"] = foreign_binding
+        foreign_sha = hashlib.sha256(foreign_structure.read_bytes()).hexdigest()
+        foreign_output = {
+            "path": foreign_structure.as_posix(),
+            "sha256": foreign_sha,
+            "size_bytes": foreign_structure.stat().st_size,
+            "format_id": "extxyz",
+        }
+        foreign_report = MODEL_PLUGIN_REGISTRY.invoke(
+            "validate_finite_cluster_build_readback",
+            {**foreign_recipe, "output_record": foreign_output},
+            output_dir=source_root / "validation-foreign",
+        )
+        assert foreign_report["status"] == "PASS", foreign_report
+        kwargs["source_structure_path"] = foreign_structure.relative_to(source_root).as_posix()
+        kwargs["source_validator_receipt_path"] = Path(
+            foreign_report["report_path"]
+        ).relative_to(source_root).as_posix()
+        kwargs["expected_structure_sha256"] = foreign_sha
+        kwargs["expected_structure_size_bytes"] = foreign_structure.stat().st_size
+        kwargs["expected_validator_receipt_file_sha256"] = foreign_report["report_file_sha256"]
+        with pytest.raises(ValueError, match="embedded producer Run binding is invalid"):
             pipeline.import_existing_structure_candidate(target_run_id, **kwargs)
         assert source_structure.is_file() and source_receipt.is_file()
         assert not (target_root / "prebuilt_candidate_imports").exists()
