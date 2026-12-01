@@ -149,3 +149,16 @@ python -m compileall -q \\
 \`\`\`
 
 No CORR private data, private TOML, local project paths, Manifest bodies, calculators, energy ranking, CP2K, HPC/Slurm, Approval or Freeze are part of this handoff.
+
+
+## Frozen task base and live parent snapshot
+
+The integration branch was created from the Issue 168 frozen task base
+`b06621fda3ba43f0ea53b0e09435988fb1efbab8`. The downstream Draft PR targets
+`feat/owner-intake-finite-cluster-bridge-20261201`. At the latest synchronization
+recorded for this PR, that parent branch was at
+`8cbbb391722b04ec3a1bf4b04cd3970cfbb9044d`, twelve commits ahead of the frozen
+task base. Parent-line changes remain on the parent branch; this branch keeps
+the pinned Issue 168 starting point and imports only the exact #104/#105
+source-owned commits listed in the PR ancestry. Refreshing the PR base does not
+rewrite or rebase this branch's task history.
