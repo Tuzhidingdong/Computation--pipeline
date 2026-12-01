@@ -572,7 +572,34 @@ def test_checked_in_template_cli_manifest_roundtrip_and_real_adapter_handoff(tmp
     assert manifest["intake_source"]["source_type"] == "owner_intake"
     assert manifest["intake_source"]["sha256"] == expected_source_sha
     assert manifest["compilation_status"] == "NEEDS_REVIEW"
-    assert {item["field"] for item in manifest["claims"]} <= {"project_id", "intake_schema_version"}
+    expected_identity_values = {
+        "systems.Cu-20.system_id": ("Cu-20", "Cu-20"),
+        "systems.SnCu-20.system_id": ("SnCu-20", "SnCu-20"),
+    }
+    claims_by_field = {item["field"]: item for item in manifest["claims"]}
+    assert set(claims_by_field) == {
+        "project_id", "intake_schema_version", *expected_identity_values
+    }
+    for field, (system_id, expected_value) in expected_identity_values.items():
+        claim = claims_by_field[field]
+        assert claim["value"] == expected_value
+        assert claim["source_type"] == "owner_intake"
+        assert claim["source_sha256"] == expected_source_sha
+        assert claim["context"] == {"system_id": system_id}
+        assert "model_id" not in claim["context"]
+        evidence = next(
+            item for item in manifest["evidence"]
+            if item["evidence_id"] == claim["evidence_id"]
+        )
+        assert evidence["field_path"] == field
+        assert evidence["parsed_value"] == expected_value
+        assert evidence["source_type"] == "owner_intake"
+        assert evidence["source_sha256"] == expected_source_sha
+        assert evidence["source"] == claim["source"]
+        assert evidence["source"]["line"] > 0
+        assert evidence["source"]["record"] == (
+            f"line={evidence['source']['line']};field={field}"
+        )
     assert manifest["unresolved_structured_fields"]
     assert all(item.get("field_path") == item.get("field") for item in manifest["unresolved_structured_fields"])
 
@@ -589,6 +616,25 @@ def test_checked_in_template_cli_manifest_roundtrip_and_real_adapter_handoff(tmp
     )
     assert planning_input["provenance"]["source_type"] == "owner_intake"
     assert planning_input["provenance"]["source_document_sha256"] == expected_source_sha
+    planning_system_claims = {
+        item["source_field"]: item
+        for item in planning_input["systems"]
+        if item.get("source_field") in expected_identity_values
+    }
+    assert set(planning_system_claims) == set(expected_identity_values)
+    evidence_refs_by_id = {
+        item["evidence_id"]: item for item in planning_input["evidence_refs"]
+    }
+    for field, (system_id, expected_value) in expected_identity_values.items():
+        claim = claims_by_field[field]
+        record = planning_system_claims[field]
+        assert record["raw_value"] == expected_value
+        assert record["source_context"] == {"system_id": system_id}
+        ref = evidence_refs_by_id[claim["evidence_id"]]
+        assert ref["source_type"] == "owner_intake"
+        assert ref["source_sha256"] == expected_source_sha
+        assert ref["locator"]["kind"] == "record"
+        assert ref["locator"]["value"].endswith(f"field={field}")
     recipe_result = plan_model_recipe_from_context(planning_input, capability_routes={})
     assert recipe_result["status"] in {"BLOCKED", "DECISION_REQUIRED", "TOOL_UNAVAILABLE", "IMPLEMENTATION_GAP"}
     assert not any(item.get("code") == "PLANNING_INPUT_SCHEMA_UNSUPPORTED" for item in recipe_result.get("evidence_gaps", []))
