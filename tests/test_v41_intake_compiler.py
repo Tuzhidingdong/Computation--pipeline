@@ -1007,6 +1007,8 @@ def test_owner_intake_project_run_reaches_finite_cluster_candidate_planner_after
         assert len(targets) == 1, inventory["targets"]
         target = targets[0]
         assert _field_id("systems.Cu-20.cluster.formula") in target["source_evidence_ids"]
+        assert target["composition"] == {"Cu": 13}
+        assert target["atom_count"] == 13
 
         selection_result = pipeline.select_structure_targets(
             run_id,

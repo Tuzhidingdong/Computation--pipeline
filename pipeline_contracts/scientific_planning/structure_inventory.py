@@ -744,6 +744,37 @@ def build_structure_inventory(
                 or bool(scoped_parent and scoped_parent in source_paths)
             )
             if path_related:
+                claim_value = raw_claim.get("value", record.get("raw_value"))
+                formula_leaf = field_parts[-1].casefold() if field_parts else ""
+                is_explicit_cluster_formula = (
+                    expected_source_type == "owner_intake"
+                    and len(field_parts) >= 4
+                    and field_parts[-2].casefold() == "cluster"
+                    and formula_leaf in {"formula", "cluster_formula", "composition_formula"}
+                )
+                verified_claim_ids = [
+                    evidence_id for evidence_id in record_ids
+                    if isinstance(evidence_id, str) and evidence_id in refs_by_id
+                ]
+                # The Owner Intake cluster formula is a source fact, not an
+                # approval. Project it to the exact cluster Inventory target
+                # only when the explicit field locator and all cited EvidenceRefs
+                # are retained and verified. A conflicting Profile value blocks;
+                # no source is silently preferred.
+                if is_explicit_cluster_formula and verified_claim_ids and len(verified_claim_ids) == len(record_ids):
+                    parsed_cluster_composition = _composition({"formula": claim_value})
+                    if parsed_cluster_composition:
+                        existing_composition = target.get("composition")
+                        if existing_composition is None:
+                            target["composition"] = parsed_cluster_composition
+                        elif existing_composition != parsed_cluster_composition:
+                            target["conflicts"].append("COMPOSITION_CONFLICT")
+                        parsed_atom_count = sum(parsed_cluster_composition.values())
+                        existing_atom_count = target.get("atom_count")
+                        if existing_atom_count is None:
+                            target["atom_count"] = parsed_atom_count
+                        elif existing_atom_count != parsed_atom_count:
+                            target["conflicts"].append("ATOM_COUNT_CONFLICT")
                 for evidence_id in record_ids:
                     if isinstance(evidence_id, str) and evidence_id not in target["source_evidence_ids"]:
                         target["source_evidence_ids"].append(evidence_id)
