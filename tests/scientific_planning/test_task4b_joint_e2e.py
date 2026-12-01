@@ -375,7 +375,9 @@ def _make_manifest_and_endpoints(root: Path):
             "source_kind": "profile",
             "profile_source": "SYNTHETIC_TEST",
             "profile_version": "SYNTHETIC_TEST",
-            "values": {"project_id": _PROJECT_ID, "systems": {}},
+            # This synthetic fixture has no profile-sourced baseline values.
+            # Keep the overlay valid but empty instead of inventing owner approvals.
+            "values": {},
         },
         "confirmations": [],
     }
