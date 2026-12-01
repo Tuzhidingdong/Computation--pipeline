@@ -218,7 +218,7 @@ def test_complete_wp1_intake_decisions_delegate_to_existing_v41_resolver(tmp_pat
         value = "select_four_explicitly"
         selected_fragment_spin_candidates = {selected_four!r}
         confirmed_by = "SYNTHETIC_TEST_OWNER"
-        rationale = "SYNTHETIC_TEST: explicitly select four from the detailed six, matching the current #165 profile summary"
+        rationale = "SYNTHETIC_TEST: explicitly select four from the detailed six as an owner-provided subset resolution"
         evidence_refs = {spin_evidence!r}
     '''))
 
@@ -232,8 +232,8 @@ def test_complete_wp1_intake_decisions_delegate_to_existing_v41_resolver(tmp_pat
     assert {item["decision_id"] for item in manifest["intake_decision_records"]} == {
         "wp1-orientation-scope", "wp1-fragment-spin-retention"
     }
-    # Preserve the #165 profile's four-job summary; do not import #148's six-job profile.
-    assert manifest["profile_overlay"]["values"]["tasks"]["WP1"]["summary_fragment_single_point_count"] == 4
+    # Keep the integrated six-candidate Profile baseline while exercising an explicit four-candidate Owner Intake subset.
+    assert manifest["profile_overlay"]["values"]["tasks"]["WP1"]["summary_fragment_single_point_count"] == 6
     assert manifest["compilation_status"] == "NEEDS_REVIEW"
     assert not any(
         item.get("code") in {"WP1_ORIENTATION_SCOPE_UNRESOLVED", "WP1_FRAGMENT_SPIN_COUNT_MISMATCH"}
