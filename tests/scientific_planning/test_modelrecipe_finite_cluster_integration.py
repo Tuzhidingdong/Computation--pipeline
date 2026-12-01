@@ -6,6 +6,9 @@ from copy import deepcopy
 import pytest
 
 from pipeline_contracts.scientific_planning.bundle import canonical_sha256
+from pipeline_contracts.scientific_planning.planning_orchestrator import (
+    _register_validated_parameter_candidate_artifact,
+)
 from pipeline_contracts.scientific_planning.model_recipe_finite_cluster_integration import (
     resolve_parameter_candidates,
     run_finite_cluster_parameter_pipeline,
@@ -105,6 +108,78 @@ def _element_only_plan() -> dict:
         "evidence_ids": [element_ref["evidence_id"]],
         "evidence_ref": element_ref,
     }])
+
+
+def test_validated_cu13_bytes_register_through_existing_data_analysis_api(tmp_path):
+    import hashlib
+    import shutil
+
+    plan = _cu13_plan()
+    initial = run_finite_cluster_parameter_pipeline(
+        _planning_input(), plan, semantic_transport=_unavailable_transport,
+    )
+    approval = _approved_candidate_selection(initial["parameter_candidate_set"], plan)
+    output_dir = tmp_path / "structure_candidates" / "finite_cluster_parameter"
+    result = run_finite_cluster_parameter_pipeline(
+        _planning_input(),
+        plan,
+        semantic_transport=_unavailable_transport,
+        approved_decision_records=[approval],
+        builder_output_dir=output_dir,
+    )
+    assert result["builder_handoff"]["status"] == "VALIDATED_UNAPPROVED_STRUCTURE_CANDIDATE"
+
+    class FakeDataAnalysisAPI:
+        registered_path = None
+        source_ids = None
+        provenance = None
+
+        def register_derived_artifact(self, root, source_path, *, source_artifact_ids, format_id, provenance):
+            assert format_id == "extxyz"
+            self.source_ids = list(source_artifact_ids)
+            self.provenance = dict(provenance)
+            registry = Path(root)
+            registry.mkdir(parents=True, exist_ok=True)
+            self.registered_path = registry / "finite-cluster-cu13.extxyz"
+            shutil.copyfile(source_path, self.registered_path)
+            return {
+                "artifact_id": "artifact-finite-cluster-cu13",
+                "sha256": hashlib.sha256(self.registered_path.read_bytes()).hexdigest(),
+            }
+
+        def resolve_artifact_path(self, root, artifact_id):
+            assert artifact_id == "artifact-finite-cluster-cu13"
+            return str(self.registered_path)
+
+    api = FakeDataAnalysisAPI()
+    planner_result = {
+        "component_plan": plan,
+        "finite_cluster_parameter_pipeline_result": result,
+    }
+    artifact_ref = _register_validated_parameter_candidate_artifact(
+        planner_result,
+        run_root=tmp_path,
+        data_analysis_api=api,
+        data_analysis_project_root=tmp_path / "data-analysis",
+    )
+
+    expected_sha = result["builder_handoff"]["output_record"]["sha256"]
+    assert artifact_ref["artifact_id"] == "artifact-finite-cluster-cu13"
+    assert artifact_ref["sha256"] == expected_sha
+    assert result["execution"]["artifact_registration"] == "NOT_PERFORMED"
+    registered_pipeline = planner_result["finite_cluster_parameter_pipeline_result"]
+    assert registered_pipeline["execution"]["artifact_registration"] == "REGISTERED_VERIFIED"
+    assert registered_pipeline["builder_handoff"]["artifact_registration_status"] == "REGISTERED_VERIFIED"
+    assert registered_pipeline["artifact_ref"]["sha256"] == expected_sha
+    assert planner_result["finite_cluster_parameter_pipeline_result"]["builder_handoff"]["output_record"]["registered_path"] == str(api.registered_path)
+    assert _sha_local(api.registered_path) == expected_sha
+    assert api.provenance["scientific_approval"] is False
+    assert api.provenance["freeze_status"] == "NOT_FROZEN"
+
+
+def _sha_local(path: Path) -> str:
+    import hashlib
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _approved_candidate_selection(candidate_set: dict, plan: dict) -> dict:

@@ -2478,7 +2478,12 @@ def _register_validated_parameter_candidate_artifact(
             candidate_pipeline = deepcopy(dict(candidate_pipeline))
             candidate_pipeline["parameter_candidate_pipeline"] = deepcopy(parameter_pipeline)
             planner_result["candidate_pipeline_result"] = candidate_pipeline
-        raise
+        planner_result["artifact_registration_diagnostics"] = [{
+            "code": "FINITE_CLUSTER_ARTIFACT_REGISTRATION_FAILED",
+            "message": handoff["artifact_registration_error"],
+            "output_sha256": declared_sha,
+        }]
+        return None
 
 
 
@@ -2739,6 +2744,12 @@ def prepare_manifest_model_planning(
         if recipe.get("evidence_gaps") or planner_result.get("implementation_gaps"):
             raise ValueError("Task 2 READY status cannot carry unresolved evidence or implementation gaps")
 
+    parameter_artifact_ref = _register_validated_parameter_candidate_artifact(
+        planner_result,
+        run_root=run_root,
+        data_analysis_api=data_analysis_api,
+        data_analysis_project_root=data_analysis_project_root,
+    )
     planning_result = plan_project_run(
         pipeline, run_id, profile_path=profile_path,
         data_analysis_api=data_analysis_api,
@@ -2807,6 +2818,15 @@ def prepare_manifest_model_planning(
         "component_plan_sha256": (
             str(component_plan.get("plan_sha256"))
             if isinstance(component_plan, Mapping) else None
+        ),
+        "parameter_candidate_artifact_ref": parameter_artifact_ref,
+        "parameter_candidate_artifact_registration": (
+            (planner_result.get("finite_cluster_parameter_pipeline_result") or {}).get("artifact_registration")
+            if isinstance(planner_result.get("finite_cluster_parameter_pipeline_result"), Mapping)
+            else "NOT_APPLICABLE"
+        ),
+        "artifact_registration_diagnostics": deepcopy(
+            planner_result.get("artifact_registration_diagnostics") or []
         ),
         "candidate_set_sidecar_ref": candidate_set_sidecar_ref,
         "candidate_set_sidecar_path": (
