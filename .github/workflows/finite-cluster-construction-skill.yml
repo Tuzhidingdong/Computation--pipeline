@@ -1,0 +1,58 @@
+name: Finite-cluster construction Skill conformance
+
+on:
+  pull_request:
+    paths:
+      - "skills/finite-cluster-construction/**"
+      - "tests/skills/test_finite_cluster_construction_skill.py"
+      - "pipeline_contracts/scientific_planning/**"
+      - "pipeline_contracts/model_plugins/structure/**"
+      - "docs/architecture/schemas/finite-cluster-candidate-set.schema.json"
+  push:
+    branches:
+      - "feat/finite-cluster-construction-skill-issue161-20261201"
+    paths:
+      - "skills/finite-cluster-construction/**"
+      - "tests/skills/test_finite_cluster_construction_skill.py"
+      - "pipeline_contracts/scientific_planning/**"
+      - "pipeline_contracts/model_plugins/structure/**"
+      - "docs/architecture/schemas/finite-cluster-candidate-set.schema.json"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  skill-conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out tested integration snapshot
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-finite-cluster-modelrecipe.txt
+      - name: Install pinned finite-cluster integration dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-finite-cluster-modelrecipe.txt
+      - name: Run Skill-level conformance tests
+        env:
+          FINITE_CLUSTER_SKILL_ARTIFACT_DIR: ${{ runner.temp }}/finite-cluster-skill-conformance
+        run: |
+          python -m pytest -q tests/skills/test_finite_cluster_construction_skill.py
+      - name: Compile touched API modules and tests
+        if: always()
+        run: |
+          python -m compileall -q             skills/finite-cluster-construction             pipeline_contracts/scientific_planning             pipeline_contracts/model_plugins/structure             tests/skills/test_finite_cluster_construction_skill.py
+      - name: Upload synthetic conformance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: finite-cluster-construction-skill-conformance
+          path: ${{ runner.temp }}/finite-cluster-skill-conformance/
+          if-no-files-found: warn
+          retention-days: 14
