@@ -22,6 +22,41 @@
     "unresolved_structured_fields"
   ],
   "properties": {
+    "manifest_id": {
+      "type": "string",
+      "pattern": "^MAN-[A-F0-9]{16}$"
+    },
+    "project_run_id": {
+      "type": "string",
+      "pattern": "^project-[0-9a-f]{16}$"
+    },
+    "provenance": {
+      "type": "object",
+      "properties": {
+        "manifest_id": {"type": "string", "pattern": "^MAN-[A-F0-9]{16}$"},
+        "project_run_id": {"type": "string", "pattern": "^project-[0-9a-f]{16}$"},
+        "source_type": {"type": "string"},
+        "primary_source_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "secondary_source_ids": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": true
+    },
+    "evidence_sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["source_id", "source_type", "sha256", "source_uri", "artifact"],
+        "properties": {
+          "source_id": {"type": "string", "minLength": 1},
+          "source_type": {"const": "document"},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "source_uri": {"type": "string", "pattern": "^data-analysis://artifact/ART-[A-F0-9]{16}$"},
+          "file_name": {"type": "string", "minLength": 1},
+          "artifact": {"type": "object"}
+        },
+        "additionalProperties": true
+      }
+    },
     "schema_version": {
       "const": "1.0.0"
     },
@@ -122,6 +157,10 @@
           "evidence_id": {
             "type": "string"
           },
+          "source_id": {"type": "string"},
+          "source_type": {"type": "string"},
+          "source_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "source_uri": {"type": "string"},
           "source": {
             "type": "object"
           },

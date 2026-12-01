@@ -1211,8 +1211,9 @@ class ProjectPipeline:
                 if record.get("custody_class") != "original_as_received":
                     raise ValueError(f"secondary source {artifact_id} is not original_as_received custody")
                 if record.get("source_class") not in {
-                    "literature_document", "project_document", "owner_supplied_document",
-                    "external_reference", "other",
+                    "instrument_raw", "instrument_export", "author_processed",
+                    "computational_output", "ml_output", "published_dataset",
+                    "literature_document", "manuscript_asset", "other", "unknown",
                 }:
                     raise ValueError(f"secondary source {artifact_id} has an unsupported source_class")
                 original_name = record.get("original_name")
@@ -1227,9 +1228,12 @@ class ProjectPipeline:
                     raise ValueError(f"secondary source {artifact_id} has an invalid size_bytes")
                 if not isinstance(record.get("schema_version"), str) or not record["schema_version"].strip():
                     raise ValueError(f"secondary source {artifact_id} has no Artifact schema_version")
-                if record.get("parse_status") not in {"not_attempted", "parsed", "partial", "failed", "unsupported"}:
+                if record.get("parse_status") not in {"not_attempted", "parsed", "partial", "failed", "unsupported", "ambiguous"}:
                     raise ValueError(f"secondary source {artifact_id} has an unsupported parse_status")
-                if record.get("quality_status") not in {"not_assessed", "pass", "warning", "fail", "pending"}:
+                if record.get("quality_status") not in {
+                    "not_assessed", "acceptable", "acceptable_with_caveat", "suspect",
+                    "failed_qc", "unreadable",
+                }:
                     raise ValueError(f"secondary source {artifact_id} has an unsupported quality_status")
                 if record.get("analysis_eligibility") not in {
                     "not_assessed", "eligible", "eligible_with_caveat", "ineligible", "pending_author_decision",
@@ -1292,8 +1296,11 @@ class ProjectPipeline:
                     ):
                         raise ValueError("secondary source part must be a safe non-empty relative name")
                     block_kind = evidence_item.get("block_kind")
-                    if not isinstance(block_kind, str) or not block_kind.strip():
-                        raise ValueError(f"{artifact_id}.evidence[{evidence_index}].block_kind is required")
+                    if block_kind not in {"paragraph", "table_cell"}:
+                        raise ValueError(f"{artifact_id}.evidence[{evidence_index}].block_kind must be paragraph or table_cell")
+                    text_excerpt = evidence_item.get("text")
+                    if not isinstance(text_excerpt, str) or not text_excerpt.strip():
+                        raise ValueError(f"{artifact_id}.evidence[{evidence_index}].text must be an explicit source excerpt")
                     evidence_ids.add(evidence_id)
                     item = {
                         "evidence_id": evidence_id, "source_id": source_id,
@@ -1301,8 +1308,7 @@ class ProjectPipeline:
                         "source_uri": source_uri, "source": deepcopy(dict(source_locator)),
                         "block_kind": block_kind.strip(),
                     }
-                    if isinstance(evidence_item.get("text"), str) and evidence_item["text"]:
-                        item["text"] = evidence_item["text"]
+                    item["text"] = text_excerpt
                     secondary_evidence.append(item)
                     claim = evidence_item.get("claim")
                     if claim is not None:

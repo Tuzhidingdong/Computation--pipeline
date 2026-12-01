@@ -62,6 +62,39 @@ def _project_cli(args) -> int:
         if args.project_action == "start":
             result = pipeline.start_docx(args.docx_file, project_id=args.project_id,
                                          compiler=args.compiler, plan_version=args.plan_version)
+        elif args.project_action == "start-intake":
+            from projects.corr_dft_v4_1.intake_compiler import compile_v41_intake
+            compilation = compile_v41_intake(args.intake_file, plan_version=args.plan_version)
+            descriptors = []
+            data_analysis_api = None
+            data_analysis_project_root = None
+            if args.secondary_evidence_file:
+                payload = json.loads(Path(args.secondary_evidence_file).read_text(encoding="utf-8"))
+                descriptors = payload.get("sources") if isinstance(payload, dict) else payload
+                if not isinstance(descriptors, list):
+                    raise ValueError("--secondary-evidence-file must be a JSON array or an object with a sources array")
+                if not args.integration_factory or not args.data_analysis_source_root or not args.data_analysis_project_root:
+                    raise ValueError("secondary evidence requires --integration-factory, --data-analysis-source-root and --data-analysis-project-root")
+                integrations = load_integration_factory(
+                    args.integration_factory,
+                    project_root=Path(args.output_root).expanduser().resolve(),
+                    run_root=Path(args.output_root).expanduser().resolve(),
+                    factory_options={
+                        "source_root": args.data_analysis_source_root,
+                        "data_analysis_project_root": args.data_analysis_project_root,
+                    },
+                )
+                data_analysis_api = integrations["data_analysis_api"]
+                data_analysis_project_root = integrations.get(
+                    "data_analysis_project_root", args.data_analysis_project_root
+                )
+            result = pipeline.start_from_compilation(
+                args.intake_file, project_id=args.project_id,
+                compilation=compilation, compiler="corr_dft_v4_1_owner_intake",
+                secondary_evidence_sources=descriptors,
+                data_analysis_api=data_analysis_api,
+                data_analysis_project_root=data_analysis_project_root,
+            )
         elif args.project_action == "start-resolved":
             result = pipeline.start_from_resolved_manifest(
                 args.resolved_manifest_file,
@@ -80,12 +113,25 @@ def _project_cli(args) -> int:
         elif args.project_action == "select-structures":
             if not args.confirm_selection:
                 raise ValueError("explicit --confirm-selection is required; selection never starts model generation")
+            candidate_set = None
+            if args.candidate_set_file:
+                candidate_set = json.loads(Path(args.candidate_set_file).read_text(encoding="utf-8"))
+                if not isinstance(candidate_set, dict):
+                    raise ValueError("--candidate-set-file must contain a CandidateSet JSON object")
+                if not args.selected_target_id or not args.selected_candidate_id or not args.expected_candidate_set_sha256:
+                    raise ValueError("CandidateSet selection requires --selected-target-id, --selected-candidate-id and --expected-candidate-set-sha256")
+            elif any((args.selected_target_id, args.selected_candidate_id, args.expected_candidate_set_sha256)):
+                raise ValueError("candidate selection flags require --candidate-set-file")
             result = pipeline.select_structure_targets(
                 args.project_run_id, mode=args.mode,
                 target_ids=args.target_id or [],
                 selected_by=args.selected_by, rationale=args.rationale,
                 expected_inventory_sha256=args.expected_inventory_sha256,
                 project_profile_path=args.project_profile,
+                selected_target_id=args.selected_target_id,
+                candidate_set=candidate_set,
+                selected_candidate_id=args.selected_candidate_id,
+                expected_candidate_set_sha256=args.expected_candidate_set_sha256,
             )
         elif args.project_action == "evidence-review":
             result = pipeline.build_manifest_evidence_review(args.project_run_id)
@@ -320,6 +366,14 @@ def main(argv=None):
     p.add_argument("--compiler",choices=["generic","corr_dft_v4_1"],default="corr_dft_v4_1")
     p.add_argument("--plan-version"); p.add_argument("--state-db",required=True)
     p.add_argument("--output-root",required=True)
+    p=project_sub.add_parser("start-intake", help="compile Owner Intake TOML and create a new Project Run with optional registered secondary evidence")
+    p.add_argument("intake_file"); p.add_argument("--project-id", default="corr_dft_v4_1")
+    p.add_argument("--plan-version"); p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+    p.add_argument("--secondary-evidence-file", help="JSON array of existing Data_analysis Artifact IDs and explicit source locators")
+    p.add_argument("--integration-factory")
+    p.add_argument("--data-analysis-source-root")
+    p.add_argument("--data-analysis-project-root")
     p=project_sub.add_parser(
         "start-resolved",
         help="create an immutable Project Run from a verified resolved Manifest, its parent Manifest and Frozen DOCX",
@@ -355,6 +409,10 @@ def main(argv=None):
     p.add_argument("--selected-by", required=True)
     p.add_argument("--rationale", required=True)
     p.add_argument("--expected-inventory-sha256", required=True)
+    p.add_argument("--candidate-set-file", help="validated CandidateSet JSON to bind one exact candidate")
+    p.add_argument("--selected-target-id")
+    p.add_argument("--selected-candidate-id")
+    p.add_argument("--expected-candidate-set-sha256")
     p.add_argument("--confirm-selection", action="store_true", required=True,
                    help="affirm that this command records the requested selection; it does not grant scientific approval")
     p=project_sub.add_parser(
