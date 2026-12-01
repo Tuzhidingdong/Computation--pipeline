@@ -1290,8 +1290,12 @@ def validate_finite_cluster_build_readback(
             parameter_schema = json.loads(parameter_schema_path.read_text(encoding="utf-8"))
             parameter_errors = list(Draft202012Validator(parameter_schema).iter_errors(dict(parameters)))
             if parameter_errors:
-                detail = "; ".join(
-                    f"{'.'.join(str(part) for part in item.absolute_path) or '
+                detail = "; ".join(item.message for item in parameter_errors[:10])
+                raise _Blocked("construction_parameters schema validation failed: " + detail)
+        except _Blocked:
+            raise
+        except Exception as exc:
+            raise _Blocked("construction_parameters schema could not be verified: " + type(exc).__name__ + ": " + str(exc)) from exc
         if parameters.get("geometry") != "icosahedron" or parameters.get("element") != "Cu":
             raise _Blocked("validator is scoped only to Cu icosahedral seeds")
         if parameters.get("coordinate_unit") != "angstrom" or parameters.get("number_of_shells") != 2:
