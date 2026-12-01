@@ -357,7 +357,11 @@ def _normalise_parameter_request(request: Mapping[str, Any]) -> dict[str, Any]:
         raise SelectedFiniteClusterBuildError("non-physical count-probe must not be exported as physical coordinates")
     constructor_parameters = candidate.get("constructor_parameters")
     if not isinstance(constructor_parameters, Mapping) or set(constructor_parameters) != {"number_of_shells"} or constructor_parameters.get("number_of_shells") != 1:
-        raise SelectedFiniteClusterBuildError("verified Cu13 icosahedron requires the exact ASE number_of_shells=1 candidate field")
+        raise SelectedFiniteClusterBuildError(
+            "verified Cu13 icosahedron requires the exact ASE number_of_shells=1 candidate field; "
+            f"observed={constructor_parameters!r}, actual_atom_count={candidate.get('actual_atom_count')!r}, "
+            f"candidate_shape={candidate.get('geometry_family')!r}"
+        )
 
     scale_claims = (candidate_set.get("geometry_scale_resolution") or {}).get("claims")
     if not isinstance(scale_claims, list):
