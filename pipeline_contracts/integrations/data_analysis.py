@@ -11,6 +11,7 @@ import importlib
 import inspect
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from typing import Any, Mapping
@@ -97,6 +98,34 @@ class DataAnalysisArtifactAPI:
 
     def resolve_artifact_path(self, project_root: str | Path, artifact_id: str) -> Path:
         return Path(self.resolve_artifact_path_function(project_root, artifact_id))
+
+    def read_artifact_record(self, project_root: str | Path, artifact_id: str) -> dict[str, Any]:
+        """Read one canonical Artifact registry record without bypassing the public resolver.
+
+        The record is read only from Data_analysis's existing registry layout. Callers
+        must also use resolve_artifact_path() to validate the stored path and bytes.
+        """
+        if not isinstance(artifact_id, str) or not re.fullmatch(r"ART-[A-F0-9]{16}", artifact_id):
+            raise ValueError("unsafe Data_analysis Artifact ID")
+        root = Path(project_root).expanduser().resolve(strict=True)
+        registry = root / "registry" / "artifacts"
+        record_path = registry / f"{artifact_id}.json"
+        if registry.is_symlink() or record_path.is_symlink():
+            raise ValueError("Data_analysis Artifact registry paths must not contain symlinks")
+        resolved_record = record_path.resolve(strict=True)
+        try:
+            resolved_record.relative_to(root)
+        except ValueError as exc:
+            raise ValueError("Data_analysis Artifact record escapes its project root") from exc
+        if not resolved_record.is_file():
+            raise FileNotFoundError(f"Data_analysis Artifact record is not a regular file: {artifact_id}")
+        try:
+            value = json.loads(resolved_record.read_text(encoding="utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Data_analysis Artifact registry record is not valid UTF-8 JSON: {artifact_id}") from exc
+        if not isinstance(value, dict) or value.get("artifact_id") != artifact_id:
+            raise ValueError("Data_analysis Artifact registry record identity mismatch")
+        return value
 
     def integration_info(self) -> dict[str, Any]:
         return {
