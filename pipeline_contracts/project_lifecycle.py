@@ -530,6 +530,15 @@ class ProjectLifecycle:
             if isinstance(ref, Mapping) and ref.get("evidence_id")
         }) if isinstance(record.get("source_refs"), list) else []
         decision_source_refs = decision.get("source_evidence_refs") if isinstance(decision, Mapping) else None
+        if isinstance(decision, Mapping):
+            from .scientific_planning.contracts import validate_object
+            validate_object(decision, "DecisionRecord")
+        expected_scope = (
+            f"Project {run_info['project_id']}; Run {item['project_run_id']}; "
+            f"target {item['target_id']}"
+        )
+        candidates = decision.get("candidates") if isinstance(decision, Mapping) else None
+        expected_candidate = candidates[0] if isinstance(candidates, list) and len(candidates) == 1 else None
         if (
             str(record.get("decision_record_id") or "") != decision_record_id
             or str(record.get("decision_id") or "") != str(item.get("decision_id") or "")
@@ -544,8 +553,21 @@ class ProjectLifecycle:
             or canonical_json(record.get("context_refs")) != canonical_json(context_refs)
             or canonical_json(record_source_ids) != canonical_json(evidence_ids)
             or not isinstance(decision, Mapping)
+            or str(decision.get("decision_id") or "") != str(item.get("decision_id") or "")
+            or str(decision.get("subject") or "") != str(item.get("field_path") or "")
+            or decision.get("status") != "APPROVED_BY_USER"
+            or str(decision.get("target_id") or "") != str(item.get("target_id") or "")
+            or str(decision.get("owner_identity") or "") != str(record.get("owner_identity") or "")
+            or str(decision.get("owner_authority") or "") != str(record.get("owner_authority") or "")
+            or str(decision.get("applicable_scope") or "") != expected_scope
+            or decision.get("requires_user_approval") is not False
             or canonical_json(decision_source_refs) != canonical_json(source_refs)
             or canonical_json(decision.get("selected_value")) != canonical_json(record.get("decision_value"))
+            or not isinstance(expected_candidate, Mapping)
+            or str(expected_candidate.get("candidate_id") or "") != "owner-selected-" + str(item.get("decision_id") or "")
+            or canonical_json(expected_candidate.get("value")) != canonical_json(record.get("decision_value"))
+            or canonical_json(expected_candidate.get("evidence_refs")) != canonical_json(source_refs)
+            or expected_candidate.get("compatibility_status") != "OWNER_EXPLICIT"
         ):
             raise ValueError("Owner DecisionRecord read-back identity or column integrity mismatch")
         expires_at = record.get("expires_at")

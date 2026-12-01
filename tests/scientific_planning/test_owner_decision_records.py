@@ -222,6 +222,33 @@ def test_duplicate_active_record_is_rejected_and_tampered_sha_fails_readback(tmp
         pipeline.close()
 
 
+def test_tampered_nested_planner_decision_record_is_rejected_on_readback(tmp_path, monkeypatch):
+    import json
+
+    pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
+    try:
+        run_id = _create_run(pipeline)
+        _patch_run_validation(monkeypatch, pipeline)
+        first = _submit(pipeline, run_id)
+        row = pipeline.lifecycle.db.execute(
+            "SELECT record_json FROM scientific_decision_records WHERE decision_record_id=?",
+            (first["decision_record_id"],),
+        ).fetchone()
+        record = json.loads(row["record_json"])
+        # The outer record SHA deliberately excludes the nested Planner record
+        # to avoid a circular approval_ref; read-back must cross-check its fields.
+        record["decision_record"]["subject"] = "model_recipe.target_definition.scientific_role"
+        pipeline.lifecycle.db.execute(
+            "UPDATE scientific_decision_records SET record_json=? WHERE decision_record_id=?",
+            (json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+             first["decision_record_id"]),
+        )
+        with pytest.raises(ValueError, match="read-back identity or column integrity mismatch"):
+            pipeline.lifecycle.owner_scientific_decision_record(first["decision_record_id"])
+    finally:
+        pipeline.close()
+
+
 def test_revoked_record_stays_immutable_and_is_not_active_for_planner(tmp_path, monkeypatch):
     pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
     try:
