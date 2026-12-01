@@ -254,7 +254,7 @@ def test_generate_models_blocks_before_any_builder_or_artifact_call(tmp_path, mo
             preview_renderer=lambda *_args, **_kwargs: None,
             data_analysis_project_root=data_root,
         )
-        assert result["status"] == "BLOCKED"
+        assert result["status"] == "EVIDENCE_REVIEW_BLOCKED"
         assert result["stage"] == "EVIDENCE_REVIEW"
         assert result["no_builder_invoked"] is True
         assert result["no_artifact_registered"] is True
