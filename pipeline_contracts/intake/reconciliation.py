@@ -183,7 +183,7 @@ def reconcile_field(
         grouped[key]["facts"].append({
             "source_kind": "profile",
             "source_path": fact.get("source_path"),
-            "value": fact.get("value"),
+            "value": json_safe(fact.get("value")),
             "evidence_ids": [],
         })
 
@@ -209,7 +209,7 @@ def reconcile_field(
             "field": field_path,
             "field_path": field_path,
             "scope": dict(group["scope"]),
-            "intake_value": owner_value if owner_present and canonical_json(dict(group["scope"])) == scope_key else None,
+            "intake_value": json_safe(owner_value) if owner_present and canonical_json(dict(group["scope"])) == scope_key else None,
             "intake_status": "explicit" if owner_present and canonical_json(dict(group["scope"])) == scope_key else "pending",
             "intake_evidence_ids": list(owner_evidence_ids) if owner_present and canonical_json(dict(group["scope"])) == scope_key else [],
             "profile_values": [
