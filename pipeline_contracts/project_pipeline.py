@@ -2895,6 +2895,9 @@ class ProjectPipeline:
                     "candidate_sha256": item.get("candidate_sha256"),
                     "builder_request_id": item.get("builder_request_id"),
                     "independent_validation_reports": copy.deepcopy(item.get("independent_validation_reports") or []),
+                    "composition": dict(item["composition"]),
+                    "atom_count": item["atom_count"],
+                    "coordination": copy.deepcopy(item["coordination"]),
                     "validation_report": item["validation_report"],
                     "validation_report_path": item["validation_report_path"],
                     "topology_path": item["topology_path"],
@@ -3565,18 +3568,80 @@ class ProjectPipeline:
                 "pipeline_result": str(pipeline_path),
             },
         )
+        # Resume the downstream lifecycle directly from persisted candidate
+        # outputs. Do not call the Builder again or register duplicate Artifacts.
+        from projects.corr_dft_v4_1.model_plugin.review import build_review_package
+        from .integrations.ase_geometry_preview import render_geometry_preview
+        if not callable(render_geometry_preview):
+            raise RuntimeError("registered geometry preview renderer is unavailable")
+        review_dir = root / "model_review" / ("recipe-" + model_recipe_sha[:16])
+        review_candidates = []
+        for current in candidates:
+            validation = current.get("validation_report") if isinstance(current.get("validation_report"), Mapping) else {}
+            review_candidates.append({
+                "candidate_id": current["candidate_id"],
+                "structure_path": current["structure_path"],
+                "topology_path": current["topology_path"],
+                "artifact": current["artifact_ref"],
+                "validation_report": validation,
+                "composition": dict(current.get("composition") or {}),
+                "formula": validation.get("formula"),
+                "atom_count": current.get("atom_count"),
+                "charge": validation.get("charge"),
+                "multiplicity": validation.get("multiplicity"),
+                "coordination": copy.deepcopy(current.get("coordination") or []),
+                "differences": [],
+            })
+        review_path = build_review_package(
+            review_candidates, review_dir, preview_renderer=render_geometry_preview,
+        )
+        review_package = _load_json(review_path)
+        if review_package.get("review_status") != "AWAITING_USER_REVIEW":
+            raise RuntimeError("candidate review package did not reach AWAITING_USER_REVIEW")
+        pipeline_result["status"] = "AWAITING_APPROVAL"
+        pipeline_result["candidate_results"] = candidates
+        pipeline_result["review_package"] = review_package
+        pipeline_result["review_package_path"] = str(review_path)
+        pipeline_result["review_status"] = review_package.get("review_status")
+        _write_json(pipeline_path, pipeline_result)
+        self.lifecycle.transition(
+            run_id, "MODEL_REVIEW", "COMPLETED",
+            outputs={
+                "review_package_path": str(review_path),
+                "review_status": review_package.get("review_status"),
+                "candidate_ids": [str(item.get("candidate_id")) for item in candidates if isinstance(item, Mapping)],
+                "validation_receipt_sha256": receipt["receipt_sha256"],
+            },
+        )
+        self.lifecycle.transition(
+            run_id, "MODEL_APPROVAL", "AWAITING_APPROVAL",
+            outputs={
+                "pipeline_result": str(pipeline_path),
+                "candidate_ids": [str(item.get("candidate_id")) for item in candidates if isinstance(item, Mapping)],
+                "candidate_id": candidate_id,
+                "review_package_path": str(review_path),
+                "review_package": review_package,
+                "planning_mode": "scientific_planning_core",
+                "model_recipe_sha256": model_recipe_sha,
+                "data_analysis_project_root": str(root / "model_candidates"),
+                "validation_receipt_path": receipt["receipt_path"],
+                "validation_receipt_sha256": receipt["receipt_sha256"],
+            },
+        )
         self.store.event(run_id, None, "INDEPENDENT_MODEL_VALIDATION_COMPLETED", {
             "candidate_id": candidate_id,
             "validation_receipt_sha256": receipt["receipt_sha256"],
             "artifact_id": candidate.get("artifact_id"),
             "structure_sha256": candidate.get("structure_sha256"),
+            "review_package_path": str(review_path),
         })
         return {
-            "status": "INDEPENDENT_VALIDATION_COMPLETED_REVIEW_REQUIRED",
+            "status": "AWAITING_APPROVAL",
             "project_run_id": run_id,
             "candidate_id": candidate_id,
             "validation_receipt": receipt,
-            "next_action": "Re-run project generate-models for this Run to build the review package; no Builder or Artifact registration is repeated when the persisted handoff is unchanged.",
+            "review_package_path": str(review_path),
+            "next_action": "The same Project Run is now awaiting explicit model approval. Supply the approver, rationale and EvidenceRef IDs from this Run.",
             "workflow_created": False,
             "calculation_plan_created": False,
         }
