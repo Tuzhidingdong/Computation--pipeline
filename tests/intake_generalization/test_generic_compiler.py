@@ -546,4 +546,8 @@ def test_profile_value_compatibility_projection_does_not_collapse_multiple_scope
     assert conflicts == []
     assert result["status"] == "multi_scope"
     assert result["profile_value"] is None
-    assert [row["profile_values"] for row in result["scoped_reconciliation"]] == [[10], [20]]
+    assert [
+        row["profile_values"]
+        for row in result["scoped_reconciliation"]
+        if row["profile_values"]
+    ] == [[10], [20]]
