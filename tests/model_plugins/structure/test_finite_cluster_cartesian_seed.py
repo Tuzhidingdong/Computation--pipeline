@@ -207,6 +207,11 @@ def test_registry_exposes_only_exact_cu13_icosahedron_route():
     selected = [row["operation_id"] for row in query["selected"]]
     assert selected == ["build_finite_metal_cluster"]
 
+    planning_query = MODEL_PLUGIN_REGISTRY.query_operations("FINITE_CLUSTER")
+    planning_builder = next(row for row in planning_query["selected"] if row["operation_id"] == "build_finite_metal_cluster")
+    assert planning_builder["query_scope_status"] == "COMPOSITION_UNRESOLVED_PLANNING_ONLY"
+    assert planning_builder["query_execution_eligible"] is False
+
     wrong_composition = MODEL_PLUGIN_REGISTRY.query_operations(
         "FINITE_CLUSTER", elements=["Cu"], geometry="icosahedron", composition={"Cu": 12}
     )
@@ -244,6 +249,16 @@ def test_builder_and_validator_descriptors_share_registered_receipt_contract():
     validation_output = validator["output_contract"][0]
     assert builder["output_contract"][0]["validator_operation_id"] == validator["operation_id"]
     assert builder["output_contract"][0]["validator_status"] == "VERIFIED"
+    assert builder["input_contract"] == [{
+        "input_name": "geometry_candidate_set",
+        "data_type": "finite_cluster_candidate_set",
+        "accepted_data_types": ["finite_cluster_candidate_set"],
+        "required": True,
+    }]
+    assert builder["scoped_execution_contract"]["composition"] == {"Cu": 13}
+    assert {item["input_name"] for item in builder["scoped_execution_contract"]["required_inputs"]} == {
+        "selected_candidate_id", "project_run_binding", "construction_parameters", "source_evidence_refs"
+    }
     assert receipt == {
         "operation_id": validator["operation_id"],
         "data_type": validation_output["data_type"],
