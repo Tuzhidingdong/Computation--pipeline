@@ -166,6 +166,8 @@ def _verify_validator_report(
         raise ValueError("original Validator receipt schema/identity is unsupported")
     if report.get("status") != "PASS" or report.get("candidate_id") != candidate_id:
         raise ValueError("original Validator receipt is not PASS for the exact candidate")
+    if report.get("violations") or report.get("blockers"):
+        raise ValueError("original Validator receipt contains violations or blockers despite its status")
     report_sha = _digest(report.get("output_report_sha256"), "Validator output_report_sha256")
     report_body = {key: value for key, value in report.items() if key != "output_report_sha256"}
     if canonical_sha256(report_body) != report_sha:
@@ -238,6 +240,12 @@ def _verify_validator_report(
     missing = sorted(_REQUIRED_VALIDATOR_CHECKS - set(check_map))
     if missing:
         raise ValueError("original Validator receipt lacks required checks: " + ", ".join(missing))
+    non_pass = sorted(
+        str(item.get("check_id") or "<unknown>")
+        for item in checks if isinstance(item, Mapping) and item.get("status") != "PASS"
+    )
+    if non_pass:
+        raise ValueError("original Validator receipt contains non-PASS checks: " + ", ".join(non_pass))
     failed = sorted(
         name for name in _REQUIRED_VALIDATOR_CHECKS
         if check_map[name].get("status") != "PASS"
