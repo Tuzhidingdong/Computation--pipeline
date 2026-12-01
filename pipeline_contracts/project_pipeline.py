@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, replace
 import copy
+from copy import deepcopy
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 import hashlib
@@ -4911,7 +4912,13 @@ class ProjectPipeline:
         plan = CalculationPlan.from_mapping(_load_json(plan_path))
         plan.require_valid()
         dft_profile_metadata = plan.metadata.get("dft_configuration_profile")
-        basis_potential_assets = _verify_cp2k_basis_potential_assets(dft_profile_metadata)
+        # Existing legacy Plans may predate the DFT Configuration Profile
+        # contract. Preserve that read path; when a profile is supplied, all
+        # BASIS/POTENTIAL provenance and on-disk bytes are verified strictly.
+        basis_potential_assets = (
+            _verify_cp2k_basis_potential_assets(dft_profile_metadata)
+            if dft_profile_metadata is not None else None
+        )
         if dft_profile_metadata is not None:
             if not isinstance(dft_profile_metadata, Mapping):
                 raise ValueError("CalculationPlan DFT profile provenance must be an object")
