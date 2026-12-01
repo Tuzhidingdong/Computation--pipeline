@@ -1704,16 +1704,42 @@ class ProjectPipeline:
                     raise ValueError("secondary Evidence binding source entry must be an object")
                 source_id = source.get("source_id")
                 artifact_id = source.get("artifact_id")
+                artifact = source.get("artifact")
+                evidence_ids = source.get("evidence_ids")
+                relative_path = artifact.get("stored_relative_path") if isinstance(artifact, Mapping) else None
+                relative_parts = relative_path.split("/") if isinstance(relative_path, str) else []
+                artifact_name = artifact.get("original_name") if isinstance(artifact, Mapping) else None
                 if (
-                    not isinstance(source_id, str) or not source_id
+                    not isinstance(source_id, str)
+                    or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", source_id)
+                    or source_id == "manifest-primary"
                     or not isinstance(artifact_id, str) or not re.fullmatch(r"ART-[A-F0-9]{16}", artifact_id)
                     or source.get("source_type") != "document"
                     or source.get("source_uri") != f"data-analysis://artifact/{artifact_id}"
                     or not re.fullmatch(r"[0-9a-f]{64}", str(source.get("sha256") or "").lower())
                     or not re.fullmatch(r"[0-9a-f]{64}", str(source.get("artifact_record_sha256") or "").lower())
-                    or not isinstance(source.get("artifact"), Mapping)
-                    or not isinstance(source.get("evidence_ids"), list)
-                    or not source.get("evidence_ids")
+                    or not re.fullmatch(r"[0-9a-f]{64}", str(source.get("artifact_snapshot_sha256") or "").lower())
+                    or not isinstance(artifact, Mapping)
+                    or artifact.get("artifact_id") != artifact_id
+                    or artifact.get("schema_version") != "1.0.0"
+                    or artifact.get("custody_class") != "original_as_received"
+                    or str(artifact.get("sha256") or "").lower() != str(source.get("sha256") or "").lower()
+                    or canonical_sha256(dict(artifact)) != source.get("artifact_snapshot_sha256")
+                    or not isinstance(artifact_name, str) or not artifact_name.strip()
+                    or "/" in artifact_name or "\\" in artifact_name
+                    or Path(artifact_name).suffix.lower() not in {".docx", ".pdf"}
+                    or not isinstance(artifact.get("size_bytes"), int)
+                    or isinstance(artifact.get("size_bytes"), bool)
+                    or artifact.get("size_bytes") <= 0
+                    or not isinstance(relative_path, str) or not relative_path
+                    or relative_path.startswith("/")
+                    or "\\" in relative_path
+                    or not relative_parts
+                    or ":" in relative_parts[0]
+                    or any(part in {"", ".", ".."} for part in relative_parts)
+                    or not isinstance(evidence_ids, list) or not evidence_ids
+                    or any(not isinstance(item, str) or not item.strip() for item in evidence_ids)
+                    or len(evidence_ids) != len(set(evidence_ids))
                 ):
                     raise ValueError("secondary Evidence binding source identity or custody snapshot is invalid")
                 source_ids.append(source_id)
@@ -2060,7 +2086,7 @@ class ProjectPipeline:
                 raise ValueError(f"Data_analysis Artifact {artifact_id} resolver returned a symlink")
             resolved = resolved_raw.resolve(strict=True)
             try:
-                relative_to_workspace = resolved.relative_to(workspace)
+                resolved.relative_to(workspace)
             except ValueError as exc:
                 raise ValueError(f"Data_analysis Artifact {artifact_id} resolves outside its project root") from exc
             expected_path = workspace.joinpath(*relative_parts).resolve(strict=True)
