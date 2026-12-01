@@ -299,9 +299,23 @@ def test_finite_cluster_component_plan_preserves_owner_intake_source_identity():
         "source_type": "owner_intake",
         "source_uri": "SYNTHETIC_TEST-intake.toml",
         "source_sha256": DOCX_SHA,
-        "locator": {"kind": "record", "value": "line=17;field=systems.Cu-20.cluster.formula"},
+        "locator": {"kind": "field", "value": "systems.Cu-20.cluster.formula@line=17"},
     })
     planning_input["evidence_refs"] = [owner_evidence]
+    planning_input["unresolved_or_unmapped"] = [
+        {
+            "source_manifest_path": "systems.Cu-20.cluster.pending_shape",
+            "field_path": "systems.Cu-20.cluster.pending_shape",
+            "raw_value": "SYNTHETIC_TEST selected component pending field",
+            "evidence_ids": [],
+        },
+        {
+            "source_manifest_path": "systems.SnCu-20.cluster.pending_shape",
+            "field_path": "systems.SnCu-20.cluster.pending_shape",
+            "raw_value": "SYNTHETIC_TEST out-of-scope component pending field",
+            "evidence_ids": [],
+        },
+    ]
     planning_input["project"]["frozen_docx_sha256"] = None
     planning_input["project"]["source_document_sha256"] = DOCX_SHA
     planning_input["project"]["source_type"] = "owner_intake"
@@ -327,11 +341,12 @@ def test_finite_cluster_component_plan_preserves_owner_intake_source_identity():
     response["topology_evidence_ids"] = []
     response["allowed_operation_intents"] = ["build_finite_metal_cluster"]
     response["candidate_requests"] = []
+    calls = []
     result = compile_component_plan(
         planning_input,
         context,
         operation_descriptors=structure_operation_descriptors("FINITE_CLUSTER"),
-        transport=_transport(response),
+        transport=_transport(response, calls),
         require_topology=False,
     )
 
@@ -341,6 +356,16 @@ def test_finite_cluster_component_plan_preserves_owner_intake_source_identity():
     assert provenance["source_type"] == "owner_intake"
     assert provenance["source_document_sha256"] == DOCX_SHA
     assert provenance["frozen_docx_sha256"] is None
+    payload = json.loads(calls[0]["user_payload"])
+    unresolved_paths = {
+        item.get("field_path") for item in payload.get("unresolved_or_unmapped", [])
+        if isinstance(item, dict)
+    }
+    assert "systems.Cu-20.cluster.pending_shape" in unresolved_paths
+    assert "systems.SnCu-20.cluster.pending_shape" not in unresolved_paths
+    assert payload["unresolved_scope_summary"]["selected_component_prefixes"] == [
+        "systems.Cu-20.cluster."
+    ]
 
 
 def test_valid_component_plan_is_typed_evidence_bound_and_hash_stable():

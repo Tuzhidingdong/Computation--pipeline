@@ -852,8 +852,18 @@ def compile_component_plan(
             locator = evidence.get("locator") if isinstance(evidence, Mapping) else None
             locator_value = locator.get("value") if isinstance(locator, Mapping) else None
             if isinstance(locator_value, str):
-                match = re.search(r"(?:^|[;\\s])field=([A-Za-z0-9_.-]+)", locator_value)
-                field_name = match.group(1) if match else None
+                field_name = None
+                if isinstance(locator, Mapping) and locator.get("kind") == "field":
+                    match = re.fullmatch(
+                        r"([A-Za-z0-9_.-]+)@line=[1-9][0-9]*",
+                        locator_value,
+                    )
+                    field_name = match.group(1) if match else None
+                else:
+                    # Historical record locators remain readable. New Owner
+                    # Intake EvidenceRefs use the typed field_path@line=N form.
+                    match = re.search(r"(?:^|[;\\s])field=([A-Za-z0-9_.-]+)", locator_value)
+                    field_name = match.group(1) if match else None
                 if isinstance(field_name, str):
                     parts = field_name.split(".")
                     if len(parts) >= 3 and parts[0] == "systems":
