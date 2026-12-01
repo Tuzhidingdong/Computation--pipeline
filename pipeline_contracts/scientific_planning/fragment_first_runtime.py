@@ -838,7 +838,10 @@ def _extract_explicit_cif_fragments(arguments: Mapping[str, Any], output_dir: st
             decision_values["metal_anchor_atom_label"] = spec.get("metal_anchor_atom_label")
         else:
             decision_values["donor_atom_labels"] = list(spec.get("donor_atom_labels") or [])
-        if not isinstance(decision_ids, list) or not any(decision_matches(value, decision_values) for value in decision_ids):
+        if not isinstance(decision_ids, list) or not any(
+            decision_matches(value, decision_values, collection_key="fragments")
+            for value in decision_ids
+        ):
             return _blocked("CIF_FRAGMENT_DECISION_NOT_APPROVED", f"{fragment_id} role, atom selection and donor/anchor map require an APPROVED_BY_USER DecisionRecord referenced by ComponentPlan.")
         evidence_ids_used.update(str(value) for value in evidence_ids)
         evidence_ids_used.update(str(value) for value in decision_ids if str(value) in approved_by_id)
