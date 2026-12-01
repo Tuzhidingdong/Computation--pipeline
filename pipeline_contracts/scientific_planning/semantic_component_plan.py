@@ -826,10 +826,36 @@ def compile_component_plan(
             "selection_sha256": selection_sha,
         })
     profile_source = str(context.get("profile_source") or "PROJECT_PROFILE")
+    # The full immutable Inventory has already been validated above, including
+    # its original inventory_sha256 and same-Run Selection binding. Semantic
+    # compilation is target-scoped: do not send unrelated targets to the
+    # provider, and do not duplicate the full Profile through Task 1's
+    # unresolved profile_overlay record when the exact Profile is supplied
+    # separately with its verified SHA.
+    semantic_planning_input = deepcopy(dict(planning_input))
+    unresolved_rows = semantic_planning_input.get("unresolved_or_unmapped")
+    if isinstance(unresolved_rows, list):
+        semantic_planning_input["unresolved_or_unmapped"] = [
+            item for item in unresolved_rows
+            if not (
+                isinstance(item, Mapping)
+                and item.get("source_manifest_path") == "profile_overlay"
+            )
+        ]
+    semantic_inventory = {
+        "schema_version": inventory.get("schema_version"),
+        "project_id": inventory.get("project_id"),
+        "project_run_id": inventory.get("project_run_id"),
+        "target_count": inventory.get("target_count"),
+        "inventory_sha256": inventory_sha,
+        "provenance": deepcopy(dict(inventory_prov)),
+        "selected_target": deepcopy(dict(target)),
+        "scope_note": "The complete Inventory was validated before this target-scoped semantic projection; unselected targets are intentionally omitted.",
+    }
     input_payload = _sanitize_atomistic_text({
-        "planning_input": _safe_semantic_projection(planning_input),
+        "planning_input": _safe_semantic_projection(semantic_planning_input),
         "project_profile": _safe_semantic_projection(profile),
-        "structure_inventory": _safe_semantic_projection(inventory),
+        "structure_inventory": _safe_semantic_projection(semantic_inventory),
         "structure_selection": _safe_semantic_projection(selection),
         "approved_decisions": _safe_semantic_projection(list(approved_decisions)),
         "available_operation_ids": sorted(operation_ids),
