@@ -124,9 +124,9 @@ def _req(source, *, fragment_id="ligand-sdf", atom_ids=None, rule=None, donors=(
 
 def _cif(*, include_bonds=True, duplicate_label=False, disorder=False):
     rows = [
-        ("Cu1", "Cu", "0.000", "0.000", "0.000", "1.0", "1"),
-        ("O1", "O", "0.100", "0.000", "0.000", "1.0", "1"),
-        ("C1", "C", "0.200", "0.000", "0.000", "1.0", "1"),
+        ("Cu1", "Cu", "0.000", "0.000", "0.000", "1.0", "."),
+        ("O1", "O", "0.100", "0.000", "0.000", "1.0", "."),
+        ("C1", "C", "0.200", "0.000", "0.000", "1.0", "."),
     ]
     if disorder:
         rows.extend([
@@ -134,7 +134,7 @@ def _cif(*, include_bonds=True, duplicate_label=False, disorder=False):
             ("O2B", "O", "0.300", "0.000", "0.000", "0.5", "2"),
         ])
     if duplicate_label:
-        rows.append(("O1", "O", "0.400", "0.000", "0.000", "1.0", "1"))
+        rows.append(("O1", "O", "0.400", "0.000", "0.000", "1.0", "."))
     lines = [
         "data_source_fixture",
         "_cell_length_a 10.0",
