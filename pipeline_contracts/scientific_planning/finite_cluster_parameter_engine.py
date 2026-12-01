@@ -13,6 +13,7 @@ import hashlib
 import json
 import math
 import re
+from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from pipeline_contracts.model_plugins.structure.operation_policy import (
@@ -583,11 +584,17 @@ def _resolve_octrahedral_lattice(
         raise ParameterEngineInputError("crystal_structure claim must be a string")
     if phase is not None and not isinstance(phase, str):
         raise ParameterEngineInputError("phase claim must be a string")
+    shape_claim = claims.get("shape")
+    constructor = (
+        "WulffConstruction"
+        if shape_claim is not None and str(shape_claim["value"]).casefold() == "wulff"
+        else "Octahedron"
+    )
     request = LatticeReferenceRequest(
         element=element,
         crystal_structure=structure,
         phase=phase,
-        target_constructor="Octahedron",
+        target_constructor=constructor,
         requires_single_lattice=True,
     )
     # Offline resolver only. Missing phase/structure is intentionally PENDING.
@@ -689,6 +696,12 @@ def _candidate_record(
         "constructor_shape": constructor_shape,
         "geometry_family": ase_candidate["geometry_family"],
         "constructor_parameters": deepcopy(dict(ase_candidate["parameters"])),
+        "constructor_parameter_provenance": {
+            "source_kind": "ASE_ENUMERATION",
+            "library": "ase",
+            "version": ase_candidate["constructor_version"],
+            "bounds": "recorded in generation.limits.ase",
+        },
         "actual_atom_count": int(ase_candidate["actual_atom_count"]),
         "count_probe": {
             "probe_scale_angstrom": 1.0,
@@ -932,6 +945,18 @@ def build_finite_cluster_parameter_candidates(
                     "errors": deepcopy(enum.get("errors", [])),
                 })
                 continue
+            for rejected_row in enum["candidate_set"].get("rejected_candidates", []):
+                rejected.append({
+                    "atom_count": count_row["atom_count"],
+                    "hypothesis_id": count_row["hypothesis_id"],
+                    **deepcopy(dict(rejected_row)),
+                })
+            if enum["candidate_set"].get("generation", {}).get("truncated"):
+                rejected.append({
+                    "atom_count": count_row["atom_count"],
+                    "reason_code": "ASE_ENUMERATION_TRUNCATED_AT_CONFIGURED_LIMIT",
+                    "limits": deepcopy(enum["candidate_set"].get("limits", {})),
+                })
             for ase_candidate in enum["candidate_set"]["geometry_candidates"]:
                 candidate = _candidate_record(
                     count_row=count_row,
