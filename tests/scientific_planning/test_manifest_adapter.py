@@ -238,6 +238,27 @@ def _compile_synthetic_owner_intake(tmp_path):
     return compile_v41_intake(intake_path).manifest
 
 
+def _synthetic_data_analysis_artifact(artifact_id: str, file_name: str, sha256: str) -> dict:
+    """Minimal synthetic Artifact record following Data_analysis artifact custody fields."""
+    relative_path = f"data/original_received/SYNTHETIC_BATCH/{file_name}"
+    return {
+        "schema_version": "1.0.0",
+        "artifact_id": artifact_id,
+        "custody_class": "original_as_received",
+        "source_class": "literature_document",
+        "original_name": file_name,
+        "relative_path": relative_path,
+        "stored_relative_path": relative_path,
+        "received_relative_path": file_name,
+        "size_bytes": 4096,
+        "sha256": sha256,
+        "parse_status": "parsed",
+        "quality_status": "not_assessed",
+        "analysis_eligibility": "not_assessed",
+        "use_status": "undecided",
+    }
+
+
 def test_compiler_owner_intake_field_locator_preserves_exact_path_line_and_sha(tmp_path):
     manifest = _compile_synthetic_owner_intake(tmp_path)
     result = adapt_manifest_for_scientific_planning(
@@ -271,21 +292,23 @@ def test_compiler_owner_intake_field_locator_preserves_exact_path_line_and_sha(t
 def test_mixed_owner_intake_and_frozen_docx_sources_keep_separate_identities(tmp_path):
     manifest = _compile_synthetic_owner_intake(tmp_path)
     docx_sha = "d" * 64
+    artifact_id = "ART-SYNTHETIC-FROZEN-PLAN"
+    artifact_uri = f"data-analysis://artifact/{artifact_id}"
     manifest["evidence_sources"] = [{
         "source_id": "frozen-plan-docx",
         "source_type": "document",
-        "file_name": "SYNTHETIC_FROZEN_PLAN.docx",
-        "source_uri": "data-analysis://artifacts/synthetic-frozen-plan",
         "sha256": docx_sha,
-        "verified_sha256": docx_sha,
-        "custody_ref": "data-analysis-artifact:synthetic-frozen-plan",
+        "source_uri": artifact_uri,
+        "artifact": _synthetic_data_analysis_artifact(
+            artifact_id, "SYNTHETIC_FROZEN_PLAN.docx", docx_sha
+        ),
     }]
     manifest["evidence"].append({
         "evidence_id": "ev-frozen-plan-1",
         "source_id": "frozen-plan-docx",
         "source_type": "document",
         "source_sha256": docx_sha,
-        "source_uri": "data-analysis://artifacts/synthetic-frozen-plan",
+        "source_uri": artifact_uri,
         "source": {"part": "word/document.xml", "paragraph": 9},
         "block_kind": "paragraph",
     })
@@ -304,7 +327,7 @@ def test_mixed_owner_intake_and_frozen_docx_sources_keep_separate_identities(tmp
     assert owner_ref["locator"]["kind"] == "field"
     assert docx_ref["source_type"] == "document"
     assert docx_ref["source_sha256"] == docx_sha
-    assert docx_ref["source_uri"] == "data-analysis://artifacts/synthetic-frozen-plan"
+    assert docx_ref["source_uri"] == "data-analysis://artifact/ART-SYNTHETIC-FROZEN-PLAN"
     assert docx_ref["locator"] == {
         "kind": "paragraph",
         "value": "word/document.xml#paragraph=9",
@@ -313,6 +336,7 @@ def test_mixed_owner_intake_and_frozen_docx_sources_keep_separate_identities(tmp
     assert result["provenance"]["source_document_sha256"] == intake_sha
     assert result["provenance"]["intake_source"]["sha256"] == intake_sha
     assert result["provenance"]["frozen_docx_sha256"] is None
+    assert next(item for item in result["provenance"]["evidence_sources"] if item["source_id"] == "frozen-plan-docx")["artifact_id"] == "ART-SYNTHETIC-FROZEN-PLAN"
     assert {item["source_id"] for item in result["provenance"]["evidence_sources"]} == {
         "manifest-primary", "frozen-plan-docx",
     }
@@ -394,13 +418,15 @@ def test_invalid_owner_line_and_invalid_or_mismatched_source_sha_fail_closed(tmp
 def test_duplicate_evidence_ids_with_conflicting_source_identity_are_unresolved(tmp_path):
     manifest = _compile_synthetic_owner_intake(tmp_path)
     docx_sha = "e" * 64
+    artifact_id = "ART-SYNTHETIC-OTHER-DOCX"
     manifest["evidence_sources"] = [{
         "source_id": "other-docx",
         "source_type": "document",
-        "file_name": "SYNTHETIC_OTHER.docx",
         "sha256": docx_sha,
-        "verified_sha256": docx_sha,
-        "custody_ref": "data-analysis-artifact:synthetic-other",
+        "source_uri": f"data-analysis://artifact/{artifact_id}",
+        "artifact": _synthetic_data_analysis_artifact(
+            artifact_id, "SYNTHETIC_OTHER.docx", docx_sha
+        ),
     }]
     original = manifest["evidence"][0]
     manifest["evidence"].append({
@@ -419,7 +445,7 @@ def test_duplicate_evidence_ids_with_conflicting_source_identity_are_unresolved(
                for item in result["unresolved_or_unmapped"])
 
 
-def test_secondary_source_without_verified_bytes_or_custody_reference_is_unresolved(tmp_path):
+def test_secondary_source_without_data_analysis_artifact_custody_record_is_unresolved(tmp_path):
     manifest = _compile_synthetic_owner_intake(tmp_path)
     docx_sha = "f" * 64
     manifest["evidence_sources"] = [{
@@ -440,5 +466,5 @@ def test_secondary_source_without_verified_bytes_or_custody_reference_is_unresol
         manifest_sha256=MANIFEST_SHA,
     )
     assert all(ref["evidence_id"] != "ev-unverified-docx" for ref in result["evidence_refs"])
-    assert any("source bytes have no verifiable custody record" in item["reason"]
+    assert any("Data_analysis Artifact custody record is missing" in item["reason"]
                for item in result["unresolved_or_unmapped"])
