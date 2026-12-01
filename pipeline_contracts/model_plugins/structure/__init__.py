@@ -13,7 +13,7 @@ from .adapters import (
     pymatgen_to_ase,
     structure_operation_descriptors,
 )
-from .operation_policy import (
+from .selected_finite_cluster import (\n    build_selected_finite_cluster_candidate,\n    validate_selected_finite_cluster_candidate_readback,\n)\nfrom .operation_policy import (
     OperationDescriptorNotFound, list_operation_descriptors, load_operation_descriptor,
     materialize_operation_parameters, operation_descriptor_ref, validate_operation_descriptor_provenance,
 )
@@ -35,7 +35,7 @@ from .fragment_search import (
 __all__ = [
     "OperationDescriptorNotFound", "list_operation_descriptors", "load_operation_descriptor",
     "materialize_operation_parameters", "operation_descriptor_ref", "validate_operation_descriptor_provenance",
-    "CoordinationComplexBuildResult",
+    "build_selected_finite_cluster_candidate",\n    "validate_selected_finite_cluster_candidate_readback",\n    "CoordinationComplexBuildResult",
     "CoordinationComplexInputError",
     "CoordinationComplexRecipe",
     "ase_to_pymatgen",
