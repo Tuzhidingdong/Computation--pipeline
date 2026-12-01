@@ -1514,16 +1514,26 @@ def plan_model_recipe_from_context(
         if isinstance(composition_record, Mapping) and composition_record.get("status") == "PARSED":
             parsed_composition = deepcopy(dict(composition_record.get("normalized_composition") or {}))
             formula_evidence = composition_record.get("source_evidence_ref")
-            if isinstance(formula_evidence, Mapping) and formula_evidence.get("evidence_id"):
-                formula_ref = deepcopy(dict(formula_evidence))
-                formula_id = str(formula_ref["evidence_id"])
+            raw_formula_refs = composition_record.get("source_evidence_refs")
+            if not isinstance(raw_formula_refs, list):
+                raw_formula_refs = [formula_evidence] if isinstance(formula_evidence, Mapping) else []
+            formula_refs = []
+            for raw_formula_ref in raw_formula_refs:
+                if not isinstance(raw_formula_ref, Mapping) or not raw_formula_ref.get("evidence_id"):
+                    continue
+                formula_ref_item = deepcopy(dict(raw_formula_ref))
+                formula_id = str(formula_ref_item["evidence_id"])
                 if not any(item.get("evidence_id") == formula_id for item in evidence_refs):
-                    evidence_refs.append(formula_ref)
-                    evidence_by_id[formula_id] = formula_ref
+                    evidence_refs.append(formula_ref_item)
+                evidence_by_id[formula_id] = formula_ref_item
+                if not any(item.get("evidence_id") == formula_id for item in formula_refs):
+                    formula_refs.append(formula_ref_item)
+            if formula_refs:
+                formula_ref = formula_refs[0]
                 if composition is None:
                     composition = parsed_composition
-                    composition_source_refs = [formula_ref]
-                    composition_refs = [formula_ref]
+                    composition_source_refs = deepcopy(formula_refs)
+                    composition_refs = deepcopy(formula_refs)
                     evidence_gaps = [
                         item for item in evidence_gaps
                         if item.get("code") != "FINITE_CLUSTER_COMPOSITION_MISSING"
@@ -1534,11 +1544,11 @@ def plan_model_recipe_from_context(
                         "model_recipe.composition",
                         "Confirmed Manifest composition conflicts with the selected component's explicit cluster formula. Neither value was selected.",
                         "Reconcile the cluster-only formula against its exact source record.",
-                        [formula_ref] + list(composition_source_refs or []),
+                        formula_refs + list(composition_source_refs or []),
                     ))
                 else:
-                    composition_source_refs = list(composition_source_refs or []) + [formula_ref]
-                    composition_refs = list(composition_refs or []) + [formula_ref]
+                    composition_source_refs = list(composition_source_refs or []) + formula_refs
+                    composition_refs = list(composition_refs or []) + formula_refs
                 if len(parsed_composition) > 1:
                     finite_cluster_composition_unsupported = True
                     if not any(item.get("code") == "FINITE_CLUSTER_ALLOY_ORDERING_UNAVAILABLE" for item in implementation_gaps):
@@ -1547,21 +1557,21 @@ def plan_model_recipe_from_context(
                             "model_recipe.composition",
                             "The current ASE Builder supports unary clusters only; a multi-element formula does not determine Cu/Sn site ordering.",
                             "Keep the alloy composition as a component candidate and wait for a verified, source-backed alloy-ordering operation.",
-                            [formula_ref],
+                            formula_refs,
                         ))
                 elif len(parsed_composition) == 1:
                     parsed_element = next(iter(parsed_composition))
                     current_element = params.get("element")
                     if current_element is None:
                         params["element"] = parsed_element
-                        parameter_sources["element"] = [formula_ref]
+                        parameter_sources["element"] = deepcopy(formula_refs)
                     elif current_element != parsed_element:
                         evidence_gaps.append(evidence_gap(
                             "FINITE_CLUSTER_ELEMENT_COMPOSITION_MISMATCH",
                             "model_recipe.construction_steps.parameters.element",
                             "Builder element conflicts with the explicit cluster formula.",
                             "Resolve the source-backed element/composition conflict; no value was chosen.",
-                            [formula_ref] + list(parameter_sources.get("element") or []),
+                            formula_refs + list(parameter_sources.get("element") or []),
                         ))
             else:
                 evidence_gaps.append(evidence_gap(
