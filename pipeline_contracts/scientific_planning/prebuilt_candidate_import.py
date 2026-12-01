@@ -57,6 +57,30 @@ def _safe_run_file(run_root: Path, value: str | Path, label: str) -> tuple[Path,
     return resolved, relative, resolved.read_bytes()
 
 
+
+def _readonly_source_file(run_root: Path, value: str | Path, label: str) -> tuple[Path, str, str | None, bytes]:
+    """Resolve an explicit read-only producer file, including external Builder outputs."""
+    raw = Path(value).expanduser()
+    if raw.is_absolute():
+        candidate = raw
+    else:
+        run_relative = run_root / raw
+        candidate = run_relative if run_relative.exists() or run_relative.is_symlink() else raw
+    if candidate.is_symlink():
+        raise ValueError(f"{label} must not be a symlink")
+    resolved = candidate.resolve(strict=True)
+    if not resolved.is_file():
+        raise ValueError(f"{label} must be a regular file")
+    try:
+        relative = resolved.relative_to(run_root.resolve(strict=True)).as_posix()
+    except ValueError:
+        relative = None
+    # file:// identifies the exact external read-only source path. The structure
+    # bytes and original Validator report independently bind that path to producer
+    # Run identity; a path outside the Run is never silently relabelled as run-owned.
+    return resolved, resolved.as_uri(), relative, resolved.read_bytes()
+
+
 def _verify_inventory(inventory: Mapping[str, Any], *, run_id: str, project_id: str,
                       manifest_sha256: str, label: str) -> str:
     if inventory.get("project_run_id") != run_id or inventory.get("project_id") != project_id:
@@ -277,19 +301,19 @@ def prepare_prebuilt_candidate_import(
     if source_root == target_root:
         raise ValueError("producer and consumer Project Run roots must be distinct")
 
-    source_info = json.loads(Path(source_manifest_path).read_text(encoding="utf-8"))
-    target_info = json.loads(Path(target_manifest_path).read_text(encoding="utf-8"))
+    source_manifest_path_resolved, source_manifest_rel, source_manifest_bytes = _safe_run_file(
+        source_root, source_manifest_path, "producer Manifest",
+    )
+    target_manifest_path_resolved, target_manifest_rel, target_manifest_bytes = _safe_run_file(
+        target_root, target_manifest_path, "consumer Manifest",
+    )
+    try:
+        source_info = json.loads(source_manifest_bytes.decode("utf-8"))
+        target_info = json.loads(target_manifest_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("source and target Manifest files must be valid UTF-8 JSON") from exc
     if not isinstance(source_info, Mapping) or not isinstance(target_info, Mapping):
         raise ValueError("source and target Manifest files must contain JSON objects")
-    source_manifest_path_resolved = Path(source_manifest_path).resolve(strict=True)
-    target_manifest_path_resolved = Path(target_manifest_path).resolve(strict=True)
-    try:
-        source_manifest_rel = source_manifest_path_resolved.relative_to(source_root).as_posix()
-        target_manifest_rel = target_manifest_path_resolved.relative_to(target_root).as_posix()
-    except ValueError as exc:
-        raise ValueError("Manifest paths must remain inside their respective Project Runs") from exc
-    source_manifest_bytes = source_manifest_path_resolved.read_bytes()
-    target_manifest_bytes = target_manifest_path_resolved.read_bytes()
     source_manifest_sha = _sha256(source_manifest_bytes)
     target_manifest_sha = _sha256(target_manifest_bytes)
     if source_manifest_sha != _digest(expected_source_manifest_sha256, "expected_source_manifest_sha256"):
@@ -382,8 +406,20 @@ def prepare_prebuilt_candidate_import(
                 or target.get("atom_count") != source_candidate_set.get("requested_atom_count")):
             raise ValueError(f"{label} target composition/atom count is incompatible with the CandidateSet")
         family = str(target.get("model_family") or "").upper().replace("-", "_").replace(" ", "_")
-        if family and family != "FINITE_CLUSTER":
-            raise ValueError(f"{label} target model_family is not FINITE_CLUSTER")
+        if family != "FINITE_CLUSTER":
+            raise ValueError(f"{label} target model_family must explicitly be FINITE_CLUSTER")
+        parameters = target.get("parameters")
+        pbc_value = target.get("pbc", target.get("periodic_boundary_conditions"))
+        if pbc_value is None and isinstance(parameters, Mapping):
+            pbc_value = parameters.get("pbc", parameters.get("periodic_boundary_conditions"))
+        if pbc_value is not None:
+            pbc_ok = (
+                pbc_value is False
+                or (isinstance(pbc_value, (list, tuple)) and len(pbc_value) == 3
+                    and all(value is False for value in pbc_value))
+            )
+            if not pbc_ok:
+                raise ValueError(f"{label} target PBC contract is not isolated/non-periodic")
         return target
 
     source_target = selected_target(source_inventory, "producer")
@@ -393,7 +429,7 @@ def prepare_prebuilt_candidate_import(
     if source_target.get("atom_count") != target_target.get("atom_count"):
         raise ValueError("producer and consumer target atom-count contracts differ")
 
-    structure_path, structure_rel, structure_bytes = _safe_run_file(
+    structure_path, structure_uri, structure_rel, structure_bytes = _readonly_source_file(
         source_root, source_structure_path, "producer structure",
     )
     structure_sha = _sha256(structure_bytes)
@@ -449,7 +485,7 @@ def prepare_prebuilt_candidate_import(
             or embedded_provenance.get("source_evidence_refs") != source_candidate_set.get("source_evidence_refs")):
         raise ValueError("imported extxyz embedded candidate/CandidateSet/EvidenceRef identity is inconsistent")
 
-    receipt_path, receipt_rel, receipt_bytes = _safe_run_file(
+    receipt_path, receipt_uri, receipt_rel, receipt_bytes = _readonly_source_file(
         source_root, source_validator_receipt_path, "original Validator receipt",
     )
     report_summary = _verify_validator_report(
@@ -504,7 +540,8 @@ def prepare_prebuilt_candidate_import(
                 "geometry_family": candidate.get("geometry_family"),
             },
             "structure": {
-                "source_uri": f"project-run://{source_run_id}/{structure_rel}",
+                "source_uri": structure_uri,
+                "path_scope": "PRODUCER_RUN" if structure_rel is not None else "EXTERNAL_READ_ONLY",
                 "relative_path": structure_rel,
                 "sha256": structure_sha,
                 "size_bytes": len(structure_bytes),
@@ -514,7 +551,8 @@ def prepare_prebuilt_candidate_import(
                 "pbc": [False, False, False],
             },
             "validator_receipt_reference": {
-                "source_uri": f"project-run://{source_run_id}/{receipt_rel}",
+                "source_uri": receipt_uri,
+                "path_scope": "PRODUCER_RUN" if receipt_rel is not None else "EXTERNAL_READ_ONLY",
                 "relative_path": receipt_rel,
                 "receipt_file_sha256": report_summary["receipt_file_sha256"],
                 "report_id": report_summary["report_id"],
@@ -533,6 +571,8 @@ def prepare_prebuilt_candidate_import(
             "candidate_set_sha256": candidate_set_sha,
             "candidate_id": candidate_id,
             "candidate_sha256": candidate_sha,
+            "target_model_family": "FINITE_CLUSTER",
+            "pbc_contract": [false, false, false],
             "imported_structure_relative_path": target_structure_rel,
         },
         "state": {
