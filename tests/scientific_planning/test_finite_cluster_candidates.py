@@ -156,6 +156,7 @@ def test_cu13_enumerates_only_real_ase_candidates_with_exact_atom_count_and_no_s
     assert candidate_set["shape_resolution"]["selection_status"] == "NOT_SELECTED"
     assert candidate_set["scientific_approval"] is False
     assert candidate_set["geometry_candidates"]
+    assert any(item["geometry_family"] == "icosahedron" for item in candidate_set["geometry_candidates"])
 
     from ase.cluster import Decahedron, Icosahedron, Octahedron
 
@@ -344,3 +345,113 @@ def test_source_backed_lattice_reference_is_pinned_to_each_candidate():
         assert candidate["count_probe"]["meaning"] == "SOURCE_BACKED_LATTICE_REFERENCE"
         assert candidate["count_probe"]["lattice_reference_evidence_id"] == lattice_evidence["evidence_id"]
         assert lattice_evidence["evidence_id"] in candidate["additional_evidence_ids"]
+
+
+
+AU_FORMULA_EVIDENCE = {
+    "evidence_id": "SYNTHETIC_TEST-au13-cluster-formula",
+    "source_type": "document",
+    "source_uri": "fixture://project-neutral-au13",
+    "source_sha256": "d" * 64,
+    "locator": {"kind": "paragraph", "value": "paragraph=31"},
+}
+AU_SHAPE_EVIDENCE = {
+    "evidence_id": "SYNTHETIC_TEST-au13-cuboctahedron-shape",
+    "source_type": "document",
+    "source_uri": "fixture://project-neutral-au13",
+    "source_sha256": "e" * 64,
+    "locator": {"kind": "paragraph", "value": "paragraph=32"},
+}
+
+
+def test_au13_cuboctahedron_uses_real_ase_output_for_second_element_and_geometry_family(tmp_path):
+    parsed = engine.parse_source_formula_claim({
+        "formula": "Au13",
+        "scope": "cluster",
+        "source_field": "cluster_formula",
+        "evidence_ref": deepcopy(AU_FORMULA_EVIDENCE),
+    })
+    assert parsed["status"] == "PARSED", parsed
+    assert parsed["normalized_composition"] == {"Au": 13}
+    assert parsed["element"] == "Au"
+    assert parsed["total_atom_count"] == 13
+
+    result = engine.enumerate_ase_cluster_candidates(
+        parsed,
+        shape_constraint={
+            "value": "cuboctahedron",
+            "evidence_ref": deepcopy(AU_SHAPE_EVIDENCE),
+        },
+    )
+    assert result["status"] == "CANDIDATES_READY_SHAPE_CONSTRAINED", result
+    candidate_set = result["candidate_set"]
+    assert candidate_set["formula"] == "Au13"
+    assert candidate_set["composition"] == {"Au": 13}
+    assert candidate_set["requested_atom_count"] == 13
+    assert candidate_set["shape_resolution"]["explicit_shape"] == "cuboctahedron"
+    assert candidate_set["shape_resolution"]["selected_candidate_ids"] == []
+    assert candidate_set["scientific_approval"] is False
+    assert AU_FORMULA_EVIDENCE in candidate_set["source_evidence_refs"]
+    assert AU_SHAPE_EVIDENCE in candidate_set["source_evidence_refs"]
+
+    from ase.cluster import Octahedron
+
+    assert candidate_set["geometry_candidates"]
+    assert {item["geometry_family"] for item in candidate_set["geometry_candidates"]} == {"cuboctahedron"}
+    for candidate in candidate_set["geometry_candidates"]:
+        assert candidate["constructor"] == "ase.cluster.Octahedron"
+        assert candidate["constructor_shape"] == "octahedron"
+        assert candidate["actual_atom_count"] == candidate["requested_atom_count"] == 13
+        assert candidate["composition"] == {"Au": 13}
+        assert candidate["composition_evidence_id"] == AU_FORMULA_EVIDENCE["evidence_id"]
+        assert candidate["composition_source_sha256"] == AU_FORMULA_EVIDENCE["source_sha256"]
+        assert candidate["parameters"] == {"length": 3, "cutoff": 1}
+        atoms = Octahedron(
+            "Au", candidate["parameters"]["length"],
+            cutoff=candidate["parameters"]["cutoff"],
+            latticeconstant=1.0,
+            alloy=False,
+        )
+        assert len(atoms) == 13
+        assert set(atoms.get_chemical_symbols()) == {"Au"}
+
+    repeated = engine.enumerate_ase_cluster_candidates(
+        parsed,
+        shape_constraint={
+            "value": "cuboctahedron",
+            "evidence_ref": deepcopy(AU_SHAPE_EVIDENCE),
+        },
+    )["candidate_set"]
+    assert repeated["candidate_set_sha256"] == candidate_set["candidate_set_sha256"]
+    assert [item["candidate_id"] for item in repeated["geometry_candidates"]] == [
+        item["candidate_id"] for item in candidate_set["geometry_candidates"]
+    ]
+    engine.validate_finite_cluster_candidate_set(candidate_set)
+
+    artifact_dir = os.environ.get("FINITE_CLUSTER_CANDIDATES_ARTIFACT_DIR")
+    if artifact_dir:
+        root = Path(artifact_dir)
+        root.mkdir(parents=True, exist_ok=True)
+        (root / "au13_cuboctahedron_candidate_set.json").write_text(
+            json.dumps(candidate_set, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        report = {
+            "result_type": "SYNTHETIC_API_ACCEPTANCE",
+            "fixture": "Au13_cuboctahedron",
+            "formula": candidate_set["formula"],
+            "candidate_set_sha256": candidate_set["candidate_set_sha256"],
+            "candidate_count": len(candidate_set["geometry_candidates"]),
+            "ase_version": candidate_set["generation"]["ase_version"],
+            "actual_atom_counts": sorted({
+                item["actual_atom_count"] for item in candidate_set["geometry_candidates"]
+            }),
+            "geometry_families": sorted({
+                item["geometry_family"] for item in candidate_set["geometry_candidates"]
+            }),
+            "scientific_approval": False,
+        }
+        (root / "au13_cuboctahedron_acceptance.json").write_text(
+            json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
