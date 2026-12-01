@@ -2878,6 +2878,31 @@ class ProjectPipeline:
             builder_result["provenance"] = provenance_record
             _write_json(builder_result_path, builder_result)
         builder_status = str(builder_result.get("status") or "").upper()
+        if recipe.get("schema_version") == "1.1.0" and builder_status == "CANDIDATES_READY_FOR_REVIEW":
+            raw_dag_result = builder_result
+            try:
+                builder_result = _adapt_model_recipe_dag_candidate_outputs(
+                    raw_dag_result, recipe=recipe, output_dir=output_dir,
+                )
+                builder_status = "STRUCTURES_BUILT"
+            except (FileNotFoundError, OSError, TypeError, ValueError) as exc:
+                return persist_status(
+                    "IMPLEMENTATION_GAP",
+                    stage="MODELRECIPE_CANDIDATE_HANDOFF",
+                    planning=planning,
+                    model_recipe_sha256=recipe_sha,
+                    builder_result=raw_dag_result,
+                    builder_result_path=str(builder_result_path),
+                    diagnostics=[{
+                        "code": "TYPED_DAG_CANDIDATE_HANDOFF_UNAVAILABLE",
+                        "error_type": type(exc).__name__,
+                        "message": str(exc),
+                    }],
+                    no_artifact_registered=True,
+                    no_approval_created=True,
+                    workflow_created=False,
+                    calculation_plan_created=False,
+                )
         if builder_status != "STRUCTURES_BUILT":
             return persist_status(
                 builder_status if builder_status in {"TOOL_UNAVAILABLE", "IMPLEMENTATION_GAP", "FAILED_VALIDATION"} else "BLOCKED",
