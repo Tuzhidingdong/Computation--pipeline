@@ -310,11 +310,11 @@ def _fragment_first_operation_descriptors() -> list[dict[str, Any]]:
 
 
 def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
-    """Versioned capability contracts for the existing finite-cluster route.
+    """Versioned finite-cluster contracts; only source-backed Cu13 icosahedron is executable.
 
-    Planning is supported; materialization remains PLANNABLE_ONLY until a
-    selected geometry, source-compatible physical lattice and required
-    independent build/read-back validation are available.
+    Candidate enumeration remains planning-only. The source-backed Cartesian
+    Cu13 Builder and its independent read-back validator have a deliberately
+    narrow, separately declared verified scope.
     """
     return [
         {
