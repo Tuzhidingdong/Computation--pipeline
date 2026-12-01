@@ -11,7 +11,7 @@
     "vacuum_padding_per_side_angstrom": {
       "builder_parameter": "vacuum_angstrom",
       "unit": "angstrom",
-      "semantics": "Canonical Recipe parameter vacuum_padding_per_side_angstrom is mapped by the pinned structure-generation adapter to the existing Builder keyword vacuum_angstrom; the Builder passes this per-side value to ASE Atoms.center(vacuum=value)."
+      "semantics": "Legacy ASE constructor callers map this value to Atoms.center(vacuum=value). The source-backed Cu13 Cartesian seed path requires the same named value explicitly inside finite_cluster_cartesian_seed_parameters and computes its cell padding without a bulk lattice constant."
     }
   },
   "default_parameters": {
@@ -56,19 +56,52 @@
       "format_id": "application/vnd.pipeline.structure-candidate+json",
       "schema_version": "1.0.0",
       "validator_operation_id": "validate_finite_cluster_build_readback",
-      "validator_status": "NOT_REGISTERED",
+      "validator_status": "VERIFIED",
       "provenance_requirements": [
         "candidate_set_sha256",
         "selected_geometry_candidate_id",
-        "operation_descriptor_ref",
-        "vacuum_padding_per_side_angstrom",
+        "project_run_id",
+        "manifest_sha256",
+        "inventory_sha256",
+        "selection_sha256",
+        "source_evidence_refs",
+        "construction_parameters",
         "output_structure_sha256",
         "actual_atom_count",
-        "composition_readback"
+        "composition_readback",
+        "independent_validation_receipt"
       ]
     }
   ],
-  "integration_status": "PLANNABLE_ONLY",
-  "execution_status": "PLANNABLE_ONLY",
-  "reason": "The generic Builder contract is registered for planning. Construction remains PLANNABLE_ONLY until one geometry candidate is explicitly selected and the required independent build/read-back validator is registered; this descriptor does not select geometry or authorize execution."
+  "integration_status": "VERIFIED_FOR_SCOPE",
+  "execution_status": "AVAILABLE",
+  "reason": "Only a source-bound unary Cu13 icosahedral unrelaxed Cartesian seed is executable. The selected two-shell candidate and all Project Run, Manifest, Inventory, Selection and EvidenceRef bindings are mandatory. No bulk lattice constant, other element, composition, shape, relaxation or scientific approval is inferred.",
+  "scoped_execution_contract": {
+    "scope_id": "cu13_icosahedron_cartesian_seed",
+    "model_family": "FINITE_CLUSTER",
+    "composition": {
+      "Cu": 13
+    },
+    "geometry": "icosahedron",
+    "coordinate_source": "source_backed_cartesian_distances",
+    "seed_status": "IDEALIZED_UNRELAXED_NOT_APPROVED",
+    "required_inputs": [
+      {
+        "input_name": "selected_candidate_id",
+        "data_type": "string"
+      },
+      {
+        "input_name": "project_run_binding",
+        "data_type": "project_run_binding"
+      },
+      {
+        "input_name": "construction_parameters",
+        "data_type": "finite_cluster_cartesian_seed_parameters"
+      },
+      {
+        "input_name": "source_evidence_refs",
+        "data_type": "source_evidence_ref_collection"
+      }
+    ]
+  }
 }

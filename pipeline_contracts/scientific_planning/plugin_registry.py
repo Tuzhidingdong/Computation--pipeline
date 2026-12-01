@@ -46,6 +46,7 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
         "validate_candidate_topology",
         "validate_geometry_report_lineage",
         "validate_topology_report_lineage",
+        "validate_finite_cluster_build_readback",
     }
     if operation in validator_operations:
         # Dispatch validators lazily through this same registry. They reopen
@@ -177,6 +178,7 @@ class ModelPluginRegistry:
     def query_operations(
         self, model_type: str, *, elements: list[str] | None = None,
         geometry: str | None = None, platform: str | None = None,
+        composition: Mapping[str, int] | None = None,
     ) -> dict:
         """Return applicable declarations and explicit rejection reasons.
 
@@ -186,6 +188,10 @@ class ModelPluginRegistry:
         descriptors = self.operation_descriptors(model_type)
         selected, rejected = [], []
         for descriptor in descriptors:
+            # Independent validators are invokable by operation ID but are not
+            # alternative geometry providers and must not appear as build routes.
+            if descriptor.get("operation_type") == "independent_validation":
+                continue
             reasons = []
             families = descriptor.get("model_families") or []
             if model_type not in families:
@@ -198,6 +204,12 @@ class ModelPluginRegistry:
             geometries = descriptor.get("geometry_types") or []
             if geometry and geometry not in geometries:
                 reasons.append(f"geometry {geometry!r} is not declared")
+            supported_compositions = descriptor.get("supported_compositions")
+            if supported_compositions is not None:
+                requested = dict(composition) if isinstance(composition, Mapping) else None
+                declared = [dict(item) for item in supported_compositions if isinstance(item, Mapping)]
+                if requested is not None and requested not in declared:
+                    reasons.append("exact composition is not in the verified supported-composition set")
             platforms = descriptor.get("platforms") or []
             if platform and (platforms == ["NOT_ASSESSED"] or platform not in platforms):
                 reasons.append(f"platform applicability for {platform!r} is not verified")
@@ -208,7 +220,13 @@ class ModelPluginRegistry:
                     "reason": "; ".join(reasons),
                 })
             else:
-                selected.append(dict(descriptor))
+                selected_row = dict(descriptor)
+                if supported_compositions is not None and composition is None:
+                    # Pre-composition planning may see the route, but this is
+                    # not authority to execute it for an unknown composition.
+                    selected_row["query_scope_status"] = "COMPOSITION_UNRESOLVED_PLANNING_ONLY"
+                    selected_row["query_execution_eligible"] = False
+                selected.append(selected_row)
         return {"selected": selected, "rejected": rejected}
 
     def invoke(self, operation: str, arguments: Mapping[str, Any],

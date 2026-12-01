@@ -310,11 +310,11 @@ def _fragment_first_operation_descriptors() -> list[dict[str, Any]]:
 
 
 def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
-    """Versioned capability contracts for the existing finite-cluster route.
+    """Versioned finite-cluster contracts; only source-backed Cu13 icosahedron is executable.
 
-    Planning is supported; materialization remains PLANNABLE_ONLY until a
-    selected geometry, source-compatible physical lattice and required
-    independent build/read-back validation are available.
+    Candidate enumeration remains planning-only. The source-backed Cartesian
+    Cu13 Builder and its independent read-back validator have a deliberately
+    narrow, separately declared verified scope.
     """
     return [
         {
@@ -384,18 +384,20 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
             "operation_version": "1.0.0",
             "operation_type": "structure_construction",
             "provider_id": "ase_finite_metal_cluster",
-            "provider": "ASE native unary finite-metal-cluster constructors",
+            "provider": "ASE 3.30.0 Cartesian seed adapter (strict Cu13 icosahedron scope)",
             "model_families": ["FINITE_CLUSTER"],
-            "supported_elements": {"status": "NOT_ASSESSED", "elements": []},
-            "geometry_types": ["icosahedron", "decahedron", "octahedron", "wulff"],
-            "geometry_applicability_status": "NOT_ASSESSED",
+            "supported_elements": {"status": "VERIFIED", "elements": ["Cu"]},
+            "supported_compositions": [{"Cu": 13}],
+            "composition_applicability_status": "VERIFIED_FOR_SCOPE",
+            "geometry_types": ["icosahedron"],
+            "geometry_applicability_status": "VERIFIED_FOR_SCOPE",
             "platform_applicability_status": "NOT_ASSESSED",
             "input_contract": [
                 {
                     "input_name": "geometry_candidate_set",
                     "data_type": "finite_cluster_candidate_set",
                     "accepted_data_types": ["finite_cluster_candidate_set"],
-                    "required": True,
+                    "required": True
                 }
             ],
             "output_contract": [
@@ -405,33 +407,92 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
                     "format_id": "application/vnd.pipeline.structure-candidate+json",
                     "schema_version": "1.0.0",
                     "validator_operation_id": "validate_finite_cluster_build_readback",
-                    "validator_status": "NOT_REGISTERED",
+                    "validator_status": "VERIFIED",
                     "provenance_requirements": [
-                        "candidate_set_sha256",
-                        "selected_geometry_candidate_id",
-                        "operation_descriptor_ref",
-                        "vacuum_padding_per_side_angstrom",
-                        "output_structure_sha256",
-                        "actual_atom_count",
-                        "composition_readback",
-                    ],
+                        "candidate_set_sha256", "selected_geometry_candidate_id", "project_run_id",
+                        "manifest_sha256", "inventory_sha256", "selection_sha256",
+                        "source_evidence_refs", "construction_parameters",
+                        "output_structure_sha256", "actual_atom_count", "composition_readback",
+                        "independent_validation_receipt"
+                    ]
+                }
+            ],
+            "validation_receipt_contract": {
+                "operation_id": "validate_finite_cluster_build_readback",
+                "data_type": "validation_report",
+                "format_id": "application/vnd.pipeline.structure-validation-report+json",
+                "schema_version": "StructureValidationReport/1.0.0"
+            },
+            "dependencies": [
+                {"name": "ASE", "version": "3.30.0", "required": True, "status": "VERIFIED"}
+            ],
+            "source_evidence_refs": [],
+            "source_evidence_status": "REQUIRED_AT_INVOCATION",
+            "license_status": "VERIFIED",
+            "applicability_status": "VERIFIED_FOR_SCOPE",
+            "platforms": ["NOT_ASSESSED"],
+            "invariants": ["EXACT_CU13", "EXACT_ICOSAHEDRON", "SOURCE_BACKED_DISTANCES", "NO_LATTICE_CONSTANT", "NO_RELAXATION", "NO_SCIENTIFIC_APPROVAL"],
+            "limits": {"max_atoms": 13, "geometry": "icosahedron", "element": "Cu", "ase_version": "3.30.0"},
+            "required_limit_fields": ["center_shell_distance_angstrom", "shell_nearest_neighbor_distance_angstrom", "distance_tolerance_angstrom", "vacuum_padding_per_side_angstrom"],
+            "known_failure_modes": ["SOURCE_EVIDENCE_MISSING", "RUN_BINDING_MISMATCH", "CANDIDATE_NOT_SELECTED", "GEOMETRY_PARAMETER_MISMATCH", "ASE_VERSION_UNSUPPORTED"],
+            "integration_status": "VERIFIED_FOR_SCOPE",
+            "execution_status": "AVAILABLE",
+            "reason": "Only a source-bound unary Cu13 icosahedral unrelaxed Cartesian seed is executable. Other elements, sizes, shapes, lattice-derived coordinates, relaxation and scientific approval remain unsupported."
+        },
+        {
+            "schema_version": "1.0.0",
+            "capability_id": "structure.finite_cluster.cu13_build_readback_validator",
+            "capability_version": "1.0.0",
+            "operation_id": "validate_finite_cluster_build_readback",
+            "operation_version": "1.0.0",
+            "operation_type": "independent_validation",
+            "provider_id": "ase_extxyz_independent_readback",
+            "provider": "ASE raw-byte reopen and Cu13 icosahedral geometry validator",
+            "model_families": ["FINITE_CLUSTER"],
+            "supported_elements": {"status": "VERIFIED", "elements": ["Cu"]},
+            "supported_compositions": [{"Cu": 13}],
+            "composition_applicability_status": "VERIFIED_FOR_SCOPE",
+            "geometry_types": ["icosahedron"],
+            "geometry_applicability_status": "VERIFIED_FOR_SCOPE",
+            "platform_applicability_status": "NOT_ASSESSED",
+            "input_contract": [
+                {"input_name": "output_record", "data_type": "builder_output_record", "accepted_data_types": ["builder_output_record"], "required": True},
+                {"input_name": "geometry_candidate_set", "data_type": "finite_cluster_candidate_set", "accepted_data_types": ["finite_cluster_candidate_set"], "required": True},
+                {"input_name": "selected_candidate_id", "data_type": "string", "accepted_data_types": ["string"], "required": True},
+                {"input_name": "project_run_binding", "data_type": "project_run_binding", "accepted_data_types": ["project_run_binding"], "required": True},
+                {"input_name": "construction_parameters", "data_type": "finite_cluster_cartesian_seed_parameters", "accepted_data_types": ["finite_cluster_cartesian_seed_parameters"], "required": True},
+                {"input_name": "source_evidence_refs", "data_type": "source_evidence_ref_collection", "accepted_data_types": ["source_evidence_ref_collection"], "required": True}
+            ],
+            "output_contract": [
+                {
+                    "output_name": "validation_receipt",
+                    "data_type": "validation_report",
+                    "format_id": "application/vnd.pipeline.structure-validation-report+json",
+                    "schema_version": "StructureValidationReport/1.0.0",
+                    "validator_operation_id": "validate_finite_cluster_build_readback",
+                    "validator_status": "VERIFIED",
+                    "provenance_requirements": [
+                        "candidate_id", "project_run_id", "manifest_sha256", "inventory_sha256",
+                        "selection_sha256", "source_evidence_refs", "construction_parameters",
+                        "builder_structure_sha256", "independent_geometry_checks"
+                    ]
                 }
             ],
             "dependencies": [
                 {"name": "ASE", "version": "3.30.0", "required": True, "status": "VERIFIED"}
             ],
             "source_evidence_refs": [],
-            "source_evidence_status": "NOT_PINNED",
+            "source_evidence_status": "REQUIRED_AT_INVOCATION",
             "license_status": "VERIFIED",
-            "applicability_status": "NOT_ASSESSED",
+            "applicability_status": "VERIFIED_FOR_SCOPE",
             "platforms": ["NOT_ASSESSED"],
-            "invariants": ["UNARY_COMPOSITION_ONLY", "NO_IMPLICIT_GEOMETRY_SELECTION", "ISOLATED_CLUSTER_ONLY"],
-            "limits": {"status": "NOT_DECLARED; materialization is plan-only"},
-            "required_limit_fields": ["max_atoms", "max_output_bytes"],
-            "known_failure_modes": ["GEOMETRY_NOT_SELECTED", "LATTICE_REFERENCE_PENDING", "ALLOY_ORDERING_UNRESOLVED"],
-            "integration_status": "PLANNABLE_ONLY",
-            "execution_status": "PLANNABLE_ONLY",
-            "reason": "The Builder is available through the existing Registry, but the Planner must not invoke it until one candidate has been selected and all required source-bound construction inputs are available.",
+            "invariants": ["REOPEN_BUILDER_BYTES", "VERIFY_RAW_SHA256", "VERIFY_CU13", "VERIFY_PBC_FALSE", "VERIFY_ICOSAHEDRAL_DISTANCES", "VERIFY_RUN_AND_SOURCE_LINEAGE"],
+            "limits": {"max_atoms": 13, "geometry": "icosahedron", "element": "Cu", "ase_version": "3.30.0"},
+            "required_limit_fields": ["distance_tolerance_angstrom"],
+            "known_failure_modes": ["OUTPUT_SHA_MISMATCH", "ATOM_COUNT_MISMATCH", "COMPOSITION_MISMATCH", "PBC_MISMATCH", "GEOMETRY_MISMATCH", "LINEAGE_MISMATCH"],
+            "integration_status": "VERIFIED_FOR_SCOPE",
+            "execution_status": "AVAILABLE",
+            "reason": "Independently reopens the exact extxyz bytes and validates composition, atom identity, non-periodic geometry, distance scale and immutable source/Run lineage."
         },
     ]
 
@@ -582,7 +643,22 @@ def structure_operation_descriptors(model_type: str | None = None) -> list[dict[
                         "registered route capability conflicts with its pinned operation descriptor: "
                         f"{identity!r} ({field})"
                     )
-            selected[index] = dict(descriptor)
+            merged = dict(existing)
+            merged.update(dict(descriptor))
+            # The versioned operation policy owns the pinned callable/output
+            # contract. Keep route-specific applicability metadata unless the
+            # policy explicitly supplies a newer declaration for that field.
+            for field in (
+                "supported_elements", "supported_compositions", "composition_applicability_status",
+                "geometry_types", "geometry_applicability_status",
+                "platform_applicability_status", "platforms", "applicability_status",
+                "source_evidence_status", "license_status", "invariants", "limits",
+                "required_limit_fields", "known_failure_modes", "validation_receipt_contract",
+                "scoped_execution_contract",
+            ):
+                if field not in descriptor and field in existing:
+                    merged[field] = existing[field]
+            selected[index] = merged
     return selected
 def get_model_plugin_route(model_type: str) -> dict[str, Any]:
     routes = plugin_routes()
@@ -967,6 +1043,10 @@ def build_finite_metal_cluster(
     plugin = "ase_finite_metal_cluster"
     if not isinstance(recipe, Mapping):
         return decision_result("finite-cluster parameters must be a Mapping", plugin=plugin)
+
+    if "geometry_candidate_set" in recipe or "construction_parameters" in recipe:
+        from .finite_cluster_cartesian_seed import build_source_backed_cu13_icosahedron
+        return build_source_backed_cu13_icosahedron(recipe, output_path=output_path)
 
     values = dict(recipe)
     shape = values.get("shape")
