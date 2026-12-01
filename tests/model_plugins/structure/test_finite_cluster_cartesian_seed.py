@@ -1,0 +1,315 @@
+from __future__ import annotations
+
+import hashlib
+from copy import deepcopy
+from pathlib import Path
+
+import numpy as np
+import pytest
+from ase import Atoms
+from ase.io import read, write
+
+from pipeline_contracts.model_plugins.structure.adapters import build_finite_metal_cluster
+from pipeline_contracts.scientific_planning.finite_cluster_candidates import (
+    DEFAULT_LIMITS,
+    _build_candidate_record,
+    _candidate_set_result,
+)
+from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
+
+
+def _ref(evidence_id: str, sha: str, locator: str) -> dict:
+    return {
+        "evidence_id": evidence_id,
+        "source_type": "SYNTHETIC_TEST",
+        "source_uri": f"synthetic://issue192/{evidence_id}",
+        "source_sha256": sha,
+        "locator": {"kind": "fixture", "value": locator},
+    }
+
+
+def _candidate_set() -> tuple[dict, dict, dict]:
+    formula_ref = _ref("SYNTHETIC_TEST-formula", "a" * 64, "formula")
+    shape_ref = _ref("SYNTHETIC_TEST-shape", "b" * 64, "shape")
+    composition_record = {
+        "status": "PARSED",
+        "scope": "cluster",
+        "raw_formula": "Cu13",
+        "normalized_formula": "Cu13",
+        "normalized_composition": {"Cu": 13},
+        "total_atom_count": 13,
+        "element": "Cu",
+        "ordered_elements": ["Cu"],
+        "is_alloy": False,
+        "source_evidence_ref": formula_ref,
+        "source_sha256": formula_ref["source_sha256"],
+        "source_location": formula_ref["locator"],
+        "parser": {
+            "name": "pymatgen.core.Composition",
+            "element_validator": "pymatgen.core.Element",
+            "version": "SYNTHETIC_TEST",
+            "strict": True,
+        },
+    }
+    candidate = _build_candidate_record(
+        constructor="ase.cluster.Icosahedron",
+        ase_version="3.30.0",
+        constructor_shape="icosahedron",
+        parameters={"number_of_shells": 2},
+        geometry_family="icosahedron",
+        formula="Cu13",
+        composition={"Cu": 13},
+        target_atom_count=13,
+        actual_atom_count=13,
+        source_sha256=formula_ref["source_sha256"],
+        evidence_id=formula_ref["evidence_id"],
+        count_probe={
+            "lattice_constant_angstrom": 1.0,
+            "meaning": "NON_PHYSICAL_UNIT_SCALE_FOR_ATOM_COUNT_ONLY",
+            "coordinates_exported": False,
+            "lattice_reference_evidence_id": None,
+            "lattice_reference_source_sha256": None,
+        },
+    )
+    candidate_set = _candidate_set_result(
+        status="CANDIDATES_READY_SHAPE_CONSTRAINED",
+        composition_record=composition_record,
+        ase_version="3.30.0",
+        shape="icosahedron",
+        shape_evidence=shape_ref,
+        limits=DEFAULT_LIMITS,
+        candidates=[candidate],
+        rejected=[],
+        constructor_calls=1,
+        truncated=False,
+        unresolved=[],
+    )
+    return candidate_set, formula_ref, shape_ref
+
+
+def _recipe() -> dict:
+    candidate_set, formula_ref, shape_ref = _candidate_set()
+    candidate_id = candidate_set["geometry_candidates"][0]["candidate_id"]
+    center_ref = _ref("SYNTHETIC_TEST-center-distance", "c" * 64, "Table 3.7 center-shell distance")
+    edge_ref = _ref("SYNTHETIC_TEST-shell-distance", "d" * 64, "Table 3.7 shell edge distance")
+    run_id = "SYNTHETIC_TEST-run-192"
+    target_id = "SYNTHETIC_TEST-target-cu13"
+    binding = {
+        "project_run_id": run_id,
+        "manifest": {
+            "manifest_id": "SYNTHETIC_TEST-manifest",
+            "sha256": "1" * 64,
+            "project_run_id": run_id,
+        },
+        "inventory": {
+            "inventory_id": "SYNTHETIC_TEST-inventory",
+            "sha256": "2" * 64,
+            "project_run_id": run_id,
+            "selected_target_id": target_id,
+        },
+        "selection": {
+            "selection_id": "SYNTHETIC_TEST-selection",
+            "sha256": "3" * 64,
+            "project_run_id": run_id,
+            "selected_target_id": target_id,
+            "selected_candidate_id": candidate_id,
+        },
+    }
+    parameters = {
+        "schema_version": "finite_cluster_cartesian_seed/1.0.0",
+        "geometry": "icosahedron",
+        "element": "Cu",
+        "coordinate_unit": "angstrom",
+        "number_of_shells": 2,
+        "center_shell_distance_angstrom": 2.322,
+        "shell_nearest_neighbor_distance_angstrom": 2.441,
+        "distance_tolerance_angstrom": 0.001,
+        "vacuum_padding_per_side_angstrom": 10.0,
+        "seed_status": "IDEALIZED_UNRELAXED_NOT_APPROVED",
+        "distance_evidence_refs": {
+            "center_shell_distance": center_ref,
+            "shell_nearest_neighbor_distance": edge_ref,
+        },
+    }
+    return {
+        "model_family": "FINITE_CLUSTER",
+        "geometry_candidate_set": candidate_set,
+        "selected_candidate_id": candidate_id,
+        "project_run_binding": binding,
+        "construction_parameters": parameters,
+        "source_evidence_refs": [formula_ref, shape_ref, center_ref, edge_ref],
+    }
+
+
+def _build(tmp_path: Path) -> tuple[dict, dict, Path]:
+    recipe = _recipe()
+    output_dir = tmp_path / "builder"
+    result = MODEL_PLUGIN_REGISTRY.invoke(
+        "build_finite_metal_cluster", recipe, output_dir=output_dir
+    )
+    assert result["status"] == "STRUCTURE_BUILT_FOR_REVIEW", result
+    assert result["validation"] == {
+        "status": "PENDING_INDEPENDENT_VALIDATOR",
+        "validator_operation_id": "validate_finite_cluster_build_readback",
+    }
+    return recipe, result, output_dir
+
+
+def _validate(tmp_path: Path, recipe: dict, built: dict, output_record: dict | None = None) -> dict:
+    request = deepcopy(recipe)
+    request["output_record"] = deepcopy(output_record or built["output_record"])
+    return MODEL_PLUGIN_REGISTRY.invoke(
+        "validate_finite_cluster_build_readback",
+        request,
+        output_dir=tmp_path / "validation-reports",
+    )
+
+
+def test_cu13_cartesian_builder_and_independent_registry_validator_pass(tmp_path: Path):
+    recipe, built, _ = _build(tmp_path)
+    assert built["provenance"]["seed_status"] == "IDEALIZED_UNRELAXED_NOT_APPROVED"
+    assert built["provenance"]["scientific_approval"] is False
+
+    atoms = read(built["output_record"]["path"], format="extxyz")
+    assert len(atoms) == 13
+    assert atoms.get_chemical_symbols() == ["Cu"] * 13
+    assert atoms.pbc.tolist() == [False, False, False]
+    assert np.isfinite(atoms.get_positions()).all()
+    assert np.asarray(atoms.positions)[0].tolist() == pytest.approx([10.0 + 1.975211, 10.0 + 1.975211, 10.0 + 1.975211], abs=2e-6)
+
+    report = _validate(tmp_path, recipe, built)
+    assert report["status"] == "PASS", report
+    assert report["candidate_id"] == recipe["selected_candidate_id"]
+    assert report["output_sha256s"]["builder_structure"] == built["output_record"]["sha256"]
+    assert report["provenance"]["project_run_binding"] == recipe["project_run_binding"]
+    assert report["provenance"]["seed_status"] == "IDEALIZED_UNRELAXED_NOT_APPROVED"
+    assert report["report_path"]
+    assert {row["check_id"] for row in report["checks"]} >= {
+        "builder_structure_sha256",
+        "exact_cu13_composition",
+        "finite_cartesian_coordinates",
+        "isolated_nonperiodic_cluster",
+        "stable_atom_identity_and_order",
+        "cartesian_seed_coordinates",
+        "center_shell_distance",
+        "icosahedral_shell_edge_network",
+        "embedded_run_candidate_evidence_lineage",
+    }
+
+
+def test_registry_exposes_only_exact_cu13_icosahedron_route():
+    query = MODEL_PLUGIN_REGISTRY.query_operations(
+        "FINITE_CLUSTER",
+        elements=["Cu"],
+        geometry="icosahedron",
+        composition={"Cu": 13},
+    )
+    selected = [row["operation_id"] for row in query["selected"]]
+    assert selected == ["build_finite_metal_cluster"]
+
+    wrong_composition = MODEL_PLUGIN_REGISTRY.query_operations(
+        "FINITE_CLUSTER", elements=["Cu"], geometry="icosahedron", composition={"Cu": 12}
+    )
+    assert "build_finite_metal_cluster" not in [row["operation_id"] for row in wrong_composition["selected"]]
+    wrong_shape = MODEL_PLUGIN_REGISTRY.query_operations(
+        "FINITE_CLUSTER", elements=["Cu"], geometry="decahedron", composition={"Cu": 13}
+    )
+    assert "build_finite_metal_cluster" not in [row["operation_id"] for row in wrong_shape["selected"]]
+
+
+def test_builder_and_validator_descriptors_share_registered_receipt_contract():
+    descriptors = MODEL_PLUGIN_REGISTRY.operation_descriptors("FINITE_CLUSTER")
+    builder = next(row for row in descriptors if row.get("operation_id") == "build_finite_metal_cluster")
+    validator = next(row for row in descriptors if row.get("operation_id") == "validate_finite_cluster_build_readback")
+    receipt = builder["validation_receipt_contract"]
+    validation_output = validator["output_contract"][0]
+    assert builder["output_contract"][0]["validator_operation_id"] == validator["operation_id"]
+    assert builder["output_contract"][0]["validator_status"] == "VERIFIED"
+    assert receipt == {
+        "operation_id": validator["operation_id"],
+        "data_type": validation_output["data_type"],
+        "format_id": validation_output["format_id"],
+        "schema_version": validation_output["schema_version"],
+    }
+    assert validator["integration_status"] == "VERIFIED_FOR_SCOPE"
+    assert validator["execution_status"] == "AVAILABLE"
+
+
+@pytest.mark.parametrize("corruption", ["sha", "12_atoms", "14_atoms", "non_cu", "periodic"])
+def test_independent_validator_rejects_corrupted_builder_output(
+    tmp_path: Path, corruption: str
+):
+    recipe, built, _ = _build(tmp_path)
+    record = deepcopy(built["output_record"])
+    if corruption == "sha":
+        record["sha256"] = "0" * 64
+    else:
+        original = read(record["path"], format="extxyz")
+        symbols = original.get_chemical_symbols()
+        positions = original.get_positions().copy()
+        atom_ids = [str(value) for value in original.arrays["atom_id"].tolist()]
+        pbc = [False, False, False]
+        if corruption == "12_atoms":
+            symbols, positions, atom_ids = symbols[:12], positions[:12], atom_ids[:12]
+        elif corruption == "14_atoms":
+            symbols.append("Cu")
+            positions = np.vstack([positions, positions[1] + np.asarray([0.2, 0.0, 0.0])])
+            atom_ids.append("Cu13:shell:13")
+        elif corruption == "non_cu":
+            symbols[5] = "Ni"
+        elif corruption == "periodic":
+            pbc = [True, True, True]
+        modified = Atoms(symbols=symbols, positions=positions, cell=original.cell.array, pbc=pbc)
+        modified.set_array("atom_id", np.asarray(atom_ids, dtype=str))
+        modified.info.update(original.info)
+        write(record["path"], modified, format="extxyz")
+        payload = Path(record["path"]).read_bytes()
+        record["sha256"] = hashlib.sha256(payload).hexdigest()
+        record["size_bytes"] = len(payload)
+
+    report = _validate(tmp_path, recipe, built, record)
+    assert report["status"] == "FAIL", report
+    if corruption == "sha":
+        assert any(row["check_id"] == "builder_structure_sha256" and row["status"] == "FAIL" for row in report["checks"])
+    elif corruption == "periodic":
+        assert any(row["check_id"] == "isolated_nonperiodic_cluster" and row["status"] == "FAIL" for row in report["checks"])
+    else:
+        assert any(row["check_id"] == "exact_cu13_composition" and row["status"] == "FAIL" for row in report["checks"])
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    ["missing_distance_ref", "unsupported_shape", "missing_run", "wrong_candidate"],
+)
+def test_builder_fails_closed_on_incomplete_or_out_of_scope_inputs(
+    tmp_path: Path, mutation: str
+):
+    recipe = _recipe()
+    if mutation == "missing_distance_ref":
+        recipe["source_evidence_refs"] = recipe["source_evidence_refs"][:-1]
+    elif mutation == "unsupported_shape":
+        recipe["construction_parameters"]["geometry"] = "decahedron"
+    elif mutation == "missing_run":
+        recipe.pop("project_run_binding")
+    elif mutation == "wrong_candidate":
+        recipe["selected_candidate_id"] = "finite-cluster-" + "f" * 20
+
+    result = build_finite_metal_cluster(
+        recipe, output_path=tmp_path / "blocked.extxyz"
+    )
+    assert result["status"] == "NEEDS_DECISION"
+    assert not (tmp_path / "blocked.extxyz").exists()
+
+
+def test_independent_validator_blocks_missing_distance_evidence(tmp_path: Path):
+    recipe, built, _ = _build(tmp_path)
+    request = deepcopy(recipe)
+    request["source_evidence_refs"] = request["source_evidence_refs"][:-1]
+    request["output_record"] = built["output_record"]
+    report = MODEL_PLUGIN_REGISTRY.invoke(
+        "validate_finite_cluster_build_readback",
+        request,
+        output_dir=tmp_path / "blocked-report",
+    )
+    assert report["status"] == "BLOCKED"
+    assert any("EvidenceRef" in row["message"] for row in report["blockers"])
