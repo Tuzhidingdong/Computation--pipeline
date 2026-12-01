@@ -907,6 +907,7 @@ def _placement(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str
         "provider_result": result,
         "approval": result.get("approval"),
         "source_structure_sha256": structure_source.get("sha256"),
+        "topology": dict(topology),
         "topology_sha256": _sha_bytes(json.dumps(topology, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")),
     }
     typed = _typed_result(
@@ -1367,7 +1368,144 @@ def _validate_file_output(arguments: Mapping[str, Any], operation_id: str) -> di
     expected = str(output.get("sha256") or "").lower()
     if not path.is_file() or not expected or _sha_file(path) != expected:
         return {"status": "FAIL", "operation_id": operation_id, "reason": "output bytes are missing or fail SHA-256 read-back"}
-    return {"status": "PASS", "operation_id": operation_id, "output_sha256": expected, "validator_version": "fragment-first-independent-readback/1.0.0"}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return {"status": "FAIL", "operation_id": operation_id, "reason": f"output JSON is unreadable: {type(exc).__name__}: {exc}"}
+    if not isinstance(payload, Mapping) or payload.get("schema_version") != "1.0.0":
+        return {"status": "FAIL", "operation_id": operation_id, "reason": "output JSON schema_version is missing or unsupported"}
+
+    checks = []
+    def require(condition: bool, name: str, detail: str = "") -> None:
+        checks.append({"check": name, "status": "PASS" if condition else "FAIL", "detail": detail})
+    def sha_file_matches(raw_path: Any, digest: Any) -> bool:
+        candidate = Path(str(raw_path or "")).expanduser().resolve()
+        return bool(candidate.is_file() and isinstance(digest, str) and _SHA256_RE.fullmatch(digest) and _sha_file(candidate) == digest.lower())
+
+    if operation_id == "validate_source_evidence":
+        entries = payload.get("entries")
+        valid = isinstance(entries, list) and bool(entries)
+        if valid:
+            for entry in entries:
+                raw, derived = entry.get("raw_cif_artifact"), entry.get("derived_structure_artifact")
+                valid = valid and isinstance(raw, Mapping) and isinstance(derived, Mapping)
+                if valid:
+                    valid = valid and sha_file_matches(raw.get("local_path"), raw.get("sha256"))
+                    valid = valid and sha_file_matches(derived.get("local_path"), derived.get("sha256"))
+                    valid = valid and raw.get("registration_status") == "EXTERNAL_SOURCE_NOT_REGISTERED"
+        require(valid, "COD_SOURCE_AND_DERIVATIVE_SHA_READBACK")
+    elif operation_id == "validate_source_structure_provenance":
+        sources = payload.get("resolved_sources")
+        valid = isinstance(sources, list) and bool(sources)
+        if valid:
+            valid = all(
+                sha_file_matches(item.get("source_path"), item.get("source_artifact_sha256"))
+                and sha_file_matches(item.get("structure_path"), item.get("structure_sha256"))
+                and int(item.get("atom_count", 0)) > 0
+                for item in sources
+            )
+        require(valid, "SOURCE_STRUCTURE_READBACK_AND_LINEAGE")
+    elif operation_id == "validate_fragment_atom_provenance":
+        provenance = output.get("provenance") or {}
+        sources = provenance.get("source_atom_ids")
+        fragments = provenance.get("fragment_atom_ids")
+        atom_map = provenance.get("source_to_fragment_atom_id_map")
+        valid = (
+            isinstance(sources, list) and bool(sources) and len(sources) == len(set(sources))
+            and isinstance(fragments, list) and bool(fragments) and len(fragments) == len(set(fragments))
+            and isinstance(atom_map, Mapping) and set(atom_map) == set(sources)
+            and set(atom_map.values()) == set(fragments) and len(atom_map) == len(fragments)
+        )
+        refs = payload.get("source_evidence_refs")
+        valid = valid and isinstance(refs, list) and bool(refs)
+        for fragment in payload.get("fragments", []):
+            source = Path(str(fragment.get("source", {}).get("path") or "")).expanduser().resolve()
+            digest = fragment.get("source", {}).get("sha256")
+            evidence = fragment.get("evidence_ref") or {}
+            valid = valid and sha_file_matches(source, digest)
+            valid = valid and evidence.get("derived_artifact_sha256") == digest
+            valid = valid and bool(evidence.get("derived_from_source_artifact_id"))
+        require(bool(valid), "ONE_TO_ONE_SOURCE_FRAGMENT_ATOM_MAP")
+    elif operation_id == "validate_coordination_topology":
+        topology_path = payload.get("topology_path")
+        topology_sha = payload.get("topology_sha256")
+        valid = sha_file_matches(topology_path, topology_sha)
+        topology = _load_json(topology_path, expected_sha256=topology_sha) if valid else {}
+        atoms, bonds, fragments = topology.get("atoms"), topology.get("bonds"), topology.get("fragments")
+        atom_ids = [item.get("atom_id") for item in atoms or [] if isinstance(item, Mapping)]
+        valid = valid and isinstance(atoms, list) and len(atom_ids) == len(atoms) and len(atom_ids) == len(set(atom_ids))
+        known = set(atom_ids)
+        valid = valid and isinstance(bonds, list) and bool(bonds) and all(
+            isinstance(item, Mapping) and item.get("atom1_id") in known and item.get("atom2_id") in known
+            for item in bonds
+        )
+        valid = valid and isinstance(fragments, list) and bool(fragments)
+        require(bool(valid), "ASSEMBLED_GRAPH_AND_TOPOLOGY_SIDECAR")
+    elif operation_id == "validate_initial_placement_constraints":
+        seeds = payload.get("seed_records")
+        topology = payload.get("topology") or {}
+        valid = isinstance(seeds, list) and bool(seeds) and isinstance(topology.get("bonds"), list)
+        provider = payload.get("provider_result") or {}
+        seed_root = Path(str(provider.get("output_dir") or "")).expanduser().resolve()
+        if valid:
+            for seed in seeds:
+                seed_path = seed_root / str(seed.get("path") or "")
+                valid = valid and sha_file_matches(seed_path, seed.get("sha256")) and seed.get("all_topology_bonds_in_range") is True
+        require(bool(valid), "PLACEMENT_SEED_SHA_AND_TOPOLOGY_CONSTRAINTS")
+    elif operation_id == "validate_invariant_contract":
+        invariants = payload.get("invariants")
+        valid = isinstance(invariants, list) and bool(invariants) and all(item.get("status") == "PASS" for item in invariants)
+        topology = payload.get("topology") or {}
+        ids = [item.get("atom_id") for item in topology.get("atoms", []) if isinstance(item, Mapping)]
+        valid = valid and bool(ids) and len(ids) == len(set(ids))
+        require(bool(valid), "DECLARED_STRUCTURE_INVARIANTS")
+    elif operation_id == "validate_global_search_receipt":
+        reports = payload.get("search_reports")
+        candidates = payload.get("candidate_structures")
+        valid = isinstance(reports, list) and bool(reports) and isinstance(candidates, list)
+        if valid:
+            for item in reports:
+                report_path = Path(str(item.get("search_report_path") or "")).expanduser().resolve()
+                valid = valid and sha_file_matches(report_path, item.get("search_report_sha256"))
+            for candidate in candidates:
+                valid = valid and sha_file_matches(candidate.get("path"), candidate.get("sha256"))
+                if candidate.get("accepted_for_review"):
+                    valid = valid and candidate.get("topology_preserved") is True and candidate.get("converged") is True and candidate.get("fixed_atoms_preserved") is True and not candidate.get("rejection_reasons")
+        require(bool(valid), "MINIMA_HOPPING_RECEIPTS_AND_CANDIDATE_FILES")
+    elif operation_id == "validate_optimization_receipt":
+        candidates = payload.get("candidate_structures")
+        valid = isinstance(candidates, list) and bool(candidates)
+        if valid:
+            for item in candidates:
+                valid = valid and sha_file_matches(item.get("path"), item.get("sha256"))
+                valid = valid and item.get("additional_local_optimization") is False
+                valid = valid and item.get("local_optimizer") == "ASE QuasiNewton (inside PR #86 MinimaHopping)"
+        require(bool(valid), "LOCAL_RELAXATION_READBACK_AND_NO_SECOND_OPTIMIZER")
+    elif operation_id == "validate_geometry_report_lineage":
+        reports = payload.get("reports")
+        require(isinstance(reports, list) and bool(reports) and all(item.get("geometry_status") == "PASS" for item in reports), "INDEPENDENT_GEOMETRY_REPORTS")
+    elif operation_id == "validate_topology_report_lineage":
+        reports = payload.get("reports")
+        require(isinstance(reports, list) and bool(reports) and all(item.get("geometry_status") == "PASS" and item.get("topology_status") == "PASS" for item in reports), "INDEPENDENT_TOPOLOGY_REPORTS")
+    elif operation_id == "validate_cluster_provenance":
+        clusters = payload.get("clusters")
+        retained = payload.get("retained_candidate_ids")
+        cluster_ids = [value for item in clusters or [] for value in item.get("candidate_ids", [])]
+        require(isinstance(clusters, list) and bool(clusters) and isinstance(retained, list) and sorted(cluster_ids) == sorted(retained), "CLUSTER_ASSIGNMENT_COVERAGE")
+    elif operation_id == "validate_review_candidate_package":
+        require(False, "EXISTING_REVIEW_LIFECYCLE_UNAVAILABLE", "generic Review/Approval lifecycle adapter is not integrated")
+    else:
+        require(False, "VALIDATOR_UNIMPLEMENTED", f"no content validator is registered for {operation_id}")
+
+    passed = bool(checks) and all(item["status"] == "PASS" for item in checks)
+    return {
+        "status": "PASS" if passed else "FAIL",
+        "operation_id": operation_id,
+        "output_sha256": expected,
+        "validator_version": "fragment-first-independent-content-validator/1.0.0",
+        "checks": checks,
+        "report_sha256": _sha_bytes(json.dumps(checks, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")),
+    }
 
 
 def invoke_fragment_first_operation(
