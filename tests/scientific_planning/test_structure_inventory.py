@@ -383,9 +383,7 @@ def test_mixed_source_candidate_bound_selection_requires_and_accepts_both_exact_
         candidate_set_path=f"structure_candidate_sets/{candidate_set['candidate_set_id']}.json",
     )
     assert selected["candidate_selection_status"] == "SELECTED"
-    assert set(selected["candidate_set"]["source_evidence_refs"][0]["evidence_id"] for _ in [0]) == {
-        "ev-owner-formula",
-    }
+    assert selected["selected_candidate_id"] == candidate_id
     assert {
         item["evidence_id"] for item in candidate_set["source_evidence_refs"]
     } == {"ev-owner-formula", "ev-docx-shape"}
