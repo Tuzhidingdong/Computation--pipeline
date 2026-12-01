@@ -903,6 +903,10 @@ def test_issue166_synthetic_complete_inputs_use_registered_finite_cluster_builde
 
 
 def test_owner_intake_project_run_reaches_finite_cluster_candidate_planner_after_selection(tmp_path):
+    pytest.importorskip(
+        "pymatgen.core",
+        reason="strict finite-cluster composition parsing is verified in the finite-cluster ModelRecipe CI environment",
+    )
     import json
 
     from pipeline_contracts.model_plugins.structure import plugin_routes
