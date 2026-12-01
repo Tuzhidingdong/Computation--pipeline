@@ -36,6 +36,8 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
         assemble_source_backed_fragments,
         generate_rigid_body_placement_seeds,
         run_constrained_minima_hopping,
+        build_selected_finite_cluster_candidate,
+        validate_selected_finite_cluster_candidate_readback,
     )
     args = dict(arguments)
     if operation == "load_structure_model":
