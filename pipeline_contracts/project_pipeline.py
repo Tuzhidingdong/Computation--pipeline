@@ -3075,7 +3075,7 @@ class ProjectPipeline:
 
         builder_class = chem_scitoolkit.get("builder_class")
         validator = chem_scitoolkit.get("validator")
-        expected_builder_commit = "fcdb0405b0336a50bab46947039a700505a2a00a"
+        expected_builder_commit = "2f5a65d62529ba1477a185dd6d13c9a233fbdf06"
         if (chem_scitoolkit.get("status") != "AVAILABLE"
                 or str(chem_scitoolkit.get("api_commit") or "").lower() != expected_builder_commit):
             raise ValueError("local input preparation requires the exact reviewed chem-scitoolkit PR #1 Builder commit")
