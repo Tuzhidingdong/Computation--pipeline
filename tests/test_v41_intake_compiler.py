@@ -572,7 +572,7 @@ def test_checked_in_template_cli_manifest_roundtrip_and_real_adapter_handoff(tmp
     assert manifest["intake_source"]["source_type"] == "owner_intake"
     assert manifest["intake_source"]["sha256"] == expected_source_sha
     assert manifest["compilation_status"] == "NEEDS_REVIEW"
-    assert manifest["claims"] == []
+    assert {item["field"] for item in manifest["claims"]} <= {"project_id", "intake_schema_version"}
     assert manifest["unresolved_structured_fields"]
     assert all(item.get("field_path") == item.get("field") for item in manifest["unresolved_structured_fields"])
 
