@@ -469,6 +469,8 @@ def _build_candidate_validation_receipt(
     artifact_id: str,
     structure_path: str | Path,
     structure_sha256: str,
+    candidate_sha256: str,
+    builder_request_id: str,
     source_artifact_ids: Sequence[str],
     independent_validation_reports: Sequence[Mapping[str, Any]],
     manifest_sha256: str,
@@ -505,6 +507,12 @@ def _build_candidate_validation_receipt(
     if not project_id or not project_run_id or not candidate_id or not artifact_id or not model_recipe_id:
         raise ValueError("Project, Run, candidate, Artifact and ModelRecipe identities are required")
 
+    expected_candidate_sha = str(candidate_sha256 or "").lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", expected_candidate_sha):
+        raise ValueError("registered candidate definition SHA-256 is missing or malformed")
+    expected_builder_request_id = str(builder_request_id or "").strip()
+    if not expected_builder_request_id:
+        raise ValueError("registered candidate Builder request ID is missing")
     source_ids = sorted({str(value) for value in source_artifact_ids if str(value)})
     if not source_ids:
         raise ValueError("independent validation requires at least one resolved source Artifact ID")
@@ -587,21 +595,25 @@ def _build_candidate_validation_receipt(
             raise ValueError(f"{validator_id} report source Artifact IDs do not match this candidate's registered parents")
         if str(input_ids.get("candidate_id") or "") != candidate_id or str(provenance.get("candidate_id") or "") != candidate_id:
             raise ValueError(f"{validator_id} report candidate lineage is incomplete")
-        builder_request_id = str(report.get("builder_request_id") or "")
-        if not builder_request_id or str(input_ids.get("builder_request_id") or "") != builder_request_id:
-            raise ValueError(f"{validator_id} report has no stable Builder request lineage")
-        if str(provenance.get("builder_request_id") or "") != builder_request_id:
-            raise ValueError(f"{validator_id} report Builder request lineage conflicts")
+        observed_builder_request_id = str(report.get("builder_request_id") or "")
+        if (not observed_builder_request_id
+                or str(input_ids.get("builder_request_id") or "") != observed_builder_request_id
+                or str(provenance.get("builder_request_id") or "") != observed_builder_request_id):
+            raise ValueError(f"{validator_id} report has incomplete or conflicting Builder request lineage")
+        if observed_builder_request_id != expected_builder_request_id:
+            raise ValueError(f"{validator_id} report Builder request ID differs from the registered candidate")
         input_hashes = report.get("input_sha256s") if isinstance(report.get("input_sha256s"), Mapping) else {}
-        candidate_sha = str(input_hashes.get("candidate") or "").lower()
-        if not re.fullmatch(r"[0-9a-f]{64}", candidate_sha):
+        observed_candidate_sha = str(input_hashes.get("candidate") or "").lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", observed_candidate_sha):
             raise ValueError(f"{validator_id} report does not pin the candidate definition SHA-256")
+        if observed_candidate_sha != expected_candidate_sha:
+            raise ValueError(f"{validator_id} report candidate definition SHA-256 differs from the registered candidate")
         output_hashes = report.get("output_sha256s") if isinstance(report.get("output_sha256s"), Mapping) else {}
         if str(output_hashes.get("builder_structure") or "").lower() != expected_structure_sha:
             raise ValueError(f"{validator_id} report is not bound to the exact registered candidate Artifact bytes")
 
-        candidate_hashes.add(candidate_sha)
-        builder_request_ids.add(builder_request_id)
+        candidate_hashes.add(observed_candidate_sha)
+        builder_request_ids.add(observed_builder_request_id)
         seen[validator_id] = {
             "validator_id": validator_id,
             "status": "PASS",
@@ -3527,6 +3539,8 @@ class ProjectPipeline:
                     artifact_id=str(candidate_result["artifact_id"]),
                     structure_path=candidate_result["structure_path"],
                     structure_sha256=str(candidate_result["structure_sha256"]),
+                    candidate_sha256=str(candidate_result.get("candidate_sha256") or ""),
+                    builder_request_id=str(candidate_result.get("builder_request_id") or ""),
                     source_artifact_ids=list(candidate_result.get("source_artifact_ids") or []),
                     independent_validation_reports=list(candidate_result.get("independent_validation_reports") or []),
                     manifest_sha256=manifest_sha,
@@ -4154,6 +4168,8 @@ class ProjectPipeline:
             artifact_id=str(candidate.get("artifact_id") or ""),
             structure_path=str(candidate.get("structure_path") or ""),
             structure_sha256=str(candidate.get("structure_sha256") or ""),
+            candidate_sha256=str(candidate.get("candidate_sha256") or ""),
+            builder_request_id=str(candidate.get("builder_request_id") or ""),
             source_artifact_ids=list(candidate.get("source_artifact_ids") or []),
             independent_validation_reports=report_values,
             manifest_sha256=manifest_sha,
@@ -4392,6 +4408,8 @@ class ProjectPipeline:
             artifact_id=artifact_id,
             structure_path=structure_path,
             structure_sha256=structure_sha,
+            candidate_sha256=str(candidate.get("candidate_sha256") or ""),
+            builder_request_id=str(candidate.get("builder_request_id") or ""),
             source_artifact_ids=list(candidate.get("source_artifact_ids") or []),
             independent_validation_reports=report_receipts,
             manifest_sha256=manifest_sha,
