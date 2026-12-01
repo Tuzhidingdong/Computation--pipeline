@@ -186,7 +186,7 @@ def _build_evidence_refs(
         unresolved.append({
             "source_manifest_path": "evidence_sources",
             "raw_value": deepcopy(declared_sources),
-            "reason": "Manifest.evidence_sources must be an array of custody-verified source declarations.",
+            "reason": "Manifest.evidence_sources must be an array of Data_analysis Artifact-backed source declarations.",
             "evidence_ids": [],
         })
         declared_sources = []
@@ -195,6 +195,25 @@ def _build_evidence_refs(
         "user_statement", "document", "literature", "artifact", "software_manual",
         "software_registry", "approved_policy", "experiment", "database", "other",
         "owner_intake",
+    }
+    allowed_artifact_source_classes = {
+        "instrument_raw", "instrument_export", "author_processed", "computational_output",
+        "ml_output", "published_dataset", "literature_document", "manuscript_asset",
+        "other", "unknown",
+    }
+    allowed_artifact_parse_statuses = {
+        "not_attempted", "parsed", "partial", "failed", "unsupported", "ambiguous",
+    }
+    allowed_artifact_quality_statuses = {
+        "not_assessed", "acceptable", "acceptable_with_caveat", "suspect",
+        "failed_qc", "unreadable",
+    }
+    allowed_artifact_eligibility = {
+        "not_assessed", "eligible", "eligible_with_caveat", "ineligible",
+        "pending_author_decision",
+    }
+    allowed_artifact_use_statuses = {
+        "undecided", "candidate", "used", "not_used", "pending_author_decision",
     }
     for index, raw_source in enumerate(declared_sources):
         path = f"evidence_sources[{index}]"
@@ -220,79 +239,171 @@ def _build_evidence_refs(
         declared_type = raw_source.get("source_type")
         if not isinstance(declared_type, str) or declared_type not in allowed_source_types:
             errors.append("source_type is missing or unsupported")
+        if source_id == "manifest-primary":
+            errors.append("source_id is reserved for the Manifest primary source")
+
+        artifact = raw_source.get("artifact")
+        artifact_id = None
+        artifact_sha = None
+        artifact_name = None
+        artifact_size = None
+        artifact_custody_class = None
+        artifact_source_class = None
+        if not isinstance(artifact, Mapping):
+            errors.append(
+                "Data_analysis Artifact custody record is missing; secondary source bytes are not registered"
+            )
+        else:
+            artifact_id_value = artifact.get("artifact_id")
+            if not isinstance(artifact_id_value, str) or not artifact_id_value.strip():
+                errors.append("Data_analysis Artifact artifact_id is missing")
+            else:
+                artifact_id = artifact_id_value.strip()
+            if not isinstance(artifact.get("schema_version"), str) or not artifact.get("schema_version").strip():
+                errors.append("Data_analysis Artifact schema_version is missing")
+            artifact_custody_class = artifact.get("custody_class")
+            if artifact_custody_class != "original_as_received":
+                errors.append("Frozen source Artifact custody_class must be original_as_received")
+            artifact_source_class = artifact.get("source_class")
+            if artifact_source_class not in allowed_artifact_source_classes:
+                errors.append("Data_analysis Artifact source_class is missing or unsupported")
+            artifact_name_value = artifact.get("original_name")
+            if not isinstance(artifact_name_value, str) or not artifact_name_value.strip():
+                errors.append("Data_analysis Artifact original_name is missing")
+            elif "/" in artifact_name_value or "\\" in artifact_name_value:
+                errors.append("Data_analysis Artifact original_name must be a basename")
+            else:
+                artifact_name = artifact_name_value.strip()
+
+            # Data_analysis register_inputs currently emits stored_relative_path /
+            # received_relative_path; artifact.schema.json names relative_path.
+            relative_path = (
+                artifact.get("relative_path")
+                or artifact.get("stored_relative_path")
+                or artifact.get("received_relative_path")
+            )
+            if not isinstance(relative_path, str) or not relative_path.strip():
+                errors.append("Data_analysis Artifact has no relative custody path")
+            else:
+                normalized_path = relative_path.strip().replace("\\", "/")
+                if (
+                    normalized_path.startswith("/")
+                    or ":" in normalized_path.split("/", 1)[0]
+                    or any(part == ".." for part in normalized_path.split("/"))
+                ):
+                    errors.append("Data_analysis Artifact custody path must be relative and traversal-free")
+
+            size_value = artifact.get("size_bytes")
+            if (
+                not isinstance(size_value, int) or isinstance(size_value, bool)
+                or size_value <= 0
+            ):
+                errors.append("Data_analysis Artifact size_bytes must be a positive integer")
+            else:
+                artifact_size = size_value
+
+            try:
+                artifact_sha = _sha256(
+                    artifact.get("sha256"), f"{path}.artifact.sha256", required=True
+                )
+            except ValueError as exc:
+                errors.append(str(exc))
+
+            if artifact.get("parse_status") not in allowed_artifact_parse_statuses:
+                errors.append("Data_analysis Artifact parse_status is missing or unsupported")
+            if artifact.get("quality_status") not in allowed_artifact_quality_statuses:
+                errors.append("Data_analysis Artifact quality_status is missing or unsupported")
+            if artifact.get("analysis_eligibility") not in allowed_artifact_eligibility:
+                errors.append("Data_analysis Artifact analysis_eligibility is missing or unsupported")
+            if artifact.get("use_status") not in allowed_artifact_use_statuses:
+                errors.append("Data_analysis Artifact use_status is missing or unsupported")
+
         try:
             declared_sha = _sha256(raw_source.get("sha256"), f"{path}.sha256", required=True)
         except ValueError as exc:
             declared_sha = None
             errors.append(str(exc))
-        try:
-            verified_sha = _sha256(
-                raw_source.get("verified_sha256"),
-                f"{path}.verified_sha256",
-                required=True,
-            )
-        except ValueError as exc:
-            verified_sha = None
-            errors.append(str(exc))
-        if declared_sha is not None and verified_sha is not None and declared_sha != verified_sha:
-            errors.append("verified_sha256 does not match the declared source SHA-256")
-        custody_ref = raw_source.get("custody_ref")
-        if not isinstance(custody_ref, str) or not custody_ref.strip():
-            errors.append("custody_ref is missing; source bytes have no verifiable custody record")
+        if declared_sha is not None and artifact_sha is not None and declared_sha != artifact_sha:
+            errors.append("declared source SHA-256 does not match the Data_analysis Artifact SHA-256")
+
         file_name = raw_source.get("file_name")
-        if file_name is not None and (not isinstance(file_name, str) or not file_name.strip()):
-            errors.append("file_name is invalid")
+        if file_name is not None:
+            if not isinstance(file_name, str) or not file_name.strip():
+                errors.append("file_name is invalid")
+            elif artifact_name is not None and file_name.strip() != artifact_name:
+                errors.append("file_name does not match the Data_analysis Artifact original_name")
+
+        canonical_uri = (
+            f"data-analysis://artifact/{artifact_id}" if artifact_id is not None else None
+        )
         source_uri = raw_source.get("source_uri")
-        if source_uri is not None and (not isinstance(source_uri, str) or not source_uri.strip()):
-            errors.append("source_uri is invalid")
-        if not (isinstance(source_uri, str) and source_uri.strip()) and not (
-            isinstance(file_name, str) and file_name.strip()
-        ):
-            errors.append("source_uri or file_name is required")
-        if source_id == "manifest-primary":
-            errors.append("source_id is reserved for the Manifest primary source")
+        if source_uri is not None:
+            if not isinstance(source_uri, str) or not source_uri.strip():
+                errors.append("source_uri is invalid")
+            elif canonical_uri is not None and source_uri.strip() != canonical_uri:
+                errors.append("source_uri does not identify the declared Data_analysis Artifact")
 
         normalized = {
             "source_id": source_id,
             "source_type": declared_type,
-            "sha256": declared_sha,
-            "source_uri": (
-                source_uri.strip() if isinstance(source_uri, str) and source_uri.strip()
-                else file_name.strip() if isinstance(file_name, str) and file_name.strip()
-                else None
-            ),
-            "file_name": file_name.strip() if isinstance(file_name, str) and file_name.strip() else None,
-            "custody_ref": custody_ref.strip() if isinstance(custody_ref, str) and custody_ref.strip() else None,
-            "verified_sha256": verified_sha,
+            "sha256": artifact_sha or declared_sha,
+            "source_uri": canonical_uri,
+            "file_name": artifact_name,
+            "artifact_id": artifact_id,
+            "size_bytes": artifact_size,
+            "custody_class": artifact_custody_class,
+            "source_class": artifact_source_class,
         }
         prior = source_declarations.get(source_id)
         if prior is not None and prior != normalized:
             ambiguous_source_ids.add(source_id)
             sources_by_id.pop(source_id, None)
-            source_errors[source_id] = "Conflicting declarations reuse the same source_id with different source identities."
+            source_errors[source_id] = (
+                "Conflicting declarations reuse the same source_id with different source identities."
+            )
+            source_summaries[:] = [
+                item for item in source_summaries if item.get("source_id") != source_id
+            ]
+            unresolved.append({
+                "source_manifest_path": path,
+                "raw_value": deepcopy(dict(raw_source)),
+                "reason": source_errors[source_id],
+                "evidence_ids": [],
+            })
         elif source_id not in ambiguous_source_ids:
-            source_declarations[source_id] = normalized
             if errors:
-                source_errors[source_id] = "Secondary source custody is unresolved: " + "; ".join(errors) + "."
+                reason = "Secondary source custody is unresolved: " + "; ".join(errors) + "."
+                source_errors[source_id] = reason
                 sources_by_id.pop(source_id, None)
-            else:
+                if prior is not None:
+                    ambiguous_source_ids.add(source_id)
+                    source_summaries[:] = [
+                        item for item in source_summaries if item.get("source_id") != source_id
+                    ]
+                else:
+                    source_declarations[source_id] = normalized
+                unresolved.append({
+                    "source_manifest_path": path,
+                    "raw_value": deepcopy(dict(raw_source)),
+                    "reason": reason,
+                    "evidence_ids": [],
+                })
+            elif prior is None:
+                source_declarations[source_id] = normalized
                 source_errors.pop(source_id, None)
                 sources_by_id[source_id] = normalized
                 source_summaries.append({
                     "source_id": source_id,
                     "source_type": declared_type,
-                    "source_sha256": declared_sha,
-                    "source_uri": normalized["source_uri"],
-                    "custody_ref": normalized["custody_ref"],
-                    "custody": "verified_sha256_matches_declared_sha256",
+                    "source_sha256": artifact_sha,
+                    "source_uri": canonical_uri,
+                    "artifact_id": artifact_id,
+                    "file_name": artifact_name,
+                    "size_bytes": artifact_size,
+                    "custody_class": artifact_custody_class,
+                    "source_class": artifact_source_class,
+                    "custody": "data_analysis_artifact_registry_record",
                 })
-        if errors:
-            unresolved.append({
-                "source_manifest_path": path,
-                "raw_value": deepcopy(dict(raw_source)),
-                "reason": "Secondary source custody is unresolved: " + "; ".join(errors) + ".",
-                "evidence_ids": [],
-            })
 
     for index, raw in enumerate(evidence_items):
         path = f"evidence[{index}]"
