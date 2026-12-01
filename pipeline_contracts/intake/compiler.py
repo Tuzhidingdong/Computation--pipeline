@@ -792,15 +792,25 @@ def compile_intake(
                 raise IntakeCompilationError(f"cannot locate source line for populated field {path}")
             raw_value = values[path]
             kind = _expected(spec)
-            if kind == "object" and (
+            pending_object_schema = (
+                kind == "object"
+                or (kind == "array" and spec.get("items_type") == "object")
+            ) and (
                 spec.get("schema_status") == "unspecified_pending"
                 or not isinstance(spec.get("object_schema"), Mapping)
-            ):
-                if not isinstance(raw_value, Mapping):
+            )
+            if pending_object_schema:
+                correct_container = (
+                    isinstance(raw_value, Mapping) if kind == "object"
+                    else isinstance(raw_value, list) and all(isinstance(item, Mapping) for item in raw_value)
+                )
+                if not correct_container:
+                    expected_container = "object" if kind == "object" else "array of objects"
                     raise IntakeCompilationError(
-                        f"invalid type for {path} at line {line}; expected object, received {type(raw_value).__name__}"
+                        f"invalid type for {path} at line {line}; expected {expected_container}, "
+                        f"received {type(raw_value).__name__}"
                     )
-                parsed_value = dict(raw_value)
+                parsed_value = json_safe(raw_value)
                 evidence_id = stable_evidence_id(pack_id, path)
                 object_sha = hashlib.sha256(canonical_json(raw_value).encode("utf-8")).hexdigest()
                 owner_evidence.append(build_owner_evidence(
@@ -811,7 +821,7 @@ def compile_intake(
                 ))
                 unresolved.append(_pending_record(
                     path, spec,
-                    "Object is preserved with source evidence, but its member schema is not established; it is not emitted as a validated Claim.",
+                    "Object data is preserved with source evidence, but its member schema is not established; it is not emitted as a validated Claim.",
                     line=line, scope=scope, evidence_ids=[evidence_id],
                     status="pending_schema",
                 ))
@@ -871,14 +881,26 @@ def compile_intake(
                 reason = override.get("reason", "Field was omitted from the owner Intake.")
             pending_line = line if line is not None else override.get("line")
             missing_behavior = str(spec.get("missing_behavior", "pending")).casefold()
-            if missing_behavior in {"error", "reject", "required_error"}:
+            if missing_behavior in {"input_error", "error", "reject", "required_error"}:
                 raise IntakeCompilationError(
                     f"required field {path} is missing according to its schema-pack missing_behavior"
                 )
             if missing_behavior in {"not_applicable", "not-applicable"}:
                 missing_status = "not_applicable"
-            elif missing_behavior in {"optional", "omit"}:
+            elif missing_behavior == "stage_blocker":
+                missing_status = "stage_blocker"
+                diagnostics.append({
+                    "code": "INTAKE_STAGE_FIELD_MISSING",
+                    "severity": "warning",
+                    "field": path,
+                    "message": f"Required Intake field for stage {spec.get('target_stage', spec.get('stage'))!r} is missing.",
+                    "blocks_execution": True,
+                    "scope": scope,
+                })
+            elif missing_behavior == "optional":
                 missing_status = "optional"
+            elif missing_behavior == "omit":
+                missing_status = "omitted"
             else:
                 missing_status = "pending"
             unresolved.append(_pending_record(
