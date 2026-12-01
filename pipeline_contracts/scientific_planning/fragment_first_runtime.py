@@ -2003,9 +2003,12 @@ def invoke_fragment_first_operation(
     output_dir: str | Path | None = None,
     *,
     calculator_factory: Callable[[Mapping[str, Any]], tuple[Any, Mapping[str, Any]]] | None = None,
+    cod_client_factory: Callable[[], Any] | None = None,
 ) -> dict[str, Any]:
     """Invoke one exact operation or validator ID from the #87 catalogue."""
     args = dict(arguments)
+    if cod_client_factory is not None:
+        args["_cod_client_factory"] = cod_client_factory
     if operation in _FRAGMENT_VALIDATORS:
         return _validate_file_output(args, operation)
     if operation not in _FRAGMENT_OPERATIONS:
