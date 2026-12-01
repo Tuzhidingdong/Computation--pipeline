@@ -282,7 +282,7 @@ These are retained identity/scope labels, not evidence for chemistry or model co
 | Source integrity | Owner Intake source SHA-256 is retained in <code>source_document</code>, <code>intake_source</code>, claims/evidence and field provenance. | <code>test_owner_intake_evidence_retains_exact_sha_line_locator_and_scope</code> |
 | Field locator | Evidence carries <code>source.file</code>, positive 1-based <code>source.line</code>, and <code>source.record=line=N;field=canonical.path</code>; system scope is retained in Claim context. | Same test; checked-in-template E2E |
 | Profile provenance | A Profile-only method value remains <code>profile_only</code> with Profile provenance and no owner Claim. | <code>test_profile_only_values_do_not_become_owner_intake_claims</code> |
-| Pending | A populated field with no independent confirmed decision remains pending/review; a pending DecisionRecord does not create a resolution. | <code>test_pending_conflict_and_decision_record_axes_remain_independent</code>; existing <code>test_wp1_values_remain_pending_without_independent_owner_decision_records</code> |
+| Pending | A populated field with no independent confirmed decision remains pending/review; a pending DecisionRecord does not create a resolution. Profile-only facts are asserted under <code>profile_field_provenance</code>; the omitted owner field remains <code>owner_intake_pending</code>. | <code>test_pending_conflict_and_decision_record_axes_remain_independent</code>; existing <code>test_wp1_values_remain_pending_without_independent_owner_decision_records</code> |
 | Conflict | Same-scope Intake/Profile disagreement remains an explicit <code>conflict</code>; the owner Intake value is preserved, not silently overwritten. | Same test; existing profile reconciliation regression |
 | DecisionRecord | A value alone is not approval. Confirmed decisions require explicit actor, rationale, value and resolvable evidence references; malformed/duplicate/unknown-evidence records fail closed. | Existing <code>test_confirmed_decision_requires_value_and_exact_owner_decision_key</code>, <code>test_decision_records_reject_unknown_evidence_and_duplicate_ids</code> |
 | Unspecified object | Raw object + object SHA + source lineage are preserved as pending; no validated object Claim is emitted. | <code>test_unspecified_object_schema_remains_pending_and_not_a_claim</code> |
@@ -298,7 +298,7 @@ The project adapter remains the sole owner of this project-specific decision. Th
 5. <code>Cu20_support:M3</code>
 6. <code>SnCu20_support:M2</code>
 
-The only accepted resolution is <code>orientation_scope=per_catalyst</code> together with <code>fragment_spin_resolution=retain_all_six</code> and that exact ordered six-ID list. The Profile keeps <code>orientation_scope</code> unresolved until the owner DecisionRecord is supplied. Missing approval, wrong scope/mode, reordered/forged/duplicate/incomplete IDs, wrong project, stale Profile overlay and unrecorded/conflicting resolution data fail closed. Identical replay is idempotent. No second Resolver is introduced into the generic core.
+The only accepted resolution is <code>orientation_scope=per_catalyst</code> together with <code>fragment_spin_resolution=retain_all_six</code> and that exact ordered six-ID list. The Profile keeps <code>orientation_scope</code> unresolved until the owner DecisionRecord is supplied. Missing approval, wrong scope/mode, reordered/forged/duplicate/incomplete IDs, wrong project, stale Profile overlay and unrecorded/conflicting resolution data fail closed: the resolver leaves the resolution absent and does not create a WP1 plan (it does not necessarily raise an input exception). Identical replay is idempotent. No second Resolver is introduced into the generic core.
 
 Evidence source: PR #66, <code>fix/corr-v41-wp1-approved-baseline-20261130</code> @ <code>06b5518e466c9fcdf6903a1fe78919f6bedc7aab</code>. Its own validation recorded 443 passed, 3 skipped, 6 warnings and 146 subtests passed on that baseline; this is historical source-lane evidence, not a run of this QA branch.
 
@@ -347,6 +347,12 @@ Known hosted run on the pinned candidate:
 - The recorded failure is the checked-in-template handoff test's assertion that claims may contain only <code>project_id</code> and <code>intake_schema_version</code>, although the template/catalog also declare the two fixed scoped <code>systems.*.system_id</code> identity fields. #126 is responsible for resolving that exact contract assertion and continuing the handoff through Planner/Inventory/Selection.
 - The QA test here asserts the four populated identity fields explicitly and checks their system-scoped contexts/evidence before running the downstream handoff independently. It does not alter the #126 closeout lane or weaken any existing test.
 - No green full-suite or local Windows acceptance is claimed by this matrix.
+
+
+
+### Scope issue found by this QA lane
+
+The catalog currently labels the root identity field <code>systems.Cu-20.system_id</code> with both <code>system_id</code> and <code>model_id</code> scope dimensions, although the canonical path has no model segment. The current CORR compiler's path parser derives <code>model_id="system_id"</code> from the third path segment, producing an incorrect extra scope value on that Claim. The QA test deliberately requires the correct context <code>{"system_id":"Cu-20"}</code>; this assertion remains an explicit compatibility blocker until the catalog/adapter mapping is corrected by the owning implementation lane. It is not normalized away in this acceptance fixture.
 
 ## 10. Safety / non-goals
 
