@@ -976,6 +976,7 @@ def plan_model_recipe_from_context(
     semantic_operation_descriptors: list[Mapping[str, Any]] = []
     semantic_component_plan_result: dict[str, Any] | None = None
     candidate_pipeline_result: dict[str, Any] | None = None
+    finite_cluster_parameter_pipeline_result: dict[str, Any] | None = None
     finite_cluster_dag_result: dict[str, Any] | None = None
     finite_cluster_operation_descriptor_ref: dict[str, Any] | None = None
     finite_cluster_parameter_source_rows: list[dict[str, Any]] = []
@@ -1782,6 +1783,45 @@ def plan_model_recipe_from_context(
         }
 
 
+    # Issue #201 integration: keep the semantic and deterministic stages as a
+    # separately hashed sidecar. A missing SemanticIntent provider must not
+    # suppress the Python-only parameter engine; Builder remains gated.
+    if model_type == "FINITE_CLUSTER" and isinstance(compiled_plan, Mapping):
+        try:
+            from .model_recipe_finite_cluster_integration import (
+                run_finite_cluster_parameter_pipeline,
+            )
+            finite_cluster_parameter_pipeline_result = run_finite_cluster_parameter_pipeline(
+                planning_input,
+                compiled_plan,
+                semantic_transport=semantic_transport,
+                resolver_policy=resolver_policy,
+                approved_decision_records=approved_decisions,
+                ranking_provider=ranking_provider,
+            )
+        except Exception as exc:
+            finite_cluster_parameter_pipeline_result = {
+                "status": "BLOCKED",
+                "stage_error": {"type": type(exc).__name__, "message": str(exc)},
+                "execution": {
+                    "builder_invoked": False,
+                    "coordinates_generated": False,
+                    "validator_invoked": False,
+                    "scientific_approval": False,
+                    "artifact_registration": "NOT_PERFORMED",
+                    "freeze_status": "NOT_FROZEN",
+                },
+            }
+        if not isinstance(candidate_pipeline_result, dict):
+            candidate_pipeline_result = {
+                "status": "FINITE_CLUSTER_PARAMETER_PIPELINE_ATTACHED",
+                "scientific_approval": False,
+                "artifact_registration": "NOT_PERFORMED",
+            }
+        candidate_pipeline_result["parameter_candidate_pipeline"] = deepcopy(
+            finite_cluster_parameter_pipeline_result
+        )
+
     recipe = None
     if model_type is not None and not (len(model_type_options) > 1):
         construction_steps = []
@@ -2015,6 +2055,7 @@ def plan_model_recipe_from_context(
             if isinstance(semantic_component_plan_result, Mapping) else "NOT_REQUESTED"
         ),
         "candidate_pipeline_result": deepcopy(candidate_pipeline_result),
+        "finite_cluster_parameter_pipeline_result": deepcopy(finite_cluster_parameter_pipeline_result),
         "component_plan_sha256": (
             str(semantic_component_plan_result["component_plan"].get("plan_sha256"))
             if isinstance(semantic_component_plan_result, Mapping)

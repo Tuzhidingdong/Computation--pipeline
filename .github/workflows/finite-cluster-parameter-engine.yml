@@ -7,6 +7,8 @@ on:
   pull_request:
     paths:
       - "pipeline_contracts/scientific_planning/finite_cluster_parameter_engine.py"
+      - "pipeline_contracts/scientific_planning/model_recipe_finite_cluster_integration.py"
+      - "pipeline_contracts/scientific_planning/model_recipe_planner.py"
       - "pipeline_contracts/scientific_planning/finite_cluster_candidates.py"
       - "pipeline_contracts/scientific_planning/structure_sources/lattice_reference.py"
       - "pipeline_contracts/model_plugins/structure/operation_policy.py"
@@ -14,6 +16,7 @@ on:
       - "docs/architecture/FINITE_CLUSTER_PARAMETER_ENGINE_1_0_0.md"
       - "docs/architecture/schemas/finite-cluster-parameter-candidate-set.schema.json"
       - "tests/scientific_planning/test_finite_cluster_parameter_engine.py"
+      - "tests/scientific_planning/test_modelrecipe_finite_cluster_integration.py"
       - "tests/scientific_planning/test_finite_cluster_candidates.py"
   workflow_dispatch:
 
@@ -40,6 +43,7 @@ jobs:
         run: |
           python -m pytest -q \
             tests/scientific_planning/test_finite_cluster_parameter_engine.py \
+            tests/scientific_planning/test_modelrecipe_finite_cluster_integration.py \
             tests/scientific_planning/test_finite_cluster_candidates.py \
             tests/scientific_planning/test_finite_cluster_operation_policy.py \
             tests/scientific_planning/structure_sources/test_lattice_reference.py
@@ -48,4 +52,7 @@ jobs:
         run: |
           python -m compileall -q \
             pipeline_contracts/scientific_planning/finite_cluster_parameter_engine.py \
-            tests/scientific_planning/test_finite_cluster_parameter_engine.py
+            pipeline_contracts/scientific_planning/model_recipe_finite_cluster_integration.py \
+            pipeline_contracts/scientific_planning/model_recipe_planner.py \
+            tests/scientific_planning/test_finite_cluster_parameter_engine.py \
+            tests/scientific_planning/test_modelrecipe_finite_cluster_integration.py

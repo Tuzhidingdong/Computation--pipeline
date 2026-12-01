@@ -282,7 +282,7 @@ def _semantic_evidence_sources(component_plan: Mapping[str, Any]) -> list[dict[s
     }
     excerpts: dict[str, list[str]] = {}
     allowed_tokens = (
-        "formula", "composition", "shape", "geometry", "cluster",
+        "formula", "composition", "shape", "cluster",
         "metal_core", "ligand", "fragment", "support", "scientific_role",
         "model_family", "constraint",
     )
@@ -496,7 +496,7 @@ def run_finite_cluster_parameter_pipeline(
             "resolver_status": resolution.get("status"),
             "candidate_ids": list(resolution.get("candidate_ids") or []),
             "candidate_selection_status": (
-                "APPROVED_SELECTION" if resolution.get("candidate_resolution", {}).get("selected_candidate_ids")
+                "APPROVED_SELECTION" if (resolution.get("candidate_resolution") or {}).get("selected_candidate_ids")
                 else "NOT_SELECTED"
             ),
             "builder_handoff": {
