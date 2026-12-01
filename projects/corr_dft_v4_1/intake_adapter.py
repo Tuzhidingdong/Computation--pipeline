@@ -535,17 +535,32 @@ def compile_v41_intake_generic(intake_path: str | Path, *, plan_version: str | N
         source_bytes = source.read_bytes()
         source_sha256 = _sha256_bytes(source_bytes)
         source_text = source_bytes.decode("utf-8-sig")
-        data = tomllib.loads(source_text)
-        if not isinstance(data, dict):
-            raise legacy.V41IntakeCompilationError("TOML document root must be a table")
-
         catalog_fields, catalog_document = legacy._catalog()
         line_index, assignments, table_lines = legacy._source_index(source_text)
         filtered_assignments = [
             (path, line) for path, line in assignments
             if path not in {"schema_pack_id", "schema_pack_version"}
         ]
+        # Preserve legacy duplicate-key and unknown-path diagnostics before tomllib.
         legacy._validate_keys(filtered_assignments, table_lines, catalog_fields)
+
+        data = tomllib.loads(source_text)
+        if not isinstance(data, dict):
+            raise legacy.V41IntakeCompilationError("TOML document root must be a table")
+
+        pending_records = data.get("pending_fields", [])
+        if isinstance(pending_records, list):
+            for pending in pending_records:
+                if not isinstance(pending, Mapping):
+                    continue
+                pending_path = pending.get("field_path", pending.get("path"))
+                if not isinstance(pending_path, str):
+                    continue
+                pending_value = legacy._get_path(data, pending_path)
+                if pending_value is not legacy._MISSING and not legacy._is_pending(pending_value):
+                    raise legacy.V41IntakeCompilationError(
+                        f"field {pending_path} has both a value and an explicit pending_fields record"
+                    )
 
         # Validate the original legacy evidence references before translating IDs.
         legacy_evidence_ids: dict[str, str] = {}
@@ -631,13 +646,27 @@ def compile_v41_intake_generic(intake_path: str | Path, *, plan_version: str | N
         with tempfile.TemporaryDirectory(prefix="corr-v41-intake-") as temporary:
             temporary_path = Path(temporary) / source.name
             temporary_path.write_text(prepared_source, encoding="utf-8", newline="")
-            generic_result = compile_intake(
-                temporary_path,
-                schema_pack=pack,
-                profile=generic_profile,
-                adapter=registered_adapter,
-                plan_version=plan_version,
-            )
+            try:
+                generic_result = compile_intake(
+                    temporary_path,
+                    schema_pack=pack,
+                    profile=generic_profile,
+                    adapter=registered_adapter,
+                    plan_version=plan_version,
+                )
+            except IntakeCompilationError as exc:
+                message = str(exc)
+                if line_offset:
+                    message = re.sub(
+                        r"at line (\\d+)",
+                        lambda match: f"at line {max(1, int(match.group(1)) - line_offset)}",
+                        message,
+                    )
+                message = message.replace(
+                    "both a populated value and an explicit pending_fields record",
+                    "both a value and an explicit pending_fields record",
+                )
+                raise legacy.V41IntakeCompilationError(message) from exc
 
         manifest = deepcopy(generic_result.manifest)
         manifest.pop("confirmed_resolutions", None)
@@ -694,13 +723,17 @@ def compile_v41_intake_generic(intake_path: str | Path, *, plan_version: str | N
         # The generic compiler deliberately skips top-level identity metadata;
         # restore their exact historical owner evidence/claim representation.
         for item in manifest.get("evidence", []):
-            if isinstance(item, dict) and item.get("field_path") in evidence_ids:
-                item["evidence_id"] = evidence_ids[item["field_path"]]
+            if not isinstance(item, dict):
+                continue
+            path = item.get("field_path")
+            if isinstance(path, str) and path in catalog_fields:
+                evidence_ids.setdefault(path, legacy._evidence_id(path))
+                item["evidence_id"] = evidence_ids[path]
                 item["source_sha256"] = source_sha256
                 if isinstance(item.get("source"), dict):
                     item["source"]["file"] = source.name
                     item["source"]["record"] = (
-                        f"line={item['source'].get('line')};field={item['field_path']}"
+                        f"line={item['source'].get('line')};field={path}"
                     )
         for claim in claims:
             path = claim.get("field_path")
