@@ -449,9 +449,16 @@ def test_generic_compiler_accepts_second_pack_and_preserves_existing_manifest_co
     pack_path = SYNTHETIC / "schema_pack.json"
     intake_path = SYNTHETIC / "owner_intake.toml"
     profile = _read_json(SYNTHETIC / "project_profile.json")
+    schema_validation = pytest.importorskip("pipeline_contracts.intake.schema_validation")
+    pack_document = _read_json(pack_path)
+    assert schema_validation.validate_schema_pack(pack_document) == ()
+    assert pack_document["schema_pack_id"] == "synthetic.scalar-grid-metadata"
+    import tomllib
+    intake_metadata = tomllib.loads(intake_path.read_text(encoding="utf-8"))
+    assert intake_metadata["schema_pack_id"] == pack_document["schema_pack_id"]
     pack = loader(pack_path)
     assert pack.schema_format_version == "1.0.0"
-    assert pack.schema_pack_id == "synthetic.scalar_grid_metadata"
+    assert pack.schema_pack_id == "synthetic.scalar-grid-metadata"
     assert pack.schema_pack_version == "0.1.0"
     assert {item.field_path for item in pack.fields} == {
         "task.kind", "task.label", "task.review_note", "task.required_checkpoint",
@@ -480,7 +487,11 @@ def test_generic_compiler_accepts_second_pack_and_preserves_existing_manifest_co
     reconciliation = {item["field"]: item for item in manifest["profile_reconciliation"]}
     assert reconciliation["task.label"]["status"] == "conflict"
     assert reconciliation["task.profile_tag"]["status"] == "profile_only"
-    assert reconciliation["task.profile_tag"]["profile_value"].startswith("SYNTHETIC_TEST:")
+    profile_only = reconciliation["task.profile_tag"]
+    assert len(profile_only["scoped_reconciliation"]) == 1
+    assert profile_only["scoped_reconciliation"][0]["profile_values"] == [
+        "SYNTHETIC_TEST: profile-only tag; never an owner claim"
+    ]
     pending = manifest.get("unresolved_structured_fields", [])
     review_note = next(item for item in pending if item.get("field_path") == "task.review_note")
     assert review_note["missing_behavior"] == "pending"
