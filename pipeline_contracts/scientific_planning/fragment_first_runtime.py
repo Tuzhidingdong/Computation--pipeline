@@ -58,6 +58,7 @@ OUTPUTS = {
     "validate_candidate_geometry": ("geometry_reports", "validation_report_collection", "application/vnd.pipeline.validation-report-collection+json"),
     "validate_candidate_topology": ("topology_reports", "validation_report_collection", "application/vnd.pipeline.validation-report-collection+json"),
     "cluster_topology_consistent_candidates": ("candidate_clusters", "candidate_cluster_collection", "application/vnd.pipeline.candidate-cluster-collection+json"),
+    "package_review_candidates": ("review_packages", "review_candidate_package_collection", "application/vnd.pipeline.review-candidate-package-collection+json"),
 }
 
 
@@ -1605,6 +1606,9 @@ def _search(arguments: Mapping[str, Any], output_dir: str | Path, calculator_fac
             for item in search_reports
         ],
         "calculator_capability_ref": dict(capability_ref),
+        "topology": dict(topology),
+        "cluster_rmsd_threshold_angstrom": float(config["cluster_rmsd_threshold_angstrom"]),
+        "source_evidence_refs": list(topology.get("source_evidence_refs") or []),
         "scientific_approval": False,
     }
     provenance = {
@@ -1670,6 +1674,10 @@ def _optimise_readback(arguments: Mapping[str, Any], output_dir: str | Path) -> 
         "schema_version": "1.0.0",
         "candidate_structures": optimized,
         "candidate_count": len(optimized),
+        "topology": payload_in.get("topology"),
+        "calculator_capability_ref": payload_in.get("calculator_capability_ref"),
+        "source_evidence_refs": payload_in.get("source_evidence_refs") or [],
+        "cluster_rmsd_threshold_angstrom": payload_in.get("cluster_rmsd_threshold_angstrom"),
         "optimization_semantics": "read-back/normalization only; the only local relaxation is ASE QuasiNewton invoked inside the pinned PR #86 MinimaHopping provider",
     }
     search_sha = str(source_ref.get("sha256") or "")
