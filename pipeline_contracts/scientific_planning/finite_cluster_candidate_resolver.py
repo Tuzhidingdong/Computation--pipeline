@@ -410,14 +410,45 @@ def _verify_candidate_set(
         raise FiniteClusterResolverAdapterError("CandidateSet parent SHA-256 mismatch")
 
     source = _obj(item.get("source_composition"), "candidate_set.source_composition")
+    if set(source) != {
+        "scope", "formula_literal", "normalized_formula", "normalized_composition",
+        "total_atom_count", "element", "ordered_elements", "is_alloy",
+        "source_sha256", "source_location", "source_evidence_ref", "parser",
+    }:
+        raise FiniteClusterResolverAdapterError("CandidateSet source_composition fields do not match v1.0.0")
     source_ref = _validate_evidence(source.get("source_evidence_ref"), "candidate_set.source_composition.source_evidence_ref")
+    parser = _obj(source.get("parser"), "candidate_set.source_composition.parser")
     if (
-        source.get("scope") != "cluster"
+        set(parser) != {"name", "element_validator", "version", "strict"}
+        or parser.get("name") != "pymatgen.core.Composition"
+        or parser.get("element_validator") != "pymatgen.core.Element"
+        or not isinstance(parser.get("version"), str) or not parser.get("version")
+        or parser.get("strict") is not True
+    ):
+        raise FiniteClusterResolverAdapterError("CandidateSet formula parser provenance is invalid")
+    composition = item.get("composition")
+    atom_count = item.get("requested_atom_count")
+    if (
+        not isinstance(composition, Mapping) or not composition
+        or any(
+            not isinstance(element, str) or not element
+            or not isinstance(count, int) or isinstance(count, bool) or count <= 0
+            for element, count in composition.items()
+        )
+        or not isinstance(atom_count, int) or isinstance(atom_count, bool)
+        or atom_count <= 0 or sum(composition.values()) != atom_count
+        or source.get("scope") != "cluster"
+        or source.get("formula_literal") != item.get("formula")
         or source.get("source_sha256") != source_ref.get("source_sha256")
         or source.get("source_location") != source_ref.get("locator")
-        or source.get("total_atom_count") != item.get("requested_atom_count")
+        or source.get("total_atom_count") != atom_count
         or source.get("normalized_formula") != item.get("formula")
-        or source.get("normalized_composition") != item.get("composition")
+        or source.get("normalized_composition") != composition
+        or source.get("element") != item.get("element")
+        or source.get("ordered_elements") != item.get("ordered_elements")
+        or item.get("ordered_elements") != sorted(composition)
+        or item.get("element") != (next(iter(composition)) if len(composition) == 1 else None)
+        or item.get("ordered_elements") != [item.get("element")]
     ):
         raise FiniteClusterResolverAdapterError("CandidateSet composition/source identity is inconsistent")
 
@@ -478,6 +509,22 @@ def _verify_candidate_set(
     formula = item.get("formula")
     atom_count = item.get("requested_atom_count")
     generation = _obj(item.get("generation"), "candidate_set.generation")
+    if (
+        set(generation) != {
+            "generator_id", "generator_version", "ase_version", "pymatgen_version",
+            "deterministic", "constructor_calls", "candidate_count", "truncated",
+            "limits", "wulff_evidence_ids",
+        }
+        or generation.get("generator_id") != "pipeline.finite_cluster_ase_candidates"
+        or generation.get("deterministic") is not True
+        or generation.get("truncated") is not False
+        or not isinstance(generation.get("generator_version"), str)
+        or not generation.get("generator_version")
+        or not isinstance(generation.get("ase_version"), str)
+        or not generation.get("ase_version")
+        or generation.get("limits") != item.get("limits")
+    ):
+        raise FiniteClusterResolverAdapterError("CandidateSet generation provenance is unsupported, truncated or inconsistent")
     for index, raw in enumerate(candidates):
         candidate = deepcopy(dict(_obj(raw, f"candidate_set.geometry_candidates[{index}]")))
         candidate_id = _text(candidate.get("candidate_id"), f"candidate[{index}].candidate_id")
@@ -621,8 +668,17 @@ def _verify_candidate_set(
             "candidate_id": candidate_id, "content": content, "content_sha256": digest,
         })
 
-    if generation.get("candidate_count") != len(candidates):
-        raise FiniteClusterResolverAdapterError("CandidateSet generation.candidate_count is inconsistent")
+    wulff_refs = generation.get("wulff_evidence_ids")
+    if (
+        generation.get("candidate_count") != len(candidates)
+        or not isinstance(generation.get("constructor_calls"), int)
+        or isinstance(generation.get("constructor_calls"), bool)
+        or generation["constructor_calls"] < len(candidates)
+        or not isinstance(wulff_refs, list)
+        or len(wulff_refs) != len(set(wulff_refs))
+        or not set(wulff_refs).issubset(evidence_by_id)
+    ):
+        raise FiniteClusterResolverAdapterError("CandidateSet generation counts or Wulff EvidenceRefs are inconsistent")
     expected_status = (
         "CANDIDATES_READY_SHAPE_CONSTRAINED" if explicit_shape is not None
         else "CANDIDATES_READY_SHAPE_UNRESOLVED"
