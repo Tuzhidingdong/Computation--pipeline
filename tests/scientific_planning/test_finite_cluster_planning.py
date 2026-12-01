@@ -33,7 +33,7 @@ FORMULA_EVIDENCE = {
     "source_type": "document",
     "source_uri": "SYNTHETIC_TEST-intake.toml",
     "source_sha256": DOCX_SHA,
-    "locator": {"kind": "line", "value": "systems.Cu-20.cluster.formula:4"},
+    "locator": {"kind": "paragraph", "value": "word/document.xml#paragraph=4"},
     "scope": "SYNTHETIC_TEST ONLY",
 }
 
@@ -74,18 +74,23 @@ def _secondary_docx_source_summary(
 
 def _semantic_context(*, target_evidence=None, target_family="FINITE_CLUSTER"):
     target_evidence = deepcopy(target_evidence or FORMULA_EVIDENCE)
+    primary_source_type = target_evidence.get("source_type", "document")
+    if primary_source_type not in {"document", "owner_intake"}:
+        primary_source_type = "document"
+    primary_source_sha = (
+        target_evidence["source_sha256"]
+        if target_evidence.get("source_type", "document") in {"document", "owner_intake"}
+        else DOCX_SHA
+    )
     inventory = {
         "schema_version": "structure-inventory/v1",
         "project_id": "SYNTHETIC_TEST-project",
         "project_run_id": "SYNTHETIC_TEST-run",
         "provenance": {
             "manifest_sha256": MANIFEST_SHA,
-            "frozen_docx_sha256": (
-                target_evidence["source_sha256"]
-                if target_evidence.get("source_type", "document") == "document" else None
-            ),
-            "source_document_sha256": target_evidence["source_sha256"],
-            "source_type": target_evidence.get("source_type", "document"),
+            "frozen_docx_sha256": primary_source_sha if primary_source_type == "document" else None,
+            "source_document_sha256": primary_source_sha,
+            "source_type": primary_source_type,
             "project_profile_sha256": PROFILE_SHA,
             "project_profile_source": "Manifest.profile_overlay.values",
             "task1_planning_input_sha256": "d" * 64,
@@ -131,7 +136,12 @@ def _semantic_context(*, target_evidence=None, target_family="FINITE_CLUSTER"):
 
 def _planning_input(*, evidence=FORMULA_EVIDENCE, field="systems.Cu-20.cluster.formula",
                     value="Cu13", status="user_confirmed"):
-    source_type = evidence.get("source_type", "document")
+    evidence_source_type = evidence.get("source_type", "document")
+    source_type = (
+        evidence_source_type
+        if evidence_source_type in {"owner_intake", "document"}
+        else "document"
+    )
     source_uri = evidence["source_uri"]
     source_sha = evidence["source_sha256"]
     source_record = (
@@ -139,6 +149,11 @@ def _planning_input(*, evidence=FORMULA_EVIDENCE, field="systems.Cu-20.cluster.f
         if source_type == "owner_intake"
         else {"file_name": source_uri}
     )
+    primary_source = {
+        "source_type": source_type,
+        "source_uri": source_uri,
+        "source_sha256": source_sha,
+    }
     return {
         "schema_version": "manifest-planning-input/v1",
         "project": {
@@ -156,7 +171,7 @@ def _planning_input(*, evidence=FORMULA_EVIDENCE, field="systems.Cu-20.cluster.f
             "source_type": source_type,
             "source_document": source_record if source_type == "document" else {},
             "intake_source": source_record if source_type == "owner_intake" else {},
-            "evidence_sources": [_primary_source_summary(evidence)],
+            "evidence_sources": [_primary_source_summary(primary_source)],
         },
         "systems": [],
         "model_requirements": [{
