@@ -204,6 +204,7 @@ def test_cif_explicit_bond_loop_preserves_labels_coordinates_cell_and_occupancy(
     }
     result = extract_fragment_records([source], [request], component_plan=plan)
     assert result.status == "EXTRACTED", result.issues
+    assert not any(issue.code == "AMBIGUOUS_ALTERNATE_SITE" for issue in result.issues)
     record = result.fragment_records[0]
     assert record["atom_ids"] == ["O1", "C1"]
     assert record["connectivity_status"] == "EXPLICIT"
