@@ -151,7 +151,12 @@ def _validate_build_request(build_request: Mapping[str, Any]) -> dict[str, Any]:
     resolver_hashes = (selection.get("provenance") or {}).get("candidate_content_sha256")
     if not isinstance(resolver_hashes, Mapping) or resolver_hashes.get(selected_id) != candidate.get("candidate_sha256"):
         raise ValueError("Resolver did not pin the selected candidate content SHA")
-    if candidate.get("composition") != {"Cu": 13} or candidate.get("geometry_family") != "icosahedron":
+    composition_hypothesis = candidate.get("composition_hypothesis")
+    if (
+        composition_hypothesis != {"Cu": 13}
+        or candidate.get("atom_count") != 13
+        or candidate.get("geometry_family") != "icosahedron"
+    ):
         raise ValueError("the production Builder DAG currently supports only the verified Cu13 icosahedron scope")
     if candidate.get("constructor") != "ase.cluster.Icosahedron":
         raise ValueError("selected candidate does not name the verified ASE Cu13 icosahedron constructor")
@@ -315,7 +320,7 @@ def run_selected_finite_cluster_builder_dag(
             "geometry_type": candidate.get("geometry_family"),
             "constructor": candidate.get("constructor"),
         },
-        "composition": deepcopy(candidate.get("composition")),
+        "composition": deepcopy(candidate.get("composition_hypothesis")),
         "topology": None,
         "electronic_state": {"charge": None, "multiplicity": None, "spin_label": None},
         "construction_steps": [prepare_step, builder_step],
