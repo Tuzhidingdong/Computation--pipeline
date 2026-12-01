@@ -29,7 +29,8 @@
             "approved_policy",
             "experiment",
             "database",
-            "other"
+            "other",
+            "owner_intake"
           ]
         },
         "source_uri": {
@@ -57,7 +58,8 @@
                 "file",
                 "uri",
                 "fixture",
-                "other"
+                "other",
+                "line"
               ]
             },
             "value": {
