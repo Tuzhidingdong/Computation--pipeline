@@ -238,7 +238,8 @@ def test_registry_keeps_legacy_generic_builder_invocation_compatible_without_adv
         output_dir=tmp_path,
     )
     assert result["status"] == "STRUCTURE_BUILT_FOR_REVIEW", result
-    assert Path(result["output_record"]["path"]).is_file()
+    assert (tmp_path / "ase_finite_metal_cluster.extxyz").is_file()
+    assert result["artifacts"]
 
 
 def test_builder_and_validator_descriptors_share_registered_receipt_contract():
