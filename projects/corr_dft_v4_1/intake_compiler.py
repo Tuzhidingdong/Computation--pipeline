@@ -344,7 +344,10 @@ def _context_for(path: str) -> dict[str, Any]:
     context: dict[str, Any] = {}
     if len(parts) > 1 and parts[0] == "systems":
         context["system_id"] = parts[1]
-        if len(parts) > 2:
+        # The third path segment is a model only for nested model fields.
+        # A direct systems.<system_id>.system_id field is the fixed scope
+        # identity itself, not a model named "system_id".
+        if len(parts) > 3:
             context["model_id"] = parts[2]
     elif len(parts) > 1 and parts[0] in {"tasks", "resources"}:
         context["work_package"] = parts[1]
