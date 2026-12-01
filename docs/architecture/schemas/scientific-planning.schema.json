@@ -1422,6 +1422,10 @@
             "$ref": "#/$defs/ObjectRef"
           },
           "minItems": 0
+        },
+        "project_run_id": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "additionalProperties": false,
@@ -1456,7 +1460,10 @@
                   ]
                 }
               }
-            }
+            },
+            "required": [
+              "project_run_id"
+            ]
           }
         }
       ]
