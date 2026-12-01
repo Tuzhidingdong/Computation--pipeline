@@ -1,0 +1,75 @@
+{
+  "issue": "Tuzhidingdong/Computation--pipeline#150",
+  "pr": 149,
+  "branch": "feat/generic-intake-cli-20261201",
+  "head": "a4670cc50aabef1ee1fce10742031887201f6a79",
+  "base": "6599d4375b41fad741a10ea8ddbae15a86c27925",
+  "role": "tester_only_no_source_edit",
+  "environment": {
+    "python": "3.12.4",
+    "os": "Windows 10 build 19044"
+  },
+  "commands": {
+    "focused": {
+      "failed_nodes": [
+        "FAILED tests/intake_generalization/test_intake_cli.py::test_generate_template_is_deterministic_and_parses_as_toml"
+      ],
+      "summary": "1 failed, 9 passed in 0.36s"
+    },
+    "legacy_nodes": {
+      "failed_nodes": [],
+      "summary": "3 passed in 0.42s"
+    },
+    "broader": {
+      "failed_nodes": [
+        "FAILED tests/intake_generalization/test_intake_cli.py::test_generate_template_is_deterministic_and_parses_as_toml"
+      ],
+      "summary": "1 failed, 86 passed in 1.42s"
+    },
+    "full": {
+      "failed_nodes": [
+        "FAILED tests/intake_generalization/test_intake_cli.py::test_generate_template_is_deterministic_and_parses_as_toml",
+        "FAILED tests/model_plugins/structure/test_structure_plugins.py::RealPackmolEndToEndTests::test_real_packmol_generates_hash_pinned_explicit_solvent_box",
+        "FAILED tests/test_literature_acquisition.py::test_source_package_registration_e2e_marks_mock_artifacts_and_links_evidence",
+        "FAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_json_serialization_failure_keeps_in_memory_result_without_fake_output",
+        "FAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_reader_unavailable_is_returned_as_failed_analysis_run",
+        "FAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_registration_failure_keeps_written_file_but_no_fake_artifact",
+        "FAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_resolver_registration_analysis_run_and_evidence_form_complete_chain",
+        "FAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_unsupported_format_is_preserved_as_failed_reader_status",
+        "FAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_validated_only_reader_result_is_registered_as_partial_parse",
+        "FAILED tests/test_real_workflow.py::RealWorkflowArtifactLifecycleTests::test_fake_real_adapter_completes_geo_opt_energy_with_real_artifact_references",
+        "FAILED tests/test_real_workflow.py::RealWorkflowArtifactLifecycleTests::test_real_workflow_resumes_known_job_id_without_second_submission",
+        "FAILED tests/test_scientific_planning_e2e.py::ScientificPlanningE2ETests::test_e2e_3_real_packmol_and_ase_idpp_preserve_states_and_artifact_sha",
+        "FAILED tests/test_scientific_planning_e2e.py::TestScientificReasoningVerticalSliceE2E::test_project_run_research_dossier_approval_child_t1_handoff_fails_closed_without_sibling_adapter",
+        "FAILED tests/test_scientific_reasoning_engine.py::LiteratureEngineMockEndToEndTests::test_end_to_end_research_dossier_keeps_support_and_challenge_pending",
+        "FAILED tests/test_scientific_reasoning_engine.py::UpstreamIntegrationSafetyTests::test_selected_skill_assets_are_hash_verified",
+        "FAILED tests/test_workflow.py::WorkflowTests::test_failed_permanent_task_is_not_retried_by_ordinary_resume",
+        "FAILED tests/test_workflow.py::WorkflowTests::test_infrastructure_failure_is_distinct_and_not_retried_by_resume",
+        "FAILED tests/test_workflow.py::WorkflowTests::test_missing_real_adapter_is_not_silently_mocked",
+        "FAILED tests/test_workflow.py::WorkflowTests::test_retry_wait_is_not_retried_by_ordinary_resume",
+        "FAILED tests/test_workflow.py::WorkflowTests::test_scheduler_completed_with_nonzero_application_exit_is_failure",
+        "FAILED tests/test_workflow.py::WorkflowTests::test_submission_intent_and_job_id_are_durable_before_polling"
+      ],
+      "summary": null
+    },
+    "compileall": {
+      "exit_code": 0
+    }
+  },
+  "cli": {
+    "generate_intake_template_exit": 0,
+    "compile_intake_exit": 0,
+    "generated_toml_sha256": "a339a1b34d8ddea9ca3e676b7cac6916e7560cfc68cdeeb935e76bd7128424b2",
+    "declared_template_sha256": "a0600968c695b2e111bed5b9563d93a39ba45f319f909efcfb03d7f98ca7096d",
+    "manifest_sha256": "add55467cd65a4fe4f2818232980adf2ba6b811957ba0cd0e0160c913eba4f04",
+    "manifest_status": "NEEDS_REVIEW",
+    "help_all_exit_zero": true
+  },
+  "defect": {
+    "title": "template_sha256 mismatch on Windows: CLI hashes LF-normalized text but writes CRLF file",
+    "test": "tests/intake_generalization/test_intake_cli.py::test_generate_template_is_deterministic_and_parses_as_toml",
+    "expected": "a339a1b34d8ddea9ca3e676b7cac6916e7560cfc68cdeeb935e76bd7128424b2 (actual file bytes)",
+    "actual_stdout_json": "a0600968c695b2e111bed5b9563d93a39ba45f319f909efcfb03d7f98ca7096d",
+    "generated_file_crlf": 82
+  }
+}

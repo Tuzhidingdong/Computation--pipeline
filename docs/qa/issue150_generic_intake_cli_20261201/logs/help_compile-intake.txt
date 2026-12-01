@@ -1,0 +1,38 @@
+﻿usage: computation-pipeline compile-intake [-h] --schema-pack-id
+                                           SCHEMA_PACK_ID
+                                           --schema-pack-version
+                                           SCHEMA_PACK_VERSION
+                                           [--schema-pack-dir SCHEMA_PACK_DIR]
+                                           [--project-profile PROJECT_PROFILE]
+                                           [--profile-version PROFILE_VERSION]
+                                           [--adapter-id ADAPTER_ID]
+                                           [--plan-version PLAN_VERSION]
+                                           --output OUTPUT
+                                           intake_file
+
+positional arguments:
+  intake_file
+
+options:
+  -h, --help            show this help message and exit
+  --schema-pack-id SCHEMA_PACK_ID
+                        exact registered Task Schema Pack ID
+  --schema-pack-version SCHEMA_PACK_VERSION
+                        exact registered Task Schema Pack version; no latest
+                        fallback
+  --schema-pack-dir SCHEMA_PACK_DIR
+                        directory containing validated *.schema-pack.json
+                        files (default: the package's built-in schema
+                        registry)
+  --project-profile PROJECT_PROFILE
+                        JSON Project Profile file; values remain separate from
+                        owner Intake
+  --profile-version PROFILE_VERSION
+                        exact Project Profile version; required whenever
+                        --project-profile is supplied
+  --adapter-id ADAPTER_ID
+                        exact ID of an adapter already registered by the
+                        embedding application
+  --plan-version PLAN_VERSION
+  --output OUTPUT
+

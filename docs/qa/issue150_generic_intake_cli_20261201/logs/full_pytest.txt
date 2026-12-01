@@ -1,0 +1,1518 @@
+﻿python.exe : D:\Anaconda\Lib\site-packages\pytest_asyncio\plugin.py:300: PytestDeprecationWarning: The configuration op
+tion "asyncio_default_fixture_loop_scope" is unset.
+所在位置 行:1 字符: 133
++ ... :TEMP='C:\t'; $env:TMP='C:\t'; $t=(& python -m pytest -q 2>&1 | Out-S ...
++                                        ~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (D:\Anaconda\Lib...cope" is unset.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+The event loop scope for asynchronous fixtures will default to the "fixture" caching scope. Future versions of pytest-a
+syncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope ex
+plicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "modu
+le", "package", "session"
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+...................................F..................................s............F.......................................... [ 23%]
+.......................................................... [ 34%]
+.................................................................... [ 47%]
+...........................................................F...... [ 59%]
+.............................................................F.....FFFFF [ 73%]
+..ss...............F...F................ [ 80%]
+..........F..F......................F........F.......................... [ 94%]
+..................F..F.F...F.FF                                          [100%]
+================================== FAILURES ===================================
+_________ test_generate_template_is_deterministic_and_parses_as_toml __________
+
+cli_fixture = {'registry_dir': WindowsPath('C:/t/pytest-of-Wangchunli/pytest-36/test_generate_template_is_dete0/schema-packs'), 'pac...l/outputs/cp_issue150_20261201/src/tests/fixtures/intake_generalization/synthetic_scalar_grid/owner_intake.toml'), ...}
+capsys = <_pytest.capture.CaptureFixture object at 0x000002CD58FD6390>
+
+    def test_generate_template_is_deterministic_and_parses_as_toml(cli_fixture, capsys):
+        first = cli_fixture["tmp_path"] / "generated-one.toml"
+        second = cli_fixture["tmp_path"] / "generated-two.toml"
+        common = [
+            "generate-intake-template",
+            *_pack_args(cli_fixture),
+            "--project-profile", str(cli_fixture["profile"]),
+            "--profile-version", "0.1.0",
+        ]
+    
+        assert main([*common, "--output", str(first)]) == 0
+        first_payload = json.loads(capsys.readouterr().out)
+        assert first_payload["valid"] is True
+        assert first_payload["schema_pack_id"] == cli_fixture["pack_id"]
+        assert first_payload["schema_pack_version"] == cli_fixture["pack_version"]
+        assert first_payload["profile_version"] == "0.1.0"
+>       assert first_payload["template_sha256"] == hashlib.sha256(first.read_bytes()).hexdigest()
+E       AssertionError: assert 'a0600968c695...3d7f98ca7096d' == 'a339a1b34d8d...76bd7128424b2'
+E         
+E         - a339a1b34d8ddea9ca3e676b7cac6916e7560cfc68cdeeb935e76bd7128424b2
+E         + a0600968c695b2e111bed5b9563d93a39ba45f319f909efcfb03d7f98ca7096d
+
+tests\intake_generalization\test_intake_cli.py:103: AssertionError
+_ RealPackmolEndToEndTests.test_real_packmol_generates_hash_pinned_explicit_solvent_box _
+
+self = <model_plugins.structure.test_structure_plugins.RealPackmolEndToEndTests testMethod=test_real_packmol_generates_hash_pinned_explicit_solvent_box>
+
+    def test_real_packmol_generates_hash_pinned_explicit_solvent_box(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            solute_atoms = Atoms("C", positions=[[7.0, 7.0, 7.0]])
+            water_atoms = Atoms(
+                "OH2",
+                positions=[[0.0, 0.0, 0.0], [0.9572, 0.0, 0.0], [-0.239987, 0.927297, 0.0]],
+            )
+            argon_atoms = Atoms("Ar", positions=[[0.0, 0.0, 0.0]])
+            solute = with_artifact_identity(
+                write_xyz(root / "solute.xyz", solute_atoms), "data-analysis:solute:real-packmol"
+            )
+            water = with_artifact_identity(
+                write_xyz(root / "water.xyz", water_atoms), "data-analysis:solvent:water:real-packmol"
+            )
+            argon = with_artifact_identity(
+                write_xyz(root / "argon.xyz", argon_atoms), "data-analysis:solvent:argon:real-packmol"
+            )
+            output = root / "packmol-output"
+            recipe = {
+                "solute": solute,
+                "solvents": [
+                    {"id": "water", "count": 4, **water},
+                    {"id": "argon", "count": 2, **argon},
+                ],
+                "box": {
+                    "bounds_angstrom": [[0, 0, 0], [14, 14, 14]],
+                    "pbc": [True, True, True],
+                },
+                "distance_tolerance_angstrom": 1.2,
+                "random_seed": 20261128,
+                "output_format": "extxyz",
+                "validation": {
+                    "minimum_inter_molecular_distance_angstrom": 0.6,
+                },
+            }
+            result = build_explicit_solvent_box(
+                recipe,
+                output,
+                packmol_executable=self.packmol_executable,
+            )
+>           self.assertEqual(result["status"], "VALIDATED_INITIAL_STRUCTURE", result)
+E           AssertionError: 'PACKING_FAILED' != 'VALIDATED_INITIAL_STRUCTURE'
+E           - PACKING_FAILED
+E           + VALIDATED_INITIAL_STRUCTURE
+E            : {'schema_version': '1.0.0', 'plugin': 'explicit_solvent_packmol', 'status': 'PACKING_FAILED', 'packmol_returncode': 0, 'packmol_version': {'version': '18.169', 'package_version': 'not-installed', 'probe': {'command': ['D:\\Multiwfn_3.8_dev_bin_Win64\\packmol.EXE', '--version'], 'returncode': 0, 'output': '################################################################################\n\n PACKMOL - Packing optimization for the automated generation of\n starting configurations for molecular dynamics simulations.\n \n                                                              Version 18.169 \n\n################################################################################\n\n  Packmol must be run with: packmol < inputfile.inp \n\n  Userguide at: www.ime.unicamp.br/~martinez/packmol \n\n  Reading input file... (Control-C aborts)\n\n  WARNING: File type not (correctly?) specified, using PDB\n  Seed for random number generator:      1234567\n  ERROR: Output file not (correctly?) specified.'}}, 'random_seed': 20261128, 'source_inputs': [{'role': 'solute', 'path': 'C:/t/tmpodu5q_sk/packmol-output/inputs/source_00_solute.xyz', 'sha256': 'cc999b5891e1862b7d88e56d4dc34eb24fddc23635f884b446d643aca44be4a5', 'size_bytes': 78, 'artifact_id': 'data-analysis:solute:real-packmol', 'artifact_sha256': 'cc999b5891e1862b7d88e56d4dc34eb24fddc23635f884b446d643aca44be4a5'}, {'role': 'solvents[0]', 'path': 'C:/t/tmpodu5q_sk/packmol-output/inputs/source_01_solvents_0.xyz', 'sha256': '9a6c343f662b721a87c014dc83af57a5d761683f242faa5389ce5cd4c5ce6095', 'size_bytes': 224, 'artifact_id': 'data-analysis:solvent:water:real-packmol', 'artifact_sha256': '9a6c343f662b721a87c014dc83af57a5d761683f242faa5389ce5cd4c5ce6095'}, {'role': 'solvents[1]', 'path': 'C:/t/tmpodu5q_sk/packmol-output/inputs/source_02_solvents_1.xyz', 'sha256': 'ddb0f754244640d834be01be1d32dde435746bdf42cbf3e029395e7100dd0b06', 'size_bytes': 78, 'artifact_id': 'data-analysis:solvent:argon:real-packmol', 'artifact_sha256': 'ddb0f754244640d834be01be1d32dde435746bdf42cbf3e029395e7100dd0b06'}], 'provenance': {'source_artifacts': [{'role': 'solute', 'artifact_id': 'data-analysis:solute:real-packmol', 'artifact_sha256': 'cc999b5891e1862b7d88e56d4dc34eb24fddc23635f884b446d643aca44be4a5'}, {'role': 'solvents[0]', 'artifact_id': 'data-analysis:solvent:water:real-packmol', 'artifact_sha256': '9a6c343f662b721a87c014dc83af57a5d761683f242faa5389ce5cd4c5ce6095'}, {'role': 'solvents[1]', 'artifact_id': 'data-analysis:solvent:argon:real-packmol', 'artifact_sha256': 'ddb0f754244640d834be01be1d32dde435746bdf42cbf3e029395e7100dd0b06'}]}, 'artifacts': [{'path': 'packmol.inp', 'size_bytes': 426, 'sha256': 'a82de036baa2864258cac3a2a234c68a06d82d0c25d89e5094eb65958fba0e7f'}, {'path': 'packmol.log', 'size_bytes': 701, 'sha256': 'fccd2d43fb7b8012a5439ed0dc9f760898ecef728d8788c4e6592fc41a4116cf'}]}
+
+tests\model_plugins\structure\test_structure_plugins.py:378: AssertionError
+_ test_source_package_registration_e2e_marks_mock_artifacts_and_links_evidence _
+
+tmp_path = WindowsPath('C:/t/pytest-of-Wangchunli/pytest-36/test_source_package_registrati0')
+
+    def test_source_package_registration_e2e_marks_mock_artifacts_and_links_evidence(tmp_path):
+        from pipeline_contracts.literature_acquisition.acquisition_service import LiteratureAcquisitionService
+    
+        main = _pdf(tmp_path / "main.pdf", figure=True)
+        si = _pdf(tmp_path / "support.pdf", "Supporting Information Figure S1. Supplementary method.")
+        api = _MockDataAnalysis(tmp_path / "data-analysis-project" / "artifacts")
+    
+        class _Session:
+            def __init__(self, *args, **kwargs):
+                self.args = args
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def get_proxy_base(self, publisher_key, *, resource_id=None, portal_url=None):
+                assert resource_id == 123
+                assert portal_url == "https://vpn.example"
+                return "https://vpn.example/https/redacted/"
+    
+        class _Harvester:
+            def __init__(self, output_dir):
+                self.output_dir = output_dir
+            def acquire(self, target, publisher_key, vpn, publisher_base):
+                return {
+                    "status": "FULL_TEXT_PLUS_SI", "doi": target["doi"],
+                    "publisher": publisher_key, "main_pdf": str(main),
+                    "main_pdf_page_count": 1, "si_file": str(si),
+                    "si_available": True, "si_content_type": "PDF",
+                    "source_url": "https://www.elsevier.com/article/public",
+                    "acquired_at": "2026-11-28T00:00:00+00:00",
+                    "main_file": {"sha256": hashlib.sha256(main.read_bytes()).hexdigest()},
+                    "si_file_metadata": {"sha256": hashlib.sha256(si.read_bytes()).hexdigest()},
+                    "diagnostics": [], "method": "mock-publisher-contract",
+                }
+    
+        formats = {
+            "pdf": "mock/pdf", "json": "mock/json", "markdown": "mock/markdown",
+            "zip": "mock/zip", "docx": "mock/docx", "image": "mock/image",
+            "csv": "mock/csv", "text": "mock/text", "binary": "mock/binary",
+        }
+        config = AcquisitionConfig.from_mapping({
+            "enabled": True, "output_dir": str(tmp_path / "acquisition"),
+            "cookie_dir": str(tmp_path / "cookies"),
+            "portal_url": "https://vpn.example",
+            "publisher_resource_ids": {"elsevier": 123},
+            "max_workers": 1, "min_delay_seconds": 0, "max_delay_seconds": 0,
+            "preprocessing_enabled": True, "grobid_enabled": False,
+            "artifact_format_ids": formats,
+        }, base_dir=tmp_path)
+        service = LiteratureAcquisitionService(
+            config, data_analysis_api=api,
+            data_analysis_project_root=tmp_path / "data-analysis-project",
+            session_factory=_Session, harvester_factory=_Harvester,
+            account_discoverer=lambda _: [{"account_id": "account-01", "cookie_file": "not-read-by-mock"}],
+            sleeper=lambda _: None, random_uniform=lambda low, high: 0,
+        )
+        report = service.acquire(
+            [{
+                "doi": "10.1016/j.mock.2026.1", "title": "Synthetic publisher paper",
+                "publisher": "Elsevier BV", "source_urls": ["https://www.sciencedirect.com/science/article/example"],
+            }],
+            run_root=tmp_path / "project-run",
+            context={"research_question": "Does SI support the supplementary mechanistic detail?"},
+            profile={}, enabled_override=True,
+            project_run_id="mock-project-run-01",
+        )
+>       assert report["status"] == "COMPLETE", json.dumps(report, ensure_ascii=False, default=str)
+E       AssertionError: {"schema_version": "1.0", "project_run_id": "mock-project-run-01", "created_at": "2026-12-01T01:57:39.760224+00:00", "source_repository": "Tuzhidingdong/chem-literature", "source_commit": "e099406adb689281c0337bcacc7868c3ccdbc438", "enabled": true, "configuration": {"enabled": true, "output_dir": "C:\\t\\pytest-of-Wangchunli\\pytest-36\\test_source_package_registrati0\\acquisition", "portal_configured": true, "publisher_resource_ids": {"elsevier": 123}, "browser_executable_configured": false, "browser_headless": true, "max_workers": 1, "delay_seconds": {"min": 0, "max": 0}, "max_consecutive_failures": 3, "cooldown_seconds": 120.0, "max_full_text_candidates": 20, "si_policy": "auto", "preprocessing_enabled": true, "grobid_enabled": false, "grobid_url_configured": true, "max_zip_member_bytes": 104857600, "max_zip_total_bytes": 536870912, "max_zip_members": 250, "max_download_bytes": 262144000, "artifact_format_ids_configured": ["binary", "csv", "docx", "image", "json", "markdown", "pdf", "text", "zip"]}, "publisher_support_matrix": [{"key": "elsevier", "label": "Elsevier / ScienceDirect", "resource_key": "elsevier", "supported": true, "method": "crossref_pii_cdp_render_print_pdf", "domains": ["sciencedirect.com", "elsevier.com", "ars.els-cdn.com"], "note": "Crossref DOI→PII, ScienceDirect DOM lazy-load/print CSS cleanup, CDP Page.printToPDF, MMC/SI discovery."}, {"key": "wiley", "label": "Wiley Online Library", "resource_key": "wiley", "supported": true, "method": "pdfdirect_and_downloadSupplement", "domains": ["onlinelibrary.wiley.com", "wiley.com"], "note": "Authenticated /doi/pdfdirect/{doi}?download=true and downloadSupplement link discovery."}, {"key": "iop_ecs", "label": "IOP Publishing / ECS", "resource_key": "iop_ecs", "supported": true, "method": "article_doi_pdf_endpoint", "domains": ["iopscience.iop.org", "publishings.iop.org", "ecsdl.org"], "note": "Authenticated /article/{doi}/pdf binary endpoint."}, {"key": "springer", "label": "SPRINGER", "resource_key": "springer", "supported": false, "method": "NOT_IMPLEMENTED", "domains": ["springer.com", "link.springer.com"], "note": "springer downloader is not implemented; no support is inferred from a WebVPN resource ID."}, {"key": "acs", "label": "ACS", "resource_key": "acs", "supported": false, "method": "NOT_IMPLEMENTED", "domains": ["acs.org", "pubs.acs.org"], "note": "acs downloader is not implemented; no support is inferred from a WebVPN resource ID."}, {"key": "rsc", "label": "RSC", "resource_key": "rsc", "supported": false, "method": "NOT_IMPLEMENTED", "domains": ["rsc.org", "pubs.rsc.org"], "note": "rsc downloader is not implemented; no support is inferred from a WebVPN resource ID."}, {"key": "nature", "label": "NATURE", "resource_key": "nature", "supported": false, "method": "NOT_IMPLEMENTED", "domains": ["nature.com"], "note": "nature downloader is not implemented; no support is inferred from a WebVPN resource ID."}, {"key": "science", "label": "SCIENCE", "resource_key": "science", "supported": false, "method": "NOT_IMPLEMENTED", "domains": ["science.org", "sciencemag.org"], "note": "science downloader is not implemented; no support is inferred from a WebVPN resource ID."}], "candidate_count": 1, "records": [{"status": "PARTIAL", "doi": "10.1016/j.mock.2026.1", "publisher": "elsevier", "main_pdf": "C:\\t\\pytest-of-Wangchunli\\pytest-36\\test_source_package_registrati0\\main.pdf", "main_pdf_page_count": 1, "si_file": "C:\\t\\pytest-of-Wangchunli\\pytest-36\\test_source_package_registrati0\\support.pdf", "si_available": true, "si_content_type": "PDF", "source_url": "https://www.elsevier.com/article/public", "acquired_at": "2026-11-28T00:00:00+00:00", "main_file": {"sha256": "9996912a3a6e164ead23a3cb98ef040d8f259b781da374122432cbf71c84cfe6"}, "si_file_metadata": {"sha256": "e23489b1ee2758aa8a9f3c6e2fc5e071129ac4dbcede010096c85b068a1baba4"}, "diagnostics": [{"stage": "PREPROCESSING", "status": "FAILED", "diagnostic": "RuntimeError: FileNotFoundError: [WinError 206] 文件名或扩展名太长。: 'C:\\\\t\\\\pytest-of-Wangchunli\\\\pytest-36\\\\test_source_package_registrati0\\\\acquisition\\\\source_packages\\\\.10.1016_j.mock.2026.1-879969a25748.07c0aed0c56f4ad5890d99012ca88174.staging\\\\processed\\\\10.1016_j.mock.2026.1\\\\01_preprocessing\\\\extracted_tables\\\\table_images'"}], "method": "mock-publisher-contract", "record_id": null, "title": "Synthetic publisher paper", "requires_si": true, "si_requirement_basis": "SI_DEPENDENCY_INFERRED_FROM_EXPLICIT_RESEARCH_QUESTION", "original_artifacts": [{"role": "MAIN", "doi": "10.1016/j.mock.2026.1", "paper_title": "Synthetic publisher paper", "publication_year": null, "publication_version": null, "original_name": "main.pdf", "file_extension": ".pdf", "mime_type": "application/pdf", "format_id": "mock/pdf", "source_url": "https://www.sciencedirect.com/science/article/example", "sha256": "9996912a3a6e164ead23a3cb98ef040d8f259b781da374122432cbf71c84cfe6", "raw_file_sha256": "9996912a3a6e164ead23a3cb98ef040d8f259b781da374122432cbf71c84cfe6", "received_from": "DOI=10.1016/j.mock.2026.1; role=MAIN; title=Synthetic publisher paper; year=None; version=not-reported; source_url=https://www.sciencedirect.com/science/article/example; publisher=unknown", "publisher": null, "status": "REGISTERED", "artifact_id": "mock-literature-original-0001", "resolved_path": "C:\\t\\pytest-of-Wangchunli\\pytest-36\\test_source_package_registrati0\\data-analysis-project\\artifacts\\mock-literature-original-0001.pdf", "verified": true, "mock": true, "artifact_ref": {"artifact_id": "mock-literature-original-0001", "sha256": "9996912a3a6e164ead23a3cb98ef040d8f259b781da374122432cbf71c84cfe6", "format_id": "mock/pdf", "media_type": "application/pdf", "uri": "mock://data-analysis/mock-literature-original-0001", "storage_mode": "mock", "source_system": "Mock:Data_analysis", "mock": true}}, {"role": "SI", "doi": "10.1016/j.mock.2026.1", "paper_title": "Synthetic publisher paper", "publication_year": null, "publication_version": null, "original_name": "support.pdf", "file_extension": ".pdf", "mime_type": "application/pdf", "format_id": "mock/pdf", "source_url": "https://www.sciencedirect.com/science/article/example", "sha256": "e23489b1ee2758aa8a9f3c6e2fc5e071129ac4dbcede010096c85b068a1baba4", "raw_file_sha256": "e23489b1ee2758aa8a9f3c6e2fc5e071129ac4dbcede010096c85b068a1baba4", "received_from": "DOI=10.1016/j.mock.2026.1; role=SI; title=Synthetic publisher paper; year=None; version=not-reported; source_url=https://www.sciencedirect.com/science/article/example; publisher=unknown", "publisher": null, "status": "REGISTERED", "artifact_id": "mock-literature-original-0002", "resolved_path": "C:\\t\\pytest-of-Wangchunli\\pytest-36\\test_source_package_registrati0\\data-analysis-project\\artifacts\\mock-literature-original-0002.pdf", "verified": true, "mock": true, "artifact_ref": {"artifact_id": "mock-literature-original-0002", "sha256": "e23489b1ee2758aa8a9f3c6e2fc5e071129ac4dbcede010096c85b068a1baba4", "format_id": "mock/pdf", "media_type": "application/pdf", "uri": "mock://data-analysis/mock-literature-original-0002", "storage_mode": "mock", "source_system": "Mock:Data_analysis", "mock": true}}], "original_artifact_registration_status": "REGISTERED", "si_dependency_status": "MISSING_OR_UNPARSED_REQUIRED_SI", "registration": {"status": "LOCAL_UNREGISTERED", "reason": "PREPROCESSING_FAILED; original files remain registered", "original_artifacts": [{"role": "MAIN", "doi": "10.1016/j.mock.2026.1", "paper_title": "Synthetic publisher paper", "publication_year": null, "publication_version": null, "original_name": "main.pdf", "file_extension": ".pdf", "mime_type": "application/pdf", "format_id": "mock/pdf", "source_url": "https://www.sciencedirect.com/science/article/example", "sha256": "9996912a3a6e164ead23a3cb98ef040d8f259b781da374122432cbf71c84cfe6", "raw_file_sha256": "9996912a3a6e164ead23a3cb98ef040d8f259b781da374122432cbf71c84cfe6", "received_from": "DOI=10.1016/j.mock.2026.1; role=MAIN; title=Synthetic publisher paper; year=None; version=not-reported; source_url=https://www.sciencedirect.com/science/article/example; publisher=unknown", "publisher": null, "status": "REGISTERED", "artifact_id": "mock-literature-original-0001", "resolved_path": "C:\\t\\pytest-of-Wangchunli\\pytest-36\\test_source_package_registrati0\\data-analysis-project\\artifacts\\mock-literature-original-0001.pdf", "verified": true, "mock": true, "artifact_ref": {"artifact_id": "mock-literature-original-0001", "sha256": "9996912a3a6e164ead23a3cb98ef040d8f259b781da374122432cbf71c84cfe6", "format_id": "mock/pdf", "media_type": "application/pdf", "uri": "mock://data-analysis/mock-literature-original-0001", "storage_mode": "mock", "source_system": "Mock:Data_analysis", "mock": true}}, {"role": "SI", "doi": "10.1016/j.mock.2026.1", "paper_title": "Synthetic publisher paper", "publication_year": null, "publication_version": null, "original_name": "support.pdf", "file_extension": ".pdf", "mime_type": "application/pdf", "format_id": "mock/pdf", "source_url": "https://www.sciencedirect.com/science/article/example", "sha256": "e23489b1ee2758aa8a9f3c6e2fc5e071129ac4dbcede010096c85b068a1baba4", "raw_file_sha256": "e23489b1ee2758aa8a9f3c6e2fc5e071129ac4dbcede010096c85b068a1baba4", "received_from": "DOI=10.1016/j.mock.2026.1; role=SI; title=Synthetic publisher paper; year=None; version=not-reported; source_url=https://www.sciencedirect.com/science/article/example; publisher=unknown", "publisher": null, "status": "REGISTERED", "artifact_id": "mock-literature-original-0002", "resolved_path": "C:\\t\\pytest-of-Wangchunli\\pytest-36\\test_source_package_registrati0\\data-analysis-project\\artifacts\\mock-literature-original-0002.pdf", "verified": true, "mock": true, "artifact_ref": {"artifact_id": "mock-literature-original-0002", "sha256": "e23489b1ee2758aa8a9f3c6e2fc5e071129ac4dbcede010096c85b068a1baba4", "format_id": "mock/pdf", "media_type": "application/pdf", "uri": "mock://data-analysis/mock-literature-original-0002", "storage_mode": "mock", "source_system": "Mock:Data_analysis", "mock": true}}], "artifacts": [], "by_relative_path": {}, "mock_only": true}, "artifact_registration_status": "LOCAL_UNREGISTERED", "source_package_status": "FAILED", "source_package_id": "10.1016_j.mock.2026.1-879969a25748", "source_package_path": "C:\\t\\pytest-of-Wangchunli\\pytest-36\\test_source_package_registrati0\\acquisition\\source_packages\\10.1016_j.mock.2026.1-879969a25748\\failed_attempts\\attempt-20b15c8bb1be401ab48c0b50f05b3d71\\01_preprocessing", "source_package_sha256": "e0ff6f01627f38d3b90b2a634db6e2ecec92c01ef234c8efdc7ea37bac5affaf", "account_id": "account-01"}], "summary": {"processed": 1, "by_status": {"PARTIAL": 1}, "local_unregistered": 1, "registered_artifact_count": 0}, "security": {"cookie_contents_logged": false, "cookie_contents_artifacted": false, "daily_browser_profile_used": false, "open_access_fallback_claimed": false, "publisher_access_blocked": false}, "authorized_cookie_account_count": 1, "status": "PARTIAL", "report_path": "C:\\t\\pytest-of-Wangchunli\\pytest-36\\test_source_package_registrati0\\acquisition\\acquisition_report.json", "report_sha256": "014842fc65092862776784c6a625e42697f8e95a02f873882819a1b753cd229d"}
+E       assert 'PARTIAL' == 'COMPLETE'
+E         
+E         - COMPLETE
+E         + PARTIAL
+
+tests\test_literature_acquisition.py:970: AssertionError
+_ DataAnalysisRealAdapterTests.test_json_serialization_failure_keeps_in_memory_result_without_fake_output _
+
+self = <test_real_adapters.DataAnalysisRealAdapterTests testMethod=test_json_serialization_failure_keeps_in_memory_result_without_fake_output>
+
+    def test_json_serialization_failure_keeps_in_memory_result_without_fake_output(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, project, api, request = self._setup(root)
+            api.unserializable_result = True
+            outcome = RealDataAnalysisAdapter(project, api=api).analyze(request)
+    
+>           self.assertEqual(outcome.status, TaskStatus.WARNING)
+E           AssertionError: <TaskStatus.FAILED: 'failed'> != <TaskStatus.WARNING: 'warning'>
+
+tests\test_real_adapters.py:396: AssertionError
+_ DataAnalysisRealAdapterTests.test_reader_unavailable_is_returned_as_failed_analysis_run _
+
+self = <test_real_adapters.DataAnalysisRealAdapterTests testMethod=test_reader_unavailable_is_returned_as_failed_analysis_run>
+
+    def test_reader_unavailable_is_returned_as_failed_analysis_run(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, project, api, request = self._setup(root)
+            api.reader_status = "reader_unavailable"
+            outcome = RealDataAnalysisAdapter(project, api=api).analyze(request)
+            self.assertEqual(outcome.status, TaskStatus.FAILED)
+>           self.assertEqual(outcome.analysis_run_record["status"], "failed")
+                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           KeyError: 'status'
+
+tests\test_real_adapters.py:372: KeyError
+_ DataAnalysisRealAdapterTests.test_registration_failure_keeps_written_file_but_no_fake_artifact _
+
+self = <test_real_adapters.DataAnalysisRealAdapterTests testMethod=test_registration_failure_keeps_written_file_but_no_fake_artifact>
+
+    def test_registration_failure_keeps_written_file_but_no_fake_artifact(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, project, api, request = self._setup(root)
+            api.fail_derived_registration = True
+            outcome = RealDataAnalysisAdapter(project, api=api).analyze(request)
+    
+>           self.assertEqual(outcome.status, TaskStatus.WARNING)
+E           AssertionError: <TaskStatus.FAILED: 'failed'> != <TaskStatus.WARNING: 'warning'>
+
+tests\test_real_adapters.py:414: AssertionError
+_ DataAnalysisRealAdapterTests.test_resolver_registration_analysis_run_and_evidence_form_complete_chain _
+
+self = <test_real_adapters.DataAnalysisRealAdapterTests testMethod=test_resolver_registration_analysis_run_and_evidence_form_complete_chain>
+
+    def test_resolver_registration_analysis_run_and_evidence_form_complete_chain(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, project, api, request = self._setup(root)
+            outcome = RealDataAnalysisAdapter(project, api=api).analyze(request)
+    
+>           self.assertEqual(outcome.status, TaskStatus.SUCCEEDED, outcome.error)
+E           AssertionError: <TaskStatus.FAILED: 'failed'> != <TaskStatus.SUCCEEDED: 'succeeded'> : Analysis Run input hash for ART-SYNTHETIC-INPUT does not match the bytes read by Data_analysis
+
+tests\test_real_adapters.py:235: AssertionError
+_ DataAnalysisRealAdapterTests.test_unsupported_format_is_preserved_as_failed_reader_status _
+
+self = <test_real_adapters.DataAnalysisRealAdapterTests testMethod=test_unsupported_format_is_preserved_as_failed_reader_status>
+
+    def test_unsupported_format_is_preserved_as_failed_reader_status(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, project, api, request = self._setup(root)
+            api.reader_status = "unsupported_format"
+            outcome = RealDataAnalysisAdapter(project, api=api).analyze(request)
+            self.assertEqual(outcome.status, TaskStatus.FAILED)
+>           self.assertEqual(outcome.diagnostics[0].code, "DFT_FORMAT_UNSUPPORTED")
+E           AssertionError: 'DA_ARTIFACT_PROVENANCE_REJECTED' != 'DFT_FORMAT_UNSUPPORTED'
+E           - DA_ARTIFACT_PROVENANCE_REJECTED
+E           + DFT_FORMAT_UNSUPPORTED
+
+tests\test_real_adapters.py:386: AssertionError
+_ DataAnalysisRealAdapterTests.test_validated_only_reader_result_is_registered_as_partial_parse _
+
+self = <test_real_adapters.DataAnalysisRealAdapterTests testMethod=test_validated_only_reader_result_is_registered_as_partial_parse>
+
+    def test_validated_only_reader_result_is_registered_as_partial_parse(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, project, api, request = self._setup(root)
+            api.reader_status = "validated"
+            outcome = RealDataAnalysisAdapter(project, api=api).analyze(request)
+    
+>           self.assertEqual(outcome.status, TaskStatus.SUCCEEDED, outcome.error)
+E           AssertionError: <TaskStatus.FAILED: 'failed'> != <TaskStatus.SUCCEEDED: 'succeeded'> : Analysis Run input hash for ART-SYNTHETIC-INPUT does not match the bytes read by Data_analysis
+
+tests\test_real_adapters.py:294: AssertionError
+_ RealWorkflowArtifactLifecycleTests.test_fake_real_adapter_completes_geo_opt_energy_with_real_artifact_references _
+
+self = <test_real_workflow.RealWorkflowArtifactLifecycleTests testMethod=test_fake_real_adapter_completes_geo_opt_energy_with_real_artifact_references>
+
+    def test_fake_real_adapter_completes_geo_opt_energy_with_real_artifact_references(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            da_project = root / "da-project"
+            active = root / "active-project"
+            skill_root = root / "skills"
+            da_project.mkdir()
+            active.mkdir()
+            structure = root / "input.xyz"
+            structure.write_text("2\\nfixture\\nH 0 0 0\\nH 0.7 0 0\\n", encoding="utf-8")
+            runtime = make_runtime(root, active, skill_root)
+            runtime["data_analysis"]["project_root"] = str(da_project)
+            plan = CalculationPlan.load(Path(__file__).parents[1] / "examples" / "cp2k_geo_opt_energy_plan.json")
+            raw = plan.as_dict()
+            raw["project_root"] = str(da_project)
+            raw["structure"]["path"] = str(structure)
+            plan = CalculationPlan.from_mapping(raw)
+    
+            events, paths = [], {}
+            api = FakeDataAnalysisAPI(paths, events)
+            da = FakeDAAdapter(da_project, paths, events)
+            cst = FakeCSTAdapter(events)
+            hpc = FakeHPC(root)
+            adapter = RealCP2KWorkflowAdapter(
+                plan, da_project, runtime, cst_adapter=cst, data_analysis_adapter=da,
+                hpc_backend=hpc, data_analysis_api=api,
+            )
+            store = WorkflowStore(root / "workflow.sqlite")
+            try:
+                controller = WorkflowController(store, adapter)
+                run_id = controller.create(plan)
+                with _install_fake_ase():
+                    final = controller.run(run_id, plan)
+>               self.assertEqual(final, "COMPLETED", json.dumps(controller.report(run_id)["tasks"], default=str))
+E               AssertionError: 'FAILED' != 'COMPLETED'
+E               - FAILED
+E               + COMPLETED
+E                : [{"run_id": "wf-876b53531a784756", "task_id": "geo-opt-53a89274ae3872be", "stage_id": "relax", "operation": "cp2k.geo_opt", "dependencies_json": "[]", "task_json": "{\"backend\": \"ucas\", \"dependencies\": [], \"expected_outputs\": [\"cp2k_output\", \"optimized_structure\"], \"input\": {\"cell\": {\"a\": 18.0, \"alpha\": 90.0, \"b\": 18.0, \"beta\": 90.0, \"c\": 18.0, \"gamma\": 90.0}, \"format\": \"xyz\", \"path\": \"C:\\\\t\\\\tmpb633nnn1\\\\input.xyz\"}, \"input_hash\": \"9eabe99eda943d596eb3b1679931f903cfcb05a29fa5627c368558ca192d91de\", \"operation\": \"cp2k.geo_opt\", \"parameter_hash\": \"08d7360a319b9594788eb4cf30ec3e7d4ea618e09ebc66d49f6d159a057e5198\", \"parameters\": {\"method\": {\"basis_file_name\": \"BASIS_MOLOPT\", \"basis_set\": \"DZVP-MOLOPT-SR-GTH\", \"cell_periodicity\": \"NONE\", \"center_coordinates\": true, \"charge\": 0, \"cutoff_ry\": 600, \"kind_definitions\": {\"H\": {\"basis_set\": \"DZVP-MOLOPT-SR-GTH\", \"element\": \"H\", \"potential\": \"GTH-PBE\", \"valence_electrons\": 1}}, \"multiplicity\": 1, \"poisson_periodicity\": \"NONE\", \"poisson_solver\": \"MT\", \"potential_file_name\": \"GTH_POTENTIALS\", \"pseudopotential\": \"GTH-PBE\", \"rel_cutoff_ry\": 60, \"scf\": {\"eps_scf\": 1e-06, \"max_scf\": 100, \"method\": \"OT\"}, \"uks\": false, \"xc\": \"PBE\"}, \"resources\": {\"profile\": \"ucas-cpu\"}, \"stage\": {\"id\": \"relax\", \"operation\": \"cp2k.geo_opt\", \"output_files\": {\"cp2k_output\": \"cp2k.out\", \"optimized_structure\": \"optimized_structure.xyz\"}, \"tool_version\": \"2025.2\"}}, \"resources\": {\"profile\": \"ucas-cpu\"}, \"stage_id\": \"relax\", \"status\": \"PENDING\", \"task_id\": \"geo-opt-53a89274ae3872be\", \"tool_version\": \"2025.2\"}", "status": "FAILED_PERMANENT", "job_id": "FAKE-JOB-1", "result_json": "{\"analysis_run_id\": null, \"application_exit_code\": null, \"backend_id\": \"ucas\", \"converged\": null, \"cp2k_input_artifact_id\": \"ART-CP2K-INPUT-1\", \"cp2k_input_sha256\": \"e717fabde6aada89b87202e73f5d3798ed31c68098470748f265ee52cfc550a7\", \"diagnostics\": [\"OSError: [Errno 22] Invalid argument: '\\\\\\\\C:\\\\\\\\t\\\\\\\\tmpb633nnn1\\\\\\\\retrieved\\\\\\\\FAKE-JOB-1\\\\\\\\cp2k.out'\"], \"evidence_package_id\": null, \"execution_mode\": \"real\", \"input_filename\": \"input.inp\", \"input_hashes\": {\"cp2k.inp\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}, \"job_id\": null, \"job_script_name\": \"job.slurm\", \"local_files\": [{\"name\": \"input.inp\", \"path\": \"C:\\\\t\\\\tmpb633nnn1\\\\da-project\\\\data\\\\derived\\\\input-geo-opt-53a89274ae3872be-bc07391d.inp\"}, {\"name\": \"BASIS_MOLOPT\", \"path\": \"C:\\\\t\\\\tmpb633nnn1\\\\BASIS_MOLOPT\"}, {\"name\": \"GTH_POTENTIALS\", \"path\": \"C:\\\\t\\\\tmpb633nnn1\\\\GTH_POTENTIALS\"}, {\"name\": \"job.slurm\", \"path\": \"C:\\\\t\\\\tmpb633nnn1\\\\active-project\\\\.pipeline\\\\staging\\\\geo-opt-53a89274ae3872be\\\\job.slurm\"}], \"output_artifacts\": [], \"output_files\": {\"cp2k_output\": \"cp2k.out\", \"optimized_structure\": \"optimized_structure.xyz\", \"slurm_stderr\": \"slurm-JOB_ID.err\", \"slurm_stdout\": \"slurm-JOB_ID.out\"}, \"python_executable\": \"D:\\\\Anaconda\\\\python.exe\", \"qc\": {}, \"registered_input_artifacts\": [{\"artifact_id\": \"ART-STRUCT\", \"format_id\": \"xyz\", \"sha256\": \"184b7a3001e1a2d08f0226e12b2a3c1ec4f3f2bfaf6483e0be1555f2433f4135\", \"uri\": \"file:///C:/t/tmpb633nnn1/input.xyz\"}, {\"artifact_id\": \"ART-CP2K-INPUT-1\", \"format_id\": \"cp2k_input\", \"sha256\": \"e717fabde6aada89b87202e73f5d3798ed31c68098470748f265ee52cfc550a7\", \"uri\": \"file:///C:/t/tmpb633nnn1/da-project/data/derived/input-geo-opt-53a89274ae3872be-bc07391d.inp\"}], \"remote_workdir\": \"/remote/project/pipeline-runs/opaque-ae3872be\", \"resources\": {\"account\": \"research\", \"cpus_per_task\": 1, \"mem\": \"8G\", \"module\": \"cp2k/2025.2-openmpi\", \"nodes\": 1, \"ntasks\": 4, \"partition\": \"node\", \"time\": \"01:00:00\"}, \"run_type\": \"GEO_OPT\", \"scheduler_state\": \"UNKNOWN\", \"status\": \"FAILED_PERMANENT\", \"structure_artifact_id\": \"ART-STRUCT\", \"structure_sha256\": \"184b7a3001e1a2d08f0226e12b2a3c1ec4f3f2bfaf6483e0be1555f2433f4135\", \"submission_intent\": true, \"submission_time\": \"2026-12-01T01:57:42.864035+00:00\"}", "error": "OSError: [Errno 22] Invalid argument: '\\\\C:\\\\t\\\\tmpb633nnn1\\\\retrieved\\\\FAKE-JOB-1\\\\cp2k.out'", "updated_at": 1796090262.877037}]
+
+tests\test_real_workflow.py:422: AssertionError
+_ RealWorkflowArtifactLifecycleTests.test_real_workflow_resumes_known_job_id_without_second_submission _
+
+self = <test_real_workflow.RealWorkflowArtifactLifecycleTests testMethod=test_real_workflow_resumes_known_job_id_without_second_submission>
+
+    def test_real_workflow_resumes_known_job_id_without_second_submission(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); da_project=root/"da"; active=root/"active"; skills=root/"skills"
+            da_project.mkdir(); active.mkdir()
+            structure=root/"structure.xyz"
+            structure.write_text("2\\ninput\\nH 0 0 0\\nH 0.7 0 0\\n",encoding="utf-8")
+            runtime=make_runtime(root,active,skills); runtime["data_analysis"]["project_root"]=str(da_project)
+            plan=CalculationPlan.load(Path(__file__).parents[1]/"examples"/"cp2k_geo_opt_energy_plan.json")
+            raw=plan.as_dict(); raw["project_root"]=str(da_project); raw["structure"]["path"]=str(structure)
+            plan=CalculationPlan.from_mapping(raw)
+            events=[]; paths={}; api=FakeDataAnalysisAPI(paths,events); da=FakeDAAdapter(da_project,paths,events)
+            hpc=FakeHPC(root,running_polls=1)
+            adapter=RealCP2KWorkflowAdapter(plan,da_project,runtime,cst_adapter=FakeCSTAdapter(events),
+                data_analysis_adapter=da,hpc_backend=hpc,data_analysis_api=api)
+            store=WorkflowStore(root/"workflow.sqlite")
+            try:
+                ctl=WorkflowController(store,adapter); run_id=ctl.create(plan)
+                with _install_fake_ase():
+                    self.assertEqual(ctl.run(run_id,plan),"RUNNING")
+                    first=store.tasks(run_id)[0]
+                    saved_job=first["job_id"]
+                    self.assertTrue(saved_job)
+>                   self.assertEqual(ctl.resume(run_id,plan),"COMPLETED", json.dumps(ctl.report(run_id)["tasks"], default=str))
+E                   AssertionError: 'FAILED' != 'COMPLETED'
+E                   - FAILED
+E                   + COMPLETED
+E                    : [{"run_id": "wf-24865c2e2c584327", "task_id": "geo-opt-bd491d7068be7b5d", "stage_id": "relax", "operation": "cp2k.geo_opt", "dependencies_json": "[]", "task_json": "{\"backend\": \"ucas\", \"dependencies\": [], \"expected_outputs\": [\"cp2k_output\", \"optimized_structure\"], \"input\": {\"cell\": {\"a\": 18.0, \"alpha\": 90.0, \"b\": 18.0, \"beta\": 90.0, \"c\": 18.0, \"gamma\": 90.0}, \"format\": \"xyz\", \"path\": \"C:\\\\t\\\\tmp0dvqq8yk\\\\structure.xyz\"}, \"input_hash\": \"3857af96cebc55317c10d421ceb04b10bcd82593fa317bb470d598e685aa9821\", \"operation\": \"cp2k.geo_opt\", \"parameter_hash\": \"08d7360a319b9594788eb4cf30ec3e7d4ea618e09ebc66d49f6d159a057e5198\", \"parameters\": {\"method\": {\"basis_file_name\": \"BASIS_MOLOPT\", \"basis_set\": \"DZVP-MOLOPT-SR-GTH\", \"cell_periodicity\": \"NONE\", \"center_coordinates\": true, \"charge\": 0, \"cutoff_ry\": 600, \"kind_definitions\": {\"H\": {\"basis_set\": \"DZVP-MOLOPT-SR-GTH\", \"element\": \"H\", \"potential\": \"GTH-PBE\", \"valence_electrons\": 1}}, \"multiplicity\": 1, \"poisson_periodicity\": \"NONE\", \"poisson_solver\": \"MT\", \"potential_file_name\": \"GTH_POTENTIALS\", \"pseudopotential\": \"GTH-PBE\", \"rel_cutoff_ry\": 60, \"scf\": {\"eps_scf\": 1e-06, \"max_scf\": 100, \"method\": \"OT\"}, \"uks\": false, \"xc\": \"PBE\"}, \"resources\": {\"profile\": \"ucas-cpu\"}, \"stage\": {\"id\": \"relax\", \"operation\": \"cp2k.geo_opt\", \"output_files\": {\"cp2k_output\": \"cp2k.out\", \"optimized_structure\": \"optimized_structure.xyz\"}, \"tool_version\": \"2025.2\"}}, \"resources\": {\"profile\": \"ucas-cpu\"}, \"stage_id\": \"relax\", \"status\": \"PENDING\", \"task_id\": \"geo-opt-bd491d7068be7b5d\", \"tool_version\": \"2025.2\"}", "status": "FAILED_PERMANENT", "job_id": "FAKE-JOB-1", "result_json": "{\"analysis_run_id\": null, \"application_exit_code\": null, \"backend_id\": \"ucas\", \"converged\": null, \"cp2k_input_artifact_id\": \"ART-CP2K-INPUT-1\", \"cp2k_input_sha256\": \"e717fabde6aada89b87202e73f5d3798ed31c68098470748f265ee52cfc550a7\", \"diagnostics\": [\"OSError: [Errno 22] Invalid argument: '\\\\\\\\C:\\\\\\\\t\\\\\\\\tmp0dvqq8yk\\\\\\\\retrieved\\\\\\\\FAKE-JOB-1\\\\\\\\cp2k.out'\"], \"evidence_package_id\": null, \"execution_mode\": \"real\", \"input_filename\": \"input.inp\", \"input_hashes\": {\"cp2k.inp\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}, \"job_id\": \"FAKE-JOB-1\", \"job_script_name\": \"job.slurm\", \"local_files\": [{\"name\": \"input.inp\", \"path\": \"C:\\\\t\\\\tmp0dvqq8yk\\\\da\\\\data\\\\derived\\\\input-geo-opt-bd491d7068be7b5d-277d70c6.inp\"}, {\"name\": \"BASIS_MOLOPT\", \"path\": \"C:\\\\t\\\\tmp0dvqq8yk\\\\BASIS_MOLOPT\"}, {\"name\": \"GTH_POTENTIALS\", \"path\": \"C:\\\\t\\\\tmp0dvqq8yk\\\\GTH_POTENTIALS\"}, {\"name\": \"job.slurm\", \"path\": \"C:\\\\t\\\\tmp0dvqq8yk\\\\active\\\\.pipeline\\\\staging\\\\geo-opt-bd491d7068be7b5d\\\\job.slurm\"}], \"output_artifacts\": [], \"output_files\": {\"cp2k_output\": \"cp2k.out\", \"optimized_structure\": \"optimized_structure.xyz\", \"slurm_stderr\": \"slurm-JOB_ID.err\", \"slurm_stdout\": \"slurm-JOB_ID.out\"}, \"python_executable\": \"D:\\\\Anaconda\\\\python.exe\", \"qc\": {}, \"registered_input_artifacts\": [{\"artifact_id\": \"ART-STRUCT\", \"format_id\": \"xyz\", \"sha256\": \"2d9d09a736c0457041c3dcc34a34df8bcedc0936e0e2e55b6e70e821cc2854eb\", \"uri\": \"file:///C:/t/tmp0dvqq8yk/structure.xyz\"}, {\"artifact_id\": \"ART-CP2K-INPUT-1\", \"format_id\": \"cp2k_input\", \"sha256\": \"e717fabde6aada89b87202e73f5d3798ed31c68098470748f265ee52cfc550a7\", \"uri\": \"file:///C:/t/tmp0dvqq8yk/da/data/derived/input-geo-opt-bd491d7068be7b5d-277d70c6.inp\"}], \"remote_workdir\": \"/remote/project/pipeline-runs/opaque-68be7b5d\", \"resources\": {\"account\": \"research\", \"cpus_per_task\": 1, \"mem\": \"8G\", \"module\": \"cp2k/2025.2-openmpi\", \"nodes\": 1, \"ntasks\": 4, \"partition\": \"node\", \"time\": \"01:00:00\"}, \"run_type\": \"GEO_OPT\", \"scheduler_state\": \"UNKNOWN\", \"status\": \"FAILED_PERMANENT\", \"structure_artifact_id\": \"ART-STRUCT\", \"structure_sha256\": \"2d9d09a736c0457041c3dcc34a34df8bcedc0936e0e2e55b6e70e821cc2854eb\", \"submission_intent\": true, \"submission_time\": \"2026-12-01T01:57:43.095053+00:00\"}", "error": "OSError: [Errno 22] Invalid argument: '\\\\C:\\\\t\\\\tmp0dvqq8yk\\\\retrieved\\\\FAKE-JOB-1\\\\cp2k.out'", "updated_at": 1796090263.1294885}]
+
+tests\test_real_workflow.py:461: AssertionError
+_ ScientificPlanningE2ETests.test_e2e_3_real_packmol_and_ase_idpp_preserve_states_and_artifact_sha _
+
+self = <test_scientific_planning_e2e.ScientificPlanningE2ETests testMethod=test_e2e_3_real_packmol_and_ase_idpp_preserve_states_and_artifact_sha>
+
+    def test_e2e_3_real_packmol_and_ase_idpp_preserve_states_and_artifact_sha(self):
+        if shutil.which("packmol") is None:
+            self.fail("Packmol must be installed in the contract-test runner; this E2E is not a mock")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            solute = _write_extxyz(root / "solute.extxyz", atoms=[("Cu", (6.0, 6.0, 6.0))])
+            solvent = _write_extxyz(root / "water.extxyz", cell=5.0,
+                                    atoms=[("O", (0.0, 0.0, 0.0)), ("H", (0.96, 0.0, 0.0)),
+                                           ("H", (-0.24, 0.93, 0.0))])
+            solute_spec = {"path": str(solute), "sha256": _sha(solute),
+                           "artifact_id": "registered-solute-001", "artifact_sha256": _sha(solute)}
+            solvent_spec = {"path": str(solvent), "sha256": _sha(solvent),
+                            "artifact_id": "registered-water-001", "artifact_sha256": _sha(solvent)}
+            invalid_dir = root / "invalid-packmol-output"
+            invalid = MODEL_PLUGIN_REGISTRY.invoke("build_explicit_solvent_box", {"recipe": {"solvents": []}},
+                                           invalid_dir)
+            self.assertEqual(invalid["status"], "NEEDS_DECISION")
+            self.assertFalse(invalid_dir.exists())
+    
+            packed_dir = root / "packmol-output"
+            packed = run_structure_plugin("build_explicit_solvent_box", {
+                "recipe": {
+                    "solute": solute_spec,
+                    "solvents": [{"id": "water", **solvent_spec, "count": 2}],
+                    "box": {"bounds_angstrom": [[0, 0, 0], [12, 12, 12]],
+                            "pbc": [False, False, False]},
+                    "distance_tolerance_angstrom": 2.0, "random_seed": 20261128,
+                    "output_format": "extxyz",
+                    "validation": {"minimum_inter_molecular_distance_angstrom": 1.0},
+                    "timeout_seconds": 120,
+                }
+            }, packed_dir)
+>           self.assertEqual(packed["status"], "VALIDATED_INITIAL_STRUCTURE")
+E           AssertionError: 'PACKING_FAILED' != 'VALIDATED_INITIAL_STRUCTURE'
+E           - PACKING_FAILED
+E           + VALIDATED_INITIAL_STRUCTURE
+
+tests\test_scientific_planning_e2e.py:593: AssertionError
+_ TestScientificReasoningVerticalSliceE2E.test_project_run_research_dossier_approval_child_t1_handoff_fails_closed_without_sibling_adapter _
+
+self = <test_scientific_planning_e2e.TestScientificReasoningVerticalSliceE2E testMethod=test_project_run_research_dossier_approval_child_t1_handoff_fails_closed_without_sibling_adapter>
+
+    def test_project_run_research_dossier_approval_child_t1_handoff_fails_closed_without_sibling_adapter(self):
+        """Actual ProjectPipeline/WorkflowStore lifecycle; all literature, Skill and Data_analysis adapters are synthetic."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target_field = "method.approved_profile_fields.dispersion"
+            issue = {
+                "code": "METHOD_PARAMETER_MISSING",
+                "field_path": target_field,
+                "status": "UNRESOLVED",
+                "message": "The project has not selected between two declared synthetic dispersion policies.",
+                "evidence_ids": [],
+            }
+            api, state_db, output_root, run_id, profile_path, data_root = _setup_project(
+                root, manifest_profile_reconciliation=[issue],
+            )
+            profile = json.loads(profile_path.read_text(encoding="utf-8"))
+            planning = profile["scientific_planning"]
+            planning["method"]["approved_profile_fields"].pop("dispersion", None)
+            planning["scientific_decisions"] = [{
+                "field_path": target_field,
+                "declared_by": "synthetic vertical-slice acceptance fixture",
+                "options": [
+                    {
+                        "option_id": "option-a", "label": "Policy A — no dispersion correction",
+                        "value": "NONE", "definition": "Synthetic option A for testing approval lineage.",
+                        "pros": ["A stated synthetic advantage"], "cons": ["A stated synthetic limitation"],
+                        "risks": ["Synthetic method-applicability uncertainty"],
+                        "downstream_impacts": ["Changes the approved dispersion field"],
+                    },
+                    {
+                        "option_id": "option-b", "label": "Policy B — D3(BJ)",
+                        "value": "D3BJ", "definition": "Synthetic option B for testing approval lineage.",
+                        "pros": ["A second stated synthetic advantage"], "cons": ["A second stated limitation"],
+                        "risks": ["Synthetic transferability uncertainty"],
+                        "downstream_impacts": ["Changes the approved dispersion field"],
+                    },
+                ],
+            }]
+            profile_path.write_text(
+                json.dumps(profile, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+                encoding="utf-8",
+            )
+    
+            pipeline = ProjectPipeline(state_db, output_root)
+            try:
+                # Confirm that the parent is a real persisted Project Run and that
+                # its original Planning Bundle exists before research starts.
+                parent_info = pipeline.lifecycle.run_info(run_id)
+                parent_manifest = parent_info["manifest"]
+                parent_source_sha = parent_manifest["source_document"]["sha256"]
+                parent_source = Path(
+                    pipeline.lifecycle.stage(run_id, "DOCX_INGEST")["outputs"]["source_docx"]
+                )
+                self.assertEqual(_sha(parent_source), parent_source_sha)
+                self.assertEqual(
+                    pipeline.lifecycle.stage(run_id, "EVIDENCE_REVIEW")["status"], "COMPLETED"
+                )
+                parent_plan = pipeline.plan_scientific(
+                    run_id, profile_path=profile_path, data_analysis_api=api,
+                    data_analysis_project_root=data_root,
+                )
+                parent_bundle_path = Path(parent_plan["files"]["planning_bundle.json"])
+                self.assertTrue(parent_bundle_path.is_file())
+                parent_bundle_sha = _sha(parent_bundle_path)
+    
+                records = [
+                    {
+                        "record_id": "synthetic-paper-support-001",
+                        "database": "openalex", "doi": "10.1234/synthetic.support",
+                        "title": "Synthetic Study Supporting Policy B",
+                        "authors": ["Synthetic Author A"], "year": 2024,
+                        "publisher": "Synthetic Publisher", "work_type": "journal-article",
+                        "abstract": "SYNTHETIC ABSTRACT: a model system reports an outcome compatible with policy B.",
+                        "source_url": "https://doi.org/10.1234/synthetic.support",
+                    },
+                    {
+                        "record_id": "synthetic-paper-challenge-002",
+                        "database": "openalex", "doi": "10.1234/synthetic.challenge",
+                        "title": "Synthetic Study Challenging Policy B",
+                        "authors": ["Synthetic Author B"], "year": 2025,
+                        "publisher": "Synthetic Publisher", "work_type": "journal-article",
+                        "abstract": "SYNTHETIC ABSTRACT: a second model system reports a conflicting outcome for policy B.",
+                        "source_url": "https://doi.org/10.1234/synthetic.challenge",
+                    },
+                ]
+    
+                def synthetic_search(query, databases, *, max_records, max_calls):
+                    return [dict(item) for item in records], [{
+                        "database": "SYNTHETIC_FIXTURE", "query": query,
+                        "status": "COMPLETE", "returned_count": len(records),
+                        "fixture": True,
+                    }]
+    
+                def synthetic_crossref(url):
+                    for record in records:
+                        if url.rstrip("/").endswith(record["doi"]):
+                            return {"message": {
+                                "title": [record["title"]],
+                                "URL": record["source_url"],
+                                "update-to": [],
+                            }}
+                    raise AssertionError("Unexpected non-fixture metadata URL: " + url)
+    
+                # The fake registry contains a synthetic original MAIN source.
+                # It is not a downloaded or scientifically interpreted publication.
+                raw_source_path = root / "data" / "synthetic-main-source.pdf"
+                raw_source_path.parent.mkdir(parents=True, exist_ok=True)
+                raw_source_path.write_bytes(
+                    b"%PDF-1.4\n% SYNTHETIC FIXTURE ONLY\n"
+                    b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+                    b"2 0 obj << /Type /Pages /Kids [] /Count 0 >> endobj\n%%EOF\n"
+                )
+                raw_source_sha = _sha(raw_source_path)
+                api.files["synthetic-raw-main"] = raw_source_path.resolve()
+                support_record = records[0]
+                synthetic_acquisition_record = {
+                    "doi": support_record["doi"],
+                    "record_id": support_record["record_id"],
+                    "title": support_record["title"],
+                    "authors": support_record["authors"],
+                    "year": support_record["year"],
+                    "publication_version": "SYNTHETIC-FIXTURE-v1",
+                    "status": "FULL_TEXT_ONLY",
+                    "source_package_status": "REGISTERED",
+                    "source_package_id": "SYNTHETIC-SOURCE-PACKAGE-001",
+                    "source_package_sha256": raw_source_sha,
+                    "source_url": support_record["source_url"],
+                    "requires_si": False,
+                    "si_dependency_status": "NOT_REQUIRED",
+                    "registration": {
+                        "status": "REGISTERED", "mock_only": True,
+                        "original_artifacts": [{
+                            "status": "REGISTERED", "role": "MAIN_PDF",
+                            "doi": support_record["doi"],
+                            "paper_title": support_record["title"],
+                            "publication_year": support_record["year"],
+                            "publication_version": "SYNTHETIC-FIXTURE-v1",
+                            "source_url": support_record["source_url"],
+                            "artifact_id": "synthetic-raw-main",
+                            "sha256": raw_source_sha,
+                            "original_name": raw_source_path.name,
+                            "format_id": "pdf", "file_extension": ".pdf",
+                            "mime_type": "application/pdf",
+                            "verified": True, "mock": True,
+                            "artifact_ref": {"source_system": "SyntheticFixture"},
+                        }],
+                        "artifacts": [],
+                    },
+                    "artifact_registration_status": "REGISTERED",
+                    "diagnostics": [],
+                }
+    
+                class SyntheticAcquisitionService:
+                    def __init__(self, config, *, data_analysis_api, data_analysis_project_root):
+                        self.config = config
+                        self.data_analysis_api = data_analysis_api
+                        self.data_analysis_project_root = data_analysis_project_root
+    
+                    def acquire(self, records, *, run_root, context, profile,
+                                enabled_override, max_candidates, project_run_id):
+                        # No cookies, browser, publisher URL, or network request is used.
+                        return {
+                            "status": "COMPLETE",
+                            "records": [dict(synthetic_acquisition_record)],
+                            "summary": {"processed": 1, "unavailable": 0, "not_implemented": 0},
+                            "security": {
+                                "cookie_contents_logged": False,
+                                "cookie_contents_artifacted": False,
+                                "daily_browser_profile_used": False,
+                                "open_access_fallback_claimed": False,
+                            },
+                            "publisher_support_matrix": [],
+                            "synthetic_fixture": True,
+                        }
+    
+                def synthetic_source_package_evidence(acquisition_report, *, literature_records=()):
+                    return [{
+                        "evidence_id": "SYNTHETIC-FULLTEXT-PAGE-001",
+                        "evidence_type": "FULL_TEXT_PAGE",
+                        "paper_record_id": support_record["record_id"],
+                        "doi": support_record["doi"],
+                        "title": support_record["title"],
+                        "authors": support_record["authors"],
+                        "year": support_record["year"],
+                        "source_urls": [support_record["source_url"]],
+                        "source_sha256": raw_source_sha,
+                        "raw_file_sha256": raw_source_sha,
+                        "raw_source_artifact_id": "synthetic-raw-main",
+                        "full_text_sha256": raw_source_sha,
+                        "source_content_sha256": hashlib.sha256(
+                            "SYNTHETIC FIXTURE PAGE — NOT A REAL PAPER".encode("utf-8")
+                        ).hexdigest(),
+                        "excerpt_sha256": hashlib.sha256(
+                            "SYNTHETIC FIXTURE PAGE — NOT A REAL PAPER".encode("utf-8")
+                        ).hexdigest(),
+                        "excerpt": "SYNTHETIC FIXTURE PAGE — NOT A REAL PAPER",
+                        "locator": {"kind": "page", "value": "MAIN page 1 (synthetic fixture)"},
+                        "access_status": "SYNTHETIC_FIXTURE_FULL_TEXT",
+                        "publication_status": "SYNTHETIC_FIXTURE",
+                        "publication_reliability": "NOT_ASSESSED",
+                        "study_design": "SYNTHETIC_FIXTURE",
+                        "method_applicability": "NOT_ASSESSED",
+                        "direct_applicability": "NOT_ASSESSED",
+                        "independence": "NOT_ASSESSED",
+                        "polarity": "UNASSESSED",
+                        "claim": None, "claim_assessments": [],
+                        "conflict_group_id": None,
+                        "source_package_id": "SYNTHETIC-SOURCE-PACKAGE-001",
+                        "source_package_sha256": raw_source_sha,
+                        "artifact_registration_status": "REGISTERED",
+                        "artifact_registration_mock_only": True,
+                        "requires_si": False, "si_dependency_status": "NOT_REQUIRED",
+                        "limitations": [
+                            "Synthetic test-only source bytes and excerpt; no real publication was acquired or interpreted."
+                        ],
+                        "boundary_conditions": [],
+                        "preprocessing_artifact_ids": [],
+                    }]
+    
+                fixture_executor_calls = []
+    
+                def synthetic_skill_executor_fixture(*, skill_name, instructions, task, payload):
+                    fixture_executor_calls.append(skill_name)
+                    if skill_name == "hypothesis-generation":
+                        return {"options": []}
+                    if skill_name == "scientific-brainstorming":
+                        return {"options": []}
+                    if skill_name != "scientific-critical-thinking":
+                        raise AssertionError("Unexpected Skill: " + skill_name)
+                    evidence = list(payload["evidence_matrix"])
+                    self.assertEqual(len(evidence), 3)
+                    support_id = next(
+                        item["evidence_id"] for item in evidence
+                        if item.get("doi") == "10.1234/synthetic.support"
+                        and item.get("locator", {}).get("kind") == "abstract"
+                    )
+                    challenge_id = next(
+                        item["evidence_id"] for item in evidence
+                        if item.get("doi") == "10.1234/synthetic.challenge"
+                        and item.get("locator", {}).get("kind") == "abstract"
+                    )
+                    page_id = next(
+                        item["evidence_id"] for item in evidence
+                        if item.get("evidence_type") == "FULL_TEXT_PAGE"
+                    )
+                    return {
+                        "recommended_option_id": "option-b",
+                        "reason": "A deliberately low-confidence synthetic assessment that retains opposing evidence.",
+                        "confidence": "LOW",
+                        "evidence_ids": [support_id, challenge_id, page_id],
+                        "option_assessments": [{
+                            "option_id": "option-b",
+                            "supporting_evidence_ids": [support_id, page_id],
+                            "challenging_evidence_ids": [challenge_id],
+                            "reason": "Both evidence directions are retained; this is not a real scientific conclusion.",
+                            "uncertainties": [
+                                "Both records and excerpts are synthetic test fixtures.",
+                                "Only abstract-form excerpts are present; full text and method applicability are not assessed.",
+                            ],
+                        }],
+                        "evidence_assessments": [
+                            {
+                                "evidence_id": support_id,
+                                "claim": "the selected correction policy changes the target observable",
+                                "polarity": "SUPPORTS",
+                                "reason": "Synthetic supportive observation only.",
+                                "limitations": ["Synthetic fixture; abstract-only excerpt."],
+                                "study_design": "SYNTHETIC_FIXTURE",
+                                "method_applicability": "NOT_ASSESSED",
+                            },
+                            {
+                                "evidence_id": challenge_id,
+                                "claim": "the selected correction policy changes the target observable",
+                                "polarity": "CHALLENGES",
+                                "reason": "Synthetic opposing observation only.",
+                                "limitations": ["Synthetic fixture; abstract-only excerpt."],
+                                "study_design": "SYNTHETIC_FIXTURE",
+                                "method_applicability": "NOT_ASSESSED",
+                            },
+                            {
+                                "evidence_id": page_id,
+                                "claim": "the selected correction policy changes the target observable",
+                                "polarity": "SUPPORTS",
+                                "reason": "Synthetic package-page observation only.",
+                                "limitations": ["Synthetic source bytes; not a real publication."],
+                                "study_design": "SYNTHETIC_FIXTURE",
+                                "method_applicability": "NOT_ASSESSED",
+                            },
+                        ],
+                    }
+    
+                synthetic_skill_executor_fixture.__pipeline_synthetic_fixture__ = True
+    
+                literature_module = "pipeline_contracts.scientific_planning.literature_engine"
+                fixture_patches = (
+                    patch(literature_module + "._search_with_lookup", side_effect=synthetic_search),
+                    patch(literature_module + "._fetch_json", side_effect=synthetic_crossref),
+                    patch(literature_module + "._fetch_text",
+                          side_effect=AssertionError("Synthetic vertical slice must not fetch live full text.")),
+                    patch("pipeline_contracts.literature_acquisition.acquisition_service.LiteratureAcquisitionService",
+                          SyntheticAcquisitionService),
+                    patch("pipeline_contracts.literature_acquisition.evidence.source_package_evidence",
+                          side_effect=synthetic_source_package_evidence),
+                )
+                literature_config_path = root / "literature-acquisition.synthetic.json"
+                literature_config_path.write_text(json.dumps({
+                    "enabled": True, "si_policy": "optional",
+                    "artifact_format_ids": {"json": "json_records"},
+                }, ensure_ascii=False, indent=2), encoding="utf-8")
+                # Negative-path coverage uses a separate immutable Project Run.
+                # Re-running research on the same parent after changing its evidence
+                # assessment would reuse the same evidence-package identity with new
+                # assessment bytes, correctly triggering immutable-write protection.
+                negative_root = root / "negative-no-executor"
+                negative_api, negative_state_db, negative_output_root, negative_run_id, negative_profile_path, negative_data_root = _setup_project(
+                    negative_root, manifest_profile_reconciliation=[issue],
+                )
+                negative_profile = json.loads(
+                    negative_profile_path.read_text(encoding="utf-8")
+                )
+                negative_planning = negative_profile["scientific_planning"]
+                negative_planning["method"]["approved_profile_fields"].pop("dispersion", None)
+                negative_planning["scientific_decisions"] = [{
+                    "field_path": target_field,
+                    "declared_by": "synthetic vertical-slice no-executor fixture",
+                    "options": [
+                        {
+                            "option_id": "option-a", "label": "Policy A",
+                            "value": "NONE", "definition": "Synthetic option A.",
+                        },
+                        {
+                            "option_id": "option-b", "label": "Policy B",
+                            "value": "D3BJ", "definition": "Synthetic option B.",
+                        },
+                    ],
+                }]
+                negative_profile_path.write_text(
+                    json.dumps(negative_profile, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+                negative_pipeline = ProjectPipeline(negative_state_db, negative_output_root)
+                try:
+                    negative_pipeline.plan_scientific(
+                        negative_run_id, profile_path=negative_profile_path,
+                        data_analysis_api=negative_api,
+                        data_analysis_project_root=negative_data_root,
+                    )
+                finally:
+                    negative_pipeline.close()
+    
+                integration_holder = {
+                    "skill_executor": None, "api": negative_api,
+                    "data_root": negative_data_root,
+                }
+    
+                def synthetic_integration_factory(
+                    factory_ref, *, project_root, run_root, factory_options,
+                ):
+                    self.assertEqual(factory_ref, "synthetic-test:integration-factory")
+                    return {
+                        "data_analysis_api": integration_holder["api"],
+                        "data_analysis_project_root": integration_holder["data_root"],
+                        "skill_executor": integration_holder["skill_executor"],
+                    }
+    
+                negative_research_cli = [
+                    "project", "research", negative_run_id,
+                    "--state-db", str(negative_state_db),
+                    "--output-root", str(negative_output_root),
+                    "--project-profile", str(negative_profile_path),
+                    "--integration-factory", "synthetic-test:integration-factory",
+                    "--data-analysis-project-root", str(negative_data_root),
+                    "--allow-external-ai",
+                ]
+                positive_research_cli = [
+                    "project", "research", run_id,
+                    "--state-db", str(state_db),
+                    "--output-root", str(output_root),
+                    "--project-profile", str(profile_path),
+                    "--integration-factory", "synthetic-test:integration-factory",
+                    "--data-analysis-project-root", str(data_root),
+                    "--literature-config", str(literature_config_path),
+                    "--allow-external-ai",
+                ]
+    
+                # Route both standard CLI paths through a test-only integration factory.
+                # The negative run has no executor/no full-text acquisition; the positive
+                # run has explicit local-evidence consent and synthetic acquisition.
+                pipeline.close()
+                pipeline = None
+                with fixture_patches[0], fixture_patches[1], fixture_patches[2], fixture_patches[3], fixture_patches[4], patch(
+                    "pipeline_contracts.project_pipeline.load_integration_factory",
+                    side_effect=synthetic_integration_factory,
+                ):
+                    unassessed_result, _ = _run_cli(negative_research_cli)
+                    reader = ProjectPipeline(negative_state_db, negative_output_root)
+                    try:
+                        unassessed_dossier = reader.scientific_decisions(negative_run_id)
+                    finally:
+                        reader.close()
+                    self.assertEqual(unassessed_dossier["approval_state"], "PENDING")
+                    unassessed_target = next(
+                        item for item in unassessed_dossier["decisions"]
+                        if item["subject"] == target_field
+                    )
+                    self.assertEqual(
+                        unassessed_target["assessment"]["status"],
+                        "NO_RECOMMENDATION_INSUFFICIENT_EVIDENCE",
+                    )
+                    self.assertIsNone(unassessed_target["assessment"]["option_id"])
+    
+                    integration_holder["api"] = api
+                    integration_holder["data_root"] = data_root
+                    integration_holder["skill_executor"] = synthetic_skill_executor_fixture
+                    # Local full-text evidence is excluded by default. This test
+                    # explicitly opts in only for the positive synthetic evaluation.
+                    result, _ = _run_cli(
+                        positive_research_cli + ["--allow-local-evidence-to-external-ai"]
+                    )
+    
+                pipeline = ProjectPipeline(state_db, output_root)
+                dossier = pipeline.scientific_decisions(run_id)
+                target_decision = next(
+                    item for item in dossier["decisions"]
+                    if item["subject"] == target_field
+                )
+                dossier_path = Path(result["json_path"])
+                markdown_path = Path(result["markdown_path"])
+                self.assertTrue(dossier_path.is_file())
+                self.assertTrue(markdown_path.is_file())
+                self.assertEqual(result["status"], "PROPOSED")
+                self.assertEqual(dossier["approval_state"], "PENDING")
+                self.assertEqual(target_decision["status"], "PROPOSED")
+                self.assertEqual(target_decision["approval_status"], "PENDING")
+>               self.assertEqual(
+                    target_decision["assessment"]["option_id"], "option-b",
+                    msg=json.dumps({
+                        "target_issue": [
+                            item for item in dossier["issues"]
+                            if target_field in item.get("affected_fields", [])
+                        ],
+                        "target_decision": target_decision,
+                        "skill_trace": dossier["search"].get("skill_executor", []),
+                    }, ensure_ascii=False, default=str),
+                )
+E               AssertionError: None != 'option-b' : {"target_issue": [{"affected_fields": ["method.approved_profile_fields.dispersion"], "classification": "GENUINE_SCIENTIFIC_DECISION", "classification_basis": "No unique hash-pinned source claim resolves this declared scientific/methodological field, and the issue is not a Pipeline interpretation defect.", "current_status": "REQUIRES_SCIENTIFIC_DECISION", "description": "The project has not selected between two declared synthetic dispersion policies.", "evidence_ids": [], "issue_id": "sci-issue-6d49c79f2e6405290fab", "related_planning_objects": ["ProjectProfile", "ScientificIntent", "ResearchPlan"], "source": {"evidence_ids": [], "manifest_location": null, "source_type": "Project Profile reconciliation"}, "source_resolution": null}], "target_decision": {"affected_planning_objects": ["ProjectProfile", "ScientificIntent", "ResearchPlan"], "approval_status": "PENDING", "assessment": {"confidence": "INSUFFICIENT", "evidence_ids": [], "option_id": null, "reason": "Retrieved bibliographic/abstract evidence has not been independently assessed against each declared option; no unique scientific recommendation is justified.", "status": "NO_RECOMMENDATION_INSUFFICIENT_EVIDENCE", "uncertainties": ["Full-text access and/or a configured evidence assessor may be unavailable."]}, "decision_id": "decision-0025513f2291eec3eb8a", "issue_id": "sci-issue-6d49c79f2e6405290fab", "option_enumeration_status": "DECLARED", "options": [{"applicability": "", "assessment_reason": "", "assessment_uncertainties": [], "challenging_evidence_ids": [], "cons": ["A stated synthetic limitation"], "declared_by": "synthetic vertical-slice acceptance fixture", "definition": "Synthetic option A for testing approval lineage.", "downstream_impacts": ["Changes the approved dispersion field"], "label": "Policy A — no dispersion correction", "missing_information": [], "option_id": "option-a", "preconditions": [], "proposal_origin": "PROJECT_PROFILE_DECLARED", "pros": ["A stated synthetic advantage"], "risks": ["Synthetic method-applicability uncertainty"], "supporting_evidence_ids": [], "uncertainties": [], "value": "NONE"}, {"applicability": "", "assessment_reason": "", "assessment_uncertainties": [], "challenging_evidence_ids": [], "cons": ["A second stated limitation"], "declared_by": "synthetic vertical-slice acceptance fixture", "definition": "Synthetic option B for testing approval lineage.", "downstream_impacts": ["Changes the approved dispersion field"], "label": "Policy B — D3(BJ)", "missing_information": [], "option_id": "option-b", "preconditions": [], "proposal_origin": "PROJECT_PROFILE_DECLARED", "pros": ["A second stated synthetic advantage"], "risks": ["Synthetic transferability uncertainty"], "supporting_evidence_ids": [], "uncertainties": [], "value": "D3BJ"}], "question": "The project has not selected between two declared synthetic dispersion policies.", "requires_user_approval": true, "selected_option_id": null, "status": "PROPOSED", "subject": "method.approved_profile_fields.dispersion"}, "skill_trace": [{"diagnostic": "SkillIntegrityError: SHA-256 mismatch for pipeline_contracts/scientific_planning/_vendor/kdense/skills/hypothesis-generation/SKILL.md: expected 5bccec0437d96d61821ec2095e7e32b61e8634cd8c02f11f42da953121e92719, got 687f107710a8f4ff5991458b26bccd0743325d35b828d8ecb431eb22677f5e52", "issue_id": "sci-issue-6d49c79f2e6405290fab", "skill": "hypothesis-generation", "status": "DEGRADED"}, {"diagnostic": "SkillIntegrityError: SHA-256 mismatch for pipeline_contracts/scientific_planning/_vendor/kdense/skills/scientific-brainstorming/SKILL.md: expected 06f73b71556356a7f488c369b9445d7943543a3f14d159b2168fd3f621d6f8a9, got 4442ad43bdf61804ee4426a41c6770e4ac5059616a44b1f9e5204614bdc87605", "issue_id": "sci-issue-6d49c79f2e6405290fab", "skill": "scientific-brainstorming", "status": "DEGRADED"}, {"diagnostic": "SkillIntegrityError: SHA-256 mismatch for pipeline_contracts/scientific_planning/_vendor/kdense/skills/scientific-critical-thinking/SKILL.md: expected 563af70571b7dcd6a96bf2e303bedfdcba623b4e9f082d58f04aacbc961fdae4, got cd80217c03ac740b6c835b826f8d98d016b157e8cedd96419c84072b7225fa43", "issue_id": "sci-issue-6d49c79f2e6405290fab", "skill": "scientific-critical-thinking", "status": "DEGRADED"}, {"diagnostic": "SkillIntegrityError: SHA-256 mismatch for pipeline_contracts/scientific_planning/_vendor/kdense/skills/hypothesis-generation/SKILL.md: expected 5bccec0437d96d61821ec2095e7e32b61e8634cd8c02f11f42da953121e92719, got 687f107710a8f4ff5991458b26bccd0743325d35b828d8ecb431eb22677f5e52", "issue_id": "sci-issue-d608700f0912782eeee1", "skill": "hypothesis-generation", "status": "DEGRADED"}, {"diagnostic": "SkillIntegrityError: SHA-256 mismatch for pipeline_contracts/scientific_planning/_vendor/kdense/skills/scientific-brainstorming/SKILL.md: expected 06f73b71556356a7f488c369b9445d7943543a3f14d159b2168fd3f621d6f8a9, got 4442ad43bdf61804ee4426a41c6770e4ac5059616a44b1f9e5204614bdc87605", "issue_id": "sci-issue-d608700f0912782eeee1", "skill": "scientific-brainstorming", "status": "DEGRADED"}, {"diagnostic": "SkillIntegrityError: SHA-256 mismatch for pipeline_contracts/scientific_planning/_vendor/kdense/skills/scientific-critical-thinking/SKILL.md: expected 563af70571b7dcd6a96bf2e303bedfdcba623b4e9f082d58f04aacbc961fdae4, got cd80217c03ac740b6c835b826f8d98d016b157e8cedd96419c84072b7225fa43", "issue_id": "sci-issue-d608700f0912782eeee1", "skill": "scientific-critical-thinking", "status": "DEGRADED"}]}
+
+tests\test_scientific_planning_e2e.py:1270: AssertionError
+_ LiteratureEngineMockEndToEndTests.test_end_to_end_research_dossier_keeps_support_and_challenge_pending _
+
+self = <test_scientific_reasoning_engine.LiteratureEngineMockEndToEndTests testMethod=test_end_to_end_research_dossier_keeps_support_and_challenge_pending>
+
+    def test_end_to_end_research_dossier_keeps_support_and_challenge_pending(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            profile_path = root / "profile.json"
+            profile_path.write_text(json.dumps(_profile()), encoding="utf-8")
+            manifest = _manifest()
+            pipeline = _MockResearchPipeline(root, manifest)
+    
+            records = [
+                _mock_openalex_work("10.1234/alpha", "First Study of Synthetic Oxide Adsorption", 2024, "supportive"),
+                _mock_openalex_work("10.1234/beta", "Second Study of Synthetic Oxide Adsorption", 2025, "contrary"),
+            ]
+            crossref = [
+                _mock_crossref_work("10.1234/alpha", "First Study of Synthetic Oxide Adsorption", 2024),
+                _mock_crossref_work("10.1234/beta", "Second Study of Synthetic Oxide Adsorption", 2025),
+            ]
+    
+            def fetch_json(url):
+                parsed = urlsplit(url)
+                if parsed.netloc == "api.openalex.org":
+                    return {"meta": {"count": len(records), "next_cursor": None}, "results": records}
+                if parsed.netloc == "api.crossref.org" and parsed.path.endswith("/works"):
+                    return {"message": {
+                        "items": crossref, "total-results": len(crossref),
+                        "next-cursor": None, "items-per-page": 20,
+                    }}
+                if parsed.netloc == "api.crossref.org" and "/works/" in parsed.path:
+                    doi = parsed.path.split("/works/", 1)[1]
+                    item = next(x for x in crossref if x["DOI"].casefold() == doi.casefold())
+                    return {"message": {"title": item["title"], "URL": item["URL"]}}
+                raise AssertionError(f"Unexpected mock URL: {url}")
+    
+            def fetch_text(url):
+                raise AssertionError(f"No full-text retrieval is expected for this metadata-only fixture: {url}")
+    
+            def synthetic_skill_executor_fixture(*, skill_name, instructions, task, payload):
+                if skill_name == "hypothesis-generation":
+                    return {"options": [
+                        {"option_id": "generated-c", "label": "Host-proposed C", "value": "C",
+                         "definition": "A synthetic host-generated proposal."}
+                    ]}
+                if skill_name == "scientific-brainstorming":
+                    return {"options": [
+                        {"option_id": "generated-d", "label": "Host-proposed D", "value": "D",
+                         "definition": "A second synthetic host-generated proposal."}
+                    ]}
+                if skill_name == "scientific-critical-thinking":
+                    evidence = payload["evidence_matrix"]
+                    first, second = evidence[0]["evidence_id"], evidence[1]["evidence_id"]
+                    return {
+                        "recommended_option_id": "option-a",
+                        "reason": "The synthetic evidence set provides limited support for A but retains a counter-result.",
+                        "confidence": "LOW",
+                        "option_assessments": [{
+                            "option_id": "option-a",
+                            "supporting_evidence_ids": [first],
+                            "challenging_evidence_ids": [second],
+                            "reason": "Both directions are retained; the recommendation is tentative.",
+                            "uncertainties": ["The fixture is synthetic and abstracts only."],
+                        }],
+                        "evidence_ids": [first, second],
+                        "evidence_assessments": [
+                            {"evidence_id": first, "claim": "oxidation changes adsorption energy",
+                             "polarity": "SUPPORTS", "reason": "Synthetic supporting observation.",
+                             "study_design": "synthetic mock", "method_applicability": "NOT_ASSESSED"},
+                            {"evidence_id": second, "claim": "oxidation changes adsorption energy",
+                             "polarity": "CHALLENGES", "reason": "Synthetic opposing observation.",
+                             "study_design": "synthetic mock", "method_applicability": "NOT_ASSESSED"},
+                        ],
+                    }
+                raise AssertionError(f"Unexpected Skill: {skill_name}")
+    
+            synthetic_skill_executor_fixture.__pipeline_synthetic_fixture__ = True
+    
+            engine = ScientificResearchEngine(
+                pipeline, max_records=10, max_calls=3,
+                fetch_json=fetch_json, fetch_text=fetch_text,
+            )
+            result = engine.run(
+                "project-synthetic-1", profile_path=profile_path,
+                skill_executor=synthetic_skill_executor_fixture, allow_external_ai=True,
+            )
+            dossier = json.loads(Path(result["json_path"]).read_text(encoding="utf-8"))
+            schema_path = Path(__file__).resolve().parents[1] / (
+                "docs/architecture/schemas/scientific-decision-dossier.schema.json"
+            )
+            import jsonschema
+            jsonschema.validate(
+                dossier, json.loads(schema_path.read_text(encoding="utf-8"))
+            )
+            artifact_dir = os.environ.get("SCIENTIFIC_REASONING_ARTIFACT_DIR")
+            if artifact_dir:
+                target = Path(artifact_dir).expanduser().resolve()
+                target.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(result["json_path"], target / "decision_dossier.json")
+                shutil.copy2(result["markdown_path"], target / "decision_dossier.md")
+                (target / "demo_summary.json").write_text(json.dumps({
+                    "synthetic_fixture": True,
+                    "project_run_id": "project-synthetic-1",
+                    "dossier_id": result["dossier_id"],
+                    "dossier_sha256": result["dossier_sha256"],
+                    "unique_literature_records": result["evidence_count"],
+                    "decision_count": result["decision_count"],
+                    "status": result["status"],
+                    "approval_state": result["approval_state"],
+                }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            self.assertEqual(result["status"], "PROPOSED")
+            self.assertEqual(result["research_status"], "COMPLETE")
+            self.assertEqual(dossier["search"]["unique_record_count"], 2)
+            self.assertEqual(dossier["approval_state"], "PENDING")
+            self.assertTrue(dossier["search"]["skill_executor"])
+            self.assertEqual(
+>               {item["execution_class"] for item in dossier["search"]["skill_executor"]},
+                 ^^^^^^^^^^^^^^^^^^^^^^^
+                {"SYNTHETIC_FIXTURE"},
+            )
+E           KeyError: 'execution_class'
+
+tests\test_scientific_reasoning_engine.py:576: KeyError
+_ UpstreamIntegrationSafetyTests.test_selected_skill_assets_are_hash_verified _
+
+self = <test_scientific_reasoning_engine.UpstreamIntegrationSafetyTests testMethod=test_selected_skill_assets_are_hash_verified>
+
+    def test_selected_skill_assets_are_hash_verified(self):
+        selected = list_selected_skills()
+        enabled = {x["name"] for x in selected if x["runtime_status"] == "ENABLED"}
+        self.assertEqual(enabled, {
+            "paper-lookup", "hypothesis-generation",
+            "scientific-critical-thinking", "scientific-brainstorming",
+        })
+        lock_path = Path(__file__).resolve().parents[1] / (
+            "pipeline_contracts/scientific_planning/_vendor/kdense/upstream-lock.json"
+        )
+        lock = json.loads(lock_path.read_text(encoding="utf-8"))
+        for item in lock["skills"]:
+>           self.assertTrue(verify_vendored_asset(item["vendored_path"], item["sha256"]))
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_scientific_reasoning_engine.py:926: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+relative_path = 'pipeline_contracts/scientific_planning/_vendor/kdense/skills/paper-lookup/SKILL.md'
+expected_sha256 = 'fac99456ad404ff9a0d3043709b956b5d6383838ae8e8394f274a5693d8bd294'
+
+    def verify_vendored_asset(relative_path: str, expected_sha256: str) -> bool:
+        candidate = (ROOT.parents[1] / relative_path).resolve()
+        repository_root = ROOT.parents[1]
+        try:
+            candidate.relative_to(repository_root)
+        except ValueError as exc:
+            raise SkillIntegrityError("vendored asset escapes repository root") from exc
+        if not candidate.is_file():
+            raise SkillIntegrityError(f"vendored asset is missing: {relative_path}")
+        actual = hashlib.sha256(candidate.read_bytes()).hexdigest()
+        if actual != expected_sha256:
+>           raise SkillIntegrityError(
+                f"SHA-256 mismatch for {relative_path}: expected {expected_sha256}, got {actual}"
+            )
+E           pipeline_contracts.scientific_planning.skills.SkillIntegrityError: SHA-256 mismatch for pipeline_contracts/scientific_planning/_vendor/kdense/skills/paper-lookup/SKILL.md: expected fac99456ad404ff9a0d3043709b956b5d6383838ae8e8394f274a5693d8bd294, got 567d6e3f512ddf94406cf86ba10dbd14e547f2ec01446b811e86f031c337440d
+
+pipeline_contracts\scientific_planning\skills.py:40: SkillIntegrityError
+_ WorkflowTests.test_failed_permanent_task_is_not_retried_by_ordinary_resume __
+
+path = 'C:\\t\\tmph6h7iaw6'
+onexc = <function TemporaryDirectory._rmtree.<locals>.onexc at 0x000002CD5A1BBC40>
+
+    def _rmtree_unsafe(path, onexc):
+        def onerror(err):
+            onexc(os.scandir, err.filename, err)
+        results = os.walk(path, topdown=False, onerror=onerror, followlinks=os._walk_symlinks_as_files)
+        for dirpath, dirnames, filenames in results:
+            for name in dirnames:
+                fullname = os.path.join(dirpath, name)
+                try:
+                    os.rmdir(fullname)
+                except OSError as err:
+                    onexc(os.rmdir, fullname, err)
+            for name in filenames:
+                fullname = os.path.join(dirpath, name)
+                try:
+>                   os.unlink(fullname)
+E                   PermissionError: [WinError 32] 另一个程序正在使用此文件，进程无法访问。: 'C:\\t\\tmph6h7iaw6\\s.sqlite'
+
+D:\Anaconda\Lib\shutil.py:633: PermissionError
+
+During handling of the above exception, another exception occurred:
+
+self = <test_workflow.WorkflowTests testMethod=test_failed_permanent_task_is_not_retried_by_ordinary_resume>
+
+    def test_failed_permanent_task_is_not_retried_by_ordinary_resume(self):
+        class FailOnce:
+            execution_mode="real"
+            def __init__(self): self.calls=0
+            def preflight(self,task): return {"ready":True}
+            def execute(self,task,existing_job_id=None,**kwargs):
+                self.calls+=1
+                return ExecutionResult("FAILED_PERMANENT",job_id="777",scheduler_state="FAILED",
+                                       application_exit_code=1,diagnostics=("app failed",),execution_mode="real")
+            def analyze(self,task,artifacts): raise AssertionError("analysis not reached")
+>       with tempfile.TemporaryDirectory() as tmp:
+
+tests\test_workflow.py:122: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+D:\Anaconda\Lib\tempfile.py:946: in __exit__
+    self.cleanup()
+D:\Anaconda\Lib\tempfile.py:950: in cleanup
+    self._rmtree(self.name, ignore_errors=self._ignore_cleanup_errors)
+D:\Anaconda\Lib\tempfile.py:930: in _rmtree
+    _shutil.rmtree(name, onexc=onexc)
+D:\Anaconda\Lib\shutil.py:781: in rmtree
+    return _rmtree_unsafe(path, onexc)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+D:\Anaconda\Lib\shutil.py:635: in _rmtree_unsafe
+    onexc(os.unlink, fullname, err)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+func = <built-in function unlink>, path = 'C:\\t\\tmph6h7iaw6\\s.sqlite'
+exc = PermissionError(13, '另一个程序正在使用此文件，进程无法访问。')
+
+    def onexc(func, path, exc):
+        if isinstance(exc, PermissionError):
+            if repeated and path == name:
+                if ignore_errors:
+                    return
+                raise
+    
+            try:
+                if path != name:
+                    _resetperms(_os.path.dirname(path))
+                _resetperms(path)
+    
+                try:
+>                   _os.unlink(path)
+E                   PermissionError: [WinError 32] 另一个程序正在使用此文件，进程无法访问。: 'C:\\t\\tmph6h7iaw6\\s.sqlite'
+
+D:\Anaconda\Lib\tempfile.py:905: PermissionError
+_ WorkflowTests.test_infrastructure_failure_is_distinct_and_not_retried_by_resume _
+
+path = 'C:\\t\\tmpq70gw58n'
+onexc = <function TemporaryDirectory._rmtree.<locals>.onexc at 0x000002CD5A218360>
+
+    def _rmtree_unsafe(path, onexc):
+        def onerror(err):
+            onexc(os.scandir, err.filename, err)
+        results = os.walk(path, topdown=False, onerror=onerror, followlinks=os._walk_symlinks_as_files)
+        for dirpath, dirnames, filenames in results:
+            for name in dirnames:
+                fullname = os.path.join(dirpath, name)
+                try:
+                    os.rmdir(fullname)
+                except OSError as err:
+                    onexc(os.rmdir, fullname, err)
+            for name in filenames:
+                fullname = os.path.join(dirpath, name)
+                try:
+>                   os.unlink(fullname)
+E                   PermissionError: [WinError 32] 另一个程序正在使用此文件，进程无法访问。: 'C:\\t\\tmpq70gw58n\\s.sqlite'
+
+D:\Anaconda\Lib\shutil.py:633: PermissionError
+
+During handling of the above exception, another exception occurred:
+
+self = <test_workflow.WorkflowTests testMethod=test_infrastructure_failure_is_distinct_and_not_retried_by_resume>
+
+    def test_infrastructure_failure_is_distinct_and_not_retried_by_resume(self):
+        class InfraFail:
+            execution_mode="real"
+            def __init__(self): self.calls=0
+            def preflight(self,task): return {"ready":True}
+            def execute(self,task,existing_job_id=None,**kwargs):
+                self.calls+=1
+                return ExecutionResult(
+                    "FAILED_INFRASTRUCTURE", job_id="NODE-FAIL-1",
+                    scheduler_state="NODE_FAIL",
+                    diagnostics=("compute node failed",), execution_mode="real",
+                )
+            def analyze(self,task,artifacts): raise AssertionError("analysis not reached")
+>       with tempfile.TemporaryDirectory() as tmp:
+
+tests\test_workflow.py:159: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+D:\Anaconda\Lib\tempfile.py:946: in __exit__
+    self.cleanup()
+D:\Anaconda\Lib\tempfile.py:950: in cleanup
+    self._rmtree(self.name, ignore_errors=self._ignore_cleanup_errors)
+D:\Anaconda\Lib\tempfile.py:930: in _rmtree
+    _shutil.rmtree(name, onexc=onexc)
+D:\Anaconda\Lib\shutil.py:781: in rmtree
+    return _rmtree_unsafe(path, onexc)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+D:\Anaconda\Lib\shutil.py:635: in _rmtree_unsafe
+    onexc(os.unlink, fullname, err)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+func = <built-in function unlink>, path = 'C:\\t\\tmpq70gw58n\\s.sqlite'
+exc = PermissionError(13, '另一个程序正在使用此文件，进程无法访问。')
+
+    def onexc(func, path, exc):
+        if isinstance(exc, PermissionError):
+            if repeated and path == name:
+                if ignore_errors:
+                    return
+                raise
+    
+            try:
+                if path != name:
+                    _resetperms(_os.path.dirname(path))
+                _resetperms(path)
+    
+                try:
+>                   _os.unlink(path)
+E                   PermissionError: [WinError 32] 另一个程序正在使用此文件，进程无法访问。: 'C:\\t\\tmpq70gw58n\\s.sqlite'
+
+D:\Anaconda\Lib\tempfile.py:905: PermissionError
+_______ WorkflowTests.test_missing_real_adapter_is_not_silently_mocked ________
+
+path = 'C:\\t\\tmppa_x2wwu'
+onexc = <function TemporaryDirectory._rmtree.<locals>.onexc at 0x000002CD5A07B7E0>
+
+    def _rmtree_unsafe(path, onexc):
+        def onerror(err):
+            onexc(os.scandir, err.filename, err)
+        results = os.walk(path, topdown=False, onerror=onerror, followlinks=os._walk_symlinks_as_files)
+        for dirpath, dirnames, filenames in results:
+            for name in dirnames:
+                fullname = os.path.join(dirpath, name)
+                try:
+                    os.rmdir(fullname)
+                except OSError as err:
+                    onexc(os.rmdir, fullname, err)
+            for name in filenames:
+                fullname = os.path.join(dirpath, name)
+                try:
+>                   os.unlink(fullname)
+E                   PermissionError: [WinError 32] 另一个程序正在使用此文件，进程无法访问。: 'C:\\t\\tmppa_x2wwu\\s.sqlite'
+
+D:\Anaconda\Lib\shutil.py:633: PermissionError
+
+During handling of the above exception, another exception occurred:
+
+self = <test_workflow.WorkflowTests testMethod=test_missing_real_adapter_is_not_silently_mocked>
+
+    def test_missing_real_adapter_is_not_silently_mocked(self):
+>       with tempfile.TemporaryDirectory() as tmp:
+
+tests\test_workflow.py:59: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+D:\Anaconda\Lib\tempfile.py:946: in __exit__
+    self.cleanup()
+D:\Anaconda\Lib\tempfile.py:950: in cleanup
+    self._rmtree(self.name, ignore_errors=self._ignore_cleanup_errors)
+D:\Anaconda\Lib\tempfile.py:930: in _rmtree
+    _shutil.rmtree(name, onexc=onexc)
+D:\Anaconda\Lib\shutil.py:781: in rmtree
+    return _rmtree_unsafe(path, onexc)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+D:\Anaconda\Lib\shutil.py:635: in _rmtree_unsafe
+    onexc(os.unlink, fullname, err)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+func = <built-in function unlink>, path = 'C:\\t\\tmppa_x2wwu\\s.sqlite'
+exc = PermissionError(13, '另一个程序正在使用此文件，进程无法访问。')
+
+    def onexc(func, path, exc):
+        if isinstance(exc, PermissionError):
+            if repeated and path == name:
+                if ignore_errors:
+                    return
+                raise
+    
+            try:
+                if path != name:
+                    _resetperms(_os.path.dirname(path))
+                _resetperms(path)
+    
+                try:
+>                   _os.unlink(path)
+E                   PermissionError: [WinError 32] 另一个程序正在使用此文件，进程无法访问。: 'C:\\t\\tmppa_x2wwu\\s.sqlite'
+
+D:\Anaconda\Lib\tempfile.py:905: PermissionError
+_______ WorkflowTests.test_retry_wait_is_not_retried_by_ordinary_resume _______
+
+path = 'C:\\t\\tmpuhtz7s34'
+onexc = <function TemporaryDirectory._rmtree.<locals>.onexc at 0x000002CD59E9BCE0>
+
+    def _rmtree_unsafe(path, onexc):
+        def onerror(err):
+            onexc(os.scandir, err.filename, err)
+        results = os.walk(path, topdown=False, onerror=onerror, followlinks=os._walk_symlinks_as_files)
+        for dirpath, dirnames, filenames in results:
+            for name in dirnames:
+                fullname = os.path.join(dirpath, name)
+                try:
+                    os.rmdir(fullname)
+                except OSError as err:
+                    onexc(os.rmdir, fullname, err)
+            for name in filenames:
+                fullname = os.path.join(dirpath, name)
+                try:
+>                   os.unlink(fullname)
+E                   PermissionError: [WinError 32] 另一个程序正在使用此文件，进程无法访问。: 'C:\\t\\tmpuhtz7s34\\s.sqlite'
+
+D:\Anaconda\Lib\shutil.py:633: PermissionError
+
+During handling of the above exception, another exception occurred:
+
+self = <test_workflow.WorkflowTests testMethod=test_retry_wait_is_not_retried_by_ordinary_resume>
+
+    def test_retry_wait_is_not_retried_by_ordinary_resume(self):
+        class RetryWait:
+            execution_mode="real"
+            def __init__(self): self.calls=0
+            def preflight(self,task): return {"ready":True}
+            def execute(self,task,existing_job_id=None,**kwargs):
+                self.calls+=1
+                return ExecutionResult("RETRY_WAIT",diagnostics=("retry requires explicit authorization",),
+                                       execution_mode="real")
+            def analyze(self,task,artifacts): raise AssertionError("analysis not reached")
+>       with tempfile.TemporaryDirectory() as tmp:
+
+tests\test_workflow.py:139: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+D:\Anaconda\Lib\tempfile.py:946: in __exit__
+    self.cleanup()
+D:\Anaconda\Lib\tempfile.py:950: in cleanup
+    self._rmtree(self.name, ignore_errors=self._ignore_cleanup_errors)
+D:\Anaconda\Lib\tempfile.py:930: in _rmtree
+    _shutil.rmtree(name, onexc=onexc)
+D:\Anaconda\Lib\shutil.py:781: in rmtree
+    return _rmtree_unsafe(path, onexc)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+D:\Anaconda\Lib\shutil.py:635: in _rmtree_unsafe
+    onexc(os.unlink, fullname, err)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+func = <built-in function unlink>, path = 'C:\\t\\tmpuhtz7s34\\s.sqlite'
+exc = PermissionError(13, '另一个程序正在使用此文件，进程无法访问。')
+
+    def onexc(func, path, exc):
+        if isinstance(exc, PermissionError):
+            if repeated and path == name:
+                if ignore_errors:
+                    return
+                raise
+    
+            try:
+                if path != name:
+                    _resetperms(_os.path.dirname(path))
+                _resetperms(path)
+    
+                try:
+>                   _os.unlink(path)
+E                   PermissionError: [WinError 32] 另一个程序正在使用此文件，进程无法访问。: 'C:\\t\\tmpuhtz7s34\\s.sqlite'
+
+D:\Anaconda\Lib\tempfile.py:905: PermissionError
+_ WorkflowTests.test_scheduler_completed_with_nonzero_application_exit_is_failure _
+
+path = 'C:\\t\\tmpm6hn9vuv'
+onexc = <function TemporaryDirectory._rmtree.<locals>.onexc at 0x000002CD5903FA60>
+
+    def _rmtree_unsafe(path, onexc):
+        def onerror(err):
+            onexc(os.scandir, err.filename, err)
+        results = os.walk(path, topdown=False, onerror=onerror, followlinks=os._walk_symlinks_as_files)
+        for dirpath, dirnames, filenames in results:
+            for name in dirnames:
+                fullname = os.path.join(dirpath, name)
+                try:
+                    os.rmdir(fullname)
+                except OSError as err:
+                    onexc(os.rmdir, fullname, err)
+            for name in filenames:
+                fullname = os.path.join(dirpath, name)
+                try:
+>                   os.unlink(fullname)
+E                   PermissionError: [WinError 32] 另一个程序正在使用此文件，进程无法访问。: 'C:\\t\\tmpm6hn9vuv\\s.sqlite'
+
+D:\Anaconda\Lib\shutil.py:633: PermissionError
+
+During handling of the above exception, another exception occurred:
+
+self = <test_workflow.WorkflowTests testMethod=test_scheduler_completed_with_nonzero_application_exit_is_failure>
+
+    def test_scheduler_completed_with_nonzero_application_exit_is_failure(self):
+        class BadApplication(MockCP2KWorkflowAdapter):
+            def execute(self, task, existing_job_id=None):
+                result=super().execute(task,existing_job_id)
+                from dataclasses import replace
+                return replace(result,application_exit_code=17)
+>       with tempfile.TemporaryDirectory() as tmp:
+
+tests\test_workflow.py:70: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+D:\Anaconda\Lib\tempfile.py:946: in __exit__
+    self.cleanup()
+D:\Anaconda\Lib\tempfile.py:950: in cleanup
+    self._rmtree(self.name, ignore_errors=self._ignore_cleanup_errors)
+D:\Anaconda\Lib\tempfile.py:930: in _rmtree
+    _shutil.rmtree(name, onexc=onexc)
+D:\Anaconda\Lib\shutil.py:781: in rmtree
+    return _rmtree_unsafe(path, onexc)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+D:\Anaconda\Lib\shutil.py:635: in _rmtree_unsafe
+    onexc(os.unlink, fullname, err)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+func = <built-in function unlink>, path = 'C:\\t\\tmpm6hn9vuv\\s.sqlite'
+exc = PermissionError(13, '另一个程序正在使用此文件，进程无法访问。')
+
+    def onexc(func, path, exc):
+        if isinstance(exc, PermissionError):
+            if repeated and path == name:
+                if ignore_errors:
+                    return
+                raise
+    
+            try:
+                if path != name:
+                    _resetperms(_os.path.dirname(path))
+                _resetperms(path)
+    
+                try:
+>                   _os.unlink(path)
+E                   PermissionError: [WinError 32] 另一个程序正在使用此文件，进程无法访问。: 'C:\\t\\tmpm6hn9vuv\\s.sqlite'
+
+D:\Anaconda\Lib\tempfile.py:905: PermissionError
+_ WorkflowTests.test_submission_intent_and_job_id_are_durable_before_polling __
+
+path = 'C:\\t\\tmp6j6r46ie'
+onexc = <function TemporaryDirectory._rmtree.<locals>.onexc at 0x000002CD5A078860>
+
+    def _rmtree_unsafe(path, onexc):
+        def onerror(err):
+            onexc(os.scandir, err.filename, err)
+        results = os.walk(path, topdown=False, onerror=onerror, followlinks=os._walk_symlinks_as_files)
+        for dirpath, dirnames, filenames in results:
+            for name in dirnames:
+                fullname = os.path.join(dirpath, name)
+                try:
+                    os.rmdir(fullname)
+                except OSError as err:
+                    onexc(os.rmdir, fullname, err)
+            for name in filenames:
+                fullname = os.path.join(dirpath, name)
+                try:
+>                   os.unlink(fullname)
+E                   PermissionError: [WinError 32] 另一个程序正在使用此文件，进程无法访问。: 'C:\\t\\tmp6j6r46ie\\s.sqlite'
+
+D:\Anaconda\Lib\shutil.py:633: PermissionError
+
+During handling of the above exception, another exception occurred:
+
+self = <test_workflow.WorkflowTests testMethod=test_submission_intent_and_job_id_are_durable_before_polling>
+
+    def test_submission_intent_and_job_id_are_durable_before_polling(self):
+        class RunningAdapter:
+            execution_mode="real"
+            def __init__(self): self.existing=[]; self.submits=0
+            def preflight(self,task): return {"ready":True}
+            def execute(self,task,existing_job_id=None,*,runtime_state=None,on_submission_intent=None,on_job_submitted=None):
+                self.existing.append(existing_job_id)
+                if existing_job_id is None:
+                    self.submits+=1
+                    details={"remote_workdir":"/opaque/runs/abc123","submission_time":"2026-11-27T00:00:00Z",
+                             "input_hashes":{"cp2k.inp":"a"*64}}
+                    on_submission_intent(details)
+                    on_job_submitted("98765",details)
+                return ExecutionResult("RUNNING",job_id=existing_job_id or "98765",
+                    scheduler_state="RUNNING",state_trace=("SUBMITTED","QUEUED","RUNNING"),
+                    execution_mode="real",runtime={"remote_workdir":"/opaque/runs/abc123"})
+            def analyze(self,task,artifacts): raise AssertionError("analysis not reached")
+>       with tempfile.TemporaryDirectory() as tmp:
+
+tests\test_workflow.py:184: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+D:\Anaconda\Lib\tempfile.py:946: in __exit__
+    self.cleanup()
+D:\Anaconda\Lib\tempfile.py:950: in cleanup
+    self._rmtree(self.name, ignore_errors=self._ignore_cleanup_errors)
+D:\Anaconda\Lib\tempfile.py:930: in _rmtree
+    _shutil.rmtree(name, onexc=onexc)
+D:\Anaconda\Lib\shutil.py:781: in rmtree
+    return _rmtree_unsafe(path, onexc)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+D:\Anaconda\Lib\shutil.py:635: in _rmtree_unsafe
+    onexc(os.unlink, fullname, err)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+func = <built-in function unlink>, path = 'C:\\t\\tmp6j6r46ie\\s.sqlite'
+exc = PermissionError(13, '另一个程序正在使用此文件，进程无法访问。')
+
+    def onexc(func, path, exc):
+        if isinstance(exc, PermissionError):
+            if repeated and path == name:
+                if ignore_errors:
+                    return
+                raise
+    
+            try:
+                if path != name:
+                    _resetperms(_os.path.dirname(path))
+                _resetperms(path)
+    
+                try:
+>                   _os.unlink(path)
+E                   PermissionError: [WinError 32] 另一个程序正在使用此文件，进程无法访问。: 'C:\\t\\tmp6j6r46ie\\s.sqlite'
+
+D:\Anaconda\Lib\tempfile.py:905: PermissionError
+============================== warnings summary ===============================
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyPacked has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type SwigPyObject has no __module__ attribute
+
+<frozen importlib._bootstrap>:488
+  <frozen importlib._bootstrap>:488: DeprecationWarning: builtin type swigvarlink has no __module__ attribute
+
+tests/scientific_planning/test_model_recipe_planner.py::test_finite_cluster_planner_recipe_runs_unchanged_through_real_ase_builder_when_combined
+  F:\cp2k practical\outputs\cp_issue150_20261201\src\tests\scientific_planning\test_model_recipe_planner.py:768: UserWarning: SYNTHETIC_T2_TO_T3_FINITE_CLUSTER operation_id=build_finite_metal_cluster builder=ase_finite_metal_cluster atom_count=13 composition={'Cu': 13} sha256=303b11babbf30a9b7c25e87a36b1d0bd41343b2f5f4c0281e76c1188fa4de946 readback=PASS
+    warnings.warn(receipt_line, UserWarning, stacklevel=1)
+
+tests/scientific_planning/test_structure_generation_adapter.py::TestStructureGenerationAdapter::test_native_ase_decahedron_octahedron_and_wulff_apis_are_callable
+  F:\cp2k practical\outputs\cp_issue150_20261201\src\tests\scientific_planning\test_structure_generation_adapter.py:625: UserWarning: SYNTHETIC_DECAHEDRON_OUTPUT_SHA256=5e5bda5c6f53d085d849a7f04a99cea4720b2188e23b4b1a6b08f1124811caf0 ATOM_COUNT=7
+    warnings.warn(
+
+tests/scientific_planning/test_structure_generation_adapter.py::TestStructureGenerationAdapter::test_native_ase_decahedron_octahedron_and_wulff_apis_are_callable
+  F:\cp2k practical\outputs\cp_issue150_20261201\src\tests\scientific_planning\test_structure_generation_adapter.py:625: UserWarning: SYNTHETIC_OCTAHEDRON_OUTPUT_SHA256=e93758348f20dcd39f219c3fd386cd21ff91684b4860089308b4cb4e3f2504b5 ATOM_COUNT=19
+    warnings.warn(
+
+tests/scientific_planning/test_structure_generation_adapter.py::TestStructureGenerationAdapter::test_native_ase_decahedron_octahedron_and_wulff_apis_are_callable
+  F:\cp2k practical\outputs\cp_issue150_20261201\src\tests\scientific_planning\test_structure_generation_adapter.py:625: UserWarning: SYNTHETIC_WULFF_OUTPUT_SHA256=2a44ee4ceb8ca4c15bcd3d570d7ea12793a3dcdad5be2c83de6157f97fa3ea8e ATOM_COUNT=13
+    warnings.warn(
+
+tests/scientific_planning/test_structure_generation_adapter.py::TestStructureGenerationAdapter::test_real_ase_icosahedron_cluster_uses_registered_route_and_readback
+  F:\cp2k practical\outputs\cp_issue150_20261201\src\tests\scientific_planning\test_structure_generation_adapter.py:540: UserWarning: SYNTHETIC_CLUSTER_OUTPUT_SHA256=7c032dd8980874fdd35776f25eb5dbfe82a60e12419ca7ad4f3a2b06dfdfd918 ATOM_COUNT=13 COMPOSITION={'Cu': 13}
+    warnings.warn(
+
+tests/scientific_planning/test_structure_generation_adapter.py::TestStructureGenerationAdapter::test_real_registered_ase_idpp_builder_creates_file_and_readback_receipt
+  F:\cp2k practical\outputs\cp_issue150_20261201\src\tests\scientific_planning\test_structure_generation_adapter.py:191: UserWarning: SYNTHETIC_IDPP_BUILDER_RECEIPT builder=neb_initial_path version=ase_version=3.29.0 sha256=607b313e1d2d0ade3f29c2571ed335361f7accd13992d523fcde6dfabac67d65 atom_count=3 composition={'H': 2, 'O': 1} atom_ids=['idpp-path-candidate-001:atom:000001', 'idpp-path-candidate-001:atom:000002', 'idpp-path-candidate-001:atom:000003'] readback=PASS
+    warnings.warn(receipt_line, UserWarning, stacklevel=1)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/intake_generalization/test_intake_cli.py::test_generate_template_is_deterministic_and_parses_as_toml
+FAILED tests/model_plugins/structure/test_structure_plugins.py::RealPackmolEndToEndTests::test_real_packmol_generates_hash_pinned_explicit_solvent_box
+FAILED tests/test_literature_acquisition.py::test_source_package_registration_e2e_marks_mock_artifacts_and_links_evidence
+FAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_json_serialization_failure_keeps_in_memory_result_without_fake_output
+FAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_reader_unavailable_is_returned_as_failed_analysis_run
+FAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_registration_failure_keeps_written_file_but_no_fake_artifact
+FAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_resolver_registration_analysis_run_and_evidence_form_complete_chain
+FAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_unsupported_format_is_preserved_as_failed_reader_status
+FAILED tests/test_real_adapters.py::DataAnalysisRealAdapterTests::test_validated_only_reader_result_is_registered_as_partial_parse
+FAILED tests/test_real_workflow.py::RealWorkflowArtifactLifecycleTests::test_fake_real_adapter_completes_geo_opt_energy_with_real_artifact_references
+FAILED tests/test_real_workflow.py::RealWorkflowArtifactLifecycleTests::test_real_workflow_resumes_known_job_id_without_second_submission
+FAILED tests/test_scientific_planning_e2e.py::ScientificPlanningE2ETests::test_e2e_3_real_packmol_and_ase_idpp_preserve_states_and_artifact_sha
+FAILED tests/test_scientific_planning_e2e.py::TestScientificReasoningVerticalSliceE2E::test_project_run_research_dossier_approval_child_t1_handoff_fails_closed_without_sibling_adapter
+FAILED tests/test_scientific_reasoning_engine.py::LiteratureEngineMockEndToEndTests::test_end_to_end_research_dossier_keeps_support_and_challenge_pending
+FAILED tests/test_scientific_reasoning_engine.py::UpstreamIntegrationSafetyTests::test_selected_skill_assets_are_hash_verified
+FAILED tests/test_workflow.py::WorkflowTests::test_failed_permanent_task_is_not_retried_by_ordinary_resume
+FAILED tests/test_workflow.py::WorkflowTests::test_infrastructure_failure_is_distinct_and_not_retried_by_resume
+FAILED tests/test_workflow.py::WorkflowTests::test_missing_real_adapter_is_not_silently_mocked
+FAILED tests/test_workflow.py::WorkflowTests::test_retry_wait_is_not_retried_by_ordinary_resume
+FAILED tests/test_workflow.py::WorkflowTests::test_scheduler_completed_with_nonzero_application_exit_is_failure
+FAILED tests/test_workflow.py::WorkflowTests::test_submission_intent_and_job_id_are_durable_before_polling
+21 failed, 509 passed, 3 skipped, 11 warnings, 146 subtests passed in 19.31s
+sys:1: DeprecationWarning: builtin type swigvarlink has no __module__ attribute
+

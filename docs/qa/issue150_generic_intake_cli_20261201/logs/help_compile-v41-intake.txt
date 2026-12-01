@@ -1,0 +1,13 @@
+﻿usage: computation-pipeline compile-v41-intake [-h]
+                                               [--plan-version PLAN_VERSION]
+                                               --output OUTPUT
+                                               intake_file
+
+positional arguments:
+  intake_file
+
+options:
+  -h, --help            show this help message and exit
+  --plan-version PLAN_VERSION
+  --output OUTPUT
+

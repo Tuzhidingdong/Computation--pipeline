@@ -1,0 +1,13 @@
+﻿usage: computation-pipeline compile-v41-docx [-h]
+                                             [--plan-version PLAN_VERSION]
+                                             --output OUTPUT
+                                             docx_file
+
+positional arguments:
+  docx_file
+
+options:
+  -h, --help            show this help message and exit
+  --plan-version PLAN_VERSION
+  --output OUTPUT
+

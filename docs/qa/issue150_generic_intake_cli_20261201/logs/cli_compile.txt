@@ -1,0 +1,132 @@
+﻿{
+  "valid": true,
+  "manifest": "F:\\cp2k practical\\outputs\\cp_issue150_20261201\\cli_run\\manifest.json",
+  "compilation_status": "NEEDS_REVIEW",
+  "schema_pack_id": "synthetic.scalar-grid-metadata",
+  "schema_pack_version": "0.1.0",
+  "source_sha256": "57893131ef358a3cfb19506472741503e05a749d4cfb391477c495f0bec23d6c",
+  "pending_records": [
+    {
+      "field": "task.review_note",
+      "field_path": "task.review_note",
+      "status": "pending",
+      "reason": "Field was omitted from the owner Intake.",
+      "stage": "intake",
+      "missing_behavior": "pending",
+      "scope": {
+        "dimensions": [
+          "task"
+        ]
+      },
+      "evidence_ids": []
+    },
+    {
+      "field": "task.profile_tag",
+      "field_path": "task.profile_tag",
+      "status": "pending",
+      "reason": "Field was omitted from the owner Intake.",
+      "stage": "intake",
+      "missing_behavior": "pending",
+      "scope": {
+        "dimensions": [
+          "task"
+        ]
+      },
+      "evidence_ids": []
+    },
+    {
+      "field": "task.required_checkpoint",
+      "field_path": "task.required_checkpoint",
+      "status": "stage_blocker",
+      "reason": "Field was omitted from the owner Intake.",
+      "stage": "planning",
+      "missing_behavior": "stage_blocker",
+      "scope": {
+        "dimensions": [
+          "task"
+        ]
+      },
+      "evidence_ids": []
+    },
+    {
+      "field": "task.label",
+      "field_path": "task.label",
+      "status": "decision_pending",
+      "reason": "A populated owner value is not an approval; a separate confirmed DecisionRecord with rationale and evidence_refs is required.",
+      "stage": "intake",
+      "missing_behavior": "pending",
+      "scope": {
+        "dimensions": [
+          "task"
+        ]
+      },
+      "evidence_ids": [
+        "intake-field-8887231f5a4d461ce50c137c"
+      ],
+      "source": {
+        "line": 10,
+        "record": "line=10;field=task.label"
+      }
+    }
+  ],
+  "conflict_records": [
+    {
+      "conflict_id": "conflict-0001",
+      "field": "task.label",
+      "field_path": "task.label",
+      "scope": {
+        "dimensions": [
+          "task"
+        ]
+      },
+      "status": "conflict",
+      "reason": "Different source values exist for the same canonical field and scope; no value was selected.",
+      "values": [
+        {
+          "source_kind": "owner_intake",
+          "value": "SYNTHETIC_TEST: owner-provided metadata-only label",
+          "evidence_ids": [
+            "intake-field-8887231f5a4d461ce50c137c"
+          ]
+        },
+        {
+          "source_kind": "profile",
+          "source_path": "F:\\cp2k practical\\outputs\\cp_issue150_20261201\\src\\tests\\fixtures\\intake_generalization\\synthetic_scalar_grid\\project_profile.json",
+          "value": "SYNTHETIC_TEST: conflicting profile label; owner Intake stays separate",
+          "evidence_ids": []
+        }
+      ],
+      "evidence_ids": [
+        "intake-field-8887231f5a4d461ce50c137c"
+      ]
+    }
+  ],
+  "decision_records": [],
+  "diagnostics": [
+    {
+      "code": "INTAKE_STAGE_FIELD_MISSING",
+      "severity": "warning",
+      "field": "task.required_checkpoint",
+      "message": "Required Intake field for stage 'planning' is missing.",
+      "blocks_execution": true,
+      "scope": {
+        "dimensions": [
+          "task"
+        ]
+      }
+    },
+    {
+      "code": "INTAKE_SOURCE_CONFLICT",
+      "severity": "warning",
+      "field": "task.label",
+      "message": "Different source values exist for the same canonical field and scope; no value was selected.",
+      "blocks_execution": false,
+      "scope": {
+        "dimensions": [
+          "task"
+        ]
+      }
+    }
+  ]
+}
+

@@ -1,0 +1,17 @@
+﻿python.exe : D:\Anaconda\Lib\site-packages\pytest_asyncio\plugin.py:300: PytestDeprecationWarning: The configuration op
+tion "asyncio_default_fixture_loop_scope" is unset.
+所在位置 F:\cp2k practical\outputs\cp_issue150_20261201\reports\run_tests.ps1:9 字符: 7
++   $t=(& python @cmdArgs 2>&1 | Out-String); $c=$LASTEXITCODE
++       ~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (D:\Anaconda\Lib...cope" is unset.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+The event loop scope for asynchronous fixtures will default to the "fixture" caching scope. Future versions of pytest-a
+syncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope ex
+plicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "modu
+le", "package", "session"
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+...                                                                      [100%]
+3 passed in 0.42s
+

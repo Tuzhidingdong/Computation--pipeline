@@ -1,0 +1,48 @@
+﻿python.exe : D:\Anaconda\Lib\site-packages\pytest_asyncio\plugin.py:300: PytestDeprecationWarning: The configuration op
+tion "asyncio_default_fixture_loop_scope" is unset.
+所在位置 F:\cp2k practical\outputs\cp_issue150_20261201\reports\run_tests.ps1:9 字符: 7
++   $t=(& python @cmdArgs 2>&1 | Out-String); $c=$LASTEXITCODE
++       ~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (D:\Anaconda\Lib...cope" is unset.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+The event loop scope for asynchronous fixtures will default to the "fixture" caching scope. Future versions of pytest-a
+syncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope ex
+plicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "modu
+le", "package", "session"
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+....F.....                                                               [100%]
+================================== FAILURES ===================================
+_________ test_generate_template_is_deterministic_and_parses_as_toml __________
+
+cli_fixture = {'registry_dir': WindowsPath('C:/t/pytest-of-Wangchunli/pytest-33/test_generate_template_is_dete0/schema-packs'), 'pac...l/outputs/cp_issue150_20261201/src/tests/fixtures/intake_generalization/synthetic_scalar_grid/owner_intake.toml'), ...}
+capsys = <_pytest.capture.CaptureFixture object at 0x000002B99E602C60>
+
+    def test_generate_template_is_deterministic_and_parses_as_toml(cli_fixture, capsys):
+        first = cli_fixture["tmp_path"] / "generated-one.toml"
+        second = cli_fixture["tmp_path"] / "generated-two.toml"
+        common = [
+            "generate-intake-template",
+            *_pack_args(cli_fixture),
+            "--project-profile", str(cli_fixture["profile"]),
+            "--profile-version", "0.1.0",
+        ]
+    
+        assert main([*common, "--output", str(first)]) == 0
+        first_payload = json.loads(capsys.readouterr().out)
+        assert first_payload["valid"] is True
+        assert first_payload["schema_pack_id"] == cli_fixture["pack_id"]
+        assert first_payload["schema_pack_version"] == cli_fixture["pack_version"]
+        assert first_payload["profile_version"] == "0.1.0"
+>       assert first_payload["template_sha256"] == hashlib.sha256(first.read_bytes()).hexdigest()
+E       AssertionError: assert 'a0600968c695...3d7f98ca7096d' == 'a339a1b34d8d...76bd7128424b2'
+E         
+E         - a339a1b34d8ddea9ca3e676b7cac6916e7560cfc68cdeeb935e76bd7128424b2
+E         + a0600968c695b2e111bed5b9563d93a39ba45f319f909efcfb03d7f98ca7096d
+
+tests\intake_generalization\test_intake_cli.py:103: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/intake_generalization/test_intake_cli.py::test_generate_template_is_deterministic_and_parses_as_toml
+1 failed, 9 passed in 0.36s
+

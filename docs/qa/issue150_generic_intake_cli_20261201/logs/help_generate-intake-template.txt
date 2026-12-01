@@ -1,0 +1,31 @@
+﻿usage: computation-pipeline generate-intake-template [-h] --schema-pack-id
+                                                     SCHEMA_PACK_ID
+                                                     --schema-pack-version
+                                                     SCHEMA_PACK_VERSION
+                                                     [--schema-pack-dir SCHEMA_PACK_DIR]
+                                                     [--project-profile PROJECT_PROFILE]
+                                                     [--profile-version PROFILE_VERSION]
+                                                     [--task-context TASK_CONTEXT]
+                                                     --output OUTPUT
+
+options:
+  -h, --help            show this help message and exit
+  --schema-pack-id SCHEMA_PACK_ID
+                        exact registered Task Schema Pack ID
+  --schema-pack-version SCHEMA_PACK_VERSION
+                        exact registered Task Schema Pack version; no latest
+                        fallback
+  --schema-pack-dir SCHEMA_PACK_DIR
+                        directory containing validated *.schema-pack.json
+                        files (default: the package's built-in schema
+                        registry)
+  --project-profile PROJECT_PROFILE
+                        JSON Project Profile file; values remain separate from
+                        owner Intake
+  --profile-version PROFILE_VERSION
+                        exact Project Profile version; required whenever
+                        --project-profile is supplied
+  --task-context TASK_CONTEXT
+                        optional JSON task/applicability context
+  --output OUTPUT
+

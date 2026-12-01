@@ -1,0 +1,11 @@
+﻿{
+  "valid": true,
+  "template": "F:\\cp2k practical\\outputs\\cp_issue150_20261201\\cli_run\\generated.toml",
+  "schema_pack_id": "synthetic.scalar-grid-metadata",
+  "schema_pack_version": "0.1.0",
+  "project_id": "SYNTHETIC_TEST: scalar-grid metadata fixture",
+  "profile_version": "0.1.0",
+  "template_sha256": "a0600968c695b2e111bed5b9563d93a39ba45f319f909efcfb03d7f98ca7096d",
+  "diagnostics": []
+}
+
