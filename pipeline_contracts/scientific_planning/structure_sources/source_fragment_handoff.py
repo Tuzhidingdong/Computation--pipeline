@@ -443,6 +443,8 @@ def handoff_discovered_source_to_fragments(
     )
     discovery_provenance = {
         "source_database": "Crystallography Open Database",
+        "input_component_plan_sha256": component_plan.get("plan_sha256"),
+        "projected_component_plan_sha256": projected_plan.get("plan_sha256"),
         "source_record_id": registration["cod_id"],
         "external_source_id": external_id,
         "source_uri": registration["source_uri"],
