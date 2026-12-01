@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import json
+import importlib.util
+import hashlib
 import os
 from pathlib import Path
 import shutil
 import tempfile
 import unittest
-from unittest.mock import patch
 
 from pipeline_contracts.scientific_planning import construction_step_orchestrator as orchestrator
+from pipeline_contracts.scientific_planning import model_recipe_dag_dispatch
 
 
 EVIDENCE_SHA = "a" * 64
@@ -106,6 +108,30 @@ def _calculator(status="VERIFIED", force_support=True):
     }
 
 
+
+class _ForceCalculator:
+    implemented_properties = ("energy", "forces")
+    def calculate(self, atoms=None, properties=None, system_changes=None):
+        return None
+
+
+class _EnergyOnlyCalculator:
+    implemented_properties = ("energy",)
+    def calculate(self, atoms=None, properties=None, system_changes=None):
+        return None
+
+
+def _calculator_bindings(calculator=None, scope_sha=None):
+    assessment = _calculator()
+    shared = {
+        "calculator": calculator if calculator is not None else _ForceCalculator(),
+        "calculator_id": assessment["calculator_id"],
+        "method_fingerprint_sha256": orchestrator.canonical_sha256(assessment["method_fingerprint"]),
+        "scope_fingerprint_sha256": scope_sha if scope_sha is not None else assessment["scope_evidence_sha256"],
+        "reference_fingerprint_sha256": assessment["reference_comparison_sha256"],
+    }
+    return {"search": dict(shared), "optimize": dict(shared)}
+
 def _make_fixture():
     stages = [
         ("extract", "extract_source_fragments", [], "fragments", "fragment_collection", "extract_source_fragments", False),
@@ -152,7 +178,7 @@ def _make_fixture():
             "format_id": "json",
             "schema_version": "1.0.0",
             "validator_operation_id": f"validate_{operation}",
-            "candidate_state": "REVIEW_READY" if step_id == "package" else "INTERMEDIATE",
+            "candidate_state": "REVIEW_READY" if step_id == "optimize" else "INTERMEDIATE",
             "provenance_requirements": (
                 ["source_record_id", "source_atom_ids", "fragment_atom_ids",
                  "source_to_fragment_atom_id_map", "donor_atom_ids"]
@@ -237,20 +263,64 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             output_binding = step["output_bindings"][0]
             filename = output_binding["output_name"] + ".json"
             path = attempt_root / filename
-            path.write_text(json.dumps({"schema_version": "1.0.0", "operation": operation}), encoding="utf-8")
             provenance = _provenance()
+            candidate_id = "candidate-001"
+            independent_reports = []
+            if operation == "optimize_local_geometry":
+                provenance["candidate_id"] = candidate_id
+                payload = {"schema_version": "1.0.0", "operation": operation, "candidate_id": candidate_id}
+                path.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+            elif operation in {"validate_candidate_geometry", "validate_candidate_topology"}:
+                candidate_input = resolved_inputs["input_from_optimize"]
+                structure_sha = candidate_input["sha256"]
+                candidate_id = candidate_input.get("candidate_id") or candidate_input["provenance"]["candidate_id"]
+                report = {
+                    "schema_version": "StructureValidationReport/1.0.0",
+                    "validator_id": operation,
+                    "operation_id": operation,
+                    "validator_version": "1.0.0",
+                    "status": "PASS",
+                    "report_id": f"report-{operation}",
+                    "candidate_id": candidate_id,
+                    "builder_request_id": "builder-request-001",
+                    "input_ids": {"source_artifact_ids": ["artifact-source-001"]},
+                    "input_sha256s": {"candidate": structure_sha},
+                    "output_sha256s": {"builder_structure": structure_sha},
+                    "checks": [{"check_id": f"{operation}-check", "status": "PASS"}],
+                    "violations": [],
+                }
+                report["output_report_sha256"] = orchestrator.canonical_sha256(report)
+                report_bytes = json.dumps(report, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                report_path = attempt_root / f"{operation}.report.json"
+                report_path.write_bytes(report_bytes)
+                report["report_path"] = str(report_path.resolve())
+                report["report_file_sha256"] = hashlib.sha256(report_bytes).hexdigest()
+                independent_reports = [report]
+                wrapper = {"schema_version": output_binding["schema_version"], "reports": [report]}
+                path.write_text(json.dumps(wrapper, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+                provenance.update({
+                    "candidate_id": candidate_id,
+                    "builder_request_id": report["builder_request_id"],
+                    "source_artifact_ids": report["input_ids"]["source_artifact_ids"],
+                    "output_sha256s": report["output_sha256s"],
+                    "validation_report_sha256": report["output_report_sha256"],
+                })
+            else:
+                path.write_text(json.dumps({"schema_version": "1.0.0", "operation": operation}), encoding="utf-8")
+            output_record = {
+                "path": filename,
+                "data_type": output_binding["data_type"],
+                "format_id": output_binding["format_id"],
+                "schema_version": output_binding["schema_version"],
+                "provenance": provenance,
+                "metrics": {"converged": True},
+            }
+            if independent_reports:
+                output_record["independent_validation_reports"] = independent_reports
+                output_record["candidate_id"] = candidate_id
             return {
                 "status": "SUCCEEDED",
-                "outputs": {
-                    output_binding["output_name"]: {
-                        "path": filename,
-                        "data_type": output_binding["data_type"],
-                        "format_id": output_binding["format_id"],
-                        "schema_version": output_binding["schema_version"],
-                        "provenance": provenance,
-                        "metrics": {"converged": True},
-                    }
-                },
+                "outputs": {output_binding["output_name"]: output_record},
             }
 
         def validate(binding, output, attempt_root):
@@ -270,7 +340,7 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
                 recipe, output_dir=Path(temp) / "run",
                 operation_descriptors=descriptors,
                 operation_runner=runner, validator_runner=validator,
-                external_inputs=external, platform="linux",
+                external_inputs=external, platform="linux", calculator_bindings=_calculator_bindings(),
             )
             self.assertEqual(result["status"], "CANDIDATES_READY_FOR_REVIEW", result["diagnostics"])
             self.assertEqual(len(calls), 10)
@@ -280,6 +350,22 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             ])
             self.assertEqual(len(result["candidate_structures"]), 1)
             self.assertEqual(result["candidate_structures"][0]["candidate_state"], "REVIEW_READY")
+            candidate = result["candidate_structures"][0]
+            reports = candidate["independent_validation_reports"]
+            self.assertEqual({item["validator_id"] for item in reports}, {"validate_candidate_geometry", "validate_candidate_topology"})
+            self.assertTrue(all(item["status"] == "PASS" for item in reports))
+            self.assertTrue(all(item["candidate_id"] == candidate["candidate_id"] for item in reports))
+            self.assertTrue(all(item["output_sha256s"]["builder_structure"] == candidate["sha256"] for item in reports))
+            self.assertTrue(all(item["report_file_sha256"] and item["output_report_sha256"] and item["report_id"] for item in reports))
+            self.assertEqual({tuple(item["input_ids"]["source_artifact_ids"]) for item in reports}, {("artifact-source-001",)})
+            for report in reports:
+                raw_report = json.loads(Path(report["report_path"]).read_text(encoding="utf-8"))
+                self.assertEqual(raw_report["report_id"], report["report_id"])
+                self.assertEqual(raw_report["output_report_sha256"], report["output_report_sha256"])
+                report_body = dict(raw_report)
+                expected_content_sha = report_body.pop("output_report_sha256")
+                self.assertEqual(orchestrator.canonical_sha256(report_body), expected_content_sha)
+                self.assertEqual(hashlib.sha256(Path(report["report_path"]).read_bytes()).hexdigest(), report["report_file_sha256"])
             self.assertFalse(result["provenance"]["scientific_approval"])
             self.assertEqual(result["provenance"]["candidate_approval_state"], "UNAPPROVED")
             self.assertEqual(len(result["step_receipts"]), 10)
@@ -294,7 +380,7 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             result = orchestrator.orchestrate_model_recipe_dag(
                 recipe, output_dir=output, operation_descriptors=descriptors,
                 operation_runner=runner, validator_runner=validator,
-                external_inputs=external, platform="linux",
+                external_inputs=external, platform="linux", calculator_bindings=_calculator_bindings(),
             )
             self.assertEqual(result["diagnostics"][0]["code"], "SOURCE_NOT_FOUND")
             self.assertFalse(output.exists())
@@ -308,7 +394,7 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             result = orchestrator.orchestrate_model_recipe_dag(
                 recipe, output_dir=Path(temp) / "blocked", operation_descriptors=descriptors,
                 operation_runner=runner, validator_runner=validator,
-                external_inputs=external, platform="linux",
+                external_inputs=external, platform="linux", calculator_bindings=_calculator_bindings(),
             )
             self.assertEqual(result["status"], "DECISION_REQUIRED")
             self.assertEqual(result["diagnostics"][0]["code"], "DECISION_REQUIRED")
@@ -322,7 +408,7 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             result = orchestrator.orchestrate_model_recipe_dag(
                 recipe, output_dir=Path(temp) / "blocked", operation_descriptors=descriptors,
                 operation_runner=runner, validator_runner=validator,
-                external_inputs=external, platform="linux",
+                external_inputs=external, platform="linux", calculator_bindings=_calculator_bindings(),
             )
             self.assertEqual(result["status"], "DECISION_REQUIRED")
             self.assertEqual(calls, [])
@@ -336,7 +422,7 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             result = orchestrator.orchestrate_model_recipe_dag(
                 recipe, output_dir=output, operation_descriptors=descriptors,
                 operation_runner=runner, validator_runner=validator,
-                external_inputs=external, platform="linux",
+                external_inputs=external, platform="linux", calculator_bindings=_calculator_bindings(),
             )
             self.assertEqual(result["status"], "TOOL_UNAVAILABLE")
             self.assertEqual(result["diagnostics"][0]["code"], "OPERATION_NOT_VERIFIED")
@@ -358,7 +444,7 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             result = orchestrator.orchestrate_model_recipe_dag(
                 recipe, output_dir=Path(temp) / "bad-donors",
                 operation_descriptors=descriptors, operation_runner=without_donors,
-                validator_runner=validator, external_inputs=external, platform="linux",
+                validator_runner=validator, external_inputs=external, platform="linux", calculator_bindings=_calculator_bindings(),
             )
             self.assertEqual(result["diagnostics"][0]["code"], "FRAGMENT_GRAPH_UNRESOLVED")
             self.assertNotIn("assemble_fragment_topology", calls)
@@ -377,7 +463,7 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             result = orchestrator.orchestrate_model_recipe_dag(
                 recipe, output_dir=Path(temp) / "mapping-loss",
                 operation_descriptors=descriptors, operation_runner=mapping_loss,
-                validator_runner=validator, external_inputs=external, platform="linux",
+                validator_runner=validator, external_inputs=external, platform="linux", calculator_bindings=_calculator_bindings(),
             )
             self.assertEqual(result["diagnostics"][0]["code"], "FRAGMENT_GRAPH_UNRESOLVED")
             self.assertNotIn("assemble_fragment_topology", calls)
@@ -395,7 +481,7 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             result = orchestrator.orchestrate_model_recipe_dag(
                 recipe, output_dir=Path(temp) / "bad-topology",
                 operation_descriptors=descriptors, operation_runner=runner,
-                validator_runner=bad_validator, external_inputs=external, platform="linux",
+                validator_runner=bad_validator, external_inputs=external, platform="linux", calculator_bindings=_calculator_bindings(),
             )
             self.assertEqual(result["diagnostics"][0]["code"], "CANDIDATE_VALIDATION_FAILED")
             self.assertNotIn("cluster_topology_consistent_candidates", calls)
@@ -410,7 +496,7 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             result = orchestrator.orchestrate_model_recipe_dag(
                 recipe, output_dir=Path(temp) / "bad-calculator",
                 operation_descriptors=descriptors, operation_runner=runner,
-                validator_runner=validator, external_inputs=external, platform="linux",
+                validator_runner=validator, external_inputs=external, platform="linux", calculator_bindings=_calculator_bindings(),
             )
             self.assertEqual(result["diagnostics"][0]["code"], "CALCULATOR_OUT_OF_DOMAIN")
             self.assertEqual(calls, [])
@@ -424,7 +510,7 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             element_result = orchestrator.orchestrate_model_recipe_dag(
                 recipe, output_dir=Path(temp) / "element-scope",
                 operation_descriptors=descriptors, operation_runner=runner,
-                validator_runner=validator, external_inputs=external, platform="linux",
+                validator_runner=validator, external_inputs=external, platform="linux", calculator_bindings=_calculator_bindings(),
             )
             self.assertEqual(element_result["diagnostics"][0]["code"], "CALCULATOR_OUT_OF_DOMAIN")
             self.assertEqual(calls, [])
@@ -436,7 +522,7 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             spin_result = orchestrator.orchestrate_model_recipe_dag(
                 recipe, output_dir=Path(temp) / "spin-scope",
                 operation_descriptors=descriptors, operation_runner=runner,
-                validator_runner=validator, external_inputs=external, platform="linux",
+                validator_runner=validator, external_inputs=external, platform="linux", calculator_bindings=_calculator_bindings(),
             )
             self.assertEqual(spin_result["diagnostics"][0]["code"], "CALCULATOR_OUT_OF_DOMAIN")
             self.assertEqual(calls, [])
@@ -450,7 +536,7 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             result = orchestrator.orchestrate_model_recipe_dag(
                 recipe, output_dir=Path(temp) / "oversized-budget",
                 operation_descriptors=descriptors, operation_runner=runner,
-                validator_runner=validator, external_inputs=external, platform="linux",
+                validator_runner=validator, external_inputs=external, platform="linux", calculator_bindings=_calculator_bindings(),
             )
             self.assertEqual(result["diagnostics"][0]["code"], "OPERATION_NOT_VERIFIED")
             self.assertIn("within the provider's verified budget", result["diagnostics"][0]["message"])
@@ -465,7 +551,7 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             result = orchestrator.orchestrate_model_recipe_dag(
                 recipe, output_dir=Path(temp) / "no-forces",
                 operation_descriptors=descriptors, operation_runner=runner,
-                validator_runner=validator, external_inputs=external, platform="linux",
+                validator_runner=validator, external_inputs=external, platform="linux", calculator_bindings=_calculator_bindings(),
             )
             self.assertEqual(result["diagnostics"][0]["code"], "CALCULATOR_OUT_OF_DOMAIN")
             self.assertEqual(calls, [])
@@ -484,7 +570,7 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             result = orchestrator.orchestrate_model_recipe_dag(
                 recipe, output_dir=Path(temp) / "unconverged",
                 operation_descriptors=descriptors, operation_runner=unconverged,
-                validator_runner=validator, external_inputs=external, platform="linux",
+                validator_runner=validator, external_inputs=external, platform="linux", calculator_bindings=_calculator_bindings(),
             )
             self.assertEqual(result["diagnostics"][0]["code"], "CANDIDATE_VALIDATION_FAILED")
             self.assertNotIn("optimize_local_geometry", calls)
@@ -497,7 +583,7 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             dangling = orchestrator.orchestrate_model_recipe_dag(
                 recipe, output_dir=Path(temp) / "dangling",
                 operation_descriptors=descriptors, operation_runner=runner,
-                validator_runner=validator, external_inputs=external, platform="linux",
+                validator_runner=validator, external_inputs=external, platform="linux", calculator_bindings=_calculator_bindings(),
             )
             self.assertEqual(dangling["diagnostics"][0]["code"], "DANGLING_STEP_DEPENDENCY")
             self.assertEqual(calls, [])
@@ -508,7 +594,7 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             cyclic = orchestrator.orchestrate_model_recipe_dag(
                 recipe, output_dir=Path(temp) / "cyclic",
                 operation_descriptors=descriptors, operation_runner=runner,
-                validator_runner=validator, external_inputs=external, platform="linux",
+                validator_runner=validator, external_inputs=external, platform="linux", calculator_bindings=_calculator_bindings(),
             )
             self.assertEqual(cyclic["diagnostics"][0]["code"], "CONSTRUCTION_STEP_CYCLE")
             self.assertEqual(calls, [])
@@ -520,7 +606,7 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             result = orchestrator.orchestrate_model_recipe_dag(
                 recipe, output_dir=Path(temp) / "unsupported-topology",
                 operation_descriptors=descriptors, operation_runner=runner,
-                validator_runner=validator, external_inputs=external, platform="linux",
+                validator_runner=validator, external_inputs=external, platform="linux", calculator_bindings=_calculator_bindings(),
             )
             self.assertEqual(result["status"], "TOOL_UNAVAILABLE")
             self.assertEqual(result["diagnostics"][0]["code"], "TOPOLOGY_UNSUPPORTED")
@@ -560,7 +646,7 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             first = orchestrator.orchestrate_model_recipe_dag(
                 recipe, output_dir=output, operation_descriptors=descriptors,
                 operation_runner=fail_once, validator_runner=validate,
-                external_inputs=external, platform="linux",
+                external_inputs=external, platform="linux", calculator_bindings=_calculator_bindings(),
             )
             self.assertEqual(first["diagnostics"][0]["code"], "SOURCE_TRUNCATED")
             self.assertEqual(calls, [("extract", "extract_source_fragments")])
@@ -568,7 +654,7 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             blocked_reentry = orchestrator.orchestrate_model_recipe_dag(
                 recipe, output_dir=output, operation_descriptors=descriptors,
                 operation_runner=fail_once, validator_runner=validate,
-                external_inputs=external, platform="linux",
+                external_inputs=external, platform="linux", calculator_bindings=_calculator_bindings(),
             )
             self.assertEqual(blocked_reentry["diagnostics"][0]["code"], "SOURCE_TRUNCATED")
             self.assertEqual(len(calls), 1)
@@ -576,7 +662,7 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             retried = orchestrator.orchestrate_model_recipe_dag(
                 recipe, output_dir=output, operation_descriptors=descriptors,
                 operation_runner=fail_once, validator_runner=validate,
-                external_inputs=external, platform="linux",
+                external_inputs=external, platform="linux", calculator_bindings=_calculator_bindings(),
                 retry_failed_steps=["extract"],
             )
             self.assertEqual(retried["status"], "CANDIDATES_READY_FOR_REVIEW", retried["diagnostics"])
@@ -610,14 +696,14 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
             first = orchestrator.orchestrate_model_recipe_dag(
                 recipe, output_dir=output, operation_descriptors=descriptors,
                 operation_runner=runner, validator_runner=validator,
-                external_inputs=external, platform="linux",
+                external_inputs=external, platform="linux", calculator_bindings=_calculator_bindings(),
             )
             self.assertEqual(first["status"], "CANDIDATES_READY_FOR_REVIEW")
             first_calls = list(calls)
             second = orchestrator.orchestrate_model_recipe_dag(
                 recipe, output_dir=output, operation_descriptors=descriptors,
                 operation_runner=runner, validator_runner=validator,
-                external_inputs=external, platform="linux",
+                external_inputs=external, platform="linux", calculator_bindings=_calculator_bindings(),
             )
             self.assertEqual(second["status"], "CANDIDATES_READY_FOR_REVIEW", second["diagnostics"])
             self.assertEqual(calls, first_calls)
@@ -641,27 +727,197 @@ class TestConstructionStepOrchestrator(unittest.TestCase):
                 )
 
 
-class TestLegacyAdapterBoundary(unittest.TestCase):
-    def test_v11_dag_never_falls_through_to_legacy_sequential_builder(self):
-        from pipeline_contracts.scientific_planning import structure_generation_adapter as adapter
-
-        recipe = {
-            "schema_version": "1.1.0",
-            "recipe_id": "synthetic-v11-dag",
-            "model_type": "COORDINATION_COMPLEX",
-            "status": "READY_FOR_REVIEW",
-            "construction_steps": [{"step_id": "extract", "operation_id": "extract_source_fragments"}],
-        }
+class TestIssue170AdditionalContracts(unittest.TestCase):
+    def test_missing_actual_calculator_blocks_before_output_or_provider_side_effects(self):
+        recipe, descriptors, external = _make_fixture()
+        runner, validator, calls = TestConstructionStepOrchestrator()._runner()
         with tempfile.TemporaryDirectory() as temp:
-            output = Path(temp) / "must-not-exist"
-            with patch.object(adapter.MODEL_PLUGIN_REGISTRY, "operation_descriptors", None, create=True):
-                result = adapter.execute_model_recipe(recipe, output_dir=output)
-            self.assertEqual(result["status"], "IMPLEMENTATION_GAP")
-            self.assertEqual(result["diagnostics"][0]["code"], "MODEL_RECIPE_DAG_EXECUTOR_NOT_INTEGRATED")
+            output = Path(temp) / "missing-calculator"
+            result = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=output, operation_descriptors=descriptors,
+                operation_runner=runner, validator_runner=validator,
+                external_inputs=external, platform="linux",
+            )
+            self.assertEqual(result["diagnostics"][0]["code"], "CALCULATOR_UNAVAILABLE")
+            self.assertEqual(calls, [])
             self.assertFalse(output.exists())
-            self.assertEqual(result["candidate_structures"], [])
 
+    def test_calculator_scope_fingerprint_mismatch_blocks_before_output(self):
+        recipe, descriptors, external = _make_fixture()
+        runner, validator, calls = TestConstructionStepOrchestrator()._runner()
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "wrong-calculator-scope"
+            result = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=output, operation_descriptors=descriptors,
+                operation_runner=runner, validator_runner=validator, external_inputs=external,
+                calculator_bindings=_calculator_bindings(scope_sha="e" * 64), platform="linux",
+            )
+            self.assertEqual(result["diagnostics"][0]["code"], "CALCULATOR_OUT_OF_DOMAIN")
+            self.assertEqual(calls, [])
+            self.assertFalse(output.exists())
 
+    def test_energy_only_calculator_object_is_rejected_even_with_force_claim(self):
+        recipe, descriptors, external = _make_fixture()
+        runner, validator, calls = TestConstructionStepOrchestrator()._runner()
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "energy-only-calculator"
+            result = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=output, operation_descriptors=descriptors,
+                operation_runner=runner, validator_runner=validator, external_inputs=external,
+                calculator_bindings=_calculator_bindings(calculator=_EnergyOnlyCalculator()), platform="linux",
+            )
+            self.assertEqual(result["diagnostics"][0]["code"], "CALCULATOR_OUT_OF_DOMAIN")
+            self.assertEqual(calls, [])
+            self.assertFalse(output.exists())
+
+    def test_data_analysis_artifact_from_another_project_run_is_blocked(self):
+        recipe, descriptors, external = _make_fixture()
+        recipe["project_run_id"] = "project-run-current"
+        step = next(item for item in recipe["construction_steps"] if item["step_id"] == "extract")
+        binding = next(item for item in step["input_bindings"] if item["source_kind"] == "MANIFEST_EVIDENCE")
+        binding["source_kind"] = "DATA_ANALYSIS_ARTIFACT"
+        binding["source_ref"] = "foreign-artifact"
+        external["foreign-artifact"] = {
+            "verified": True, "artifact_id": "artifact-from-another-run",
+            "project_run_id": "project-run-previous", "sha256": EVIDENCE_SHA,
+            "data_type": binding["data_type"], "format_id": binding["expected_format_id"],
+            "schema_version": binding["expected_schema_version"],
+        }
+        runner, validator, calls = TestConstructionStepOrchestrator()._runner()
+        with tempfile.TemporaryDirectory() as temp:
+            result = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=Path(temp) / "cross-run", operation_descriptors=descriptors,
+                operation_runner=runner, validator_runner=validator, external_inputs=external,
+                calculator_bindings=_calculator_bindings(), platform="linux",
+            )
+            self.assertEqual(result["diagnostics"][0]["code"], "CROSS_RUN_ARTIFACT_BLOCKED")
+            self.assertEqual(calls, [])
+
+    def test_corrupt_step_output_is_rejected_before_downstream_provider(self):
+        recipe, descriptors, external = _make_fixture()
+        calls = []
+        def run(step, resolved_inputs, attempt_root):
+            calls.append(step["step_id"])
+            binding = step["output_bindings"][0]
+            path = attempt_root / (binding["output_name"] + ".json")
+            path.write_text(json.dumps({"operation": step["operation_id"]}), encoding="utf-8")
+            return {"status": "SUCCEEDED", "outputs": {binding["output_name"]: {
+                "path": path.name, "data_type": binding["data_type"],
+                "format_id": binding["format_id"], "schema_version": binding["schema_version"],
+                "provenance": _provenance(), "metrics": {"converged": True},
+            }}}
+        def corrupt_after_hash(binding, output, attempt_root):
+            if output.get("output_name") == "fragments":
+                Path(output["path"]).write_text('{"corrupted":true}', encoding="utf-8")
+            return {"operation_id": binding["validator_operation_id"], "status": "PASS"}
+        with tempfile.TemporaryDirectory() as temp:
+            result = orchestrator.orchestrate_model_recipe_dag(
+                recipe, output_dir=Path(temp) / "corrupt-handoff", operation_descriptors=descriptors,
+                operation_runner=run, validator_runner=corrupt_after_hash, external_inputs=external,
+                calculator_bindings=_calculator_bindings(), platform="linux",
+            )
+            self.assertEqual(result["diagnostics"][0]["code"], "STALE_STEP_OUTPUT_SHA")
+            self.assertEqual(calls, ["extract"])
+
+    def test_public_dag_entrypoint_uses_same_dag_api_with_test_only_runner_seams(self):
+        recipe, descriptors, external = _make_fixture()
+        runner, validator, calls = TestConstructionStepOrchestrator()._runner()
+        with tempfile.TemporaryDirectory() as temp:
+            result = model_recipe_dag_dispatch.execute_model_recipe_v11_dag(
+                recipe, output_dir=Path(temp) / "public-dag-api", external_inputs=external,
+                calculator_bindings=_calculator_bindings(),
+                _test_seams={"operation_descriptors": descriptors, "operation_runner": runner,
+                             "validator_runner": validator},
+            )
+            self.assertEqual(result["status"], "CANDIDATES_READY_FOR_REVIEW", result["diagnostics"])
+            self.assertEqual(len(calls), 10)
+            self.assertEqual(len(result["step_receipts"]), 10)
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy") is not None, "NumPy is not installed in this lightweight workflow.")
+    def test_current_public_provider_exports_match_issue84_issue86_contracts(self):
+        from pipeline_contracts.model_plugins import structure
+        from pipeline_contracts.scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
+        for name in ("build_explicit_coordination_complex", "assemble_source_backed_fragments",
+                     "generate_rigid_body_placement_seeds", "run_constrained_minima_hopping"):
+            self.assertTrue(callable(getattr(structure, name, None)), name)
+        descriptors = MODEL_PLUGIN_REGISTRY.operation_descriptors("COORDINATION_COMPLEX")
+        operation_ids = {item.get("operation_id") for item in descriptors}
+        self.assertTrue({"assemble_fragment_topology", "generate_multi_start_configurations",
+                         "run_constrained_global_exploration"}.issubset(operation_ids))
+
+    def test_production_dispatch_fails_closed_when_public_validators_are_not_on_frozen_base(self):
+        recipe, _, external = _make_fixture()
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "validator-contract-not-yet-integrated"
+            result = model_recipe_dag_dispatch.execute_model_recipe_v11_dag(
+                recipe, output_dir=output, external_inputs=external,
+                calculator_bindings=_calculator_bindings(),
+            )
+            self.assertEqual(result["diagnostics"][0]["code"], "PUBLIC_VALIDATOR_CONTRACT_UNAVAILABLE")
+            self.assertEqual(result["status"], "IMPLEMENTATION_GAP")
+            self.assertFalse(output.exists())
+
+    def test_public_dispatch_preserves_primary_validator_report_and_lineage_reads_original_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            report = {
+                "schema_version": "StructureValidationReport/1.0.0",
+                "validator_id": "validate_candidate_geometry",
+                "operation_id": "validate_candidate_geometry",
+                "validator_version": "1.0.0",
+                "status": "PASS",
+                "report_id": "validation-report-geometry-fixture",
+                "candidate_id": "candidate-fixture",
+                "builder_request_id": "builder-request-fixture",
+                "input_ids": {"source_artifact_ids": ["artifact-source-fixture"]},
+                "input_sha256s": {"candidate": "a" * 64},
+                "output_sha256s": {"builder_structure": "b" * 64},
+                "policy_sha256": "c" * 64,
+                "checks": [{"check_id": "minimum-separations", "status": "PASS"}],
+                "violations": [],
+                "provenance": {"candidate_id": "candidate-fixture"},
+            }
+            report["output_report_sha256"] = orchestrator.canonical_sha256(report)
+            report_bytes = orchestrator.canonical_json(report).encode("utf-8")
+            report_path = root / "validate_candidate_geometry.json"
+            report_path.write_bytes(report_bytes)
+            report["report_path"] = str(report_path.resolve())
+            report["report_file_sha256"] = hashlib.sha256(report_bytes).hexdigest()
+            step = {
+                "step_id": "geometry",
+                "operation_id": "validate_candidate_geometry",
+                "output_bindings": [{
+                    "output_name": "geometry_reports",
+                    "data_type": "validation_report_collection",
+                    "format_id": "application/vnd.pipeline.validation-report-collection+json",
+                    "schema_version": "1.0.0",
+                }],
+            }
+            mapped = model_recipe_dag_dispatch._candidate_validator_step_output(step, report, root)
+            output = mapped["outputs"]["geometry_reports"]
+            self.assertEqual(output["independent_validation_reports"][0], report)
+            self.assertEqual(output["provenance"]["candidate_id"], "candidate-fixture")
+            self.assertEqual(output["provenance"]["source_artifact_ids"], ["artifact-source-fixture"])
+            self.assertEqual(json.loads((root / output["path"]).read_text(encoding="utf-8"))["reports"][0], report)
+            self.assertEqual(report_path.read_bytes(), report_bytes)
+            seen = {}
+            class _LineageValidators:
+                @staticmethod
+                def validate_geometry_report_lineage(request, *, output_dir=None):
+                    seen.update(request)
+                    return {"operation_id": "validate_geometry_report_lineage", "status": "PASS"}
+            validator = model_recipe_dag_dispatch._public_validator_runner(_LineageValidators)
+            validation = validator(
+                {"validator_operation_id": "validate_geometry_report_lineage"},
+                {**output, "path": str((root / output["path"]).resolve()), "independent_validation_reports": [report]},
+                root,
+            )
+            self.assertEqual(validation["operation_id"], "validate_geometry_report_lineage")
+            self.assertEqual(seen["report_path"], str(report_path.resolve()))
+            self.assertEqual(seen["expected_report_file_sha256"], report["report_file_sha256"])
+            self.assertEqual(seen["output_record"]["sha256"], report["report_file_sha256"])
+            self.assertEqual(seen["output_record"]["provenance"]["output_sha256s"]["builder_structure"], "b" * 64)
+            self.assertNotIn("project_run_id", report)
 
 
 if __name__ == "__main__":
