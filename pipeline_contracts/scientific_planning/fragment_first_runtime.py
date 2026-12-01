@@ -1074,6 +1074,13 @@ def _extract_explicit_cif_fragments(arguments: Mapping[str, Any], output_dir: st
 def _extract(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str, Any]:
     """Extract only explicit source-backed fragments from a supported source format."""
     args = dict(arguments)
+    model_recipe = args.get("_model_recipe") or {}
+    validation = model_recipe.get("validation_contract") or {}
+    workflow_profile = validation.get("workflow_profile") or {}
+    if not isinstance(args.get("component_plan"), Mapping):
+        args["component_plan"] = workflow_profile.get("component_plan") if isinstance(workflow_profile, Mapping) else None
+    if not isinstance(args.get("approved_decision_records"), list):
+        args["approved_decision_records"] = model_recipe.get("decision_records") or []
     specs = args.get("fragment_specs")
     resolved_input = args.get("resolved_sources")
     if isinstance(resolved_input, Mapping) and resolved_input.get("path"):
@@ -1081,20 +1088,45 @@ def _extract(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str, 
         resolved_records = resolved_payload.get("resolved_sources") or []
         if not isinstance(resolved_records, list) or not resolved_records:
             return _blocked("RESOLVED_SOURCE_COLLECTION_EMPTY", "resolved_sources contains no source records.")
+        resolution = resolved_payload.get("candidate_resolution") or {}
+        selected_ids = resolution.get("selected_candidate_ids") or []
+        if resolution.get("requires_decision") and not selected_ids:
+            return {
+                **_blocked("SOURCE_CANDIDATE_SELECTION_REQUIRED", "Multiple source structures remain; the #195 resolver has proposed a DecisionRecord and no source is selected until that record is approved."),
+                "decision_proposals": resolution.get("proposed_decision_records") or [],
+                "candidate_resolution": resolution,
+            }
+        if len(selected_ids) > 1:
+            return _blocked("SOURCE_CANDIDATE_SELECTION_AMBIGUOUS", "The source resolver selected more than one COD candidate for a single fragment-extraction invocation.")
+        if selected_ids:
+            selected_cod_id = str(selected_ids[0]).removeprefix("COD-")
+            chosen = [item for item in resolved_records if str(item.get("cod_id")) == selected_cod_id]
+        elif len(resolved_records) == 1:
+            chosen = list(resolved_records)
+        else:
+            return {
+                **_blocked("SOURCE_CANDIDATE_SELECTION_REQUIRED", "Several COD source records are available and none has an approved selection."),
+                "candidate_resolution": resolution,
+                "decision_proposals": resolution.get("proposed_decision_records") or [],
+            }
+        if len(chosen) != 1:
+            return _blocked("SOURCE_CANDIDATE_SELECTION_STALE", "Approved source candidate ID does not resolve to exactly one verified COD CIF record.")
+        chosen_source = chosen[0]
+        args["cod_id"] = chosen_source.get("cod_id")
+        args["resolved_source_evidence_refs"] = [chosen_source["source_evidence_ref"]]
         normalized_specs = []
         for raw_spec in specs if isinstance(specs, list) else []:
             if not isinstance(raw_spec, Mapping):
                 return _blocked("FRAGMENT_SPEC_INVALID", "every fragment spec must be an object.")
             spec = dict(raw_spec)
+            if spec.get("cod_id") and str(spec["cod_id"]) != str(chosen_source.get("cod_id")):
+                return _blocked("FRAGMENT_SPEC_SOURCE_CONFLICT", "fragment spec cod_id conflicts with the approved COD source selection.")
             if not isinstance(spec.get("source"), Mapping):
-                cod_id = str(spec.get("cod_id") or resolved_records[0].get("cod_id") or "")
-                match = next((item for item in resolved_records if str(item.get("cod_id") or "") == cod_id), None)
-                if match is None:
-                    return _blocked("RESOLVED_SOURCE_NOT_FOUND", f"no resolved COD source matches cod_id={cod_id!r}.")
-                spec["source"] = {"path": match["source_path"], "sha256": match["source_artifact_sha256"]}
-                spec.setdefault("cod_id", match.get("cod_id"))
+                spec["source"] = {"path": chosen_source["source_path"], "sha256": chosen_source["source_artifact_sha256"]}
             normalized_specs.append(spec)
         args["fragment_specs"] = normalized_specs
+    else:
+        resolved_payload = {}
     specs = args.get("fragment_specs")
     if isinstance(specs, list) and specs and isinstance(specs[0], Mapping):
         source = specs[0].get("source")
@@ -1105,7 +1137,56 @@ def _extract(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str, 
     except ImportError:
         return _blocked("STK_UNAVAILABLE", "source fragment extraction requires the pinned STK dependency.")
     if not isinstance(specs, list) or not specs:
-        return _blocked("FRAGMENT_SPECS_MISSING", "fragment_specs must explicitly supply role, site position and atom IDs; donor/anchor identities are never inferred.")
+        source_refs = args.get("resolved_source_evidence_refs") or []
+        source_evidence = source_refs[0] if source_refs and isinstance(source_refs[0], Mapping) else {}
+        source_path = None
+        if isinstance(resolved_payload, Mapping):
+            selected_records = [
+                item for item in resolved_payload.get("resolved_sources", [])
+                if str(item.get("cod_id")) == str(args.get("cod_id"))
+            ]
+            source_path = selected_records[0].get("source_path") if len(selected_records) == 1 else None
+        atom_options = []
+        if source_path and Path(source_path).is_file():
+            try:
+                from .structure_sources.cod import _parse_cif
+                atoms, parsed, _ = _parse_cif(Path(source_path).read_bytes())
+                for row in parsed.get("occupancy_sites", []):
+                    label = row.get("label")
+                    atom_options.append({
+                        "source_atom_label": label,
+                        "element": row.get("element"),
+                        "fract_x": row.get("fract_x"),
+                        "fract_y": row.get("fract_y"),
+                        "fract_z": row.get("fract_z"),
+                    })
+            except Exception:
+                atom_options = []
+        proposal = {
+            "decision_id": "fragment-map-" + _sha_bytes(json.dumps({
+                "cod_id": args.get("cod_id"), "source_sha256": source_evidence.get("source_sha256"),
+                "component_plan_id": (args.get("component_plan") or {}).get("plan_id"),
+            }, sort_keys=True, separators=(",", ":")).encode("utf-8"))[:16],
+            "subject": "fragment_role_atom_mapping",
+            "status": "AWAITING_USER_APPROVAL",
+            "selection_mode": "C_MISSING_DECISIVE_INFORMATION",
+            "source_evidence_refs": [dict(source_evidence)] if source_evidence else [],
+            "source_atom_options": atom_options,
+            "component_roles": (args.get("component_plan") or {}).get("component_roles", []),
+            "topology_intent": (args.get("component_plan") or {}).get("topology_intent"),
+            "required_decisions": [
+                "map source atom-site labels to each reusable fragment",
+                "identify metal anchor and ligand donor atom labels",
+                "declare terminal/bridging coordination edges and distance intervals",
+                "confirm charge, protonation and oxidation-state status where needed",
+            ],
+            "scientific_approval": False,
+        }
+        return {
+            **_blocked("FRAGMENT_ROLE_DECISIONS_REQUIRED", "The source graph is available, but no complete role/anchor/donor/topology mapping has been approved. Atom-site options are returned for a focused DecisionRecord; the program will not invent a graph."),
+            "decision_proposals": [proposal],
+            "source_atom_options": atom_options,
+        }
     fragments = []
     all_evidence = []
     all_atom_ids = {}
