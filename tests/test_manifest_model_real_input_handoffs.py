@@ -17,7 +17,7 @@ from pipeline_contracts.project_pipeline import ProjectPipeline
 from pipeline_contracts.cli import _project_result_exit_code
 
 DATA_ANALYSIS_COMMIT = "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11"
-CHEM_SCI_TOOLKIT_COMMIT = "fcdb0405b0336a50bab46947039a700505a2a00a"
+CHEM_SCI_TOOLKIT_COMMIT = "2f5a65d62529ba1477a185dd6d13c9a233fbdf06"
 
 
 class FakeDataAnalysisAPI:
