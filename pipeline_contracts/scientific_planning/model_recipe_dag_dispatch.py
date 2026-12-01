@@ -6,6 +6,7 @@ This module never creates a second Planner, Registry, Validator store or lifecyc
 from __future__ import annotations
 
 from collections.abc import Mapping
+import json
 from pathlib import Path
 from typing import Any
 import sys
@@ -18,6 +19,7 @@ _PROVIDER_EXPORTS = (
     "generate_rigid_body_placement_seeds",
     "run_constrained_minima_hopping",
 )
+_CANDIDATE_VALIDATOR_IDS = {"validate_candidate_geometry", "validate_candidate_topology"}
 _VALIDATOR_EXPORTS = (
     "validate_source_structure_provenance",
     "validate_fragment_atom_provenance",
@@ -94,6 +96,95 @@ def _public_validator_module():
     return structure_validators
 
 
+def _candidate_validator_step_output(step, result, attempt_root):
+    """Map the #169 single-report callable into the declared DAG report output.
+
+    The original persisted report is retained untouched in
+    independent_validation_reports. The small outer collection file satisfies
+    the ModelRecipe typed output binding without rewriting the #169 report.
+    """
+    operation_id = str(step.get("operation_id") or "")
+    if operation_id not in _CANDIDATE_VALIDATOR_IDS:
+        return None
+    if result.get("status") != "PASS" or result.get("validator_id") != operation_id:
+        return {
+            "status": "FAILED",
+            "error_code": "CANDIDATE_VALIDATION_FAILED",
+            "message": f"{operation_id} did not return its own independent PASS report.",
+        }
+    required = ("report_path", "report_file_sha256", "report_id", "output_report_sha256", "candidate_id")
+    missing = [key for key in required if not result.get(key)]
+    output_hashes = result.get("output_sha256s")
+    if not isinstance(output_hashes, Mapping) or not output_hashes.get("builder_structure"):
+        missing.append("output_sha256s.builder_structure")
+    output_bindings = step.get("output_bindings") or []
+    if missing or len(output_bindings) != 1:
+        raise ConstructionStepError(
+            "INDEPENDENT_VALIDATION_RECEIPT_INVALID",
+            f"{operation_id}: immutable #169 report is missing {missing or 'one output binding is required'}.",
+        )
+    output_binding = output_bindings[0]
+    report_path = Path(str(result["report_path"])).resolve()
+    try:
+        report_path.relative_to(attempt_root.resolve())
+    except ValueError as exc:
+        raise ConstructionStepError(
+            "INDEPENDENT_VALIDATION_REPORT_PATH_UNSAFE",
+            f"{operation_id}: report_path must be inside the current DAG attempt directory.",
+        ) from exc
+    source_ids = (result.get("input_ids") or {}).get("source_artifact_ids")
+    if not isinstance(source_ids, list) or not source_ids:
+        raise ConstructionStepError(
+            "INDEPENDENT_VALIDATION_RECEIPT_INVALID",
+            f"{operation_id}: report must preserve its source Artifact IDs.",
+        )
+    provenance = dict(result.get("provenance") or {})
+    provenance.update({
+        "candidate_id": result["candidate_id"],
+        "builder_request_id": result.get("builder_request_id"),
+        "source_artifact_ids": list(source_ids),
+        "input_sha256s": dict(result.get("input_sha256s") or {}),
+        "output_sha256s": dict(output_hashes),
+        "policy_sha256": result.get("policy_sha256"),
+        "validation_report_sha256": result["output_report_sha256"],
+    })
+    checks = result.get("checks") if isinstance(result.get("checks"), list) else []
+    if operation_id == "validate_candidate_geometry":
+        provenance.update({
+            "input_structure_sha256": output_hashes["builder_structure"],
+            "validator_id_version": result.get("validator_version"),
+            "geometry_check_ids": [item.get("check_id") for item in checks if isinstance(item, Mapping)],
+            "per_check_results": checks,
+            "violations": result.get("violations") or [],
+        })
+    else:
+        provenance.update({
+            "input_structure_sha256": output_hashes["builder_structure"],
+            "validator_id_version": result.get("validator_version"),
+            "topology_check_ids": [item.get("check_id") for item in checks if isinstance(item, Mapping)],
+            "per_check_results": checks,
+            "violations": result.get("violations") or [],
+        })
+    wrapper = {
+        "schema_version": output_binding.get("schema_version"),
+        "reports": [dict(result)],
+    }
+    wrapper_path = attempt_root / f"{output_binding['output_name']}.json"
+    wrapper_path.write_text(json.dumps(wrapper, ensure_ascii=False, sort_keys=True, separators=(",", ":")), encoding="utf-8")
+    return {
+        "status": "SUCCEEDED",
+        "outputs": {
+            output_binding["output_name"]: {
+                "path": wrapper_path.name,
+                "data_type": output_binding.get("data_type"),
+                "format_id": output_binding.get("format_id"),
+                "schema_version": output_binding.get("schema_version"),
+                "provenance": provenance,
+                "independent_validation_reports": [dict(result)],
+            }
+        },
+    }
+
 def _registry_operation_runner(registry, model_recipe, calculator_bindings):
     def run(step, resolved_inputs, attempt_root):
         arguments = dict(step.get("parameters") or {})
@@ -123,6 +214,9 @@ def _registry_operation_runner(registry, model_recipe, calculator_bindings):
                 "STEP_OUTPUT_INVALID",
                 f"{step['step_id']}: registered public provider returned a non-Mapping result.",
             )
+        candidate_validator_output = _candidate_validator_step_output(step, result, attempt_root)
+        if candidate_validator_output is not None:
+            return candidate_validator_output
         if result.get("status") in {"FAILED", "BLOCKED", "ERROR", "NEEDS_DECISION"}:
             return dict(result)
         if not isinstance(result.get("outputs"), Mapping):
@@ -150,9 +244,32 @@ def _public_validator_runner(validators):
             value = binding.get(key)
             if isinstance(value, Mapping):
                 request.update(value)
-        request["output_record"] = dict(output_record)
-        request.setdefault("structure_path", output_record.get("path"))
-        request.setdefault("expected_structure_sha256", output_record.get("sha256"))
+        preserved_reports = output_record.get("independent_validation_reports")
+        if operation_id in {"validate_geometry_report_lineage", "validate_topology_report_lineage"} and isinstance(preserved_reports, list) and preserved_reports:
+            primary = preserved_reports[0]
+            if not isinstance(primary, Mapping):
+                raise ConstructionStepError("INDEPENDENT_VALIDATION_RECEIPT_INVALID", "The primary #169 validator report is malformed.")
+            primary_provenance = dict(primary.get("provenance") or {})
+            primary_provenance.update({
+                "candidate_id": primary.get("candidate_id"),
+                "builder_request_id": primary.get("builder_request_id"),
+                "source_artifact_ids": list((primary.get("input_ids") or {}).get("source_artifact_ids") or []),
+                "input_sha256s": dict(primary.get("input_sha256s") or {}),
+                "output_sha256s": dict(primary.get("output_sha256s") or {}),
+                "policy_sha256": primary.get("policy_sha256"),
+            })
+            report_record = {
+                "path": primary.get("report_path"),
+                "sha256": primary.get("report_file_sha256"),
+                "provenance": primary_provenance,
+            }
+            request["output_record"] = report_record
+            request["report_path"] = primary.get("report_path")
+            request["expected_report_file_sha256"] = primary.get("report_file_sha256")
+        else:
+            request["output_record"] = dict(output_record)
+            request.setdefault("structure_path", output_record.get("path"))
+            request.setdefault("expected_structure_sha256", output_record.get("sha256"))
         return validator(request, output_dir=attempt_root)
 
     return validate
