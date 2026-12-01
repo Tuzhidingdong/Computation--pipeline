@@ -7,6 +7,7 @@ a scientific decision, build a structure, or approve a candidate.
 from __future__ import annotations
 
 from collections.abc import Mapping
+import re
 from copy import deepcopy
 from typing import Any
 
@@ -105,17 +106,22 @@ def _leaf_is(tokens: list[str], allowed: set[str]) -> bool:
 def _evidence_index(planning_input: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     refs = planning_input.get("evidence_refs")
     result: dict[str, dict[str, Any]] = {}
+    ambiguous_ids: set[str] = set()
     if isinstance(refs, list):
         for item in refs:
-            if isinstance(item, Mapping):
-                evidence_id = item.get("evidence_id")
-                if isinstance(evidence_id, str) and evidence_id:
-                    # Conflicting duplicate IDs are deliberately removed.
-                    if evidence_id in result and result[evidence_id] != dict(item):
-                        result.pop(evidence_id, None)
-                        continue
-                    if evidence_id not in result:
-                        result[evidence_id] = deepcopy(dict(item))
+            if not isinstance(item, Mapping):
+                continue
+            evidence_id = item.get("evidence_id")
+            if not isinstance(evidence_id, str) or not evidence_id:
+                continue
+            if evidence_id in ambiguous_ids:
+                continue
+            if evidence_id in result and result[evidence_id] != dict(item):
+                result.pop(evidence_id, None)
+                ambiguous_ids.add(evidence_id)
+                continue
+            if evidence_id not in result:
+                result[evidence_id] = deepcopy(dict(item))
     return result
 
 
@@ -150,18 +156,298 @@ def _selected_target(
     return deepcopy(dict(target)), []
 
 
+_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_SECONDARY_ARTIFACT_PARSE_STATUSES = {
+    "not_attempted", "parsed", "partial", "failed", "unsupported", "ambiguous",
+}
+_SECONDARY_ARTIFACT_QUALITY_STATUSES = {
+    "not_assessed", "acceptable", "acceptable_with_caveat", "suspect",
+    "failed_qc", "unreadable",
+}
+_SECONDARY_ARTIFACT_ELIGIBILITY_STATUSES = {
+    "not_assessed", "eligible", "eligible_with_caveat", "ineligible",
+    "pending_author_decision",
+}
+_SECONDARY_ARTIFACT_USE_STATUSES = {
+    "undecided", "candidate", "used", "not_used", "pending_author_decision",
+}
+
+
+def _valid_sha256(value: Any) -> bool:
+    return isinstance(value, str) and _SHA256_RE.fullmatch(value) is not None
+
+
+def _verified_evidence_sources(
+    planning_input: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    """Return only source identities sealed by this Run's existing Manifest adapter.
+
+    The adapter's primary record is the retained Project Run source. A secondary
+    Document is admitted only when the adapter's Data_analysis Artifact custody
+    summary carries the Artifact ID, schema, original-as-received class, and its
+    registered parse/quality/eligibility/use states.
+    """
+    project = planning_input.get("project")
+    project = project if isinstance(project, Mapping) else {}
+    provenance = planning_input.get("provenance")
+    provenance = provenance if isinstance(provenance, Mapping) else {}
+    raw_sources = provenance.get("evidence_sources")
+    if not isinstance(raw_sources, list):
+        return []
+
+    primary_type = provenance.get("source_type") or project.get("source_type")
+    if project.get("source_type") and provenance.get("source_type") and (
+        project.get("source_type") != provenance.get("source_type")
+    ):
+        return []
+    primary_sha = (
+        provenance.get("source_document_sha256")
+        or project.get("source_document_sha256")
+        or provenance.get("frozen_docx_sha256")
+        or project.get("frozen_docx_sha256")
+    )
+    intake_source = provenance.get("intake_source")
+    intake_source = intake_source if isinstance(intake_source, Mapping) else {}
+    source_document = provenance.get("source_document")
+    source_document = source_document if isinstance(source_document, Mapping) else {}
+    primary_record = intake_source if primary_type == "owner_intake" else source_document
+    primary_uri = primary_record.get("file_name")
+    if (
+        primary_type not in {"owner_intake", "document"}
+        or not _valid_sha256(primary_sha)
+        or not isinstance(primary_uri, str)
+        or not primary_uri.strip()
+    ):
+        return []
+
+    intake_sha = intake_source.get("sha256")
+    if primary_type == "owner_intake" and (
+        not _valid_sha256(intake_sha) or intake_sha.lower() != primary_sha.lower()
+    ):
+        return []
+
+    primary_rows = [
+        item for item in raw_sources
+        if isinstance(item, Mapping) and item.get("source_id") == "manifest-primary"
+    ]
+    if len(primary_rows) != 1:
+        return []
+    primary = dict(primary_rows[0])
+    if (
+        primary.get("custody") != "project_run_primary_source"
+        or primary.get("source_type") != primary_type
+        or not _valid_sha256(primary.get("source_sha256"))
+        or primary.get("source_sha256").lower() != primary_sha.lower()
+        or primary.get("source_uri") != primary_uri
+    ):
+        return []
+    verified = [primary]
+
+    secondary_source_id_counts: dict[str, int] = {}
+    for raw in raw_sources:
+        if isinstance(raw, Mapping):
+            source_id_value = raw.get("source_id")
+            if isinstance(source_id_value, str) and source_id_value.strip() and source_id_value != "manifest-primary":
+                secondary_source_id_counts[source_id_value] = secondary_source_id_counts.get(source_id_value, 0) + 1
+
+    for raw in raw_sources:
+        if not isinstance(raw, Mapping) or raw.get("source_id") == "manifest-primary":
+            continue
+        item = dict(raw)
+        source_id = item.get("source_id")
+        artifact_id = item.get("artifact_id")
+        file_name = item.get("file_name")
+        source_uri = item.get("source_uri")
+        source_sha = item.get("source_sha256")
+        if (
+            not isinstance(source_id, str) or not source_id.strip()
+            or secondary_source_id_counts.get(source_id) != 1
+            or item.get("source_type") != "document"
+            or not isinstance(artifact_id, str) or not artifact_id.strip()
+            or source_uri != f"data-analysis://artifact/{artifact_id}"
+            or not _valid_sha256(source_sha)
+            or not isinstance(file_name, str) or not file_name.strip()
+            or "/" in file_name or "\\" in file_name
+            or not isinstance(item.get("artifact_schema_version"), str)
+            or not item.get("artifact_schema_version", "").strip()
+            or item.get("custody_class") != "original_as_received"
+            or item.get("custody") != "data_analysis_artifact_registry_record"
+            or not isinstance(item.get("size_bytes"), int)
+            or isinstance(item.get("size_bytes"), bool)
+            or item.get("size_bytes") <= 0
+            or item.get("source_class") not in {
+                "instrument_raw", "instrument_export", "author_processed",
+                "computational_output", "ml_output", "published_dataset",
+                "literature_document", "manuscript_asset", "other", "unknown",
+            }
+            or item.get("artifact_parse_status") not in _SECONDARY_ARTIFACT_PARSE_STATUSES
+            or item.get("artifact_quality_status") not in _SECONDARY_ARTIFACT_QUALITY_STATUSES
+            or item.get("artifact_analysis_eligibility") not in _SECONDARY_ARTIFACT_ELIGIBILITY_STATUSES
+            or item.get("artifact_use_status") not in _SECONDARY_ARTIFACT_USE_STATUSES
+        ):
+            continue
+        verified.append(item)
+    return verified
+
+
+def _valid_evidence_ref(ref: Mapping[str, Any]) -> bool:
+    evidence_id = ref.get("evidence_id")
+    source_type = ref.get("source_type")
+    source_uri = ref.get("source_uri")
+    source_sha = ref.get("source_sha256")
+    locator = ref.get("locator")
+    if (
+        not isinstance(evidence_id, str) or not evidence_id.strip()
+        or source_type not in {"owner_intake", "document"}
+        or not isinstance(source_uri, str) or not source_uri.strip()
+        or not _valid_sha256(source_sha)
+        or not isinstance(locator, Mapping)
+        or not isinstance(locator.get("kind"), str) or not locator.get("kind", "").strip()
+        or not isinstance(locator.get("value"), (str, int))
+        or isinstance(locator.get("value"), bool)
+        or not str(locator.get("value")).strip()
+    ):
+        return False
+    try:
+        from .contracts import validate_object
+        validate_object(dict(ref), "EvidenceRef")
+    except Exception:
+        return False
+    return True
+
+
+def _same_project_run(
+    planning_input: Mapping[str, Any],
+    semantic_context: Mapping[str, Any],
+) -> tuple[bool, str | None]:
+    """Require the planning input, Inventory, and Selection context to bind one Run."""
+    project = planning_input.get("project")
+    project = project if isinstance(project, Mapping) else {}
+    provenance = planning_input.get("provenance")
+    provenance = provenance if isinstance(provenance, Mapping) else {}
+    inventory = semantic_context.get("structure_inventory")
+    inventory = inventory if isinstance(inventory, Mapping) else {}
+    inventory_provenance = inventory.get("provenance")
+    inventory_provenance = inventory_provenance if isinstance(inventory_provenance, Mapping) else {}
+
+    # The production semantic context intentionally contains only the
+    # validated Inventory/Selection and Profile; Project ID/Run ID live on
+    # those retained records and the Task 1 planning input. Treat optional
+    # context-level IDs as corroboration, never as required duplicate fields.
+    identities = (project.get("project_id"), inventory.get("project_id"))
+    run_ids = (project.get("project_run_id"), inventory.get("project_run_id"))
+    optional_context_identity = semantic_context.get("project_id")
+    optional_context_run = semantic_context.get("project_run_id")
+    manifest_shas = (
+        provenance.get("manifest_sha256"),
+        inventory_provenance.get("manifest_sha256"),
+    )
+    optional_project_manifest_sha = project.get("manifest_sha256")
+    if (
+        not all(isinstance(value, str) and value.strip() for value in identities)
+        or len(set(identities)) != 1
+        or not all(isinstance(value, str) and value.strip() for value in run_ids)
+        or len(set(run_ids)) != 1
+        or (
+            optional_context_identity is not None
+            and optional_context_identity != identities[0]
+        )
+        or (
+            optional_context_run is not None
+            and optional_context_run != run_ids[0]
+        )
+        or not all(_valid_sha256(value) for value in manifest_shas)
+        or manifest_shas[0].lower() != manifest_shas[1].lower()
+        or (
+            optional_project_manifest_sha is not None
+            and (
+                not _valid_sha256(optional_project_manifest_sha)
+                or optional_project_manifest_sha.lower() != manifest_shas[0].lower()
+            )
+        )
+    ):
+        return False, (
+            "Planning input, Structure Inventory, and Selection are not bound to the same "
+            "Project ID, Project Run ID, and Manifest SHA-256."
+        )
+
+    selection = semantic_context.get("structure_selection")
+    if not isinstance(selection, Mapping):
+        return False, "A validated same-Run Structure Selection is required."
+    if (
+        selection.get("project_id") != inventory.get("project_id")
+        or selection.get("project_run_id") != inventory.get("project_run_id")
+        or str(selection.get("manifest_sha256") or "").lower()
+        != str(inventory_provenance.get("manifest_sha256") or "").lower()
+        or selection.get("inventory_sha256") != inventory.get("inventory_sha256")
+    ):
+        return False, "Structure Selection is not bound to this Project Run and Inventory."
+
+    primary_type = provenance.get("source_type")
+    inventory_type = inventory_provenance.get("source_type")
+    primary_sha = provenance.get("source_document_sha256")
+    inventory_sha = inventory_provenance.get("source_document_sha256")
+    if (
+        primary_type != inventory_type
+        or not _valid_sha256(primary_sha)
+        or not _valid_sha256(inventory_sha)
+        or primary_sha.lower() != inventory_sha.lower()
+    ):
+        return False, "Planning input and Structure Inventory primary-source identities do not match."
+    return True, None
+
+
 def _claims_for_target(
     planning_input: Mapping[str, Any],
     target: Mapping[str, Any],
 ) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
     evidence_by_id = _evidence_index(planning_input)
-    target_ids = set(target.get("source_evidence_ids") or [])
+    target_ids = target.get("source_evidence_ids")
     target_refs = target.get("source_evidence_refs")
-    if isinstance(target_refs, list):
-        target_ids.update(
-            str(item["evidence_id"]) for item in target_refs
-            if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str)
-        )
+    if not isinstance(target_ids, list) or not isinstance(target_refs, list):
+        return [], evidence_by_id
+    if (
+        any(not isinstance(item, str) or not item for item in target_ids)
+        or len(target_ids) != len(set(target_ids))
+    ):
+        return [], evidence_by_id
+
+    target_refs_by_id: dict[str, dict[str, Any]] = {}
+    for item in target_refs:
+        if not isinstance(item, Mapping):
+            return [], evidence_by_id
+        evidence_id = item.get("evidence_id")
+        if (
+            not isinstance(evidence_id, str) or not evidence_id
+            or evidence_id in target_refs_by_id
+        ):
+            return [], evidence_by_id
+        target_refs_by_id[evidence_id] = deepcopy(dict(item))
+    if set(target_ids) != set(target_refs_by_id):
+        return [], evidence_by_id
+
+    verified_sources = _verified_evidence_sources(planning_input)
+    verified_target_refs: dict[str, dict[str, Any]] = {}
+    for evidence_id, target_ref in target_refs_by_id.items():
+        current_ref = evidence_by_id.get(evidence_id)
+        if (
+            not isinstance(current_ref, Mapping)
+            or dict(current_ref) != target_ref
+            or not _valid_evidence_ref(current_ref)
+        ):
+            continue
+        matching_sources = [
+            source for source in verified_sources
+            if source.get("source_type") == current_ref.get("source_type")
+            and source.get("source_uri") == current_ref.get("source_uri")
+            and isinstance(source.get("source_sha256"), str)
+            and source.get("source_sha256").lower() == current_ref.get("source_sha256").lower()
+        ]
+        # No source_id exists in the public EvidenceRef schema; its complete
+        # type/URI/SHA identity must resolve to exactly one current-Run custody row.
+        if len(matching_sources) == 1:
+            verified_target_refs[evidence_id] = deepcopy(dict(current_ref))
+
     claims = []
     source_provenance = planning_input.get("provenance")
     source_provenance = source_provenance if isinstance(source_provenance, Mapping) else {}
@@ -171,12 +457,6 @@ def _claims_for_target(
         source_provenance.get("source_type")
         or project_provenance.get("source_type")
         or "document"
-    )
-    expected_source_sha = (
-        source_provenance.get("source_document_sha256")
-        or project_provenance.get("source_document_sha256")
-        or source_provenance.get("frozen_docx_sha256")
-        or project_provenance.get("frozen_docx_sha256")
     )
     for row in _record_claims(planning_input):
         if row["status"] not in _CONFIRMED:
@@ -189,38 +469,31 @@ def _claims_for_target(
             )
             if not is_unconfirmed_owner_literal:
                 continue
-        field_tokens = _path_tokens(row["field_path"])
-        source_tokens = _path_tokens(row["source_manifest_path"])
-        tokens = field_tokens or source_tokens
+        if isinstance(row.get("raw_claim"), Mapping):
+            record_ids = row["record"].get("evidence_ids")
+            raw_ids = row["raw_claim"].get("evidence_ids")
+            if isinstance(record_ids, list) and isinstance(raw_ids, list):
+                if (
+                    len(record_ids) != len(set(record_ids))
+                    or len(raw_ids) != len(set(raw_ids))
+                    or set(record_ids) != set(raw_ids)
+                ):
+                    continue
         if not _is_cluster_path(row["field_path"], row["source_manifest_path"]):
             continue
-        # Claims from a different component/system are excluded by EvidenceRef
-        # membership in this selected target's own immutable source scope.
         evidence_ids = row["evidence_ids"]
         scoped_ids = [
             evidence_id for evidence_id in evidence_ids
-            if evidence_id in target_ids and evidence_id in evidence_by_id
+            if evidence_id in verified_target_refs and evidence_id in evidence_by_id
         ]
         if len(scoped_ids) != 1:
             continue
         evidence = evidence_by_id[scoped_ids[0]]
-        locator = evidence.get("locator")
-        if (
-            evidence.get("source_type") != expected_source_type
-            or not isinstance(evidence.get("source_sha256"), str)
-            or not isinstance(expected_source_sha, str)
-            or evidence.get("source_sha256").lower() != expected_source_sha.lower()
-            or not isinstance(locator, Mapping)
-            or not locator.get("kind")
-            or locator.get("value") in (None, "")
-        ):
-            continue
-        row["tokens"] = tokens
-        row["evidence_ref"] = evidence
+        row["tokens"] = _path_tokens(row["field_path"]) or _path_tokens(row["source_manifest_path"])
+        row["evidence_ref"] = deepcopy(evidence)
         row["evidence_id"] = scoped_ids[0]
         claims.append(row)
     return claims, evidence_by_id
-
 
 def build_finite_cluster_planning_context(
     planning_input: Mapping[str, Any],
@@ -241,6 +514,17 @@ def build_finite_cluster_planning_context(
             "candidate_set": None,
             "handoff": build_planning_handoff({}, None),
             "blockers": target_blockers,
+            "scientific_approval": False,
+        }
+
+    same_run, run_blocker = _same_project_run(planning_input, semantic_context)
+    if not same_run:
+        return {
+            "status": "PENDING_SELECTED_TARGET",
+            "composition_record": None,
+            "candidate_set": None,
+            "handoff": build_planning_handoff({}, None),
+            "blockers": [run_blocker or "Planning input is not bound to the selected Project Run."],
             "scientific_approval": False,
         }
 

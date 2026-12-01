@@ -8,6 +8,7 @@ import pytest
 
 from pipeline_contracts.scientific_planning.bundle import canonical_sha256
 from pipeline_contracts.scientific_planning.finite_cluster_planning import (
+    _claims_for_target,
     build_finite_cluster_planning_context,
 )
 from pipeline_contracts.scientific_planning.structure_inventory import create_selection_record
@@ -32,20 +33,64 @@ FORMULA_EVIDENCE = {
     "source_type": "document",
     "source_uri": "SYNTHETIC_TEST-intake.toml",
     "source_sha256": DOCX_SHA,
-    "locator": {"kind": "line", "value": "systems.Cu-20.cluster.formula:4"},
+    "locator": {"kind": "paragraph", "value": "word/document.xml#paragraph=4"},
     "scope": "SYNTHETIC_TEST ONLY",
 }
 
 
+
+def _primary_source_summary(evidence):
+    return {
+        "source_id": "manifest-primary",
+        "source_type": evidence["source_type"],
+        "source_sha256": evidence["source_sha256"],
+        "source_uri": evidence["source_uri"],
+        "custody": "project_run_primary_source",
+    }
+
+
+def _secondary_docx_source_summary(
+    *, artifact_id="SYNTHETIC_TEST-frozen-plan-artifact",
+    source_sha256="c" * 64,
+):
+    return {
+        "source_id": "SYNTHETIC_TEST-frozen-plan-source",
+        "source_type": "document",
+        "source_sha256": source_sha256,
+        "source_uri": f"data-analysis://artifact/{artifact_id}",
+        "artifact_id": artifact_id,
+        "file_name": "SYNTHETIC_TEST_Frozen_Plan.docx",
+        "size_bytes": 4096,
+        "custody_class": "original_as_received",
+        "source_class": "literature_document",
+        "artifact_schema_version": "1.0.0",
+        "artifact_parse_status": "parsed",
+        "artifact_quality_status": "not_assessed",
+        "artifact_analysis_eligibility": "not_assessed",
+        "artifact_use_status": "undecided",
+        "custody": "data_analysis_artifact_registry_record",
+    }
+
+
 def _semantic_context(*, target_evidence=None, target_family="FINITE_CLUSTER"):
     target_evidence = deepcopy(target_evidence or FORMULA_EVIDENCE)
+    primary_source_type = target_evidence.get("source_type", "document")
+    if primary_source_type not in {"document", "owner_intake"}:
+        primary_source_type = "document"
+    primary_source_sha = (
+        target_evidence["source_sha256"]
+        if target_evidence.get("source_type", "document") in {"document", "owner_intake"}
+        else DOCX_SHA
+    )
     inventory = {
         "schema_version": "structure-inventory/v1",
         "project_id": "SYNTHETIC_TEST-project",
         "project_run_id": "SYNTHETIC_TEST-run",
         "provenance": {
             "manifest_sha256": MANIFEST_SHA,
-            "frozen_docx_sha256": DOCX_SHA,
+            "frozen_docx_sha256": primary_source_sha if primary_source_type == "document" else None,
+            "source_document_sha256": primary_source_sha,
+            "source_type": primary_source_type,
             "project_profile_sha256": PROFILE_SHA,
             "project_profile_source": "Manifest.profile_overlay.values",
             "task1_planning_input_sha256": "d" * 64,
@@ -91,13 +136,42 @@ def _semantic_context(*, target_evidence=None, target_family="FINITE_CLUSTER"):
 
 def _planning_input(*, evidence=FORMULA_EVIDENCE, field="systems.Cu-20.cluster.formula",
                     value="Cu13", status="user_confirmed"):
+    evidence_source_type = evidence.get("source_type", "document")
+    source_type = (
+        evidence_source_type
+        if evidence_source_type in {"owner_intake", "document"}
+        else "document"
+    )
+    source_uri = evidence["source_uri"]
+    source_sha = evidence["source_sha256"]
+    source_record = (
+        {"file_name": source_uri, "sha256": source_sha}
+        if source_type == "owner_intake"
+        else {"file_name": source_uri}
+    )
+    primary_source = {
+        "source_type": source_type,
+        "source_uri": source_uri,
+        "source_sha256": source_sha,
+    }
     return {
         "schema_version": "manifest-planning-input/v1",
         "project": {
             "project_id": "SYNTHETIC_TEST-project",
             "project_run_id": "SYNTHETIC_TEST-run",
             "manifest_sha256": MANIFEST_SHA,
-            "frozen_docx_sha256": DOCX_SHA,
+            "frozen_docx_sha256": source_sha if source_type == "document" else None,
+            "source_document_sha256": source_sha,
+            "source_type": source_type,
+        },
+        "provenance": {
+            "manifest_sha256": MANIFEST_SHA,
+            "frozen_docx_sha256": source_sha if source_type == "document" else None,
+            "source_document_sha256": source_sha,
+            "source_type": source_type,
+            "source_document": source_record if source_type == "document" else {},
+            "intake_source": source_record if source_type == "owner_intake" else {},
+            "evidence_sources": [_primary_source_summary(primary_source)],
         },
         "systems": [],
         "model_requirements": [{
@@ -289,6 +363,11 @@ def test_owner_intake_cu13_reaches_component_plan_candidate_pool_and_model_recip
             "frozen_docx_sha256": None,
             "source_document_sha256": DOCX_SHA,
             "source_type": "owner_intake",
+            "intake_source": {
+                "file_name": "SYNTHETIC_TEST-intake.toml",
+                "sha256": DOCX_SHA,
+            },
+            "evidence_sources": [_primary_source_summary(formula_evidence)],
         },
         "scientific_goals": [{
             "record_kind": "field_claim",
@@ -534,6 +613,11 @@ def test_project_neutral_owner_intake_finite_cluster_fixtures_reach_modelrecipe_
             "frozen_docx_sha256": None,
             "source_document_sha256": DOCX_SHA,
             "source_type": "owner_intake",
+            "intake_source": {
+                "file_name": "SYNTHETIC_TEST-generic-intake.toml",
+                "sha256": DOCX_SHA,
+            },
+            "evidence_sources": [_primary_source_summary(formula_evidence)],
         },
         "scientific_goals": [{
             "record_kind": "field_claim",
@@ -656,6 +740,173 @@ def test_project_neutral_owner_intake_finite_cluster_fixtures_reach_modelrecipe_
     assert recipe["validation_contract"]["scientific_approval"] is False
 
 
+
+
+def _mixed_owner_intake_docx_fixture():
+    formula = {
+        **deepcopy(FORMULA_EVIDENCE),
+        "evidence_id": "SYNTHETIC_TEST-same-run-owner-formula",
+        "source_type": "owner_intake",
+        "source_uri": "SYNTHETIC_TEST-intake.toml",
+        "source_sha256": "b" * 64,
+        "locator": {
+            "kind": "field",
+            "value": "systems.Cu-20.cluster.formula@line=281",
+        },
+    }
+    shape_sha = "c" * 64
+    secondary = _secondary_docx_source_summary(source_sha256=shape_sha)
+    shape = {
+        **deepcopy(FORMULA_EVIDENCE),
+        "evidence_id": "SYNTHETIC_TEST-same-run-frozen-docx-shape",
+        "source_type": "document",
+        "source_uri": secondary["source_uri"],
+        "source_sha256": shape_sha,
+        "locator": {"kind": "paragraph", "value": "word/document.xml#paragraph=17"},
+    }
+    planning_input = _planning_input(evidence=formula)
+    planning_input["evidence_refs"].append(deepcopy(shape))
+    planning_input["provenance"]["evidence_sources"].append(deepcopy(secondary))
+    planning_input["model_requirements"].append({
+        "record_kind": "field_claim",
+        "source_manifest_path": "claims[5]",
+        "raw_value": "icosahedral",
+        "claim_status": "SOURCE_CONFIRMED",
+        "evidence_ids": [shape["evidence_id"]],
+        "source_field": "systems.Cu-20.cluster.shape",
+        "raw_claim": {
+            "claim_id": "SYNTHETIC_TEST-frozen-docx-cluster-shape",
+            "field": "systems.Cu-20.cluster.shape",
+            "value": "icosahedral",
+            "status": "SOURCE_CONFIRMED",
+            "evidence_ids": [shape["evidence_id"]],
+        },
+    })
+    semantic_context = _semantic_context(target_evidence=formula)
+    target = semantic_context["structure_inventory"]["targets"][0]
+    target["source_evidence_ids"].append(shape["evidence_id"])
+    target["source_evidence_refs"].append(deepcopy(shape))
+    inventory = semantic_context["structure_inventory"]
+    inventory.pop("inventory_sha256", None)
+    inventory["inventory_sha256"] = canonical_sha256(inventory)
+    semantic_context["structure_selection"] = create_selection_record(
+        inventory,
+        mode="ALL",
+        selected_by="SYNTHETIC_TEST owner",
+        rationale="SYNTHETIC_TEST selected target binds same-Run primary and secondary evidence",
+        selection_revision=2,
+    )
+    return planning_input, semantic_context, formula, shape, secondary
+
+
+def test_same_run_primary_toml_and_custodied_secondary_docx_claims_are_both_accepted():
+    pytest.importorskip("pymatgen")
+    pytest.importorskip("ase")
+    planning_input, semantic_context, formula, shape, _ = _mixed_owner_intake_docx_fixture()
+    target = semantic_context["structure_inventory"]["targets"][0]
+
+    claims, _ = _claims_for_target(planning_input, target)
+
+    by_field = {row["field_path"]: row for row in claims}
+    formula_claim = by_field["systems.Cu-20.cluster.formula"]
+    shape_claim = by_field["systems.Cu-20.cluster.shape"]
+    assert formula_claim["evidence_ref"]["evidence_id"] == formula["evidence_id"]
+    assert formula_claim["evidence_ref"]["source_type"] == "owner_intake"
+    assert formula_claim["evidence_ref"]["source_sha256"] == formula["source_sha256"]
+    assert formula_claim["evidence_ref"]["source_uri"] == formula["source_uri"]
+    assert formula_claim["evidence_ref"]["locator"] == formula["locator"]
+    assert shape_claim["value"] == "icosahedral"
+    assert shape_claim["evidence_ref"]["evidence_id"] == shape["evidence_id"]
+    assert shape_claim["evidence_ref"]["source_type"] == "document"
+    assert shape_claim["evidence_ref"]["source_sha256"] == shape["source_sha256"]
+    assert shape_claim["evidence_ref"]["source_uri"] == shape["source_uri"]
+    assert shape_claim["evidence_ref"]["locator"] == shape["locator"]
+
+    result = build_finite_cluster_planning_context(planning_input, semantic_context)
+    assert result["status"] == "CANDIDATES_READY_SHAPE_CONSTRAINED"
+    assert result["candidate_set"]["composition"] == {"Cu": 13}
+    assert result["candidate_set"]["shape_resolution"]["explicit_shape"] == "icosahedron"
+    shape_refs = [
+        ref for ref in result["candidate_set"]["source_evidence_refs"]
+        if ref["evidence_id"] == shape["evidence_id"]
+    ]
+    assert len(shape_refs) == 1
+    assert shape_refs[0]["source_sha256"] == shape["source_sha256"]
+    assert shape_refs[0]["source_uri"] == shape["source_uri"]
+    assert shape_refs[0]["locator"] == shape["locator"]
+
+
+@pytest.mark.parametrize(
+    "rejection",
+    [
+        "unregistered_secondary",
+        "missing_artifact_id",
+        "missing_artifact_schema",
+        "mismatched_artifact_sha",
+        "mismatched_artifact_uri",
+        "missing_locator",
+        "target_ids_refs_mismatch",
+    ],
+)
+def test_secondary_docx_claim_is_rejected_without_exact_same_run_custody(rejection):
+    planning_input, semantic_context, formula, shape, _ = _mixed_owner_intake_docx_fixture()
+    target = semantic_context["structure_inventory"]["targets"][0]
+    secondary = planning_input["provenance"]["evidence_sources"][1]
+
+    if rejection == "unregistered_secondary":
+        planning_input["provenance"]["evidence_sources"].pop()
+    elif rejection == "missing_artifact_id":
+        secondary.pop("artifact_id")
+    elif rejection == "missing_artifact_schema":
+        secondary.pop("artifact_schema_version")
+    elif rejection == "mismatched_artifact_sha":
+        secondary["source_sha256"] = "d" * 64
+    elif rejection == "mismatched_artifact_uri":
+        secondary["source_uri"] = "data-analysis://artifact/SYNTHETIC_TEST-wrong-artifact"
+    elif rejection == "missing_locator":
+        shape_without_locator = {**shape, "locator": {}}
+        planning_input["evidence_refs"] = [
+            shape_without_locator if item["evidence_id"] == shape["evidence_id"] else item
+            for item in planning_input["evidence_refs"]
+        ]
+        target["source_evidence_refs"] = [
+            shape_without_locator if item["evidence_id"] == shape["evidence_id"] else item
+            for item in target["source_evidence_refs"]
+        ]
+    elif rejection == "target_ids_refs_mismatch":
+        target["source_evidence_ids"].remove(shape["evidence_id"])
+
+    claims, _ = _claims_for_target(planning_input, target)
+    expected_fields = (
+        set() if rejection == "target_ids_refs_mismatch"
+        else {"systems.Cu-20.cluster.formula"}
+    )
+    assert {row["field_path"] for row in claims} == expected_fields
+
+
+def test_cross_run_planning_input_cannot_borrow_same_target_secondary_evidence():
+    planning_input, semantic_context, _, _, _ = _mixed_owner_intake_docx_fixture()
+    planning_input["project"]["project_run_id"] = "SYNTHETIC_TEST-other-run"
+
+    result = build_finite_cluster_planning_context(planning_input, semantic_context)
+
+    assert result["status"] == "PENDING_SELECTED_TARGET"
+    assert any("same Project ID, Project Run ID" in item for item in result["blockers"])
+
+
+def test_cu20_evidence_refs_are_not_inherited_by_a_different_selected_sncu20_target():
+    planning_input, semantic_context, _, _, _ = _mixed_owner_intake_docx_fixture()
+    target = semantic_context["structure_inventory"]["targets"][0]
+    target["target_id"] = "SYNTHETIC_TEST-sncu20-target"
+    target["name"] = "SnCu-20 cluster component"
+    target["source_evidence_ids"] = []
+    target["source_evidence_refs"] = []
+
+    claims, _ = _claims_for_target(planning_input, target)
+
+    assert claims == []
+
+
 def test_support_or_complete_model_formula_cannot_drive_cluster_candidates():
     for field in (
         "systems.Cu-20.support.formula",
@@ -694,7 +945,8 @@ def test_formula_claim_not_attached_to_selected_target_evidence_is_not_used():
     other_evidence = {
         **deepcopy(FORMULA_EVIDENCE),
         "evidence_id": "SYNTHETIC_TEST-other-component-evidence",
-        "source_sha256": "e" * 64,
+        # Same primary Run source, but this EvidenceRef is not attached to the selected target.
+        "source_sha256": DOCX_SHA,
     }
     result = build_finite_cluster_planning_context(
         _planning_input(evidence=other_evidence),
