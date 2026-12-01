@@ -1193,7 +1193,7 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
             }
 
             builder_calls = {"count": 0}
-            def build(recipe_input, *, output_dir):
+            def build(recipe_input, *, output_dir, **kwargs):
                 builder_calls["count"] += 1
                 self.assertEqual(recipe_input["recipe_id"], recipe["recipe_id"])
                 candidate_dir = Path(output_dir) / "candidate-001"
@@ -1306,7 +1306,7 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
             }
             calls = {"builder": 0}
 
-            def unavailable_builder(recipe_input, *, output_dir):
+            def unavailable_builder(recipe_input, *, output_dir, **kwargs):
                 calls["builder"] += 1
                 return {
                     "status": "IMPLEMENTATION_GAP",
