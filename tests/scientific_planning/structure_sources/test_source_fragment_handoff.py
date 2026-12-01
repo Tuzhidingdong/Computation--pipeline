@@ -8,7 +8,13 @@ import shutil
 
 import pytest
 
-from pipeline_contracts.scientific_planning.structure_sources import artifact_custody as custody
+from pipeline_contracts.scientific_planning.structure_sources import (
+    FragmentExtractionRequest,
+    ProjectRunContext,
+    SourceFragmentHandoffError,
+    artifact_custody as custody,
+    handoff_discovered_source_to_fragments,
+)
 
 
 SYNTHETIC_CIF = b"""data_handoff_fixture
