@@ -2545,6 +2545,39 @@ class ProjectPipeline:
             "composition": item.get("composition"), "atom_count": item.get("atom_count"),
             "status": item.get("status"), "blocking_reasons": item.get("blocking_reasons", []),
         } for item in inventory["targets"] if item["target_id"] in selected]
+        project_run_binding = None
+        if selection.get("candidate_selection_status") == "SELECTED":
+            manifest_path = self._run_root(run_id) / "manifest.json"
+            manifest = _load_json_mapping(manifest_path, label="Project Run Manifest")
+            manifest_sha = _sha256(manifest_path)
+            manifest_id = (inventory.get("provenance") or {}).get("manifest_id")
+            if (
+                manifest.get("project_run_id") != run_id
+                or manifest.get("manifest_id") != manifest_id
+                or manifest_sha != inventory["provenance"]["manifest_sha256"]
+            ):
+                raise ValueError("Manifest identity/SHA does not match the current candidate Selection Run")
+            project_run_binding = {
+                "project_run_id": run_id,
+                "manifest": {
+                    "manifest_id": manifest_id,
+                    "sha256": manifest_sha,
+                    "project_run_id": run_id,
+                },
+                "inventory": {
+                    "inventory_id": inventory["inventory_id"],
+                    "sha256": inventory["inventory_sha256"],
+                    "project_run_id": run_id,
+                    "selected_target_id": selection["selected_target_id"],
+                },
+                "selection": {
+                    "selection_id": selection["selection_id"],
+                    "sha256": selection["selection_sha256"],
+                    "project_run_id": run_id,
+                    "selected_target_id": selection["selected_target_id"],
+                    "selected_candidate_id": selection["selected_candidate_id"],
+                },
+            }
         self.store.event(run_id, None, "STRUCTURE_SELECTION_CONFIRMED", {
             "selection_id": selection["selection_id"],
             "selection_revision": revision, "selection_sha256": selection["selection_sha256"],
@@ -2563,6 +2596,7 @@ class ProjectPipeline:
             "inventory_id": inventory.get("inventory_id"), "selection_id": selection.get("selection_id"),
             "selection_path": str(latest_path), "revision_path": str(revision_path),
             "candidate_set_path": str(self._run_root(run_id) / candidate_set_path) if candidate_set_path else None,
+            "project_run_binding": project_run_binding,
             "selection": selection, "selected_targets": selected_targets,
             "builder_invoked": False, "artifact_registered": False,
         }

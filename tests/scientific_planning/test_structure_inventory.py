@@ -533,6 +533,22 @@ def test_project_run_inventory_and_user_selection_are_persisted_without_builder_
                 selected_by="SYNTHETIC_TEST owner", rationale="Reject an unknown candidate",
                 expected_inventory_sha256=generated["inventory_sha256"],
             )
+        duplicate_set = copy.deepcopy(candidate_set)
+        duplicate_set["geometry_candidates"].append(copy.deepcopy(candidate))
+        duplicate_set["generation"]["candidate_count"] = 2
+        duplicate_body = {key: value for key, value in duplicate_set.items()
+                          if key not in {"candidate_set_id", "candidate_set_sha256"}}
+        duplicate_set["candidate_set_sha256"] = canonical_sha256(duplicate_body)
+        duplicate_set["candidate_set_id"] = "finite-cluster-set-" + duplicate_set["candidate_set_sha256"][:20]
+        with self.assertRaisesRegex(ValueError, "duplicate candidate IDs"):
+            pipeline.select_structure_targets(
+                run_id, mode="SPECIFIED", target_ids=[cu_target["target_id"]],
+                selected_target_id=cu_target["target_id"], candidate_set=duplicate_set,
+                selected_candidate_id=candidate["candidate_id"],
+                expected_candidate_set_sha256=duplicate_set["candidate_set_sha256"],
+                selected_by="SYNTHETIC_TEST owner", rationale="Reject duplicate candidate IDs",
+                expected_inventory_sha256=generated["inventory_sha256"],
+            )
         with self.assertRaisesRegex(ValueError, "CandidateSet SHA"):
             pipeline.select_structure_targets(
                 run_id, mode="SPECIFIED", target_ids=[cu_target["target_id"]],
@@ -563,6 +579,17 @@ def test_project_run_inventory_and_user_selection_are_persisted_without_builder_
         assert validated["selection"]["selected_candidate_id"] == candidate["candidate_id"]
         assert validated["selection"]["selected_candidate_sha256"] == candidate["candidate_sha256"]
         assert selected["selection_id"] == validated["selection"]["selection_id"]
+        binding = selected["project_run_binding"]
+        assert binding["project_run_id"] == run_id
+        assert binding["manifest"] == {
+            "manifest_id": manifest_id,
+            "sha256": inventory["provenance"]["manifest_sha256"],
+            "project_run_id": run_id,
+        }
+        assert binding["inventory"]["inventory_id"] == generated["inventory_id"]
+        assert binding["inventory"]["sha256"] == generated["inventory_sha256"]
+        assert binding["selection"]["selection_id"] == selected["selection_id"]
+        assert binding["selection"]["selected_candidate_id"] == candidate["candidate_id"]
         assert selected["selection"]["scientific_approval"] == "NOT_GRANTED_BY_SCOPE_SELECTION"
         assert validated["selection"]["selection_sha256"] == selected["selection"]["selection_sha256"]
         assert selected["builder_invoked"] is False
