@@ -1,0 +1,47 @@
+{
+  "schema_version": "manifest-evidence-review/v1",
+  "project": {
+    "project_id": "SYNTHETIC_TEST_PROJECT",
+    "project_run_id": "SYNTHETIC_TEST_RUN"
+  },
+  "source_lineage": {
+    "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "manifest_mapping_canonical_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "source_type": "document",
+    "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "project_id": "SYNTHETIC_TEST_PROJECT",
+    "project_run_id": "SYNTHETIC_TEST_RUN"
+  },
+  "evidence_refs": [],
+  "owner_approvals": [],
+  "review_items": [],
+  "decision_dossier_proposal_inputs": [],
+  "model_recipe_planner": {
+    "status": "NEEDS_REVIEW",
+    "decision_records": [],
+    "decision_proposals": [],
+    "evidence_gaps": [],
+    "implementation_gaps": [],
+    "required_capabilities": [],
+    "provenance": {
+      "source": "SYNTHETIC_TEST",
+      "note": "Synthetic schema fixture only."
+    }
+  },
+  "gate": {
+    "status": "EVIDENCE_REVIEW_BLOCKED",
+    "ready": false,
+    "blockers": [],
+    "downstream_implementation_blockers": [],
+    "execution_critical_source_claims": 0,
+    "source_confirmed_claims": 0,
+    "pending_scientific_decisions": 0,
+    "blocking_source_conflicts": 0,
+    "approved_decision_record_ids": [],
+    "rejected_decisions": [],
+    "note": "SYNTHETIC_TEST only; no approval or execution is implied."
+  },
+  "markdown_summary": "SYNTHETIC_TEST schema example only. This package does not record owner approval, scientific approval, Builder authorization, calculation-plan freeze, or execution.",
+  "package_id": "evidence-review-a5dacefca3ad5db71868",
+  "evidence_review_package_sha256": "261159bcd3ae705a551ebc7b52ef7699634a844c4fa67c835b4785ee203344d1"
+}
