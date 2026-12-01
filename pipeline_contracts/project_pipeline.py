@@ -2529,22 +2529,6 @@ class ProjectPipeline:
             expected_candidate_set_sha256=expected_candidate_set_sha256,
             candidate_set_path=candidate_set_path,
         )
-        # Persist CandidateSet only after the official Selection contract succeeds.
-        if candidate_file is not None and not candidate_file.exists():
-            candidate_file.parent.mkdir(parents=True, exist_ok=True)
-            _write_json(candidate_file, dict(candidate_set))
-        revision_root.mkdir(parents=True, exist_ok=True)
-        revision_path = revision_root / f"selection_revision_{revision:04d}.json"
-        _write_json(revision_path, selection)
-        latest_path = self._run_root(run_id) / "structure_selection.json"
-        _write_json(latest_path, selection)
-        selected = set(selection["selected_target_ids"])
-        selected_targets = [{
-            "target_id": item["target_id"], "name": item["name"],
-            "role": item["role"], "model_family": item.get("model_family"),
-            "composition": item.get("composition"), "atom_count": item.get("atom_count"),
-            "status": item.get("status"), "blocking_reasons": item.get("blocking_reasons", []),
-        } for item in inventory["targets"] if item["target_id"] in selected]
         project_run_binding = None
         if selection.get("candidate_selection_status") == "SELECTED":
             manifest_path = self._run_root(run_id) / "manifest.json"
@@ -2578,6 +2562,22 @@ class ProjectPipeline:
                     "selected_candidate_id": selection["selected_candidate_id"],
                 },
             }
+        # Persist CandidateSet only after the official Selection and Run binding succeed.
+        if candidate_file is not None and not candidate_file.exists():
+            candidate_file.parent.mkdir(parents=True, exist_ok=True)
+            _write_json(candidate_file, dict(candidate_set))
+        revision_root.mkdir(parents=True, exist_ok=True)
+        revision_path = revision_root / f"selection_revision_{revision:04d}.json"
+        _write_json(revision_path, selection)
+        latest_path = self._run_root(run_id) / "structure_selection.json"
+        _write_json(latest_path, selection)
+        selected = set(selection["selected_target_ids"])
+        selected_targets = [{
+            "target_id": item["target_id"], "name": item["name"],
+            "role": item["role"], "model_family": item.get("model_family"),
+            "composition": item.get("composition"), "atom_count": item.get("atom_count"),
+            "status": item.get("status"), "blocking_reasons": item.get("blocking_reasons", []),
+        } for item in inventory["targets"] if item["target_id"] in selected]
         self.store.event(run_id, None, "STRUCTURE_SELECTION_CONFIRMED", {
             "selection_id": selection["selection_id"],
             "selection_revision": revision, "selection_sha256": selection["selection_sha256"],
@@ -2712,12 +2712,16 @@ class ProjectPipeline:
                 raise ValueError("persisted CandidateSet composition does not match the selected Inventory target")
             if target.get("atom_count") != candidate_set.get("requested_atom_count"):
                 raise ValueError("persisted CandidateSet atom count does not match the selected Inventory target")
-            target_refs = {item.get("evidence_id"): dict(item) for item in (target.get("source_evidence_refs") or []) if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str)}
+            target_ref_rows = target.get("source_evidence_refs") or []
+            target_ref_ids = [item.get("evidence_id") for item in target_ref_rows if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str)]
+            if len(target_ref_ids) != len(target_ref_rows) or len(target_ref_ids) != len(set(target_ref_ids)):
+                raise ValueError("selected Inventory target contains malformed or duplicate EvidenceRef IDs")
+            target_refs = {item["evidence_id"]: dict(item) for item in target_ref_rows}
             candidate_refs = candidate_set.get("source_evidence_refs")
             candidate_ref_ids = [item.get("evidence_id") for item in candidate_refs if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str)] if isinstance(candidate_refs, list) else []
             if len(candidate_ref_ids) != len(candidate_refs or []) or len(candidate_ref_ids) != len(set(candidate_ref_ids)):
                 raise ValueError("persisted CandidateSet contains malformed or duplicate EvidenceRef IDs")
-            for raw_ref in candidate_refs if isinstance(candidate_refs, list) else []:
+            for raw_ref in (candidate_refs if isinstance(candidate_refs, list) else []):
                 if target_refs.get(raw_ref.get("evidence_id")) != dict(raw_ref):
                     raise ValueError("persisted CandidateSet EvidenceRef is not retained unchanged by the selected Inventory target")
 

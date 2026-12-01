@@ -970,10 +970,14 @@ def create_selection_record(
             raise ValueError("CandidateSet composition does not match selected Inventory target")
         if target.get("atom_count") != candidate_set.get("requested_atom_count"):
             raise ValueError("CandidateSet atom count does not match selected Inventory target")
-        target_refs = {
-            item.get("evidence_id"): item for item in target.get("source_evidence_refs", [])
+        target_ref_rows = target.get("source_evidence_refs", [])
+        target_ref_ids = [
+            item.get("evidence_id") for item in target_ref_rows
             if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str)
-        }
+        ]
+        if len(target_ref_ids) != len(target_ref_rows) or len(target_ref_ids) != len(set(target_ref_ids)):
+            raise ValueError("selected Inventory target contains malformed or duplicate EvidenceRef IDs")
+        target_refs = {item["evidence_id"]: item for item in target_ref_rows}
         for raw_ref in candidate_set.get("source_evidence_refs", []):
             if not isinstance(raw_ref, Mapping) or target_refs.get(raw_ref.get("evidence_id")) != dict(raw_ref):
                 raise ValueError("CandidateSet EvidenceRef is not retained unchanged by selected Inventory target")
