@@ -793,6 +793,19 @@ def test_project_run_secondary_docx_pdf_binding_flows_to_inventory_and_candidate
         assert str(da_root) not in binding_text
         assert "source_id" in binding_text and "artifact_id" in binding_text
 
+        # Evidence Review and Inventory consume the same immutable binding.
+        review = pipeline.build_manifest_evidence_review(run_id)
+        assert review["package"] is not None
+        assert review["secondary_evidence_binding_sha256"] == bound["binding_sha256"]
+        review_sources = review["package"]["source_lineage"]["evidence_sources"]
+        assert {item["source_id"] for item in review_sources} == {
+            "manifest-primary", "secondary-plan-docx", "secondary-literature-pdf",
+        }
+        review_refs = {
+            item["evidence_id"] for item in review["package"]["evidence_refs"]
+        }
+        assert review_refs == {"ev-owner-formula", "ev-docx-shape", "ev-pdf-page"}
+
         # The retained Manifest is unchanged: only the separate binding revision
         # knows how each external source is associated with this exact Project Run.
         retained_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
