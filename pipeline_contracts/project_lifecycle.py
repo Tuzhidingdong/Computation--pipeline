@@ -190,7 +190,10 @@ class ProjectLifecycle:
         self.store.event(run_id, stage, status, {"inputs": dict(inputs or {}),
                                                 "outputs": dict(outputs or {}), "error": error})
 
-    def freeze_approval(self, run_id: str, record: Mapping[str, Any]):
+    def freeze_approval(
+        self, run_id: str, record: Mapping[str, Any], *,
+        additional_outputs: Mapping[str, Any] | None = None,
+    ):
         if not verify_approval_record_integrity(record):
             raise ValueError("model approval record or Data_analysis ArtifactRef integrity is invalid")
         approval_stage = self.db.execute(
@@ -210,6 +213,7 @@ class ProjectLifecycle:
         freeze_outputs = self.stage(run_id, "MODEL_ARTIFACT_FREEZE")["outputs"]
         freeze_outputs.update({"artifact_id": record["artifact_id"],
                                "sha256": record["structure_sha256"]})
+        freeze_outputs.update(dict(additional_outputs or {}))
         self.transition(run_id, "MODEL_ARTIFACT_FREEZE", "COMPLETED", outputs=freeze_outputs)
 
     def approval(self, run_id: str, candidate_id: str) -> dict:
