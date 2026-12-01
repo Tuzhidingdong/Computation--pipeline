@@ -317,13 +317,38 @@ def _semantic_evidence_sources(component_plan: Mapping[str, Any]) -> list[dict[s
     return sources[:32]
 
 
-def _resolver_policy(value: Mapping[str, Any] | None, candidate_count: int) -> dict[str, Any]:
+def _resolver_policy(
+    value: Mapping[str, Any] | None,
+    candidate_count: int,
+    candidate_set_id: str,
+    approved_decision_records: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
     policy = deepcopy(dict(value)) if isinstance(value, Mapping) else deepcopy(DEFAULT_RESOLVER_POLICY)
     policy["max_candidates"] = min(
         int(policy.get("max_candidates", 128)),
         max(1, candidate_count),
         128,
     )
+    selection_decisions = []
+    for raw in approved_decision_records:
+        if not isinstance(raw, Mapping):
+            continue
+        decision = raw.get("decision_record") if isinstance(raw.get("decision_record"), Mapping) else raw
+        if decision.get("subject") == "finite_cluster_candidate_selection":
+            selection_decisions.append(dict(decision))
+    if len(selection_decisions) > 1:
+        raise FiniteClusterIntegrationError("multiple approved finite-cluster candidate-selection DecisionRecords were supplied")
+    if selection_decisions and "deterministic_selection" not in policy:
+        decision = selection_decisions[0]
+        if decision.get("applicable_scope") != f"CandidateSet {candidate_set_id}":
+            raise FiniteClusterIntegrationError("approved candidate-selection DecisionRecord belongs to a different CandidateSet")
+        selected_id = decision.get("selected_value")
+        policy["deterministic_selection"] = {
+            "decision_id": str(decision.get("decision_id") or ""),
+            "decision_subject": "finite_cluster_candidate_selection",
+            "candidate_id": str(selected_id or ""),
+            "applicable_scope": str(decision.get("applicable_scope") or ""),
+        }
     return policy
 
 
@@ -392,7 +417,10 @@ def resolve_parameter_candidates(
         "candidate_ids": candidate_ids,
         "evidence_ids": evidence_ids,
     }]
-    policy = _resolver_policy(resolver_policy, len(records))
+    policy = _resolver_policy(
+        resolver_policy, len(records), str(candidate_set["candidate_set_id"]),
+        approved_decision_records,
+    )
     result = resolve_candidate_ids(
         component_plan_id=plan_id,
         component_plan_sha256=plan_sha,
@@ -439,6 +467,18 @@ def run_finite_cluster_parameter_pipeline(
     """Run SemanticIntent → deterministic engine → Resolver without invoking Builder."""
     try:
         _verify_component_plan(component_plan)
+        planning_project = _mapping(planning_input.get("project"), "planning_input.project")
+        planning_provenance = _mapping(planning_input.get("provenance"), "planning_input.provenance")
+        plan_provenance = _mapping(component_plan.get("provenance"), "component_plan.provenance")
+        if (
+            str(plan_provenance.get("project_id") or "") != str(planning_project.get("project_id") or "")
+            or str(plan_provenance.get("project_run_id") or "") != str(planning_project.get("project_run_id") or "")
+            or str(plan_provenance.get("manifest_sha256") or "").lower()
+            != str(planning_provenance.get("manifest_sha256") or "").lower()
+        ):
+            raise FiniteClusterIntegrationError(
+                "ComponentPlan Project/Run/Manifest identity does not match this planning input"
+            )
         semantic_result = None
         intent = semantic_intent
         if intent is None:
@@ -468,6 +508,11 @@ def run_finite_cluster_parameter_pipeline(
         limits["max_total_geometry_candidates"] = min(
             int(limits.get("max_total_geometry_candidates", 128)), 128
         )
+        if isinstance(resolver_policy, Mapping):
+            limits["max_total_geometry_candidates"] = min(
+                limits["max_total_geometry_candidates"],
+                int(resolver_policy.get("max_candidates", 128)),
+            )
         candidate_set = build_finite_cluster_parameter_candidates(
             adapter,
             size_enumeration_policy=size_enumeration_policy,

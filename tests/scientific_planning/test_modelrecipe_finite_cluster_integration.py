@@ -34,6 +34,16 @@ def _plan(facts: list[dict]) -> dict:
         "schema_version": "component_plan/1.0.0",
         "plan_id": "component-plan-issue201-synthetic",
         "status": "PLANNED_UNAPPROVED",
+        "provenance": {
+            "project_id": "synthetic-project",
+            "project_run_id": "synthetic-run",
+            "manifest_sha256": "b" * 64,
+            "profile_sha256": "c" * 64,
+            "inventory_sha256": "d" * 64,
+            "selection_sha256": "e" * 64,
+            "input_context_sha256": "f" * 64,
+            "compiler": "pipeline.semantic_component_plan/1.0.0",
+        },
         "source_facts": [
             {key: deepcopy(value) for key, value in fact.items() if key != "evidence_ref"}
             for fact in facts
@@ -42,6 +52,10 @@ def _plan(facts: list[dict]) -> dict:
     }
     body["plan_sha256"] = canonical_sha256(body)
     return body
+
+
+def _unavailable_transport(request):
+    raise RuntimeError("synthetic semantic provider unavailable")
 
 
 def _cu13_plan() -> dict:
@@ -87,9 +101,13 @@ def _element_only_plan() -> dict:
 
 def test_missing_semantic_provider_does_not_suppress_deterministic_engine_or_resolver():
     result = run_finite_cluster_parameter_pipeline(
-        {"schema_version": "manifest-planning-input/v1"},
+        {
+            "schema_version": "manifest-planning-input/v1",
+            "project": {"project_id": "synthetic-project", "project_run_id": "synthetic-run"},
+            "provenance": {"manifest_sha256": "b" * 64},
+        },
         _cu13_plan(),
-        semantic_transport=None,
+        semantic_transport=_unavailable_transport,
     )
 
     assert result["status"] == "CANDIDATES_READY"

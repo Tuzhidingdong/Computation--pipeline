@@ -975,6 +975,7 @@ def plan_model_recipe_from_context(
     dag_plan_result: dict[str, Any] | None = None
     semantic_operation_descriptors: list[Mapping[str, Any]] = []
     semantic_component_plan_result: dict[str, Any] | None = None
+    compiled_plan: Mapping[str, Any] | None = None
     candidate_pipeline_result: dict[str, Any] | None = None
     finite_cluster_parameter_pipeline_result: dict[str, Any] | None = None
     finite_cluster_dag_result: dict[str, Any] | None = None
