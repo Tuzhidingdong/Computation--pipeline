@@ -961,7 +961,11 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
             },
         )
         pipeline.lifecycle.transition(run_id, "PLAN_COMPILE", "COMPLETED")
-        pipeline.lifecycle.transition(run_id, "EVIDENCE_REVIEW", "COMPLETED")
+        # This fixture models a historical DOCX Run whose owner review was
+        # already completed before the Manifest-first Evidence Review package existed.
+        pipeline.lifecycle.transition(
+            run_id, "EVIDENCE_REVIEW", "COMPLETED", outputs={"reviewed": True},
+        )
         return pipeline, run_id, docx
 
     def test_generate_models_blocks_cross_run_approval_before_adapters_builder_or_artifacts(self):
@@ -1155,7 +1159,7 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
             self.assertEqual(workflow_count, 0)
             pipeline.close()
 
-    def test_builder_candidate_is_readback_checked_registered_and_awaits_existing_human_approval(self):
+    def test_builder_candidate_is_registered_but_blocked_without_independent_validation(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             pipeline, run_id, _ = self._make_run(root)
@@ -1244,51 +1248,44 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
                 "pipeline_contracts.scientific_planning.planning_orchestrator._load_required_model_flow_function",
                 return_value=build,
             ):
-                with self.assertRaisesRegex(RuntimeError, "SYNTHETIC_TEST preview failure"):
-                    pipeline.generate_models(
-                        run_id, None, data_analysis_api=api,
-                        preview_renderer=fail_preview, data_analysis_project_root=da_root,
-                    )
-                # The candidate and source Artifacts are already registered, but
-                # review has not passed; the persisted handoff markers allow a retry.
-                self.assertEqual(len(api.registrations), 1)
-                self.assertEqual(len(api.intake_ids), 1)
-                self.assertEqual(pipeline.lifecycle.stage(run_id, "MODEL_APPROVAL")["status"], "PENDING")
+                # The T3 Builder reports read-back PASS, but this legacy adapter
+                # does not provide #169's independent Geometry + Topology receipts.
+                # The caller must stop before invoking the Review preview renderer.
                 result = pipeline.generate_models(
                     run_id, None, data_analysis_api=api,
-                    preview_renderer=preview, data_analysis_project_root=da_root,
+                    preview_renderer=fail_preview, data_analysis_project_root=da_root,
                 )
 
-            self.assertEqual(result["status"], "AWAITING_APPROVAL")
-            self.assertEqual(len(api.intake_ids), 1)
-            self.assertEqual(len(api.registrations), 1)
-            record = api.registrations[0]
-            self.assertEqual(record["parent_artifact_ids"], ["SYNTHETIC-ARTIFACT-DOCX"])
-            self.assertEqual(record["sha256"], _sha(Path(result["pipeline_result"]["candidate_results"][0]["structure_path"])))
-            self.assertEqual(
-                record["provenance"]["model_recipe_sha256"], recipe_sha,
-            )
-            self.assertTrue(record["provenance"]["frozen_docx_artifact"]["verified"])
-            self.assertEqual(pipeline.lifecycle.stage(run_id, "MODEL_GENERATE")["status"], "COMPLETED")
-            self.assertEqual(pipeline.lifecycle.stage(run_id, "MODEL_VALIDATE")["status"], "COMPLETED")
-            self.assertEqual(pipeline.lifecycle.stage(run_id, "MODEL_REVIEW")["status"], "COMPLETED")
-            self.assertEqual(pipeline.lifecycle.stage(run_id, "MODEL_APPROVAL")["status"], "AWAITING_APPROVAL")
-            self.assertTrue(result["pipeline_result"]["explicit_user_approval_required"])
+            self.assertEqual(result["status"], "INDEPENDENT_VALIDATION_BLOCKED")
+            self.assertTrue(result["no_approval_created"])
             self.assertFalse(result["workflow_created"])
             self.assertFalse(result["calculation_plan_created"])
-            workflow_count = pipeline.store._db.execute("SELECT COUNT(*) AS n FROM workflow_runs").fetchone()["n"]
-            self.assertEqual(workflow_count, 0)
-
-            # Once the existing Lifecycle reaches AWAITING_APPROVAL, retry is a read
-            # of the same immutable result, not another Builder or Artifact registration.
-            retry = pipeline.generate_models(
-                run_id, None, data_analysis_api=api,
-                preview_renderer=preview, data_analysis_project_root=da_root,
-            )
-            self.assertTrue(retry["idempotent_reuse"])
             self.assertEqual(builder_calls["count"], 1)
             self.assertEqual(len(api.registrations), 1)
             self.assertEqual(len(api.intake_ids), 1)
+            record = api.registrations[0]
+            self.assertEqual(record["parent_artifact_ids"], ["SYNTHETIC-ARTIFACT-DOCX"])
+            candidate = result["candidate_results"][0]
+            structure_path = Path(candidate["structure_path"])
+            self.assertEqual(record["sha256"], _sha(structure_path))
+            self.assertEqual(record["provenance"]["model_recipe_sha256"], recipe_sha)
+            self.assertTrue(record["provenance"]["frozen_docx_artifact"]["verified"])
+            self.assertEqual(candidate["validation_report"]["status"], "PASS")
+            self.assertEqual(candidate["independent_validation_reports"], [])
+            self.assertNotIn("independent_validation_receipt", candidate)
+            self.assertEqual(pipeline.lifecycle.stage(run_id, "MODEL_GENERATE")["status"], "COMPLETED")
+            self.assertEqual(pipeline.lifecycle.stage(run_id, "MODEL_VALIDATE")["status"], "BLOCKED")
+            self.assertEqual(pipeline.lifecycle.stage(run_id, "MODEL_REVIEW")["status"], "PENDING")
+            self.assertEqual(pipeline.lifecycle.stage(run_id, "MODEL_APPROVAL")["status"], "PENDING")
+            self.assertEqual(pipeline.lifecycle.stage(run_id, "MODEL_ARTIFACT_FREEZE")["status"], "PENDING")
+            approval_count = pipeline.store._db.execute(
+                "SELECT COUNT(*) AS n FROM model_approval_records"
+            ).fetchone()["n"]
+            self.assertEqual(approval_count, 0)
+            workflow_count = pipeline.store._db.execute(
+                "SELECT COUNT(*) AS n FROM workflow_runs"
+            ).fetchone()["n"]
+            self.assertEqual(workflow_count, 0)
             pipeline.close()
 
     def test_task3_failure_result_is_reused_instead_of_running_builder_twice(self):
