@@ -1551,6 +1551,8 @@ class ProjectPipeline:
         stages = self.lifecycle.stages(run_id)
         root = self._run_root(run_id)
         review_path = root / "model_review" / "model_review_package.json"
+        prebuilt_imports = self.lifecycle.prebuilt_candidate_imports(run_id)
+        prebuilt_reviews = self.lifecycle.prebuilt_candidate_reviews(run_id)
         return {
             "project_run_id": run_id, "status": self.lifecycle.run_info(run_id)["status"],
             "compilation_status": manifest.get("compilation_status"),
@@ -6574,8 +6576,14 @@ class ProjectPipeline:
             "workflow_run_id": next((x["outputs"].get("workflow_run_id") for x in stages
                                      if x["outputs"].get("workflow_run_id")), None),
             "cp2k_input_preparation": cp2k_preparation,
-            "prebuilt_candidate_imports": self.lifecycle.prebuilt_candidate_imports(run_id),
-            "prebuilt_candidate_reviews": self.lifecycle.prebuilt_candidate_reviews(run_id),
+            "prebuilt_candidate_import_status": (
+                "IMPORTED_PENDING_UNAPPROVED" if prebuilt_imports else "NOT_IMPORTED"
+            ),
+            "prebuilt_candidate_review_status": (
+                "AWAITING_USER_REVIEW" if prebuilt_reviews else "NOT_AVAILABLE"
+            ),
+            "prebuilt_candidate_imports": prebuilt_imports,
+            "prebuilt_candidate_reviews": prebuilt_reviews,
         }
 
     def report(self, run_id: str, *, write: bool = True) -> dict:
