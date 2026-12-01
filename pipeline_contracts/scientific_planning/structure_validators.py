@@ -1470,7 +1470,10 @@ def validate_finite_cluster_build_readback(
         try:
             from ase.io import read as ase_read
             ase_version = importlib.metadata.version("ase")
-            atoms = ase_read(str(structure_path), index=0, format="extxyz")
+            # Reopen the exact Builder bytes with explicit UTF-8 rather than the
+            # Windows locale codec (commonly GBK), which cannot decode Å provenance.
+            with structure_path.open("r", encoding="utf-8", newline="") as stream:
+                atoms = ase_read(stream, index=0, format="extxyz")
         except (ImportError, importlib.metadata.PackageNotFoundError) as exc:
             raise _Blocked("pinned ASE is required for independent extxyz read-back") from exc
         except Exception as exc:
