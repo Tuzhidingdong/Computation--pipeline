@@ -90,7 +90,11 @@ jobs:
         run: python -m pytest -q tests/scientific_planning/test_task4b_joint_e2e.py
       - name: Run ModelRecipe Planner and Project Model Flow regressions
         run: python -m pytest -q tests/scientific_planning/test_model_recipe_planner.py tests/scientific_planning/test_project_model_flow.py
+      - name: Run focused v4.1 Intake compiler suite
+        run: python -m pytest -q tests/test_v41_intake_compiler.py
+      - name: Run focused Manifest handoff regressions
+        run: python -m pytest -q tests/scientific_planning/test_manifest_adapter.py tests/scientific_planning/test_model_recipe_planner.py tests/scientific_planning/test_structure_inventory.py
       - name: Run full pytest suite
         run: python -m pytest -q
       - name: Compile contract modules
-        run: python -m compileall -q pipeline_contracts tests examples
+        run: python -m compileall -q pipeline_contracts tests examples projects/corr_dft_v4_1/intake_compiler.py
