@@ -277,7 +277,7 @@ def _project_cli(args) -> int:
                 },
             )
             result = pipeline.revoke_owner_scientific_decision(
-                args.decision_record_id,
+                args.project_run_id, args.decision_record_id,
                 revoked_by=args.revoked_by,
                 owner_authority=args.owner_authority,
                 authorization_ref=args.authorization_ref,

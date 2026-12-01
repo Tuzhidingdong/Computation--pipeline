@@ -448,6 +448,8 @@ class ProjectLifecycle:
             "owner_identity": owner_identity,
             "owner_authority": owner_authority,
         }
+        from .scientific_planning.contracts import validate_object
+        validate_object(task2_record, "DecisionRecord")
         record = {**payload, "record_sha256": record_sha256, "decision_record": task2_record}
         record_json = json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         self.db.execute(
@@ -537,7 +539,7 @@ class ProjectLifecycle:
         return [self.owner_scientific_decision_record(str(row["decision_record_id"])) for row in rows]
 
     def revoke_owner_scientific_decision_record(
-        self, decision_record_id: str, *, revoked_by: str, owner_authority: str,
+        self, project_run_id: str, decision_record_id: str, *, revoked_by: str, owner_authority: str,
         authorization_ref: str, reason: str, owner_authorizer,
     ) -> dict:
         if not str(revoked_by or "").strip() or not str(reason or "").strip():
@@ -547,6 +549,8 @@ class ProjectLifecycle:
         if not callable(owner_authorizer):
             raise PermissionError("OWNER_AUTHORIZATION_PROVIDER_UNAVAILABLE; no revocation was written")
         item = self.owner_scientific_decision_record(decision_record_id)
+        if str(item.get("project_run_id") or "") != str(project_run_id):
+            raise ValueError("Owner DecisionRecord does not belong to the requested Project Run")
         if item.get("status") != "APPROVED":
             raise RuntimeError("only an active Owner DecisionRecord can be revoked")
         run = self.run_info(str(item["project_run_id"]))

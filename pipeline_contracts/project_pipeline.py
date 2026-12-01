@@ -2138,12 +2138,12 @@ class ProjectPipeline:
         }
 
     def revoke_owner_scientific_decision(
-        self, decision_record_id: str, *, revoked_by: str, owner_authority: str,
+        self, project_run_id: str, decision_record_id: str, *, revoked_by: str, owner_authority: str,
         authorization_ref: str, reason: str, owner_authorizer,
     ) -> dict:
         """Revoke future Planner use after the same owner-scoped authorization check."""
         return self.lifecycle.revoke_owner_scientific_decision_record(
-            decision_record_id, revoked_by=revoked_by, owner_authority=owner_authority,
+            project_run_id, decision_record_id, revoked_by=revoked_by, owner_authority=owner_authority,
             authorization_ref=authorization_ref, reason=reason,
             owner_authorizer=owner_authorizer,
         )
