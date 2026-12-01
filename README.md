@@ -51,6 +51,52 @@ The two v4.1 resolutions above are explicit owner decisions; the CLI never appli
 
 The v4.1 model plugin exposes `generate_validate_review()` to run deterministic candidate generation, validation, Data_analysis Artifact registration and review. It stops at `AWAITING_APPROVAL`; call `approve_candidate()` only after the owner has reviewed the package. `ProjectLifecycle.create_calculation_run()` then verifies the immutable approval and hands the exact Artifact ID/SHA to the existing CalculationPlan DAG.
 
+## Owner Intake secondary Evidence binding
+
+An Owner Intake Project Run keeps its TOML as the primary source. DOCX/PDF evidence
+already registered in the pinned Data_analysis Artifact Registry can be attached
+to that exact Run with an append-only binding revision. The request JSON contains
+only explicit source IDs, existing Artifact IDs and the Manifest Evidence IDs to
+bind; it never contains document bytes or filesystem paths.
+
+Example request file:
+
+```json
+{
+  "sources": [
+    {
+      "source_id": "frozen-plan-docx",
+      "source_type": "document",
+      "artifact_id": "ART-0123456789ABCDEF",
+      "evidence_ids": ["docx-evidence-17"]
+    },
+    {
+      "source_id": "literature-pdf",
+      "source_type": "document",
+      "artifact_id": "ART-FEDCBA9876543210",
+      "evidence_ids": ["pdf-evidence-page-4"]
+    }
+  ]
+}
+```
+
+Run the binding against the exact retained Manifest SHA and existing Data_analysis
+workspace, then rebuild Evidence Review and Structure Inventory:
+
+    python -m pipeline_contracts.cli project bind-secondary-evidence PROJECT_RUN_ID --state-db STATE_DB --output-root RUNS_ROOT --binding-json secondary-evidence.json --expected-manifest-sha256 MANIFEST_SHA256 --data-analysis-source-root DATA_ANALYSIS_CHECKOUT --data-analysis-project-root DATA_ANALYSIS_PROJECT
+    python -m pipeline_contracts.cli project evidence-review PROJECT_RUN_ID --state-db STATE_DB --output-root RUNS_ROOT
+    python -m pipeline_contracts.cli project structure-inventory PROJECT_RUN_ID --state-db STATE_DB --output-root RUNS_ROOT
+
+The Artifact ID must resolve to an existing `original_as_received` DOCX/PDF record
+in the pinned Data_analysis registry. Each Evidence ID must identify exactly one
+row in this Run's retained Manifest, and its source locator must already be
+present there. The binding creates `secondary_evidence_bindings/binding_revision_NNNN.json`;
+it does not edit the retained Manifest, copy source-document contents, register
+another Artifact, make Owner decisions, invoke a Builder, or automatically attach
+unrelated PDF evidence to every Inventory target. Review, Inventory and later
+Selection validation verify the same Lifecycle-anchored binding SHA. A Manifest
+or binding revision change invalidates older Inventory/Selection records.
+
 ## Quick start
 
     python -m pipeline_contracts.cli plan .\calculation-plan.json
