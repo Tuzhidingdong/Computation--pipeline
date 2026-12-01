@@ -11,7 +11,7 @@
     "vacuum_padding_per_side_angstrom": {
       "builder_parameter": "vacuum_angstrom",
       "unit": "angstrom",
-      "semantics": "Canonical Recipe parameter vacuum_padding_per_side_angstrom is mapped by the pinned structure-generation adapter to the existing Builder keyword vacuum_angstrom; the Builder passes this per-side value to ASE Atoms.center(vacuum=value)."
+      "semantics": "Legacy ASE constructor callers map this value to Atoms.center(vacuum=value). The source-backed Cu13 Cartesian seed path requires the same named value explicitly inside finite_cluster_cartesian_seed_parameters and computes its cell padding without a bulk lattice constant."
     }
   },
   "default_parameters": {
