@@ -55,6 +55,7 @@
                 "table",
                 "figure",
                 "record",
+                "field",
                 "file",
                 "uri",
                 "fixture",
