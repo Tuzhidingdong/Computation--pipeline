@@ -423,13 +423,6 @@ def test_owner_intake_cu13_reaches_component_plan_candidate_pool_and_model_recip
     assert recipe["schema_version"] == "1.1.0"
     assert recipe["status"] == "DRAFT"
     assert recipe["composition"] == {"Cu": 13}
-    assert {
-        item["evidence_id"] for item in recipe["source_evidence_refs"]
-    }.issuperset({item["evidence_id"] for item in formula_refs})
-    assert len([
-        item for item in recipe["validation_contract"]["builder_parameter_evidence_refs"]["element"]
-        if item["evidence_id"] in {ref["evidence_id"] for ref in formula_refs}
-    ]) == len(formula_refs)
     assert recipe["topology"] is None
     assert recipe["validation_contract"]["composition_evidence_status"] == "EXPLICIT_SOURCE_LITERAL_UNCONFIRMED"
     assert recipe["validation_contract"]["support_assembly_status"] == "PENDING_SOURCE_BACKED_SUPPORT_FRAGMENT_RECORDS"
@@ -954,6 +947,13 @@ def test_owner_intake_cu13_partial_component_plan_without_semantic_provider(monk
     recipe = result["model_recipe"]
     validate_object(recipe, "ModelRecipe")
     assert recipe["composition"] == {"Cu": 13}
+    assert {
+        item["evidence_id"] for item in recipe["source_evidence_refs"]
+    }.issuperset({item["evidence_id"] for item in formula_refs})
+    assert len([
+        item for item in recipe["validation_contract"]["builder_parameter_evidence_refs"]["element"]
+        if item["evidence_id"] in {ref["evidence_id"] for ref in formula_refs}
+    ]) == len(formula_refs)
     assert recipe["topology"] is None
     assert recipe["construction_steps"] == []
     assert recipe["validation_contract"]["composition_evidence_status"] == (
