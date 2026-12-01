@@ -908,7 +908,7 @@ def test_owner_intake_project_run_reaches_finite_cluster_candidate_planner_after
         prepare_manifest_model_planning,
     )
 
-    source = _write(tmp_path, _base(f\'''
+    source = _write(tmp_path, _base(f'''
         [project]
         scientific_role = "SYNTHETIC_TEST_ONLY: isolated cluster candidate-planning fixture"
 
@@ -937,7 +937,7 @@ def test_owner_intake_project_run_reaches_finite_cluster_candidate_planner_after
         confirmed_by = "SYNTHETIC_TEST_OWNER"
         rationale = "SYNTHETIC_TEST_ONLY: explicit test purpose only"
         evidence_refs = ["{_field_id("project.scientific_role")}"]
-    \'''))
+    '''))
     pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
     try:
         compilation = compile_v41_intake(source)
