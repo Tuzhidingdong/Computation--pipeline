@@ -33,44 +33,115 @@
     "provenance": {
       "type": "object",
       "properties": {
-        "manifest_id": {"type": "string", "pattern": "^MAN-[A-F0-9]{16}$"},
-        "project_run_id": {"type": "string", "pattern": "^project-[0-9a-f]{16}$"},
-        "source_type": {"type": "string"},
-        "primary_source_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-        "secondary_source_ids": {"type": "array", "items": {"type": "string"}},
+        "manifest_id": {
+          "type": "string",
+          "pattern": "^MAN-[A-F0-9]{16}$"
+        },
+        "project_run_id": {
+          "type": "string",
+          "pattern": "^project-[0-9a-f]{16}$"
+        },
+        "source_type": {
+          "type": "string"
+        },
+        "primary_source_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "secondary_source_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "evidence_sources": {
           "type": "array",
           "items": {
             "type": "object",
             "required": [
-              "source_id", "source_type", "artifact_id", "source_uri",
-              "source_sha256", "file_name", "size_bytes", "artifact_schema_version",
-              "custody_class", "source_class", "parse_status", "quality_status",
-              "analysis_eligibility", "use_status", "locators"
+              "source_id",
+              "source_type",
+              "artifact_id",
+              "source_uri",
+              "source_sha256",
+              "file_name",
+              "size_bytes",
+              "artifact_schema_version",
+              "custody_class",
+              "source_class",
+              "parse_status",
+              "quality_status",
+              "analysis_eligibility",
+              "use_status",
+              "locators"
             ],
             "properties": {
-              "source_id": {"type": "string", "minLength": 1},
-              "source_type": {"const": "document"},
-              "artifact_id": {"type": "string", "pattern": "^ART-[A-F0-9]{16}$"},
-              "source_uri": {"type": "string", "pattern": "^data-analysis://artifact/ART-[A-F0-9]{16}$"},
-              "source_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-              "file_name": {"type": "string", "minLength": 1},
-              "size_bytes": {"type": "integer", "minimum": 1},
-              "artifact_schema_version": {"type": "string", "minLength": 1},
-              "custody_class": {"const": "original_as_received"},
-              "source_class": {"type": "string", "minLength": 1},
-              "parse_status": {"type": "string"},
-              "quality_status": {"type": "string"},
-              "analysis_eligibility": {"type": "string"},
-              "use_status": {"type": "string"},
+              "source_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "source_type": {
+                "const": "document"
+              },
+              "artifact_id": {
+                "type": "string",
+                "pattern": "^ART-[A-F0-9]{16}$"
+              },
+              "source_uri": {
+                "type": "string",
+                "pattern": "^data-analysis://artifact/ART-[A-F0-9]{16}$"
+              },
+              "source_sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "file_name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "size_bytes": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "artifact_schema_version": {
+                "type": "string",
+                "minLength": 1
+              },
+              "custody_class": {
+                "const": "original_as_received"
+              },
+              "source_class": {
+                "type": "string",
+                "minLength": 1
+              },
+              "parse_status": {
+                "type": "string"
+              },
+              "quality_status": {
+                "type": "string"
+              },
+              "analysis_eligibility": {
+                "type": "string"
+              },
+              "use_status": {
+                "type": "string"
+              },
               "locators": {
                 "type": "array",
                 "items": {
                   "type": "object",
-                  "required": ["evidence_id", "source"],
+                  "required": [
+                    "evidence_id",
+                    "source"
+                  ],
                   "properties": {
-                    "evidence_id": {"type": "string", "minLength": 1},
-                    "source": {"type": "object"}
+                    "evidence_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "source": {
+                      "type": "object"
+                    }
                   },
                   "additionalProperties": false
                 },
@@ -87,14 +158,36 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["source_id", "source_type", "sha256", "source_uri", "artifact"],
+        "required": [
+          "source_id",
+          "source_type",
+          "sha256",
+          "source_uri",
+          "artifact"
+        ],
         "properties": {
-          "source_id": {"type": "string", "minLength": 1},
-          "source_type": {"const": "document"},
-          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-          "source_uri": {"type": "string", "pattern": "^data-analysis://artifact/ART-[A-F0-9]{16}$"},
-          "file_name": {"type": "string", "minLength": 1},
-          "artifact": {"type": "object"}
+          "source_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_type": {
+            "const": "document"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "source_uri": {
+            "type": "string",
+            "pattern": "^data-analysis://artifact/ART-[A-F0-9]{16}$"
+          },
+          "file_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "artifact": {
+            "type": "object"
+          }
         },
         "additionalProperties": true
       }
@@ -198,10 +291,19 @@
           "evidence_id": {
             "type": "string"
           },
-          "source_id": {"type": "string"},
-          "source_type": {"type": "string"},
-          "source_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-          "source_uri": {"type": "string"},
+          "source_id": {
+            "type": "string"
+          },
+          "source_type": {
+            "type": "string"
+          },
+          "source_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "source_uri": {
+            "type": "string"
+          },
           "source": {
             "type": "object"
           },
@@ -276,7 +378,13 @@
               "docx_evidence",
               "profile",
               "unresolved",
-              "absent"
+              "absent",
+              "owner_intake",
+              "owner_intake_pending",
+              "pending",
+              "pending_schema",
+              "catalog",
+              "catalog_only"
             ]
           },
           "source_kind": {
@@ -309,7 +417,10 @@
               "conflict",
               "needs_review",
               "profile_only",
-              "not_compared"
+              "not_compared",
+              "both_missing",
+              "owner_decision_pending",
+              "intake_only"
             ]
           }
         },
@@ -401,10 +512,6 @@
         "type": "object",
         "required": [
           "field",
-          "profile_value",
-          "profile_source",
-          "docx_status",
-          "docx_evidence_ids",
           "status"
         ],
         "properties": {
@@ -412,7 +519,10 @@
             "type": "string"
           },
           "profile_source": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "docx_status": {
             "enum": [
@@ -420,6 +530,26 @@
               "unresolved",
               "absent"
             ]
+          },
+          "intake_status": {
+            "enum": [
+              "explicit",
+              "pending"
+            ]
+          },
+          "decision_status": {
+            "enum": [
+              "confirmed",
+              "pending"
+            ]
+          },
+          "intake_value": {},
+          "intake_evidence_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "uniqueItems": true
           },
           "docx_evidence_ids": {
             "type": "array",
@@ -434,7 +564,10 @@
               "conflict",
               "needs_review",
               "profile_only",
-              "not_compared"
+              "not_compared",
+              "both_missing",
+              "owner_decision_pending",
+              "intake_only"
             ]
           }
         },
