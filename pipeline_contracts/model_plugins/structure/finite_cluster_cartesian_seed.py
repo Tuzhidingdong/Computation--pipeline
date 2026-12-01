@@ -151,7 +151,10 @@ def _contract(recipe: Mapping[str, Any]) -> tuple[dict[str, Any] | None, list[st
             param_errors = list(Draft202012Validator(param_schema).iter_errors(dict(params)))
             if param_errors:
                 errors.append("construction_parameters schema validation failed: " + "; ".join(
-                    f"{'.'.join(str(part) for part in item.absolute_path) or '
+                    item.message for item in param_errors[:10]
+                ))
+        except Exception as exc:
+            errors.append("construction_parameters schema could not be verified: " + type(exc).__name__ + ": " + str(exc))
     if params.get("geometry") != "icosahedron" or params.get("element") != "Cu":
         errors.append("only the explicitly scoped Cu icosahedron route is supported")
     if params.get("coordinate_unit") != "angstrom":
