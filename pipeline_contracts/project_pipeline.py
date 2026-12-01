@@ -1666,6 +1666,534 @@ class ProjectPipeline:
                 outputs={"manifest_path": str(path), "manifest_sha256": _sha256(path)})
         return self.status(run_id)
 
+
+    def _secondary_evidence_binding_history(self, run_id: str, project_id: str) -> list[dict]:
+        """Load the append-only, Run-scoped secondary-source binding chain."""
+        from .scientific_planning.bundle import canonical_sha256
+
+        directory = self._run_root(run_id) / "secondary_evidence_bindings"
+        if not directory.exists():
+            return []
+        if directory.is_symlink() or not directory.is_dir():
+            raise ValueError("secondary Evidence binding directory must be a regular Run-owned directory")
+        files = sorted(directory.glob("binding_revision_*.json"))
+        history: list[dict] = []
+        previous_sha = None
+        for expected_revision, path in enumerate(files, start=1):
+            if path.is_symlink() or path.name != f"binding_revision_{expected_revision:04d}.json":
+                raise ValueError("secondary Evidence binding revisions are not a contiguous immutable sequence")
+            record = _load_json_mapping(path, label="immutable secondary Evidence binding revision")
+            if (
+                record.get("schema_version") != "project-run-secondary-evidence-binding/1.0.0"
+                or record.get("project_id") != project_id
+                or record.get("project_run_id") != run_id
+                or record.get("revision") != expected_revision
+                or record.get("previous_binding_sha256") != previous_sha
+                or not isinstance(record.get("sources"), list)
+                or not isinstance(record.get("evidence_refs"), list)
+            ):
+                raise ValueError("secondary Evidence binding revision identity, sequence or schema is invalid")
+            digest = str(record.get("binding_sha256") or "").lower()
+            body = {key: value for key, value in record.items() if key != "binding_sha256"}
+            if not re.fullmatch(r"[0-9a-f]{64}", digest) or canonical_sha256(body) != digest:
+                raise ValueError("secondary Evidence binding revision SHA-256 verification failed")
+            source_ids = []
+            artifact_ids = []
+            for source in record["sources"]:
+                if not isinstance(source, Mapping):
+                    raise ValueError("secondary Evidence binding source entry must be an object")
+                source_id = source.get("source_id")
+                artifact_id = source.get("artifact_id")
+                if (
+                    not isinstance(source_id, str) or not source_id
+                    or not isinstance(artifact_id, str) or not re.fullmatch(r"ART-[A-F0-9]{16}", artifact_id)
+                    or source.get("source_type") != "document"
+                    or source.get("source_uri") != f"data-analysis://artifact/{artifact_id}"
+                    or not re.fullmatch(r"[0-9a-f]{64}", str(source.get("sha256") or "").lower())
+                    or not re.fullmatch(r"[0-9a-f]{64}", str(source.get("artifact_record_sha256") or "").lower())
+                    or not isinstance(source.get("artifact"), Mapping)
+                    or not isinstance(source.get("evidence_ids"), list)
+                    or not source.get("evidence_ids")
+                ):
+                    raise ValueError("secondary Evidence binding source identity or custody snapshot is invalid")
+                source_ids.append(source_id)
+                artifact_ids.append(artifact_id)
+            if len(source_ids) != len(set(source_ids)) or len(artifact_ids) != len(set(artifact_ids)):
+                raise ValueError("secondary Evidence binding revision contains duplicate source or Artifact identities")
+            ref_ids = [
+                item.get("evidence_id") for item in record["evidence_refs"]
+                if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str)
+            ]
+            expected_ref_ids = [
+                evidence_id for source in record["sources"]
+                for evidence_id in source["evidence_ids"]
+            ]
+            if len(ref_ids) != len(record["evidence_refs"]) or sorted(ref_ids) != sorted(expected_ref_ids):
+                raise ValueError("secondary Evidence binding EvidenceRefs do not match the declared evidence_ids")
+            previous_sha = digest
+            history.append(record)
+        return history
+
+    def _manifest_with_secondary_evidence_bindings(
+        self, run_id: str, project_id: str, manifest: Mapping[str, Any], manifest_sha256: str,
+    ) -> tuple[dict, dict | None]:
+        """Apply the latest verified binding as an in-memory Manifest overlay only."""
+        from .scientific_planning.bundle import canonical_sha256
+
+        history = self._secondary_evidence_binding_history(run_id, project_id)
+        if not history:
+            return deepcopy(dict(manifest)), None
+        binding = history[-1]
+        if str(binding.get("manifest_sha256") or "").lower() != manifest_sha256.lower():
+            raise ValueError(
+                "secondary Evidence binding is stale for this Manifest SHA; create a new Run-scoped binding revision"
+            )
+        overlay = deepcopy(dict(manifest))
+        raw_sources = overlay.get("evidence_sources", [])
+        if raw_sources is None:
+            raw_sources = []
+        if not isinstance(raw_sources, list):
+            raise ValueError("Manifest.evidence_sources must be an array before secondary Evidence binding")
+        source_ids = {
+            str(item.get("source_id")) for item in raw_sources
+            if isinstance(item, Mapping) and item.get("source_id")
+        }
+        raw_evidence = overlay.get("evidence", [])
+        if not isinstance(raw_evidence, list):
+            raise ValueError("Manifest.evidence must be an array before secondary Evidence binding")
+        evidence_positions: dict[str, list[int]] = {}
+        for index, item in enumerate(raw_evidence):
+            if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str):
+                evidence_positions.setdefault(item["evidence_id"], []).append(index)
+        for source in binding["sources"]:
+            source_id = str(source["source_id"])
+            artifact_id = str(source["artifact_id"])
+            if source_id in source_ids or source_id == "manifest-primary":
+                raise ValueError("secondary Evidence binding source_id conflicts with a Manifest source declaration")
+            artifact = dict(source["artifact"])
+            if (
+                artifact.get("artifact_id") != artifact_id
+                or canonical_sha256(artifact) != source.get("artifact_snapshot_sha256")
+                or str(artifact.get("sha256") or "").lower() != str(source.get("sha256") or "").lower()
+            ):
+                raise ValueError("secondary Evidence binding Artifact snapshot integrity check failed")
+            raw_sources.append({
+                "source_id": source_id,
+                "source_type": source["source_type"],
+                "sha256": source["sha256"],
+                "source_uri": source["source_uri"],
+                "artifact": artifact,
+            })
+            source_ids.add(source_id)
+            for evidence_id in source["evidence_ids"]:
+                positions = evidence_positions.get(evidence_id, [])
+                if len(positions) != 1:
+                    raise ValueError(
+                        f"secondary Evidence binding evidence_id {evidence_id!r} does not identify exactly one Manifest Evidence row"
+                    )
+                item = raw_evidence[positions[0]]
+                if not isinstance(item, dict):
+                    raise ValueError("bound Manifest Evidence row must be an object")
+                for key, expected in (
+                    ("source_id", source_id), ("source_type", source["source_type"]),
+                    ("source_sha256", source["sha256"]), ("source_uri", source["source_uri"]),
+                ):
+                    existing = item.get(key)
+                    if existing is not None and existing != expected:
+                        raise ValueError(
+                            f"Manifest Evidence {evidence_id!r} conflicts with its immutable secondary source binding at {key}"
+                        )
+                    item[key] = expected
+        overlay["evidence_sources"] = raw_sources
+        return overlay, binding
+
+    @staticmethod
+    def _validate_secondary_evidence_binding_refs(binding: Mapping[str, Any] | None, planning_input: Mapping[str, Any]) -> None:
+        """Require every bound EvidenceRef to be reconstructed unchanged by the canonical adapter."""
+        if binding is None:
+            return
+        from .scientific_planning.bundle import canonical_sha256
+
+        observed: dict[str, dict] = {}
+        for item in planning_input.get("evidence_refs", []):
+            if not isinstance(item, Mapping) or not isinstance(item.get("evidence_id"), str):
+                continue
+            evidence_id = str(item["evidence_id"])
+            if evidence_id in observed:
+                raise ValueError(f"duplicate adapted EvidenceRef for bound evidence_id {evidence_id!r}")
+            observed[evidence_id] = dict(item)
+        expected = {
+            str(item["evidence_id"]): dict(item)
+            for item in binding.get("evidence_refs", [])
+            if isinstance(item, Mapping) and item.get("evidence_id")
+        }
+        for evidence_id, expected_ref in expected.items():
+            actual = observed.get(evidence_id)
+            if actual is None or canonical_sha256(actual) != canonical_sha256(expected_ref):
+                raise ValueError(
+                    f"canonical Manifest adapter did not retain bound secondary EvidenceRef {evidence_id!r} unchanged"
+                )
+
+    def bind_secondary_evidence_sources(
+        self, run_id: str, sources: Sequence[Mapping[str, Any]], *,
+        expected_manifest_sha256: str, data_analysis_api: Any,
+        data_analysis_project_root: str | Path,
+    ) -> dict:
+        """Bind existing Data_analysis DOCX/PDF Artifacts to evidence rows in one Owner Intake Run.
+
+        This creates an immutable revision under the Project Run. It neither copies
+        source-document contents nor edits the retained Manifest or Data_analysis registry.
+        """
+        from .scientific_planning.bundle import canonical_sha256
+        from .scientific_planning.manifest_adapter import adapt_manifest_for_scientific_planning
+
+        if isinstance(sources, (str, bytes)) or not isinstance(sources, Sequence) or not sources:
+            raise ValueError("sources must be a non-empty array of typed secondary-source bindings")
+        if not callable(getattr(data_analysis_api, "read_artifact_record", None)) or not callable(
+            getattr(data_analysis_api, "resolve_artifact_path", None)
+        ):
+            raise ValueError("the pinned Data_analysis Artifact record reader and public resolver are required")
+        workspace = Path(data_analysis_project_root).expanduser().resolve(strict=True)
+        if not workspace.is_dir():
+            raise NotADirectoryError("Data_analysis project root must be an existing directory")
+
+        info = self.lifecycle.run_info(run_id)
+        project_id = str(info.get("project_id") or "")
+        run_root = self._run_root(run_id)
+        manifest_path = (run_root / "manifest.json").resolve(strict=True)
+        manifest = _load_json_mapping(manifest_path, label="retained Project Run Manifest")
+        if not isinstance(info.get("manifest"), Mapping) or dict(info["manifest"]) != manifest:
+            raise ValueError("retained Manifest differs from the same Project Run's WorkflowStore Manifest")
+        manifest_sha = _sha256(manifest_path)
+        if (
+            not re.fullmatch(r"[0-9a-fA-F]{64}", str(expected_manifest_sha256 or ""))
+            or expected_manifest_sha256.lower() != manifest_sha.lower()
+        ):
+            raise ValueError("expected_manifest_sha256 does not match the exact retained Project Run Manifest bytes")
+        if self.lifecycle.stage(run_id, "DOCX_INGEST").get("status") != "COMPLETED":
+            raise RuntimeError("secondary Evidence binding requires this Run's completed DOCX_INGEST stage")
+        if self.lifecycle.stage(run_id, "PLAN_COMPILE").get("status") != "COMPLETED":
+            raise RuntimeError("secondary Evidence binding requires this Run's completed PLAN_COMPILE stage")
+        source_type, _, primary_sha = _retained_manifest_source(
+            manifest, self.lifecycle.stage(run_id, "DOCX_INGEST").get("outputs") or {},
+        )
+        if source_type != "owner_intake":
+            raise ValueError("this binding entry is specifically for Owner Intake Project Runs")
+        if str(((manifest.get("intake_source") or {}).get("sha256") or "")).lower() != primary_sha.lower():
+            raise ValueError("Owner Intake TOML identity differs from the retained Project Run source bytes")
+
+        raw_manifest_sources = manifest.get("evidence_sources", [])
+        if raw_manifest_sources is None:
+            raw_manifest_sources = []
+        if not isinstance(raw_manifest_sources, list):
+            raise ValueError("Manifest.evidence_sources must be an array")
+        manifest_source_ids = {
+            str(item.get("source_id")) for item in raw_manifest_sources
+            if isinstance(item, Mapping) and item.get("source_id")
+        }
+        history = self._secondary_evidence_binding_history(run_id, project_id)
+        previous = history[-1] if history else None
+        previous_sources = list(previous.get("sources") or []) if previous else []
+        requested: list[dict] = []
+        for raw in sources:
+            if not isinstance(raw, Mapping):
+                raise TypeError("each secondary source binding must be an object")
+            unexpected = set(raw) - {"source_id", "source_type", "artifact_id", "evidence_ids"}
+            if unexpected:
+                raise ValueError("secondary source binding contains unsupported fields: " + ", ".join(sorted(unexpected)))
+            source_id = raw.get("source_id")
+            source_type_value = raw.get("source_type")
+            artifact_id = raw.get("artifact_id")
+            evidence_ids = raw.get("evidence_ids")
+            if (
+                not isinstance(source_id, str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", source_id)
+                or source_id == "manifest-primary"
+            ):
+                raise ValueError("secondary source_id must be a unique, non-reserved identifier")
+            if source_type_value != "document":
+                raise ValueError("DOCX/PDF secondary sources must use source_type='document'")
+            if not isinstance(artifact_id, str) or not re.fullmatch(r"ART-[A-F0-9]{16}", artifact_id):
+                raise ValueError("secondary source artifact_id must be an official Data_analysis Artifact ID")
+            if (
+                not isinstance(evidence_ids, list) or not evidence_ids
+                or any(not isinstance(item, str) or not item.strip() for item in evidence_ids)
+                or len(evidence_ids) != len(set(evidence_ids))
+            ):
+                raise ValueError("each secondary source requires a non-empty, duplicate-free evidence_ids array")
+            requested.append({
+                "source_id": source_id, "source_type": source_type_value,
+                "artifact_id": artifact_id, "evidence_ids": list(evidence_ids),
+            })
+
+        prior_ids = {str(item.get("source_id")) for item in previous_sources if isinstance(item, Mapping)}
+        prior_artifacts = {str(item.get("artifact_id")) for item in previous_sources if isinstance(item, Mapping)}
+        request_ids = [item["source_id"] for item in requested]
+        request_artifacts = [item["artifact_id"] for item in requested]
+        if (
+            len(request_ids) != len(set(request_ids))
+            or len(request_artifacts) != len(set(request_artifacts))
+            or prior_ids.intersection(request_ids)
+            or prior_artifacts.intersection(request_artifacts)
+            or manifest_source_ids.intersection(prior_ids | set(request_ids))
+        ):
+            raise ValueError("duplicate secondary source_id or Data_analysis Artifact identity is not allowed")
+        all_inputs = [
+            {
+                "source_id": str(item["source_id"]),
+                "source_type": str(item["source_type"]),
+                "artifact_id": str(item["artifact_id"]),
+                "evidence_ids": list(item["evidence_ids"]),
+                "prior": item in previous_sources,
+                "prior_record": item if item in previous_sources else None,
+            }
+            for item in previous_sources
+        ] + [
+            {**item, "prior": False, "prior_record": None} for item in requested
+        ]
+        all_evidence_ids = [
+            evidence_id for item in all_inputs for evidence_id in item["evidence_ids"]
+        ]
+        if len(all_evidence_ids) != len(set(all_evidence_ids)):
+            raise ValueError("one Manifest Evidence ID cannot be bound to more than one secondary source")
+
+        raw_evidence = manifest.get("evidence", [])
+        if not isinstance(raw_evidence, list):
+            raise ValueError("Manifest.evidence must be an array")
+        evidence_positions: dict[str, list[Mapping[str, Any]]] = {}
+        for item in raw_evidence:
+            if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str):
+                evidence_positions.setdefault(str(item["evidence_id"]), []).append(item)
+        for evidence_id in all_evidence_ids:
+            if len(evidence_positions.get(evidence_id, [])) != 1:
+                raise ValueError(
+                    f"secondary binding evidence_id {evidence_id!r} must resolve to exactly one row in this Run's Manifest"
+                )
+
+        source_records: list[dict] = []
+        artifact_ids_seen: set[str] = set()
+        for source in all_inputs:
+            artifact_id = source["artifact_id"]
+            if artifact_id in artifact_ids_seen:
+                raise ValueError("one Data_analysis Artifact cannot be assigned to multiple secondary source identities")
+            artifact_ids_seen.add(artifact_id)
+            artifact_record = data_analysis_api.read_artifact_record(str(workspace), artifact_id)
+            if not isinstance(artifact_record, Mapping) or artifact_record.get("artifact_id") != artifact_id:
+                raise ValueError(f"Data_analysis Artifact registry record identity mismatch: {artifact_id}")
+            artifact = dict(artifact_record)
+            relative_value = artifact.get("stored_relative_path") or artifact.get("relative_path")
+            if not isinstance(relative_value, str) or not relative_value.strip() or "\\" in relative_value:
+                raise ValueError(f"Data_analysis Artifact {artifact_id} has no safe stored-relative path")
+            relative_parts = relative_value.split("/")
+            if (
+                relative_value.startswith("/")
+                or ":" in relative_parts[0]
+                or any(part in {"", ".", ".."} for part in relative_parts)
+            ):
+                raise ValueError(f"Data_analysis Artifact {artifact_id} has an unsafe stored-relative path")
+            if (
+                artifact.get("schema_version") != "1.0.0"
+                or artifact.get("custody_class") != "original_as_received"
+                or artifact.get("source_class") not in {
+                    "instrument_raw", "instrument_export", "author_processed", "computational_output",
+                    "ml_output", "published_dataset", "literature_document", "manuscript_asset", "other", "unknown",
+                }
+            ):
+                raise ValueError(f"Data_analysis Artifact {artifact_id} lacks supported original-as-received custody metadata")
+            original_name = artifact.get("original_name")
+            if (
+                not isinstance(original_name, str) or not original_name.strip()
+                or "/" in original_name or "\\" in original_name
+                or Path(original_name).suffix.lower() not in {".docx", ".pdf"}
+            ):
+                raise ValueError(f"secondary Artifact {artifact_id} must have a DOCX/PDF basename")
+            size_bytes = artifact.get("size_bytes")
+            sha = str(artifact.get("sha256") or "").lower()
+            if not isinstance(size_bytes, int) or isinstance(size_bytes, bool) or size_bytes <= 0:
+                raise ValueError(f"Data_analysis Artifact {artifact_id} has an invalid size_bytes")
+            if not re.fullmatch(r"[0-9a-f]{64}", sha):
+                raise ValueError(f"Data_analysis Artifact {artifact_id} has an invalid SHA-256")
+            if (
+                artifact.get("parse_status") not in {"not_attempted", "parsed", "partial", "failed", "unsupported", "ambiguous"}
+                or artifact.get("quality_status") not in {
+                    "not_assessed", "acceptable", "acceptable_with_caveat", "suspect", "failed_qc", "unreadable",
+                }
+                or artifact.get("analysis_eligibility") not in {
+                    "not_assessed", "eligible", "eligible_with_caveat", "ineligible", "pending_author_decision",
+                }
+                or artifact.get("use_status") not in {
+                    "undecided", "candidate", "used", "not_used", "pending_author_decision",
+                }
+            ):
+                raise ValueError(f"Data_analysis Artifact {artifact_id} has unsupported registry status metadata")
+            resolved_raw = Path(data_analysis_api.resolve_artifact_path(str(workspace), artifact_id))
+            if resolved_raw.is_symlink():
+                raise ValueError(f"Data_analysis Artifact {artifact_id} resolver returned a symlink")
+            resolved = resolved_raw.resolve(strict=True)
+            try:
+                relative_to_workspace = resolved.relative_to(workspace)
+            except ValueError as exc:
+                raise ValueError(f"Data_analysis Artifact {artifact_id} resolves outside its project root") from exc
+            expected_path = workspace.joinpath(*relative_parts).resolve(strict=True)
+            if resolved != expected_path or not resolved.is_file():
+                raise ValueError(f"Data_analysis Artifact {artifact_id} resolver path does not match its registered relative path")
+            if (
+                resolved.name != original_name
+                or resolved.stat().st_size != size_bytes
+                or _sha256(resolved).lower() != sha
+            ):
+                raise ValueError(f"Data_analysis Artifact {artifact_id} bytes, basename or size do not match its custody record")
+
+            # Persist only the Artifact fields required by the existing Manifest adapter.
+            artifact_snapshot = {
+                key: artifact[key] for key in (
+                    "schema_version", "artifact_id", "custody_class", "source_class",
+                    "original_name", "stored_relative_path", "size_bytes", "sha256",
+                    "parse_status", "quality_status", "analysis_eligibility", "use_status",
+                ) if key in artifact
+            }
+            if "stored_relative_path" not in artifact_snapshot:
+                artifact_snapshot["stored_relative_path"] = relative_value
+            artifact_record_sha = canonical_sha256(artifact)
+            prior_record = source.get("prior_record")
+            if prior_record is not None and (
+                prior_record.get("artifact_record_sha256") != artifact_record_sha
+                or canonical_sha256(prior_record.get("artifact") or {}) != canonical_sha256(artifact_snapshot)
+            ):
+                raise ValueError(f"previously bound Data_analysis Artifact {artifact_id} registry record changed")
+            source_uri = f"data-analysis://artifact/{artifact_id}"
+            source_records.append({
+                "source_id": source["source_id"],
+                "source_type": "document",
+                "artifact_id": artifact_id,
+                "sha256": sha,
+                "source_uri": source_uri,
+                "artifact_record_sha256": artifact_record_sha,
+                "artifact_snapshot_sha256": canonical_sha256(artifact_snapshot),
+                "artifact": artifact_snapshot,
+                "file_name": original_name,
+                "size_bytes": size_bytes,
+                "evidence_ids": list(source["evidence_ids"]),
+            })
+
+        overlay = deepcopy(dict(manifest))
+        overlay_sources = list(overlay.get("evidence_sources") or [])
+        for source in source_records:
+            overlay_sources.append({
+                "source_id": source["source_id"],
+                "source_type": "document",
+                "sha256": source["sha256"],
+                "source_uri": source["source_uri"],
+                "artifact": source["artifact"],
+            })
+        overlay["evidence_sources"] = overlay_sources
+        overlay_evidence = overlay.get("evidence")
+        for source in source_records:
+            for evidence_id in source["evidence_ids"]:
+                rows = [
+                    item for item in overlay_evidence
+                    if isinstance(item, dict) and item.get("evidence_id") == evidence_id
+                ]
+                if len(rows) != 1:
+                    raise ValueError(f"secondary Evidence {evidence_id!r} is not unique in the in-memory Manifest overlay")
+                row = rows[0]
+                for key, value in (
+                    ("source_id", source["source_id"]), ("source_type", "document"),
+                    ("source_sha256", source["sha256"]), ("source_uri", source["source_uri"]),
+                ):
+                    if row.get(key) is not None and row.get(key) != value:
+                        raise ValueError(f"Manifest Evidence {evidence_id!r} conflicts with its custody-verified Artifact binding")
+                    row[key] = value
+
+        planning_input = adapt_manifest_for_scientific_planning(
+            overlay, project_id=project_id, project_run_id=run_id,
+            manifest_sha256=manifest_sha,
+        )
+        observed_refs = [
+            dict(item) for item in planning_input.get("evidence_refs", [])
+            if isinstance(item, Mapping)
+        ]
+        refs_by_id = {
+            str(item.get("evidence_id")): item for item in observed_refs
+            if isinstance(item.get("evidence_id"), str)
+        }
+        if len(refs_by_id) != len(observed_refs):
+            raise ValueError("canonical Manifest adapter returned duplicate secondary EvidenceRef IDs")
+        expected_refs = []
+        for source in source_records:
+            for evidence_id in source["evidence_ids"]:
+                ref = refs_by_id.get(evidence_id)
+                if (
+                    ref is None
+                    or ref.get("source_id") != source["source_id"]
+                    or ref.get("source_type") != "document"
+                    or str(ref.get("source_sha256") or "").lower() != source["sha256"]
+                    or ref.get("source_uri") != source["source_uri"]
+                    or not isinstance(ref.get("locator"), Mapping)
+                    or not ref["locator"].get("kind") or not ref["locator"].get("value")
+                ):
+                    raise ValueError(
+                        f"secondary Evidence {evidence_id!r} does not produce a custody-matched typed EvidenceRef with its true locator"
+                    )
+                expected_refs.append(ref)
+
+        revision = (int(previous["revision"]) + 1) if previous else 1
+        previous_sha = str(previous["binding_sha256"]) if previous else None
+        body = {
+            "schema_version": "project-run-secondary-evidence-binding/1.0.0",
+            "project_id": project_id,
+            "project_run_id": run_id,
+            "manifest_sha256": manifest_sha,
+            "revision": revision,
+            "previous_binding_sha256": previous_sha,
+            "sources": source_records,
+            "evidence_refs": sorted(expected_refs, key=lambda item: str(item.get("evidence_id") or "")),
+        }
+        binding = {**body, "binding_sha256": canonical_sha256(body)}
+        binding_directory = run_root / "secondary_evidence_bindings"
+        binding_directory.mkdir(parents=True, exist_ok=True)
+        binding_path = binding_directory / f"binding_revision_{revision:04d}.json"
+        if binding_path.exists():
+            raise FileExistsError("refusing to overwrite an immutable secondary Evidence binding revision")
+        _write_json(binding_path, binding)
+
+        # A new binding invalidates the prior Review result until it is rebuilt.
+        review_stage = self.lifecycle.stage(run_id, "EVIDENCE_REVIEW")
+        review_outputs = dict(review_stage.get("outputs") or {})
+        review_outputs.update({
+            "secondary_evidence_binding_revision": revision,
+            "secondary_evidence_binding_sha256": binding["binding_sha256"],
+            "secondary_evidence_binding_path": str(binding_path.relative_to(run_root)),
+            "evidence_review_status": "EVIDENCE_REVIEW_BLOCKED",
+        })
+        self.lifecycle.transition(
+            run_id, "EVIDENCE_REVIEW", "BLOCKED",
+            inputs=review_stage.get("inputs") or {},
+            outputs=review_outputs,
+            error="Secondary Evidence binding revision changed; rebuild Evidence Review before downstream use.",
+        )
+        return {
+            "status": "SECONDARY_EVIDENCE_BOUND",
+            "project_id": project_id,
+            "project_run_id": run_id,
+            "manifest_sha256": manifest_sha,
+            "binding_revision": revision,
+            "binding_sha256": binding["binding_sha256"],
+            "binding_path": str(binding_path.relative_to(run_root)),
+            "bound_sources": [
+                {
+                    "source_id": item["source_id"], "source_type": item["source_type"],
+                    "artifact_id": item["artifact_id"], "sha256": item["sha256"],
+                    "file_name": item["file_name"], "size_bytes": item["size_bytes"],
+                    "evidence_ids": list(item["evidence_ids"]),
+                }
+                for item in source_records
+            ],
+            "evidence_ref_count": len(expected_refs),
+            "no_builder_invoked": True,
+            "no_artifact_registered": True,
+        }
+
     def build_manifest_evidence_review(
         self, run_id: str, *, capability_routes: Mapping[str, Any] | None = None,
     ) -> dict:
