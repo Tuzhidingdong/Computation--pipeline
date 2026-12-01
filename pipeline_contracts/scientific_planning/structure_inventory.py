@@ -1088,7 +1088,10 @@ def validate_selection_record(
         expected_path = f"structure_candidate_sets/{selection['candidate_set_id']}.json"
         if selection.get("candidate_set_path") != expected_path:
             raise ValueError("candidate Selection CandidateSet path is invalid")
-    elif candidate_status is not None:
+    elif candidate_status is None:
+        if any(selection.get(key) is not None for key in candidate_fields):
+            raise ValueError("candidate identity fields require candidate_selection_status")
+    else:
         raise ValueError("candidate_selection_status must be SELECTED or NOT_SELECTED")
 
 
