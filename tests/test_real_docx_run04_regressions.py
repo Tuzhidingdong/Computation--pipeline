@@ -352,24 +352,35 @@ class RealDocxRun04RegressionTests(unittest.TestCase):
         profile = load_v41_profile()
         _field_provenance, reconciliation = _profile_provenance(manifest, profile)
 
-        self.assertEqual(len(reconciliation), 104)
+        self.assertEqual(len(reconciliation), 99)
         by_field = {item["field"]: item for item in reconciliation}
-        self.assertEqual(len(by_field), 104)
+        self.assertEqual(len(by_field), 99)
 
         csv_path = (
             Path(__file__).resolve().parents[1]
             / "docs/reports/real_docx_run04_20261127/PR3_PROFILE_RECONCILIATION_AFTER_FIX.csv"
         )
         with csv_path.open("r", encoding="utf-8-sig", newline="") as stream:
-            csv_rows = list(csv.DictReader(stream))
-        self.assertEqual(len(csv_rows), 104)
-        self.assertEqual(len({row["profile_field"] for row in csv_rows}), 104)
+            historical_csv_rows = list(csv.DictReader(stream))
+        # Keep the committed historical QA report immutable. Its five known_blockers[1]
+        # rows describe the now-removed WP1_FRAGMENT_SPIN_COUNT_MISMATCH known blocker.
+        stale_blocker_rows = [
+            row for row in historical_csv_rows
+            if row["profile_field"].startswith("known_blockers[1].")
+        ]
+        self.assertEqual(len(stale_blocker_rows), 5)
+        csv_rows = [
+            row for row in historical_csv_rows
+            if not row["profile_field"].startswith("known_blockers[1].")
+        ]
+        self.assertEqual(len(csv_rows), 99)
+        self.assertEqual(len({row["profile_field"] for row in csv_rows}), 99)
 
         expected_counts = Counter(row["new_reconciliation_status"] for row in csv_rows)
         self.assertEqual(expected_counts, {
             "consistent": 39,
             "needs_review": 44,
-            "profile_only": 21,
+            "profile_only": 16,
         })
         actual_counts = Counter(item["status"] for item in reconciliation)
         self.assertEqual(actual_counts, expected_counts)
