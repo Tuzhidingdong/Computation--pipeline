@@ -6,10 +6,10 @@ This runbook covers the two automatic handoffs added by the P0 continuation. It 
 
 - Computation--pipeline branch: agent-b/manifest-model-real-input-20261129
 - Data_analysis PR #11 source: 1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11
-- chem-scitoolkit PR #1 source: fcdb0405b0336a50bab46947039a700505a2a00a
+- chem-scitoolkit reviewed runtime source: 2f5a65d62529ba1477a185dd6d13c9a233fbdf06
 - Model plugin: corr_dft_v4_1.explicit_atom_graph_ase@1.0.0
 
-The two source checkouts must be clean, detached at the exact commits, and separate from the existing Data_analysis project workspace.
+The two source checkouts must be clean, detached at the exact commits, and separate from the existing Data_analysis project workspace. The Pipeline adapter imports the public `my_sci_toolkit.simulation.cp2k.CP2KInputBuilder` and `my_sci_toolkit.simulation.cp2k.validate_cp2k_input` exports; it verifies the `build_finite_system` parameter contract and the linter's `input_path` plus `base_dir` keywords. It does not fall back to a different installed checkout.
 
 ## 1. Required scientific input: a resolved, reviewed Manifest
 
@@ -89,8 +89,8 @@ git -C ..\Data_analysis_PR11 rev-parse HEAD
 git -C ..\Data_analysis_PR11 status --porcelain
 
 git clone https://github.com/Tuzhidingdong/chem-scitoolkit.git ..\chem-scitoolkit_PR1
-git -C ..\chem-scitoolkit_PR1 fetch origin fcdb0405b0336a50bab46947039a700505a2a00a
-git -C ..\chem-scitoolkit_PR1 checkout --detach fcdb0405b0336a50bab46947039a700505a2a00a
+git -C ..\chem-scitoolkit_PR1 fetch origin 2f5a65d62529ba1477a185dd6d13c9a233fbdf06
+git -C ..\chem-scitoolkit_PR1 checkout --detach 2f5a65d62529ba1477a185dd6d13c9a233fbdf06
 git -C ..\chem-scitoolkit_PR1 rev-parse HEAD
 git -C ..\chem-scitoolkit_PR1 status --porcelain
 ~~~
