@@ -1,0 +1,855 @@
+{
+  "issue": "Tuzhidingdong/Computation--pipeline#188",
+  "role": "local Windows tester-only replay + first Cu13 candidate attempt on the integrated Draft stack; no geometry materialized",
+  "verdict": "NO_PHYSICAL_GEOMETRY_ALL_GATES_FAIL_CLOSED_CHAIN_ADVANCED_PAST_181_FIELD_LOCATORS_AND_WP1_FIX_VERIFIED",
+  "integration": {
+    "worktree": "<TEMP>/opencode/cp188_wt",
+    "integration_head": "38f07a72dc3b0ed13f4a14fef7f82582b142a8df",
+    "merged": {
+      "pr167": "1034309796c6609cfb0632c21c6954d2022dc1a4",
+      "pr185": "db9dd265d0cc31a2977ad5cffe738ea57af22eea (fast-forward db9dd26)",
+      "pr186": "f4971c831e97e8cf09437532d48b0084b5e34008 (merge fe04355)",
+      "pr187": "b9fb95f9ec235de92545162696ad1a4db7607d2e (merge e501b9c)",
+      "pr174": "90c2b36e6f4afea4749e8aab930eb2635f6d53a9 (merge e8a43d8)",
+      "pr178": "c22dba8f7635059f9e085ea6ac9440b9eae4ed8e (merge 38f07a7)"
+    },
+    "conflicts": "none; all merges clean; remote PR branches untouched; nothing pushed",
+    "interpreter": "<WORKSPACE>\\outputs\\cp_issue188_20261201\\venv\\Scripts\\python.exe",
+    "python": "3.12.4 | packaged by Anaconda, Inc. | (main, Jun 18 2024, 15:03:56) [MSC v.1929 64 bit (AMD64)]",
+    "deps": {
+      "ase": "3.30.0",
+      "jsonschema": "4.26.0",
+      "numpy": "2.5.5",
+      "pymatgen": "2026.10.24"
+    }
+  },
+  "sources": {
+    "docx_available": true,
+    "docx_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+    "docx_sha_matches_expected": true,
+    "docx_size": 331499,
+    "docx_size_matches_expected": true,
+    "toml_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+    "toml_sha_matches_expected": true
+  },
+  "compile": {
+    "claims": 70,
+    "compilation_status": "NEEDS_REVIEW",
+    "diagnostic_codes": [
+      "INTAKE_PROFILE_CONFLICT"
+    ],
+    "diagnostics_count": 12,
+    "evidence": 70,
+    "intake_source_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+    "intake_source_type": "owner_intake",
+    "known_blockers": [
+      {
+        "blocks_execution": true,
+        "code": "WP1_ORIENTATION_SCOPE_UNRESOLVED",
+        "field": "tasks.WP1.orientation_scope",
+        "values": [
+          "per catalyst",
+          "across both systems"
+        ]
+      }
+    ],
+    "pending_fields": 185,
+    "toml_sha_matches_intake_sha256": true,
+    "wp1_spin_conflict_present": false
+  },
+  "run": {
+    "manifest_canonical_sha256": "ad6e70b6b74fd2b3bdd38b729560c2bcc9f1b34096ad36a3e8674223ef4ac0b4",
+    "manifest_file_sha256": "724f96b334dd7bd5840c00d4f9d93b30c4a55f82c91f994ece3b05c3658accdb",
+    "project_run_id": "project-20df9dd182dd43cc",
+    "run_root": "<WORKSPACE>\\outputs\\cp_issue188_20261201\\runs\\project_runs\\project-20df9dd182dd43cc",
+    "status": "RUNNING",
+    "toml_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48"
+  },
+  "inventory": {
+    "inventory_sha256": "c66a544578b11d6edeb09d1bd4b4d5e2894a0ac12f02517bd0bbd977935bdb6e",
+    "provenance_frozen_docx_sha256": null,
+    "provenance_source_document_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+    "provenance_source_type": "owner_intake",
+    "status": "INVENTORY_READY",
+    "target_count": 12
+  },
+  "cluster_target": {
+    "atom_count": 13,
+    "blocking_reasons": [
+      "REQUIRED_BUILDER_PARAMETERS_MISSING"
+    ],
+    "composition": {
+      "Cu": 13
+    },
+    "evidence_status": "VERIFIED",
+    "parameter_completeness_missing": [
+      "lattice_constant_angstrom",
+      "shape",
+      "shape-specific geometry",
+      "vacuum_angstrom"
+    ],
+    "source_evidence_ids": [
+      "intake-field-3848c59e4486b4e3599d",
+      "intake-field-8fe8eb58a13847b42ce8",
+      "intake-field-abd424699ba301ddd530",
+      "intake-field-b2edd68ee9a26a857031"
+    ],
+    "source_record_paths": [
+      "project_profile.systems.Cu-20.cluster",
+      "model_requirements:claims[26]",
+      "model_requirements:claims[27]",
+      "model_requirements:claims[28]",
+      "model_requirements:claims[29]"
+    ],
+    "status": "MISSING_PARAMETERS",
+    "target_id": "target-cluster-321ffd8734"
+  },
+  "selection": {
+    "artifact_registered": false,
+    "builder_invoked": false,
+    "mode": "SPECIFIED",
+    "selected_target_ids": [
+      "target-cluster-321ffd8734"
+    ],
+    "selection_sha256": "a5cfd9e2da43719764ae7a1d010eb53c2e911a26ad4f2fdb38947d02ecc53c7f",
+    "status": "SELECTION_RECORDED"
+  },
+  "locator_audit": {
+    "all_field_locators_match_toml_sha": true,
+    "all_field_locators_owner_intake": true,
+    "cu13_formula_field_ref": {
+      "evidence_id": "intake-field-3848c59e4486b4e3599d",
+      "locator": {
+        "kind": "field",
+        "value": "systems.Cu-20.cluster.formula@line=281"
+      },
+      "notes": "Manifest evidence block kind: toml_field",
+      "scope": "Owner TOML Intake field",
+      "source_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+      "source_type": "owner_intake",
+      "source_uri": "<OWNER_INTAKE_TOML>"
+    },
+    "evidence_ref_count": 70,
+    "field_locator_count": 70,
+    "field_locator_samples": [
+      {
+        "evidence_id": "intake-field-c31a00fa8c59b90f09ce",
+        "locator": {
+          "kind": "field",
+          "value": "intake_schema_version@line=16"
+        },
+        "source_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+        "source_type": "owner_intake"
+      },
+      {
+        "evidence_id": "intake-field-72bcd7ea0f9f8912e400",
+        "locator": {
+          "kind": "field",
+          "value": "method.basis_sensitivity@line=23"
+        },
+        "source_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+        "source_type": "owner_intake"
+      },
+      {
+        "evidence_id": "intake-field-74c01322bb1e3db2fd51",
+        "locator": {
+          "kind": "field",
+          "value": "method.cell_sizes_angstrom@line=25"
+        },
+        "source_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+        "source_type": "owner_intake"
+      },
+      {
+        "evidence_id": "intake-field-169d23518a7bb8ed0fa1",
+        "locator": {
+          "kind": "field",
+          "value": "method.che.potential_v_vs_rhe@line=107"
+        },
+        "source_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+        "source_type": "owner_intake"
+      }
+    ],
+    "locator_kind_counts": {
+      "field": 70
+    }
+  },
+  "planner_baseline": {
+    "component_plan_blockers": [],
+    "component_plan_status": "NOT_APPLICABLE_FOR_MODEL_FAMILY",
+    "decision_proposals": 0,
+    "decision_records": 0,
+    "evidence_gaps": [
+      {
+        "code": "MODEL_SCIENTIFIC_ROLE_MISSING",
+        "field_path": "model_recipe.target_definition.scientific_role",
+        "message": null
+      },
+      {
+        "code": "MODEL_FAMILY_UNRESOLVED",
+        "field_path": "model_recipe.model_type",
+        "message": null
+      }
+    ],
+    "implementation_gaps": [],
+    "planner_result_sha256": "e9db73cc77d0215b18b6bfaaf42090081236947cac16f215328a9f85f66de27b",
+    "planner_status": "BLOCKED",
+    "status": "BLOCKED"
+  },
+  "planner_with_overlay": {
+    "component_plan_result": {
+      "blockers": [
+        {
+          "code": "SEMANTIC_INPUT_TOO_LARGE",
+          "details": {
+            "component_bytes": {
+              "approved_decisions": 2,
+              "approved_policy_refs": 2,
+              "available_operation_ids": 30,
+              "planning_input": 287267,
+              "project_profile": 2743,
+              "structure_inventory": 13578,
+              "structure_selection": 1128
+            },
+            "largest_unresolved_records": [
+              {
+                "raw_value_bytes": 568,
+                "retained_bytes": 1045,
+                "source_manifest_path": "claims[20]"
+              },
+              {
+                "raw_value_bytes": 560,
+                "retained_bytes": 1041,
+                "source_manifest_path": "claims[19]"
+              },
+              {
+                "raw_value_bytes": 538,
+                "retained_bytes": 1078,
+                "source_manifest_path": "unresolved_structured_fields[109]"
+              },
+              {
+                "raw_value_bytes": 497,
+                "retained_bytes": 957,
+                "source_manifest_path": "unresolved_definitions[109]"
+              },
+              {
+                "raw_value_bytes": 496,
+                "retained_bytes": 1166,
+                "source_manifest_path": "unresolved_structured_fields[170]"
+              },
+              {
+                "raw_value_bytes": 493,
+                "retained_bytes": 1160,
+                "source_manifest_path": "unresolved_structured_fields[182]"
+              },
+              {
+                "raw_value_bytes": 490,
+                "retained_bytes": 1154,
+                "source_manifest_path": "unresolved_structured_fields[169]"
+              },
+              {
+                "raw_value_bytes": 466,
+                "retained_bytes": 1106,
+                "source_manifest_path": "unresolved_structured_fields[167]"
+              },
+              {
+                "raw_value_bytes": 466,
+                "retained_bytes": 1106,
+                "source_manifest_path": "unresolved_structured_fields[168]"
+              },
+              {
+                "raw_value_bytes": 457,
+                "retained_bytes": 1085,
+                "source_manifest_path": "unresolved_structured_fields[129]"
+              },
+              {
+                "raw_value_bytes": 457,
+                "retained_bytes": 1088,
+                "source_manifest_path": "unresolved_structured_fields[174]"
+              },
+              {
+                "raw_value_bytes": 455,
+                "retained_bytes": 901,
+                "source_manifest_path": "unresolved_structured_fields[5]"
+              },
+              {
+                "raw_value_bytes": 454,
+                "retained_bytes": 1082,
+                "source_manifest_path": "unresolved_structured_fields[179]"
+              },
+              {
+                "raw_value_bytes": 451,
+                "retained_bytes": 1073,
+                "source_manifest_path": "unresolved_structured_fields[128]"
+              },
+              {
+                "raw_value_bytes": 451,
+                "retained_bytes": 1076,
+                "source_manifest_path": "unresolved_structured_fields[178]"
+              },
+              {
+                "raw_value_bytes": 446,
+                "retained_bytes": 934,
+                "source_manifest_path": "unresolved_structured_fields[110]"
+              },
+              {
+                "raw_value_bytes": 443,
+                "retained_bytes": 1027,
+                "source_manifest_path": "unresolved_definitions[170]"
+              },
+              {
+                "raw_value_bytes": 442,
+                "retained_bytes": 952,
+                "source_manifest_path": "unresolved_structured_fields[108]"
+              },
+              {
+                "raw_value_bytes": 440,
+                "retained_bytes": 1022,
+                "source_manifest_path": "unresolved_definitions[182]"
+              },
+              {
+                "raw_value_bytes": 437,
+                "retained_bytes": 1017,
+                "source_manifest_path": "unresolved_definitions[169]"
+              }
+            ],
+            "limit_bytes": 196608,
+            "payload_bytes": 304907,
+            "planning_input_field_bytes": {
+              "evidence_refs": 27168,
+              "method_requirements": 20716,
+              "model_requirements": 32374,
+              "owner_decision_records": 1302,
+              "project": 112,
+              "provenance": 1291,
+              "schema_version": 28,
+              "scientific_constraints": 5807,
+              "scientific_goals": 3534,
+              "source_context": 2,
+              "systems": 8013,
+              "task_intents": 27045,
+              "unresolved_or_unmapped": 159307,
+              "unresolved_scope_summary": 291
+            }
+          },
+          "message": "Bounded semantic context exceeds 192 KiB; reduce unselected or duplicate context without removing source provenance."
+        }
+      ],
+      "component_plan_composition": null,
+      "component_plan_keys": null,
+      "component_plan_source_facts_count": null,
+      "component_plan_status": null,
+      "component_plan_uncertainty_slots": null,
+      "provider": {
+        "status": "NOT_CALLED"
+      },
+      "status": "BLOCKED"
+    },
+    "decision_proposals": 0,
+    "decision_records": 0,
+    "evidence_gaps": [
+      {
+        "code": "FINITE_CLUSTER_COMPOSITION_MISSING",
+        "field_path": "model_recipe.composition",
+        "message": null
+      }
+    ],
+    "implementation_gaps": [],
+    "model_recipe_present": true,
+    "planner_result_sha256": "6ac98dd3380289641adb4b415ec243234c99e6dc292d83b6ea2130059020899a",
+    "status": "BLOCKED"
+  },
+  "candidate_pipeline_planner": {
+    "artifact_registration": "NOT_PERFORMED",
+    "blockers": [
+      {
+        "code": "SEMANTIC_INPUT_TOO_LARGE",
+        "details": {
+          "component_bytes": {
+            "approved_decisions": 2,
+            "approved_policy_refs": 2,
+            "available_operation_ids": 30,
+            "planning_input": 287267,
+            "project_profile": 2743,
+            "structure_inventory": 13578,
+            "structure_selection": 1128
+          },
+          "largest_unresolved_records": [
+            {
+              "raw_value_bytes": 568,
+              "retained_bytes": 1045,
+              "source_manifest_path": "claims[20]"
+            },
+            {
+              "raw_value_bytes": 560,
+              "retained_bytes": 1041,
+              "source_manifest_path": "claims[19]"
+            },
+            {
+              "raw_value_bytes": 538,
+              "retained_bytes": 1078,
+              "source_manifest_path": "unresolved_structured_fields[109]"
+            },
+            {
+              "raw_value_bytes": 497,
+              "retained_bytes": 957,
+              "source_manifest_path": "unresolved_definitions[109]"
+            },
+            {
+              "raw_value_bytes": 496,
+              "retained_bytes": 1166,
+              "source_manifest_path": "unresolved_structured_fields[170]"
+            },
+            {
+              "raw_value_bytes": 493,
+              "retained_bytes": 1160,
+              "source_manifest_path": "unresolved_structured_fields[182]"
+            },
+            {
+              "raw_value_bytes": 490,
+              "retained_bytes": 1154,
+              "source_manifest_path": "unresolved_structured_fields[169]"
+            },
+            {
+              "raw_value_bytes": 466,
+              "retained_bytes": 1106,
+              "source_manifest_path": "unresolved_structured_fields[167]"
+            },
+            {
+              "raw_value_bytes": 466,
+              "retained_bytes": 1106,
+              "source_manifest_path": "unresolved_structured_fields[168]"
+            },
+            {
+              "raw_value_bytes": 457,
+              "retained_bytes": 1085,
+              "source_manifest_path": "unresolved_structured_fields[129]"
+            },
+            {
+              "raw_value_bytes": 457,
+              "retained_bytes": 1088,
+              "source_manifest_path": "unresolved_structured_fields[174]"
+            },
+            {
+              "raw_value_bytes": 455,
+              "retained_bytes": 901,
+              "source_manifest_path": "unresolved_structured_fields[5]"
+            },
+            {
+              "raw_value_bytes": 454,
+              "retained_bytes": 1082,
+              "source_manifest_path": "unresolved_structured_fields[179]"
+            },
+            {
+              "raw_value_bytes": 451,
+              "retained_bytes": 1073,
+              "source_manifest_path": "unresolved_structured_fields[128]"
+            },
+            {
+              "raw_value_bytes": 451,
+              "retained_bytes": 1076,
+              "source_manifest_path": "unresolved_structured_fields[178]"
+            },
+            {
+              "raw_value_bytes": 446,
+              "retained_bytes": 934,
+              "source_manifest_path": "unresolved_structured_fields[110]"
+            },
+            {
+              "raw_value_bytes": 443,
+              "retained_bytes": 1027,
+              "source_manifest_path": "unresolved_definitions[170]"
+            },
+            {
+              "raw_value_bytes": 442,
+              "retained_bytes": 952,
+              "source_manifest_path": "unresolved_structured_fields[108]"
+            },
+            {
+              "raw_value_bytes": 440,
+              "retained_bytes": 1022,
+              "source_manifest_path": "unresolved_definitions[182]"
+            },
+            {
+              "raw_value_bytes": 437,
+              "retained_bytes": 1017,
+              "source_manifest_path": "unresolved_definitions[169]"
+            }
+          ],
+          "limit_bytes": 196608,
+          "payload_bytes": 304907,
+          "planning_input_field_bytes": {
+            "evidence_refs": 27168,
+            "method_requirements": 20716,
+            "model_requirements": 32374,
+            "owner_decision_records": 1302,
+            "project": 112,
+            "provenance": 1291,
+            "schema_version": 28,
+            "scientific_constraints": 5807,
+            "scientific_goals": 3534,
+            "source_context": 2,
+            "systems": 8013,
+            "task_intents": 27045,
+            "unresolved_or_unmapped": 159307,
+            "unresolved_scope_summary": 291
+          }
+        },
+        "message": "Bounded semantic context exceeds 192 KiB; reduce unselected or duplicate context without removing source provenance."
+      }
+    ],
+    "candidate_selection": null,
+    "candidate_set": null,
+    "composition_record": null,
+    "execution_status": null,
+    "geometry_status": null,
+    "lattice_pending_reasons": null,
+    "lattice_reference_input": null,
+    "lattice_reference_result_status": null,
+    "scientific_approval": false,
+    "selected_target_id": null,
+    "status": "NOT_RUN_COMPONENT_PLAN_UNAVAILABLE"
+  },
+  "deterministic_candidate_path": {
+    "blockers": [
+      "EXPLICIT_CRYSTAL_STRUCTURE_OR_PHASE_CONTEXT_REQUIRED"
+    ],
+    "candidate_selection": "NOT_SELECTED",
+    "candidate_set": {
+      "candidate_set_id": "finite-cluster-set-5c15bdab74cfcdd0f29f",
+      "candidate_set_sha256": "5c15bdab74cfcdd0f29f619513c672734b6fb5d3dde792e8dfb21c535260194b",
+      "candidates": [
+        {
+          "actual_atom_count": 13,
+          "candidate_id": "finite-cluster-acbde1b1ec16076e3221",
+          "candidate_sha256": "acbde1b1ec16076e32215599afe86ae201649f32ef3b810385db4c58206c8e23",
+          "constructor": "ase.cluster.Icosahedron",
+          "constructor_shape": "icosahedron",
+          "count_probe": {
+            "coordinates_exported": false,
+            "lattice_constant_angstrom": 1.0,
+            "lattice_reference_evidence_id": null,
+            "lattice_reference_source_sha256": null,
+            "meaning": "NON_PHYSICAL_UNIT_SCALE_FOR_ATOM_COUNT_ONLY"
+          },
+          "geometry_family": "icosahedron",
+          "parameters": {
+            "number_of_shells": 2
+          }
+        },
+        {
+          "actual_atom_count": 13,
+          "candidate_id": "finite-cluster-34040f13db8832619253",
+          "candidate_sha256": "34040f13db88326192532cc429f4ed81758db1dd0c5d8e2d6fb7995f9d0519a2",
+          "constructor": "ase.cluster.Decahedron",
+          "constructor_shape": "decahedron",
+          "count_probe": {
+            "coordinates_exported": false,
+            "lattice_constant_angstrom": 1.0,
+            "lattice_reference_evidence_id": null,
+            "lattice_reference_source_sha256": null,
+            "meaning": "NON_PHYSICAL_UNIT_SCALE_FOR_ATOM_COUNT_ONLY"
+          },
+          "geometry_family": "decahedron",
+          "parameters": {
+            "p": 2,
+            "q": 2,
+            "r": 0
+          }
+        },
+        {
+          "actual_atom_count": 13,
+          "candidate_id": "finite-cluster-480df56eff477faff4c5",
+          "candidate_sha256": "480df56eff477faff4c5af90948996b551c5114e665e0e70321f9a476b355352",
+          "constructor": "ase.cluster.Octahedron",
+          "constructor_shape": "octahedron",
+          "count_probe": {
+            "coordinates_exported": false,
+            "lattice_constant_angstrom": 1.0,
+            "lattice_reference_evidence_id": null,
+            "lattice_reference_source_sha256": null,
+            "meaning": "NON_PHYSICAL_UNIT_SCALE_FOR_ATOM_COUNT_ONLY"
+          },
+          "geometry_family": "cuboctahedron",
+          "parameters": {
+            "cutoff": 1,
+            "length": 3
+          }
+        }
+      ],
+      "composition": {
+        "Cu": 13
+      },
+      "formula": "Cu13",
+      "generation": {
+        "ase_version": "3.30.0",
+        "candidate_count": 3,
+        "constructor_calls": 136,
+        "deterministic": true,
+        "generator_id": "pipeline.finite_cluster_ase_candidates",
+        "generator_version": "1.0.0",
+        "limits": {
+          "max_candidates": 128,
+          "max_constructor_calls": 256,
+          "max_decahedron_p": 5,
+          "max_decahedron_q": 5,
+          "max_decahedron_r": 3,
+          "max_icosahedron_shells": 6,
+          "max_octahedron_cutoff": 4,
+          "max_octahedron_length": 8,
+          "max_target_atoms": 2000
+        },
+        "pymatgen_version": "2026.10.24",
+        "truncated": false,
+        "wulff_evidence_ids": []
+      },
+      "is_alloy": false,
+      "requested_atom_count": 13,
+      "scientific_approval": false,
+      "shape_resolution": {
+        "evidence_ref": null,
+        "explicit_shape": null,
+        "selected_candidate_ids": [],
+        "selection_status": "NOT_SELECTED",
+        "status": "UNRESOLVED"
+      },
+      "status": "CANDIDATES_READY_SHAPE_UNRESOLVED",
+      "unresolved_slots": [
+        {
+          "evidence_ids": [],
+          "field_path": "shape",
+          "reason": "No source-backed geometry shape distinguishes candidates; retain the bounded candidate set without selecting one.",
+          "required_to_proceed": true,
+          "status": "MISSING"
+        }
+      ]
+    },
+    "candidate_set_validation": "PASS (schema validation)",
+    "composition_record": {
+      "code": "SOURCE_FORMULA_PARSED",
+      "element": "Cu",
+      "is_alloy": false,
+      "normalized_composition": {
+        "Cu": 13
+      },
+      "normalized_formula": "Cu13",
+      "raw_formula": "Cu13",
+      "reason": null,
+      "source_evidence_ref": {
+        "evidence_id": "intake-field-3848c59e4486b4e3599d",
+        "locator": {
+          "kind": "field",
+          "value": "systems.Cu-20.cluster.formula@line=281"
+        },
+        "notes": "Manifest evidence block kind: toml_field",
+        "scope": "Owner TOML Intake field",
+        "source_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+        "source_type": "owner_intake",
+        "source_uri": "<OWNER_INTAKE_TOML>"
+      },
+      "source_field": "systems.Cu-20.cluster.formula",
+      "source_location": {
+        "kind": "field",
+        "value": "systems.Cu-20.cluster.formula@line=281"
+      },
+      "source_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+      "status": "PARSED",
+      "total_atom_count": 13
+    },
+    "lattice_pending_reasons": [
+      "EXPLICIT_CRYSTAL_STRUCTURE_OR_PHASE_CONTEXT_REQUIRED"
+    ],
+    "lattice_reference_input": null,
+    "lattice_reference_result": {
+      "candidate_references": [],
+      "element": null,
+      "pending_reasons": [
+        "EXPLICIT_CRYSTAL_STRUCTURE_OR_PHASE_CONTEXT_REQUIRED"
+      ],
+      "request": {
+        "crystal_structure": null,
+        "element": "Cu",
+        "method_context": {},
+        "phase": null,
+        "requires_single_lattice": true,
+        "target_constructor": null,
+        "temperature_kelvin": null,
+        "temperature_tolerance_kelvin": 2.0
+      },
+      "selected_reference": null,
+      "status": "PENDING"
+    },
+    "lattice_reference_result_status": "PENDING",
+    "selected_target_id": "target-cluster-321ffd8734",
+    "status": "CANDIDATES_READY_SHAPE_UNRESOLVED"
+  },
+  "count_only_enumeration": {
+    "candidate_count": 3,
+    "candidate_set_id": "finite-cluster-set-5c15bdab74cfcdd0f29f",
+    "candidates": [
+      {
+        "actual_atom_count": 13,
+        "candidate_id": "finite-cluster-acbde1b1ec16076e3221",
+        "count_probe": {
+          "coordinates_exported": false,
+          "lattice_constant_angstrom": 1.0,
+          "lattice_reference_evidence_id": null,
+          "lattice_reference_source_sha256": null,
+          "meaning": "NON_PHYSICAL_UNIT_SCALE_FOR_ATOM_COUNT_ONLY"
+        },
+        "geometry_family": "icosahedron",
+        "parameters": {
+          "number_of_shells": 2
+        }
+      },
+      {
+        "actual_atom_count": 13,
+        "candidate_id": "finite-cluster-34040f13db8832619253",
+        "count_probe": {
+          "coordinates_exported": false,
+          "lattice_constant_angstrom": 1.0,
+          "lattice_reference_evidence_id": null,
+          "lattice_reference_source_sha256": null,
+          "meaning": "NON_PHYSICAL_UNIT_SCALE_FOR_ATOM_COUNT_ONLY"
+        },
+        "geometry_family": "decahedron",
+        "parameters": {
+          "p": 2,
+          "q": 2,
+          "r": 0
+        }
+      },
+      {
+        "actual_atom_count": 13,
+        "candidate_id": "finite-cluster-480df56eff477faff4c5",
+        "count_probe": {
+          "coordinates_exported": false,
+          "lattice_constant_angstrom": 1.0,
+          "lattice_reference_evidence_id": null,
+          "lattice_reference_source_sha256": null,
+          "meaning": "NON_PHYSICAL_UNIT_SCALE_FOR_ATOM_COUNT_ONLY"
+        },
+        "geometry_family": "cuboctahedron",
+        "parameters": {
+          "cutoff": 1,
+          "length": 3
+        }
+      }
+    ],
+    "physical_geometry_generated": false,
+    "scientific_approval": false,
+    "shape_resolution": {
+      "evidence_ref": null,
+      "explicit_shape": null,
+      "selected_candidate_ids": [],
+      "selection_status": "NOT_SELECTED",
+      "status": "UNRESOLVED"
+    },
+    "status": "CANDIDATES_READY_SHAPE_UNRESOLVED"
+  },
+  "boundary_probe": {
+    "docx_evidence_ref": {
+      "evidence_id": "docx-rev1-39b9573f-paragraph-17",
+      "locator": {
+        "kind": "paragraph",
+        "value": "word/document.xml#paragraph=17"
+      },
+      "scope": "Frozen Rev1 DOCX icosahedral Cu13 statement (verbatim)",
+      "source_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+      "source_type": "document",
+      "source_uri": "CORR_DFT_Computational_Plan_v4.1_Frozen_Rev1.docx"
+    },
+    "docx_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+    "exclusion_conditions": {
+      "source_sha256_mismatch": true,
+      "source_type_mismatch": true
+    },
+    "expected_source_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+    "expected_source_type": "owner_intake",
+    "note": "in-memory diagnostic copies only; the immutable Run/Manifest was not modified; DOCX EvidenceRef and shape statement are real source objects",
+    "probeA_same_target_with_docx_ref": {
+      "docx_shape_claim_scoped_in": false,
+      "scoped_claim_fields": [
+        "systems.Cu-20.cluster.atom_count",
+        "systems.Cu-20.cluster.charge",
+        "systems.Cu-20.cluster.formula",
+        "systems.Cu-20.cluster.multiplicities"
+      ],
+      "toml_formula_claim_scoped_in": true
+    },
+    "probeB_real_target_scope": {
+      "docx_shape_claim_scoped_in": false,
+      "scoped_claim_fields": [
+        "systems.Cu-20.cluster.atom_count",
+        "systems.Cu-20.cluster.charge",
+        "systems.Cu-20.cluster.formula",
+        "systems.Cu-20.cluster.multiplicities"
+      ],
+      "toml_formula_claim_scoped_in": true
+    }
+  },
+  "registry_preflight": {
+    "builder_descriptor": {
+      "descriptor_id": "pipeline.structure.finite_cluster_construction",
+      "descriptor_version": "1.0.1",
+      "execution_status": "PLANNABLE_ONLY",
+      "geometry_types": null,
+      "integration_status": "PLANNABLE_ONLY",
+      "reason": "The generic Builder contract is registered for planning. Construction remains PLANNABLE_ONLY until one geometry candidate is explicitly selected and the required independent build/read-back validator is registered; this descriptor does not select geometry or authorize execution.",
+      "validator_operation_id": null
+    },
+    "enumerator_descriptor": {
+      "descriptor_id": null,
+      "execution_status": "PLANNABLE_ONLY",
+      "integration_status": "PLANNABLE_ONLY",
+      "reason": "The source-scoped candidate engine is integrated for planning. A geometry remains unselected; this operation never materializes coordinates or implies scientific approval."
+    },
+    "query_rejected": [
+      {
+        "capability_id": "structure.finite_cluster.ase_candidate_enumerator",
+        "operation_id": "enumerate_ase_cluster_candidates",
+        "reason": "element applicability is not verified for the requested elements"
+      },
+      {
+        "capability_id": "structure.finite_cluster.ase_builder",
+        "operation_id": "build_finite_metal_cluster",
+        "reason": "element applicability is not verified for the requested elements; geometry 'icosahedron' is not declared"
+      }
+    ],
+    "query_selected": [],
+    "route_capability": "READY",
+    "route_entrypoint": "build_finite_metal_cluster",
+    "route_status": "SUPPORTED"
+  },
+  "docx_secondary_source": {
+    "available_locally": true,
+    "docx_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+    "registered_in_run": false,
+    "evidence_sources_in_manifest": false,
+    "note": "used only in the in-memory boundary probe; no Data_analysis Artifact custody registration performed"
+  },
+  "geometry_gate": {
+    "formula_and_element": "MET",
+    "shape_evidence_ref": "NOT_MET",
+    "number_of_shells_selection": "NOT_MET (3 exact-count families; shape unresolved)",
+    "lattice_resolved": "NOT_MET (PENDING EXPLICIT_CRYSTAL_STRUCTURE_OR_PHASE_CONTEXT_REQUIRED)",
+    "builder_and_validator": "NOT_MET (PLANNABLE_ONLY; element applicability not verified; geometry not declared; no independent validator)"
+  },
+  "structure_file": null,
+  "minimal_next_steps": [
+    "1. online (smallest code action): fix SEMANTIC_INPUT_TOO_LARGE - the Task 1 planning input carries 159307 bytes of unresolved_or_unmapped records into the 196608-byte semantic budget; project only the source facts needed for the selected target (or exclude unresolved records from the budget) so the #187 partial ComponentPlan and the deterministic candidate path run inside the Planner.",
+    "2. online: fix the mixed-source boundary in finite_cluster_planning._claims_for_target() to accept #186 secondary evidence_sources per-ref (source_type/source_sha256) instead of comparing every ref to the Run single primary source.",
+    "3. owner scientific input (Data_analysis Issue #81): source-backed lattice_constant_angstrom with phase/prototype, unit and conditions.",
+    "4. owner/process: register the DOCX icosahedral-Cu13 statement through the official Data_analysis Artifact custody path as this Run secondary source (same-Run, selected-target, exact-DOCX-SHA EvidenceRef).",
+    "5. online: promote the Builder descriptor from PLANNABLE_ONLY (register the independent build/read-back validator, element applicability assessment, and builder geometry declaration)."
+  ],
+  "boundaries": [
+    "no geometry materialized (no extxyz/xyz/cif)",
+    "no fake provider",
+    "no fake 1.0 A structure",
+    "no count-only candidate called an XYZ",
+    "no Calculator/xTB/MACE/CP2K/DFT/HPC",
+    "no Artifact Approval/Freeze",
+    "no code/test/config/dependency/PR/user-file edits",
+    "no private content, coordinates, absolute paths or raw logs uploaded"
+  ]
+}
