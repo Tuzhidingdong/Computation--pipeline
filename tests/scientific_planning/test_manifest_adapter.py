@@ -220,3 +220,182 @@ def test_invalid_identity_and_digest_fail_closed():
             manifest, project_id="synthetic-project", project_run_id="run",
             manifest_sha256="not-a-digest",
         )
+
+
+def _compile_synthetic_owner_intake(tmp_path):
+    """Compile one synthetic field so the adapter sees the real compiler contract."""
+    from projects.corr_dft_v4_1.intake_compiler import compile_v41_intake
+
+    intake_path = tmp_path / "owner_intake.toml"
+    intake_path.write_text(
+        'project_id = "corr_dft_v4_1"\n'
+        'intake_schema_version = "1.0.0"\n'
+        '\n'
+        '[systems."Cu-20".cluster]\n'
+        'formula = "Cu13"\n',
+        encoding="utf-8",
+    )
+    return compile_v41_intake(intake_path).manifest
+
+
+def test_compiler_owner_intake_field_locator_preserves_exact_path_line_and_sha(tmp_path):
+    manifest = _compile_synthetic_owner_intake(tmp_path)
+    result = adapt_manifest_for_scientific_planning(
+        manifest,
+        project_id="corr_dft_v4_1",
+        project_run_id="synthetic-owner-intake-run",
+        manifest_sha256=MANIFEST_SHA,
+    )
+    source_sha = manifest["intake_source"]["sha256"]
+    owner_ref = next(
+        ref for ref in result["evidence_refs"]
+        if ref["source_type"] == "owner_intake"
+    )
+    assert owner_ref["locator"] == {
+        "kind": "field",
+        "value": "systems.Cu-20.cluster.formula@line=5",
+    }
+    assert owner_ref["source_sha256"] == source_sha
+    assert owner_ref["source_type"] == "owner_intake"
+    assert owner_ref["source_uri"] == "owner_intake.toml"
+    assert result["provenance"]["source_type"] == "owner_intake"
+    assert result["provenance"]["source_document_sha256"] == source_sha
+    assert result["provenance"]["frozen_docx_sha256"] is None
+    validate_object(owner_ref, "EvidenceRef")
+
+
+def test_mixed_owner_intake_and_frozen_docx_sources_keep_separate_identities(tmp_path):
+    manifest = _compile_synthetic_owner_intake(tmp_path)
+    docx_sha = "d" * 64
+    manifest["evidence_sources"] = [{
+        "source_id": "frozen-plan-docx",
+        "source_type": "document",
+        "file_name": "SYNTHETIC_FROZEN_PLAN.docx",
+        "source_uri": "data-analysis://artifacts/synthetic-frozen-plan",
+        "sha256": docx_sha,
+        "verified_sha256": docx_sha,
+        "custody_ref": "data-analysis-artifact:synthetic-frozen-plan",
+    }]
+    manifest["evidence"].append({
+        "evidence_id": "ev-frozen-plan-1",
+        "source_id": "frozen-plan-docx",
+        "source_type": "document",
+        "source_sha256": docx_sha,
+        "source_uri": "data-analysis://artifacts/synthetic-frozen-plan",
+        "source": {"part": "word/document.xml", "paragraph": 9},
+        "block_kind": "paragraph",
+    })
+
+    result = adapt_manifest_for_scientific_planning(
+        manifest,
+        project_id="corr_dft_v4_1",
+        project_run_id="synthetic-mixed-source-run",
+        manifest_sha256=MANIFEST_SHA,
+    )
+    intake_sha = manifest["intake_source"]["sha256"]
+    owner_ref = next(ref for ref in result["evidence_refs"] if ref["source_type"] == "owner_intake")
+    docx_ref = next(ref for ref in result["evidence_refs"] if ref["evidence_id"] == "ev-frozen-plan-1")
+
+    assert owner_ref["source_sha256"] == intake_sha
+    assert owner_ref["locator"]["kind"] == "field"
+    assert docx_ref["source_type"] == "document"
+    assert docx_ref["source_sha256"] == docx_sha
+    assert docx_ref["source_uri"] == "data-analysis://artifacts/synthetic-frozen-plan"
+    assert docx_ref["locator"] == {
+        "kind": "paragraph",
+        "value": "word/document.xml#paragraph=9",
+    }
+    assert result["provenance"]["source_type"] == "owner_intake"
+    assert result["provenance"]["source_document_sha256"] == intake_sha
+    assert result["provenance"]["intake_source"]["sha256"] == intake_sha
+    assert result["provenance"]["frozen_docx_sha256"] is None
+    assert {item["source_id"] for item in result["provenance"]["evidence_sources"]} == {
+        "manifest-primary", "frozen-plan-docx",
+    }
+    validate_object(owner_ref, "EvidenceRef")
+    validate_object(docx_ref, "EvidenceRef")
+
+
+def test_invalid_owner_line_and_invalid_or_mismatched_source_sha_fail_closed(tmp_path):
+    manifest = _compile_synthetic_owner_intake(tmp_path)
+    manifest["evidence"][0]["source"]["line"] = 0
+    result = adapt_manifest_for_scientific_planning(
+        manifest, project_id="corr_dft_v4_1", project_run_id="bad-line",
+        manifest_sha256=MANIFEST_SHA,
+    )
+    assert result["evidence_refs"] == []
+    assert any("positive source line" in item["reason"]
+               for item in result["unresolved_or_unmapped"])
+
+    manifest = _compile_synthetic_owner_intake(tmp_path)
+    manifest["evidence"][0]["source_sha256"] = "not-a-sha256"
+    result = adapt_manifest_for_scientific_planning(
+        manifest, project_id="corr_dft_v4_1", project_run_id="bad-sha",
+        manifest_sha256=MANIFEST_SHA,
+    )
+    assert result["evidence_refs"] == []
+    assert any("64-character SHA-256" in item["reason"]
+               for item in result["unresolved_or_unmapped"])
+
+    manifest = _compile_synthetic_owner_intake(tmp_path)
+    manifest["evidence"][0]["source_sha256"] = "c" * 64
+    result = adapt_manifest_for_scientific_planning(
+        manifest, project_id="corr_dft_v4_1", project_run_id="mismatched-sha",
+        manifest_sha256=MANIFEST_SHA,
+    )
+    assert result["evidence_refs"] == []
+    assert any("does not match the custody-verified source bytes" in item["reason"]
+               for item in result["unresolved_or_unmapped"])
+
+
+def test_duplicate_evidence_ids_with_conflicting_source_identity_are_unresolved(tmp_path):
+    manifest = _compile_synthetic_owner_intake(tmp_path)
+    docx_sha = "e" * 64
+    manifest["evidence_sources"] = [{
+        "source_id": "other-docx",
+        "source_type": "document",
+        "file_name": "SYNTHETIC_OTHER.docx",
+        "sha256": docx_sha,
+        "verified_sha256": docx_sha,
+        "custody_ref": "data-analysis-artifact:synthetic-other",
+    }]
+    original = manifest["evidence"][0]
+    manifest["evidence"].append({
+        "evidence_id": original["evidence_id"],
+        "source_id": "other-docx",
+        "source_type": "document",
+        "source_sha256": docx_sha,
+        "source": {"paragraph": 3},
+    })
+    result = adapt_manifest_for_scientific_planning(
+        manifest, project_id="corr_dft_v4_1", project_run_id="duplicate-source",
+        manifest_sha256=MANIFEST_SHA,
+    )
+    assert all(ref["evidence_id"] != original["evidence_id"] for ref in result["evidence_refs"])
+    assert any("Duplicate evidence_id has conflicting source identities" in item["reason"]
+               for item in result["unresolved_or_unmapped"])
+
+
+def test_secondary_source_without_verified_bytes_or_custody_reference_is_unresolved(tmp_path):
+    manifest = _compile_synthetic_owner_intake(tmp_path)
+    docx_sha = "f" * 64
+    manifest["evidence_sources"] = [{
+        "source_id": "unverified-docx",
+        "source_type": "document",
+        "file_name": "SYNTHETIC_UNVERIFIED.docx",
+        "sha256": docx_sha,
+    }]
+    manifest["evidence"].append({
+        "evidence_id": "ev-unverified-docx",
+        "source_id": "unverified-docx",
+        "source_type": "document",
+        "source_sha256": docx_sha,
+        "source": {"paragraph": 4},
+    })
+    result = adapt_manifest_for_scientific_planning(
+        manifest, project_id="corr_dft_v4_1", project_run_id="unverified-source",
+        manifest_sha256=MANIFEST_SHA,
+    )
+    assert all(ref["evidence_id"] != "ev-unverified-docx" for ref in result["evidence_refs"])
+    assert any("source bytes have no verifiable custody record" in item["reason"]
+               for item in result["unresolved_or_unmapped"])
