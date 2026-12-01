@@ -847,14 +847,31 @@ def compile_component_plan(
     unresolved_rows = semantic_planning_input.get("unresolved_or_unmapped")
     unresolved_size_rows: list[dict[str, Any]] = []
     if isinstance(unresolved_rows, list):
+        selected_component_prefixes: set[str] = set()
+        for evidence in target.get("source_evidence_refs", []):
+            locator = evidence.get("locator") if isinstance(evidence, Mapping) else None
+            locator_value = locator.get("value") if isinstance(locator, Mapping) else None
+            if isinstance(locator_value, str):
+                match = re.search(r"(?:^|[;\\s])field=([A-Za-z0-9_.-]+)", locator_value)
+                field_name = match.group(1) if match else None
+                if isinstance(field_name, str):
+                    parts = field_name.split(".")
+                    if len(parts) >= 3 and parts[0] == "systems":
+                        selected_component_prefixes.add(".".join(parts[:3]) + ".")
         compact_unresolved = []
+        excluded_unresolved_count = 0
+        excluded_field_paths: set[str] = set()
         for index, item in enumerate(unresolved_rows):
             if not isinstance(item, Mapping):
-                compact_unresolved.append({
-                    "source_manifest_path": "unresolved_or_unmapped",
-                    "reason": "A non-mapping unresolved value was retained in the full Task 1 planning input.",
-                    "raw_value_omitted": True,
-                })
+                # Untrusted values are scanned even if they will not be sent.
+                try:
+                    _scan_injection(item, f"$.planning_input.unresolved_or_unmapped[{index}]")
+                except ValueError as exc:
+                    return _blocked({
+                        "code": "SEMANTIC_PROMPT_INJECTION_REJECTED",
+                        "message": str(exc),
+                    })
+                excluded_unresolved_count += 1
                 continue
             source_path = str(item.get("source_manifest_path") or "")
             if source_path in {
@@ -863,6 +880,28 @@ def compile_component_plan(
                 continue
             raw_value = item.get("raw_value")
             raw_mapping = raw_value if isinstance(raw_value, Mapping) else {}
+            field_path = (
+                item.get("field_path") or item.get("field")
+                or raw_mapping.get("field_path") or raw_mapping.get("field")
+            )
+            if not isinstance(field_path, str) and source_path.startswith("systems."):
+                field_path = source_path
+            if isinstance(field_path, str) and field_path.startswith("systems."):
+                if not any(field_path.startswith(prefix) for prefix in selected_component_prefixes):
+                    # The immutable Task 1 input retains all these records.
+                    # They are out of scope for this selected-target semantic call.
+                    if "raw_value" in item:
+                        try:
+                            _scan_injection(raw_value, f"$.planning_input.unresolved_or_unmapped[{index}].raw_value")
+                        except ValueError as exc:
+                            return _blocked({
+                                "code": "SEMANTIC_PROMPT_INJECTION_REJECTED",
+                                "message": str(exc),
+                                "source_manifest_path": source_path,
+                            })
+                    excluded_unresolved_count += 1
+                    excluded_field_paths.add(field_path)
+                    continue
             compact = {
                 "source_manifest_path": source_path,
                 "reason": deepcopy(item.get("reason")),
@@ -925,6 +964,12 @@ def compile_component_plan(
                 ).encode("utf-8")),
             })
         semantic_planning_input["unresolved_or_unmapped"] = compact_unresolved
+        semantic_planning_input["unresolved_scope_summary"] = {
+            "selected_component_prefixes": sorted(selected_component_prefixes),
+            "out_of_selected_scope_record_count": excluded_unresolved_count,
+            "out_of_selected_scope_field_path_count": len(excluded_field_paths),
+            "note": "Full unresolved records remain in the immutable Task 1 planning input; this semantic request includes only the selected system component and global model context.",
+        }
 
     semantic_inventory = {
         "schema_version": inventory.get("schema_version"),
