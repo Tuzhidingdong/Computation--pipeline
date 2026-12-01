@@ -52,3 +52,10 @@ A successful receipt is only a structure-integrity/read-back result. It does not
 ## Current integration limitation
 
 The request boundary is intentionally explicit while the upstream parameter-candidate adapter is pending. End-to-end synthetic tests exercise the currently published candidate-set and resolver contracts against this normalized boundary; they do not claim that an unpublished #197/#198 raw object is already wired. The issue's broader source-backed parameter producer must publish its typed fields before this adapter status can be upgraded.
+
+
+## CI acceptance completed
+
+The dedicated GitHub Actions acceptance run on the PR branch completed successfully on Linux: both real ASE paths, the independent exact-byte Validator, fail-closed parameter/selection cases, changed output SHA, altered PBC, and wrong atom count/composition passed (15 pytest cases). The Registry advertises `VERIFIED_FOR_SCOPE` only for Cu13 icosahedron and Au13 cuboctahedron on Linux. This does not claim Windows/macOS acceptance or general element/shape support.
+
+The remaining upstream adapter boundary is unchanged: the raw parameter-engine / ComponentPlan projection is still pending publication of its owned typed schema. No unpublished upstream interface is assumed.

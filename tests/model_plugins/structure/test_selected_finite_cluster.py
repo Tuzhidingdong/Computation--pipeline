@@ -215,20 +215,35 @@ def test_registered_builder_and_independent_validator_cover_two_ase_geometry_pat
     assert report["freeze_status"] == "NOT_FROZEN"
 
 
-def test_registry_declares_narrow_scopes_but_fails_closed_until_acceptance_is_verified():
+def test_registry_selects_only_the_two_ci_verified_finite_cluster_scopes():
     descriptors = MODEL_PLUGIN_REGISTRY.operation_descriptors("FINITE_CLUSTER")
     builder = next(x for x in descriptors if x["operation_id"] == "build_selected_finite_cluster_candidate")
     validator = next(x for x in descriptors if x["operation_id"] == VALIDATOR_OPERATION_ID)
-    assert builder["verified_scopes"] == validator["verified_scopes"]
-    assert builder["integration_status"] == "PLANNABLE_ONLY"
-    assert builder["execution_status"] == "PLANNABLE_ONLY"
-    assert builder["output_contract"][0]["validator_status"] == "NOT_VERIFIED"
+    for descriptor in (builder, validator):
+        assert descriptor["integration_status"] == "VERIFIED_FOR_SCOPE"
+        assert descriptor["execution_status"] == "AVAILABLE"
+        assert descriptor["output_contract"][0]["validator_status"] == "VERIFIED"
+        assert descriptor["platforms"] == ["linux"]
+
     for kwargs in (
         {"elements": ["Cu"], "geometry": "icosahedron", "composition": {"Cu": 13}},
         {"elements": ["Au"], "geometry": "cuboctahedron", "composition": {"Au": 13}},
     ):
-        result = MODEL_PLUGIN_REGISTRY.query_operations("FINITE_CLUSTER", **kwargs)
-        assert "build_selected_finite_cluster_candidate" not in [x["operation_id"] for x in result["selected"]]
+        result = MODEL_PLUGIN_REGISTRY.query_operations("FINITE_CLUSTER", platform="linux", **kwargs)
+        selected = [x["operation_id"] for x in result["selected"]]
+        assert "build_selected_finite_cluster_candidate" in selected
+        assert VALIDATOR_OPERATION_ID in selected
+
+    for kwargs in (
+        {"elements": ["Ni"], "geometry": "icosahedron", "composition": {"Ni": 13}},
+        {"elements": ["Cu"], "geometry": "decahedron", "composition": {"Cu": 13}},
+        {"elements": ["Cu"], "geometry": "icosahedron", "composition": {"Cu": 55}},
+        {"elements": ["Cu"], "geometry": "icosahedron"},
+    ):
+        result = MODEL_PLUGIN_REGISTRY.query_operations("FINITE_CLUSTER", platform="linux", **kwargs)
+        selected = [x["operation_id"] for x in result["selected"]]
+        assert "build_selected_finite_cluster_candidate" not in selected
+        assert VALIDATOR_OPERATION_ID not in selected
 
 
 @pytest.mark.parametrize("mutation", [
