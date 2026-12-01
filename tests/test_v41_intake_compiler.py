@@ -1047,42 +1047,13 @@ def test_owner_intake_project_run_reaches_finite_cluster_candidate_planner_after
                 print("SEMANTIC_INPUT_SIZE_DIAGNOSTICS=" + json.dumps(blocker.get("details", {}), sort_keys=True))
         assert planner["provenance"]["source_type"] == "owner_intake"
         assert planner["provenance"]["frozen_docx_sha256"] is None
-        print("OWNER_CLUSTER_DIAGNOSTIC=" + json.dumps({
-            "result_status": result.get("status"),
-            "planner_status": planner.get("status"),
-            "recipe_status": (planner.get("model_recipe") or {}).get("status"),
-            "evidence_gaps": [
-                {"code": item.get("code"), "message": item.get("message")}
-                for item in planner.get("evidence_gaps") or []
-            ],
-            "implementation_gaps": [
-                {"code": item.get("code"), "message": item.get("message")}
-                for item in planner.get("implementation_gaps") or []
-            ],
-            "component_plan_status": planner.get("component_plan_status"),
-            "component_plan_blockers": (planner.get("component_plan_result") or {}).get("blockers"),
-            "candidate_status": candidate_pipeline.get("status"),
-            "candidate_blockers": candidate_pipeline.get("blockers"),
-            "composition_record": candidate_pipeline.get("composition_record"),
-            "planning_evidence_refs": planning_input.get("evidence_refs"),
-            "source_evidence_sources": (planning_input.get("provenance") or {}).get("evidence_sources"),
-        }, ensure_ascii=False, sort_keys=True, default=str))
         assert result["status"] == "PLANNABLE_WITH_UNRESOLVED_CANDIDATES", {
-            "result_status": result.get("status"),
-            "planner_status": planner.get("status"),
-            "recipe_status": (planner.get("model_recipe") or {}).get("status"),
-            "evidence_gaps": planner.get("evidence_gaps"),
-            "implementation_gaps": planner.get("implementation_gaps"),
+            "evidence_gap_codes": [item.get("code") for item in planner.get("evidence_gaps") or []],
+            "implementation_gap_codes": [item.get("code") for item in planner.get("implementation_gaps") or []],
             "component_plan_status": planner.get("component_plan_status"),
-            "component_plan_blockers": (planner.get("component_plan_result") or {}).get("blockers"),
             "candidate_status": candidate_pipeline.get("status"),
             "candidate_blockers": candidate_pipeline.get("blockers"),
-            "candidate_set": {
-                "status": (candidate_pipeline.get("candidate_set") or {}).get("status"),
-                "scientific_approval": (candidate_pipeline.get("candidate_set") or {}).get("scientific_approval"),
-                "shape_resolution": (candidate_pipeline.get("candidate_set") or {}).get("shape_resolution"),
-                "count": len((candidate_pipeline.get("candidate_set") or {}).get("geometry_candidates") or []),
-            },
+            "candidate_count": len((candidate_pipeline.get("candidate_set") or {}).get("geometry_candidates") or []),
         }
         assert candidate_pipeline["status"] == "CANDIDATES_READY_SHAPE_UNRESOLVED"
         assert candidate_pipeline["lattice_reference_input"] is None
