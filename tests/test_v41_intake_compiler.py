@@ -697,7 +697,19 @@ def test_project_pipeline_owner_intake_preserves_toml_identity_through_inventory
             generated = pipeline.build_structure_inventory(run_id)
 
             # Selection recomputes Inventory through the same production entry;
-            # keep the synthetic Builder registry stable for both calls.
+            # The private failing Run predates source_intake and retained its
+            # TOML under the historical source_docx key. Simulate that exact
+            # Stage output before Selection to exercise backwards compatibility.
+            pipeline.lifecycle.transition(
+                run_id,
+                "DOCX_INGEST",
+                "COMPLETED",
+                outputs={
+                    "source_docx": str(retained_toml),
+                    "source_sha256": intake_sha,
+                    "source_size_bytes": retained_toml.stat().st_size,
+                },
+            )
             selected = pipeline.select_structure_targets(
                 run_id,
                 mode="ALL",
