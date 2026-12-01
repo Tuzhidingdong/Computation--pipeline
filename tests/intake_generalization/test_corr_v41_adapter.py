@@ -11,7 +11,7 @@ import projects.corr_dft_v4_1.intake_adapter as intake_adapter
 from projects.corr_dft_v4_1.intake_compiler import compile_v41_intake
 
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 PROJECT = ROOT / "projects" / "corr_dft_v4_1"
 CATALOG = PROJECT / "intake_field_catalog.json"
 PACK = PROJECT / "task_schema_pack.schema-pack.json"
