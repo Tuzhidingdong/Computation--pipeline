@@ -1,6 +1,6 @@
 from __future__ import annotations
 import unittest
-from projects.corr_dft_v4_1.plan_rules import audit_v41_plan, apply_v41_audit, confirm_v41_resolutions
+from projects.corr_dft_v4_1.plan_rules import audit_v41_plan, apply_v41_audit, confirm_v41_resolutions, load_v41_profile
 
 
 class V41PlanRulesTests(unittest.TestCase):
