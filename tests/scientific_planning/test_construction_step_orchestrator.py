@@ -782,6 +782,18 @@ class TestIssue170AdditionalContracts(unittest.TestCase):
         self.assertTrue({"assemble_fragment_topology", "generate_multi_start_configurations",
                          "run_constrained_global_exploration"}.issubset(operation_ids))
 
+    def test_production_dispatch_fails_closed_when_public_validators_are_not_on_frozen_base(self):
+        recipe, _, external = _make_fixture()
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "validator-contract-not-yet-integrated"
+            result = model_recipe_dag_dispatch.execute_model_recipe_v11_dag(
+                recipe, output_dir=output, external_inputs=external,
+                calculator_bindings=_calculator_bindings(),
+            )
+            self.assertEqual(result["diagnostics"][0]["code"], "PUBLIC_VALIDATOR_CONTRACT_UNAVAILABLE")
+            self.assertEqual(result["status"], "IMPLEMENTATION_GAP")
+            self.assertFalse(output.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
