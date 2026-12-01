@@ -781,7 +781,9 @@ class ProjectLifecycle:
             "INSERT INTO prebuilt_candidate_import_records VALUES(?,?,?,?,?)",
             (run_id, candidate_id, actual, encoded, time.time()),
         )
-        self.store.event(run_id, "PREBUILT_CANDIDATE_IMPORT", "IMPORTED_PENDING_UNAPPROVED", {
+        self.store.event(run_id, None, "PREBUILT_CANDIDATE_IMPORT", {
+            "stage": "PREBUILT_CANDIDATE_IMPORT",
+            "status": "IMPORTED_PENDING_UNAPPROVED",
             "import_id": record.get("import_id"),
             "candidate_id": candidate_id,
             "producer_project_run_id": (record.get("producer") or {}).get("project_run_id"),
@@ -835,6 +837,9 @@ class ProjectLifecycle:
                 or record.get("artifact_approval") is not False
                 or record.get("freeze") is not False):
             raise ValueError("prebuilt candidate Review must remain pending and bound to this consumer Run")
+        imported = self.prebuilt_candidate_import(run_id, candidate_id)
+        if imported is None or imported.get("import_id") != record.get("import_id"):
+            raise ValueError("prebuilt Review must reference an already-persisted consumer import")
         actual = self._prebuilt_record_digest(record)
         supplied = str(record.get("review_record_sha256") or "").lower()
         if supplied != actual:
@@ -853,7 +858,9 @@ class ProjectLifecycle:
             "INSERT INTO prebuilt_candidate_review_records VALUES(?,?,?,?,?)",
             (run_id, candidate_id, actual, encoded, time.time()),
         )
-        self.store.event(run_id, "PREBUILT_CANDIDATE_REVIEW", "AWAITING_USER_REVIEW", {
+        self.store.event(run_id, None, "PREBUILT_CANDIDATE_REVIEW", {
+            "stage": "PREBUILT_CANDIDATE_REVIEW",
+            "status": "AWAITING_USER_REVIEW",
             "review_id": record.get("review_id"),
             "candidate_id": candidate_id,
             "review_record_sha256": actual,
