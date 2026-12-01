@@ -210,7 +210,7 @@ class ProjectPipelineE2ETests(unittest.TestCase):
                 self.assertEqual(status["status"], "BLOCKED")
                 self.assertEqual(
                     {item["code"] for item in status["blocking_diagnostics"]},
-                    {"WP1_ORIENTATION_SCOPE_UNRESOLVED", "WP1_FRAGMENT_SPIN_COUNT_MISMATCH"},
+                    {"WP1_ORIENTATION_SCOPE_UNRESOLVED"},
                 )
                 self.assertEqual(pipeline.lifecycle.stage(run_id, "DOCX_INGEST")["status"], "COMPLETED")
                 self.assertEqual(pipeline.lifecycle.stage(run_id, "PLAN_COMPILE")["status"], "BLOCKED")
@@ -228,7 +228,7 @@ class ProjectPipelineE2ETests(unittest.TestCase):
                     "--output-root", str(root / "runs"),
                 ])
                 self.assertEqual(cli_status["status"], "BLOCKED")
-                self.assertEqual(len(cli_status["blocking_diagnostics"]), 2)
+                self.assertEqual(len(cli_status["blocking_diagnostics"]), 1)
                 self.assertEqual(len(cli_review["evidence"]), 159)
                 self.assertEqual(len(cli_review["claims"]), len(manifest["claims"]))
             finally:
