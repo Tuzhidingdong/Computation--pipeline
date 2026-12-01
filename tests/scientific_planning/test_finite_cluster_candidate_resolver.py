@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from pipeline_contracts.scientific_planning.bundle import canonical_sha256, seal_object
+from pipeline_contracts.scientific_planning.bundle import canonical_sha256
 from pipeline_contracts.scientific_planning.candidate_resolver import CandidateResolverContractError
 from pipeline_contracts.scientific_planning.finite_cluster_candidate_resolver import (
     FiniteClusterResolverAdapterError,
@@ -80,42 +80,143 @@ def _reseal_candidate_set(candidate_set: dict[str, Any]):
     return candidate_set
 
 
+def _semantic_intent(refs, formula_ref, *, explicit_shape: bool, shape_ref):
+    refs = sorted(deepcopy(refs), key=lambda ref: ref["evidence_id"])
+    ref_by_id = {ref["evidence_id"]: ref for ref in refs}
+    formula_fact = {
+        "field_path": "composition.cluster_formula",
+        "value": "Cu13",
+        "raw_value": "Cu13",
+        "normalized_value": {"Cu": 13},
+        "parser_status": "PARSED",
+        "parser_reason": None,
+        "evidence_ids": [formula_ref["evidence_id"]],
+        "evidence_quote": "Cu13 copper cluster",
+        "source_evidence_refs": [deepcopy(formula_ref)],
+    }
+    source_facts = [formula_fact]
+    projection_facts = [{
+        "field_path": "composition.cluster_formula",
+        "value": "Cu13",
+        "evidence_ids": [formula_ref["evidence_id"]],
+    }, {
+        "field_path": "composition",
+        "value": {"Cu": 13},
+        "evidence_ids": [formula_ref["evidence_id"]],
+    }]
+    if explicit_shape:
+        source_facts.append({
+            "field_path": "structure.shape",
+            "value": "icosahedral",
+            "raw_value": "icosahedral",
+            "normalized_value": "icosahedron",
+            "parser_status": "NORMALIZED",
+            "parser_reason": None,
+            "evidence_ids": [shape_ref["evidence_id"]],
+            "evidence_quote": "icosahedral copper cluster",
+            "source_evidence_refs": [deepcopy(shape_ref)],
+        })
+        projection_facts.append({
+            "field_path": "construction.shape",
+            "value": "icosahedron",
+            "evidence_ids": [shape_ref["evidence_id"]],
+        })
+    unresolved = [] if explicit_shape else [{
+        "field_path": "structure.shape",
+        "status": "MISSING",
+        "reason": "No explicit source-backed cluster shape is available.",
+        "evidence_ids": [],
+        "required_to_proceed": True,
+    }]
+    authority = {
+        "structure_output_created": False,
+        "topology_output_created": False,
+        "decision_records_created": False,
+        "scientific_approval": False,
+        "artifact_registration": False,
+    }
+    excerpt_digests = [{
+        "evidence_id": evidence_id,
+        "excerpt_sha256": ("c" if evidence_id == formula_ref["evidence_id"] else "d") * 64,
+    } for evidence_id in sorted(ref_by_id)]
+    identity_sha = canonical_sha256([{
+        "evidence_id": ref_by_id[eid]["evidence_id"],
+        "source_type": ref_by_id[eid]["source_type"],
+        "source_uri": ref_by_id[eid]["source_uri"],
+        "source_sha256": ref_by_id[eid]["source_sha256"].lower(),
+        "locator": ref_by_id[eid]["locator"],
+        "excerpt_sha256": next(row["excerpt_sha256"] for row in excerpt_digests if row["evidence_id"] == eid),
+    } for eid in sorted(ref_by_id)])
+    body = {
+        "schema_version": "semantic_intent/1.0.0",
+        "status": "CANDIDATE",
+        "component_roles": [{
+            "classification": "MODEL_INTERPRETATION",
+            "status": "CANDIDATE",
+            "role": "metal_core",
+            "description": "copper cluster metal core",
+            "evidence_quote": "Cu13 copper cluster",
+            "evidence_ids": [formula_ref["evidence_id"]],
+            "source_evidence_refs": [deepcopy(formula_ref)],
+        }],
+        "source_facts": source_facts,
+        "interpretations": [{
+            "classification": "MODEL_INTERPRETATION",
+            "status": "CANDIDATE",
+            "field_path": "target.model_family",
+            "candidate_value": "FINITE_CLUSTER",
+            "rationale": "The source describes a finite copper cluster; this remains a candidate interpretation.",
+            "evidence_ids": [formula_ref["evidence_id"]],
+            "source_evidence_refs": [deepcopy(formula_ref)],
+        }],
+        "constraints": [],
+        "declared_unknowns": [],
+        "unresolved_slots": unresolved,
+        "source_evidence_refs": refs,
+        "source_excerpt_digests": excerpt_digests,
+        "decision_record_refs": [],
+        "parameter_projection": {
+            "source_facts": projection_facts,
+            "unresolved_slots": deepcopy(unresolved),
+            "source_evidence_refs": deepcopy(refs),
+            "decision_record_refs": [],
+            "execution_authority": {
+                "structure_output_created": False,
+                "topology_output_created": False,
+                "decision_records_created": False,
+                "scientific_approval": False,
+            },
+        },
+        "execution_authority": authority,
+        "provenance": {
+            "compiler_version": "pipeline.semantic_intent_frontend/1.0.0",
+            "input_request_sha256": "f" * 64,
+            "evidence_identity_sha256": identity_sha,
+            "source_count": len(refs),
+            "payload_bytes": 256,
+        },
+        "provider": {
+            "status": "SUCCEEDED",
+            "kind": "INJECTED_TRANSPORT",
+            "live_provider_configured": False,
+            "live_provider_used": False,
+        },
+    }
+    digest = canonical_sha256(body)
+    return {
+        **body,
+        "intent_id": f"semantic-intent-{digest[:20]}",
+        "intent_sha256": digest,
+    }
+
+
 def _fixture(*, explicit_shape: bool = False):
     formula_ref = _evidence("evidence-cu13-formula", line="line=281")
     shape_ref = _evidence("evidence-cu13-shape", source_type="document", line="paragraph=17")
     slot_ref = _evidence("evidence-cu13-open-parameter", source_type="document", line="paragraph=22")
     refs = [formula_ref, shape_ref] if explicit_shape else [formula_ref, slot_ref]
-    candidate_refs = [formula_ref, shape_ref] if explicit_shape else [formula_ref]
-
-    intent_body = {
-        "schema_version": "1.0.0",
-        "intent_id": "",
-        "project_id": "project-synthetic-198",
-        "research_question": "Synthetic finite-cluster adapter conformance",
-        "research_goal": {
-            "research_object": "synthetic Cu13 cluster",
-            "comparison": "icosahedral versus decahedral test candidates",
-            "target_conclusion": "adapter contract behavior only",
-        },
-        "requested_observables": [],
-        "requested_task_families": ["STRUCTURE"],
-        "constraints": [],
-        "source_evidence_refs": deepcopy(refs),
-        "unresolved_questions": [],
-        "status": "READY_FOR_RESEARCH_PLANNING",
-        "provenance": {
-            "source_evidence_refs": deepcopy(refs),
-            "generated_by": {"component_id": "synthetic-test", "version": "1.0.0"},
-            "transform_sha256": "c" * 64,
-        },
-    }
-    intent = seal_object(
-        intent_body,
-        object_type="ScientificIntent",
-        id_field="intent_id",
-        prefix="intent",
-        status="READY",
-        source_evidence_refs=deepcopy(refs),
+    intent = _semantic_intent(
+        refs, formula_ref, explicit_shape=explicit_shape, shape_ref=shape_ref
     )
 
     facts = [{"field_path": "formula", "value": "Cu13", "evidence_ids": [formula_ref["evidence_id"]]}]
@@ -215,7 +316,7 @@ def _fixture(*, explicit_shape: bool = False):
         "element": "Cu",
         "ordered_elements": ["Cu"],
         "is_alloy": False,
-        "source_evidence_refs": deepcopy(candidate_refs),
+        "source_evidence_refs": deepcopy([formula_ref, shape_ref] if explicit_shape else [formula_ref]),
         "geometry_candidates": candidates,
         "shape_resolution": {
             "status": (
@@ -274,7 +375,7 @@ def _fixture(*, explicit_shape: bool = False):
 
     parent_refs = {
         "semantic_intent_id": intent["intent_id"],
-        "semantic_intent_sha256": intent["planning_metadata"]["object_sha256"],
+        "semantic_intent_sha256": intent["intent_sha256"],
         "component_plan_id": plan["plan_id"],
         "component_plan_sha256": plan["plan_sha256"],
         "candidate_set_id": candidate_set["candidate_set_id"],
