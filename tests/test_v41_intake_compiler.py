@@ -1053,6 +1053,14 @@ def test_owner_intake_project_run_reaches_finite_cluster_candidate_planner_after
             "evidence_gap_codes": [item.get("code") for item in planner.get("evidence_gaps") or []],
             "implementation_gap_codes": [item.get("code") for item in planner.get("implementation_gaps") or []],
             "component_plan_status": planner.get("component_plan_status"),
+            "component_plan_blockers": (planner.get("component_plan_result") or {}).get("blockers"),
+            "target_evidence_status": target.get("evidence_status"),
+            "target_evidence_id_count": len(target.get("source_evidence_ids") or []),
+            "target_evidence_ref_count": len(target.get("source_evidence_refs") or []),
+            "target_evidence_ids_without_refs": sorted(
+                set(target.get("source_evidence_ids") or [])
+                - {item.get("evidence_id") for item in target.get("source_evidence_refs") or []}
+            ),
             "candidate_status": candidate_pipeline.get("status"),
             "candidate_blockers": candidate_pipeline.get("blockers"),
             "candidate_count": len((candidate_pipeline.get("candidate_set") or {}).get("geometry_candidates") or []),
