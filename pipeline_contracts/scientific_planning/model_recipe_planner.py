@@ -1277,9 +1277,17 @@ def plan_model_recipe_from_context(
         required_capabilities = list(dag_plan_result.get("required_capabilities") or [])
         rejected_capabilities.extend(dag_plan_result.get("rejected_capabilities") or [])
         implementation_gaps.extend(dag_plan_result.get("implementation_gaps") or [])
-        # The pinned #88 typed executor is now wired through the existing registry.
-        # Remaining provider/custody gaps are reflected by each exact descriptor and
-        # never bypassed by this planner.
+        # The pinned #88 typed executor and #87 registry facade are now wired,
+        # but registered providers remain PLAN_ONLY until their scope, dependency,
+        # platform, bounded limits and independent validators are VERIFIED for the
+        # requested scientific system. Do not turn integration into executability.
+        implementation_gaps.append(evidence_gap(
+            "FRAGMENT_FIRST_PROVIDER_SCOPE_NOT_VERIFIED",
+            "model_recipe.construction_steps",
+            "The fragment-first providers are connected to the existing DAG executor, but this recipe has no complete provider-scope verification for its exact chemistry/platform and no verified force-capable calculator.",
+            "Verify each provider's scientific applicability and dependency/limit contracts, then register a matching physical calculator with force and reference evidence before execution.",
+            evidence_refs,
+        ))
         route_status = "PLANNABLE_ONLY"
 
     recipe = None
