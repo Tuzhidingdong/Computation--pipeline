@@ -145,6 +145,8 @@ def _load_discovery_source(
     cod_id = source.get("cod_id")
     if not isinstance(cod_id, str) or not cod_id.strip():
         raise SourceFragmentHandoffError("SOURCE_RECORD_ID_MISSING", "source_record.source.cod_id is required")
+    if discovery_entry.get("cod_id") != cod_id.strip():
+        raise SourceFragmentHandoffError("SOURCE_RECORD_ID_MISMATCH", "discovery entry COD ID and nested source record COD ID do not match")
     external_artifact_id = raw_artifact.get("artifact_id")
     expected_external_id = f"COD-CIF:{cod_id.strip()}"
     if external_artifact_id != expected_external_id:
@@ -187,6 +189,26 @@ def _load_discovery_source(
         raise SourceFragmentHandoffError("DISCOVERY_SOURCE_SHA_MISMATCH", "raw CIF bytes do not match the discovery receipt SHA-256")
     if isinstance(declared_size, bool) or not isinstance(declared_size, int) or len(payload) != declared_size:
         raise SourceFragmentHandoffError("DISCOVERY_SOURCE_SIZE_MISMATCH", "raw CIF bytes do not match the discovery receipt byte count")
+    receipt_sha = receipt.get("sha256")
+    receipt_size = receipt.get("byte_count", receipt.get("response_bytes"))
+    if (
+        not isinstance(receipt_sha, str)
+        or receipt_sha.lower() != digest
+        or isinstance(receipt_size, bool)
+        or not isinstance(receipt_size, int)
+        or receipt_size != len(payload)
+        or receipt.get("response_url") != uri
+    ):
+        raise SourceFragmentHandoffError(
+            "DISCOVERY_RETRIEVAL_RECEIPT_MISMATCH",
+            "the COD retrieval receipt must independently bind the original source URI, byte SHA-256 and byte count",
+        )
+    source_receipt = source.get("cif_retrieval_receipt")
+    if isinstance(source_receipt, Mapping) and dict(source_receipt) != dict(receipt):
+        raise SourceFragmentHandoffError(
+            "DISCOVERY_RETRIEVAL_RECEIPT_MISMATCH",
+            "the source record and raw Artifact retrieval receipts do not match",
+        )
 
     candidate_artifacts = evidence_candidate.get("source_artifact_ids")
     candidate_hashes = evidence_candidate.get("source_hashes")
@@ -346,6 +368,20 @@ def handoff_discovered_source_to_fragments(
     ):
         raise ValueError("max_source_bytes must be between 1 byte and 1 GiB")
 
+    # Validate the caller-owned plan before creating any Data_analysis Artifact.
+    if not isinstance(component_plan, Mapping):
+        raise SourceFragmentHandoffError("COMPONENT_PLAN_INVALID", "component_plan must be a mapping")
+    seed_plan = deepcopy(dict(component_plan))
+    if seed_plan.get("schema_version") != "component_plan/1.0.0" or seed_plan.get("status") != "PLANNED_UNAPPROVED":
+        raise SourceFragmentHandoffError("COMPONENT_PLAN_INVALID", "only a component_plan/1.0.0 PLANNED_UNAPPROVED plan may be extended")
+    seed_sha = seed_plan.get("plan_sha256")
+    if not isinstance(seed_sha, str) or len(seed_sha) != 64 or _canonical_sha256({
+        key: value for key, value in seed_plan.items() if key != "plan_sha256"
+    }) != seed_sha.lower():
+        raise SourceFragmentHandoffError("COMPONENT_PLAN_HASH_MISMATCH", "the incoming ComponentPlan hash is invalid")
+    if not isinstance(seed_plan.get("source_artifact_refs"), list) or not isinstance(seed_plan.get("source_evidence_refs"), list):
+        raise SourceFragmentHandoffError("COMPONENT_PLAN_REFERENCES_INVALID", "ComponentPlan source Artifact and EvidenceRef collections must be lists")
+
     payload, registration = _load_discovery_source(
         discovery_entry,
         max_source_bytes=max_source_bytes,
@@ -416,7 +452,7 @@ def handoff_discovered_source_to_fragments(
             "the registered Artifact record, URI or EvidenceRef does not match the COD discovery source",
         )
 
-    projected_plan = _project_component_plan(component_plan, verified)
+    projected_plan = _project_component_plan(seed_plan, verified)
     remapped_requests = tuple(
         replace(request, artifact_id=verified.artifact_id)
         for request in extraction_requests
