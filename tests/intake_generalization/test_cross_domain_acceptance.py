@@ -198,7 +198,7 @@ def test_pending_conflict_and_decision_record_axes_remain_independent(tmp_path):
         status = "pending"
     """))
     manifest = compile_v41_intake(source).manifest
-    reconciliation = {item["field_path"]: item for item in manifest["profile_reconciliation"]}
+    reconciliation = {item["field"]: item for item in manifest["profile_reconciliation"]}
     assert reconciliation["systems.Cu-20.support.atom_count"]["status"] == "conflict"
     assert reconciliation["systems.Cu-20.support.atom_count"]["intake_value"] == 69
     assert reconciliation["tasks.WP1.orientation_scope"]["decision_status"] == "pending"
