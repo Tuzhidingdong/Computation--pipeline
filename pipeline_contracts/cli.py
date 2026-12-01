@@ -46,7 +46,7 @@ def _runtime_path(plan, supplied):
 def _project_cli(args) -> int:
     from .project_pipeline import ProjectPipeline, load_integration_factory
 
-    if args.project_action in {"structure-inventory", "select-structures"}:
+    if args.project_action in {"structure-inventory", "select-structures", "bind-secondary-evidence"}:
         state_db = Path(args.state_db).expanduser()
         output_root = Path(args.output_root).expanduser()
         if not state_db.is_file():
@@ -102,6 +102,26 @@ def _project_cli(args) -> int:
             )
         elif args.project_action == "evidence-review":
             result = pipeline.build_manifest_evidence_review(args.project_run_id)
+        elif args.project_action == "bind-secondary-evidence":
+            binding_request = json.loads(
+                Path(args.binding_json).expanduser().resolve(strict=True).read_text(encoding="utf-8")
+            )
+            if not isinstance(binding_request, dict) or not isinstance(binding_request.get("sources"), list):
+                raise ValueError("--binding-json must be a UTF-8 JSON object with a non-empty sources array")
+            run_root = pipeline._run_root(args.project_run_id)
+            from .integrations.data_analysis import build_data_analysis_integration
+            integration = build_data_analysis_integration(
+                project_root=run_root,
+                run_root=run_root,
+                source_root=args.data_analysis_source_root,
+                data_analysis_project_root=args.data_analysis_project_root,
+            )
+            result = pipeline.bind_secondary_evidence_sources(
+                args.project_run_id, binding_request["sources"],
+                expected_manifest_sha256=args.expected_manifest_sha256,
+                data_analysis_api=integration["data_analysis_api"],
+                data_analysis_project_root=integration["data_analysis_project_root"],
+            )
         elif args.project_action == "approve-evidence-owner":
             selected_value = json.loads(args.selected_value_json)
             result = pipeline.approve_evidence_review_owner(
@@ -422,6 +442,20 @@ def main(argv=None):
     p.add_argument("project_run_id")
     p.add_argument("--state-db", required=True)
     p.add_argument("--output-root", required=True)
+    p=project_sub.add_parser(
+        "bind-secondary-evidence",
+        help="bind existing custody-verified Data_analysis DOCX/PDF Artifacts to evidence rows in one Owner Intake Run; retains no source contents",
+    )
+    p.add_argument("project_run_id")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+    p.add_argument("--binding-json", required=True,
+                   help="UTF-8 JSON containing sources with source_id, source_type, artifact_id and evidence_ids")
+    p.add_argument("--expected-manifest-sha256", required=True)
+    p.add_argument("--data-analysis-source-root", required=True,
+                   help="clean checkout at the pinned Data_analysis PR #11 commit")
+    p.add_argument("--data-analysis-project-root", required=True,
+                   help="existing Data_analysis workspace containing the official Artifact Registry")
     p=project_sub.add_parser(
         "approve-evidence-owner",
         help="record an explicit owner decision for a blocking Evidence Review item in this exact Project Run",
