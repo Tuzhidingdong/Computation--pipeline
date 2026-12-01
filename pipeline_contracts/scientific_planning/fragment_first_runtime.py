@@ -2184,7 +2184,26 @@ def _validate_file_output(arguments: Mapping[str, Any], operation_id: str) -> di
         cluster_ids = [value for item in clusters or [] for value in item.get("candidate_ids", [])]
         require(isinstance(clusters, list) and bool(clusters) and isinstance(retained, list) and sorted(cluster_ids) == sorted(retained), "CLUSTER_ASSIGNMENT_COVERAGE")
     elif operation_id == "validate_review_candidate_package":
-        require(False, "EXISTING_REVIEW_LIFECYCLE_UNAVAILABLE", "generic Review/Approval lifecycle adapter is not integrated")
+        packages = payload.get("packages")
+        valid = isinstance(packages, list) and bool(packages)
+        if valid:
+            for package in packages:
+                valid = valid and package.get("candidate_approval_status") == "UNAPPROVED"
+                valid = valid and package.get("artifact_registration") == "NOT_PERFORMED"
+                valid = valid and package.get("scientific_approval") is False
+                valid = valid and bool(package.get("candidate_ids"))
+                for candidate in package.get("candidate_packages", []):
+                    handoff = candidate.get("artifact_handoff") or {}
+                    valid = valid and candidate.get("candidate_state") == "UNAPPROVED"
+                    valid = valid and handoff.get("registration_status") == "NOT_REGISTERED"
+                    valid = valid and sha_file_matches(handoff.get("path"), handoff.get("sha256"))
+                    valid = valid and (candidate.get("geometry_validation") or {}).get("geometry_status") == "PASS"
+                    valid = valid and (candidate.get("topology_validation") or {}).get("topology_status") == "PASS"
+                valid = valid and bool(package.get("review_package_sha256"))
+                valid = valid and isinstance(package.get("source_artifact_sha256s"), Mapping)
+                valid = valid and isinstance(package.get("construction_receipt_sha256s"), Mapping)
+                valid = valid and isinstance(package.get("validation_report_sha256s"), Mapping)
+        require(bool(valid), "UNAPPROVED_ARTIFACT_HANDOFF_AND_CANDIDATE_READBACK")
     else:
         require(False, "VALIDATOR_UNIMPLEMENTED", f"no content validator is registered for {operation_id}")
 
@@ -2234,7 +2253,7 @@ def invoke_fragment_first_operation(
     if operation == "cluster_topology_consistent_candidates":
         return _cluster(args, output_dir)
     if operation == "package_review_candidates":
-        return _blocked("REVIEW_LIFECYCLE_ADAPTER_UNAVAILABLE", "The existing Review/Approval lifecycle has no verified generic ModelRecipe package adapter; candidate packaging is not fabricated.")
+        return _package_review_candidates(args, output_dir)
     
     if output_dir is None:
         raise ValueError(f"{operation} requires an explicit output directory")
