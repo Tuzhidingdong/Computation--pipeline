@@ -537,13 +537,39 @@ class ProjectLifecycle:
         return [self.owner_scientific_decision_record(str(row["decision_record_id"])) for row in rows]
 
     def revoke_owner_scientific_decision_record(
-        self, decision_record_id: str, *, revoked_by: str, reason: str,
+        self, decision_record_id: str, *, revoked_by: str, owner_authority: str,
+        authorization_ref: str, reason: str, owner_authorizer,
     ) -> dict:
         if not str(revoked_by or "").strip() or not str(reason or "").strip():
             raise ValueError("revocation requires revoked_by and a non-empty reason")
+        if not str(owner_authority or "").strip() or not str(authorization_ref or "").strip():
+            raise ValueError("revocation requires an explicit Owner authority and authorization reference")
+        if not callable(owner_authorizer):
+            raise PermissionError("OWNER_AUTHORIZATION_PROVIDER_UNAVAILABLE; no revocation was written")
         item = self.owner_scientific_decision_record(decision_record_id)
         if item.get("status") != "APPROVED":
             raise RuntimeError("only an active Owner DecisionRecord can be revoked")
+        run = self.run_info(str(item["project_run_id"]))
+        authorization = owner_authorizer(
+            project_id=str(run["project_id"]),
+            project_run_id=str(item["project_run_id"]),
+            target_id=str(item["target_id"]),
+            decision_key=str(item["field_path"]),
+            owner_identity=str(revoked_by).strip(),
+            owner_authority=str(owner_authority).strip(),
+            authorization_ref=str(authorization_ref).strip(),
+        )
+        if (
+            not isinstance(authorization, Mapping)
+            or authorization.get("authorized") is not True
+            or str(authorization.get("project_id") or "") != str(run["project_id"])
+            or str(authorization.get("project_run_id") or "") != str(item["project_run_id"])
+            or str(authorization.get("target_id") or "") != str(item["target_id"])
+            or str(authorization.get("principal") or "") != str(revoked_by).strip()
+            or str(authorization.get("authority") or "") != str(owner_authority).strip()
+            or not str(authorization.get("authorization_id") or "").strip()
+        ):
+            raise PermissionError("OWNER_AUTHORIZATION_DENIED: principal cannot revoke this exact Project/Run/target")
         revoked_at = time.time()
         updated = self.db.execute(
             "UPDATE scientific_decision_records SET status='REVOKED', revoked_at=?, "
