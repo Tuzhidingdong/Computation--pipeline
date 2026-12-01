@@ -344,7 +344,7 @@ def test_invalid_owner_line_and_invalid_or_mismatched_source_sha_fail_closed(tmp
         manifest_sha256=MANIFEST_SHA,
     )
     assert result["evidence_refs"] == []
-    assert any("does not match the custody-verified source bytes" in item["reason"]
+    assert any("source_type/SHA does not match any declared, custody-verified source" in item["reason"]
                for item in result["unresolved_or_unmapped"])
 
 
