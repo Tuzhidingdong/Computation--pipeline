@@ -97,9 +97,27 @@ def _decision_record_id(build_request: Mapping[str, Any]) -> str:
     if not isinstance(selection, Mapping):
         raise ValueError("Resolver selection result is missing")
     approved_ids = (selection.get("provenance") or {}).get("approved_decision_ids")
-    if not isinstance(approved_ids, list) or len(approved_ids) != 1 or not isinstance(approved_ids[0], str):
-        raise ValueError("exactly one Resolver-validated owner DecisionRecord is required")
-    return approved_ids[0]
+    if not isinstance(approved_ids, list) or not approved_ids or any(not isinstance(item, str) for item in approved_ids):
+        raise ValueError("Resolver provenance has no approved DecisionRecord IDs")
+    selected_id = build_request.get("selected_candidate_id")
+    raw_records = build_request.get("approved_decision_records")
+    if not isinstance(raw_records, list):
+        raise ValueError("approved DecisionRecords are missing from the build request")
+    matches = []
+    for raw in raw_records:
+        if not isinstance(raw, Mapping):
+            continue
+        record = raw.get("decision_record") if isinstance(raw.get("decision_record"), Mapping) else raw
+        if (
+            record.get("decision_id") in approved_ids
+            and record.get("subject") == "finite_cluster_candidate_selection"
+            and record.get("status") == "APPROVED_BY_USER"
+            and record.get("selected_value") == selected_id
+        ):
+            matches.append(record)
+    if len(matches) != 1:
+        raise ValueError("the Resolver-approved owner DecisionRecord for this exact candidate selection did not resolve exactly once")
+    return str(matches[0]["decision_id"])
 
 
 def _validate_build_request(build_request: Mapping[str, Any]) -> dict[str, Any]:
@@ -321,6 +339,11 @@ def run_selected_finite_cluster_builder_dag(
     }
 
     active_request: dict[str, Any] = {}
+    run_flags = {
+        "builder_invoked": False,
+        "coordinates_generated": False,
+        "validator_invoked": False,
+    }
 
     def operation_runner(step, resolved_inputs, attempt_root):
         operation = step.get("operation_id")
@@ -371,6 +394,7 @@ def run_selected_finite_cluster_builder_dag(
                         "message": "Builder input is not the exact Resolver-approved build request."}
             active_request.clear()
             active_request.update(material)
+            run_flags["builder_invoked"] = True
             built = MODEL_PLUGIN_REGISTRY.invoke(
                 BUILDER_OPERATION,
                 {"build_request": material},
@@ -394,6 +418,7 @@ def run_selected_finite_cluster_builder_dag(
             if sha256_file(structure_path) != output_record.get("sha256"):
                 return {"status": "FAILED", "error_code": "STALE_STEP_OUTPUT_SHA",
                         "message": "Builder output bytes differ from its output record."}
+            run_flags["coordinates_generated"] = True
             from ase.io import read
             atoms = read(str(structure_path), format="extxyz")
             embedded = atoms.info.get("pipeline_finite_cluster_build")
@@ -452,6 +477,7 @@ def run_selected_finite_cluster_builder_dag(
                     "output_sha256": output_record.get("sha256"),
                     "build_request_sha256": request_sha}
         if validator_id == BUILDER_VALIDATOR:
+            run_flags["validator_invoked"] = True
             if not active_request:
                 return {"operation_id": validator_id, "status": "FAIL",
                         "reason": "exact STEP_OUTPUT build request is unavailable to the Validator"}
@@ -531,10 +557,11 @@ def run_selected_finite_cluster_builder_dag(
                 "reason": "The construction DAG did not persist a matching PASS result from the registered Validator.",
                 "construction_dag_status": dag_result.get("status"),
             }
+    builder_state = (dag_result.get("step_states") or {}).get(builder_step_id)
     execution = {
-        "builder_invoked": bool(dag_result.get("step_states", {}).get(builder_step_id) == "SUCCEEDED"),
-        "coordinates_generated": bool(outputs),
-        "validator_invoked": bool(outputs),
+        "builder_invoked": bool(run_flags["builder_invoked"] or builder_state == "SUCCEEDED"),
+        "coordinates_generated": bool(run_flags["coordinates_generated"] or outputs),
+        "validator_invoked": bool(run_flags["validator_invoked"] or outputs),
         "artifact_registration": "NOT_PERFORMED",
         "scientific_approval": False,
         "freeze_status": "NOT_FROZEN",
