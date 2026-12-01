@@ -2429,6 +2429,69 @@ def prepare_manifest_model_planning(
         pipeline, run_id, manifest, profile_path=profile_path,
     )
 
+    # ModelRecipe Owner choices are accepted only for the exact selected target.
+    selected_target_id = None
+    try:
+        target_scope = pipeline.validate_structure_selection(run_id)
+        selected_ids = list((target_scope.get("selection") or {}).get("selected_target_ids") or [])
+        if len(selected_ids) == 1:
+            selected_target_id = str(selected_ids[0])
+    except (FileNotFoundError, KeyError, OSError, TypeError, ValueError, RuntimeError):
+        selected_target_id = None
+    if selected_target_id:
+        project_identity = planning_input.get("project")
+        if not isinstance(project_identity, Mapping):
+            raise ValueError("Task 1 Project identity is malformed before target-scoped decision use")
+        planning_input["project"] = {**dict(project_identity), "target_id": selected_target_id}
+
+    owner_decisions = []
+    for owner_row in pipeline.lifecycle.owner_scientific_decision_records_for_run(run_id):
+        if owner_row.get("status") != "APPROVED":
+            continue
+        if not selected_target_id or str(owner_row.get("target_id") or "") != selected_target_id:
+            return {
+                "status": "BLOCKED",
+                "stage": "OWNER_DECISION_VALIDATION",
+                "diagnostics": [{
+                    "code": "OWNER_DECISION_TARGET_MISMATCH",
+                    "decision_record_id": owner_row.get("decision_record_id"),
+                    "record_target_id": owner_row.get("target_id"),
+                    "selected_target_id": selected_target_id,
+                }],
+                "planning_input": planning_input,
+                "no_builder_invoked": True,
+                "no_artifact_registered": True,
+                "workflow_created": False,
+            }
+        decision_record = owner_row.get("decision_record")
+        if not isinstance(decision_record, Mapping):
+            return {
+                "status": "BLOCKED", "stage": "OWNER_DECISION_VALIDATION",
+                "diagnostics": [{"code": "OWNER_DECISION_RECORD_INVALID"}],
+                "planning_input": planning_input,
+                "no_builder_invoked": True, "no_artifact_registered": True,
+                "workflow_created": False,
+            }
+        source_ids = {
+            str(item.get("evidence_id")) for item in planning_input.get("evidence_refs", [])
+            if isinstance(item, Mapping) and item.get("evidence_id")
+        }
+        if any(
+            not isinstance(ref, Mapping) or str(ref.get("evidence_id") or "") not in source_ids
+            for ref in owner_row.get("source_refs", [])
+        ):
+            return {
+                "status": "BLOCKED", "stage": "OWNER_DECISION_VALIDATION",
+                "diagnostics": [{
+                    "code": "OWNER_DECISION_SOURCE_REF_MISMATCH",
+                    "decision_record_id": owner_row.get("decision_record_id"),
+                }],
+                "planning_input": planning_input,
+                "no_builder_invoked": True, "no_artifact_registered": True,
+                "workflow_created": False,
+            }
+        owner_decisions.append(dict(decision_record))
+
     recipe_planner = _load_required_model_flow_function(
         "pipeline_contracts.scientific_planning.model_recipe_planner",
         "plan_model_recipe_from_context",
@@ -2448,7 +2511,7 @@ def prepare_manifest_model_planning(
         }
     planner_kwargs = {
         "capability_routes": capability_routes,
-        "approved_decisions": approved_decisions,
+        "approved_decisions": approved_decisions + owner_decisions,
     }
     # The public Task 2 API now accepts semantic context; preserve compatibility
     # with established injected/third-party planners that still expose the
@@ -2463,6 +2526,8 @@ def prepare_manifest_model_planning(
     )
     if "semantic_context" in planner_parameters or accepts_extra_kwargs:
         planner_kwargs["semantic_context"] = semantic_context
+    if "target_id" in planner_parameters or accepts_extra_kwargs:
+        planner_kwargs["target_id"] = selected_target_id
     if "semantic_transport" in planner_parameters or accepts_extra_kwargs:
         planner_kwargs["semantic_transport"] = semantic_transport
     optional_candidate_inputs = {
