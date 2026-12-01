@@ -56,6 +56,59 @@ def _target(target_id: str, name: str, element: str, evidence_id: str) -> dict:
     }
 
 
+def _candidate_set_for_inventory_target(target: dict) -> dict:
+    """Build a valid synthetic CandidateSet from EvidenceRefs retained by one target."""
+    from pipeline_contracts.scientific_planning.finite_cluster_candidates import (
+        DEFAULT_LIMITS, _build_candidate_record, _candidate_set_result,
+    )
+    refs = target.get("source_evidence_refs") or []
+    assert refs, target
+    source_ref = refs[0]
+    composition = dict(target["composition"])
+    ordered = list(composition)
+    formula = "".join(
+        symbol + (str(composition[symbol]) if composition[symbol] != 1 else "")
+        for symbol in ordered
+    )
+    composition_record = {
+        "status": "PARSED", "scope": "cluster",
+        "raw_formula": formula, "normalized_formula": formula,
+        "normalized_composition": composition,
+        "total_atom_count": target["atom_count"],
+        "element": ordered[0] if len(ordered) == 1 else None,
+        "ordered_elements": ordered, "is_alloy": len(ordered) > 1,
+        "source_evidence_ref": source_ref,
+        "source_sha256": source_ref["source_sha256"],
+        "source_location": source_ref["locator"],
+        "parser": {
+            "name": "pymatgen.core.Composition",
+            "element_validator": "pymatgen.core.Element",
+            "version": "SYNTHETIC_TEST", "strict": True,
+        },
+    }
+    candidate = _build_candidate_record(
+        constructor="ase.cluster.Icosahedron", ase_version="3.30.0",
+        constructor_shape="icosahedron", parameters={"number_of_shells": 2},
+        geometry_family="icosahedron", formula=formula, composition=composition,
+        target_atom_count=target["atom_count"], actual_atom_count=target["atom_count"],
+        source_sha256=source_ref["source_sha256"], evidence_id=source_ref["evidence_id"],
+        count_probe={
+            "lattice_constant_angstrom": 1.0,
+            "meaning": "NON_PHYSICAL_UNIT_SCALE_FOR_ATOM_COUNT_ONLY",
+            "coordinates_exported": False,
+            "lattice_reference_evidence_id": None,
+            "lattice_reference_source_sha256": None,
+        },
+    )
+    return _candidate_set_result(
+        status="CANDIDATES_READY_SHAPE_CONSTRAINED",
+        composition_record=composition_record, ase_version="3.30.0",
+        shape="icosahedron", shape_evidence=source_ref, limits=DEFAULT_LIMITS,
+        candidates=[candidate], rejected=[], constructor_calls=1,
+        truncated=False, unresolved=[],
+    )
+
+
 def _inputs(manifest: dict | None = None, profile: dict | None = None):
     manifest = manifest if manifest is not None else {
         "project": {"project_id": PROJECT_ID},
@@ -430,17 +483,40 @@ def test_project_run_inventory_and_user_selection_are_persisted_without_builder_
         assert pipeline._single_target_structure_selection_gate(run_id)["diagnostics"][0]["code"] == "STRUCTURE_SELECTION_REQUIRED_OR_STALE"
 
         target_ids = [item["target_id"] for item in inventory["targets"]]
+        selected_target = next(item for item in inventory["targets"] if item["target_id"] == target_ids[0])
+        candidate_set = _candidate_set_for_inventory_target(selected_target)
+        candidate_id = candidate_set["geometry_candidates"][0]["candidate_id"]
         selected = pipeline.select_structure_targets(
             run_id, mode="SPECIFIED", target_ids=[target_ids[0]],
             selected_by="SYNTHETIC_TEST owner",
-            rationale="SYNTHETIC_TEST explicitly scopes the next model preparation run",
+            rationale="SYNTHETIC_TEST explicitly scopes one target and one exact candidate",
             expected_inventory_sha256=generated["inventory_sha256"],
+            selected_target_id=target_ids[0],
+            candidate_set=candidate_set,
+            selected_candidate_id=candidate_id,
+            expected_candidate_set_sha256=candidate_set["candidate_set_sha256"],
         )
         validated = pipeline.validate_structure_selection(run_id)
         assert validated["selection"]["selection_sha256"] == selected["selection"]["selection_sha256"]
+        assert validated["candidate_set"] == candidate_set
+        assert selected["selection"]["candidate_selection_status"] == "SELECTED"
+        assert selected["selection"]["selected_candidate_id"] == candidate_id
+        assert selected["selection"]["selected_candidate_sha256"] == candidate_set["geometry_candidates"][0]["candidate_sha256"]
+        assert selected["candidate_set_path"] == str(run_root / selected["selection"]["candidate_set_path"])
+        assert Path(selected["candidate_set_path"]).is_file()
+        assert selected["selection"]["manifest_sha256"] == inventory["provenance"]["manifest_sha256"]
+        assert selected["selection"]["inventory_sha256"] == inventory["inventory_sha256"]
         assert selected["builder_invoked"] is False
         assert selected["artifact_registered"] is False
         assert validated["selection"]["scientific_approval"] == "NOT_GRANTED_BY_SCOPE_SELECTION"
+        candidate_path = Path(selected["candidate_set_path"])
+        tampered = copy.deepcopy(candidate_set)
+        tampered["geometry_candidates"][0]["candidate_sha256"] = "f" * 64
+        _write_json(candidate_path, tampered)
+        with pytest.raises(ValueError, match="fingerprint mismatch"):
+            pipeline.validate_structure_selection(run_id)
+        _write_json(candidate_path, candidate_set)
+        pipeline.validate_structure_selection(run_id)
         assert len(list((run_root / "structure_selections").glob("selection_revision_*.json"))) == 1
         assert pipeline.lifecycle.stage(run_id, "MODEL_GENERATE")["status"] == "PENDING"
         assert pipeline.store._db.execute("SELECT COUNT(*) FROM workflow_runs").fetchone()[0] == 0

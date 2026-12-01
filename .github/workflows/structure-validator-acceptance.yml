@@ -7,6 +7,12 @@ on:
   pull_request:
     paths:
       - "pipeline_contracts/scientific_planning/structure_validators.py"
+      - "pipeline_contracts/scientific_planning/structure_inventory.py"
+      - "pipeline_contracts/scientific_planning/finite_cluster_candidates.py"
+      - "pipeline_contracts/project_pipeline.py"
+      - "pipeline_contracts/cli.py"
+      - "docs/architecture/schemas/structure-selection.schema.json"
+      - "tests/scientific_planning/test_structure_inventory.py"
       - "pipeline_contracts/scientific_planning/plugin_registry.py"
       - "pipeline_contracts/model_plugins/structure/adapters.py"
       - "pipeline_contracts/model_plugins/structure/finite_cluster_cartesian_seed.py"
@@ -58,6 +64,7 @@ jobs:
             tests/scientific_planning/test_structure_generation_adapter.py \
             tests/model_plugins/structure/test_coordination_complex_builder.py \
             tests/model_plugins/structure/test_finite_cluster_cartesian_seed.py \
+            tests/scientific_planning/test_structure_inventory.py \
             tests/model_plugins/structure/test_fragment_search.py
       - name: Compile integrated validators and tests
         if: always()
@@ -69,3 +76,26 @@ jobs:
             pipeline_contracts/model_plugins/structure/finite_cluster_cartesian_seed.py \
             tests/scientific_planning/test_structure_validators.py \
             tests/model_plugins/structure/test_finite_cluster_cartesian_seed.py
+
+  windows-utf8-provenance:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "0"
+    steps:
+      - name: Check out exact PR commit
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install focused Builder test dependencies
+        shell: pwsh
+        run: python -m pip install "ase==3.30.0" jsonschema pytest
+      - name: Verify Windows legacy encoding mode and GBK console code page
+        shell: pwsh
+        run: |
+          chcp 936
+          python -X utf8=0 -c "import sys; assert sys.flags.utf8_mode == 0, sys.flags; print('utf8_mode=0')"
+      - name: Write, reopen and independently validate Unicode extxyz provenance
+        shell: pwsh
+        run: python -X utf8=0 -m pytest -q tests/model_plugins/structure/test_finite_cluster_cartesian_seed.py -k unicode_provenance

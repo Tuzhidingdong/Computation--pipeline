@@ -103,7 +103,7 @@
     },
     "candidate_set_path": {
       "type": "string",
-      "pattern": "^structure_candidate_sets/finite-cluster-set-[0-9a-f]{20}\\\\.json$"
+      "pattern": "^structure_candidate_sets/finite-cluster-set-[0-9a-f]{20}\\.json$"
     },
     "selected_candidate_id": {
       "type": "string",
