@@ -150,6 +150,16 @@ def test_owner_decision_requires_external_authorization_and_exact_scope(tmp_path
 
         with pytest.raises(PermissionError, match="OWNER_AUTHORIZATION_DENIED"):
             pipeline.submit_owner_scientific_decision(run_id, **kwargs, owner_authorizer=foreign)
+
+        def wrong_decision_key(**values):
+            result = _authorized(**values)
+            result["decision_key"] = "model_recipe.target_definition.scientific_role"
+            return result
+
+        with pytest.raises(PermissionError, match="OWNER_AUTHORIZATION_DENIED"):
+            pipeline.submit_owner_scientific_decision(
+                run_id, **kwargs, owner_authorizer=wrong_decision_key,
+            )
         assert pipeline.lifecycle.owner_scientific_decision_records_for_run(run_id) == []
     finally:
         pipeline.close()
