@@ -1708,7 +1708,7 @@ def test_same_run_independent_validation_review_approval_and_freeze_round_trip()
             assert artifact_root == da_root.resolve()
 
             stored_structure.write_bytes(stored_structure.read_bytes() + b"SYNTHETIC_TEST post-freeze mutation")
-            with pytest.raises(ValueError, match="candidate structure Artifact bytes changed")
+            with pytest.raises(ValueError, match="candidate structure Artifact bytes changed"):
                 pipeline._approved_model_inputs(run_id, api, da_root)
         finally:
             pipeline.close()
