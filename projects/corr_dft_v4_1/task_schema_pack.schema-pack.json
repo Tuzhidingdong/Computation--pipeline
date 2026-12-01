@@ -1,0 +1,4377 @@
+{
+  "schema_format_version": "1.0.0",
+  "schema_pack_id": "org.tuzhidingdong.corr-dft-v4-1",
+  "schema_pack_version": "1.0.0",
+  "label": "CORR DFT v4.1 Task Schema Pack",
+  "description": "Versioned generic-engine field contract for CORR DFT v4.1 Owner Intake. Canonical field paths are preserved exactly from the legacy catalog.",
+  "scope_dimensions": [
+    "model_id",
+    "system_id",
+    "work_package"
+  ],
+  "fields": [
+    {
+      "field_path": "intake_schema_version",
+      "type": "string",
+      "description": "Intake 文件所遵循的 schema 版本。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "intake",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": false,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "allowed_values": [
+        "1.0.0"
+      ]
+    },
+    {
+      "field_path": "method.basis_sensitivity",
+      "type": "string",
+      "description": "字段 method.basis_sensitivity 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "method.cell_sizes_angstrom",
+      "type": "integer_array",
+      "description": "字段 method.cell_sizes_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": "Å",
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "method.che.potential_v_vs_rhe",
+      "type": "integer",
+      "description": "字段 method.che.potential_v_vs_rhe 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": "V vs RHE",
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "method.che.temperature_K",
+      "type": "number",
+      "description": "字段 method.che.temperature_K 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": "K",
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "method.cutoff_ry",
+      "type": "integer",
+      "description": "字段 method.cutoff_ry 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": "Ry",
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "method.dispersion",
+      "type": "string",
+      "description": "字段 method.dispersion 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "method.engine",
+      "type": "string",
+      "description": "字段 method.engine 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "method.force_threshold_ev_per_angstrom",
+      "type": "number",
+      "description": "字段 method.force_threshold_ev_per_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": "eV/Å",
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "method.local_hessian.displacement_angstrom",
+      "type": "number",
+      "description": "字段 method.local_hessian.displacement_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": "Å",
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "method.local_hessian.frozen_support_and_Cu13",
+      "type": "boolean",
+      "description": "字段 method.local_hessian.frozen_support_and_Cu13 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "method.periodicity",
+      "type": "string",
+      "description": "字段 method.periodicity 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "method.poisson_solver",
+      "type": "string",
+      "description": "字段 method.poisson_solver 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "method.rel_cutoff_ry",
+      "type": "integer",
+      "description": "字段 method.rel_cutoff_ry 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": "Ry",
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "method.sccs_dielectric",
+      "type": "number",
+      "description": "字段 method.sccs_dielectric 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "method.scf.geometry_optimization",
+      "type": "number",
+      "description": "字段 method.scf.geometry_optimization 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": "Ha",
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "method.scf.local_hessian_force",
+      "type": "number",
+      "description": "字段 method.scf.local_hessian_force 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": "Ha",
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "method.smearing_temperature_K",
+      "type": "integer",
+      "description": "字段 method.smearing_temperature_K 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": "K",
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "method.spin_polarized",
+      "type": "boolean",
+      "description": "字段 method.spin_polarized 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "method.xc",
+      "type": "string",
+      "description": "字段 method.xc 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "model_recipe.model_type",
+      "type": "string",
+      "description": "字段 model_recipe.model_type 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "allowed_values": [
+        "MOLECULE",
+        "CONFORMER",
+        "CRYSTAL",
+        "SURFACE",
+        "SLAB",
+        "ADSORPTION",
+        "INTERFACE",
+        "EXPLICIT_SOLVENT",
+        "IMPLICIT_SOLVATION_CONTEXT",
+        "TRANSITION_STATE_PATH",
+        "FINITE_CLUSTER"
+      ]
+    },
+    {
+      "field_path": "model_recipe.parameters",
+      "type": "object",
+      "description": "字段 model_recipe.parameters 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "model_recipe.scientific_role",
+      "type": "string",
+      "description": "字段 model_recipe.scientific_role 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "plan_version",
+      "type": "string",
+      "description": "字段 plan_version 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "intake",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": false,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "project_id",
+      "type": "string",
+      "description": "项目唯一标识，必须为 corr_dft_v4_1。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "intake",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": false,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "project.model_family",
+      "type": "string",
+      "description": "字段 project.model_family 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "project.model_type",
+      "type": "string",
+      "description": "现有 ModelRecipe Planner 支持的模型类型。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "allowed_values": [
+        "MOLECULE",
+        "CONFORMER",
+        "CRYSTAL",
+        "SURFACE",
+        "SLAB",
+        "ADSORPTION",
+        "INTERFACE",
+        "EXPLICIT_SOLVENT",
+        "IMPLICIT_SOLVATION_CONTEXT",
+        "TRANSITION_STATE_PATH",
+        "FINITE_CLUSTER"
+      ]
+    },
+    {
+      "field_path": "project.research_goal",
+      "type": "string",
+      "description": "研究目标/问题的明确表述；不从标题或 Profile 自动推断。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "project.scientific_role",
+      "type": "string",
+      "description": "说明希望生成或研究的模型在科学问题中的具体角色。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP1.cpus",
+      "type": "integer",
+      "description": "resources.WP1.cpus：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP1.gpu",
+      "type": "string",
+      "description": "resources.WP1.gpu：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP1.memory_gb",
+      "type": "integer",
+      "description": "resources.WP1.memory_gb：对应工作包资源需求。",
+      "unit": "GB",
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP1.nodes",
+      "type": "integer",
+      "description": "resources.WP1.nodes：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP1.partition",
+      "type": "string",
+      "description": "resources.WP1.partition：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP1.threads_per_task",
+      "type": "integer",
+      "description": "resources.WP1.threads_per_task：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP1.walltime_minutes",
+      "type": "integer",
+      "description": "resources.WP1.walltime_minutes：对应工作包资源需求。",
+      "unit": "min",
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP2.cpus",
+      "type": "integer",
+      "description": "resources.WP2.cpus：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP2.gpu",
+      "type": "string",
+      "description": "resources.WP2.gpu：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP2.memory_gb",
+      "type": "integer",
+      "description": "resources.WP2.memory_gb：对应工作包资源需求。",
+      "unit": "GB",
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP2.nodes",
+      "type": "integer",
+      "description": "resources.WP2.nodes：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP2.partition",
+      "type": "string",
+      "description": "resources.WP2.partition：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP2.threads_per_task",
+      "type": "integer",
+      "description": "resources.WP2.threads_per_task：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP2.walltime_minutes",
+      "type": "integer",
+      "description": "resources.WP2.walltime_minutes：对应工作包资源需求。",
+      "unit": "min",
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP3.cpus",
+      "type": "integer",
+      "description": "resources.WP3.cpus：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP3.gpu",
+      "type": "string",
+      "description": "resources.WP3.gpu：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP3.memory_gb",
+      "type": "integer",
+      "description": "resources.WP3.memory_gb：对应工作包资源需求。",
+      "unit": "GB",
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP3.nodes",
+      "type": "integer",
+      "description": "resources.WP3.nodes：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP3.partition",
+      "type": "string",
+      "description": "resources.WP3.partition：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP3.threads_per_task",
+      "type": "integer",
+      "description": "resources.WP3.threads_per_task：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP3.walltime_minutes",
+      "type": "integer",
+      "description": "resources.WP3.walltime_minutes：对应工作包资源需求。",
+      "unit": "min",
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP4.cpus",
+      "type": "integer",
+      "description": "resources.WP4.cpus：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP4.gpu",
+      "type": "string",
+      "description": "resources.WP4.gpu：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP4.memory_gb",
+      "type": "integer",
+      "description": "resources.WP4.memory_gb：对应工作包资源需求。",
+      "unit": "GB",
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP4.nodes",
+      "type": "integer",
+      "description": "resources.WP4.nodes：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP4.partition",
+      "type": "string",
+      "description": "resources.WP4.partition：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP4.threads_per_task",
+      "type": "integer",
+      "description": "resources.WP4.threads_per_task：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP4.walltime_minutes",
+      "type": "integer",
+      "description": "resources.WP4.walltime_minutes：对应工作包资源需求。",
+      "unit": "min",
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP5.cpus",
+      "type": "integer",
+      "description": "resources.WP5.cpus：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP5.gpu",
+      "type": "string",
+      "description": "resources.WP5.gpu：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP5.memory_gb",
+      "type": "integer",
+      "description": "resources.WP5.memory_gb：对应工作包资源需求。",
+      "unit": "GB",
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP5.nodes",
+      "type": "integer",
+      "description": "resources.WP5.nodes：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP5.partition",
+      "type": "string",
+      "description": "resources.WP5.partition：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP5.threads_per_task",
+      "type": "integer",
+      "description": "resources.WP5.threads_per_task：对应工作包资源需求。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "resources.WP5.walltime_minutes",
+      "type": "integer",
+      "description": "resources.WP5.walltime_minutes：对应工作包资源需求。",
+      "unit": "min",
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "scientific_scope.prohibited",
+      "type": "string_array",
+      "description": "字段 scientific_scope.prohibited 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "scientific_scope.protonation_products",
+      "type": "string_array",
+      "description": "字段 scientific_scope.protonation_products 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "scientific_scope.reaction_intermediate",
+      "type": "string",
+      "description": "字段 scientific_scope.reaction_intermediate 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "scientific_scope.thermodynamic_only",
+      "type": "boolean",
+      "description": "是否将研究范围明确限定为热力学分析。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.cluster.atom_count",
+      "type": "integer",
+      "description": "字段 systems.Cu-20.cluster.atom_count 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.cluster.atom_ids",
+      "type": "string_array",
+      "description": "字段 systems.Cu-20.cluster.atom_ids 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.cluster.charge",
+      "type": "integer",
+      "description": "字段 systems.Cu-20.cluster.charge 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.cluster.construction_constraints",
+      "type": "object",
+      "description": "字段 systems.Cu-20.cluster.construction_constraints 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.cluster.coordinates_angstrom",
+      "type": "object",
+      "description": "字段 systems.Cu-20.cluster.coordinates_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": "Å",
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.cluster.coordination_bonds",
+      "type": "object",
+      "description": "字段 systems.Cu-20.cluster.coordination_bonds 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.cluster.covalent_bonds",
+      "type": "object",
+      "description": "字段 systems.Cu-20.cluster.covalent_bonds 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.cluster.donor_atom_ids",
+      "type": "string_array",
+      "description": "字段 systems.Cu-20.cluster.donor_atom_ids 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.cluster.elements",
+      "type": "string_array",
+      "description": "字段 systems.Cu-20.cluster.elements 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.cluster.formal_charges",
+      "type": "object",
+      "description": "字段 systems.Cu-20.cluster.formal_charges 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.cluster.formula",
+      "type": "string",
+      "description": "Cu-20 体系中独立 Cu 团簇对象的化学式。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.cluster.multiplicities",
+      "type": "integer_array",
+      "description": "Cu-20 独立团簇对象的自旋多重度候选；不能代替 support 或 complete_model 的自旋。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.cluster.spin_candidates",
+      "type": "object",
+      "description": "字段 systems.Cu-20.cluster.spin_candidates 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.complete_model.atom_count",
+      "type": "integer",
+      "description": "字段 systems.Cu-20.complete_model.atom_count 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.complete_model.atom_ids",
+      "type": "string_array",
+      "description": "字段 systems.Cu-20.complete_model.atom_ids 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.complete_model.charge",
+      "type": "integer",
+      "description": "字段 systems.Cu-20.complete_model.charge 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.complete_model.construction_constraints",
+      "type": "object",
+      "description": "字段 systems.Cu-20.complete_model.construction_constraints 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.complete_model.coordinates_angstrom",
+      "type": "object",
+      "description": "字段 systems.Cu-20.complete_model.coordinates_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": "Å",
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.complete_model.coordination_bonds",
+      "type": "object",
+      "description": "字段 systems.Cu-20.complete_model.coordination_bonds 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.complete_model.covalent_bonds",
+      "type": "object",
+      "description": "字段 systems.Cu-20.complete_model.covalent_bonds 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.complete_model.donor_atom_ids",
+      "type": "string_array",
+      "description": "字段 systems.Cu-20.complete_model.donor_atom_ids 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.complete_model.elements",
+      "type": "string_array",
+      "description": "字段 systems.Cu-20.complete_model.elements 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.complete_model.explicit_valence_electrons",
+      "type": "integer",
+      "description": "字段 systems.Cu-20.complete_model.explicit_valence_electrons 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.complete_model.formal_charges",
+      "type": "object",
+      "description": "字段 systems.Cu-20.complete_model.formal_charges 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.complete_model.formula",
+      "type": "string",
+      "description": "字段 systems.Cu-20.complete_model.formula 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.complete_model.multiplicities",
+      "type": "integer_array",
+      "description": "Cu-20 完整模型对象的自旋多重度候选。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.complete_model.spin_candidates",
+      "type": "object",
+      "description": "字段 systems.Cu-20.complete_model.spin_candidates 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.construction.element",
+      "type": "string",
+      "description": "字段 systems.Cu-20.construction.element 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.construction.lattice_constant_angstrom",
+      "type": "number",
+      "description": "字段 systems.Cu-20.construction.lattice_constant_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": "Å",
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.construction.model_type",
+      "type": "string",
+      "description": "字段 systems.Cu-20.construction.model_type 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "allowed_values": [
+        "FINITE_CLUSTER",
+        "CRYSTAL",
+        "SURFACE",
+        "ADSORPTION"
+      ]
+    },
+    {
+      "field_path": "systems.Cu-20.construction.shape",
+      "type": "string",
+      "description": "字段 systems.Cu-20.construction.shape 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.construction.shape_parameters",
+      "type": "object",
+      "description": "字段 systems.Cu-20.construction.shape_parameters 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.construction.vacuum_angstrom",
+      "type": "number",
+      "description": "字段 systems.Cu-20.construction.vacuum_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": "Å",
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.support.atom_count",
+      "type": "integer",
+      "description": "字段 systems.Cu-20.support.atom_count 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.support.atom_ids",
+      "type": "string_array",
+      "description": "字段 systems.Cu-20.support.atom_ids 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.support.charge",
+      "type": "integer",
+      "description": "字段 systems.Cu-20.support.charge 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.support.construction_constraints",
+      "type": "object",
+      "description": "字段 systems.Cu-20.support.construction_constraints 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.support.coordinates_angstrom",
+      "type": "object",
+      "description": "字段 systems.Cu-20.support.coordinates_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": "Å",
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.support.coordination_bonds",
+      "type": "object",
+      "description": "字段 systems.Cu-20.support.coordination_bonds 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.support.covalent_bonds",
+      "type": "object",
+      "description": "字段 systems.Cu-20.support.covalent_bonds 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.support.donor_atom_ids",
+      "type": "string_array",
+      "description": "字段 systems.Cu-20.support.donor_atom_ids 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.support.elements",
+      "type": "string_array",
+      "description": "字段 systems.Cu-20.support.elements 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.support.formal_charges",
+      "type": "object",
+      "description": "字段 systems.Cu-20.support.formal_charges 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.support.formula",
+      "type": "string",
+      "description": "字段 systems.Cu-20.support.formula 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.support.multiplicities",
+      "type": "integer_array",
+      "description": "Cu-20 support 对象的自旋多重度候选。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.support.spin_candidates",
+      "type": "object",
+      "description": "字段 systems.Cu-20.support.spin_candidates 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.Cu-20.system_id",
+      "type": "string",
+      "description": "字段 systems.Cu-20.system_id 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": false,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.cluster.atom_ids",
+      "type": "string_array",
+      "description": "字段 systems.SnCu-20.cluster.atom_ids 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.cluster.charge",
+      "type": "integer",
+      "description": "字段 systems.SnCu-20.cluster.charge 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.cluster.construction_constraints",
+      "type": "object",
+      "description": "字段 systems.SnCu-20.cluster.construction_constraints 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.cluster.coordinates_angstrom",
+      "type": "object",
+      "description": "字段 systems.SnCu-20.cluster.coordinates_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": "Å",
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.cluster.coordination_bonds",
+      "type": "object",
+      "description": "字段 systems.SnCu-20.cluster.coordination_bonds 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.cluster.covalent_bonds",
+      "type": "object",
+      "description": "字段 systems.SnCu-20.cluster.covalent_bonds 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.cluster.donor_atom_ids",
+      "type": "string_array",
+      "description": "字段 systems.SnCu-20.cluster.donor_atom_ids 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.cluster.elements",
+      "type": "string_array",
+      "description": "字段 systems.SnCu-20.cluster.elements 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.cluster.formal_charges",
+      "type": "object",
+      "description": "字段 systems.SnCu-20.cluster.formal_charges 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.cluster.spin_candidates",
+      "type": "object",
+      "description": "字段 systems.SnCu-20.cluster.spin_candidates 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.complete_model.atom_count",
+      "type": "integer",
+      "description": "字段 systems.SnCu-20.complete_model.atom_count 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.complete_model.atom_ids",
+      "type": "string_array",
+      "description": "字段 systems.SnCu-20.complete_model.atom_ids 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.complete_model.charge",
+      "type": "integer",
+      "description": "字段 systems.SnCu-20.complete_model.charge 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.complete_model.conditional_multiplicity",
+      "type": "integer",
+      "description": "字段 systems.SnCu-20.complete_model.conditional_multiplicity 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.complete_model.construction_constraints",
+      "type": "object",
+      "description": "字段 systems.SnCu-20.complete_model.construction_constraints 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.complete_model.coordinates_angstrom",
+      "type": "object",
+      "description": "字段 systems.SnCu-20.complete_model.coordinates_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": "Å",
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.complete_model.coordination_bonds",
+      "type": "object",
+      "description": "字段 systems.SnCu-20.complete_model.coordination_bonds 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.complete_model.covalent_bonds",
+      "type": "object",
+      "description": "字段 systems.SnCu-20.complete_model.covalent_bonds 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.complete_model.donor_atom_ids",
+      "type": "string_array",
+      "description": "字段 systems.SnCu-20.complete_model.donor_atom_ids 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.complete_model.elements",
+      "type": "string_array",
+      "description": "字段 systems.SnCu-20.complete_model.elements 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.complete_model.explicit_valence_electrons",
+      "type": "integer",
+      "description": "字段 systems.SnCu-20.complete_model.explicit_valence_electrons 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.complete_model.formal_charges",
+      "type": "object",
+      "description": "字段 systems.SnCu-20.complete_model.formal_charges 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.complete_model.formula",
+      "type": "string",
+      "description": "字段 systems.SnCu-20.complete_model.formula 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.complete_model.multiplicities",
+      "type": "integer_array",
+      "description": "SnCu-20 完整模型对象的自旋多重度候选。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.complete_model.spin_candidates",
+      "type": "object",
+      "description": "字段 systems.SnCu-20.complete_model.spin_candidates 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.construction.element",
+      "type": "string",
+      "description": "字段 systems.SnCu-20.construction.element 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.construction.lattice_constant_angstrom",
+      "type": "number",
+      "description": "字段 systems.SnCu-20.construction.lattice_constant_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": "Å",
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.construction.model_type",
+      "type": "string",
+      "description": "字段 systems.SnCu-20.construction.model_type 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "allowed_values": [
+        "FINITE_CLUSTER",
+        "CRYSTAL",
+        "SURFACE",
+        "ADSORPTION"
+      ]
+    },
+    {
+      "field_path": "systems.SnCu-20.construction.shape",
+      "type": "string",
+      "description": "字段 systems.SnCu-20.construction.shape 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.construction.shape_parameters",
+      "type": "object",
+      "description": "字段 systems.SnCu-20.construction.shape_parameters 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.construction.vacuum_angstrom",
+      "type": "number",
+      "description": "字段 systems.SnCu-20.construction.vacuum_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": "Å",
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.support.atom_count",
+      "type": "integer",
+      "description": "字段 systems.SnCu-20.support.atom_count 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.support.atom_ids",
+      "type": "string_array",
+      "description": "字段 systems.SnCu-20.support.atom_ids 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.support.charge",
+      "type": "integer",
+      "description": "字段 systems.SnCu-20.support.charge 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.support.construction_constraints",
+      "type": "object",
+      "description": "字段 systems.SnCu-20.support.construction_constraints 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.support.coordinates_angstrom",
+      "type": "object",
+      "description": "字段 systems.SnCu-20.support.coordinates_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": "Å",
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.support.coordination_bonds",
+      "type": "object",
+      "description": "字段 systems.SnCu-20.support.coordination_bonds 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.support.covalent_bonds",
+      "type": "object",
+      "description": "字段 systems.SnCu-20.support.covalent_bonds 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.support.donor_atom_ids",
+      "type": "string_array",
+      "description": "字段 systems.SnCu-20.support.donor_atom_ids 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.support.elements",
+      "type": "string_array",
+      "description": "字段 systems.SnCu-20.support.elements 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.support.formal_charges",
+      "type": "object",
+      "description": "字段 systems.SnCu-20.support.formal_charges 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.support.formula",
+      "type": "string",
+      "description": "字段 systems.SnCu-20.support.formula 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.support.multiplicities",
+      "type": "integer_array",
+      "description": "SnCu-20 support 对象的自旋多重度候选。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.support.spin_candidates",
+      "type": "object",
+      "description": "字段 systems.SnCu-20.support.spin_candidates 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "systems.SnCu-20.system_id",
+      "type": "string",
+      "description": "字段 systems.SnCu-20.system_id 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": false,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "tasks.unscoped.adsorbate_atom_counts_per_catalyst",
+      "type": "object",
+      "description": "吸附物原子数及其催化剂对应关系；现有来源未确认 WP 归属。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "tasks.WP1.isolated_fragment_spin_candidate_count",
+      "type": "integer",
+      "description": "WP1 独立片段自旋候选总数，需与详细列表核对。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "tasks.WP1.isolated_fragment_spin_candidates.Cu13",
+      "type": "integer_array",
+      "description": "Cu13 独立片段的多重度候选。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "tasks.WP1.isolated_fragment_spin_candidates.Cu20_support",
+      "type": "integer_array",
+      "description": "Cu-20 support 独立片段的多重度候选。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "tasks.WP1.isolated_fragment_spin_candidates.SnCu20_support",
+      "type": "integer_array",
+      "description": "SnCu-20 support 独立片段的多重度候选。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "tasks.WP1.mace_fmax_ev_per_angstrom",
+      "type": "number",
+      "description": "字段 tasks.WP1.mace_fmax_ev_per_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": "eV/Å",
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "tasks.WP1.orientation_count",
+      "type": "integer",
+      "description": "WP1 cluster-support 初始取向数量；scope 必须单独填写。",
+      "unit": "orientations",
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "tasks.WP1.orientation_scope",
+      "type": "string",
+      "description": "明确 WP1 的 15 个初始取向是按每个催化剂分别计数，还是两个体系合计计数。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "allowed_values": [
+        "per_catalyst",
+        "across_both_systems"
+      ]
+    },
+    {
+      "field_path": "tasks.WP1.retained_structurally_distinct_candidates_per_catalyst",
+      "type": "object",
+      "description": "字段 tasks.WP1.retained_structurally_distinct_candidates_per_catalyst 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      },
+      "object_schema": {
+        "status": "unspecified"
+      }
+    },
+    {
+      "field_path": "tasks.WP1.summary_fragment_single_point_count",
+      "type": "integer",
+      "description": "WP1 摘要中声明的片段单点计算数量，不自动等于已批准执行数。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "tasks.WP2.cell_sizes_angstrom",
+      "type": "integer_array",
+      "description": "字段 tasks.WP2.cell_sizes_angstrom 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": "Å",
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "tasks.WP2.representative_sncu20_models",
+      "type": "integer",
+      "description": "字段 tasks.WP2.representative_sncu20_models 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "tasks.WP3.gas_references",
+      "type": "string_array",
+      "description": "字段 tasks.WP3.gas_references 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "tasks.WP3.hcco_candidates_per_catalyst",
+      "type": "integer",
+      "description": "字段 tasks.WP3.hcco_candidates_per_catalyst 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "tasks.WP3.protonation_products_per_catalyst",
+      "type": "integer",
+      "description": "字段 tasks.WP3.protonation_products_per_catalyst 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "tasks.WP4.adsorbate_atom_counts_per_catalyst",
+      "type": "integer_array",
+      "description": "字段 tasks.WP4.adsorbate_atom_counts_per_catalyst 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "tasks.WP4.adsorbed_state_hessians",
+      "type": "integer",
+      "description": "字段 tasks.WP4.adsorbed_state_hessians 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "tasks.WP4.total_force_evaluations",
+      "type": "integer",
+      "description": "字段 tasks.WP4.total_force_evaluations 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "tasks.WP5.optional_alternative_sn_coordination_models_max",
+      "type": "integer",
+      "description": "字段 tasks.WP5.optional_alternative_sn_coordination_models_max 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "tasks.WP5.sccs_single_points",
+      "type": "integer",
+      "description": "字段 tasks.WP5.sccs_single_points 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "tasks.WP5.tzv2p_single_points",
+      "type": "integer",
+      "description": "字段 tasks.WP5.tzv2p_single_points 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "topology_requirements.explicit_3d_construction_constraints",
+      "type": "boolean",
+      "description": "是否已提供可复现的 3D 构建约束。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "topology_requirements.explicit_atom_ids",
+      "type": "boolean",
+      "description": "是否已提供可追溯的原子 ID 清单；true 不能代替实际 atom_ids。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "topology_requirements.explicit_coordination_bonds",
+      "type": "boolean",
+      "description": "是否已提供逐原子配位键。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "topology_requirements.explicit_covalent_bonds_and_orders",
+      "type": "boolean",
+      "description": "是否已提供逐原子共价键及键级。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "topology_requirements.explicit_donor_atoms",
+      "type": "boolean",
+      "description": "是否已提供 donor atom IDs。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "topology_requirements.explicit_elements",
+      "type": "boolean",
+      "description": "是否已提供逐原子元素映射；true 不能代替实际 elements。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "topology_requirements.explicit_formal_charges",
+      "type": "boolean",
+      "description": "是否已提供逐原子形式电荷。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "topology_requirements.explicit_spin_candidates",
+      "type": "boolean",
+      "description": "是否已提供有明确对象 scope 的自旋候选。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    },
+    {
+      "field_path": "topology_requirements.formula_alone_is_insufficient",
+      "type": "boolean",
+      "description": "字段 topology_requirements.formula_alone_is_insufficient 的负责人输入值；应与项目 Profile 和来源证据逐项对账，不得以常识补值。",
+      "unit": null,
+      "scope_dimensions": [],
+      "applicability": {
+        "all": []
+      },
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "evidence_policy": {
+        "required": false,
+        "locator_required": true,
+        "accepted_sources": [
+          "owner_intake"
+        ]
+      }
+    }
+  ],
+  "object_schemas": []
+}

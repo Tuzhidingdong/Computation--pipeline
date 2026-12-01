@@ -1,0 +1,3881 @@
+{
+  "mapping_format_version": "1.0.0",
+  "project_id": "corr_dft_v4_1",
+  "schema_pack_id": "org.tuzhidingdong.corr-dft-v4-1",
+  "schema_pack_version": "1.0.0",
+  "source_catalog_path": "projects/corr_dft_v4_1/intake_field_catalog.json",
+  "source_catalog_git_blob_sha": "7e20ce444af583731075a9278f93cc649209fe5f",
+  "canonical_path_count": 190,
+  "exact_path_mapping": true,
+  "generic_reserved_metadata_policy": {
+    "paths": [
+      "project_id",
+      "intake_schema_version",
+      "plan_version"
+    ],
+    "schema_pack_missing_behavior": "pending",
+    "legacy_policy": "Original catalog missing_behavior is preserved in each mapping row. project_id and intake_schema_version are separately required by generic compile_intake; the CORR adapter restores their historical Owner Claim and Evidence projection after generic compilation. Optional plan_version is similarly projected when present.",
+    "rationale": "The generic compiler intentionally excludes these top-level keys from ordinary TOML field extraction."
+  },
+  "policy": {
+    "path_renaming": "prohibited",
+    "legacy_applicability": "Preserved verbatim as applicability_tags; the legacy labels are descriptive selectors, not the generic SchemaPack predicate grammar, and the legacy compiler did not evaluate them as predicates.",
+    "profile_mapping": "profile_path is preserved verbatim and resolved only by the CORR adapter; generic core receives explicit field-scoped Profile facts.",
+    "object_schema": "All 41 legacy object paths map to generic object_schema.status=unspecified and remain unspecified_pending; no object members are inferred."
+  },
+  "fields": [
+    {
+      "canonical_path": "intake_schema_version",
+      "schema_pack_field_path": "intake_schema_version",
+      "type": "string",
+      "unit": null,
+      "allowed_values": [
+        "1.0.0"
+      ],
+      "scope_dimensions": [],
+      "target_stage": "intake",
+      "missing_behavior": "input_error",
+      "owner_confirmation_required": false,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "method.basis_sensitivity",
+      "schema_pack_field_path": "method.basis_sensitivity",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": "method.basis_sensitivity",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "method.cell_sizes_angstrom",
+      "schema_pack_field_path": "method.cell_sizes_angstrom",
+      "type": "integer_array",
+      "unit": "Å",
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": "method.cell_sizes_angstrom",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "method.che.potential_v_vs_rhe",
+      "schema_pack_field_path": "method.che.potential_v_vs_rhe",
+      "type": "integer",
+      "unit": "V vs RHE",
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": "method.che.potential_v_vs_rhe",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "method.che.temperature_K",
+      "schema_pack_field_path": "method.che.temperature_K",
+      "type": "number",
+      "unit": "K",
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": "method.che.temperature_K",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "method.cutoff_ry",
+      "schema_pack_field_path": "method.cutoff_ry",
+      "type": "integer",
+      "unit": "Ry",
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": "method.cutoff_ry",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "method.dispersion",
+      "schema_pack_field_path": "method.dispersion",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": "method.dispersion",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "method.engine",
+      "schema_pack_field_path": "method.engine",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": "method.engine",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "method.force_threshold_ev_per_angstrom",
+      "schema_pack_field_path": "method.force_threshold_ev_per_angstrom",
+      "type": "number",
+      "unit": "eV/Å",
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": "method.force_threshold_ev_per_angstrom",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "method.local_hessian.displacement_angstrom",
+      "schema_pack_field_path": "method.local_hessian.displacement_angstrom",
+      "type": "number",
+      "unit": "Å",
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": "method.local_hessian.displacement_angstrom",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "method.local_hessian.frozen_support_and_Cu13",
+      "schema_pack_field_path": "method.local_hessian.frozen_support_and_Cu13",
+      "type": "boolean",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": "method.local_hessian.frozen_support_and_Cu13",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "method.periodicity",
+      "schema_pack_field_path": "method.periodicity",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": "method.periodicity",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "method.poisson_solver",
+      "schema_pack_field_path": "method.poisson_solver",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": "method.poisson_solver",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "method.rel_cutoff_ry",
+      "schema_pack_field_path": "method.rel_cutoff_ry",
+      "type": "integer",
+      "unit": "Ry",
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": "method.rel_cutoff_ry",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "method.sccs_dielectric",
+      "schema_pack_field_path": "method.sccs_dielectric",
+      "type": "number",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": "method.sccs_dielectric",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "method.scf.geometry_optimization",
+      "schema_pack_field_path": "method.scf.geometry_optimization",
+      "type": "number",
+      "unit": "Ha",
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": "method.scf_eps_scf_ha.geometry_optimization",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "method.scf.local_hessian_force",
+      "schema_pack_field_path": "method.scf.local_hessian_force",
+      "type": "number",
+      "unit": "Ha",
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": "method.scf_eps_scf_ha.local_hessian_force",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "method.smearing_temperature_K",
+      "schema_pack_field_path": "method.smearing_temperature_K",
+      "type": "integer",
+      "unit": "K",
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": "method.smearing_temperature_K",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "method.spin_polarized",
+      "schema_pack_field_path": "method.spin_polarized",
+      "type": "boolean",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": "method.spin_polarized",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "method.xc",
+      "schema_pack_field_path": "method.xc",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "calculation",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": "method.xc",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "model_recipe.model_type",
+      "schema_pack_field_path": "model_recipe.model_type",
+      "type": "string",
+      "unit": null,
+      "allowed_values": [
+        "MOLECULE",
+        "CONFORMER",
+        "CRYSTAL",
+        "SURFACE",
+        "SLAB",
+        "ADSORPTION",
+        "INTERFACE",
+        "EXPLICIT_SOLVENT",
+        "IMPLICIT_SOLVATION_CONTEXT",
+        "TRANSITION_STATE_PATH",
+        "FINITE_CLUSTER"
+      ],
+      "scope_dimensions": [
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "model_recipe"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "model_recipe.parameters",
+      "schema_pack_field_path": "model_recipe.parameters",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "model_recipe"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "model_recipe.scientific_role",
+      "schema_pack_field_path": "model_recipe.scientific_role",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "model_recipe"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "plan_version",
+      "schema_pack_field_path": "plan_version",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "intake",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": false,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "project_id",
+      "schema_pack_field_path": "project_id",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "intake",
+      "missing_behavior": "input_error",
+      "owner_confirmation_required": false,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": "project_id",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "project.model_family",
+      "schema_pack_field_path": "project.model_family",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "selection",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "project.model_type",
+      "schema_pack_field_path": "project.model_type",
+      "type": "string",
+      "unit": null,
+      "allowed_values": [
+        "MOLECULE",
+        "CONFORMER",
+        "CRYSTAL",
+        "SURFACE",
+        "SLAB",
+        "ADSORPTION",
+        "INTERFACE",
+        "EXPLICIT_SOLVENT",
+        "IMPLICIT_SOLVATION_CONTEXT",
+        "TRANSITION_STATE_PATH",
+        "FINITE_CLUSTER"
+      ],
+      "scope_dimensions": [],
+      "target_stage": "selection",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "project.research_goal",
+      "schema_pack_field_path": "project.research_goal",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "project.scientific_role",
+      "schema_pack_field_path": "project.scientific_role",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "selection",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP1.cpus",
+      "schema_pack_field_path": "resources.WP1.cpus",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP1"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP1.gpu",
+      "schema_pack_field_path": "resources.WP1.gpu",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP1"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP1.memory_gb",
+      "schema_pack_field_path": "resources.WP1.memory_gb",
+      "type": "integer",
+      "unit": "GB",
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP1"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP1.nodes",
+      "schema_pack_field_path": "resources.WP1.nodes",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP1"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP1.partition",
+      "schema_pack_field_path": "resources.WP1.partition",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP1"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP1.threads_per_task",
+      "schema_pack_field_path": "resources.WP1.threads_per_task",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP1"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP1.walltime_minutes",
+      "schema_pack_field_path": "resources.WP1.walltime_minutes",
+      "type": "integer",
+      "unit": "min",
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP1"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP2.cpus",
+      "schema_pack_field_path": "resources.WP2.cpus",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP2"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP2.gpu",
+      "schema_pack_field_path": "resources.WP2.gpu",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP2"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP2.memory_gb",
+      "schema_pack_field_path": "resources.WP2.memory_gb",
+      "type": "integer",
+      "unit": "GB",
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP2"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP2.nodes",
+      "schema_pack_field_path": "resources.WP2.nodes",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP2"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP2.partition",
+      "schema_pack_field_path": "resources.WP2.partition",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP2"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP2.threads_per_task",
+      "schema_pack_field_path": "resources.WP2.threads_per_task",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP2"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP2.walltime_minutes",
+      "schema_pack_field_path": "resources.WP2.walltime_minutes",
+      "type": "integer",
+      "unit": "min",
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP2"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP3.cpus",
+      "schema_pack_field_path": "resources.WP3.cpus",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP3"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP3.gpu",
+      "schema_pack_field_path": "resources.WP3.gpu",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP3"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP3.memory_gb",
+      "schema_pack_field_path": "resources.WP3.memory_gb",
+      "type": "integer",
+      "unit": "GB",
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP3"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP3.nodes",
+      "schema_pack_field_path": "resources.WP3.nodes",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP3"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP3.partition",
+      "schema_pack_field_path": "resources.WP3.partition",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP3"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP3.threads_per_task",
+      "schema_pack_field_path": "resources.WP3.threads_per_task",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP3"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP3.walltime_minutes",
+      "schema_pack_field_path": "resources.WP3.walltime_minutes",
+      "type": "integer",
+      "unit": "min",
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP3"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP4.cpus",
+      "schema_pack_field_path": "resources.WP4.cpus",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP4"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP4.gpu",
+      "schema_pack_field_path": "resources.WP4.gpu",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP4"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP4.memory_gb",
+      "schema_pack_field_path": "resources.WP4.memory_gb",
+      "type": "integer",
+      "unit": "GB",
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP4"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP4.nodes",
+      "schema_pack_field_path": "resources.WP4.nodes",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP4"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP4.partition",
+      "schema_pack_field_path": "resources.WP4.partition",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP4"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP4.threads_per_task",
+      "schema_pack_field_path": "resources.WP4.threads_per_task",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP4"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP4.walltime_minutes",
+      "schema_pack_field_path": "resources.WP4.walltime_minutes",
+      "type": "integer",
+      "unit": "min",
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP4"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP5.cpus",
+      "schema_pack_field_path": "resources.WP5.cpus",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP5"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP5.gpu",
+      "schema_pack_field_path": "resources.WP5.gpu",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP5"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP5.memory_gb",
+      "schema_pack_field_path": "resources.WP5.memory_gb",
+      "type": "integer",
+      "unit": "GB",
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP5"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP5.nodes",
+      "schema_pack_field_path": "resources.WP5.nodes",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP5"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP5.partition",
+      "schema_pack_field_path": "resources.WP5.partition",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP5"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP5.threads_per_task",
+      "schema_pack_field_path": "resources.WP5.threads_per_task",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP5"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "resources.WP5.walltime_minutes",
+      "schema_pack_field_path": "resources.WP5.walltime_minutes",
+      "type": "integer",
+      "unit": "min",
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP5"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "scientific_scope.prohibited",
+      "schema_pack_field_path": "scientific_scope.prohibited",
+      "type": "string_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": "scientific_scope.prohibited",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "scientific_scope.protonation_products",
+      "schema_pack_field_path": "scientific_scope.protonation_products",
+      "type": "string_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": "scientific_scope.protonation_products",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "scientific_scope.reaction_intermediate",
+      "schema_pack_field_path": "scientific_scope.reaction_intermediate",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": "scientific_scope.reaction_intermediate",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "scientific_scope.thermodynamic_only",
+      "schema_pack_field_path": "scientific_scope.thermodynamic_only",
+      "type": "boolean",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "project"
+      ],
+      "profile_path": "scientific_scope.thermodynamic_only",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.cluster.atom_count",
+      "schema_pack_field_path": "systems.Cu-20.cluster.atom_count",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": "systems.Cu-20.cluster.atom_count",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.cluster.atom_ids",
+      "schema_pack_field_path": "systems.Cu-20.cluster.atom_ids",
+      "type": "string_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.cluster.charge",
+      "schema_pack_field_path": "systems.Cu-20.cluster.charge",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.cluster.construction_constraints",
+      "schema_pack_field_path": "systems.Cu-20.cluster.construction_constraints",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.Cu-20.cluster.coordinates_angstrom",
+      "schema_pack_field_path": "systems.Cu-20.cluster.coordinates_angstrom",
+      "type": "object",
+      "unit": "Å",
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.Cu-20.cluster.coordination_bonds",
+      "schema_pack_field_path": "systems.Cu-20.cluster.coordination_bonds",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.Cu-20.cluster.covalent_bonds",
+      "schema_pack_field_path": "systems.Cu-20.cluster.covalent_bonds",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.Cu-20.cluster.donor_atom_ids",
+      "schema_pack_field_path": "systems.Cu-20.cluster.donor_atom_ids",
+      "type": "string_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.cluster.elements",
+      "schema_pack_field_path": "systems.Cu-20.cluster.elements",
+      "type": "string_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.cluster.formal_charges",
+      "schema_pack_field_path": "systems.Cu-20.cluster.formal_charges",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.Cu-20.cluster.formula",
+      "schema_pack_field_path": "systems.Cu-20.cluster.formula",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": "systems.Cu-20.cluster.formula",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.cluster.multiplicities",
+      "schema_pack_field_path": "systems.Cu-20.cluster.multiplicities",
+      "type": "integer_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": "systems.Cu-20.cluster.multiplicities",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.cluster.spin_candidates",
+      "schema_pack_field_path": "systems.Cu-20.cluster.spin_candidates",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.Cu-20.complete_model.atom_count",
+      "schema_pack_field_path": "systems.Cu-20.complete_model.atom_count",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": "systems.Cu-20.complete_atom_count",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.complete_model.atom_ids",
+      "schema_pack_field_path": "systems.Cu-20.complete_model.atom_ids",
+      "type": "string_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.complete_model.charge",
+      "schema_pack_field_path": "systems.Cu-20.complete_model.charge",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.complete_model.construction_constraints",
+      "schema_pack_field_path": "systems.Cu-20.complete_model.construction_constraints",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.Cu-20.complete_model.coordinates_angstrom",
+      "schema_pack_field_path": "systems.Cu-20.complete_model.coordinates_angstrom",
+      "type": "object",
+      "unit": "Å",
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.Cu-20.complete_model.coordination_bonds",
+      "schema_pack_field_path": "systems.Cu-20.complete_model.coordination_bonds",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.Cu-20.complete_model.covalent_bonds",
+      "schema_pack_field_path": "systems.Cu-20.complete_model.covalent_bonds",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.Cu-20.complete_model.donor_atom_ids",
+      "schema_pack_field_path": "systems.Cu-20.complete_model.donor_atom_ids",
+      "type": "string_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.complete_model.elements",
+      "schema_pack_field_path": "systems.Cu-20.complete_model.elements",
+      "type": "string_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.complete_model.explicit_valence_electrons",
+      "schema_pack_field_path": "systems.Cu-20.complete_model.explicit_valence_electrons",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": "systems.Cu-20.explicit_valence_electrons",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.complete_model.formal_charges",
+      "schema_pack_field_path": "systems.Cu-20.complete_model.formal_charges",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.Cu-20.complete_model.formula",
+      "schema_pack_field_path": "systems.Cu-20.complete_model.formula",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": "systems.Cu-20.complete_formula",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.complete_model.multiplicities",
+      "schema_pack_field_path": "systems.Cu-20.complete_model.multiplicities",
+      "type": "integer_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": "systems.Cu-20.complete_model_multiplicities",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.complete_model.spin_candidates",
+      "schema_pack_field_path": "systems.Cu-20.complete_model.spin_candidates",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.Cu-20.construction.element",
+      "schema_pack_field_path": "systems.Cu-20.construction.element",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.construction.lattice_constant_angstrom",
+      "schema_pack_field_path": "systems.Cu-20.construction.lattice_constant_angstrom",
+      "type": "number",
+      "unit": "Å",
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.construction.model_type",
+      "schema_pack_field_path": "systems.Cu-20.construction.model_type",
+      "type": "string",
+      "unit": null,
+      "allowed_values": [
+        "FINITE_CLUSTER",
+        "CRYSTAL",
+        "SURFACE",
+        "ADSORPTION"
+      ],
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.construction.shape",
+      "schema_pack_field_path": "systems.Cu-20.construction.shape",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.construction.shape_parameters",
+      "schema_pack_field_path": "systems.Cu-20.construction.shape_parameters",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.Cu-20.construction.vacuum_angstrom",
+      "schema_pack_field_path": "systems.Cu-20.construction.vacuum_angstrom",
+      "type": "number",
+      "unit": "Å",
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.support.atom_count",
+      "schema_pack_field_path": "systems.Cu-20.support.atom_count",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": "systems.Cu-20.support_atom_count",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.support.atom_ids",
+      "schema_pack_field_path": "systems.Cu-20.support.atom_ids",
+      "type": "string_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.support.charge",
+      "schema_pack_field_path": "systems.Cu-20.support.charge",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.support.construction_constraints",
+      "schema_pack_field_path": "systems.Cu-20.support.construction_constraints",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.Cu-20.support.coordinates_angstrom",
+      "schema_pack_field_path": "systems.Cu-20.support.coordinates_angstrom",
+      "type": "object",
+      "unit": "Å",
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.Cu-20.support.coordination_bonds",
+      "schema_pack_field_path": "systems.Cu-20.support.coordination_bonds",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.Cu-20.support.covalent_bonds",
+      "schema_pack_field_path": "systems.Cu-20.support.covalent_bonds",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.Cu-20.support.donor_atom_ids",
+      "schema_pack_field_path": "systems.Cu-20.support.donor_atom_ids",
+      "type": "string_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.support.elements",
+      "schema_pack_field_path": "systems.Cu-20.support.elements",
+      "type": "string_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.support.formal_charges",
+      "schema_pack_field_path": "systems.Cu-20.support.formal_charges",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.Cu-20.support.formula",
+      "schema_pack_field_path": "systems.Cu-20.support.formula",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": "systems.Cu-20.support_motif",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.support.multiplicities",
+      "schema_pack_field_path": "systems.Cu-20.support.multiplicities",
+      "type": "integer_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": "systems.Cu-20.support_multiplicities",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.Cu-20.support.spin_candidates",
+      "schema_pack_field_path": "systems.Cu-20.support.spin_candidates",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.Cu-20.system_id",
+      "schema_pack_field_path": "systems.Cu-20.system_id",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": false,
+      "applicability_tags": [
+        "system:Cu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.cluster.atom_ids",
+      "schema_pack_field_path": "systems.SnCu-20.cluster.atom_ids",
+      "type": "string_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.cluster.charge",
+      "schema_pack_field_path": "systems.SnCu-20.cluster.charge",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.cluster.construction_constraints",
+      "schema_pack_field_path": "systems.SnCu-20.cluster.construction_constraints",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.SnCu-20.cluster.coordinates_angstrom",
+      "schema_pack_field_path": "systems.SnCu-20.cluster.coordinates_angstrom",
+      "type": "object",
+      "unit": "Å",
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.SnCu-20.cluster.coordination_bonds",
+      "schema_pack_field_path": "systems.SnCu-20.cluster.coordination_bonds",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.SnCu-20.cluster.covalent_bonds",
+      "schema_pack_field_path": "systems.SnCu-20.cluster.covalent_bonds",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.SnCu-20.cluster.donor_atom_ids",
+      "schema_pack_field_path": "systems.SnCu-20.cluster.donor_atom_ids",
+      "type": "string_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.cluster.elements",
+      "schema_pack_field_path": "systems.SnCu-20.cluster.elements",
+      "type": "string_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.cluster.formal_charges",
+      "schema_pack_field_path": "systems.SnCu-20.cluster.formal_charges",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.SnCu-20.cluster.spin_candidates",
+      "schema_pack_field_path": "systems.SnCu-20.cluster.spin_candidates",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.SnCu-20.complete_model.atom_count",
+      "schema_pack_field_path": "systems.SnCu-20.complete_model.atom_count",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": "systems.SnCu-20.complete_atom_count",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.complete_model.atom_ids",
+      "schema_pack_field_path": "systems.SnCu-20.complete_model.atom_ids",
+      "type": "string_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.complete_model.charge",
+      "schema_pack_field_path": "systems.SnCu-20.complete_model.charge",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.complete_model.conditional_multiplicity",
+      "schema_pack_field_path": "systems.SnCu-20.complete_model.conditional_multiplicity",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": "systems.SnCu-20.conditional_complete_model_multiplicity",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.complete_model.construction_constraints",
+      "schema_pack_field_path": "systems.SnCu-20.complete_model.construction_constraints",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.SnCu-20.complete_model.coordinates_angstrom",
+      "schema_pack_field_path": "systems.SnCu-20.complete_model.coordinates_angstrom",
+      "type": "object",
+      "unit": "Å",
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.SnCu-20.complete_model.coordination_bonds",
+      "schema_pack_field_path": "systems.SnCu-20.complete_model.coordination_bonds",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.SnCu-20.complete_model.covalent_bonds",
+      "schema_pack_field_path": "systems.SnCu-20.complete_model.covalent_bonds",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.SnCu-20.complete_model.donor_atom_ids",
+      "schema_pack_field_path": "systems.SnCu-20.complete_model.donor_atom_ids",
+      "type": "string_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.complete_model.elements",
+      "schema_pack_field_path": "systems.SnCu-20.complete_model.elements",
+      "type": "string_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.complete_model.explicit_valence_electrons",
+      "schema_pack_field_path": "systems.SnCu-20.complete_model.explicit_valence_electrons",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": "systems.SnCu-20.explicit_valence_electrons",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.complete_model.formal_charges",
+      "schema_pack_field_path": "systems.SnCu-20.complete_model.formal_charges",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.SnCu-20.complete_model.formula",
+      "schema_pack_field_path": "systems.SnCu-20.complete_model.formula",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": "systems.SnCu-20.complete_formula",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.complete_model.multiplicities",
+      "schema_pack_field_path": "systems.SnCu-20.complete_model.multiplicities",
+      "type": "integer_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": "systems.SnCu-20.complete_model_multiplicities",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.complete_model.spin_candidates",
+      "schema_pack_field_path": "systems.SnCu-20.complete_model.spin_candidates",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.SnCu-20.construction.element",
+      "schema_pack_field_path": "systems.SnCu-20.construction.element",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.construction.lattice_constant_angstrom",
+      "schema_pack_field_path": "systems.SnCu-20.construction.lattice_constant_angstrom",
+      "type": "number",
+      "unit": "Å",
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.construction.model_type",
+      "schema_pack_field_path": "systems.SnCu-20.construction.model_type",
+      "type": "string",
+      "unit": null,
+      "allowed_values": [
+        "FINITE_CLUSTER",
+        "CRYSTAL",
+        "SURFACE",
+        "ADSORPTION"
+      ],
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.construction.shape",
+      "schema_pack_field_path": "systems.SnCu-20.construction.shape",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.construction.shape_parameters",
+      "schema_pack_field_path": "systems.SnCu-20.construction.shape_parameters",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.SnCu-20.construction.vacuum_angstrom",
+      "schema_pack_field_path": "systems.SnCu-20.construction.vacuum_angstrom",
+      "type": "number",
+      "unit": "Å",
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.support.atom_count",
+      "schema_pack_field_path": "systems.SnCu-20.support.atom_count",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": "systems.SnCu-20.support_atom_count",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.support.atom_ids",
+      "schema_pack_field_path": "systems.SnCu-20.support.atom_ids",
+      "type": "string_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.support.charge",
+      "schema_pack_field_path": "systems.SnCu-20.support.charge",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.support.construction_constraints",
+      "schema_pack_field_path": "systems.SnCu-20.support.construction_constraints",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.SnCu-20.support.coordinates_angstrom",
+      "schema_pack_field_path": "systems.SnCu-20.support.coordinates_angstrom",
+      "type": "object",
+      "unit": "Å",
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.SnCu-20.support.coordination_bonds",
+      "schema_pack_field_path": "systems.SnCu-20.support.coordination_bonds",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.SnCu-20.support.covalent_bonds",
+      "schema_pack_field_path": "systems.SnCu-20.support.covalent_bonds",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.SnCu-20.support.donor_atom_ids",
+      "schema_pack_field_path": "systems.SnCu-20.support.donor_atom_ids",
+      "type": "string_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.support.elements",
+      "schema_pack_field_path": "systems.SnCu-20.support.elements",
+      "type": "string_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.support.formal_charges",
+      "schema_pack_field_path": "systems.SnCu-20.support.formal_charges",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.SnCu-20.support.formula",
+      "schema_pack_field_path": "systems.SnCu-20.support.formula",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": "systems.SnCu-20.support_motif",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.support.multiplicities",
+      "schema_pack_field_path": "systems.SnCu-20.support.multiplicities",
+      "type": "integer_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": "systems.SnCu-20.support_multiplicities",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "systems.SnCu-20.support.spin_candidates",
+      "schema_pack_field_path": "systems.SnCu-20.support.spin_candidates",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "systems.SnCu-20.system_id",
+      "schema_pack_field_path": "systems.SnCu-20.system_id",
+      "type": "string",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "system_id",
+        "model_id"
+      ],
+      "target_stage": "selection",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": false,
+      "applicability_tags": [
+        "system:SnCu-20"
+      ],
+      "profile_path": null,
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "tasks.unscoped.adsorbate_atom_counts_per_catalyst",
+      "schema_pack_field_path": "tasks.unscoped.adsorbate_atom_counts_per_catalyst",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:unscoped"
+      ],
+      "profile_path": null,
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "tasks.WP1.isolated_fragment_spin_candidate_count",
+      "schema_pack_field_path": "tasks.WP1.isolated_fragment_spin_candidate_count",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP1"
+      ],
+      "profile_path": "tasks.WP1.isolated_fragment_spin_candidate_count",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "tasks.WP1.isolated_fragment_spin_candidates.Cu13",
+      "schema_pack_field_path": "tasks.WP1.isolated_fragment_spin_candidates.Cu13",
+      "type": "integer_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP1"
+      ],
+      "profile_path": "tasks.WP1.isolated_fragment_spin_candidates.Cu13",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "tasks.WP1.isolated_fragment_spin_candidates.Cu20_support",
+      "schema_pack_field_path": "tasks.WP1.isolated_fragment_spin_candidates.Cu20_support",
+      "type": "integer_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP1"
+      ],
+      "profile_path": "tasks.WP1.isolated_fragment_spin_candidates.Cu20_support",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "tasks.WP1.isolated_fragment_spin_candidates.SnCu20_support",
+      "schema_pack_field_path": "tasks.WP1.isolated_fragment_spin_candidates.SnCu20_support",
+      "type": "integer_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP1"
+      ],
+      "profile_path": "tasks.WP1.isolated_fragment_spin_candidates.SnCu20_support",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "tasks.WP1.mace_fmax_ev_per_angstrom",
+      "schema_pack_field_path": "tasks.WP1.mace_fmax_ev_per_angstrom",
+      "type": "number",
+      "unit": "eV/Å",
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP1"
+      ],
+      "profile_path": "tasks.WP1.mace_fmax_ev_per_angstrom",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "tasks.WP1.orientation_count",
+      "schema_pack_field_path": "tasks.WP1.orientation_count",
+      "type": "integer",
+      "unit": "orientations",
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP1"
+      ],
+      "profile_path": "tasks.WP1.support_cluster_docking_orientation_count",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "tasks.WP1.orientation_scope",
+      "schema_pack_field_path": "tasks.WP1.orientation_scope",
+      "type": "string",
+      "unit": null,
+      "allowed_values": [
+        "per_catalyst",
+        "across_both_systems"
+      ],
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP1"
+      ],
+      "profile_path": "tasks.WP1.orientation_scope",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "tasks.WP1.retained_structurally_distinct_candidates_per_catalyst",
+      "schema_pack_field_path": "tasks.WP1.retained_structurally_distinct_candidates_per_catalyst",
+      "type": "object",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP1"
+      ],
+      "profile_path": "tasks.WP1.retained_structurally_distinct_candidates_per_catalyst",
+      "schema_status": "unspecified_pending",
+      "schema_source": null,
+      "schema_note": "No authoritative member schema was established from existing repository contracts in this integration audit; preserve supplied TOML object as pending, not validated scientific structure."
+    },
+    {
+      "canonical_path": "tasks.WP1.summary_fragment_single_point_count",
+      "schema_pack_field_path": "tasks.WP1.summary_fragment_single_point_count",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP1"
+      ],
+      "profile_path": "tasks.WP1.summary_fragment_single_point_count",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "tasks.WP2.cell_sizes_angstrom",
+      "schema_pack_field_path": "tasks.WP2.cell_sizes_angstrom",
+      "type": "integer_array",
+      "unit": "Å",
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP2"
+      ],
+      "profile_path": "tasks.WP2.cell_sizes_angstrom",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "tasks.WP2.representative_sncu20_models",
+      "schema_pack_field_path": "tasks.WP2.representative_sncu20_models",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP2"
+      ],
+      "profile_path": "tasks.WP2.representative_sncu20_models",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "tasks.WP3.gas_references",
+      "schema_pack_field_path": "tasks.WP3.gas_references",
+      "type": "string_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP3"
+      ],
+      "profile_path": "tasks.WP3.gas_references",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "tasks.WP3.hcco_candidates_per_catalyst",
+      "schema_pack_field_path": "tasks.WP3.hcco_candidates_per_catalyst",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP3"
+      ],
+      "profile_path": "tasks.WP3.hcco_candidates_per_catalyst",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "tasks.WP3.protonation_products_per_catalyst",
+      "schema_pack_field_path": "tasks.WP3.protonation_products_per_catalyst",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP3"
+      ],
+      "profile_path": "tasks.WP3.protonation_products_per_catalyst",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "tasks.WP4.adsorbate_atom_counts_per_catalyst",
+      "schema_pack_field_path": "tasks.WP4.adsorbate_atom_counts_per_catalyst",
+      "type": "integer_array",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP4"
+      ],
+      "profile_path": "tasks.WP4.adsorbate_atom_counts_per_catalyst",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "tasks.WP4.adsorbed_state_hessians",
+      "schema_pack_field_path": "tasks.WP4.adsorbed_state_hessians",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP4"
+      ],
+      "profile_path": "tasks.WP4.adsorbed_state_hessians",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "tasks.WP4.total_force_evaluations",
+      "schema_pack_field_path": "tasks.WP4.total_force_evaluations",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP4"
+      ],
+      "profile_path": "tasks.WP4.total_force_evaluations",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "tasks.WP5.optional_alternative_sn_coordination_models_max",
+      "schema_pack_field_path": "tasks.WP5.optional_alternative_sn_coordination_models_max",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP5"
+      ],
+      "profile_path": "tasks.WP5.optional_alternative_sn_coordination_models_max",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "tasks.WP5.sccs_single_points",
+      "schema_pack_field_path": "tasks.WP5.sccs_single_points",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP5"
+      ],
+      "profile_path": "tasks.WP5.sccs_single_points",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "tasks.WP5.tzv2p_single_points",
+      "schema_pack_field_path": "tasks.WP5.tzv2p_single_points",
+      "type": "integer",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [
+        "work_package"
+      ],
+      "target_stage": "planning",
+      "missing_behavior": "pending",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "work_package:WP5"
+      ],
+      "profile_path": "tasks.WP5.tzv2p_single_points",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "topology_requirements.explicit_3d_construction_constraints",
+      "schema_pack_field_path": "topology_requirements.explicit_3d_construction_constraints",
+      "type": "boolean",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "model_construction"
+      ],
+      "profile_path": "topology_requirements.explicit_3d_construction_constraints",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "topology_requirements.explicit_atom_ids",
+      "schema_pack_field_path": "topology_requirements.explicit_atom_ids",
+      "type": "boolean",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "model_construction"
+      ],
+      "profile_path": "topology_requirements.explicit_atom_ids",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "topology_requirements.explicit_coordination_bonds",
+      "schema_pack_field_path": "topology_requirements.explicit_coordination_bonds",
+      "type": "boolean",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "model_construction"
+      ],
+      "profile_path": "topology_requirements.explicit_coordination_bonds",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "topology_requirements.explicit_covalent_bonds_and_orders",
+      "schema_pack_field_path": "topology_requirements.explicit_covalent_bonds_and_orders",
+      "type": "boolean",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "model_construction"
+      ],
+      "profile_path": "topology_requirements.explicit_covalent_bonds_and_orders",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "topology_requirements.explicit_donor_atoms",
+      "schema_pack_field_path": "topology_requirements.explicit_donor_atoms",
+      "type": "boolean",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "model_construction"
+      ],
+      "profile_path": "topology_requirements.explicit_donor_atoms",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "topology_requirements.explicit_elements",
+      "schema_pack_field_path": "topology_requirements.explicit_elements",
+      "type": "boolean",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "model_construction"
+      ],
+      "profile_path": "topology_requirements.explicit_elements",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "topology_requirements.explicit_formal_charges",
+      "schema_pack_field_path": "topology_requirements.explicit_formal_charges",
+      "type": "boolean",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "model_construction"
+      ],
+      "profile_path": "topology_requirements.explicit_formal_charges",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "topology_requirements.explicit_spin_candidates",
+      "schema_pack_field_path": "topology_requirements.explicit_spin_candidates",
+      "type": "boolean",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "model_construction"
+      ],
+      "profile_path": "topology_requirements.explicit_spin_candidates",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    },
+    {
+      "canonical_path": "topology_requirements.formula_alone_is_insufficient",
+      "schema_pack_field_path": "topology_requirements.formula_alone_is_insufficient",
+      "type": "boolean",
+      "unit": null,
+      "allowed_values": null,
+      "scope_dimensions": [],
+      "target_stage": "construction",
+      "missing_behavior": "stage_blocker",
+      "owner_confirmation_required": true,
+      "applicability_tags": [
+        "model_construction"
+      ],
+      "profile_path": "topology_requirements.formula_alone_is_insufficient",
+      "schema_status": null,
+      "schema_source": null,
+      "schema_note": null
+    }
+  ]
+}
