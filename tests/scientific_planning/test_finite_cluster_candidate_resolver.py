@@ -83,7 +83,8 @@ def _reseal_candidate_set(candidate_set: dict[str, Any]):
 def _fixture(*, explicit_shape: bool = False):
     formula_ref = _evidence("evidence-cu13-formula", line="line=281")
     shape_ref = _evidence("evidence-cu13-shape", source_type="document", line="paragraph=17")
-    refs = [formula_ref, shape_ref] if explicit_shape else [formula_ref]
+    slot_ref = _evidence("evidence-cu13-open-parameter", source_type="document", line="paragraph=22")
+    refs = [formula_ref, shape_ref] if explicit_shape else [formula_ref, slot_ref]
 
     intent_body = {
         "schema_version": "1.0.0",
@@ -152,7 +153,7 @@ def _fixture(*, explicit_shape: bool = False):
             "field_path": "shape",
             "status": "MISSING",
             "reason": "No source-backed shape claim distinguishes the synthetic candidates.",
-            "evidence_ids": [],
+            "evidence_ids": [slot_ref["evidence_id"]],
             "required_to_proceed": True,
         }],
         "decision_record_refs": [],
@@ -330,6 +331,10 @@ def _subset_provider(request, *, timeout_seconds):
     )
     assert all("coordinates" not in repr(item).casefold() for item in request["candidate_descriptions"])
     assert request["source_backed_evidence"]
+    assert any(
+        row["evidence_ref"]["evidence_id"] == "evidence-cu13-open-parameter"
+        for row in request["source_backed_evidence"]
+    )
     # Rank only the last item. The adapter must retain and append all omitted IDs.
     ranked = [ids[-1]]
     return {
