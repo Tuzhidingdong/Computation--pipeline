@@ -243,6 +243,16 @@ def _contract(recipe: Mapping[str, Any]) -> tuple[dict[str, Any] | None, list[st
                 errors.append("selected candidate must contain exactly 13 Cu atoms")
             if selected_candidate.get("count_probe", {}).get("coordinates_exported") is not False:
                 errors.append("count-only candidate coordinates must not be treated as the physical seed")
+        candidate_refs = candidate_set.get("source_evidence_refs")
+        if not isinstance(candidate_refs, list) or not candidate_refs:
+            errors.append("candidate set must retain a non-empty source_evidence_refs collection")
+        else:
+            for index, raw_ref in enumerate(candidate_refs):
+                candidate_ref, candidate_error = _evidence_ref(raw_ref, f"geometry_candidate_set.source_evidence_refs[{index}]")
+                if candidate_error:
+                    errors.append(candidate_error)
+                elif candidate_ref and validated_refs.get(candidate_ref["evidence_id"]) != candidate_ref:
+                    errors.append(f"candidate-set EvidenceRef {candidate_ref['evidence_id']!r} is not preserved unchanged in source_evidence_refs")
         source_composition = candidate_set.get("source_composition")
         if isinstance(source_composition, Mapping):
             formula_ref, formula_error = _evidence_ref(
