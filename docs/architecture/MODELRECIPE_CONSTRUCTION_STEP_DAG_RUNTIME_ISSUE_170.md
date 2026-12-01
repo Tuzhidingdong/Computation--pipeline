@@ -1,8 +1,8 @@
 # ModelRecipe v1.1 construction-step DAG runtime — Issue #170
 
-**Status:** additive runtime port on the #167 integration line. The ModelRecipe entrypoint hook is documented for the final integrator because its adapter file is owned by another lane.
+**Status:** additive runtime port stacked on the #169 validator integration. The final v1.1 adapter dispatch is owned by the downstream #171 lifecycle integration.
 **Frozen starting commit:** `b06621fda3ba43f0ea53b0e09435988fb1efbab8`
-**Parent PR / target branch:** #167 — `feat/owner-intake-finite-cluster-bridge-20261201`
+**Upstream:** PR #167 (Owner Intake) → PR #174 / Issue #169 (Validator); this PR is based on `integration/structure-providers-validators-20261201`.
 **Delivery branch:** `integration/modelrecipe-construction-dag-20261201`
 **Source runtime:** PR #88 / Issue #82 at `6a68962d5a3745c874011f3a9b1214a3f37793a7`
 
@@ -29,7 +29,7 @@ Provider descriptors on this baseline still mark the fragment-first assembly/sea
 
 ### #115 validators
 
-The frozen `b06621f` tree does **not** contain `pipeline_contracts/scientific_planning/structure_validators.py` (the path is absent on this commit). The seven public validator callables exist on the separate PR #115 head, not on this frozen parent baseline:
+The immutable historical starting tree `b06621f` did not contain `pipeline_contracts/scientific_planning/structure_validators.py`. This delivery is now stacked on PR #174 / Issue #169, which supplies the seven public validator callables and their existing ModelPluginRegistry registrations:
 
 - `validate_source_structure_provenance`
 - `validate_fragment_atom_provenance`
@@ -39,7 +39,7 @@ The frozen `b06621f` tree does **not** contain `pipeline_contracts/scientific_pl
 - `validate_geometry_report_lineage`
 - `validate_topology_report_lineage`
 
-The dispatcher lazily requires that public module and all seven callables. If #115 has not been integrated onto the target line, it returns `IMPLEMENTATION_GAP / PUBLIC_VALIDATOR_CONTRACT_UNAVAILABLE` before creating the output directory or invoking a provider. It does not cherry-pick or duplicate validator code, and it does not modify the Registry. The synthetic runner seam is private and test-only; those tests are not represented as real provider/validator integration.
+On the stacked PR #174 base, production dispatch resolves those existing callables. If a later checkout is missing any part of the public contract, it returns `IMPLEMENTATION_GAP / PUBLIC_VALIDATOR_CONTRACT_UNAVAILABLE` before creating the output directory or invoking a provider. The regression simulates that missing contract explicitly; it no longer assumes the current target branch lacks #169. It does not cherry-pick or duplicate validator code.
 
 Provider execution also requires an explicit `outputs: {output_name: output_record}` mapping that matches the Recipe's declared output contract. The dispatcher does not infer typed outputs from arbitrary artifact lists or guessed filenames.
 
@@ -71,18 +71,11 @@ The adapter verifies both report digests against the persisted JSON: raw report 
 
 The immutable step receipt stores the original report object alongside the typed report output, so a valid cached DAG re-entry restores the same report references. The outer `validation_report_collection` output is a typed wrapper; the underlying #169 report file and its immutable digests remain untouched. The #171 ProjectLifecycle consumer may independently reopen/hash those report files and enforce the Geometry + Topology PASS pair for the exact registered candidate Artifact.
 
-## 6. Final entrypoint hook — intentionally not applied here
+## 6. Final adapter dispatch — owned by downstream Issue #171
 
-`structure_generation_adapter.py` is owned by another integration lane and is deliberately left untouched. The final integrator must add the following immediately after the existing `model_recipe` Mapping validation in `execute_model_recipe()`, before `_recipe_sha()` or the legacy v1.0 `_preflight()` call:
+The existing `structure_generation_adapter.execute_model_recipe()` already detects ModelRecipe v1.1 before the v1.0 sequential preflight. The #171 lifecycle integration redirects that early branch to the public `model_recipe_dag_dispatch.execute_model_recipe_v11_dag()` entrypoint, passing caller-owned external inputs and Calculator bindings separately from the JSON ModelRecipe. This reuses the adapter's established public boundary while ensuring that the #169 Geometry/Topology report objects are preserved unchanged in `candidate_structures[].independent_validation_reports`.
 
-```python
-from .model_recipe_dag_dispatch import execute_model_recipe_v11_dag
-
-if model_recipe.get("schema_version") == "1.1.0" and model_recipe.get("construction_steps"):
-    return execute_model_recipe_v11_dag(model_recipe, output_dir=output_dir)
-```
-
-This early dispatch makes v1.1 construction steps exclusive to the DAG executor and prohibits silent fall-through into the v1.0 sequential Builder loop. No changes are made here to the adapter, CLI, ProjectPipeline or ProjectLifecycle files.
+The adapter hook is intentionally completed in the downstream #171 PR rather than modifying it in this DAG-only PR. There must be no silent fall-through to the v1.0 sequential Builder loop.
 
 ## 7. Acceptance and scientific boundary
 
