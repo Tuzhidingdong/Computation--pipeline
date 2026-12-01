@@ -1,0 +1,395 @@
+{
+  "issue": "Tuzhidingdong/Computation--pipeline#219",
+  "role": "local Windows tester-only downstream continuation of the verified #206 Cu13 structure; no Builder re-run, no Owner decision",
+  "verdict": "INPUTS_REVERIFIED_NEW_RUN_CREATED_FIRST_BLOCKER_AT_CANDIDATE_BOUND_SELECTION_EVIDENCE_REVIEW_AND_PLANNER_REACHED_PENDING_OWNER_DECISION_GATE",
+  "code": {
+    "combined_head": "0584677a587c92093af164773571178fa2048220",
+    "deps": {
+      "ase": "3.30.0",
+      "jsonschema": "4.26.0",
+      "numpy": "2.5.5",
+      "pymatgen": "2026.10.24"
+    },
+    "merge_graph": [
+      "0584677 Merge commit '241fbab453b19f0de62015f002be8b40fafea6b2' into HEAD",
+      "943d073 Merge commit '41549b6834c213756d0d7666d8f5c931f7c2d7fd' into HEAD",
+      "a589407 Record exact #186/#187 + #179/#195 integration graph for Issue #212",
+      "a231a7d Merge PR #179 Lifecycle and PR #195 Cu13 Builder exact heads for Issue #212 integration"
+    ],
+    "pins": {
+      "pr214": "86cbeb61f43256b896fb20627fa29459f56168be",
+      "pr215": "41549b6834c213756d0d7666d8f5c931f7c2d7fd",
+      "pr216": "241fbab453b19f0de62015f002be8b40fafea6b2"
+    },
+    "python_version": "3.12.4 | packaged by Anaconda, Inc. | (main, Jun 18 2024, 15:03:56) [MSC v.1929 64 bit (AMD64)]",
+    "sys_executable": "<WORKSPACE>\\outputs\\cp_issue219_20261201\\venv\\Scripts\\python.exe",
+    "worktree": "<TEMP>/opencode/cp219_wt",
+    "worktree_status_short": ""
+  },
+  "sources": {
+    "docx_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+    "docx_sha_matches": true,
+    "docx_size": 331499,
+    "pdf_sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
+    "pdf_sha_matches": true,
+    "pdf_size": 2435597,
+    "toml_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+    "toml_sha_matches": true
+  },
+  "artifact_reverification": {
+    "candidate_membership": 1,
+    "candidate_set_id": "finite-cluster-set-4861501e1718c42d3adc",
+    "candidate_set_id_matches": true,
+    "candidate_set_official_validation": "PASS (official schema + fingerprint)",
+    "candidate_set_sha256": "4861501e1718c42d3adc94991ceeea54a6276fb15a49e5cf8b5f917869301be6",
+    "candidate_set_sha_matches": true,
+    "candidate_sha256": "acbde1b1ec16076e32215599afe86ae201649f32ef3b810385db4c58206c8e23",
+    "candidate_sha_matches": true,
+    "old_run_readonly": {
+      "inventory_matches": true,
+      "inventory_record_sha256": "db903fb265cd4a9c07e38fe5e8054321e9f91cd23f99e6610feb4cd5c7bd4198",
+      "manifest_matches": true,
+      "manifest_sha256": "5260448de0f09955e5621bfa15e46c2674ed10f4418db9111f2fd9ebe6598b17",
+      "run_id": "project-df70061a019647ea",
+      "selection_matches": true,
+      "selection_record_sha256": "1b41cc69572f0011719bf2b08ed672e823ee4f8652de88b946a805493ce5274a"
+    },
+    "structure_exists": true,
+    "structure_sha256": "e51b5231dd4a2853d78c457c4c036f2bf4b16e86b883a61763daf5d74e4a857c",
+    "structure_sha_matches": true,
+    "structure_size": 6610,
+    "structure_size_matches": true,
+    "validator_receipt_binds_structure": null,
+    "validator_receipt_output_sha256": null,
+    "validator_receipt_run_id": null,
+    "validator_receipt_run_matches_old_run": false,
+    "validator_receipt_sha256": "bf076353a5d43851df5e16d2d46e14bf6d408c6830421a00d000da9360c1cffa",
+    "validator_receipt_sha_matches": true,
+    "validator_receipt_status": "PASS"
+  },
+  "custody": {
+    "integration": {
+      "api_commit": "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11",
+      "api_repository": "Tuzhidingdong/Data_analysis",
+      "expected_commit": "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11",
+      "module_origins": {
+        "data_analysis.artifact_store": "<USERPROFILE>\\AppData\\Local\\Temp\\opencode\\da_pinned_wt\\src\\data_analysis\\artifact_store.py",
+        "data_analysis.register": "<USERPROFILE>\\AppData\\Local\\Temp\\opencode\\da_pinned_wt\\src\\data_analysis\\register.py"
+      },
+      "status": "AVAILABLE"
+    },
+    "primary_source": {
+      "artifact_id": null,
+      "retained_in_old_run": "<WORKSPACE>\\outputs\\cp_issue206_20261201\\runs\\project_runs\\project-df70061a019647ea\\source\\<OWNER_INTAKE_TOML>",
+      "retained_matches_toml_bytes": true,
+      "retained_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+      "source_type": "owner_intake",
+      "source_uri": "<OWNER_INTAKE_TOML>",
+      "toml_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48"
+    },
+    "resolutions": [
+      {
+        "artifact_id": "ART-E438DC49CFF44C83",
+        "custody_class": "original_as_received",
+        "expected_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+        "label": "frozen_rev1_docx",
+        "resolved_basename": "CORR_DFT_Computational_Plan_v4.1_Frozen_Rev1.docx",
+        "resolved_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+        "resolved_size": 331499,
+        "run_binding_note": "custody-verified external Artifact; not declared in any Project Run Manifest evidence_sources (no official entry attaches secondary sources to an owner-intake Run)",
+        "run_bound": false,
+        "sha_matches": true,
+        "size_matches": true,
+        "source_class": "literature_document",
+        "stored_relative_path": "data/original_received/BATCH-20261201T081724Z-678325ED/CORR_DFT_Computational_Plan_v4.1_Frozen_Rev1.docx"
+      },
+      {
+        "artifact_id": "ART-3B045D7D61BA4FBB",
+        "custody_class": "original_as_received",
+        "expected_sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
+        "label": "chalmers_literature_pdf",
+        "resolved_basename": "chalmers_239149.pdf",
+        "resolved_sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
+        "resolved_size": 2435597,
+        "run_binding_note": "custody-verified external Artifact; not declared in any Project Run Manifest evidence_sources (no official entry attaches secondary sources to an owner-intake Run)",
+        "run_bound": false,
+        "sha_matches": true,
+        "size_matches": true,
+        "source_class": "literature_document",
+        "stored_relative_path": "data/original_received/BATCH-20261201T081724Z-5DAA93E8/chalmers_239149.pdf"
+      }
+    ]
+  },
+  "new_run": {
+    "inventory": {
+      "cluster_target_ids": [
+        "target-cluster-321ffd8734"
+      ],
+      "inventory_sha256": "2dbc6dcc6e5ad721e9b2284b131e0cb10f169187dd90fe4cb2337b5b59e3d0fb",
+      "provenance_frozen_docx_sha256": null,
+      "provenance_source_type": "owner_intake",
+      "status": "INVENTORY_READY",
+      "target_count": 12
+    },
+    "manifest_file_sha256": "5260448de0f09955e5621bfa15e46c2674ed10f4418db9111f2fd9ebe6598b17",
+    "manifest_has_evidence_sources": false,
+    "project_run_id": "project-6ffc30faa1e141e2",
+    "status": "RUNNING",
+    "toml_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48"
+  },
+  "candidate_bound_selection": {
+    "candidate_set_evidence_ref_ids": [
+      "docx-art-e438dc49cff44c83-paragraph-17",
+      "intake-field-3848c59e4486b4e3599d"
+    ],
+    "error": "CandidateSet EvidenceRef is not retained unchanged by selected Inventory target",
+    "error_type": "ValueError",
+    "gate_rule": "every EvidenceRef in CandidateSet.source_evidence_refs must be retained unchanged by the selected Inventory target's source_evidence_refs (exact dict equality)",
+    "inventory_target_evidence_ref_ids": [
+      "intake-field-3848c59e4486b4e3599d",
+      "intake-field-8fe8eb58a13847b42ce8",
+      "intake-field-abd424699ba301ddd530",
+      "intake-field-b2edd68ee9a26a857031"
+    ],
+    "missing_on_target": [
+      "docx-art-e438dc49cff44c83-paragraph-17"
+    ],
+    "source_location": "pipeline_contracts/scientific_planning/structure_inventory.py:954 create_selection_record",
+    "status": "BLOCKED",
+    "target_source_record_paths": [
+      "project_profile.systems.Cu-20.cluster",
+      "model_requirements:claims[26]",
+      "model_requirements:claims[27]",
+      "model_requirements:claims[28]",
+      "model_requirements:claims[29]"
+    ]
+  },
+  "target_only_selection": {
+    "artifact_registered": false,
+    "builder_invoked": false,
+    "candidate_selection_status": "NOT_SELECTED",
+    "mode": "SPECIFIED",
+    "scientific_approval": "NOT_GRANTED_BY_SCOPE_SELECTION",
+    "selected_by": "local-qa-tester-issue219",
+    "selected_target_ids": [
+      "target-cluster-321ffd8734"
+    ],
+    "selection_revision": 1,
+    "selection_sha256": "7a91aca38d6aadbbde8d22c93d7f5d979c7982cc11723a167117d35e8e4c37fe",
+    "status": "SELECTION_RECORDED"
+  },
+  "evidence_review": {
+    "blocker_category_counts": {
+      "OWNER_CONFIRMATION_REQUIRED": 331,
+      "SCIENTIFIC_DECISION_REQUIRED": 105,
+      "SOURCE_BACKED_FACT": 212,
+      "SOURCE_CONFLICT": 13,
+      "SOURCE_EVIDENCE_MISSING": 412
+    },
+    "blocker_total": 1073,
+    "calculation_plan_created": false,
+    "no_artifact_registered": true,
+    "no_builder_invoked": true,
+    "owner_confirmation_fields": [
+      "intake_source.identity",
+      "project.plan_version",
+      "tasks.WP1.isolated_fragment_spin_candidate_count",
+      "tasks.WP1.orientation_scope",
+      "profile_overlay.values.description",
+      "profile_overlay.values.known_blockers",
+      "profile_overlay.values.method",
+      "profile_overlay.values.project_id",
+      "profile_overlay.values.schema_version",
+      "profile_overlay.values.scientific_scope",
+      "profile_overlay.values.systems",
+      "profile_overlay.values.tasks",
+      "profile_overlay.values.topology_requirements",
+      "intake_schema_version",
+      "method.basis_sensitivity",
+      "method.cell_sizes_angstrom",
+      "method.che.potential_v_vs_rhe",
+      "method.che.temperature_K",
+      "method.cutoff_ry",
+      "method.dispersion"
+    ],
+    "package_id": "evidence-review-0014433a598fb797ed7e",
+    "package_sha256": "ba3625c320bababc80428f63216d050d84977bcea68760ae8fdf9719d56b4184",
+    "status": "EVIDENCE_REVIEW_BLOCKED",
+    "workflow_created": false
+  },
+  "planner": {
+    "decision_proposals": 0,
+    "decision_records": 0,
+    "evidence_gaps": [
+      {
+        "code": "MODEL_SCIENTIFIC_ROLE_MISSING",
+        "field_path": "model_recipe.target_definition.scientific_role"
+      },
+      {
+        "code": "MODEL_FAMILY_UNRESOLVED",
+        "field_path": "model_recipe.model_type"
+      }
+    ],
+    "implementation_gaps": [],
+    "model_recipe_present": false,
+    "owner_decision_requirements": [
+      {
+        "decision_key": "model_recipe.target_definition.scientific_role",
+        "question": "What scientific role must this exact target model represent?",
+        "required_fields": [
+          "decision_value",
+          "owner_identity",
+          "owner_authority",
+          "authorization_ref",
+          "rationale",
+          "source_evidence_ids"
+        ],
+        "status": "NEEDS_OWNER_DECISION",
+        "target_id": "target-cluster-321ffd8734",
+        "value_contract": "non-empty explicit string; no inferred default"
+      },
+      {
+        "allowed_values": [
+          "ADSORPTION",
+          "CONFORMER",
+          "COORDINATION_COMPLEX",
+          "CRYSTAL",
+          "EXPLICIT_SOLVENT",
+          "FINITE_CLUSTER",
+          "IMPLICIT_SOLVATION_CONTEXT",
+          "INTERFACE",
+          "MOLECULE",
+          "SLAB",
+          "SURFACE",
+          "TRANSITION_STATE_PATH"
+        ],
+        "decision_key": "model_recipe.model_type",
+        "question": "Which registered model family should represent this exact target?",
+        "required_fields": [
+          "decision_value",
+          "owner_identity",
+          "owner_authority",
+          "authorization_ref",
+          "rationale",
+          "source_evidence_ids"
+        ],
+        "status": "NEEDS_OWNER_DECISION",
+        "target_id": "target-cluster-321ffd8734",
+        "value_contract": "one explicit registered ModelRecipe model_type; no inferred default"
+      }
+    ],
+    "planner_result_sha256": "6f49f4fce03fa1c559623c2caaf27177984c2ddb20f8b3e16f9de4d5f25a8539",
+    "planner_status": "BLOCKED",
+    "status": "BLOCKED",
+    "workflow_created": false
+  },
+  "candidate_artifact_handoff": {
+    "checked_entries": [
+      "generate_models (would re-invoke the Builder via the DAG - not authorized)",
+      "attach_independent_validation_reports (requires MODEL_GENERATE COMPLETED + MODEL_VALIDATE BLOCKED)",
+      "register_derived_artifact (only reachable through generate_models)"
+    ],
+    "note": "the original Validator receipt stays bound to the #206 Run; no re-validation of the new Run is claimed",
+    "official_entry_for_existing_unapproved_structure": "NONE FOUND",
+    "structure_registered_as_artifact": false,
+    "validator_receipt_attached_to_new_run": false
+  },
+  "stages_after": {
+    "CALCULATION_PLAN": "PENDING",
+    "DOCX_INGEST": "COMPLETED",
+    "EVIDENCE_REVIEW": "BLOCKED",
+    "MODEL_APPROVAL": "PENDING",
+    "MODEL_ARTIFACT_FREEZE": "PENDING",
+    "MODEL_GENERATE": "PENDING",
+    "MODEL_REVIEW": "PENDING",
+    "MODEL_VALIDATE": "PENDING",
+    "PLAN_COMPILE": "COMPLETED",
+    "RESULT_DELIVERY": "PENDING",
+    "WORKFLOW_EXECUTION": "PENDING"
+  },
+  "side_effects": {
+    "approval_or_freeze": false,
+    "artifact_registered": false,
+    "builder_invoked": false,
+    "calculation_plan_created": false,
+    "owner_decision_submitted": false,
+    "structure_regenerated": false,
+    "structure_state": "IDEALIZED_UNRELAXED_NOT_APPROVED (unchanged)",
+    "workflow_created": false
+  },
+  "first_blocker": {
+    "step": "official candidate-bound Selection (PR #215 select_structure_targets with candidate_set)",
+    "error": "ValueError: CandidateSet EvidenceRef is not retained unchanged by selected Inventory target",
+    "source_location": "pipeline_contracts/scientific_planning/structure_inventory.py:954 create_selection_record",
+    "missing_evidence_ref_on_target": [
+      "docx-art-e438dc49cff44c83-paragraph-17"
+    ],
+    "cause": "no official entry binds a secondary DOCX source (and its shape EvidenceRef) to an owner-intake Run Manifest/Inventory target"
+  },
+  "owner_decision_gate": {
+    "reached": true,
+    "planner_status": "BLOCKED",
+    "owner_decision_requirements": [
+      {
+        "decision_key": "model_recipe.target_definition.scientific_role",
+        "question": "What scientific role must this exact target model represent?",
+        "required_fields": [
+          "decision_value",
+          "owner_identity",
+          "owner_authority",
+          "authorization_ref",
+          "rationale",
+          "source_evidence_ids"
+        ],
+        "status": "NEEDS_OWNER_DECISION",
+        "target_id": "target-cluster-321ffd8734",
+        "value_contract": "non-empty explicit string; no inferred default"
+      },
+      {
+        "allowed_values": [
+          "ADSORPTION",
+          "CONFORMER",
+          "COORDINATION_COMPLEX",
+          "CRYSTAL",
+          "EXPLICIT_SOLVENT",
+          "FINITE_CLUSTER",
+          "IMPLICIT_SOLVATION_CONTEXT",
+          "INTERFACE",
+          "MOLECULE",
+          "SLAB",
+          "SURFACE",
+          "TRANSITION_STATE_PATH"
+        ],
+        "decision_key": "model_recipe.model_type",
+        "question": "Which registered model family should represent this exact target?",
+        "required_fields": [
+          "decision_value",
+          "owner_identity",
+          "owner_authority",
+          "authorization_ref",
+          "rationale",
+          "source_evidence_ids"
+        ],
+        "status": "NEEDS_OWNER_DECISION",
+        "target_id": "target-cluster-321ffd8734",
+        "value_contract": "one explicit registered ModelRecipe model_type; no inferred default"
+      }
+    ],
+    "evidence_review_owner_confirmation_count": 331
+  },
+  "minimal_next_steps": [
+    "1. online: provide an official entry to bind secondary sources to an owner-intake Run (Manifest evidence_sources + Inventory target EvidenceRef retention) so the mixed-source CandidateSet passes create_selection_record.",
+    "2. owner decision: resolve the 331 OWNER_CONFIRMATION_REQUIRED items (first intake_source.identity and project.plan_version) and the two NEEDS_OWNER_DECISION keys (model_recipe.model_type, model_recipe.target_definition.scientific_role) through the official Owner DecisionRecord entry; tester must not fill them.",
+    "3. online: define the contract for registering an existing unapproved structure (byte-identical external structure + original Validator receipt cross-Run reference)."
+  ],
+  "boundaries": [
+    "no code/test/config/dependency/PR edits",
+    "no push/merge",
+    "historical #206 Run read-only",
+    "no Builder re-run / no structure regeneration",
+    "no candidate Artifact registration",
+    "no Owner decision/approval/freeze",
+    "no CP2K/DFT/xTB/MACE/energy/relaxation/HPC",
+    "no upload of private TOML/DOCX/PDF bodies, coordinates, raw logs or absolute paths"
+  ]
+}
