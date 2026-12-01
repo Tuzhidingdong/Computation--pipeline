@@ -22,7 +22,7 @@ The adapter accepts these exact v1 objects:
 
 | Input | Contract | Pinned source |
 |---|---|---|
-| `semantic_intent` | Existing `ScientificIntent/1.0.0` (the current typed SemanticIntent object) | Scientific Planning schema, `$defs.ScientificIntent`; schema blob at Resolver base: `a337d00d85c6dde7e5c8d2a72678a4e1a9d6149b` |
+| `semantic_intent` | `semantic_intent/1.0.0` | Issue #196 / PR #202, `pipeline_contracts/scientific_planning/semantic_intent_frontend.py`, blob `0c61fc1ddb8ac660ba52b76a0e68e562ea57927e`; canonical `intent_id` + `intent_sha256`, full source EvidenceRefs and source excerpt digests |
 | `component_plan` | `component_plan/1.0.0` | PR #193, `schemas/component_plan.schema.json`, blob `cf8b3734717ad251a797a1c060a7618d019b84fa` |
 | `candidate_set` | `finite_cluster_candidate_set/1.0.0` | PR #117, `docs/architecture/schemas/finite-cluster-candidate-set.schema.json`, blob `e3717daae14ac67fd7f177e9d675b76e9cf91b7c` |
 
@@ -47,11 +47,11 @@ Callers supply `parent_refs` with exactly these fields:
 }
 ```
 
-All IDs and SHA-256 values must exactly match the supplied immutable parent objects. The ComponentPlan project ID and Project Run ID are the lineage authority for this boundary. The SemanticIntent and ComponentPlan must belong to the same project. If an EvidenceRef ID is present in both objects, the entire EvidenceRef must match byte-for-byte at canonical-JSON level.
+All IDs and SHA-256 values must exactly match the supplied immutable parent objects. The ComponentPlan project ID and Project Run ID are the lineage authority for this boundary; SemanticIntent v1 deliberately does not duplicate Project/Run identifiers. Every SemanticIntent EvidenceRef must be an exact full-object match in the same-Run ComponentPlan EvidenceRef set. CandidateSet EvidenceRefs must also be exact members of that ComponentPlan set. The adapter verifies the SemanticIntent canonical body SHA/ID, source excerpt identity digest, per-claim EvidenceRef bindings, execution-authority flags, and the exact parameter-projection/source/unresolved-slot correspondence.
 
 Each CandidateSet EvidenceRef must be the exact same EvidenceRef object in the ComponentPlan for that Project Run. The formula EvidenceRef, explicit shape EvidenceRef, and any additional candidate EvidenceRefs are checked. Candidate IDs and fingerprints are recomputed from candidate content; the CandidateSet ID and SHA are recomputed from the full set body. ComponentPlan, SemanticIntent and CandidateSet hashes are rechecked after provider execution, including the caller-owned input objects rather than only defensive copies.
 
-The shared EvidenceRef schema adds two backward-compatible enum values required by the published finite-cluster intake path: `source_type=owner_intake` and `locator.kind=line`. These values are preserved exactly; the adapter never relabels Owner Intake evidence as a generic document or rewrites its locator.
+The shared EvidenceRef schema adds two backward-compatible enum values required by the published finite-cluster intake path: `source_type=owner_intake` and `locator.kind=line`. These values are preserved exactly; the adapter never relabels Owner Intake evidence as a generic document or rewrites its locator. The three upstream contracts are consumed as separate typed objects; the adapter does not confuse the older Resolver PlanningMetadata/ScientificIntent object with the Issue #196 SemanticIntent frontend output.
 
 ## Resolver behavior
 
@@ -59,7 +59,7 @@ The adapter derives bounded unresolved slots from the finite-cluster uncertainty
 
 The provider sees only:
 - The closed set of Candidate IDs.
-- Immutable descriptions projected from each candidate: constructor/version, shape/family, formula/composition, atom count and existing constructor parameters, plus the candidate content SHA.
+- Immutable descriptions projected from each candidate: constructor/version, shape/family, formula/composition, atom count and existing constructor parameters, plus the candidate content SHA. The adapter first validates the full published GeometryCandidate field set and the per-constructor parameter allowlist (Icosahedron shells, Decahedron p/q/r, Octahedron length/cutoff, or the evidence-bound Wulff parameter set); count probes must explicitly state that no coordinates were exported.
 - Exact relevant source EvidenceRefs and concise source-backed snippets.
 - The unresolved slots, their complete Candidate ID lists and their evidence IDs.
 
@@ -123,4 +123,4 @@ No DecisionRecord is auto-approved. No scientific approval, Artifact registratio
 - Adapter branch: `feat/finite-cluster-candidate-resolver-adapter-20261201`
 - Issue: #198
 
-This is an additive adapter. It does not modify PR #100, PR #117, PR #193, PR #194, the ComponentPlan compiler, the candidate generator, or the model/parameter engine.
+This is an additive adapter. It does not modify PR #100, PR #117, PR #193, PR #194, the SemanticIntent frontend in PR #202, the ComponentPlan compiler, the candidate generator, or the model/parameter engine. PR #202 is currently a separate draft dependency; this adapter pins its published typed v1 output and does not copy its frontend implementation.
