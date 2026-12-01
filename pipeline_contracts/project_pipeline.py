@@ -4369,6 +4369,37 @@ class ProjectPipeline:
             })
             return record
 
+        if pipeline_result.get("planning_mode") == "scientific_planning_core":
+            # Historical Planning Core runs predate the Manifest-first
+            # EvidenceRef/independent-receipt contract. Preserve their original
+            # explicit approval record path; do not silently route them through
+            # the legacy registrations-based approve_candidate helper.
+            from projects.corr_dft_v4_1.model_plugin.approval import create_approval_record
+            candidate = next((
+                item for item in pipeline_result.get("candidate_results", [])
+                if item.get("candidate_id") == candidate_id
+            ), None)
+            if candidate is None:
+                raise KeyError(f"unknown Planning Core model candidate {candidate_id!r}")
+            record = create_approval_record(
+                record_path,
+                approver=approver,
+                candidate_id=candidate_id,
+                artifact_ref=candidate["artifact_ref"],
+                structure_path=candidate["structure_path"],
+                validation_report=candidate["validation_report"],
+                approved=True,
+            )
+            self.lifecycle.freeze_approval(
+                run_id,
+                record,
+                additional_outputs={
+                    "approval_record": str(record_path),
+                    "approval_record_sha256": _sha256(record_path),
+                },
+            )
+            return record
+
         record = approve_candidate(
             pipeline_result, candidate_id, approver=approver,
             approval_record_path=record_path, lifecycle=self.lifecycle,
