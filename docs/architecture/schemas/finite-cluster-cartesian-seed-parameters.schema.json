@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Tuzhidingdong/Computation--pipeline/docs/architecture/schemas/finite-cluster-cartesian-seed-parameters.schema.json",
+  "title": "finite_cluster_cartesian_seed/1.0.0",
+  "description": "Typed, source-backed dimensions for the narrowly verified Cu13 idealized icosahedral seed. This is not a bulk lattice parameter.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "geometry",
+    "element",
+    "coordinate_unit",
+    "number_of_shells",
+    "center_shell_distance_angstrom",
+    "shell_nearest_neighbor_distance_angstrom",
+    "distance_tolerance_angstrom",
+    "vacuum_padding_per_side_angstrom",
+    "seed_status",
+    "distance_evidence_refs"
+  ],
+  "properties": {
+    "schema_version": {"const": "finite_cluster_cartesian_seed/1.0.0"},
+    "geometry": {"const": "icosahedron"},
+    "element": {"const": "Cu"},
+    "coordinate_unit": {"const": "angstrom"},
+    "number_of_shells": {"const": 2},
+    "center_shell_distance_angstrom": {"const": 2.322},
+    "shell_nearest_neighbor_distance_angstrom": {"const": 2.441},
+    "distance_tolerance_angstrom": {"type": "number", "exclusiveMinimum": 0, "maximum": 0.001},
+    "vacuum_padding_per_side_angstrom": {"type": "number", "minimum": 0},
+    "seed_status": {"const": "IDEALIZED_UNRELAXED_NOT_APPROVED"},
+    "distance_evidence_refs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["center_shell_distance", "shell_nearest_neighbor_distance"],
+      "properties": {
+        "center_shell_distance": {"$ref": "#/$defs/EvidenceRef"},
+        "shell_nearest_neighbor_distance": {"$ref": "#/$defs/EvidenceRef"}
+      }
+    }
+  },
+  "$defs": {
+    "EvidenceRef": {
+      "type": "object",
+      "required": ["evidence_id", "source_type", "source_uri", "source_sha256", "locator"],
+      "properties": {
+        "evidence_id": {"type": "string", "minLength": 1},
+        "source_type": {"type": "string", "minLength": 1},
+        "source_uri": {"type": "string", "minLength": 1},
+        "source_sha256": {"type": "string", "pattern": "^[a-fA-F0-9]{64}$"},
+        "locator": {
+          "type": "object",
+          "required": ["kind", "value"],
+          "properties": {
+            "kind": {"type": "string", "minLength": 1},
+            "value": {"type": ["string", "integer"], "minLength": 1}
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}
