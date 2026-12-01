@@ -378,25 +378,75 @@ def plugin_routes() -> dict[str, dict[str, Any]]:
 
 
 def structure_operation_descriptors(model_type: str | None = None) -> list[dict[str, Any]]:
-    """Query typed operation declarations from the existing structure plugin routes."""
+    """Query route capabilities and versioned operation policies through one registry API."""
     routes = plugin_routes()
-    selected = []
+    selected: list[dict[str, Any]] = []
+    target_family: str | None = None
     if model_type is None:
         route_values = routes.values()
     else:
         key = str(model_type).strip()
+        upper = key.upper().replace(" ", "_")
         aliases = {
             "COORDINATION_COMPLEX": "coordination complex / fragment workflow",
             "COORDINATION": "coordination complex / fragment workflow",
+            "FINITE_CLUSTER": "finite metal cluster",
+            "FINITE_METAL_CLUSTER": "finite metal cluster",
+            "CLUSTER": "finite metal cluster",
         }
-        route = routes.get(aliases.get(key.upper(), key))
+        route_key = aliases.get(upper, key)
+        route = routes.get(route_key)
         route_values = [route] if isinstance(route, Mapping) else []
+        if route_key == "finite metal cluster":
+            target_family = "FINITE_CLUSTER"
+        elif route_key == "coordination complex / fragment workflow":
+            target_family = "COORDINATION_COMPLEX"
+        elif upper in {"MOLECULE", "CONFORMER", "CRYSTAL", "SURFACE", "SLAB", "ADSORPTION", "INTERFACE", "EXPLICIT_SOLVENT", "TRANSITION_STATE_PATH"}:
+            target_family = upper
+        else:
+            target_family = None
     for route in route_values:
         if not isinstance(route, Mapping):
             continue
         operations = route.get("operations")
         if isinstance(operations, list):
             selected.extend(dict(item) for item in operations if isinstance(item, Mapping))
+
+    # Versioned operation policies are exposed through this same public registry
+    # query. Historical descriptor versions remain loadable for pinned Recipes,
+    # while the current descriptor contributes the typed capability contract.
+    from .operation_policy import list_operation_descriptors
+    versioned = [
+        item for item in list_operation_descriptors()
+        if item.get("capability_id")
+        and (target_family is None if model_type is None else target_family in (item.get("model_families") or []))
+    ]
+    for descriptor in versioned:
+        identity = (
+            descriptor.get("capability_id"),
+            descriptor.get("capability_version"),
+            descriptor.get("operation_id"),
+            descriptor.get("provider_id"),
+        )
+        matches = [
+            index for index, item in enumerate(selected)
+            if (
+                item.get("capability_id"), item.get("capability_version"),
+                item.get("operation_id"), item.get("provider_id"),
+            ) == identity
+        ]
+        if not matches:
+            selected.append(dict(descriptor))
+            continue
+        for index in matches:
+            existing = selected[index]
+            for field in ("operation_id", "provider_id", "input_contract", "output_contract"):
+                if existing.get(field) != descriptor.get(field):
+                    raise ValueError(
+                        "registered route capability conflicts with its pinned operation descriptor: "
+                        f"{identity!r} ({field})"
+                    )
+            selected[index] = dict(descriptor)
     return selected
 
 

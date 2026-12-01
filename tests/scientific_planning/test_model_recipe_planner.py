@@ -590,7 +590,7 @@ def test_finite_cluster_missing_vacuum_uses_registered_operation_default():
     step = result["model_recipe"]["construction_steps"][0]
     assert step["parameters"]["vacuum_padding_per_side_angstrom"] == 15.0
     assert "vacuum_angstrom" not in step["parameters"]
-    assert step["operation_descriptor_ref"]["descriptor_version"] == "1.0.0"
+    assert step["operation_descriptor_ref"]["descriptor_version"] == "1.0.1"
     source = next(
         row for row in step["parameter_sources"]
         if row["parameter_path"] == "vacuum_padding_per_side_angstrom"
@@ -797,7 +797,7 @@ def test_finite_cluster_planner_recipe_runs_unchanged_through_real_ase_builder_w
         descriptor_ref = step["operation_descriptor_ref"]
         assert source["source_kind"] == "OPERATION_DEFAULT"
         assert source["operation_descriptor_id"] == descriptor_ref["descriptor_id"]
-        assert source["operation_descriptor_version"] == descriptor_ref["descriptor_version"] == "1.0.0"
+        assert source["operation_descriptor_version"] == descriptor_ref["descriptor_version"] == "1.0.1"
         assert source["operation_descriptor_sha256"] == descriptor_ref["descriptor_sha256"]
         assert source["default_id"] == "finite_cluster.vacuum_padding_per_side_angstrom"
     else:

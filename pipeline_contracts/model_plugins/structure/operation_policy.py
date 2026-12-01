@@ -89,16 +89,28 @@ def materialize_operation_parameters(operation_id: str, parameters: Mapping[str,
         name=VACUUM_PADDING_PARAMETER
         if name in values:
             rows=sources.get(name,[])
-            if not rows or not any(x.get("source_kind") in {"MANIFEST_EVIDENCE","APPROVED_DECISION"} for x in rows):
+            if len(rows)!=1 or rows[0].get("source_kind") not in {"MANIFEST_EVIDENCE","APPROVED_DECISION"}:
                 return {"status":"PENDING_PARAMETER_PROVENANCE","parameters":values,"parameter_sources":sources,
-                        "operation_descriptor_ref":ref,"blockers":[f"{name} lacks Manifest Evidence or approved DecisionRecord provenance"]}
+                        "operation_descriptor_ref":ref,"blockers":[f"{name} requires exactly one source-backed Manifest Evidence or approved DecisionRecord provenance row"]}
+            source_row=rows[0]
+            if source_row.get("value_sha256")!=canonical_sha256(values[name]):
+                return {"status":"PENDING_PARAMETER_PROVENANCE","parameters":values,"parameter_sources":sources,
+                        "operation_descriptor_ref":ref,"blockers":[f"{name} source provenance hash does not match the explicit value"]}
+            if source_row.get("source_kind")=="MANIFEST_EVIDENCE":
+                evidence_ids=source_row.get("evidence_ids")
+                if not isinstance(evidence_ids,list) or not evidence_ids:
+                    return {"status":"PENDING_PARAMETER_PROVENANCE","parameters":values,"parameter_sources":sources,
+                            "operation_descriptor_ref":ref,"blockers":[f"{name} Manifest Evidence provenance has no evidence_ids"]}
+            elif not isinstance(source_row.get("decision_id"),str) or not source_row.get("decision_id").strip():
+                return {"status":"PENDING_PARAMETER_PROVENANCE","parameters":values,"parameter_sources":sources,
+                        "operation_descriptor_ref":ref,"blockers":[f"{name} approved DecisionRecord provenance has no decision_id"]}
         else:
             default=(descriptor.get("default_parameters") or {}).get(name)
             if not isinstance(default,Mapping):
                 return {"status":"PENDING_OPERATION_DEFAULT","parameters":values,"parameter_sources":sources,
                         "operation_descriptor_ref":ref,"blockers":[f"descriptor has no default for {name}"]}
             value=deepcopy(default.get("value")); values[name]=value
-            sources[name]=[{"parameter_path":name,"source_kind":"OPERATION_DEFAULT",
+            sources[name]=[{"parameter_path":name,"source_kind":str(default.get("provenance_class") or "OPERATION_DEFAULT"),
                 "operation_descriptor_id":ref["descriptor_id"],"operation_descriptor_version":ref["descriptor_version"],
                 "operation_descriptor_sha256":ref["descriptor_sha256"],"default_id":str(default["default_id"]),
                 "value_sha256":canonical_sha256(value)}]
@@ -145,12 +157,17 @@ def validate_operation_descriptor_provenance(recipe: Mapping[str,Any]) -> None:
                     or row.get("operation_descriptor_sha256")!=expected["descriptor_sha256"]):
                     raise ValueError(f"{path} OPERATION_DEFAULT does not match its descriptor pin")
                 default=(descriptor.get("default_parameters") or {}).get(path)
-                if not isinstance(default,Mapping) or row.get("default_id")!=default.get("default_id") or value!=default.get("value"):
-                    raise ValueError(f"{path} OPERATION_DEFAULT does not match descriptor value")
+                expected_source_kind=str(default.get("provenance_class") or "OPERATION_DEFAULT") if isinstance(default,Mapping) else None
+                if (not isinstance(default,Mapping) or expected_source_kind!="OPERATION_DEFAULT"
+                    or row.get("source_kind")!=expected_source_kind
+                    or row.get("default_id")!=default.get("default_id") or value!=default.get("value")):
+                    raise ValueError(f"{path} OPERATION_DEFAULT does not match descriptor value/provenance class")
             elif kind=="APPROVED_DECISION":
                 decision=decisions.get(str(row.get("decision_id") or ""))
-                if decision is None or decision.get("status")!="APPROVED_BY_USER":
-                    raise ValueError(f"{path} does not resolve to approved DecisionRecord")
+                expected_subject=f"model_recipe.construction_steps.parameters.{path}"
+                if (decision is None or decision.get("status")!="APPROVED_BY_USER"
+                    or decision.get("subject")!=expected_subject or decision.get("selected_value")!=value):
+                    raise ValueError(f"{path} does not resolve to a matching approved DecisionRecord subject/value")
             elif kind not in {"MANIFEST_EVIDENCE","ARTIFACT_METADATA","APPROVED_POLICY"}:
                 raise ValueError(f"{path} has unsupported parameter source_kind {kind!r}")
 
