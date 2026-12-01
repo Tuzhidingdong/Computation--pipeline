@@ -674,8 +674,7 @@ def _candidate_record(
         "hypothesis_id": str(count_row["hypothesis_id"]),
         "formula_hypothesis": (
             composition["formula_literal"]
-            if composition["explicit_atom_count"] is not None
-            and composition["formula_literal"]
+            if composition["formula_composition"] is not None
             else f"{composition['element']}{count_row['atom_count']}"
             if composition["element"] else None
         ),
@@ -957,6 +956,8 @@ def build_finite_cluster_parameter_candidates(
 
     if composition["is_alloy"] and alloy_ordering is None:
         status = "ALLOY_ORDERING_UNRESOLVED"
+    elif composition["is_alloy"]:
+        status = "ALLOY_GEOMETRY_ENUMERATION_UNSUPPORTED"
     elif not count_rows:
         status = "PENDING_ATOM_COUNT"
     elif geometry_candidates:
@@ -1036,15 +1037,16 @@ def build_finite_cluster_parameter_candidates(
 
 
 def assert_candidate_not_builder_ready(candidate: Mapping[str, Any]) -> None:
-    """Fail-closed guard for downstream adapters: hypotheses are not Builder inputs."""
+    """Fail-closed guard for downstream adapters: hypotheses are never Builder inputs."""
     if not isinstance(candidate, Mapping):
         raise TypeError("candidate must be a mapping")
-    validate_finite_cluster_parameter_candidate_set({
-        "schema_version": PARAMETER_ENGINE_SCHEMA_VERSION,
-        "geometry_candidates": [candidate],
-        "candidate_set_id": "unused",
-        "candidate_set_sha256": "unused",
-    })
+    if candidate.get("builder_handoff_allowed") is not False:
+        raise ParameterCandidateIntegrityError(
+            "parameter-engine candidate has an invalid Builder handoff flag"
+        )
+    raise ParameterEngineInputError(
+        "parameter-engine geometry hypotheses are unselected and cannot be passed to Builder"
+    )
 
 
 __all__ = [
