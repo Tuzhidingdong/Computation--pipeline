@@ -58,7 +58,8 @@
                 "file",
                 "uri",
                 "fixture",
-                "other"
+                "other",
+                "field"
               ]
             },
             "value": {

@@ -46,6 +46,7 @@ _KNOWN_MANIFEST_KEYS = {
     "unresolved_structured_fields", "field_provenance", "profile_overlay",
     "profile_field_provenance", "profile_reconciliation", "evidence", "evidence_sources",
     "diagnostics", "compilation_status", "source_document", "confirmations",
+    "manifest_id", "project_run_id", "provenance",
     "intake_source", "intake_decision_records", "confirmed_resolutions",
     "project_decision_records", "wp1_plan",
 }
