@@ -47,7 +47,7 @@ def _comment(value: Any) -> str:
 
 
 def _json_text(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
 def _field_entries(schema_pack: Any) -> list[dict[str, Any]]:
@@ -239,11 +239,7 @@ def _type_label(field_type: str) -> str:
 
 def _placeholder(field: Mapping[str, Any]) -> str | None:
     field_type = field["type"]
-    aliases = {
-        "str": "string", "int": "integer", "float": "number", "bool": "boolean",
-        "string_array": "array", "integer_array": "array", "number_array": "array",
-        "boolean_array": "array",
-    }
+    aliases = {"str": "string", "int": "integer", "float": "number", "bool": "boolean"}
     normal = aliases.get(field_type, field_type)
     if normal == "string":
         return '"<owner-provided string>"'
@@ -253,13 +249,19 @@ def _placeholder(field: Mapping[str, Any]) -> str | None:
         return "<number>"
     if normal == "boolean":
         return "<true-or-false>"
-    if normal == "array":
+    if field_type.endswith("_array"):
+        item_type = field_type[:-6]
+    elif normal == "array":
         items = _get(field, "items", default={})
         item_type = _get(items, "type", default="value")
+    else:
+        item_type = None
+    if item_type is not None:
+        item_type = aliases.get(str(item_type).lower(), str(item_type).lower())
         item_placeholder = {
             "string": '"<string>"', "integer": "<integer>",
             "number": "<number>", "boolean": "<true-or-false>",
-        }.get(str(item_type).lower(), "<value>")
+        }.get(item_type, "<value>")
         return f"[{item_placeholder}, ...]"
     if normal == "object":
         return None
@@ -270,7 +272,7 @@ def _field_comments(field: Mapping[str, Any], *, indent: str = "# ") -> list[str
     path = field["field_path"]
     field_type = _type_label(field["type"])
     lines: list[str] = []
-    description = _get(field, "description", "description_zh")
+    description = _get(field, "description") or _get(field, "description_zh")
     if description:
         lines.append(f"{indent}{_comment(description)}")
     details = [f"path={path}", f"type={field_type}"]
@@ -390,23 +392,23 @@ def generate_intake_template(
     table_fields: dict[tuple[str, ...], list[dict[str, Any]]] = {}
     table_paths: set[tuple[str, ...]] = set()
     for field in applicable:
-        path = field["field_path"]
-        parts = tuple(path.split("."))
-        is_container = bool(field.get("__object_container__"))
-        if len(parts) == 1:
-            root_fields.append(field)
-        elif field["type"] in {"object", "dict", "mapping"} and not is_container:
+        parts = tuple(field["field_path"].split("."))
+        is_object = field["type"] in {"object", "dict", "mapping"}
+        if is_object:
+            # An object is represented by a table, including a root-level object.
             table_paths.add(parts)
             table_fields.setdefault(parts, []).append(field)
+        elif len(parts) == 1:
+            root_fields.append(field)
         else:
             parent = parts[:-1]
-            table_paths.add(parent)
             table_fields.setdefault(parent, []).append(field)
-            # TOML creates intermediate parent tables implicitly. Explicitly listing
-            # them in parent-first order makes the resulting layout predictable.
-            for index in range(1, len(parent)):
-                table_paths.add(parent[:index])
-                table_fields.setdefault(parent[:index], [])
+            table_paths.add(parent)
+        # TOML creates intermediate parent tables implicitly. Explicitly listing
+        # them in parent-first order makes the resulting layout predictable.
+        for index in range(1, len(parts)):
+            table_paths.add(parts[:index])
+            table_fields.setdefault(parts[:index], [])
 
     for field in root_fields:
         lines.extend(_field_comments(field))
