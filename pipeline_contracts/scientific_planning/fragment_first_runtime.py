@@ -1501,10 +1501,21 @@ def _cluster(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str, 
             continue
         # Preserve the clusters created by the pinned search's identity-aware
         # alignment. Do not rank within a cluster by the reported energy.
-        key = str(candidate.get("cluster_id") or candidate_id)
+        # PR #86 cluster IDs are scoped to an individual MinimaHopping run;
+        # include the source placement seed to prevent cross-run ID collisions.
+        key = f"{candidate.get('source_seed_id')}:{candidate.get('cluster_id') or candidate_id}"
         groups.setdefault(key, []).append(candidate_id)
+    graph_sha = _sha_bytes(json.dumps({
+        "atoms": [
+            {key: item.get(key) for key in ("atom_id", "element", "fragment_id", "fragment_role")}
+            for item in topology.get("atoms", []) if isinstance(item, Mapping)
+        ],
+        "bonds": topology.get("bonds") or [],
+        "coordination_edges": topology.get("coordination_edges") or [],
+    }, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
     clusters = [
-        {"cluster_id": key, "candidate_ids": sorted(values), "selection": "all retained; no energy ranking"}
+        {"cluster_id": key, "candidate_ids": sorted(values), "graph_sha256": graph_sha,
+         "selection": "all retained; no energy ranking"}
         for key, values in sorted(groups.items())
     ]
     if not clusters:
@@ -1519,7 +1530,7 @@ def _cluster(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str, 
         "cluster_topology_consistent_candidates", output_dir, payload,
         {
             "candidate_structure_sha256s": {item["candidate_id"]: item["sha256"] for item in optimized_payload.get("candidate_structures", [])},
-            "canonical_graph_hashes": {key: _sha_bytes(json.dumps(sorted(values), separators=(",", ":")).encode("utf-8")) for key, values in groups.items()},
+            "canonical_graph_hashes": {key: graph_sha for key in groups},
             "geometry_alignment_method": "PR #86 ASE aligned RMSD; source atom ID order preserved",
             "geometry_similarity_threshold": "recorded_by_PR86_search_report",
             "cluster_assignments": clusters,
@@ -1694,6 +1705,8 @@ def invoke_fragment_first_operation(
         return _validate_file_output(args, operation)
     if operation not in _FRAGMENT_OPERATIONS:
         raise ValueError(f"unregistered fragment-first operation: {operation}")
+    if operation not in {"package_review_candidates"} and output_dir is None:
+        raise ValueError(f"{operation} requires an explicit output directory")
     if operation == "build_explicit_coordination_complex":
         from pipeline_contracts.model_plugins.structure.coordination_complex import build_explicit_coordination_complex
         if output_dir is None:
