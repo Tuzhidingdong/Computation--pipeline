@@ -1336,7 +1336,7 @@ def plan_model_recipe_from_context(
                 "multiplicity": multiplicity if isinstance(multiplicity, int) and not isinstance(multiplicity, bool) else None,
             }
             builder_parameters = {
-                "coordination_recipe": deepcopy(explicit_coordination_recipe),
+                "coordination_complex_recipe": deepcopy(explicit_coordination_recipe),
                 "source_evidence_refs": deepcopy(evidence_refs),
                 "decision_records": deepcopy(decision_records),
                 "model_electronic_state": model_electronic_state,
