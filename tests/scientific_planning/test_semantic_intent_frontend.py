@@ -265,10 +265,12 @@ def test_live_provider_absence_is_separate_from_injected_mock(monkeypatch):
     assert result["intent"] is None
     assert result["provider"]["status"] == "UNAVAILABLE"
     assert result["provider"]["live_provider_used"] is False
+    assert result["provider"]["live_provider_configured"] is False
 
     mocked = compile_semantic_intent([source], transport=_transport())
     assert mocked["provider"]["kind"] == "INJECTED_TRANSPORT"
     assert mocked["provider"]["live_provider_used"] is False
+    assert mocked["provider"]["live_provider_configured"] is False
 
 
 def test_structure_is_deterministic_for_same_source_and_mock_response():
@@ -283,3 +285,13 @@ def test_structure_is_deterministic_for_same_source_and_mock_response():
     assert first["intent_id"] == second["intent_id"]
     assert first["intent_sha256"] == second["intent_sha256"]
     assert json.dumps(first, sort_keys=True) == json.dumps(second, sort_keys=True)
+
+
+
+def test_atomistic_output_is_rejected():
+    source = _source("A copper cluster catalyst model.")
+    proposal = _proposal()
+    proposal["component_roles"][0]["description"] = "donor atom O1"
+    result = compile_semantic_intent([source], transport=_transport(proposal))
+    assert result["intent"] is None
+    assert result["blockers"][0]["code"] == "SEMANTIC_OUTPUT_INVALID"

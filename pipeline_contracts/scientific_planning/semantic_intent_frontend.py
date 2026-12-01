@@ -511,15 +511,18 @@ def compile_semantic_intent(
         )
 
     provider, missing, kind = transport, [], "INJECTED_TRANSPORT"
+    live_provider_configured = False
     if provider is None:
         provider, missing = _environment_transport()
         kind = "ENVIRONMENT_HTTPS"
+        live_provider_configured = provider is not None
     if provider is None:
         return _blocked(
             "SEMANTIC_PROVIDER_UNAVAILABLE",
             "The existing HTTPS semantic provider is not configured; no mock or inferred result was substituted.",
             provider={
-                "status": "UNAVAILABLE", "kind": kind, "live_provider_used": False,
+                "status": "UNAVAILABLE", "kind": kind,
+                "live_provider_configured": False, "live_provider_used": False,
                 "missing_fields": missing,
             },
             details={"payload_bytes": payload_bytes, "source_count": len(refs_by_id),
@@ -528,15 +531,25 @@ def compile_semantic_intent(
 
     request = {"system_prompt": _SYSTEM_PROMPT, "user_payload": encoded, "output_schema": _OUTPUT_SCHEMA}
     try:
-        proposal = _decode_provider_response(provider(request))
+        raw_response = provider(request)
+    except Exception as exc:
+        return _blocked(
+            "SEMANTIC_PROVIDER_UNAVAILABLE",
+            f"{type(exc).__name__}: the semantic provider transport failed.",
+            provider={
+                "status": "FAILED", "kind": kind,
+                "live_provider_configured": live_provider_configured,
+                "live_provider_used": False,
+            },
+        )
+    try:
+        proposal = _decode_provider_response(raw_response)
         compiled = _compile_proposal(proposal, refs_by_id, excerpts_by_id)
-    except SemanticProviderResponseError as exc:
-        return _blocked("SEMANTIC_OUTPUT_INVALID", str(exc), provider={
-            "status": "FAILED", "kind": kind, "live_provider_used": False,
-        })
     except Exception as exc:
         return _blocked("SEMANTIC_OUTPUT_INVALID", f"{type(exc).__name__}: {exc}", provider={
-            "status": "FAILED", "kind": kind, "live_provider_used": False,
+            "status": "FAILED", "kind": kind,
+            "live_provider_configured": live_provider_configured,
+            "live_provider_used": live_provider_configured,
         })
 
     source_refs = [deepcopy(refs_by_id[eid]) for eid in sorted(refs_by_id)]
@@ -546,8 +559,12 @@ def compile_semantic_intent(
         "locator": ref["locator"],
         "excerpt_sha256": next(row["excerpt_sha256"] for row in source_digests if row["evidence_id"] == ref["evidence_id"]),
     } for ref in source_refs])
-    live = kind == "ENVIRONMENT_HTTPS"
-    provider_info = {"status": "SUCCEEDED", "kind": kind, "live_provider_used": live}
+    live = live_provider_configured
+    provider_info = {
+        "status": "SUCCEEDED", "kind": kind,
+        "live_provider_configured": live_provider_configured,
+        "live_provider_used": live,
+    }
     authority = {
         "structure_output_created": False, "topology_output_created": False,
         "decision_records_created": False, "scientific_approval": False,
