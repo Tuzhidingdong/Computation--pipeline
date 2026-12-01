@@ -1003,8 +1003,21 @@ def plan_model_recipe_from_context(
             # single-Builder route. Fragment-first is only selected when a full
             # coordination recipe is not already supplied.
             operation = "build_explicit_coordination_complex"
-            plugin_id = "structure_builder.coordination_complex"
-            route_status = "SUPPORTED"
+            try:
+                from pipeline_contracts.model_plugins.structure.adapters import plugin_routes
+                explicit_route = plugin_routes().get("coordination complex / explicit builder", {})
+            except Exception:
+                explicit_route = {}
+            plugin_id = str(explicit_route.get("plugin_id") or "structure_builder.coordination_complex")
+            route_status = str(explicit_route.get("status") or "UNSUPPORTED").upper()
+            if route_status not in {"SUPPORTED", "AVAILABLE", "READY", "INTEGRATED"}:
+                implementation_gaps.append(evidence_gap(
+                    "COORDINATION_EXPLICIT_BUILDER_UNAVAILABLE",
+                    "model_recipe.plugin_id",
+                    str(explicit_route.get("reason") or "The pinned STK explicit Builder is not available."),
+                    "Install the pinned STK/ASE runtime; do not fall back to guessed atom coordinates or another builder.",
+                    explicit_recipe_refs or evidence_refs,
+                ))
             required_capabilities.append({
                 "capability_id": "structure_builder.coordination_complex",
                 "model_type": model_type,
@@ -1133,7 +1146,7 @@ def plan_model_recipe_from_context(
                 "COORDINATION_TOPOLOGY_NOT_SOURCE_BACKED",
                 "model_recipe.topology",
                 "The source-backed topology does not contain both explicit vertex/atom identities and edge/bond connectivity, and no validated ComponentPlan is attached for fragment discovery.",
-                "Attach a source-backed coordination graph or a validated ComponentPlan; source search may run before exact donor/edge decisions, but assembly cannot.",
+                "Source atom/site coordinates alone are not a substitute for explicit source-backed vertex and edge connectivity; attach a source-backed graph or validated ComponentPlan.",
                 evidence_refs,
             ))
 
