@@ -299,18 +299,6 @@ def test_python_compile_v41_intake_api_and_cli_remain_compatible(tmp_path, capsy
     assert response["source_sha256"] == hashlib.sha256(source.read_bytes()).hexdigest()
     assert canonical_sha256(serialized) == canonical_sha256(direct.manifest)
 
-
-def _write_synthetic_docx(path: Path) -> None:
-    xml = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-        '<w:body><w:p><w:r><w:t>SYNTHETIC_TEST: empty legacy DOCX input</w:t></w:r></w:p>'
-        '</w:body></w:document>'
-    )
-    with ZipFile(path, "w") as archive:
-        archive.writestr("word/document.xml", xml)
-
-
 def test_legacy_docx_python_compiler_and_compile_v41_docx_cli_remain_independent(tmp_path, capsys):
     docx = tmp_path / "synthetic_legacy_input.docx"
     _write_synthetic_docx(docx)
