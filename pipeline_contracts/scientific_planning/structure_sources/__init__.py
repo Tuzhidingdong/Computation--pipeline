@@ -43,3 +43,35 @@ __all__ = [
     "refresh_cod_lattice_cache", "resolve_lattice_reference",
     "validate_lattice_reference_result",
 ]
+
+from .artifact_custody import (
+    ArtifactCustodyError,
+    DataAnalysisAPI,
+    ProjectRunContext,
+    VerifiedSourceArtifact,
+    production_data_analysis_api,
+    read_verified_source_artifact,
+    register_source_bytes,
+)
+from .fragment_extractor import (
+    FragmentExtractionError,
+    FragmentExtractionIssue,
+    FragmentExtractionRequest,
+    FragmentExtractionResult,
+    extract_fragment_records,
+)
+from .source_fragment_handoff import (
+    SourceFragmentHandoffError,
+    SourceFragmentHandoffResult,
+    handoff_discovered_source_to_fragments,
+)
+
+__all__ += [
+    "ArtifactCustodyError", "DataAnalysisAPI", "ProjectRunContext",
+    "VerifiedSourceArtifact", "production_data_analysis_api",
+    "read_verified_source_artifact", "register_source_bytes",
+    "FragmentExtractionError", "FragmentExtractionIssue",
+    "FragmentExtractionRequest", "FragmentExtractionResult",
+    "extract_fragment_records", "SourceFragmentHandoffError",
+    "SourceFragmentHandoffResult", "handoff_discovered_source_to_fragments",
+]
