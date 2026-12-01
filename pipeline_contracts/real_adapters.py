@@ -31,6 +31,11 @@ from .models import (
     TaskStatus,
 )
 
+from .job_analysis import (
+    build_job_analysis_request,
+    validate_job_analysis_response,
+)
+
 
 def _package_version(distribution: str) -> str:
     try:
@@ -53,6 +58,10 @@ def load_data_analysis_api() -> SimpleNamespace:
         evidence = importlib.import_module("data_analysis.evidence")
         artifact_store = importlib.import_module("data_analysis.artifact_store")
         registration = importlib.import_module("data_analysis.register")
+        try:
+            job_api = importlib.import_module("data_analysis.pipeline_api")
+        except (ImportError, ModuleNotFoundError):
+            job_api = None
     except (ImportError, ModuleNotFoundError) as exc:
         raise RuntimeError(
             "Data_analysis DFT API is unavailable. Install/expose the owner-approved "
@@ -77,7 +86,14 @@ def load_data_analysis_api() -> SimpleNamespace:
     missing = [name for name, function in required.items() if not callable(function)]
     if missing:
         raise RuntimeError(f"Data_analysis DFT API is missing callable(s): {', '.join(missing)}")
-    return SimpleNamespace(**required)
+    return SimpleNamespace(
+        **required,
+        # Optional read-only lookup used to freeze complete same-Job manifests.
+        # Older Data_analysis installations remain usable, but cannot mark a
+        # manifest ready without this official registry record API.
+        load_artifact_record=getattr(artifact_store, "load_artifact_record", None),
+        run_job_analysis=getattr(job_api, "run_job_analysis", None) if job_api else None,
+    )
 
 
 def _local_artifact_path(
@@ -287,6 +303,121 @@ class RealDataAnalysisAdapter:
             api = self.api or load_data_analysis_api()
         except Exception as exc:
             return self._failure(request, "DATA_ANALYSIS_UNAVAILABLE", str(exc))
+
+        # A real Job Record must use the official Job-scoped API. Never downgrade
+        # a scoped request into the legacy unscoped DFT path.
+        if request.job_record_id is not None:
+            run_job_analysis = getattr(api, "run_job_analysis", None)
+            if not callable(run_job_analysis):
+                return self._failure(
+                    request, "JOB_SCOPED_API_UNAVAILABLE",
+                    "Data_analysis run_job_analysis() is unavailable; refusing legacy unscoped fallback.",
+                )
+            try:
+                payload = build_job_analysis_request(request)
+                raw_response = run_job_analysis(payload, project_root=str(self.project_root))
+                response = validate_job_analysis_response(raw_response, payload)
+                if response["status"] != "completed":
+                    blockers = response.get("blocking_reasons") or []
+                    message = "; ".join(
+                        str(item.get("message") or item.get("code") or item)
+                        if isinstance(item, Mapping) else str(item)
+                        for item in blockers
+                    ) or f"Data_analysis Job Analysis status is {response['status']!r}."
+                    return self._failure(
+                        request, "JOB_ANALYSIS_NOT_COMPLETED", message,
+                        result={"job_analysis_request": payload, "job_analysis_response": response},
+                    )
+
+                consumed = response["consumed_input_artifacts"]
+                member_by_id = {item["artifact_id"]: item for item in payload["job_artifacts"]}
+                consumed_refs = tuple(
+                    ArtifactRef(
+                        artifact_id=item["artifact_id"],
+                        sha256=item["sha256"],
+                        format_id=item["format_id"],
+                        size_bytes=member_by_id[item["artifact_id"]]["size_bytes"],
+                        parent_artifact_ids=tuple(member_by_id[item["artifact_id"]]["parent_artifact_ids"]),
+                        source_system="Data_analysis",
+                    )
+                    for item in consumed
+                )
+                derived_refs = tuple(
+                    ArtifactRef(
+                        artifact_id=item["artifact_id"],
+                        sha256=item["sha256"],
+                        format_id=item["format_id"],
+                        parent_artifact_ids=tuple(item["parent_artifact_ids"]),
+                        source_system="Data_analysis",
+                    )
+                    for item in response["derived_artifacts"]
+                )
+                evidence = dict(response["evidence_package"])
+                evidence_locator = evidence["locator"]
+                evidence_locator_text = (
+                    evidence_locator if isinstance(evidence_locator, str)
+                    else json.dumps(dict(evidence_locator), ensure_ascii=False, sort_keys=True)
+                )
+                evidence_ref = EvidenceRef(
+                    evidence_id=str(evidence["evidence_package_id"]),
+                    source_artifact_ids=tuple(item.artifact_id for item in consumed_refs),
+                    source_hashes={item.artifact_id: item.sha256 for item in consumed_refs},
+                    source_locator=evidence_locator_text,
+                    contract_id=str(evidence.get("contract_id") or "pipeline-job-analysis"),
+                    contract_version=str(evidence.get("contract_version") or "1.0.0"),
+                )
+                operation = response["operation"]
+                provenance = ProvenanceRecord(
+                    task_id=request.task_id,
+                    component="Data_analysis",
+                    operation=request.operation,
+                    operation_version=request.operation_version,
+                    input_artifacts=consumed_refs,
+                    output_artifacts=derived_refs,
+                    upstream_job_reference=str(
+                        request.job_reference.get("scheduler_job_id") or request.upstream_job_reference
+                    ),
+                    parameters=dict(operation["effective_parameters"]),
+                    software={
+                        "pipeline_adapter": "job-scoped-v1",
+                        "data_analysis": str(response.get("provenance", {}).get("data_analysis_version") or "unknown"),
+                    },
+                    warnings=tuple(str(item) for item in response.get("warnings", [])),
+                )
+                warning_messages = tuple(str(item) for item in response.get("warnings", []))
+                qc = dict(response["qc"])
+                analysis_run_record = {
+                    "analysis_run_id": response["analysis_run_id"],
+                    "analysis_run_locator": response["analysis_run_locator"],
+                    "job_record_id": response["job_record_id"],
+                    "job_artifact_manifest_sha256": response["job_artifact_manifest_sha256"],
+                }
+                return AnalysisOutcome(
+                    task_id=request.task_id,
+                    analysis_run_id=str(response["analysis_run_id"]),
+                    status=TaskStatus.WARNING if warning_messages else TaskStatus.SUCCEEDED,
+                    output_artifacts=derived_refs,
+                    evidence_refs=(evidence_ref,),
+                    provenance=provenance,
+                    qc_status=str(qc["status"]),
+                    qc=qc,
+                    warnings=warning_messages,
+                    error=None,
+                    execution_mode="real",
+                    result={
+                        "job_analysis_request": payload,
+                        "job_analysis_response": response,
+                    },
+                    analysis_run_record=analysis_run_record,
+                    evidence_package=evidence,
+                    diagnostics=(),
+                )
+            except Exception as exc:
+                return self._failure(
+                    request, "JOB_ANALYSIS_CONTRACT_REJECTED",
+                    f"{type(exc).__name__}: {exc}",
+                    result={"job_analysis_error": f"{type(exc).__name__}: {exc}"},
+                )
 
         if not callable(getattr(api, "register_derived_artifact", None)):
             return self._failure(

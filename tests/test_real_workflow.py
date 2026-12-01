@@ -26,6 +26,22 @@ class FakeDataAnalysisAPI:
         self.intake_index = 0
         self.derived_index = 0
         self.reader_available = True
+        self.records = {}
+
+    def _save_record(self, artifact_id, path, format_id, parent_artifact_ids=()):
+        path = Path(path).resolve()
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.records[artifact_id] = {
+            "artifact_id": artifact_id,
+            "sha256": digest,
+            "format_id": format_id,
+            "size_bytes": path.stat().st_size,
+            "parent_artifact_ids": list(parent_artifact_ids),
+        }
+
+    def load_artifact_record(self, project_root, artifact_id):
+        self.events.append(("load_artifact_record", artifact_id))
+        return dict(self.records[artifact_id])
 
     def list_dft_readers(self, format_id=None):
         return [{
@@ -36,8 +52,8 @@ class FakeDataAnalysisAPI:
 
     def list_dft_operations(self):
         return [
-            {"operation_id": "dft.artifact.read", "status": "implemented"},
-            {"operation_id": "dft.normalized_result.package", "status": "implemented"},
+            {"operation_id": "dft.artifact.read", "status": "implemented", "operation_version": "1.0.0"},
+            {"operation_id": "dft.normalized_result.package", "status": "implemented", "operation_version": "1.0.0"},
         ]
 
     def get_dft_operation(self, operation_id):
@@ -48,6 +64,14 @@ class FakeDataAnalysisAPI:
         self.intake_index += 1
         artifact_id = "ART-STRUCT" if self.intake_index == 1 else f"ART-OUTPUT-{self.intake_index}"
         self.paths[artifact_id] = Path(input_path).resolve()
+        received = str(received_from or "")
+        if "output:cp2k_output" in received:
+            format_id = "cp2k_output"
+        elif "output:optimized_structure" in received:
+            format_id = "extxyz"
+        else:
+            format_id = "xyz"
+        self._save_record(artifact_id, input_path, format_id)
         return {"artifact_ids": [artifact_id], "failures": []}
 
     def register_derived_artifact(self, project_root, file_path, *, source_artifact_ids, format_id, provenance):
@@ -57,6 +81,7 @@ class FakeDataAnalysisAPI:
         artifact_id = f"ART-CP2K-INPUT-{self.derived_index}"
         self.events.append(("register_derived_artifact", tuple(source_artifact_ids), format_id))
         self.paths[artifact_id] = path
+        self._save_record(artifact_id, path, format_id, source_artifact_ids)
         return {"artifact_id": artifact_id, "sha256": digest}
 
 
@@ -75,17 +100,77 @@ class FakeDAAdapter:
         return self.paths[artifact.artifact_id]
 
     def analyze(self, request):
+        from pipeline_contracts.job_analysis import build_job_analysis_request, validate_job_analysis_response
+
         self.analysis_request = request
         self.analysis_requests.append(request)
         self.events.append(("analysis_run", request.upstream_job_reference, tuple(x.artifact_id for x in request.input_artifacts)))
+        payload = build_job_analysis_request(request)
+        member_by_id = {item["artifact_id"]: item for item in payload["job_artifacts"]}
+        consumed = [
+            {
+                "artifact_id": item.artifact_id,
+                "sha256": item.sha256,
+                "format_id": item.format_id,
+                "role": member_by_id[item.artifact_id]["role"],
+            }
+            for item in request.input_artifacts
+        ]
+        response = validate_job_analysis_response({
+            "request_id": payload["request_id"],
+            "contract_id": payload["contract_id"],
+            "contract_version": payload["contract_version"],
+            "job_record_id": payload["job_reference"]["job_record_id"],
+            "job_artifact_manifest_sha256": payload["job_artifact_manifest_sha256"],
+            "project_run_id": payload["project_run_id"],
+            "task_id": payload["task_id"],
+            "status": "completed",
+            "analysis_run_id": "ANALYSIS-REAL-001",
+            "analysis_run_locator": "analysis-runs/ANALYSIS-REAL-001.json",
+            "consumed_input_artifacts": consumed,
+            "derived_artifacts": [{
+                "artifact_id": "ART-DERIVED-001",
+                "sha256": "d" * 64,
+                "format_id": "json_records",
+                "role": "analysis_result",
+                "parent_artifact_ids": [item["artifact_id"] for item in consumed],
+            }],
+            "operation": {
+                "operation_id": payload["operation_id"],
+                "operation_version": payload["operation_version"],
+                "effective_parameters": dict(payload["parameters"]),
+            },
+            "qc": {"status": "not_assessed", "checks": []},
+            "evidence_package": {
+                "evidence_package_id": "EVIDENCE-REAL-001",
+                "sha256": "e" * 64,
+                "schema_version": "1.0.0",
+                "locator": "evidence/EVIDENCE-REAL-001.json",
+            },
+            "warnings": [],
+            "blocking_reasons": [],
+            "provenance": {"data_analysis_version": "fixture"},
+        }, payload)
         return SimpleNamespace(
             status=TaskStatus.SUCCEEDED,
             analysis_run_id="ANALYSIS-REAL-001",
-            output_artifacts=(ArtifactRef("ART-DERIVED-001", sha256="d" * 64),),
-            evidence_package={"evidence_package_id": "EVIDENCE-REAL-001"},
+            output_artifacts=(
+                ArtifactRef(
+                    "ART-DERIVED-001",
+                    sha256="d" * 64,
+                    format_id="json_records",
+                    parent_artifact_ids=tuple(item["artifact_id"] for item in consumed),
+                ),
+            ),
+            evidence_package=response["evidence_package"],
             qc_status="not_assessed",
+            qc=response["qc"],
             warnings=(),
             error=None,
+            result={
+                "job_analysis_request": payload,
+                "job_analysis_response": response,
+            },
         )
 
 
@@ -298,6 +383,18 @@ def make_runtime(root, project_root, skill_root):
     }
 
 
+def source_job_context(plan):
+    return {
+        "project_run_id": "project-run-test-001",
+        "manifest_sha256": "c" * 64,
+        "source_document_sha256": "d" * 64,
+        "calculation_plan_id": plan.plan_id,
+        "calculation_plan_sha256": plan.sha256,
+        "model_artifact_id": "ART-MODEL-TEST-001",
+        "model_artifact_sha256": "a" * 64,
+    }
+
+
 class RealWorkflowArtifactLifecycleTests(unittest.TestCase):
     def test_preflight_blocks_before_hpc_when_data_analysis_reader_is_unavailable(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -416,7 +513,7 @@ class RealWorkflowArtifactLifecycleTests(unittest.TestCase):
             store = WorkflowStore(root / "workflow.sqlite")
             try:
                 controller = WorkflowController(store, adapter)
-                run_id = controller.create(plan)
+                run_id = controller.create(plan, job_context=source_job_context(plan))
                 with _install_fake_ase():
                     final = controller.run(run_id, plan)
                 self.assertEqual(final, "COMPLETED", json.dumps(controller.report(run_id)["tasks"], default=str))
@@ -452,7 +549,7 @@ class RealWorkflowArtifactLifecycleTests(unittest.TestCase):
                 data_analysis_adapter=da,hpc_backend=hpc,data_analysis_api=api)
             store=WorkflowStore(root/"workflow.sqlite")
             try:
-                ctl=WorkflowController(store,adapter); run_id=ctl.create(plan)
+                ctl=WorkflowController(store,adapter); run_id=ctl.create(plan, job_context=source_job_context(plan))
                 with _install_fake_ase():
                     self.assertEqual(ctl.run(run_id,plan),"RUNNING")
                     first=store.tasks(run_id)[0]
@@ -553,6 +650,187 @@ class RealWorkflowArtifactLifecycleTests(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_md_operation_uses_explicit_job_artifact_selection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            events = []
+            paths = {}
+            da = FakeDAAdapter(Path(tmp), paths, events)
+            adapter = RealCP2KWorkflowAdapter.__new__(RealCP2KWorkflowAdapter)
+            adapter.plan = SimpleNamespace(
+                analysis={
+                    "operation": "md.rdf",
+                    "operation_version": "1.0.0",
+                    "selected_input_artifact_ids": ["ART-TRAJ-001"],
+                    "parameters": {"bins": 100},
+                    "confirmed_metadata": {"temperature_K": 300},
+                },
+                scientific_question="Compute RDF from the selected trajectory",
+            )
+            adapter.da_project_root = Path(tmp)
+            adapter.da_api = SimpleNamespace()
+            adapter.da = da
+            adapter._prepared = {}
+            reference = {
+                "job_record_id": "jobrec-md-001",
+                "scheduler_job_id": "90010",
+                "workflow_run_id": "wf-md-001",
+                "project_run_id": "project-md-001",
+                "task_id": "md-task",
+                "stage_id": "MD_ANALYSIS",
+                "backend_id": "ucas",
+            }
+            from pipeline_contracts.job_records import build_job_artifact_manifest
+            manifest, digest = build_job_artifact_manifest(reference, [
+                {
+                    "artifact_id": "ART-TRAJ-001",
+                    "sha256": "a" * 64,
+                    "format_id": "extxyz",
+                    "role": "position_trajectory",
+                    "size_bytes": 100,
+                    "parent_artifact_ids": [],
+                    "direction": "input",
+                },
+                {
+                    "artifact_id": "ART-STDOUT-001",
+                    "sha256": "b" * 64,
+                    "format_id": "text",
+                    "role": "stdout",
+                    "size_bytes": 20,
+                    "parent_artifact_ids": [],
+                    "direction": "output",
+                },
+            ])
+            result = adapter.analyze({
+                "task_id": "md-task",
+                "_job_record_id": reference["job_record_id"],
+                "_job_artifacts": manifest["artifacts"],
+                "_job_artifact_manifest_sha256": digest,
+                "_job_reference": reference,
+                "_job_producer_provenance": {
+                    "project_run_id": "project-md-001",
+                    "manifest_sha256": "c" * 64,
+                    "source_document_sha256": "d" * 64,
+                    "calculation_plan_id": "plan-md-001",
+                    "calculation_plan_sha256": "e" * 64,
+                    "model_artifact_id": "ART-MODEL-MD-001",
+                    "model_artifact_sha256": "f" * 64,
+                },
+            }, ())
+            self.assertEqual(result.status, "COMPLETED", result.diagnostics)
+            self.assertEqual(da.analysis_request.operation, "md.rdf")
+            self.assertEqual(
+                [item.artifact_id for item in da.analysis_request.input_artifacts],
+                ["ART-TRAJ-001"],
+            )
+            self.assertEqual(da.analysis_request.parameters["bins"], 100)
+            self.assertEqual(
+                result.analysis_receipt["job_artifact_manifest_sha256"], digest
+            )
+
+    def test_blocked_job_analysis_preserves_response_blockers_in_receipt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter = RealCP2KWorkflowAdapter.__new__(RealCP2KWorkflowAdapter)
+            adapter.plan = SimpleNamespace(
+                analysis={
+                    "operation": "md.rdf",
+                    "operation_version": "1.0.0",
+                    "selected_input_artifact_ids": ["ART-TRAJ-BLOCKED"],
+                },
+                scientific_question="Compute RDF from an approved trajectory",
+            )
+            adapter.da_project_root = Path(tmp)
+            adapter.da_api = SimpleNamespace()
+            adapter._prepared = {}
+            reference = {
+                "job_record_id": "jobrec-md-blocked",
+                "scheduler_job_id": "90011",
+                "workflow_run_id": "wf-md-blocked",
+                "project_run_id": "project-md-blocked",
+                "task_id": "md-blocked-task",
+                "stage_id": "MD_ANALYSIS",
+                "backend_id": "ucas",
+            }
+            from pipeline_contracts.job_records import build_job_artifact_manifest
+            from pipeline_contracts.job_analysis import build_job_analysis_request
+            manifest, digest = build_job_artifact_manifest(reference, [
+                {
+                    "artifact_id": "ART-TRAJ-BLOCKED",
+                    "sha256": "a" * 64,
+                    "format_id": "extxyz",
+                    "role": "position_trajectory",
+                    "size_bytes": 100,
+                    "parent_artifact_ids": [],
+                    "direction": "input",
+                },
+                {
+                    "artifact_id": "ART-STDOUT-BLOCKED",
+                    "sha256": "b" * 64,
+                    "format_id": "text",
+                    "role": "stdout",
+                    "size_bytes": 20,
+                    "parent_artifact_ids": [],
+                    "direction": "output",
+                },
+            ])
+
+            def blocked_analysis(request):
+                payload = build_job_analysis_request(request)
+                response = {
+                    "request_id": payload["request_id"],
+                    "contract_id": payload["contract_id"],
+                    "contract_version": payload["contract_version"],
+                    "job_record_id": reference["job_record_id"],
+                    "job_artifact_manifest_sha256": digest,
+                    "project_run_id": reference["project_run_id"],
+                    "task_id": reference["task_id"],
+                    "status": "blocked",
+                    "blocking_reasons": [{
+                        "code": "QC_BLOCKED",
+                        "message": "Independent scientific QC blocked the analysis.",
+                    }],
+                }
+                return SimpleNamespace(
+                    status=TaskStatus.FAILED,
+                    analysis_run_id=None,
+                    output_artifacts=(),
+                    evidence_package=None,
+                    qc_status="blocked",
+                    qc={"status": "blocked", "checks": []},
+                    warnings=(),
+                    error="Independent scientific QC blocked the analysis.",
+                    result={
+                        "job_analysis_request": payload,
+                        "job_analysis_response": response,
+                    },
+                )
+
+            adapter.da = SimpleNamespace(analyze=blocked_analysis)
+            result = adapter.analyze({
+                "task_id": "md-blocked-task",
+                "_job_record_id": reference["job_record_id"],
+                "_job_artifacts": manifest["artifacts"],
+                "_job_artifact_manifest_sha256": digest,
+                "_job_reference": reference,
+                "_job_producer_provenance": {
+                    "project_run_id": "project-md-blocked",
+                    "manifest_sha256": "c" * 64,
+                    "source_document_sha256": "d" * 64,
+                    "calculation_plan_id": "plan-md-blocked",
+                    "calculation_plan_sha256": "e" * 64,
+                    "model_artifact_id": "ART-MODEL-MD-BLOCKED",
+                    "model_artifact_sha256": "f" * 64,
+                },
+            }, ())
+            self.assertEqual(result.status, "FAILED_PERMANENT")
+            self.assertEqual(
+                result.analysis_receipt["blocking_reasons"][0]["code"],
+                "QC_BLOCKED",
+            )
+            self.assertEqual(
+                result.analysis_receipt["response"]["status"],
+                "blocked",
+            )
+
     def test_retrieved_cp2k_output_registered_and_resolved_before_analysis(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -585,8 +863,60 @@ class RealWorkflowArtifactLifecycleTests(unittest.TestCase):
             event_names = [x[0] for x in events]
             self.assertLess(event_names.index("register_inputs"), event_names.index("resolve_artifact_path"))
 
+            from pipeline_contracts.job_records import build_job_artifact_manifest
+
+            job_reference = {
+                "job_record_id": "jobrec-test-654321",
+                "scheduler_job_id": "654321",
+                "workflow_run_id": "wf-test-654321",
+                "project_run_id": "project-test-654321",
+                "task_id": "geo-opt-task",
+                "stage_id": "relax",
+                "backend_id": "ucas",
+            }
+            manifest, manifest_sha256 = build_job_artifact_manifest(
+                job_reference,
+                [
+                    {
+                        "artifact_id": "ART-STRUCT-TEST",
+                        "sha256": "a" * 64,
+                        "format_id": "xyz",
+                        "role": "structure",
+                        "size_bytes": 10,
+                        "parent_artifact_ids": [],
+                        "direction": "input",
+                    },
+                    {
+                        "artifact_id": registered.artifact_id,
+                        "sha256": registered.sha256,
+                        "format_id": "cp2k_output",
+                        "role": "cp2k_output",
+                        "size_bytes": output.stat().st_size,
+                        "parent_artifact_ids": [],
+                        "direction": "output",
+                    },
+                ],
+            )
             result = adapter.analyze(
-                {"task_id": "energy-task", "tool_version": "2025.2", "_upstream_job_reference": "654321"},
+                {
+                    "task_id": "energy-task",
+                    "tool_version": "2025.2",
+                    "_upstream_job_reference": "654321",
+                    "_job_record_id": job_reference["job_record_id"],
+                    "_job_artifacts": manifest["artifacts"],
+                    "_job_artifact_manifest_sha256": manifest_sha256,
+                    "_job_reference": job_reference,
+                    "_job_producer_provenance": {
+                        "project_run_id": "project-test-654321",
+                        "manifest_id": "manifest-test-654321",
+                        "manifest_sha256": "c" * 64,
+                        "source_document_sha256": "d" * 64,
+                        "calculation_plan_id": plan.plan_id,
+                        "calculation_plan_sha256": plan.sha256,
+                        "model_artifact_id": "ART-MODEL-TEST",
+                        "model_artifact_sha256": "a" * 64,
+                    },
+                },
                 ({"artifact_id": registered.artifact_id, "sha256": registered.sha256, "kind": "cp2k_output"},),
             )
             self.assertEqual(result.status, "COMPLETED")

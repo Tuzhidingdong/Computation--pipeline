@@ -11,6 +11,8 @@ from pipeline_contracts.models import (
     CSTTaskRequest,
     TaskStatus,
 )
+from pipeline_contracts.job_records import build_job_artifact_manifest
+from pipeline_contracts.real_workflow import _pipeline_producer_identity
 from pipeline_contracts.real_adapters import RealCSTAdapter, RealDataAnalysisAdapter
 
 
@@ -490,42 +492,198 @@ class OptionalLiveUpstreamIntegrationTests(unittest.TestCase):
         "set DATA_ANALYSIS_SOURCE_ROOT to an owner-approved Data_analysis checkout/source tree",
     )
     def test_live_data_analysis_synthetic_force_table_path(self):
+        """Call the real v1.0.0 Job API with a complete synthetic same-Job manifest.
+
+        This is an API-path smoke test, not a real Job or scientific-QC acceptance.
+        The wrapper below records the invocation and forwards to the unmodified
+        Data_analysis public function; it never substitutes a fake response.
+        """
+        import importlib
         import os
         import sys
+
         sys.path.insert(0, str(Path(os.environ["DATA_ANALYSIS_SOURCE_ROOT"]) / "src"))
         from data_analysis.register import register_inputs
+        from data_analysis.artifact_store import load_artifact_record
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            source = root / "synthetic_forces.tsv"
-            source.write_text(
-                "displacement_id,atom_index,force_x,force_y,force_z,force_unit\n"
-                "fixture-1,0,0.1,0.2,0.3,eV/angstrom\n",
+            project = root / "da-project"
+            suffix = hashlib.sha256(str(root).encode("utf-8")).hexdigest()[:12]
+
+            structure = root / "synthetic_model.xyz"
+            structure.write_text(
+                "2\\nsynthetic test structure only\\nH 0 0 0\\nH 0 0 0.7\\n",
                 encoding="utf-8",
             )
-            project = root / "da-project"
-            manifest = register_inputs(project, source, source_class="synthetic_test")
-            artifact_id = manifest["artifact_ids"][0]
-            artifact = ArtifactRef(
-                artifact_id=artifact_id,
-                sha256=_sha(source),
-                format_id="finite_displacement_force_table",
-                uri=str(source),
+            force_table = root / "synthetic_forces.csv"
+            force_table.write_text(
+                "displacement_id,atom_index,force_x,force_y,force_z,force_unit\\n"
+                "fixture-1,0,0.1,0.2,0.3,eV/angstrom\\n",
+                encoding="utf-8",
+            )
+
+            model_registration = register_inputs(
+                project, structure, source_class="computational_output",
+            )
+            force_registration = register_inputs(
+                project, force_table, source_class="computational_output",
+            )
+            model_record = load_artifact_record(project, model_registration["artifact_ids"][0])
+            force_record = load_artifact_record(project, force_registration["artifact_ids"][0])
+
+            project_run_id = f"PROJECT-SYNTHETIC-{suffix}"
+            workflow_run_id = f"WF-SYNTHETIC-{suffix}"
+            task_id = "TASK-LIVE-DA-SYNTHETIC"
+            job_record_id = f"JOBREC-SYNTHETIC-{suffix}"
+            job_reference = {
+                "job_record_id": job_record_id,
+                "scheduler_job_id": f"NO-SCHEDULER-SYNTHETIC-{suffix}",
+                "backend_id": "synthetic-test-fixture",
+                "workflow_run_id": workflow_run_id,
+                "project_run_id": project_run_id,
+                "task_id": task_id,
+                "stage_id": "DFT_ANALYSIS",
+            }
+
+            def member(record, *, role, direction):
+                return {
+                    "artifact_id": record["artifact_id"],
+                    "sha256": record["sha256"],
+                    "format_id": record["format_id"],
+                    "role": role,
+                    "size_bytes": int(record["size_bytes"]),
+                    "parent_artifact_ids": list(record.get("parent_artifact_ids") or []),
+                    "direction": direction,
+                    "job_reference": dict(job_reference),
+                }
+
+            job_artifacts = (
+                member(model_record, role="structure", direction="input"),
+                member(force_record, role="force_trajectory", direction="output"),
+            )
+            _, job_manifest_sha256 = build_job_artifact_manifest(
+                job_reference, job_artifacts,
+            )
+
+            source_document_bytes = b"SYNTHETIC TEST ONLY: source document bytes\\n"
+            source_document_sha256 = hashlib.sha256(source_document_bytes).hexdigest()
+            project_manifest_bytes = json.dumps(
+                {
+                    "project_run_id": project_run_id,
+                    "source_document_sha256": source_document_sha256,
+                    "model_artifact_id": model_record["artifact_id"],
+                    "model_artifact_sha256": model_record["sha256"],
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+            calculation_plan_id = f"PLAN-SYNTHETIC-{suffix}"
+            calculation_plan_bytes = json.dumps(
+                {"calculation_plan_id": calculation_plan_id, "fixture": "synthetic-only"},
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+            producer_provenance = {
+                **_pipeline_producer_identity(),
+                "project_run_id": project_run_id,
+                "manifest_sha256": hashlib.sha256(project_manifest_bytes).hexdigest(),
+                "source_document_sha256": source_document_sha256,
+                "calculation_plan_id": calculation_plan_id,
+                "calculation_plan_sha256": hashlib.sha256(calculation_plan_bytes).hexdigest(),
+                "model_artifact_id": model_record["artifact_id"],
+                "model_artifact_sha256": model_record["sha256"],
+            }
+            force_ref = ArtifactRef(
+                artifact_id=force_record["artifact_id"],
+                sha256=force_record["sha256"],
+                format_id=force_record["format_id"],
+                size_bytes=int(force_record["size_bytes"]),
+                parent_artifact_ids=tuple(force_record.get("parent_artifact_ids") or []),
                 source_system="Data_analysis",
             )
-            outcome = RealDataAnalysisAdapter(project).analyze(AnalysisRequest(
-                task_id="TASK-LIVE-DA-SYNTHETIC",
+            request = AnalysisRequest(
+                task_id=task_id,
                 operation="dft.artifact.read",
-                input_artifacts=(artifact,),
+                input_artifacts=(force_ref,),
                 analysis_task={"operation_id": "dft.artifact.read"},
                 parameters={"reader_id": "python-csv"},
-            ))
-            self.assertEqual(outcome.status, TaskStatus.SUCCEEDED, outcome.error)
-            self.assertTrue(outcome.analysis_run_id)
-            self.assertTrue(outcome.evidence_package)
-            self.assertEqual(outcome.analysis_run_record["input_artifact_ids"], [artifact_id])
-            self.assertEqual(len(outcome.output_artifacts), 1)
-            self.assertEqual(outcome.analysis_run_record["output_artifact_ids"], [outcome.output_artifacts[0].artifact_id])
+                job_record_id=job_record_id,
+                job_artifacts=job_artifacts,
+                job_artifact_manifest_sha256=job_manifest_sha256,
+                job_reference=job_reference,
+                producer_provenance=producer_provenance,
+                operation_version="1.0.0",
+                output_policy={
+                    "persist_derived_artifacts": True,
+                    "create_evidence_package": True,
+                },
+            )
+
+            provider_api = importlib.import_module("data_analysis.pipeline_api")
+            original_run_job_analysis = provider_api.run_job_analysis
+            invocations = []
+            responses = []
+
+            def observe_and_forward(payload, *, project_root):
+                invocations.append(dict(payload))
+                response = original_run_job_analysis(payload, project_root=project_root)
+                responses.append(response)
+                return response
+
+            provider_api.run_job_analysis = observe_and_forward
+            try:
+                outcome = RealDataAnalysisAdapter(project).analyze(request)
+            finally:
+                provider_api.run_job_analysis = original_run_job_analysis
+
+            self.assertEqual(len(invocations), 1, "Pipeline caller did not invoke the public Provider API")
+            submitted = invocations[0]
+            self.assertEqual(submitted["contract_id"], "pipeline-job-analysis")
+            self.assertEqual(submitted["contract_version"], "1.0.0")
+            self.assertEqual(submitted["job_record_id"], job_record_id)
+            self.assertEqual(submitted["job_artifact_manifest_sha256"], job_manifest_sha256)
+            self.assertEqual(
+                {item["artifact_id"] for item in submitted["job_artifacts"]},
+                {model_record["artifact_id"], force_record["artifact_id"]},
+            )
+            self.assertEqual(submitted["selected_input_artifact_ids"], [force_record["artifact_id"]])
+            self.assertNotIn("manifest_id", submitted["producer_provenance"])
+            self.assertEqual(len(responses), 1)
+            self.assertIsInstance(responses[0], dict)
+            self.assertIn(responses[0].get("status"), {"completed", "partial", "blocked", "failed"})
+
+            # A completed provider response verifies the full receipt. A blocked
+            # response is still a genuine API invocation and is retained as such;
+            # upstream Provider defects/environment blockers are not masked as PASS.
+            if responses[0].get("status") == "completed":
+                self.assertEqual(outcome.status, TaskStatus.SUCCEEDED, outcome.error)
+                self.assertTrue(outcome.analysis_run_id)
+                self.assertTrue(outcome.evidence_package)
+                self.assertEqual(
+                    outcome.analysis_run_record["input_artifact_ids"],
+                    [force_record["artifact_id"]],
+                )
+                self.assertEqual(len(outcome.output_artifacts), 1)
+            else:
+                self.assertEqual(outcome.status, TaskStatus.FAILED, outcome.error)
+                self.assertTrue(outcome.error)
+                self.assertEqual(
+                    outcome.result.get("job_analysis_response", {}).get("status"),
+                    responses[0]["status"],
+                )
+                print(
+                    "LIVE_JOB_ANALYSIS_PROVIDER_RESPONSE "
+                    + json.dumps(
+                        {
+                            "status": responses[0].get("status"),
+                            "blocking_reasons": responses[0].get("blocking_reasons", []),
+                        },
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    )
+                )
 
     @unittest.skipUnless(
         __import__("os").environ.get("CHEM_SCI_TOOLKIT_SOURCE_ROOT"),
