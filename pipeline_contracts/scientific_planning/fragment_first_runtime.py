@@ -178,61 +178,107 @@ def _source_evidence_refs(arguments: Mapping[str, Any]) -> list[dict[str, Any]]:
     return normalized
 
 
-def _component_plan_query(arguments: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]] | None:
+def _component_plan_queries(arguments: Mapping[str, Any]) -> tuple[dict[str, Any], list[tuple[dict[str, Any], dict[str, Any]]]] | None:
     raw_plan = arguments.get("component_plan")
     if isinstance(raw_plan, Mapping) and raw_plan.get("path"):
         wrapper = _record_from_step_input(raw_plan)
         raw_plan = wrapper.get("component_plan")
     if not isinstance(raw_plan, Mapping):
+        model_recipe = arguments.get("_model_recipe") or {}
+        validation = model_recipe.get("validation_contract") or {}
+        profile = validation.get("workflow_profile") or {}
+        raw_plan = profile.get("component_plan") if isinstance(profile, Mapping) else None
+    if not isinstance(raw_plan, Mapping):
         return None
     from .semantic_component_plan import validate_component_plan, canonical_sha256
-    try:
-        validate_component_plan(raw_plan)
-    except (OSError, TypeError, ValueError, RuntimeError) as exc:
-        raise ValueError(f"ComponentPlan validation failed: {exc}") from exc
+    validate_component_plan(raw_plan)
     plan = dict(raw_plan)
     if plan.get("status") != "PLANNED_UNAPPROVED":
-        raise ValueError(f"ComponentPlan status {plan.get('status')!r} does not permit source discovery; unresolved required fields must be resolved first.")
-    expected_sha = canonical_sha256({key: value for key, value in plan.items() if key != "plan_sha256"})
-    if str(plan.get("plan_sha256") or "").lower() != expected_sha:
+        raise ValueError(f"ComponentPlan status {plan.get('status')!r} does not permit source discovery; resolve required uncertainty slots first.")
+    plan_sha = canonical_sha256({key: value for key, value in plan.items() if key != "plan_sha256"})
+    if str(plan.get("plan_sha256") or "").lower() != plan_sha:
         raise ValueError("ComponentPlan plan_sha256 does not match its canonical content.")
-    composition = plan.get("composition")
-    if not isinstance(composition, Mapping) or not composition:
-        raise ValueError("ComponentPlan has no source-verified normalized composition; a COD query cannot be inferred from role descriptions.")
-    if "C" in composition:
-        order = ["C"] + (["H"] if "H" in composition else []) + sorted(set(composition) - {"C", "H"})
-    else:
-        order = sorted(composition)
-    formula = "".join(f"{symbol}{int(composition[symbol]) if int(composition[symbol]) != 1 else ''}" for symbol in order)
-    evidence_id = str(arguments.get("query_evidence_id") or "").strip()
-    evidence_refs = {str(item["evidence_id"]): item for item in plan.get("source_evidence_refs", [])}
-    if not evidence_id:
-        matching = [
-            item for item in plan.get("parameter_sources", [])
-            if item.get("parameter_path") == "composition" and item.get("source_kind") == "EVIDENCE_REF"
-        ]
-        if len(matching) == 1:
-            evidence_id = str(matching[0].get("source_ref") or "")
-    if evidence_id not in evidence_refs:
-        raise ValueError("COD query requires query_evidence_id (or a single composition EvidenceRef) bound to this ComponentPlan.")
-    query_id = "component-plan-" + expected_sha[:20]
-    locator = f"component-plan://{plan.get('plan_id')}"
-    query = {
-        "query_id": query_id,
-        "query_kind": "component_plan_exact_composition",
-        "formula": formula,
-        "source_evidence_locator": locator,
-        "source_evidence_sha256": expected_sha,
-    }
-    evidence = {
-        "evidence_id": f"ComponentPlan:{plan.get('plan_id')}",
-        "source_sha256": expected_sha,
-        "locator": {"kind": "other", "value": locator},
-        "component_plan_source_evidence_id": evidence_id,
-        "component_plan_source_sha256": evidence_refs[evidence_id].get("source_sha256"),
-    }
-    return query, evidence
 
+    evidence_refs = {
+        str(item["evidence_id"]): dict(item)
+        for item in plan.get("source_evidence_refs", [])
+        if isinstance(item, Mapping) and item.get("evidence_id")
+    }
+    requests: list[tuple[str, str, list[str]]] = []
+    for role in plan.get("component_roles", []):
+        if not isinstance(role, Mapping):
+            continue
+        evidence_ids = [str(value) for value in role.get("evidence_ids", [])]
+        term = " ".join(
+            str(value).strip()
+            for value in (role.get("role"), role.get("description"))
+            if isinstance(value, str) and value.strip()
+        )
+        if term and evidence_ids:
+            requests.append((f"component-role-{len(requests)+1:02d}", term[:500], evidence_ids))
+    for item in plan.get("candidate_requests", []):
+        if not isinstance(item, Mapping) or item.get("operation_id") != "discover_standard_structure_sources":
+            continue
+        term = str(item.get("intent") or "").strip()
+        evidence_ids = [str(value) for value in item.get("evidence_ids", [])]
+        if term and evidence_ids:
+            requests.append((str(item.get("request_id") or f"candidate-request-{len(requests)+1:03d}"), term[:500], evidence_ids))
+    if not requests:
+        raise ValueError("ComponentPlan has no evidence-backed component role or source-discovery request; exact target composition alone is not used as a whole-crystal lookup.")
+
+    queries = []
+    for index, (request_id, term, evidence_ids) in enumerate(requests[:12], start=1):
+        valid_ids = [item for item in evidence_ids if item in evidence_refs]
+        if not valid_ids:
+            raise ValueError(f"component query {request_id!r} cites no EvidenceRef in the ComponentPlan.")
+        evidence_id = valid_ids[0]
+        evidence = evidence_refs[evidence_id]
+        locator = evidence.get("source_uri") or evidence.get("locator")
+        if isinstance(locator, Mapping):
+            locator = locator.get("value")
+        if not isinstance(locator, str) or not locator.strip():
+            raise ValueError(f"ComponentPlan EvidenceRef {evidence_id!r} has no source locator.")
+        source_sha = evidence.get("source_sha256")
+        _require_sha(source_sha, f"ComponentPlan EvidenceRef {evidence_id} SHA-256")
+        queries.append((
+            {
+                "query_id": f"{plan.get('plan_id')}-{index:02d}",
+                "query_kind": "component_role_reusable_source",
+                "free_text": term,
+                "source_evidence_locator": f"component-plan://{plan.get('plan_id')}#{request_id};source={locator}",
+                "source_evidence_sha256": plan_sha,
+            },
+            {
+                "evidence_id": evidence_id,
+                "source_sha256": source_sha,
+                "locator": {"kind": "other", "value": str(locator)},
+                "component_plan_id": plan.get("plan_id"),
+                "component_plan_sha256": plan_sha,
+                "query_request_id": request_id,
+            },
+        ))
+    return plan, queries
+
+
+def compile_fragment_first_component_plan(
+    planning_input: Mapping[str, Any],
+    semantic_context: Mapping[str, Any],
+    *,
+    approved_decisions: Sequence[Mapping[str, Any]] = (),
+    operation_descriptors: Sequence[Mapping[str, Any]] = (),
+    transport: Any = None,
+    require_topology: bool = True,
+) -> dict[str, Any]:
+    """Public front-door to the pinned #193 semantic compiler."""
+    from .semantic_component_plan import compile_component_plan
+    return compile_component_plan(
+        planning_input,
+        semantic_context,
+        approved_decisions=approved_decisions,
+        operation_descriptors=operation_descriptors,
+        transport=transport,
+        require_topology=require_topology,
+    )
 
 def compile_fragment_first_component_plan(
     planning_input: Mapping[str, Any],
