@@ -568,6 +568,16 @@ def _project_selected_finite_cluster_source_facts(
     formula_rows = [row for row in rows if row["leaf"] in _CLUSTER_FORMULA_LEAVES]
     parsed_groups: dict[str, dict[str, Any]] = {}
     formula_parse_errors: list[str] = []
+    for row in rows:
+        if row["status"] not in _CONFIRMED_SOURCE_STATUSES:
+            uncertainty_slots.append({
+                "field_path": f"source_confirmation.{row['field_path']}",
+                "status": "PENDING",
+                "reason": "The exact source literal is retained as a source fact, but its claim status requires owner confirmation; no DecisionRecord or approval was inferred.",
+                "evidence_ids": list(row["evidence_ids"]),
+                "required_to_proceed": True,
+            })
+
     for row in formula_rows:
         if not isinstance(row["value"], str):
             continue
@@ -682,7 +692,9 @@ def _project_selected_finite_cluster_source_facts(
     shape_values: dict[str, list[dict[str, Any]]] = {}
     for row in shape_rows:
         add_fact(row["field_path"], row["value"], row["evidence_refs"])
-        shape_values.setdefault(str(row["value"]).strip().casefold(), []).append(row)
+        raw_shape = str(row["value"]).strip().casefold()
+        shape_key = _CLUSTER_SHAPE_ALIASES.get(raw_shape, raw_shape)
+        shape_values.setdefault(shape_key, []).append(row)
     normalized_shape = None
     shape_refs: list[dict[str, Any]] = []
     if len(shape_values) == 1:
