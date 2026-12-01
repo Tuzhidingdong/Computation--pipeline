@@ -429,7 +429,7 @@ def test_import_rejects_cross_run_validator_binding(tmp_path: Path, monkeypatch)
         atoms.info["pipeline_finite_cluster_provenance_json"] = json.dumps(
             embedded, ensure_ascii=False, sort_keys=True, separators=(",", ":")
         )
-        foreign_structure = source_root / "builder" / "foreign-producer-structure.extxyz"
+        foreign_structure = tmp_path / "foreign-producer-structure.extxyz"
         write(foreign_structure.as_posix(), atoms, format="extxyz")
         foreign_recipe = deepcopy(recipe)
         foreign_recipe["project_run_binding"] = foreign_binding
@@ -443,13 +443,11 @@ def test_import_rejects_cross_run_validator_binding(tmp_path: Path, monkeypatch)
         foreign_report = MODEL_PLUGIN_REGISTRY.invoke(
             "validate_finite_cluster_build_readback",
             {**foreign_recipe, "output_record": foreign_output},
-            output_dir=source_root / "validation-foreign",
+            output_dir=tmp_path / "validation-foreign",
         )
         assert foreign_report["status"] == "PASS", foreign_report
-        kwargs["source_structure_path"] = foreign_structure.relative_to(source_root).as_posix()
-        kwargs["source_validator_receipt_path"] = Path(
-            foreign_report["report_path"]
-        ).relative_to(source_root).as_posix()
+        kwargs["source_structure_path"] = foreign_structure.as_posix()
+        kwargs["source_validator_receipt_path"] = Path(foreign_report["report_path"]).as_posix()
         kwargs["expected_structure_sha256"] = foreign_sha
         kwargs["expected_structure_size_bytes"] = foreign_structure.stat().st_size
         kwargs["expected_validator_receipt_file_sha256"] = foreign_report["report_file_sha256"]
