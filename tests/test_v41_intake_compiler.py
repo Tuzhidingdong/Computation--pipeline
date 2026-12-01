@@ -356,7 +356,7 @@ def test_owner_intake_hands_off_to_existing_planner_inventory_and_selection_with
     assert planning_input["provenance"]["source_document_sha256"] == manifest["intake_source"]["sha256"]
     assert planning_input["evidence_refs"]
     assert all(ref["source_type"] == "owner_intake" for ref in planning_input["evidence_refs"])
-    assert all(ref["locator"]["kind"] == "record" for ref in planning_input["evidence_refs"])
+    assert all(ref["locator"]["kind"] == "field" for ref in planning_input["evidence_refs"])
 
     recipe_result = plan_model_recipe_from_context(planning_input, capability_routes={})
     assert recipe_result["provenance"]["source_type"] == "owner_intake"
@@ -638,8 +638,8 @@ def test_checked_in_template_cli_manifest_roundtrip_and_real_adapter_handoff(tmp
         ref = evidence_refs_by_id[claim["evidence_id"]]
         assert ref["source_type"] == "owner_intake"
         assert ref["source_sha256"] == expected_source_sha
-        assert ref["locator"]["kind"] == "record"
-        assert ref["locator"]["value"].endswith(f"field={field}")
+        assert ref["locator"]["kind"] == "field"
+        assert ref["locator"]["value"] == f"{field}@line={claim['source']['line']}"
     recipe_result = plan_model_recipe_from_context(planning_input, capability_routes={})
     assert recipe_result["status"] in {"BLOCKED", "DECISION_REQUIRED", "TOOL_UNAVAILABLE", "IMPLEMENTATION_GAP"}
     assert not any(item.get("code") == "PLANNING_INPUT_SCHEMA_UNSUPPORTED" for item in recipe_result.get("evidence_gaps", []))
@@ -743,8 +743,8 @@ def test_project_pipeline_owner_intake_preserves_toml_identity_through_inventory
         assert all(item["source_type"] == "owner_intake" for item in refs)
         assert all(item["source_sha256"] == intake_sha for item in refs)
         assert any(
-            item["locator"]["kind"] == "record"
-            and ";field=systems.Cu-20.cluster.formula" in item["locator"]["value"]
+            item["locator"]["kind"] == "field"
+            and item["locator"]["value"].startswith("systems.Cu-20.cluster.formula@line=")
             for item in refs
         )
 
@@ -954,7 +954,8 @@ def test_owner_intake_project_run_reaches_finite_cluster_candidate_planner_after
         assert target["target_id"] in selected_ids, target
         formula_ref = next(
             item for item in target["source_evidence_refs"]
-            if "field=systems.Cu-20.cluster.formula" in item["locator"]["value"]
+            if item["locator"]["kind"] == "field"
+            and item["locator"]["value"].startswith("systems.Cu-20.cluster.formula@line=")
         )
         operation_ids = payload["available_operation_ids"]
         assert "build_finite_metal_cluster" in operation_ids, operation_ids

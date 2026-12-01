@@ -745,3 +745,358 @@ def test_missing_pymatgen_or_ase_becomes_a_local_pending_result_not_a_planner_cr
     assert result["status"] == "CANDIDATE_ENUMERATION_UNAVAILABLE"
     assert result["candidate_set"] is None
     assert result["scientific_approval"] is False
+
+
+
+def test_owner_intake_cu13_partial_component_plan_without_semantic_provider(monkeypatch):
+    pytest.importorskip("pymatgen")
+    for key in (
+        "PIPELINE_SEMANTIC_LLM_ENDPOINT",
+        "PIPELINE_SEMANTIC_LLM_MODEL",
+        "PIPELINE_SEMANTIC_LLM_API_KEY",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    def owner_ref(evidence_id, locator):
+        return {
+            **deepcopy(FORMULA_EVIDENCE),
+            "evidence_id": evidence_id,
+            "source_type": "owner_intake",
+            "source_uri": "SYNTHETIC_TEST-owner-intake.toml",
+            "locator": {"kind": "record", "value": locator},
+            "scope": "SYNTHETIC_TEST exact Owner Intake field; no scientific approval",
+        }
+
+    formula_ref = owner_ref(
+        "SYNTHETIC_TEST-owner-cu13-formula-e1",
+        "line=17;field=systems.Cu-20.cluster.formula",
+    )
+    model_family_ref = owner_ref(
+        "SYNTHETIC_TEST-owner-model-family",
+        "line=5;field=systems.Cu-20.model_type",
+    )
+    formula_refs = [formula_ref] + [
+        owner_ref(
+            f"SYNTHETIC_TEST-owner-cu13-formula-e{index}",
+            f"line={17 + index};field=systems.Cu-20.cluster.formula",
+        )
+        for index in (2, 3, 4)
+    ]
+    shape_ref = owner_ref(
+        "SYNTHETIC_TEST-owner-cu13-shape",
+        "line=18;field=systems.Cu-20.cluster.shape",
+    )
+
+    def claim(field, value, status, evidence):
+        return {
+            "record_kind": "field_claim",
+            "source_manifest_path": "claims[synthetic]",
+            "raw_value": value,
+            "claim_status": status,
+            "evidence_ids": [evidence["evidence_id"]],
+            "source_field": field,
+            "raw_claim": {
+                "claim_id": "SYNTHETIC_TEST-" + field.replace(".", "-"),
+                "field": field,
+                "value": value,
+                "status": status,
+                "evidence_ids": [evidence["evidence_id"]],
+            },
+        }
+
+    planning_input = {
+        "schema_version": "manifest-planning-input/v1",
+        "project": {
+            "project_id": "SYNTHETIC_TEST-project",
+            "project_run_id": "SYNTHETIC_TEST-run",
+            "manifest_sha256": MANIFEST_SHA,
+            "frozen_docx_sha256": None,
+            "source_document_sha256": DOCX_SHA,
+            "source_type": "owner_intake",
+        },
+        "provenance": {
+            "manifest_sha256": MANIFEST_SHA,
+            "frozen_docx_sha256": None,
+            "source_document_sha256": DOCX_SHA,
+            "source_type": "owner_intake",
+        },
+        "scientific_goals": [claim(
+            "scientific_goals.scientific_role",
+            "SYNTHETIC_TEST isolated Cu13 cluster component",
+            "USER_CONFIRMED",
+            model_family_ref,
+        )],
+        "systems": [],
+        "task_intents": [],
+        "model_requirements": [
+            claim("model_recipe.model_type", "FINITE_CLUSTER", "USER_CONFIRMED", model_family_ref),
+            claim("systems.Cu-20.cluster.formula", "Cu13", "REQUIRES_CONFIRMATION", formula_refs[0])
+            | {
+                "evidence_ids": [item["evidence_id"] for item in formula_refs],
+                "raw_claim": {
+                    "claim_id": "SYNTHETIC_TEST-Cu-20-cluster-formula",
+                    "field": "systems.Cu-20.cluster.formula",
+                    "value": "Cu13",
+                    "status": "REQUIRES_CONFIRMATION",
+                    "evidence_ids": [item["evidence_id"] for item in formula_refs],
+                },
+            },
+            claim("systems.Cu-20.cluster.shape", "icosahedral", "REQUIRES_CONFIRMATION", shape_ref),
+        ],
+        "scientific_constraints": [],
+        "method_requirements": [],
+        "evidence_refs": [
+            *deepcopy(formula_refs), deepcopy(model_family_ref), deepcopy(shape_ref),
+        ],
+        "unresolved_or_unmapped": [],
+    }
+
+    context = _semantic_context()
+    inventory = context["structure_inventory"]
+    target = inventory["targets"][0]
+    target.update({
+        "target_id": "SYNTHETIC_TEST-owner-cu13-target",
+        "name": "SYNTHETIC_TEST owner-intake Cu13 component",
+        "role": "isolated finite-cluster component",
+        "model_family": "FINITE_CLUSTER",
+        "composition": {"Cu": 13},
+        "source_evidence_ids": [
+            *[item["evidence_id"] for item in formula_refs],
+            model_family_ref["evidence_id"],
+            shape_ref["evidence_id"],
+        ],
+        "source_evidence_refs": [
+            *deepcopy(formula_refs), deepcopy(model_family_ref), deepcopy(shape_ref),
+        ],
+    })
+    inventory["provenance"].update({
+        "source_type": "owner_intake",
+        "source_document_sha256": DOCX_SHA,
+        "frozen_docx_sha256": None,
+    })
+    inventory.pop("inventory_sha256", None)
+    inventory["inventory_sha256"] = canonical_sha256(inventory)
+    context["structure_selection"] = create_selection_record(
+        inventory,
+        mode="ALL",
+        selected_by="SYNTHETIC_TEST owner",
+        rationale="SYNTHETIC_TEST explicit selection of the Cu13 cluster component",
+        selection_revision=2,
+    )
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes={
+            "FINITE_CLUSTER": {
+                "status": "SUPPORTED",
+                "plugin_id": "ase_finite_metal_cluster",
+                "provider": "ASE native finite-cluster constructors",
+                "entrypoint": "build_finite_metal_cluster",
+            }
+        },
+        semantic_context=context,
+    )
+
+    assert result["component_plan"] is not None, result
+    component_plan = result["component_plan"]
+    assert component_plan["status"] == "BLOCKED"
+    assert component_plan["composition"] == {"Cu": 13}
+    assert component_plan["target"]["target_id"] == "SYNTHETIC_TEST-owner-cu13-target"
+    formula_fact = next(
+        item for item in component_plan["source_facts"]
+        if item["field_path"] == "composition"
+    )
+    assert formula_fact["value"] == {"Cu": 13}
+    assert formula_fact["evidence_ids"] == sorted(item["evidence_id"] for item in formula_refs)
+    assert any(
+        item["field_path"] == "element"
+        and item["value"] == "Cu"
+        and item["evidence_ids"] == sorted(ref["evidence_id"] for ref in formula_refs)
+        for item in component_plan["source_facts"]
+    )
+    assert any(
+        item["field_path"] == "source_confirmation.systems.Cu-20.cluster.formula"
+        and item["status"] == "PENDING"
+        and item["evidence_ids"] == sorted(ref["evidence_id"] for ref in formula_refs)
+        for item in component_plan["uncertainty_slots"]
+    )
+    assert any(
+        item["field_path"] == "systems.Cu-20.cluster.formula"
+        and item["value"] == "Cu13"
+        and item["evidence_ids"] == sorted(ref["evidence_id"] for ref in formula_refs)
+        for item in component_plan["source_facts"]
+    )
+    assert component_plan["provenance"]["source_type"] == "owner_intake"
+    assert component_plan["provenance"]["source_document_sha256"] == DOCX_SHA
+    assert component_plan["provenance"]["frozen_docx_sha256"] is None
+    assert result["semantic_provider"]["status"] == "UNAVAILABLE"
+    assert any(
+        item["code"] == "SEMANTIC_PROVIDER_UNAVAILABLE"
+        for item in result["component_plan_result"]["blockers"]
+    )
+    assert "SHAPE" not in str(result["decision_records"]).upper()
+
+    # No LLM means no deterministic candidate enumeration, no default injection,
+    # no Builder DAG and no scientific approval.
+    candidate = result["candidate_pipeline_result"]
+    assert candidate["status"] == "NOT_RUN_SEMANTIC_PROVIDER_UNAVAILABLE"
+    assert candidate["candidate_set"] is None
+    assert candidate["execution_status"] == "NOT_EXECUTED"
+    assert candidate["geometry_status"] == "NOT_GENERATED"
+    assert candidate["scientific_approval"] is False
+    recipe = result["model_recipe"]
+    validate_object(recipe, "ModelRecipe")
+    assert recipe["composition"] == {"Cu": 13}
+    assert {
+        item["evidence_id"] for item in recipe["source_evidence_refs"]
+    }.issuperset({item["evidence_id"] for item in formula_refs})
+    assert len([
+        item for item in recipe["validation_contract"]["builder_parameter_evidence_refs"]["element"]
+        if item["evidence_id"] in {ref["evidence_id"] for ref in formula_refs}
+    ]) == len(formula_refs)
+    assert recipe["topology"] is None
+    assert recipe["construction_steps"] == []
+    assert recipe["validation_contract"]["composition_evidence_status"] == (
+        "EXPLICIT_SOURCE_LITERAL_UNCONFIRMED"
+    )
+    assert result["status"] == "IMPLEMENTATION_GAP"
+
+
+    # A Cu-20 formula from this Run is not a source for a different SnCu-20
+    # selected target. Without that target's own source record, composition stays
+    # unresolved even though the unrelated Cu-20 EvidenceRef remains in Manifest.
+    no_sncu_source_input = deepcopy(planning_input)
+    no_sncu_source_context = deepcopy(context)
+    sncu_target = no_sncu_source_context["structure_inventory"]["targets"][0]
+    sncu_target.update({
+        "target_id": "SYNTHETIC_TEST-sncu20-without-own-formula",
+        "name": "SYNTHETIC_TEST SnCu-20 component",
+        "role": "finite-cluster alloy component",
+        "composition": None,
+        "source_evidence_ids": [model_family_ref["evidence_id"]],
+        "source_evidence_refs": [deepcopy(model_family_ref)],
+    })
+    sncu_inventory = no_sncu_source_context["structure_inventory"]
+    sncu_inventory.pop("inventory_sha256", None)
+    sncu_inventory["inventory_sha256"] = canonical_sha256(sncu_inventory)
+    no_sncu_source_context["structure_selection"] = create_selection_record(
+        sncu_inventory,
+        mode="ALL",
+        selected_by="SYNTHETIC_TEST owner",
+        rationale="SYNTHETIC_TEST selects SnCu-20 without attaching Cu-20 formula evidence",
+        selection_revision=3,
+    )
+    no_sncu_source = plan_model_recipe_from_context(
+        no_sncu_source_input,
+        capability_routes={
+            "FINITE_CLUSTER": {
+                "status": "SUPPORTED",
+                "plugin_id": "ase_finite_metal_cluster",
+                "provider": "ASE native finite-cluster constructors",
+                "entrypoint": "build_finite_metal_cluster",
+            }
+        },
+        semantic_context=no_sncu_source_context,
+    )
+    assert no_sncu_source["component_plan"] is not None
+    assert no_sncu_source["component_plan"]["composition"] is None
+    assert not any(
+        item["field_path"] == "composition"
+        for item in no_sncu_source["component_plan"]["source_facts"]
+    )
+    assert any(
+        item["field_path"] == "target.composition" and item["status"] == "MISSING"
+        for item in no_sncu_source["component_plan"]["uncertainty_slots"]
+    )
+    assert no_sncu_source["candidate_pipeline_result"]["candidate_set"] is None
+    assert no_sncu_source["decision_records"] == []
+
+    # A separate Frozen DOCX can supply SnCu-20 only when its own exact SHA,
+    # locator and EvidenceRef are present in this same Run and selected target.
+    secondary_docx_sha = "e" * 64
+    sncu_formula_ref = {
+        **deepcopy(formula_ref),
+        "evidence_id": "SYNTHETIC_TEST-sncu20-secondary-docx-formula",
+        "source_type": "document",
+        "source_uri": "SYNTHETIC_TEST-sncu20-plan.docx",
+        "source_sha256": secondary_docx_sha,
+        "locator": {"kind": "paragraph", "value": "word/document.xml#paragraph=24"},
+        "scope": "SYNTHETIC_TEST separate Frozen Plan DOCX formula; no approval",
+    }
+    secondary_input = deepcopy(planning_input)
+    secondary_input["evidence_refs"].append(deepcopy(sncu_formula_ref))
+    secondary_input["model_requirements"] = [
+        row for row in secondary_input["model_requirements"]
+        if not str(row.get("source_field") or "").endswith(".cluster.formula")
+    ]
+    secondary_input["model_requirements"].append(claim(
+        "systems.SnCu-20.cluster.formula",
+        "Cu13",
+        "REQUIRES_CONFIRMATION",
+        sncu_formula_ref,
+    ))
+    secondary_input["model_requirements"].append(claim(
+        "systems.SnCu-20.cluster.shape",
+        "icosahedral",
+        "REQUIRES_CONFIRMATION",
+        sncu_formula_ref,
+    ))
+    secondary_context = deepcopy(context)
+    secondary_target = secondary_context["structure_inventory"]["targets"][0]
+    secondary_target.update({
+        "target_id": "SYNTHETIC_TEST-sncu20-with-own-docx-formula",
+        "name": "SYNTHETIC_TEST SnCu-20 component",
+        "role": "finite-cluster alloy component",
+        "composition": {"Cu": 13},
+        "source_evidence_ids": [
+            model_family_ref["evidence_id"], sncu_formula_ref["evidence_id"],
+        ],
+        "source_evidence_refs": [
+            deepcopy(model_family_ref), deepcopy(sncu_formula_ref),
+        ],
+    })
+    secondary_inventory = secondary_context["structure_inventory"]
+    secondary_inventory.pop("inventory_sha256", None)
+    secondary_inventory["inventory_sha256"] = canonical_sha256(secondary_inventory)
+    secondary_context["structure_selection"] = create_selection_record(
+        secondary_inventory,
+        mode="ALL",
+        selected_by="SYNTHETIC_TEST owner",
+        rationale="SYNTHETIC_TEST selects SnCu-20 with its own secondary DOCX EvidenceRef",
+        selection_revision=4,
+    )
+    secondary_source = plan_model_recipe_from_context(
+        secondary_input,
+        capability_routes={
+            "FINITE_CLUSTER": {
+                "status": "SUPPORTED",
+                "plugin_id": "ase_finite_metal_cluster",
+                "provider": "ASE native finite-cluster constructors",
+                "entrypoint": "build_finite_metal_cluster",
+            }
+        },
+        semantic_context=secondary_context,
+    )
+    assert secondary_source["component_plan"] is not None
+    assert secondary_source["component_plan"]["composition"] == {"Cu": 13}
+    secondary_formula = next(
+        item for item in secondary_source["component_plan"]["source_evidence_refs"]
+        if item["evidence_id"] == sncu_formula_ref["evidence_id"]
+    )
+    assert secondary_formula["source_type"] == "document"
+    assert secondary_formula["source_sha256"] == secondary_docx_sha
+    assert secondary_formula["locator"] == sncu_formula_ref["locator"]
+    assert any(
+        item["field_path"] == "systems.SnCu-20.cluster.shape"
+        and item["value"] == "icosahedral"
+        and item["evidence_ids"] == [sncu_formula_ref["evidence_id"]]
+        for item in secondary_source["component_plan"]["source_facts"]
+    )
+    assert any(
+        item["field_path"] == "source_confirmation.systems.SnCu-20.cluster.shape"
+        and item["status"] == "PENDING"
+        and item["evidence_ids"] == [sncu_formula_ref["evidence_id"]]
+        for item in secondary_source["component_plan"]["uncertainty_slots"]
+    )
+    assert secondary_source["candidate_pipeline_result"]["candidate_set"] is None
+    assert secondary_source["decision_records"] == []

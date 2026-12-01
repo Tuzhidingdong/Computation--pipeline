@@ -1325,7 +1325,83 @@ def plan_model_recipe_from_context(
         # blockers in component_plan_result and its own immutable sidecar.
         compiled_plan = semantic_component_plan_result.get("component_plan")
         if isinstance(compiled_plan, Mapping):
-            if model_type == "FINITE_CLUSTER":
+            if (
+                model_type == "FINITE_CLUSTER"
+                and str((semantic_component_plan_result.get("provider") or {}).get("status") or "").upper()
+                == "UNAVAILABLE"
+            ):
+                # No semantic transport means no candidate engine: retain only
+                # the deterministic formula/evidence facts already sealed into
+                # ComponentPlan. Geometry planning remains NOT_RUN.
+                source_refs_by_id = {
+                    str(item.get("evidence_id")): deepcopy(dict(item))
+                    for item in compiled_plan.get("source_evidence_refs", [])
+                    if isinstance(item, Mapping) and item.get("evidence_id")
+                }
+                formula_fact = next((
+                    item for item in compiled_plan.get("source_facts", [])
+                    if isinstance(item, Mapping)
+                    and str(item.get("field_path") or "").casefold().endswith(
+                        (".cluster.formula", ".cluster.cluster_formula", ".cluster.composition_formula")
+                    )
+                    and isinstance(item.get("value"), str)
+                ), None)
+                formula_refs = [
+                    deepcopy(source_refs_by_id[item])
+                    for item in (formula_fact.get("evidence_ids") or [])
+                    if item in source_refs_by_id
+                ] if isinstance(formula_fact, Mapping) else []
+                composition_record = None
+                if (
+                    isinstance(compiled_plan.get("composition"), Mapping)
+                    and compiled_plan.get("composition")
+                    and formula_refs
+                ):
+                    composition_record = {
+                        "status": "PARSED",
+                        "scope": "cluster",
+                        "raw_formula": formula_fact["value"],
+                        "normalized_composition": deepcopy(compiled_plan["composition"]),
+                        "source_evidence_ref": deepcopy(formula_refs[0]),
+                        "source_evidence_refs": deepcopy(formula_refs),
+                        "source_sha256": formula_refs[0].get("source_sha256"),
+                        "source_location": deepcopy(formula_refs[0].get("locator")),
+                        "source_field": formula_fact.get("field_path"),
+                    }
+                    implementation_gaps.append(evidence_gap(
+                        "MODEL_SEMANTIC_PROVIDER_UNAVAILABLE",
+                        "model_recipe.component_plan.semantic_interpretation",
+                        "The selected finite-cluster source facts were retained, but semantic interpretation is unavailable. Geometry candidate planning and Builder preparation were not run.",
+                        "Configure the existing semantic provider to resolve semantic-only ComponentPlan slots; do not treat the partial ComponentPlan as READY or approved.",
+                        formula_refs,
+                    ))
+                else:
+                    implementation_gaps.append(evidence_gap(
+                        "MODEL_SEMANTIC_PROVIDER_UNAVAILABLE",
+                        "model_recipe.component_plan.semantic_interpretation",
+                        "The semantic provider is unavailable and no complete source-backed finite-cluster formula projection was available.",
+                        "Attach the exact selected-target formula EvidenceRef or configure the existing semantic provider; no composition was inferred from Inventory metadata.",
+                        list(source_refs_by_id.values()),
+                    ))
+                candidate_pipeline_result = {
+                    "status": "NOT_RUN_SEMANTIC_PROVIDER_UNAVAILABLE",
+                    "candidate_set": None,
+                    "candidate_resolution": None,
+                    "composition_record": deepcopy(composition_record),
+                    "lattice_reference_result": {"status": "PENDING"},
+                    "lattice_reference_input": None,
+                    "unresolved_component_plan_slots": deepcopy(compiled_plan.get("uncertainty_slots") or []),
+                    "blockers": deepcopy(semantic_component_plan_result.get("blockers") or []),
+                    "candidate_selection": "NOT_SELECTED",
+                    "ranked_candidate_ids": [],
+                    "selected_candidate_ids": [],
+                    "execution_status": "NOT_EXECUTED",
+                    "geometry_status": "NOT_GENERATED",
+                    "energy_status": "NOT_SCHEDULED",
+                    "scientific_approval": False,
+                    "artifact_registration": "NOT_PERFORMED",
+                }
+            elif model_type == "FINITE_CLUSTER":
                 try:
                     from .finite_cluster_planning import (
                         apply_finite_cluster_component_plan_handoff,
@@ -1438,16 +1514,26 @@ def plan_model_recipe_from_context(
         if isinstance(composition_record, Mapping) and composition_record.get("status") == "PARSED":
             parsed_composition = deepcopy(dict(composition_record.get("normalized_composition") or {}))
             formula_evidence = composition_record.get("source_evidence_ref")
-            if isinstance(formula_evidence, Mapping) and formula_evidence.get("evidence_id"):
-                formula_ref = deepcopy(dict(formula_evidence))
-                formula_id = str(formula_ref["evidence_id"])
+            raw_formula_refs = composition_record.get("source_evidence_refs")
+            if not isinstance(raw_formula_refs, list):
+                raw_formula_refs = [formula_evidence] if isinstance(formula_evidence, Mapping) else []
+            formula_refs = []
+            for raw_formula_ref in raw_formula_refs:
+                if not isinstance(raw_formula_ref, Mapping) or not raw_formula_ref.get("evidence_id"):
+                    continue
+                formula_ref_item = deepcopy(dict(raw_formula_ref))
+                formula_id = str(formula_ref_item["evidence_id"])
                 if not any(item.get("evidence_id") == formula_id for item in evidence_refs):
-                    evidence_refs.append(formula_ref)
-                    evidence_by_id[formula_id] = formula_ref
+                    evidence_refs.append(formula_ref_item)
+                evidence_by_id[formula_id] = formula_ref_item
+                if not any(item.get("evidence_id") == formula_id for item in formula_refs):
+                    formula_refs.append(formula_ref_item)
+            if formula_refs:
+                formula_ref = formula_refs[0]
                 if composition is None:
                     composition = parsed_composition
-                    composition_source_refs = [formula_ref]
-                    composition_refs = [formula_ref]
+                    composition_source_refs = deepcopy(formula_refs)
+                    composition_refs = deepcopy(formula_refs)
                     evidence_gaps = [
                         item for item in evidence_gaps
                         if item.get("code") != "FINITE_CLUSTER_COMPOSITION_MISSING"
@@ -1458,11 +1544,11 @@ def plan_model_recipe_from_context(
                         "model_recipe.composition",
                         "Confirmed Manifest composition conflicts with the selected component's explicit cluster formula. Neither value was selected.",
                         "Reconcile the cluster-only formula against its exact source record.",
-                        [formula_ref] + list(composition_source_refs or []),
+                        formula_refs + list(composition_source_refs or []),
                     ))
                 else:
-                    composition_source_refs = list(composition_source_refs or []) + [formula_ref]
-                    composition_refs = list(composition_refs or []) + [formula_ref]
+                    composition_source_refs = list(composition_source_refs or []) + formula_refs
+                    composition_refs = list(composition_refs or []) + formula_refs
                 if len(parsed_composition) > 1:
                     finite_cluster_composition_unsupported = True
                     if not any(item.get("code") == "FINITE_CLUSTER_ALLOY_ORDERING_UNAVAILABLE" for item in implementation_gaps):
@@ -1471,21 +1557,21 @@ def plan_model_recipe_from_context(
                             "model_recipe.composition",
                             "The current ASE Builder supports unary clusters only; a multi-element formula does not determine Cu/Sn site ordering.",
                             "Keep the alloy composition as a component candidate and wait for a verified, source-backed alloy-ordering operation.",
-                            [formula_ref],
+                            formula_refs,
                         ))
                 elif len(parsed_composition) == 1:
                     parsed_element = next(iter(parsed_composition))
                     current_element = params.get("element")
                     if current_element is None:
                         params["element"] = parsed_element
-                        parameter_sources["element"] = [formula_ref]
+                        parameter_sources["element"] = deepcopy(formula_refs)
                     elif current_element != parsed_element:
                         evidence_gaps.append(evidence_gap(
                             "FINITE_CLUSTER_ELEMENT_COMPOSITION_MISMATCH",
                             "model_recipe.construction_steps.parameters.element",
                             "Builder element conflicts with the explicit cluster formula.",
                             "Resolve the source-backed element/composition conflict; no value was chosen.",
-                            [formula_ref] + list(parameter_sources.get("element") or []),
+                            formula_refs + list(parameter_sources.get("element") or []),
                         ))
             else:
                 evidence_gaps.append(evidence_gap(
@@ -1731,7 +1817,6 @@ def plan_model_recipe_from_context(
             recipe_status = "READY_FOR_REVIEW"
 
         body = {
-            "project_run_id": project_run_id,
             "schema_version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" or (model_type == "FINITE_CLUSTER" and isinstance(finite_cluster_dag_result, Mapping) and finite_cluster_dag_result.get("construction_steps")) else PLANNING_SCHEMA_VERSION,
             "recipe_id": "",
             "model_type": model_type,

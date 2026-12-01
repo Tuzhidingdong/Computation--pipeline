@@ -379,6 +379,426 @@ def _collect_source_facts(
     return [facts[key] for key in sorted(facts)]
 
 
+
+
+_CLUSTER_FORMULA_LEAVES = frozenset({"formula", "cluster_formula", "composition_formula"})
+_CLUSTER_SHAPE_LEAVES = frozenset({"shape", "cluster_shape"})
+_CLUSTER_NUMERIC_PARAMETERS = frozenset({
+    "lattice_constant_angstrom", "number_of_shells", "p", "q", "r",
+    "length", "cutoff", "target_atom_count",
+})
+_EXPLICIT_SOURCE_FACT_STATUSES = frozenset({
+    "CONFIRMED", "USER_CONFIRMED", "APPROVED_BY_USER", "SOURCE_CONFIRMED",
+    "CONFIRMED_BY_USER", "USER_APPROVED", "OWNER_CONFIRMED",
+    "REQUIRES_CONFIRMATION", "UNCONFIRMED", "EXTRACTED", "SOURCE_EXTRACTED",
+})
+_CLUSTER_SHAPE_ALIASES = {
+    "icosahedron": "icosahedron", "icosahedral": "icosahedron",
+    "decahedron": "decahedron", "decahedral": "decahedron",
+    "octahedron": "octahedron", "octahedral": "octahedron",
+    "wulff": "wulff",
+}
+
+
+def _project_selected_finite_cluster_source_facts(
+    planning_input: Mapping[str, Any],
+    target: Mapping[str, Any],
+    allowed_evidence_ids: set[str],
+    evidence_by_id: Mapping[str, Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Project exact selected-target finite-cluster claims without semantic inference.
+
+    EvidenceRefs must be present in both the current planning input and the
+    selected Inventory target. Primary Owner Intake/DOCX refs are bound to the
+    retained source SHA; secondary DOCX refs are accepted only as exact,
+    hash-bound, locator-bearing refs already attached to this same target/Run.
+    """
+    from .contracts import validate_object
+    from .finite_cluster_candidates import parse_source_formula_claim
+
+    project = planning_input.get("project") if isinstance(planning_input.get("project"), Mapping) else {}
+    provenance = planning_input.get("provenance") if isinstance(planning_input.get("provenance"), Mapping) else {}
+    primary_type = str(project.get("source_type") or provenance.get("source_type") or "document")
+    primary_sha = str(
+        project.get("source_document_sha256")
+        or provenance.get("source_document_sha256")
+        or project.get("frozen_docx_sha256")
+        or provenance.get("frozen_docx_sha256")
+        or ""
+    ).lower()
+
+    target_refs = target.get("source_evidence_refs")
+    target_refs_by_id = {
+        str(item["evidence_id"]): dict(item)
+        for item in target_refs
+        if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str)
+    } if isinstance(target_refs, list) else {}
+
+    rows: list[dict[str, Any]] = []
+    for group in ("systems", "model_requirements"):
+        records = planning_input.get(group)
+        if not isinstance(records, list):
+            continue
+        for record in records:
+            if not isinstance(record, Mapping):
+                continue
+            raw_claim = record.get("raw_claim")
+            raw_claim = raw_claim if isinstance(raw_claim, Mapping) else {}
+            field_path = (
+                raw_claim.get("field") or record.get("source_field")
+                or record.get("field_path") or record.get("field")
+            )
+            if not isinstance(field_path, str):
+                continue
+            tokens = [
+                part.strip().casefold().replace("-", "_").replace(" ", "_")
+                for part in field_path.split(".") if part.strip()
+            ]
+            if "cluster" not in tokens or not tokens:
+                continue
+            leaf = tokens[-1]
+            if leaf not in _CLUSTER_FORMULA_LEAVES | _CLUSTER_SHAPE_LEAVES | _CLUSTER_NUMERIC_PARAMETERS:
+                continue
+            status = str(
+                raw_claim.get("status") or record.get("claim_status")
+                or record.get("status") or ""
+            ).strip().upper().replace("-", "_").replace(" ", "_")
+            if status not in _EXPLICIT_SOURCE_FACT_STATUSES:
+                continue
+            value = raw_claim.get("value", record.get(
+                "raw_value", record.get("value", record.get("normalized_value"))
+            ))
+            ids = raw_claim.get("evidence_ids")
+            if not isinstance(ids, list):
+                ids = record.get("evidence_ids")
+            if not isinstance(ids, list) or not ids:
+                one = record.get("evidence_id") or raw_claim.get("evidence_id")
+                ids = [one] if isinstance(one, str) and one else []
+            evidence_ids = list(dict.fromkeys(
+                item for item in ids if isinstance(item, str) and item
+            ))
+            if not evidence_ids or set(evidence_ids) - allowed_evidence_ids:
+                continue
+
+            refs: list[dict[str, Any]] = []
+            valid = True
+            for evidence_id in evidence_ids:
+                ref_value = evidence_by_id.get(evidence_id)
+                target_ref = target_refs_by_id.get(evidence_id)
+                if not isinstance(ref_value, Mapping) or not isinstance(target_ref, Mapping):
+                    valid = False
+                    break
+                ref = dict(ref_value)
+                if ref != target_ref:
+                    valid = False
+                    break
+                try:
+                    validate_object(ref, "EvidenceRef")
+                except (TypeError, ValueError):
+                    valid = False
+                    break
+                source_type = str(ref.get("source_type") or "")
+                source_sha = str(ref.get("source_sha256") or "").lower()
+                locator = ref.get("locator")
+                if (
+                    source_type not in {"owner_intake", "document"}
+                    or not _is_sha(source_sha)
+                    or not isinstance(ref.get("source_uri"), str)
+                    or not ref.get("source_uri", "").strip()
+                    or not isinstance(locator, Mapping)
+                    or not isinstance(locator.get("kind"), str)
+                    or not locator.get("kind", "").strip()
+                    or locator.get("value") in (None, "")
+                ):
+                    valid = False
+                    break
+                if source_type == primary_type and primary_sha and source_sha != primary_sha:
+                    valid = False
+                    break
+                if source_type == "owner_intake" and (
+                    primary_type != "owner_intake" or source_sha != primary_sha
+                ):
+                    valid = False
+                    break
+                # A secondary Frozen DOCX is accepted only through this Run's
+                # selected-target EvidenceRef set above, with its own SHA/URI/locator.
+                refs.append(ref)
+            if not valid or not refs:
+                continue
+            rows.append({
+                "field_path": field_path,
+                "leaf": leaf,
+                "value": deepcopy(value),
+                "evidence_ids": evidence_ids,
+                "evidence_refs": refs,
+                "status": status,
+            })
+
+    facts: dict[str, dict[str, Any]] = {}
+    parameter_sources: dict[str, list[dict[str, Any]]] = {}
+    uncertainty_slots: list[dict[str, Any]] = []
+
+    def add_fact(field_path: str, value: Any, refs: Sequence[Mapping[str, Any]]) -> None:
+        ids = sorted({
+            str(item["evidence_id"]) for item in refs
+            if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str)
+        })
+        if not ids:
+            return
+        fact = {"field_path": field_path, "value": deepcopy(value), "evidence_ids": ids}
+        facts[canonical_sha256(fact)] = fact
+
+    def add_sources(parameter_path: str, value: Any, refs: Sequence[Mapping[str, Any]]) -> None:
+        rows_by_id = {
+            str(item["evidence_id"]): {
+                "parameter_path": parameter_path,
+                "source_kind": "EVIDENCE_REF",
+                "source_ref": str(item["evidence_id"]),
+                "source_sha256": str(item["source_sha256"]).lower(),
+                "value_sha256": canonical_sha256(value),
+            }
+            for item in refs
+            if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str)
+            and _is_sha(item.get("source_sha256"))
+        }
+        parameter_sources[parameter_path] = [
+            rows_by_id[key] for key in sorted(rows_by_id)
+        ]
+
+    formula_rows = [row for row in rows if row["leaf"] in _CLUSTER_FORMULA_LEAVES]
+    parsed_groups: dict[str, dict[str, Any]] = {}
+    formula_parse_errors: list[str] = []
+    for row in rows:
+        if row["status"] not in _CONFIRMED_SOURCE_STATUSES:
+            uncertainty_slots.append({
+                "field_path": f"source_confirmation.{row['field_path']}",
+                "status": "PENDING",
+                "reason": "The exact source literal is retained as a source fact, but its claim status requires owner confirmation; no DecisionRecord or approval was inferred.",
+                "evidence_ids": list(row["evidence_ids"]),
+                "required_to_proceed": True,
+            })
+
+    for row in formula_rows:
+        if not isinstance(row["value"], str):
+            continue
+        parsed_for_row = []
+        for ref in row["evidence_refs"]:
+            parsed = parse_source_formula_claim({
+                "formula": row["value"],
+                "scope": "cluster",
+                "evidence_ref": ref,
+                "source_field": row["field_path"],
+            })
+            if parsed.get("status") != "PARSED":
+                formula_parse_errors.append(
+                    str(parsed.get("reason") or parsed.get("code") or "strict formula parsing failed")
+                )
+                parsed_for_row = []
+                break
+            parsed_for_row.append(parsed)
+        if not parsed_for_row:
+            continue
+        normalized_values = {
+            canonical_sha256(item["normalized_composition"])
+            for item in parsed_for_row
+        }
+        if len(normalized_values) != 1:
+            formula_parse_errors.append("EvidenceRefs for one formula claim resolve to different compositions.")
+            continue
+        parsed_groups.setdefault(
+            canonical_sha256(parsed_for_row[0]["normalized_composition"]),
+            {"composition": deepcopy(parsed_for_row[0]["normalized_composition"]),
+             "rows": [], "refs": []},
+        )
+        group = parsed_groups[canonical_sha256(parsed_for_row[0]["normalized_composition"])]
+        group["rows"].append(row)
+        known = {item["evidence_id"] for item in group["refs"]}
+        group["refs"].extend(
+            deepcopy(item) for item in parsed_for_row
+            if item["source_evidence_ref"]["evidence_id"] not in known
+            and not known.add(item["source_evidence_ref"]["evidence_id"])
+        )
+
+    composition: dict[str, int] | None = None
+    composition_record: dict[str, Any] | None = None
+    formula_refs: list[dict[str, Any]] = []
+    if len(parsed_groups) == 1:
+        group = next(iter(parsed_groups.values()))
+        composition = deepcopy(group["composition"])
+        formula_refs = [
+            deepcopy(item["source_evidence_ref"]) for item in group["refs"]
+        ]
+        target_composition = target.get("composition")
+        if isinstance(target_composition, Mapping) and dict(target_composition) != composition:
+            uncertainty_slots.append({
+                "field_path": "target.composition",
+                "status": "CONFLICTING",
+                "reason": "The selected Inventory composition differs from the strict parse of its exact source-backed cluster formula; neither value was selected.",
+                "evidence_ids": sorted(item["evidence_id"] for item in formula_refs),
+                "required_to_proceed": True,
+            })
+            composition = None
+        else:
+            raw_formula = group["rows"][0]["value"]
+            add_fact(group["rows"][0]["field_path"], raw_formula, formula_refs)
+            add_fact("composition", group["composition"], formula_refs)
+            composition_record = {
+                "status": "PARSED",
+                "scope": "cluster",
+                "raw_formula": raw_formula,
+                "normalized_composition": deepcopy(group["composition"]),
+                "source_evidence_ref": deepcopy(formula_refs[0]) if formula_refs else None,
+                "source_evidence_refs": deepcopy(formula_refs),
+                "source_sha256": formula_refs[0].get("source_sha256") if formula_refs else None,
+                "source_location": deepcopy(formula_refs[0].get("locator")) if formula_refs else None,
+                "source_field": group["rows"][0]["field_path"],
+            }
+            add_sources("composition", composition, formula_refs)
+            if len(composition) == 1:
+                element = next(iter(composition))
+                add_fact("element", element, formula_refs)
+                add_sources("element", element, formula_refs)
+    elif len(parsed_groups) > 1:
+        all_refs = [
+            ref for group in parsed_groups.values() for ref in group["refs"]
+        ]
+        for group in parsed_groups.values():
+            for row in group["rows"]:
+                add_fact(row["field_path"], row["value"], group["refs"])
+        uncertainty_slots.append({
+            "field_path": "target.composition",
+            "status": "CONFLICTING",
+            "reason": "Multiple distinct explicit cluster formula values are bound to the selected target; no composition was selected.",
+            "evidence_ids": sorted({item["source_evidence_ref"]["evidence_id"] for item in all_refs}),
+            "required_to_proceed": True,
+        })
+    else:
+        for row in formula_rows:
+            if isinstance(row["value"], str):
+                add_fact(row["field_path"], row["value"], row["evidence_refs"])
+        uncertainty_slots.append({
+            "field_path": "target.composition",
+            "status": "MISSING",
+            "reason": (
+                "No unambiguous, strict, selected-target-scoped cluster formula with valid EvidenceRefs was available"
+                + (f": {'; '.join(sorted(set(formula_parse_errors)))}" if formula_parse_errors else ".")
+            )[:1000],
+            "evidence_ids": sorted({
+                evidence_id for row in formula_rows for evidence_id in row["evidence_ids"]
+            }),
+            "required_to_proceed": True,
+        })
+
+    shape_rows = [row for row in rows if row["leaf"] in _CLUSTER_SHAPE_LEAVES and isinstance(row["value"], str)]
+    shape_values: dict[str, list[dict[str, Any]]] = {}
+    for row in shape_rows:
+        add_fact(row["field_path"], row["value"], row["evidence_refs"])
+        raw_shape = str(row["value"]).strip().casefold()
+        shape_key = _CLUSTER_SHAPE_ALIASES.get(raw_shape, raw_shape)
+        shape_values.setdefault(shape_key, []).append(row)
+    normalized_shape = None
+    shape_refs: list[dict[str, Any]] = []
+    if len(shape_values) == 1:
+        shape_rows_for_value = next(iter(shape_values.values()))
+        normalized_shape = _CLUSTER_SHAPE_ALIASES.get(next(iter(shape_values)))
+        shape_refs = [
+            deepcopy(ref) for row in shape_rows_for_value for ref in row["evidence_refs"]
+        ]
+        if normalized_shape:
+            add_sources("shape", normalized_shape, shape_refs)
+    elif len(shape_values) > 1:
+        uncertainty_slots.append({
+            "field_path": "construction.shape",
+            "status": "CONFLICTING",
+            "reason": "Multiple distinct selected-target source-backed shape claims are present; no shape was selected.",
+            "evidence_ids": sorted({
+                evidence_id for row in shape_rows for evidence_id in row["evidence_ids"]
+            }),
+            "required_to_proceed": True,
+        })
+    else:
+        uncertainty_slots.append({
+            "field_path": "construction.shape",
+            "status": "PENDING",
+            "reason": "No explicit shape statement with a selected-target EvidenceRef is available; shape remains unknown.",
+            "evidence_ids": [],
+            "required_to_proceed": True,
+        })
+
+    if normalized_shape:
+        if normalized_shape == "icosahedron":
+            required_shape_parameters = ("number_of_shells",)
+        elif normalized_shape == "decahedron":
+            required_shape_parameters = ("p", "q", "r")
+        elif normalized_shape == "octahedron":
+            required_shape_parameters = ("length", "cutoff")
+        else:
+            required_shape_parameters = ("surfaces", "surface_energies_ev_angstrom2", "target_atom_count", "lattice_structure", "rounding")
+    else:
+        required_shape_parameters = ()
+
+    numeric_rows = [
+        row for row in rows
+        if row["leaf"] in _CLUSTER_NUMERIC_PARAMETERS
+        and isinstance(row["value"], (int, float))
+        and not isinstance(row["value"], bool)
+        and math.isfinite(float(row["value"]))
+        and float(row["value"]) > 0
+    ]
+    for row in numeric_rows:
+        add_fact(row["field_path"], row["value"], row["evidence_refs"])
+        parameter_sources[row["leaf"]] = []
+        for ref in row["evidence_refs"]:
+            parameter_sources[row["leaf"]].append({
+                "parameter_path": row["leaf"],
+                "source_kind": "EVIDENCE_REF",
+                "source_ref": str(ref["evidence_id"]),
+                "source_sha256": str(ref["source_sha256"]).lower(),
+                "value_sha256": canonical_sha256(row["value"]),
+            })
+    if normalized_shape and any(
+        row["leaf"] == name for name in required_shape_parameters for row in numeric_rows
+    ):
+        missing_shape = [
+            name for name in required_shape_parameters
+            if not any(row["leaf"] == name for row in numeric_rows)
+        ]
+    else:
+        missing_shape = list(required_shape_parameters)
+    for name in missing_shape:
+        uncertainty_slots.append({
+            "field_path": f"construction.shape_parameters.{name}",
+            "status": "PENDING",
+            "reason": f"The explicit {normalized_shape or 'source-backed'} shape does not have a source-backed {name} value.",
+            "evidence_ids": [],
+            "required_to_proceed": True,
+        })
+
+    if not any(row["leaf"] == "lattice_constant_angstrom" for row in numeric_rows):
+        uncertainty_slots.append({
+            "field_path": "construction.lattice_constant_angstrom",
+            "status": "PENDING",
+            "reason": "No source-backed positive lattice constant with an explicit finite-cluster scope is available; no reference value was substituted.",
+            "evidence_ids": [],
+            "required_to_proceed": True,
+        })
+
+    return {
+        "source_facts": [facts[key] for key in sorted(facts)],
+        "composition": composition,
+        "composition_record": composition_record,
+        "parameter_sources": parameter_sources,
+        "builder_parameters": {
+            **({"element": next(iter(composition))} if isinstance(composition, Mapping) and len(composition) == 1 else {}),
+            **({"shape": normalized_shape} if normalized_shape else {}),
+            **{
+                row["leaf"]: deepcopy(row["value"])
+                for row in numeric_rows
+            },
+        },
+        "uncertainty_slots": uncertainty_slots,
+    }
+
 def _environment_transport() -> tuple[SemanticTransport | None, list[str]]:
     endpoint = os.environ.get("PIPELINE_SEMANTIC_LLM_ENDPOINT", "").strip()
     model = os.environ.get("PIPELINE_SEMANTIC_LLM_MODEL", "").strip()
@@ -699,12 +1119,21 @@ def compile_component_plan(
     if provider is None:
         provider, missing_provider_config = _environment_transport()
         provider_kind = "ENVIRONMENT_HTTPS"
-    if provider is None:
-        blockers.append({
+    provider_unavailable = provider is None
+    provider_blocker = None
+    finite_cluster_target = (
+        isinstance(target, Mapping)
+        and str(target.get("model_family") or "").upper()
+        in {"FINITE_CLUSTER", "FINITE_METAL_CLUSTER", "CLUSTER"}
+    )
+    if provider_unavailable:
+        provider_blocker = {
             "code": "SEMANTIC_PROVIDER_UNAVAILABLE",
-            "message": "LLM semantic provider is not configured; deterministic planning will not be represented as semantic reasoning.",
+            "message": "LLM semantic provider is not configured; only deterministic selected-target source facts will be projected.",
             "missing_fields": missing_provider_config,
-        })
+        }
+        if not finite_cluster_target:
+            blockers.append(provider_blocker)
 
     if blockers:
         return _blocked(*blockers, details={
@@ -751,6 +1180,12 @@ def compile_component_plan(
             "message": "Selected Inventory target has no complete, verifiable source EvidenceRef set.",
         })
     valid_target_evidence = target_evidence_ids
+    finite_cluster_source_projection = (
+        _project_selected_finite_cluster_source_facts(
+            planning_input, target, valid_target_evidence, evidence_by_id,
+        )
+        if finite_cluster_target and isinstance(target, Mapping) else None
+    )
     input_artifacts = []
     for key in ("input_artifact_refs", "source_artifact_refs"):
         values = planning_input.get(key, [])
@@ -1032,46 +1467,58 @@ def compile_component_plan(
         "user_payload": encoded_payload,
         "output_schema": _OUTPUT_SCHEMA,
     }
-    try:
-        raw = provider(request)
-    except SemanticProviderResponseError as exc:
-        return {
-            "status": "BLOCKED", "component_plan": None,
-            "blockers": [{"code": "SEMANTIC_OUTPUT_INVALID", "message": str(exc)}],
-            "provider": {"status": "FAILED", "kind": provider_kind},
+    if provider_unavailable:
+        proposal = {
+            "component_roles": [],
+            "topology_intent": None,
+            "topology_evidence_ids": [],
+            "allowed_operation_intents": [],
+            "candidate_requests": [],
+            "constraints": [],
+            "uncertainty_slots": [],
+            "decision_record_refs": [],
         }
-    except (TimeoutError, urllib.error.URLError) as exc:
-        return {
-            "status": "BLOCKED", "component_plan": None,
-            "blockers": [{
-                "code": "SEMANTIC_PROVIDER_UNAVAILABLE",
-                "message": f"{type(exc).__name__}: semantic provider request failed.",
-                "action": "Verify the configured HTTPS endpoint, network access and runtime credentials.",
-            }],
-            "provider": {"status": "UNAVAILABLE", "kind": provider_kind},
-        }
-    except Exception as exc:
-        return {
-            "status": "BLOCKED", "component_plan": None,
-            "blockers": [{
-                "code": "SEMANTIC_PROVIDER_UNAVAILABLE",
-                "message": f"{type(exc).__name__}: semantic provider request failed.",
-                "action": "Verify the semantic provider runtime configuration and transport.",
-            }],
-            "provider": {"status": "UNAVAILABLE", "kind": provider_kind},
-        }
-    try:
-        proposal = _decode_provider_response(raw)
-        _scan_injection(proposal)
-        _reject_forbidden_keys(proposal)
-        _reject_atomistic_text(proposal)
-        _json_schema_validate(proposal, _OUTPUT_SCHEMA, "Semantic compiler output")
-    except Exception as exc:
-        return {
-            "status": "BLOCKED", "component_plan": None,
-            "blockers": [{"code": "SEMANTIC_OUTPUT_INVALID", "message": f"{type(exc).__name__}: {exc}"}],
-            "provider": {"status": "FAILED", "kind": provider_kind},
-        }
+    else:
+        try:
+            raw = provider(request)
+        except SemanticProviderResponseError as exc:
+            return {
+                "status": "BLOCKED", "component_plan": None,
+                "blockers": [{"code": "SEMANTIC_OUTPUT_INVALID", "message": str(exc)}],
+                "provider": {"status": "FAILED", "kind": provider_kind},
+            }
+        except (TimeoutError, urllib.error.URLError) as exc:
+            return {
+                "status": "BLOCKED", "component_plan": None,
+                "blockers": [{
+                    "code": "SEMANTIC_PROVIDER_UNAVAILABLE",
+                    "message": f"{type(exc).__name__}: semantic provider request failed.",
+                    "action": "Verify the configured HTTPS endpoint, network access and runtime credentials.",
+                }],
+                "provider": {"status": "UNAVAILABLE", "kind": provider_kind},
+            }
+        except Exception as exc:
+            return {
+                "status": "BLOCKED", "component_plan": None,
+                "blockers": [{
+                    "code": "SEMANTIC_PROVIDER_UNAVAILABLE",
+                    "message": f"{type(exc).__name__}: semantic provider request failed.",
+                    "action": "Verify the semantic provider runtime configuration and transport.",
+                }],
+                "provider": {"status": "UNAVAILABLE", "kind": provider_kind},
+            }
+        try:
+            proposal = _decode_provider_response(raw)
+            _scan_injection(proposal)
+            _reject_forbidden_keys(proposal)
+            _reject_atomistic_text(proposal)
+            _json_schema_validate(proposal, _OUTPUT_SCHEMA, "Semantic compiler output")
+        except Exception as exc:
+            return {
+                "status": "BLOCKED", "component_plan": None,
+                "blockers": [{"code": "SEMANTIC_OUTPUT_INVALID", "message": f"{type(exc).__name__}: {exc}"}],
+                "provider": {"status": "FAILED", "kind": provider_kind},
+            }
 
     def check_evidence_ids(rows: Sequence[Mapping[str, Any]], label: str) -> set[str]:
         used: set[str] = set()
@@ -1137,7 +1584,9 @@ def compile_component_plan(
     cited_refs = [deepcopy(evidence_by_id[key]) for key in sorted(cited_ids) if key in evidence_by_id]
     raw_composition = target.get("composition")
     composition = None
-    if isinstance(raw_composition, Mapping) and raw_composition and all(
+    if finite_cluster_source_projection is not None:
+        composition = deepcopy(finite_cluster_source_projection.get("composition"))
+    elif isinstance(raw_composition, Mapping) and raw_composition and all(
         isinstance(key, str) and key and isinstance(value, int) and not isinstance(value, bool) and value > 0
         for key, value in raw_composition.items()
     ):
@@ -1203,6 +1652,14 @@ def compile_component_plan(
         })
 
     source_facts = _collect_source_facts(planning_input, valid_target_evidence)
+    if finite_cluster_source_projection is not None:
+        source_facts = [
+            fact for fact in source_facts
+            if str(fact.get("field_path") or "").casefold()
+            not in {"formula", "composition", "chemical_composition", "shape"}
+        ]
+        source_facts.extend(deepcopy(finite_cluster_source_projection["source_facts"]))
+        uncertainty_slots.extend(deepcopy(finite_cluster_source_projection["uncertainty_slots"]))
     source_values_by_field: dict[str, dict[str, list[str]]] = {}
     for fact in source_facts:
         field_path = str(fact["field_path"])
@@ -1284,6 +1741,19 @@ def compile_component_plan(
             add_parameter_source(
                 fact["field_path"], "EVIDENCE_REF", evidence_id, evidence_sha, fact["value"],
             )
+    if finite_cluster_source_projection is not None:
+        for parameter_path, source_rows in finite_cluster_source_projection.get("parameter_sources", {}).items():
+            for source_row in source_rows:
+                source_id = str(source_row.get("source_ref") or "")
+                source_ref = evidence_by_id.get(source_id)
+                if isinstance(source_ref, Mapping):
+                    add_parameter_source(
+                        parameter_path, "EVIDENCE_REF", source_id,
+                        str(source_ref.get("source_sha256") or ""),
+                        finite_cluster_source_projection.get("composition")
+                        if parameter_path == "composition"
+                        else finite_cluster_source_projection.get("builder_parameters", {}).get(parameter_path),
+                    )
     for path, value in (
         ("composition", composition),
         ("target.model_family", model_family),
@@ -1394,8 +1864,12 @@ def compile_component_plan(
     return {
         "status": body["status"],
         "component_plan": body,
-        "blockers": [],
-        "provider": {"status": "AVAILABLE", "kind": provider_kind},
+        "blockers": [deepcopy(provider_blocker)] if provider_blocker else [],
+        "provider": {
+            "status": "UNAVAILABLE" if provider_unavailable else "AVAILABLE",
+            "kind": provider_kind,
+            **({"missing_fields": list(missing_provider_config)} if provider_unavailable else {}),
+        },
         "operation_whitelist": sorted(operation_ids),
     }
 
