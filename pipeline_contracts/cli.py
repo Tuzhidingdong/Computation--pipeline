@@ -670,7 +670,6 @@ def main(argv=None, *, intake_adapter_registry=None):
         except (OSError, ValueError, TypeError, KeyError) as exc:
             return _generic_cli_error("COMPILATION_ERROR", exc)
         try:
-            from .plan_compiler import write_manifest
             written = write_manifest(result, args.output)
         except (OSError, ValueError) as exc:
             return _generic_cli_error("OUTPUT_ERROR", exc, exit_code=1)
