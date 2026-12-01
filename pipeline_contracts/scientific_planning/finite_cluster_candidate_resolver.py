@@ -403,10 +403,26 @@ def _bounded_provider(
             "evidence_ref": deepcopy(dict(ref)),
             "snippet": snippets[ref["evidence_id"]],
         } for ref in request["evidence_refs"] if ref["evidence_id"] in snippets]
+        descriptions = []
+        for record in request["candidates"]:
+            content = record["content"]
+            descriptions.append({
+                "candidate_id": record["candidate_id"],
+                "candidate_content_sha256": record["content_sha256"],
+                "constructor": content.get("constructor"),
+                "constructor_version": content.get("constructor_version"),
+                "constructor_shape": content.get("constructor_shape"),
+                "geometry_family": content.get("geometry_family"),
+                "formula": content.get("formula"),
+                "composition": deepcopy(content.get("composition")),
+                "requested_atom_count": content.get("requested_atom_count"),
+                "actual_atom_count": content.get("actual_atom_count"),
+                "parameters": deepcopy(content.get("parameters")),
+            })
         model_request = {
             "operation": "rank_candidate_ids",
             "candidate_ids": candidate_ids,
-            "candidate_descriptions": deepcopy(list(request["candidates"])),
+            "candidate_descriptions": descriptions,
             "source_backed_evidence": evidence,
             "unresolved_slots": deepcopy(slots),
             "output_contract": {
@@ -652,7 +668,9 @@ def resolve_finite_cluster_candidate_set(
             "adapter_version": "1.0.0",
         },
     }
-    output["provenance"]["output_sha256"] = canonical_sha256(output)
+    output_material = deepcopy(output)
+    output_material["provenance"].pop("output_sha256")
+    output["provenance"]["output_sha256"] = canonical_sha256(output_material)
     return output
 
 
