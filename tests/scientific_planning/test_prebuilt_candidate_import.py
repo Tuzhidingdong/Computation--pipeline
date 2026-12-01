@@ -366,6 +366,8 @@ def test_prebuilt_candidate_import_is_byte_identical_and_never_completes_builder
         assert result["calculation_plan_created"] is False
         assert result["workflow_created"] is False
 
+        assert pipeline.status(target_run_id)["prebuilt_candidate_import_status"] == "IMPORTED_PENDING_UNAPPROVED"
+        assert pipeline.review(target_run_id)["prebuilt_candidate_reviews"][0]["review_status"] == "AWAITING_USER_REVIEW"
         imports = pipeline.lifecycle.prebuilt_candidate_imports(target_run_id)
         reviews = pipeline.lifecycle.prebuilt_candidate_reviews(target_run_id)
         assert len(imports) == 1 and imports[0]["import_id"] == result["import_id"]
@@ -487,5 +489,41 @@ def test_import_accepts_explicit_external_readonly_builder_and_receipt_files(
         assert external_receipt.read_bytes() == source_receipt.read_bytes()
         assert (target_root / result["structure_relative_path"]).read_bytes() == external_structure.read_bytes()
         assert source_run_id != target_run_id
+    finally:
+        pipeline.close()
+
+
+def test_import_rejects_pass_only_receipt_even_when_file_sha_is_correct(tmp_path: Path, monkeypatch):
+    (
+        pipeline, _source_run_id, target_run_id, _source_root, target_root,
+        _source_structure, source_receipt, kwargs, _recipe,
+    ) = _fixture(tmp_path, monkeypatch)
+    try:
+        source_receipt.write_text(
+            json.dumps({"status": "PASS"}, sort_keys=True, separators=(",", ":")),
+            encoding="utf-8",
+        )
+        kwargs["expected_validator_receipt_file_sha256"] = hashlib.sha256(
+            source_receipt.read_bytes()
+        ).hexdigest()
+        with pytest.raises(ValueError, match="schema/identity is unsupported"):
+            pipeline.import_existing_structure_candidate(target_run_id, **kwargs)
+        assert not (target_root / "prebuilt_candidate_imports").exists()
+        assert pipeline.lifecycle.prebuilt_candidate_imports(target_run_id) == []
+    finally:
+        pipeline.close()
+
+
+def test_import_rejects_wrong_target_binding(tmp_path: Path, monkeypatch):
+    (
+        pipeline, _source_run_id, target_run_id, _source_root, target_root,
+        _source_structure, _source_receipt, kwargs, _recipe,
+    ) = _fixture(tmp_path, monkeypatch)
+    try:
+        kwargs["target_id"] = "SYNTHETIC_TEST_wrong_target"
+        with pytest.raises(ValueError, match="mismatched target/candidate binding"):
+            pipeline.import_existing_structure_candidate(target_run_id, **kwargs)
+        assert not (target_root / "prebuilt_candidate_imports").exists()
+        assert pipeline.lifecycle.prebuilt_candidate_imports(target_run_id) == []
     finally:
         pipeline.close()
