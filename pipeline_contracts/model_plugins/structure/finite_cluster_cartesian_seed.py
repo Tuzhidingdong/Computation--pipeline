@@ -72,6 +72,8 @@ def _evidence_ref(value: Any, name: str) -> tuple[dict[str, Any] | None, str | N
 def _run_binding(value: Any) -> tuple[dict[str, Any] | None, str | None]:
     if not isinstance(value, Mapping):
         return None, "project_run_binding is required"
+    if set(value) != {"project_run_id", "manifest", "inventory", "selection"}:
+        return None, "project_run_binding must contain exactly project_run_id, manifest, inventory and selection"
     run_id = value.get("project_run_id")
     if not isinstance(run_id, str) or not run_id.strip():
         return None, "project_run_binding.project_run_id is required"
@@ -153,8 +155,12 @@ def _contract(recipe: Mapping[str, Any]) -> tuple[dict[str, Any] | None, list[st
         if not _finite_positive(params.get(key)):
             errors.append(f"construction_parameters.{key} must be explicit, positive and finite")
     tolerance = params.get("distance_tolerance_angstrom")
-    if _finite_positive(tolerance) and float(tolerance) > 0.01:
-        errors.append("distance_tolerance_angstrom must not exceed 0.01 Å")
+    if _finite_positive(params.get("center_shell_distance_angstrom")) and not math.isclose(float(params["center_shell_distance_angstrom"]), 2.322, rel_tol=0.0, abs_tol=1e-9):
+        errors.append("center_shell_distance_angstrom must use the cited 2.322 Å Cu13 literature value")
+    if _finite_positive(params.get("shell_nearest_neighbor_distance_angstrom")) and not math.isclose(float(params["shell_nearest_neighbor_distance_angstrom"]), 2.441, rel_tol=0.0, abs_tol=1e-9):
+        errors.append("shell_nearest_neighbor_distance_angstrom must use the cited 2.441 Å Cu13 literature value")
+    if _finite_positive(tolerance) and float(tolerance) > 0.001:
+        errors.append("distance_tolerance_angstrom must not exceed 0.001 Å")
     vacuum = params.get("vacuum_padding_per_side_angstrom")
     if not isinstance(vacuum, (int, float)) or isinstance(vacuum, bool) or not math.isfinite(float(vacuum)) or float(vacuum) < 0:
         errors.append("vacuum_padding_per_side_angstrom must be explicit, finite and non-negative")
