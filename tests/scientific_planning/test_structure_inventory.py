@@ -630,6 +630,225 @@ def test_selection_rejects_stale_manifest_and_tampered_inventory_or_selection():
         validate_selection_record(changed_selection, inventory, current_manifest_sha256=MANIFEST_SHA)
 
 
+
+
+def test_project_run_secondary_docx_pdf_binding_flows_to_inventory_and_candidate_selection(tmp_path):
+    from pipeline_contracts.integrations.data_analysis import (
+        DataAnalysisArtifactAPI, EXPECTED_DATA_ANALYSIS_COMMIT,
+    )
+
+    pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
+    try:
+        run_root = None
+        source_root = tmp_path / "intake"
+        source_root.mkdir()
+        toml_path = source_root / "SYNTHETIC_TEST.toml"
+        toml_bytes = b"[SYNTHETIC_TEST]\nformula = 'Cu13'\n"
+        toml_path.write_bytes(toml_bytes)
+        toml_sha = hashlib.sha256(toml_bytes).hexdigest()
+
+        profile = {"project_id": PROJECT_ID, "systems": {}}
+        profile_path_external = source_root / "project_profile.json"
+        profile_path_external.write_text(json.dumps(profile), encoding="utf-8")
+        profile_sha = hashlib.sha256(profile_path_external.read_bytes()).hexdigest()
+
+        manifest = {
+            "project": {"project_id": PROJECT_ID},
+            "intake_source": {
+                "source_type": "owner_intake",
+                "file_name": toml_path.name,
+                "sha256": toml_sha,
+            },
+            "source_document": {
+                "file_name": toml_path.name,
+                "sha256": toml_sha,
+                "size_bytes": len(toml_bytes),
+            },
+            "evidence": [
+                {
+                    "evidence_id": "ev-owner-formula",
+                    "field_path": "systems.Cu-20.cluster.formula",
+                    "source": {"line": 2},
+                },
+                {
+                    "evidence_id": "ev-docx-shape",
+                    "source": {"part": "word/document.xml", "paragraph": 17},
+                },
+                {
+                    "evidence_id": "ev-pdf-page",
+                    "source": {"page": 4},
+                },
+            ],
+            "systems": [
+                _target("target-cu", "Cu isolated fragment", "Cu", "ev-owner-formula"),
+            ],
+        }
+        manifest["systems"][0]["evidence_ids"].append("ev-docx-shape")
+        run_id = pipeline.lifecycle.create(PROJECT_ID, manifest)
+        run_root = pipeline.output_root / run_id
+        retained_source = run_root / "source"
+        retained_source.mkdir(parents=True)
+        retained_toml = retained_source / toml_path.name
+        retained_profile = retained_source / "project_profile.json"
+        retained_toml.write_bytes(toml_bytes)
+        retained_profile.write_bytes(profile_path_external.read_bytes())
+        manifest_path = _write_json(run_root / "manifest.json", manifest)
+        pipeline.lifecycle.transition(
+            run_id, "DOCX_INGEST", "COMPLETED",
+            outputs={
+                "source_intake": str(retained_toml),
+                "source_sha256": toml_sha,
+                "project_profile_path": str(retained_profile),
+                "project_profile_sha256": profile_sha,
+            },
+        )
+        pipeline.lifecycle.transition(
+            run_id, "PLAN_COMPILE", "COMPLETED",
+            outputs={"manifest_path": str(manifest_path)},
+        )
+
+        # Build a synthetic Data_analysis workspace using the same public Artifact
+        # record shape and resolver contract as the pinned upstream integration.
+        da_root = tmp_path / "data-analysis-project"
+        artifacts_dir = da_root / "registry" / "artifacts"
+        artifacts_dir.mkdir(parents=True)
+        payloads = [
+            (
+                "ART-0123456789ABCDEF", "SYNTHETIC_TEST_plan.docx",
+                b"SYNTHETIC_PRIVATE_DOCX_BYTES_FOR_FIXTURE",
+                "ev-docx-shape",
+            ),
+            (
+                "ART-FEDCBA9876543210", "SYNTHETIC_TEST_literature.pdf",
+                b"SYNTHETIC_PRIVATE_PDF_BYTES_FOR_FIXTURE",
+                "ev-pdf-page",
+            ),
+        ]
+        for artifact_id, name, content, _ in payloads:
+            stored_relative = f"data/original_received/SYNTHETIC_BATCH/{name}"
+            stored_path = da_root / stored_relative
+            stored_path.parent.mkdir(parents=True, exist_ok=True)
+            stored_path.write_bytes(content)
+            record = {
+                "schema_version": "1.0.0",
+                "artifact_id": artifact_id,
+                "batch_id": "BATCH-SYNTHETIC",
+                "custody_class": "original_as_received",
+                "source_class": "literature_document",
+                "original_name": name,
+                "received_relative_path": name,
+                "stored_relative_path": stored_relative,
+                "size_bytes": len(content),
+                "sha256": hashlib.sha256(content).hexdigest(),
+                "parse_status": "parsed",
+                "quality_status": "not_assessed",
+                "analysis_eligibility": "not_assessed",
+                "use_status": "undecided",
+            }
+            (artifacts_dir / f"{artifact_id}.json").write_text(
+                json.dumps(record, ensure_ascii=False), encoding="utf-8",
+            )
+
+        def _resolve_artifact(project_root, artifact_id):
+            record_path = Path(project_root) / "registry" / "artifacts" / f"{artifact_id}.json"
+            record = json.loads(record_path.read_text(encoding="utf-8"))
+            return Path(project_root) / record["stored_relative_path"]
+
+        api = DataAnalysisArtifactAPI(
+            register_inputs_function=lambda *args, **kwargs: {},
+            register_derived_artifact_function=lambda *args, **kwargs: {},
+            resolve_artifact_path_function=_resolve_artifact,
+            checkout_root=tmp_path,
+            checkout_commit=EXPECTED_DATA_ANALYSIS_COMMIT,
+            module_origins={},
+        )
+        bound = pipeline.bind_secondary_evidence_sources(
+            run_id,
+            [
+                {
+                    "source_id": "secondary-plan-docx",
+                    "source_type": "document",
+                    "artifact_id": "ART-0123456789ABCDEF",
+                    "evidence_ids": ["ev-docx-shape"],
+                },
+                {
+                    "source_id": "secondary-literature-pdf",
+                    "source_type": "document",
+                    "artifact_id": "ART-FEDCBA9876543210",
+                    "evidence_ids": ["ev-pdf-page"],
+                },
+            ],
+            expected_manifest_sha256=hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+            data_analysis_api=api,
+            data_analysis_project_root=da_root,
+        )
+        assert bound["status"] == "SECONDARY_EVIDENCE_BOUND"
+        assert bound["binding_revision"] == 1
+        assert bound["evidence_ref_count"] == 2
+        assert pipeline.lifecycle.stage(run_id, "EVIDENCE_REVIEW")["status"] == "BLOCKED"
+        assert not (run_root / "structures").exists()
+
+        binding_path = run_root / bound["binding_path"]
+        binding_text = binding_path.read_text(encoding="utf-8")
+        assert "SYNTHETIC_PRIVATE_DOCX_BYTES_FOR_FIXTURE" not in binding_text
+        assert "SYNTHETIC_PRIVATE_PDF_BYTES_FOR_FIXTURE" not in binding_text
+        assert str(da_root) not in binding_text
+        assert "source_id" in binding_text and "artifact_id" in binding_text
+
+        # The retained Manifest is unchanged: only the separate binding revision
+        # knows how each external source is associated with this exact Project Run.
+        retained_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        assert "evidence_sources" not in retained_manifest
+        assert retained_manifest == manifest
+        assert pipeline.lifecycle.run_info(run_id)["manifest"] == manifest
+
+        inventory_result = pipeline.build_structure_inventory(run_id)
+        inventory = inventory_result["inventory"]
+        target = inventory["targets"][0]
+        refs = {item["evidence_id"]: item for item in target["source_evidence_refs"]}
+        assert set(refs) == {"ev-owner-formula", "ev-docx-shape"}
+        assert "ev-pdf-page" not in refs
+        assert refs["ev-owner-formula"]["locator"]["kind"] == "field"
+        assert refs["ev-docx-shape"]["locator"] == {
+            "kind": "paragraph", "value": "word/document.xml#paragraph=17",
+        }
+        assert inventory["provenance"]["secondary_evidence_binding_sha256"] == bound["binding_sha256"]
+        assert inventory["provenance"]["frozen_docx_sha256"] is None
+
+        candidate_set = _candidate_set_for_inventory_target(
+            target,
+            composition_ref=refs["ev-owner-formula"],
+            shape_ref=refs["ev-docx-shape"],
+        )
+        candidate_id = candidate_set["geometry_candidates"][0]["candidate_id"]
+        selection = pipeline.select_structure_targets(
+            run_id, mode="ALL", selected_by="SYNTHETIC_TEST",
+            rationale="SYNTHETIC_TEST exact Owner Intake and DOCX refs are present on the selected target",
+            expected_inventory_sha256=inventory["inventory_sha256"],
+            selected_target_id=target["target_id"],
+            candidate_set=candidate_set,
+            selected_candidate_id=candidate_id,
+            expected_candidate_set_sha256=candidate_set["candidate_set_sha256"],
+        )
+        assert selection["selection"]["candidate_selection_status"] == "SELECTED"
+        assert selection["builder_invoked"] is False
+        assert selection["artifact_registered"] is False
+        validated = pipeline.validate_structure_selection(run_id)
+        assert validated["selection"]["selected_candidate_id"] == candidate_id
+        assert {
+            ref["evidence_id"] for ref in validated["candidate_set"]["source_evidence_refs"]
+        } == {"ev-owner-formula", "ev-docx-shape"}
+
+        # The append-only binding SHA is anchored by ProjectLifecycle; rewriting
+        # the revision invalidates subsequent Inventory/Selection reads.
+        tampered = json.loads(binding_path.read_text(encoding="utf-8"))
+        tampered["sources"][0]["sha256"] = "f" * 64
+        binding_path.write_text(json.dumps(tampered), encoding="utf-8")
+        with pytest.raises(ValueError, match="binding revision SHA-256"):
+            pipeline.build_structure_inventory(run_id)
+    finally:
+        pipeline.close()
+
 def test_project_run_inventory_and_user_selection_are_persisted_without_builder_side_effects(tmp_path):
     pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
     try:
