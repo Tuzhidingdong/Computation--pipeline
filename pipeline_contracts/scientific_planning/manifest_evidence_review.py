@@ -2114,7 +2114,11 @@ def build_manifest_evidence_review(
             if source_path in {
                 "confirmed_resolutions", "project_decision_records",
                 "profile_overlay", "profile_field_provenance", "profile_reconciliation",
-            }:
+                # model_targets is validated above as a requested-scope collection:
+                # source EvidenceRefs are checked here, while final selection is
+                # owned by the separate StructureSelection lifecycle.
+                "model_targets",
+            } or source_path.startswith("model_targets.") or source_path.startswith("model_targets["):
                 continue
             if source_path in seen_paths:
                 continue
