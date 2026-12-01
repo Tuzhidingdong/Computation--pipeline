@@ -1402,6 +1402,15 @@ def validate_finite_cluster_build_readback(
             "source_composition.source_evidence_ref",
         )
         shape_ref = evidence(shape_resolution.get("evidence_ref"), "shape_resolution.evidence_ref")
+        candidate_refs = candidate_set.get("source_evidence_refs")
+        if not isinstance(candidate_refs, list) or not candidate_refs:
+            raise _Blocked("candidate set has no source_evidence_refs collection")
+        for index, raw_ref in enumerate(candidate_refs):
+            candidate_ref = evidence(raw_ref, f"geometry_candidate_set.source_evidence_refs[{index}]")
+            if candidate_ref["evidence_id"] not in refs_by_id:
+                raise _Blocked(f"candidate-set EvidenceRef {candidate_ref['evidence_id']!r} is missing from source_evidence_refs")
+            if refs_by_id.get(candidate_ref["evidence_id"]) != candidate_ref:
+                raise ValueError(f"candidate-set EvidenceRef {candidate_ref['evidence_id']!r} differs from the Run-scoped source evidence")
         if formula_ref["evidence_id"] not in refs_by_id:
             raise _Blocked("formula EvidenceRef is missing from source_evidence_refs")
         if refs_by_id.get(formula_ref["evidence_id"]) != formula_ref:
