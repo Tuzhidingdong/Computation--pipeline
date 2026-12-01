@@ -1988,8 +1988,8 @@ class ProjectPipeline:
         }
         if decision_key not in allowed_keys:
             raise ValueError(f"unsupported Owner decision key: {decision_key!r}")
-        if not str(owner_identity or "").strip() or not str(owner_authority or "").strip():
-            raise ValueError("owner_identity and owner_authority are required")
+        if not str(owner_identity or "").strip() or owner_authority not in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}:
+            raise ValueError("owner_identity and a registered PROJECT_OWNER/AUTHORIZED_DELEGATE authority are required")
         if not str(authorization_ref or "").strip():
             raise ValueError("authorization_ref is required")
         if not str(rationale or "").strip():
@@ -3279,6 +3279,11 @@ class ProjectPipeline:
                     planning_flow.get("decision_proposals")
                     if planning_flow.get("decision_proposals") is not None
                     else (planning_flow.get("model_recipe_planner_result") or {}).get("decision_proposals", [])
+                ),
+                owner_decision_requirements=(
+                    planning_flow.get("owner_decision_requirements")
+                    if planning_flow.get("owner_decision_requirements") is not None
+                    else (planning_flow.get("model_recipe_planner_result") or {}).get("owner_decision_requirements", [])
                 ),
                 no_builder_invoked=True,
                 no_artifact_registered=True,

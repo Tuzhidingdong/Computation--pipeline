@@ -2665,6 +2665,7 @@ def prepare_manifest_model_planning(
         "planning_input_path": str(run_root / "manifest_planning_input.json"),
         "planning_input_sha256": canonical_sha256(planning_input),
         "model_recipe_planner_result": planner_result,
+        "owner_decision_requirements": deepcopy(planner_result.get("owner_decision_requirements") or []),
         "model_recipe": dict(recipe) if isinstance(recipe, Mapping) else None,
         "model_recipe_sha256": (
             str((recipe.get("planning_metadata") or {}).get("object_sha256"))

@@ -697,7 +697,18 @@ def plan_model_recipe_from_context(
                     "Re-submit only with EvidenceRefs read from the same Project Run.", evidence_refs,
                 ))
                 continue
-        approved_by_subject[str(decision.get("subject") or "")] = dict(decision)
+        subject = str(decision.get("subject") or "")
+        existing = approved_by_subject.get(subject)
+        if existing is not None and canonical_sha256(existing) != canonical_sha256(dict(decision)):
+            evidence_gaps.append(evidence_gap(
+                "APPROVED_DECISION_CONFLICT",
+                f"approved_decisions.{subject}",
+                "Multiple active formal DecisionRecords disagree for this exact field and target scope.",
+                "Reconcile or revoke the conflicting record; the Planner will not choose between Owner approvals.",
+                decision.get("source_evidence_refs") or evidence_refs,
+            ))
+            continue
+        approved_by_subject[subject] = dict(decision)
         approved_decision_records.append(dict(decision))
 
     def apply_approval(field_path: str, options: list[dict[str, Any]]) -> tuple[Any | None, list[dict[str, Any]]]:
