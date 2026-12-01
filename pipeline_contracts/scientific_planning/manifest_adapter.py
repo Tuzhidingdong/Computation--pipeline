@@ -172,24 +172,23 @@ def _build_evidence_refs(
         "source_type": source_type,
         "sha256": source_sha256,
         "source_uri": primary_uri,
-        "file_name": primary_uri,
-        "size_bytes": primary_size,
-        "parser": primary_parser,
-        "source_format": primary_format,
     }
+    # Historical TOML Run records may not retain a parser label. Preserve every
+    # available primary-source field without serializing absent metadata as null.
+    for key, value in (
+        ("file_name", primary_uri),
+        ("size_bytes", primary_size),
+        ("parser", primary_parser),
+        ("source_format", primary_format),
+    ):
+        if value is not None:
+            primary[key] = value
     sources_by_id: dict[str, dict] = {"manifest-primary": primary}
     source_errors: dict[str, str] = {}
     source_declarations: dict[str, dict] = {}
     ambiguous_source_ids: set[str] = set()
     source_summaries: list[dict] = [{
-        "source_id": "manifest-primary",
-        "source_type": source_type,
-        "source_sha256": source_sha256,
-        "source_uri": primary_uri,
-        "file_name": primary_uri,
-        "size_bytes": primary_size,
-        "parser": primary_parser,
-        "source_format": primary_format,
+        **primary,
         "custody": "project_run_primary_source",
     }]
 

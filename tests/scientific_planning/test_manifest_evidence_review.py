@@ -1015,7 +1015,7 @@ def _mixed_source_owner_intake_manifest(*, mixed_sources: bool = True) -> dict:
     return manifest
 
 
-def _mixed_source_mixed_source_owner_intake_planning_input(manifest: dict, *, run_id: str = PROJECT_RUN_ID) -> dict:
+def _mixed_source_owner_intake_planning_input(manifest: dict, *, run_id: str = PROJECT_RUN_ID) -> dict:
     return adapt_manifest_for_scientific_planning(
         manifest,
         project_id=PROJECT_ID,
