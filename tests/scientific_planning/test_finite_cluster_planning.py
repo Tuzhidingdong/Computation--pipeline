@@ -892,6 +892,12 @@ def test_owner_intake_cu13_partial_component_plan_without_semantic_provider(monk
     assert formula_fact["value"] == {"Cu": 13}
     assert formula_fact["evidence_ids"] == [formula_ref["evidence_id"]]
     assert any(
+        item["field_path"] == "source_confirmation.systems.Cu-20.cluster.formula"
+        and item["status"] == "PENDING"
+        and item["evidence_ids"] == [formula_ref["evidence_id"]]
+        for item in component_plan["uncertainty_slots"]
+    )
+    assert any(
         item["field_path"] == "systems.Cu-20.cluster.formula"
         and item["value"] == "Cu13"
         and item["evidence_ids"] == [formula_ref["evidence_id"]]
@@ -995,7 +1001,13 @@ def test_owner_intake_cu13_partial_component_plan_without_semantic_provider(monk
     ]
     secondary_input["model_requirements"].append(claim(
         "systems.SnCu-20.cluster.formula",
-        "Cu12Sn",
+        "Cu13",
+        "REQUIRES_CONFIRMATION",
+        sncu_formula_ref,
+    ))
+    secondary_input["model_requirements"].append(claim(
+        "systems.SnCu-20.cluster.shape",
+        "icosahedral",
         "REQUIRES_CONFIRMATION",
         sncu_formula_ref,
     ))
@@ -1005,7 +1017,7 @@ def test_owner_intake_cu13_partial_component_plan_without_semantic_provider(monk
         "target_id": "SYNTHETIC_TEST-sncu20-with-own-docx-formula",
         "name": "SYNTHETIC_TEST SnCu-20 component",
         "role": "finite-cluster alloy component",
-        "composition": {"Cu": 12, "Sn": 1},
+        "composition": {"Cu": 13},
         "source_evidence_ids": [
             model_family_ref["evidence_id"], sncu_formula_ref["evidence_id"],
         ],
@@ -1036,7 +1048,7 @@ def test_owner_intake_cu13_partial_component_plan_without_semantic_provider(monk
         semantic_context=secondary_context,
     )
     assert secondary_source["component_plan"] is not None
-    assert secondary_source["component_plan"]["composition"] == {"Cu": 12, "Sn": 1}
+    assert secondary_source["component_plan"]["composition"] == {"Cu": 13}
     secondary_formula = next(
         item for item in secondary_source["component_plan"]["source_evidence_refs"]
         if item["evidence_id"] == sncu_formula_ref["evidence_id"]
@@ -1044,5 +1056,17 @@ def test_owner_intake_cu13_partial_component_plan_without_semantic_provider(monk
     assert secondary_formula["source_type"] == "document"
     assert secondary_formula["source_sha256"] == secondary_docx_sha
     assert secondary_formula["locator"] == sncu_formula_ref["locator"]
+    assert any(
+        item["field_path"] == "systems.SnCu-20.cluster.shape"
+        and item["value"] == "icosahedral"
+        and item["evidence_ids"] == [sncu_formula_ref["evidence_id"]]
+        for item in secondary_source["component_plan"]["source_facts"]
+    )
+    assert any(
+        item["field_path"] == "source_confirmation.systems.SnCu-20.cluster.shape"
+        and item["status"] == "PENDING"
+        and item["evidence_ids"] == [sncu_formula_ref["evidence_id"]]
+        for item in secondary_source["component_plan"]["uncertainty_slots"]
+    )
     assert secondary_source["candidate_pipeline_result"]["candidate_set"] is None
     assert secondary_source["decision_records"] == []
