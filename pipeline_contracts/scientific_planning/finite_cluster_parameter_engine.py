@@ -726,7 +726,7 @@ def _candidate_record(
 
 
 def validate_finite_cluster_parameter_candidate_set(candidate_set: Mapping[str, Any]) -> None:
-    """Recompute candidate/set SHA and enforce provenance and no-Builder invariants."""
+    """Validate the published JSON Schema and recompute all stable identities."""
     if not isinstance(candidate_set, Mapping):
         raise TypeError("parameter candidate set must be a mapping")
     if candidate_set.get("schema_version") != PARAMETER_ENGINE_SCHEMA_VERSION:
@@ -752,23 +752,77 @@ def validate_finite_cluster_parameter_candidate_set(candidate_set: Mapping[str, 
         raise ParameterCandidateIntegrityError(
             "parameter candidate-set schema validation failed: " + details
         )
-    if not isinstance(candidates, list):
-        raise ParameterCandidateIntegrityError("geometry_candidates must be a list")
-    seen: set[str] = set()
-    for candidate in candidates:
+
+    size_candidates = candidate_set.get("size_candidates")
+    geometry_candidates = candidate_set.get("geometry_candidates")
+    if not isinstance(size_candidates, list) or not isinstance(geometry_candidates, list):
+        raise ParameterCandidateIntegrityError("size_candidates and geometry_candidates must be lists")
+
+    seen_size_ids: set[str] = set()
+    for candidate in size_candidates:
+        if not isinstance(candidate, Mapping):
+            raise ParameterCandidateIntegrityError("size candidate must be an object")
+        candidate_id = candidate.get("size_candidate_id")
+        if not isinstance(candidate_id, str) or candidate_id in seen_size_ids:
+            raise ParameterCandidateIntegrityError("size candidate IDs must be unique")
+        seen_size_ids.add(candidate_id)
+        content = {
+            key: value for key, value in candidate.items()
+            if key not in {"size_candidate_id", "size_candidate_sha256"}
+        }
+        digest = _sha256(content)
+        if (
+            candidate.get("size_candidate_sha256") != digest
+            or candidate_id != f"finite-cluster-size-{digest[:20]}"
+        ):
+            raise ParameterCandidateIntegrityError(f"size candidate SHA mismatch: {candidate_id}")
+        provenance = candidate.get("provenance") or {}
+        if provenance.get("source_kind") == "ENUMERATION_POLICY":
+            if provenance.get("evidence_ref") is not None:
+                raise ParameterCandidateIntegrityError(
+                    "enumerated atom counts must not claim an EvidenceRef"
+                )
+            policy = candidate_set.get("size_enumeration_policy") or {}
+            if (
+                provenance.get("policy_id") != policy.get("policy_id")
+                or provenance.get("policy_version") != policy.get("version")
+                or provenance.get("policy_sha256") != _sha256(policy)
+            ):
+                raise ParameterCandidateIntegrityError(
+                    "enumerated atom count provenance does not match the pinned size policy"
+                )
+        elif provenance.get("source_kind") != "EVIDENCE_REF":
+            raise ParameterCandidateIntegrityError("size candidate has unsupported count provenance")
+
+    seen_geometry_ids: set[str] = set()
+    size_by_count = {
+        row.get("atom_count"): row for row in size_candidates if isinstance(row, Mapping)
+    }
+    for candidate in geometry_candidates:
         if not isinstance(candidate, Mapping):
             raise ParameterCandidateIntegrityError("geometry candidate must be an object")
         candidate_id = candidate.get("candidate_id")
-        if not isinstance(candidate_id, str) or candidate_id in seen:
-            raise ParameterCandidateIntegrityError("candidate IDs must be unique non-empty strings")
-        seen.add(candidate_id)
-        content = {key: value for key, value in candidate.items()
-                   if key not in {"candidate_id", "candidate_sha256"}}
+        if not isinstance(candidate_id, str) or candidate_id in seen_geometry_ids:
+            raise ParameterCandidateIntegrityError("geometry candidate IDs must be unique")
+        seen_geometry_ids.add(candidate_id)
+        content = {
+            key: value for key, value in candidate.items()
+            if key not in {"candidate_id", "candidate_sha256"}
+        }
         digest = _sha256(content)
-        if candidate.get("candidate_sha256") != digest or candidate_id != f"finite-cluster-parameter-{digest[:20]}":
+        if (
+            candidate.get("candidate_sha256") != digest
+            or candidate_id != f"finite-cluster-parameter-{digest[:20]}"
+        ):
             raise ParameterCandidateIntegrityError(f"candidate SHA mismatch: {candidate_id}")
         if candidate.get("builder_handoff_allowed") is not False:
-            raise ParameterCandidateIntegrityError("parameter-engine candidates must never authorize Builder handoff")
+            raise ParameterCandidateIntegrityError(
+                "parameter-engine candidates must never authorize Builder handoff"
+            )
+        if candidate.get("actual_atom_count") != candidate.get("atom_count"):
+            raise ParameterCandidateIntegrityError("ASE actual atom count differs from the parameter hypothesis")
+        if candidate.get("atom_count") not in size_by_count:
+            raise ParameterCandidateIntegrityError("geometry candidate references an absent size candidate")
         probe = candidate.get("count_probe") or {}
         if (
             probe.get("physical_scale") is not False
@@ -776,19 +830,25 @@ def validate_finite_cluster_parameter_candidate_set(candidate_set: Mapping[str, 
             or probe.get("scale_kind") != "NON_PHYSICAL_UNIT_SCALE_FOR_ATOM_COUNT_ONLY"
             or "lattice_constant_angstrom" in candidate.get("constructor_parameters", {})
         ):
-            raise ParameterCandidateIntegrityError("non-physical count-probe scale leaked into constructor parameters")
+            raise ParameterCandidateIntegrityError(
+                "non-physical count-probe scale leaked into constructor parameters"
+            )
         provenance = candidate.get("atom_count_provenance") or {}
-        if provenance.get("source_kind") == "ENUMERATION_POLICY" and provenance.get("evidence_ref") is not None:
-            raise ParameterCandidateIntegrityError("enumerated atom counts must not claim an EvidenceRef")
-    body = {key: value for key, value in candidate_set.items()
-            if key not in {"candidate_set_id", "candidate_set_sha256"}}
+        if provenance != size_by_count[candidate["atom_count"]].get("provenance"):
+            raise ParameterCandidateIntegrityError(
+                "geometry candidate count provenance differs from its size candidate"
+            )
+
+    body = {
+        key: value for key, value in candidate_set.items()
+        if key not in {"candidate_set_id", "candidate_set_sha256"}
+    }
     digest = _sha256(body)
     if (
         candidate_set.get("candidate_set_sha256") != digest
         or candidate_set.get("candidate_set_id") != f"finite-cluster-parameter-set-{digest[:20]}"
     ):
         raise ParameterCandidateIntegrityError("parameter candidate-set SHA mismatch")
-
 
 def build_finite_cluster_parameter_candidates(
     intent: FiniteClusterIntentAdapter,
