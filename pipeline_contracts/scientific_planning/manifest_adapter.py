@@ -107,28 +107,9 @@ def _locator(evidence: Mapping[str, Any]) -> dict[str, str] | None:
         prefix = f"{part_text}#" if part_text else ""
         return {"kind": "table", "value": prefix + ";".join(pieces)}
 
-    # Owner Intake TOML already publishes a stable record locator containing
-    # both source line and field path (e.g. "line=12;field=systems.Cu-20.cluster.formula").
-    record_value = source.get("record", evidence.get("record"))
-    if isinstance(record_value, (str, int)) and not isinstance(record_value, bool) and str(record_value).strip():
-        return {"kind": "record", "value": str(record_value).strip()}
-
-    # Preserve the explicit TOML field/line pair when a producer has not emitted
-    # the combined record locator.
-    field_path = (
-        source.get("field_path") or source.get("field")
-        or evidence.get("field_path") or evidence.get("field")
-    )
-    line = source.get("line", evidence.get("line"))
-    if isinstance(field_path, str) and field_path.strip():
-        value = field_path.strip()
-        if isinstance(line, int) and not isinstance(line, bool) and line > 0:
-            value = f"{value}@line={line}"
-        return {"kind": "field", "value": value}
-
-    for key in ("line", "page", "section", "figure", "uri", "fixture"):
+    for key in ("page", "section", "figure", "record", "uri", "fixture"):
         value = source.get(key, evidence.get(key))
-        if isinstance(value, (str, int)) and not isinstance(value, bool) and str(value).strip():
+        if isinstance(value, (str, int)) and str(value).strip():
             return {"kind": key, "value": str(value).strip()}
 
     file_value = source.get("file") or source.get("file_name")
