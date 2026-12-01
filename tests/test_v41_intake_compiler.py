@@ -1046,6 +1046,20 @@ def test_owner_intake_project_run_reaches_finite_cluster_candidate_planner_after
                 print("SEMANTIC_INPUT_SIZE_DIAGNOSTICS=" + json.dumps(blocker.get("details", {}), sort_keys=True))
         assert planner["provenance"]["source_type"] == "owner_intake"
         assert planner["provenance"]["frozen_docx_sha256"] is None
+        assert result["status"] == "PLANNABLE_WITH_UNRESOLVED_CANDIDATES"
+        assert candidate_pipeline["status"] == "CANDIDATES_READY_SHAPE_UNRESOLVED"
+        assert candidate_pipeline["lattice_reference_input"] is None
+        assert candidate_pipeline["lattice_reference_result"]["status"] != "RESOLVED"
+        candidate_set = candidate_pipeline["candidate_set"]
+        assert candidate_set["shape_resolution"]["explicit_shape"] is None
+        assert candidate_set["shape_resolution"]["selected_candidate_ids"] == []
+        assert candidate_set["shape_resolution"]["selection_status"] == "NOT_SELECTED"
+        assert candidate_set["scientific_approval"] is False
+        assert candidate_set["geometry_candidates"]
+        assert all(
+            item["count_probe"]["coordinates_exported"] is False
+            for item in candidate_set["geometry_candidates"]
+        )
         assert candidate_pipeline["status"] not in {
             "NOT_RUN_COMPONENT_PLAN_UNAVAILABLE",
             "FINITE_CLUSTER_PLANNING_ADAPTER_UNAVAILABLE",
