@@ -393,7 +393,7 @@ def _validate_calculator(
         implemented = set(getattr(calculator_object, "implemented_properties", ()) or ())
     except TypeError:
         implemented = set()
-    force_capable = "forces" in implemented or callable(getattr(calculator_object, "get_forces", None))
+    force_capable = "forces" in implemented
     if not force_capable or not callable(getattr(calculator_object, "calculate", None)):
         raise ConstructionStepError("CALCULATOR_OUT_OF_DOMAIN", f"{step['step_id']}: supplied Calculator does not expose a force-capable ASE calculation contract.", status="BLOCKED")
     if assessment.get("status") != "VERIFIED" or assessment.get("domain_status") != "VERIFIED":
