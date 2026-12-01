@@ -237,11 +237,42 @@ def reconcile_field(
                     for evidence_id in item.get("evidence_ids", [])
                 }),
             })
+    # Preserve the legacy single-value Manifest projection when this field
+    # has exactly one scope and one unambiguous Profile value. Multi-scope or
+    # conflicting Profile facts remain available only in scoped_reconciliation;
+    # never pick one scope/value merely to populate a compatibility alias.
+    profile_entries = [
+        item
+        for group in grouped.values()
+        for item in group["facts"]
+        if item["source_kind"] == "profile"
+    ]
+    profile_values_by_json = {
+        canonical_json(item.get("value")): item.get("value")
+        for item in profile_entries
+    }
+    profile_sources = {
+        canonical_json(item.get("source_path")): item.get("source_path")
+        for item in profile_entries
+    }
+    single_profile_value = (
+        json_safe(next(iter(profile_values_by_json.values())))
+        if len(rows) == 1 and len(profile_values_by_json) == 1
+        else None
+    )
+    single_profile_source = (
+        next(iter(profile_sources.values()))
+        if len(rows) == 1 and len(profile_sources) == 1
+        else None
+    )
+
     return {
         "field": field_path,
         "field_path": field_path,
         "scope": dict(scope),
         "status": rows[0]["status"] if len(rows) == 1 else "multi_scope",
+        "profile_value": single_profile_value,
+        "profile_source": single_profile_source,
         "scoped_reconciliation": rows,
     }, conflicts
 

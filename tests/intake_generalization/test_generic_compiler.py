@@ -221,6 +221,9 @@ def test_profile_conflicts_are_retained_by_field_and_scope_without_copying_profi
     rows = {item["field_path"]: item for item in result.manifest["profile_reconciliation"]}
     assert rows["systems.alpha.cutoff"]["status"] == "conflict"
     assert rows["systems.beta.cutoff"]["status"] == "consistent"
+    # Preserve the legacy aliases for each field's single, unambiguous scope.
+    assert rows["systems.alpha.cutoff"]["profile_value"] == 350
+    assert rows["systems.beta.cutoff"]["profile_value"] == 400
     assert all(claim["source_type"] == "owner_intake" for claim in result.manifest["claims"])
     assert result.manifest["profile_field_provenance"]["systems.alpha.cutoff"]["source_kind"] == "profile"
 
@@ -514,3 +517,37 @@ def test_immutable_schema_pack_dataclass_api_is_consumed_without_mapping_shim(tm
     )
     with pytest.raises(IntakeCompilationError, match="is populated but is not applicable"):
         _compile(tmp_path / "inapplicable", populated_inapplicable, pack)
+
+
+
+def test_profile_value_compatibility_projection_does_not_collapse_multiple_scopes():
+    from pipeline_contracts.intake.reconciliation import reconcile_field
+
+    result, conflicts = reconcile_field(
+        field_path="measurements.value",
+        scope={"measurement": "default"},
+        owner_present=False,
+        owner_value=None,
+        owner_evidence_ids=[],
+        profile_facts=[
+            {
+                "source_path": "profile-a.json",
+                "value": 10,
+                "scope": {"measurement": "alpha"},
+            },
+            {
+                "source_path": "profile-b.json",
+                "value": 20,
+                "scope": {"measurement": "beta"},
+            },
+        ],
+    )
+
+    assert conflicts == []
+    assert result["status"] == "multi_scope"
+    assert result["profile_value"] is None
+    assert [
+        row["profile_values"]
+        for row in result["scoped_reconciliation"]
+        if row["profile_values"]
+    ] == [[10], [20]]
