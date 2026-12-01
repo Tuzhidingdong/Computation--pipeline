@@ -1730,6 +1730,23 @@ class ProjectPipeline:
             ]
             if len(ref_ids) != len(record["evidence_refs"]) or sorted(ref_ids) != sorted(expected_ref_ids):
                 raise ValueError("secondary Evidence binding EvidenceRefs do not match the declared evidence_ids")
+            source_by_id = {
+                str(source["source_id"]): source for source in record["sources"]
+            }
+            if len(ref_ids) != len(set(ref_ids)):
+                raise ValueError("secondary Evidence binding revision contains duplicate EvidenceRef IDs")
+            for ref in record["evidence_refs"]:
+                source = source_by_id.get(str(ref.get("source_id") or ""))
+                locator = ref.get("locator")
+                if (
+                    source is None
+                    or ref.get("source_type") != source.get("source_type")
+                    or str(ref.get("source_sha256") or "").lower() != str(source.get("sha256") or "").lower()
+                    or ref.get("source_uri") != source.get("source_uri")
+                    or not isinstance(locator, Mapping)
+                    or not locator.get("kind") or not locator.get("value")
+                ):
+                    raise ValueError("secondary Evidence binding EvidenceRef differs from its source identity or locator")
             previous_sha = digest
             history.append(record)
         return history
@@ -1747,6 +1764,18 @@ class ProjectPipeline:
         if str(binding.get("manifest_sha256") or "").lower() != manifest_sha256.lower():
             raise ValueError(
                 "secondary Evidence binding is stale for this Manifest SHA; create a new Run-scoped binding revision"
+            )
+        review_stage = self.lifecycle.stage(run_id, "EVIDENCE_REVIEW")
+        review_outputs = review_stage.get("outputs") or {}
+        if (
+            review_outputs.get("secondary_evidence_binding_revision") != binding.get("revision")
+            or str(review_outputs.get("secondary_evidence_binding_sha256") or "").lower()
+                != str(binding.get("binding_sha256") or "").lower()
+            or review_outputs.get("secondary_evidence_binding_path")
+                != f"secondary_evidence_bindings/binding_revision_{int(binding['revision']):04d}.json"
+        ):
+            raise ValueError(
+                "secondary Evidence binding is not anchored by this Run's Lifecycle record or its revision has changed"
             )
         overlay = deepcopy(dict(manifest))
         raw_sources = overlay.get("evidence_sources", [])
