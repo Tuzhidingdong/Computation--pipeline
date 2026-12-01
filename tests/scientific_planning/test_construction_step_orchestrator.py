@@ -857,6 +857,68 @@ class TestIssue170AdditionalContracts(unittest.TestCase):
             self.assertEqual(result["status"], "IMPLEMENTATION_GAP")
             self.assertFalse(output.exists())
 
+    def test_public_dispatch_preserves_primary_validator_report_and_lineage_reads_original_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            report = {
+                "schema_version": "StructureValidationReport/1.0.0",
+                "validator_id": "validate_candidate_geometry",
+                "operation_id": "validate_candidate_geometry",
+                "validator_version": "1.0.0",
+                "status": "PASS",
+                "report_id": "validation-report-geometry-fixture",
+                "candidate_id": "candidate-fixture",
+                "builder_request_id": "builder-request-fixture",
+                "input_ids": {"source_artifact_ids": ["artifact-source-fixture"]},
+                "input_sha256s": {"candidate": "a" * 64},
+                "output_sha256s": {"builder_structure": "b" * 64},
+                "policy_sha256": "c" * 64,
+                "checks": [{"check_id": "minimum-separations", "status": "PASS"}],
+                "violations": [],
+                "provenance": {"candidate_id": "candidate-fixture"},
+            }
+            report["output_report_sha256"] = orchestrator.canonical_sha256(report)
+            report_bytes = orchestrator.canonical_json(report).encode("utf-8")
+            report_path = root / "validate_candidate_geometry.json"
+            report_path.write_bytes(report_bytes)
+            report["report_path"] = str(report_path.resolve())
+            report["report_file_sha256"] = hashlib.sha256(report_bytes).hexdigest()
+            step = {
+                "step_id": "geometry",
+                "operation_id": "validate_candidate_geometry",
+                "output_bindings": [{
+                    "output_name": "geometry_reports",
+                    "data_type": "validation_report_collection",
+                    "format_id": "application/vnd.pipeline.validation-report-collection+json",
+                    "schema_version": "1.0.0",
+                }],
+            }
+            mapped = model_recipe_dag_dispatch._candidate_validator_step_output(step, report, root)
+            output = mapped["outputs"]["geometry_reports"]
+            self.assertEqual(output["independent_validation_reports"][0], report)
+            self.assertEqual(output["provenance"]["candidate_id"], "candidate-fixture")
+            self.assertEqual(output["provenance"]["source_artifact_ids"], ["artifact-source-fixture"])
+            self.assertEqual(json.loads((root / output["path"]).read_text(encoding="utf-8"))["reports"][0], report)
+            self.assertEqual(report_path.read_bytes(), report_bytes)
+            seen = {}
+            class _LineageValidators:
+                @staticmethod
+                def validate_geometry_report_lineage(request, *, output_dir=None):
+                    seen.update(request)
+                    return {"operation_id": "validate_geometry_report_lineage", "status": "PASS"}
+            validator = model_recipe_dag_dispatch._public_validator_runner(_LineageValidators)
+            validation = validator(
+                {"validator_operation_id": "validate_geometry_report_lineage"},
+                {**output, "path": str((root / output["path"]).resolve()), "independent_validation_reports": [report]},
+                root,
+            )
+            self.assertEqual(validation["operation_id"], "validate_geometry_report_lineage")
+            self.assertEqual(seen["report_path"], str(report_path.resolve()))
+            self.assertEqual(seen["expected_report_file_sha256"], report["report_file_sha256"])
+            self.assertEqual(seen["output_record"]["sha256"], report["report_file_sha256"])
+            self.assertEqual(seen["output_record"]["provenance"]["output_sha256s"]["builder_structure"], "b" * 64)
+            self.assertNotIn("project_run_id", report)
+
 
 if __name__ == "__main__":
     unittest.main()
