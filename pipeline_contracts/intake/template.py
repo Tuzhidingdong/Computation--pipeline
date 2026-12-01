@@ -400,7 +400,7 @@ def _field_comments(field: Mapping[str, Any], *, indent: str = "# ") -> list[str
         details.append(f"items_type={_comment(items_type)}")
     lines.append(f"{indent}{'; '.join(details)}")
     allowed = _get(field, "allowed_values", "enum")
-    if allowed is not None:
+    if allowed not in (None, "", [], ()):
         lines.append(f"{indent}Allowed values: {_json_text(allowed)}")
     constraints = _get(field, "constraints", "validation")
     if constraints not in (None, {}, []):
