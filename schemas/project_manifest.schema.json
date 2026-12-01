@@ -392,7 +392,10 @@
               "docx_evidence",
               "profile",
               "unresolved",
-              "absent"
+              "absent",
+              "owner_intake",
+              "owner_intake_pending",
+              "catalog"
             ]
           },
           "evidence_ids": {
@@ -466,7 +469,8 @@
               "docx_evidence",
               "profile",
               "unresolved",
-              "absent"
+              "absent",
+              "catalog_only"
             ]
           },
           "source_kind": {
@@ -474,7 +478,10 @@
               "docx_evidence",
               "profile",
               "unresolved",
-              "absent"
+              "absent",
+              "owner_intake",
+              "owner_intake_pending",
+              "catalog"
             ]
           },
           "evidence_ids": {
@@ -499,7 +506,10 @@
               "conflict",
               "needs_review",
               "profile_only",
-              "not_compared"
+              "not_compared",
+              "both_missing",
+              "owner_decision_pending",
+              "intake_only"
             ]
           }
         },
