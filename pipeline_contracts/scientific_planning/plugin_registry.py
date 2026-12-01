@@ -150,8 +150,24 @@ class ModelPluginRegistry:
                 selected.append(dict(descriptor))
         return {"selected": selected, "rejected": rejected}
 
+    def __init__(self, *, calculator_factory=None) -> None:
+        # A calculator is an injected capability, never selected by a structure
+        # recipe or silently replaced with EMT/a geometric score.
+        self._calculator_factory = calculator_factory
+
     def invoke(self, operation: str, arguments: Mapping[str, Any],
                output_dir: str | Path | None = None) -> dict:
+        from .fragment_first_runtime import (
+            invoke_fragment_first_operation,
+            is_fragment_first_operation,
+        )
+        if is_fragment_first_operation(operation):
+            return invoke_fragment_first_operation(
+                operation,
+                arguments,
+                output_dir=output_dir,
+                calculator_factory=self._calculator_factory,
+            )
         return run_structure_plugin(operation, arguments, output_dir)
 
 
