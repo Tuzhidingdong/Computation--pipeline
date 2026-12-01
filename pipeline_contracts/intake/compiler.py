@@ -269,6 +269,66 @@ def _pending_value(value: Any) -> bool:
     return isinstance(value, str) and value.strip().casefold() in _PENDING_VALUES
 
 
+def _predicate_result(predicate: Mapping[str, Any], values: Mapping[str, Any]) -> bool | None:
+    path = predicate.get("field_path")
+    operator = predicate.get("operator")
+    present = isinstance(path, str) and path in values and not _pending_value(values.get(path))
+    if operator == "exists":
+        return bool(present)
+    if operator == "not_exists":
+        return not present
+    if not present:
+        return None
+    actual = values[path]
+    expected = predicate.get("value")
+    if operator == "equals":
+        return json_safe(actual) == json_safe(expected)
+    if operator == "not_equals":
+        return json_safe(actual) != json_safe(expected)
+    if operator == "in":
+        options = expected if isinstance(expected, (list, tuple)) else ()
+        return json_safe(actual) in [json_safe(item) for item in options]
+    if operator == "not_in":
+        options = expected if isinstance(expected, (list, tuple)) else ()
+        return json_safe(actual) not in [json_safe(item) for item in options]
+    raise IntakeCompilationError(f"unsupported applicability operator {operator!r}")
+
+
+def _applicability_result(spec: Mapping[str, Any], values: Mapping[str, Any]) -> bool | None:
+    applicability = spec.get("applicability")
+    if applicability is None:
+        return True
+    if not isinstance(applicability, Mapping) or len(applicability) != 1:
+        raise IntakeCompilationError("schema-pack applicability must contain exactly one of all/any")
+    if "all" in applicability:
+        predicates = applicability["all"]
+        if not isinstance(predicates, Sequence) or isinstance(predicates, (str, bytes, bytearray)):
+            raise IntakeCompilationError("schema-pack applicability.all must be a sequence")
+        states = [
+            _predicate_result(item, values) for item in predicates
+            if isinstance(item, Mapping)
+        ]
+        if len(states) != len(predicates):
+            raise IntakeCompilationError("schema-pack applicability contains a malformed predicate")
+        if any(state is False for state in states):
+            return False
+        return None if any(state is None for state in states) else True
+    if "any" in applicability:
+        predicates = applicability["any"]
+        if not isinstance(predicates, Sequence) or isinstance(predicates, (str, bytes, bytearray)):
+            raise IntakeCompilationError("schema-pack applicability.any must be a sequence")
+        states = [
+            _predicate_result(item, values) for item in predicates
+            if isinstance(item, Mapping)
+        ]
+        if len(states) != len(predicates):
+            raise IntakeCompilationError("schema-pack applicability contains a malformed predicate")
+        if any(state is True for state in states):
+            return True
+        return None if any(state is None for state in states) else False
+    raise IntakeCompilationError("schema-pack applicability must declare all or any")
+
+
 def _scope_for(field_path: str, spec: Mapping[str, Any]) -> dict[str, Any]:
     explicit = spec.get("scope")
     scope = dict(explicit) if isinstance(explicit, Mapping) else {}
@@ -779,6 +839,41 @@ def compile_intake(
         source_lines[path] = line
         scope = _scope_for(path, spec)
         has_value = path in values and not _pending_value(values[path])
+        applicability = _applicability_result(spec, values)
+        if applicability is False:
+            if has_value:
+                raise IntakeCompilationError(
+                    f"field {path} is populated but is not applicable under the supplied owner Intake context"
+                )
+            reason = "Field is not applicable under the supplied owner Intake context."
+            unresolved.append(_pending_record(
+                path, spec, reason, line=line, scope=scope, status="not_applicable",
+            ))
+            field_provenance[path] = {
+                "status": "not_applicable", "source_kind": "owner_intake_pending",
+                "source_path": source.name, "source_sha256": source_sha,
+                "field_path": path, "line": line, "scope": scope,
+                "missing_behavior": spec.get("missing_behavior", "pending"),
+                "evidence_ids": [],
+            }
+            continue
+        if applicability is None:
+            if has_value:
+                raise IntakeCompilationError(
+                    f"field {path} is populated but its schema-pack applicability cannot be resolved"
+                )
+            reason = "Field applicability depends on owner Intake context that is not yet supplied."
+            unresolved.append(_pending_record(
+                path, spec, reason, line=line, scope=scope, status="applicability_pending",
+            ))
+            field_provenance[path] = {
+                "status": "applicability_pending", "source_kind": "owner_intake_pending",
+                "source_path": source.name, "source_sha256": source_sha,
+                "field_path": path, "line": line, "scope": scope,
+                "missing_behavior": spec.get("missing_behavior", "pending"),
+                "evidence_ids": [],
+            }
+            continue
         if path in pending_overrides and has_value:
             raise IntakeCompilationError(
                 f"field {path} has both a populated value and an explicit pending_fields record"
