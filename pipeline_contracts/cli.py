@@ -257,6 +257,47 @@ def _project_cli(args) -> int:
             )
         elif args.project_action == "decisions":
             result = pipeline.scientific_decisions(args.project_run_id)
+        elif args.project_action == "submit-owner-decision":
+            integrations = load_integration_factory(
+                args.integration_factory,
+                project_root=pipeline._run_root(args.project_run_id),
+                run_root=pipeline._run_root(args.project_run_id),
+                factory_options={
+                    "source_root": getattr(args, "data_analysis_source_root", None),
+                    "data_analysis_project_root": getattr(args, "data_analysis_project_root", None),
+                },
+            )
+            result = pipeline.submit_owner_scientific_decision(
+                args.project_run_id,
+                target_id=args.target_id,
+                decision_key=args.decision_key,
+                decision_value=json.loads(args.decision_value_json),
+                owner_identity=args.owner_identity,
+                owner_authority=args.owner_authority,
+                authorization_ref=args.authorization_ref,
+                rationale=args.rationale,
+                source_evidence_ids=args.evidence_id or [],
+                owner_authorizer=integrations.get("owner_authorizer"),
+                expires_at=args.expires_at,
+            )
+        elif args.project_action == "revoke-owner-decision":
+            integrations = load_integration_factory(
+                args.integration_factory,
+                project_root=pipeline._run_root(args.project_run_id),
+                run_root=pipeline._run_root(args.project_run_id),
+                factory_options={
+                    "source_root": getattr(args, "data_analysis_source_root", None),
+                    "data_analysis_project_root": getattr(args, "data_analysis_project_root", None),
+                },
+            )
+            result = pipeline.revoke_owner_scientific_decision(
+                args.project_run_id, args.decision_record_id,
+                revoked_by=args.revoked_by,
+                owner_authority=args.owner_authority,
+                authorization_ref=args.authorization_ref,
+                reason=args.reason,
+                owner_authorizer=integrations.get("owner_authorizer"),
+            )
         elif args.project_action == "approve-decision":
             integrations = {}
             if args.integration_factory:
@@ -487,6 +528,39 @@ def main(argv=None):
     p.add_argument("--max-records",type=int,default=100); p.add_argument("--max-calls",type=int,default=8)
     p=project_sub.add_parser("decisions", help="display the latest Scientific Decision Dossier")
     p.add_argument("project_run_id"); p.add_argument("--state-db",required=True); p.add_argument("--output-root",required=True)
+    p=project_sub.add_parser(
+        "submit-owner-decision",
+        help="submit one target-scoped Owner ModelRecipe decision; requires a trusted owner_authorizer integration",
+    )
+    p.add_argument("project_run_id"); p.add_argument("--state-db",required=True); p.add_argument("--output-root",required=True)
+    p.add_argument("--target-id",required=True)
+    p.add_argument("--decision-key",choices=[
+        "model_recipe.model_type",
+        "model_recipe.target_definition.scientific_role",
+    ],required=True)
+    p.add_argument("--decision-value-json",required=True)
+    p.add_argument("--owner-identity",required=True)
+    p.add_argument("--owner-authority",choices=["PROJECT_OWNER","AUTHORIZED_DELEGATE"],required=True)
+    p.add_argument("--authorization-ref",required=True)
+    p.add_argument("--rationale",required=True)
+    p.add_argument("--evidence-id",action="append",default=[],help="same-Run EvidenceRef ID; repeat as needed")
+    p.add_argument("--expires-at",help="optional ISO-8601 expiry with timezone; an expired decision is never consumed")
+    p.add_argument("--integration-factory",required=True,help="factory must return a trusted owner_authorizer callback")
+    p.add_argument("--data-analysis-project-root")
+    p.add_argument("--data-analysis-source-root")
+    p=project_sub.add_parser(
+        "revoke-owner-decision",
+        help="revoke future use of an immutable Owner DecisionRecord with owner authorization",
+    )
+    p.add_argument("project_run_id"); p.add_argument("--state-db",required=True); p.add_argument("--output-root",required=True)
+    p.add_argument("--decision-record-id",required=True)
+    p.add_argument("--revoked-by",required=True)
+    p.add_argument("--owner-authority",choices=["PROJECT_OWNER","AUTHORIZED_DELEGATE"],required=True)
+    p.add_argument("--authorization-ref",required=True)
+    p.add_argument("--reason",required=True)
+    p.add_argument("--integration-factory",required=True)
+    p.add_argument("--data-analysis-project-root")
+    p.add_argument("--data-analysis-source-root")
     p=project_sub.add_parser("approve-decision", help="approve one proposed scientific option and recompile a new Project Run revision")
     p.add_argument("project_run_id"); p.add_argument("--state-db",required=True); p.add_argument("--output-root",required=True)
     p.add_argument("--decision-id",required=True); p.add_argument("--option-id",required=True)

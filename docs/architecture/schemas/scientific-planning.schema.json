@@ -261,6 +261,9 @@
           "type": "string",
           "minLength": 1
         },
+        "target_id": {"type":"string","minLength":1},
+        "owner_identity": {"type":"string","minLength":1},
+        "owner_authority": {"enum":["PROJECT_OWNER","AUTHORIZED_DELEGATE"]},
         "candidates": {
           "type": "array",
           "items": {

@@ -2429,6 +2429,155 @@ def prepare_manifest_model_planning(
         pipeline, run_id, manifest, profile_path=profile_path,
     )
 
+    # ModelRecipe Owner choices are accepted only for the exact selected target.
+    selection_validator = getattr(pipeline, "validate_structure_selection", None)
+    selected_target_id = None
+    if callable(selection_validator):
+        try:
+            target_scope = selection_validator(run_id)
+            selected_ids = list((target_scope.get("selection") or {}).get("selected_target_ids") or [])
+            if len(selected_ids) == 1:
+                selected_target_id = str(selected_ids[0])
+        except (FileNotFoundError, KeyError, OSError, TypeError, ValueError, RuntimeError):
+            selected_target_id = None
+    if selected_target_id:
+        project_identity = planning_input.get("project")
+        if not isinstance(project_identity, Mapping):
+            raise ValueError("Task 1 Project identity is malformed before target-scoped decision use")
+        planning_input["project"] = {**dict(project_identity), "target_id": selected_target_id}
+
+    owner_decisions = []
+    owner_record_reader = getattr(
+        pipeline.lifecycle, "owner_scientific_decision_records_for_run", None,
+    )
+    owner_rows = list(owner_record_reader(run_id)) if callable(owner_record_reader) else []
+    active_owner_rows = [
+        row for row in owner_rows
+        if isinstance(row, Mapping) and row.get("status") == "APPROVED"
+    ]
+    if active_owner_rows and not selected_target_id:
+        return {
+            "status": "BLOCKED",
+            "stage": "OWNER_DECISION_VALIDATION",
+            "diagnostics": [{
+                "code": "OWNER_DECISION_TARGET_SCOPE_UNAVAILABLE",
+                "message": "Formal Owner DecisionRecords cannot be consumed without one exact selected target for this Project Run.",
+            }],
+            "planning_input": planning_input,
+            "no_builder_invoked": True,
+            "no_artifact_registered": True,
+            "workflow_created": False,
+        }
+    if selected_target_id:
+        active_keys = {
+            (str(row.get("target_id") or ""), str(row.get("field_path") or ""))
+            for row in active_owner_rows
+        }
+        expired_current = [
+            row for row in owner_rows
+            if isinstance(row, Mapping)
+            and row.get("status") == "EXPIRED"
+            and str(row.get("target_id") or "") == selected_target_id
+            and (selected_target_id, str(row.get("field_path") or "")) not in active_keys
+        ]
+        if expired_current:
+            return {
+                "status": "BLOCKED",
+                "stage": "OWNER_DECISION_VALIDATION",
+                "diagnostics": [{
+                    "code": "OWNER_DECISION_EXPIRED",
+                    "decision_record_id": row.get("decision_record_id"),
+                    "decision_key": row.get("field_path"),
+                    "target_id": selected_target_id,
+                    "expires_at": row.get("expires_at"),
+                } for row in expired_current],
+                "planning_input": planning_input,
+                "no_builder_invoked": True,
+                "no_artifact_registered": True,
+                "workflow_created": False,
+            }
+    if active_owner_rows:
+        expected_context_refs = [
+            {
+                "ref_type": "PROJECT_RUN_MANIFEST",
+                "project_id": project_id,
+                "project_run_id": run_id,
+                "sha256": str(provenance.get("manifest_sha256") or "").lower(),
+            },
+            {
+                "ref_type": "STRUCTURE_INVENTORY",
+                "project_run_id": run_id,
+                "sha256": str((target_scope.get("inventory") or {}).get("inventory_sha256") or ""),
+            },
+            {
+                "ref_type": "STRUCTURE_SELECTION",
+                "project_run_id": run_id,
+                "sha256": str((target_scope.get("selection") or {}).get("selection_sha256") or ""),
+            },
+            {"ref_type": "TARGET", "project_run_id": run_id, "target_id": selected_target_id},
+        ]
+        source_refs_by_id = {
+            str(item.get("evidence_id")): dict(item)
+            for item in planning_input.get("evidence_refs", [])
+            if isinstance(item, Mapping) and item.get("evidence_id")
+        }
+        for owner_row in active_owner_rows:
+            if str(owner_row.get("target_id") or "") != selected_target_id:
+                return {
+                    "status": "BLOCKED",
+                    "stage": "OWNER_DECISION_VALIDATION",
+                    "diagnostics": [{
+                        "code": "OWNER_DECISION_TARGET_MISMATCH",
+                        "decision_record_id": owner_row.get("decision_record_id"),
+                        "record_target_id": owner_row.get("target_id"),
+                        "selected_target_id": selected_target_id,
+                    }],
+                    "planning_input": planning_input,
+                    "no_builder_invoked": True,
+                    "no_artifact_registered": True,
+                    "workflow_created": False,
+                }
+            decision_record = owner_row.get("decision_record")
+            if not isinstance(decision_record, Mapping):
+                return {
+                    "status": "BLOCKED", "stage": "OWNER_DECISION_VALIDATION",
+                    "diagnostics": [{"code": "OWNER_DECISION_RECORD_INVALID"}],
+                    "planning_input": planning_input,
+                    "no_builder_invoked": True, "no_artifact_registered": True,
+                    "workflow_created": False,
+                }
+            stored_source_refs = owner_row.get("source_refs") or []
+            if any(
+                not isinstance(ref, Mapping)
+                or str(ref.get("evidence_id") or "") not in source_refs_by_id
+                or canonical_sha256(source_refs_by_id[str(ref.get("evidence_id"))]) != canonical_sha256(dict(ref))
+                for ref in stored_source_refs
+            ):
+                return {
+                    "status": "BLOCKED", "stage": "OWNER_DECISION_VALIDATION",
+                    "diagnostics": [{
+                        "code": "OWNER_DECISION_SOURCE_REF_MISMATCH",
+                        "decision_record_id": owner_row.get("decision_record_id"),
+                    }],
+                    "planning_input": planning_input,
+                    "no_builder_invoked": True, "no_artifact_registered": True,
+                    "workflow_created": False,
+                }
+            if canonical_sha256(owner_row.get("context_refs") or []) != canonical_sha256(expected_context_refs):
+                return {
+                    "status": "BLOCKED", "stage": "OWNER_DECISION_VALIDATION",
+                    "diagnostics": [{
+                        "code": "OWNER_DECISION_CONTEXT_MISMATCH",
+                        "decision_record_id": owner_row.get("decision_record_id"),
+                        "message": "Manifest, Inventory, Selection or target context changed after the Owner decision was recorded.",
+                    }],
+                    "planning_input": planning_input,
+                    "no_builder_invoked": True,
+                    "no_artifact_registered": True,
+                    "workflow_created": False,
+                }
+            owner_decisions.append(dict(decision_record))
+
     recipe_planner = _load_required_model_flow_function(
         "pipeline_contracts.scientific_planning.model_recipe_planner",
         "plan_model_recipe_from_context",
@@ -2448,7 +2597,7 @@ def prepare_manifest_model_planning(
         }
     planner_kwargs = {
         "capability_routes": capability_routes,
-        "approved_decisions": approved_decisions,
+        "approved_decisions": approved_decisions + owner_decisions,
     }
     # The public Task 2 API now accepts semantic context; preserve compatibility
     # with established injected/third-party planners that still expose the
@@ -2463,6 +2612,8 @@ def prepare_manifest_model_planning(
     )
     if "semantic_context" in planner_parameters or accepts_extra_kwargs:
         planner_kwargs["semantic_context"] = semantic_context
+    if "target_id" in planner_parameters or accepts_extra_kwargs:
+        planner_kwargs["target_id"] = selected_target_id
     if "semantic_transport" in planner_parameters or accepts_extra_kwargs:
         planner_kwargs["semantic_transport"] = semantic_transport
     optional_candidate_inputs = {
@@ -2600,6 +2751,7 @@ def prepare_manifest_model_planning(
         "planning_input_path": str(run_root / "manifest_planning_input.json"),
         "planning_input_sha256": canonical_sha256(planning_input),
         "model_recipe_planner_result": planner_result,
+        "owner_decision_requirements": deepcopy(planner_result.get("owner_decision_requirements") or []),
         "model_recipe": dict(recipe) if isinstance(recipe, Mapping) else None,
         "model_recipe_sha256": (
             str((recipe.get("planning_metadata") or {}).get("object_sha256"))

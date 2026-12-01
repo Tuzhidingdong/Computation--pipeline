@@ -1972,6 +1972,187 @@ class ProjectPipeline:
                 f"{type(exc).__name__}: {exc}",
             )
 
+    def submit_owner_scientific_decision(
+        self, run_id: str, *, target_id: str, decision_key: str, decision_value: Any,
+        owner_identity: str, owner_authority: str, authorization_ref: str,
+        rationale: str, source_evidence_ids: Sequence[str],
+        owner_authorizer, expires_at: str | None = None,
+    ) -> dict:
+        """Submit one exact target-scoped Owner decision after external authorization."""
+        from .scientific_planning.bundle import canonical_sha256
+        from .scientific_planning.manifest_adapter import adapt_manifest_for_scientific_planning
+
+        allowed_keys = {
+            "model_recipe.model_type",
+            "model_recipe.target_definition.scientific_role",
+        }
+        if decision_key not in allowed_keys:
+            raise ValueError(f"unsupported Owner decision key: {decision_key!r}")
+        if not str(owner_identity or "").strip() or owner_authority not in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}:
+            raise ValueError("owner_identity and a registered PROJECT_OWNER/AUTHORIZED_DELEGATE authority are required")
+        if not str(authorization_ref or "").strip():
+            raise ValueError("authorization_ref is required")
+        if not str(rationale or "").strip():
+            raise ValueError("a non-empty Owner rationale is required")
+        if not callable(owner_authorizer):
+            raise PermissionError("OWNER_AUTHORIZATION_PROVIDER_UNAVAILABLE; no DecisionRecord was written")
+
+        if decision_key == "model_recipe.model_type":
+            from .scientific_planning.model_recipe_planner import _MODEL_TYPES
+            if not isinstance(decision_value, str) or decision_value.strip().upper() not in _MODEL_TYPES:
+                raise ValueError(
+                    "model_recipe.model_type must be one explicit registered ModelRecipe family; "
+                    "no family is inferred or defaulted"
+                )
+            decision_value = decision_value.strip().upper()
+        elif not isinstance(decision_value, str) or not decision_value.strip():
+            raise ValueError("model_recipe.target_definition.scientific_role must be explicit non-empty text")
+        else:
+            decision_value = decision_value.strip()
+
+        run = self.lifecycle.run_info(run_id)
+        project_id = str(run["project_id"])
+        scope = self.validate_structure_selection(run_id)
+        selected_targets = list((scope.get("selection") or {}).get("selected_target_ids") or [])
+        if target_id not in selected_targets:
+            raise ValueError("Owner DecisionRecord target_id is not selected in this exact Project Run")
+        if len(selected_targets) != 1:
+            raise ValueError("Owner ModelRecipe decisions require exactly one explicitly selected target in this Run")
+
+        manifest_path = self._run_root(run_id) / "manifest.json"
+        if not manifest_path.is_file():
+            raise FileNotFoundError("the exact Project Run Manifest is not persisted")
+        manifest_sha = _sha256(manifest_path).lower()
+        manifest = _load_json_mapping(manifest_path, label="same-Run Manifest")
+        if dict(run.get("manifest") or {}) != manifest:
+            raise ValueError("retained Manifest differs from the same Project Run WorkflowStore snapshot")
+        planning_input = adapt_manifest_for_scientific_planning(
+            manifest, project_id=project_id, project_run_id=run_id,
+            manifest_sha256=manifest_sha,
+        )
+        identity = planning_input.get("project") or {}
+        provenance = planning_input.get("provenance") or {}
+        if (
+            str(identity.get("project_id") or "") != project_id
+            or str(identity.get("project_run_id") or "") != run_id
+            or str(provenance.get("manifest_sha256") or "").lower() != manifest_sha
+        ):
+            raise ValueError("Manifest EvidenceRefs do not belong to this exact Project Run")
+        available_refs = {
+            str(item.get("evidence_id")): dict(item)
+            for item in planning_input.get("evidence_refs", [])
+            if isinstance(item, Mapping) and item.get("evidence_id")
+        }
+        requested_ids = sorted(set(str(item) for item in source_evidence_ids))
+        if not requested_ids or any(not item for item in requested_ids):
+            raise ValueError("Owner DecisionRecord must cite at least one exact same-Run source EvidenceRef")
+        if not set(requested_ids).issubset(available_refs):
+            raise ValueError("Owner DecisionRecord source EvidenceRefs must all resolve in the same Project Run")
+        source_refs = [available_refs[item] for item in requested_ids]
+
+        selection = scope["selection"]
+        inventory = scope["inventory"]
+        context_refs = [
+            {
+                "ref_type": "PROJECT_RUN_MANIFEST",
+                "project_id": project_id,
+                "project_run_id": run_id,
+                "sha256": manifest_sha,
+            },
+            {
+                "ref_type": "STRUCTURE_INVENTORY",
+                "project_run_id": run_id,
+                "sha256": str(inventory.get("inventory_sha256") or ""),
+            },
+            {
+                "ref_type": "STRUCTURE_SELECTION",
+                "project_run_id": run_id,
+                "sha256": str(selection.get("selection_sha256") or ""),
+            },
+            {"ref_type": "TARGET", "project_run_id": run_id, "target_id": target_id},
+        ]
+
+        authorization = owner_authorizer(
+            project_id=project_id,
+            project_run_id=run_id,
+            target_id=target_id,
+            decision_key=decision_key,
+            owner_identity=str(owner_identity).strip(),
+            owner_authority=str(owner_authority).strip(),
+            authorization_ref=str(authorization_ref).strip(),
+        )
+        expected_auth = {
+            "project_id": project_id,
+            "project_run_id": run_id,
+            "target_id": target_id,
+            "principal": str(owner_identity).strip(),
+            "authority": str(owner_authority).strip(),
+            "decision_key": decision_key,
+        }
+        if (
+            not isinstance(authorization, Mapping)
+            or authorization.get("authorized") is not True
+            or any(str(authorization.get(key) or "") != value for key, value in expected_auth.items())
+            or not str(authorization.get("authorization_id") or "").strip()
+            or not str(authorization.get("provider") or "").strip()
+            or not str(authorization.get("verified_at") or "").strip()
+        ):
+            raise PermissionError(
+                "OWNER_AUTHORIZATION_DENIED: verifier did not authorize this principal for the exact Project/Run/target"
+            )
+        verified_authorization_ref = {
+            "authorization_id": str(authorization["authorization_id"]),
+            "provider": str(authorization["provider"]).strip(),
+            "project_id": project_id,
+            "project_run_id": run_id,
+            "target_id": target_id,
+            "principal": str(owner_identity).strip(),
+            "authority": str(owner_authority).strip(),
+            "decision_key": decision_key,
+            "verified_at": str(authorization.get("verified_at") or ""),
+            "request_ref": str(authorization_ref).strip(),
+        }
+        record = self.lifecycle.create_owner_scientific_decision_record(
+            project_run_id=run_id, target_id=target_id, decision_key=decision_key,
+            decision_value=decision_value, owner_identity=str(owner_identity).strip(),
+            owner_authority=str(owner_authority).strip(), rationale=str(rationale).strip(),
+            source_refs=source_refs, context_refs=context_refs,
+            authorization_ref=verified_authorization_ref,
+            expires_at=expires_at,
+        )
+        decision = record.get("decision_record") or {}
+        read_back = self.lifecycle.owner_scientific_decision_record(str(record["decision_record_id"]))
+        if (
+            read_back.get("record_sha256") != record.get("record_sha256")
+            or canonical_sha256(read_back.get("decision_record")) != canonical_sha256(decision)
+        ):
+            raise ValueError("Owner DecisionRecord immutable read-back identity does not match the created record")
+        return {
+            "status": "OWNER_DECISION_RECORDED",
+            "project_id": project_id,
+            "project_run_id": run_id,
+            "target_id": target_id,
+            "decision_key": decision_key,
+            "decision_record_id": record["decision_record_id"],
+            "decision_id": record["decision_id"],
+            "record_sha256": record["record_sha256"],
+            "read_back_verified": True,
+            "planner_decision_record": decision,
+            "builder_invoked": False,
+            "artifact_registered": False,
+        }
+
+    def revoke_owner_scientific_decision(
+        self, project_run_id: str, decision_record_id: str, *, revoked_by: str, owner_authority: str,
+        authorization_ref: str, reason: str, owner_authorizer,
+    ) -> dict:
+        """Revoke future Planner use after the same owner-scoped authorization check."""
+        return self.lifecycle.revoke_owner_scientific_decision_record(
+            project_run_id, decision_record_id, revoked_by=revoked_by, owner_authority=owner_authority,
+            authorization_ref=authorization_ref, reason=reason,
+            owner_authorizer=owner_authorizer,
+        )
+
     def approve_evidence_review_owner(
         self, run_id: str, *, field_path: str, selected_value: Any,
         approved_by: str, rationale: str, evidence_ids: Sequence[str] = (),
@@ -3171,6 +3352,11 @@ class ProjectPipeline:
                     planning_flow.get("decision_proposals")
                     if planning_flow.get("decision_proposals") is not None
                     else (planning_flow.get("model_recipe_planner_result") or {}).get("decision_proposals", [])
+                ),
+                owner_decision_requirements=(
+                    planning_flow.get("owner_decision_requirements")
+                    if planning_flow.get("owner_decision_requirements") is not None
+                    else (planning_flow.get("model_recipe_planner_result") or {}).get("owner_decision_requirements", [])
                 ),
                 no_builder_invoked=True,
                 no_artifact_registered=True,
