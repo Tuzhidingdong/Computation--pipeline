@@ -225,6 +225,109 @@ def _make_fixture():
     return recipe, descriptors, external_inputs
 
 
+class TestVerifiedForScopeDescriptorGate(unittest.TestCase):
+    def _descriptor(self):
+        return {
+            "integration_status": "VERIFIED_FOR_SCOPE",
+            "execution_status": "AVAILABLE",
+            "applicability_status": "VERIFIED_FOR_SCOPE",
+            "license_status": "VERIFIED",
+            "source_evidence_status": "RUNTIME_TYPED_EVIDENCE_REFS_REQUIRED",
+            "platform_applicability_status": "VERIFIED",
+            "platforms": ["linux"],
+            "model_families": ["FINITE_CLUSTER"],
+            "supported_elements": {"status": "VERIFIED", "elements": ["Cu"]},
+            "geometry_applicability_status": "VERIFIED",
+            "geometry_types": ["icosahedron"],
+            "verified_scopes": [{
+                "element": "Cu",
+                "composition": {"Cu": 13},
+                "geometry": "icosahedron",
+                "constructor": "ase.cluster.Icosahedron",
+            }],
+            "dependencies": [{"name": "ASE", "version": "3.30.0", "status": "VERIFIED"}],
+            "required_limit_fields": ["max_atoms"],
+            "limits": {"max_atoms": 13},
+            "input_contract": [],
+            "output_contract": [{
+                "output_name": "candidate_structure",
+                "data_type": "structure_candidate",
+                "format_id": "application/vnd.pipeline.structure-candidate+extxyz",
+                "schema_version": "1.0.0",
+                "validator_operation_id": "validate_selected_finite_cluster_candidate_readback",
+                "validator_status": "VERIFIED",
+            }],
+        }
+
+    def _step(self):
+        return {
+            "step_id": "build-selected-finite-cluster-candidate",
+            "parameters": {"max_atoms": 13},
+            "parameter_sources": [{"source_kind": "APPROVED_POLICY", "sha256": POLICY_SHA}],
+            "input_bindings": [],
+            "output_bindings": [{
+                "output_name": "candidate_structure",
+                "data_type": "structure_candidate",
+                "format_id": "application/vnd.pipeline.structure-candidate+extxyz",
+                "schema_version": "1.0.0",
+                "validator_operation_id": "validate_selected_finite_cluster_candidate_readback",
+            }],
+        }
+
+    def _recipe(self):
+        return {
+            "model_type": "FINITE_CLUSTER",
+            "composition": {"Cu": 13},
+            "target_definition": {
+                "geometry_type": "icosahedron",
+                "constructor": "ase.cluster.Icosahedron",
+            },
+            "source_evidence_refs": [{
+                "evidence_id": "cu13-source",
+                "source_sha256": EVIDENCE_SHA,
+                "locator": {"kind": "fixture", "value": "fixture://cu13"},
+            }],
+        }
+
+    def test_runtime_typed_evidence_and_exact_published_scope_are_accepted(self):
+        blockers = orchestrator._descriptor_blockers(
+            self._descriptor(), self._step(), self._recipe(), platform="linux",
+        )
+        self.assertEqual(blockers, [])
+
+    def test_scope_claim_cannot_be_reused_for_au13_or_other_constructor(self):
+        recipe = self._recipe()
+        recipe["composition"] = {"Au": 13}
+        recipe["target_definition"] = {
+            "geometry_type": "cuboctahedron",
+            "constructor": "ase.cluster.Octahedron",
+        }
+        descriptor = self._descriptor()
+        descriptor["supported_elements"]["elements"] = ["Cu", "Au"]
+        descriptor["geometry_types"] = ["icosahedron", "cuboctahedron"]
+        blockers = orchestrator._descriptor_blockers(
+            descriptor, self._step(), recipe, platform="linux",
+        )
+        self.assertTrue(any("exact requested scope" in item for item in blockers), blockers)
+
+    def test_runtime_typed_evidence_status_requires_real_recipe_evidence_refs(self):
+        recipe = self._recipe()
+        recipe["source_evidence_refs"] = []
+        blockers = orchestrator._descriptor_blockers(
+            self._descriptor(), self._step(), recipe, platform="linux",
+        )
+        self.assertTrue(any("runtime EvidenceRefs" in item for item in blockers), blockers)
+
+    def test_approved_by_user_decisionrecord_is_a_resolved_lifecycle_state(self):
+        recipe, _, _ = _make_fixture()
+        recipe["decision_records"] = [{
+            "decision_id": "decision-cu13-approved",
+            "subject": "finite_cluster_candidate_selection",
+            "status": "APPROVED_BY_USER",
+        }]
+        orchestrator._readiness_gate(recipe)
+
+
 class TestConstructionStepOrchestrator(unittest.TestCase):
     def _runner(self, *, fail_operation=None, mutate_extract=False):
         calls = []
