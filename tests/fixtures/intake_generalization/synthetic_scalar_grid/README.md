@@ -4,7 +4,7 @@ Everything in this directory is synthetic test data. It is not a real project,
 simulation input, scientific result, source document, or evidence.
 
 - schema_pack.json: a tiny declarative numerical-simulation metadata schema.
-- owner_intake.toml: a partial metadata-only owner Intake for that schema.
+- owner_intake.toml: a partial metadata-only owner Intake for that schema. It leaves one ordinary field pending and one planning-stage field as a stage blocker.
 - project_profile.json: a separate synthetic Profile used only to test
   provenance separation and a same-field conflict.
 
