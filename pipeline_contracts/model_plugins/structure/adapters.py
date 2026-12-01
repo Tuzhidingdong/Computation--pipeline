@@ -393,11 +393,12 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
             "geometry_applicability_status": "VERIFIED_FOR_SCOPE",
             "platform_applicability_status": "NOT_ASSESSED",
             "input_contract": [
-                {"input_name": "geometry_candidate_set", "data_type": "finite_cluster_candidate_set", "accepted_data_types": ["finite_cluster_candidate_set"], "required": True},
-                {"input_name": "selected_candidate_id", "data_type": "string", "accepted_data_types": ["string"], "required": True},
-                {"input_name": "project_run_binding", "data_type": "project_run_binding", "accepted_data_types": ["project_run_binding"], "required": True},
-                {"input_name": "construction_parameters", "data_type": "finite_cluster_cartesian_seed_parameters", "accepted_data_types": ["finite_cluster_cartesian_seed_parameters"], "required": True},
-                {"input_name": "source_evidence_refs", "data_type": "source_evidence_ref_collection", "accepted_data_types": ["source_evidence_ref_collection"], "required": True}
+                {
+                    "input_name": "geometry_candidate_set",
+                    "data_type": "finite_cluster_candidate_set",
+                    "accepted_data_types": ["finite_cluster_candidate_set"],
+                    "required": True
+                }
             ],
             "output_contract": [
                 {
@@ -653,6 +654,7 @@ def structure_operation_descriptors(model_type: str | None = None) -> list[dict[
                 "platform_applicability_status", "platforms", "applicability_status",
                 "source_evidence_status", "license_status", "invariants", "limits",
                 "required_limit_fields", "known_failure_modes", "validation_receipt_contract",
+                "scoped_execution_contract",
             ):
                 if field not in descriptor and field in existing:
                     merged[field] = existing[field]
