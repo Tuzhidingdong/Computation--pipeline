@@ -273,6 +273,19 @@ class ProjectPipelineE2ETests(unittest.TestCase):
                 self.assertEqual(source["artifact"]["stored_relative_path"], stored_path)
                 self.assertEqual(source["sha256"], artifact_sha)
                 self.assertEqual(source["source_uri"], f"data-analysis://artifact/{artifact_id}")
+                provenance_source = manifest["provenance"]["evidence_sources"][0]
+                self.assertEqual(provenance_source["source_id"], source["source_id"])
+                self.assertEqual(provenance_source["artifact_id"], artifact_id)
+                self.assertEqual(provenance_source["source_uri"], source["source_uri"])
+                self.assertEqual(provenance_source["source_sha256"], artifact_sha)
+                self.assertEqual(provenance_source["custody_class"], "original_as_received")
+                self.assertEqual(provenance_source["parse_status"], "parsed")
+                self.assertEqual(provenance_source["quality_status"], "not_assessed")
+                self.assertEqual(provenance_source["analysis_eligibility"], "not_assessed")
+                self.assertEqual(provenance_source["use_status"], "undecided")
+                self.assertEqual(
+                    provenance_source["locators"][0]["source"]["paragraph"], 1
+                )
                 evidence = next(
                     item for item in manifest["evidence"]
                     if item["evidence_id"] == "ev-secondary-paragraph-1"

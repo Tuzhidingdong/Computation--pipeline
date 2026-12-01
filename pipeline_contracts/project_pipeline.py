@@ -1169,6 +1169,7 @@ class ProjectPipeline:
         if isinstance(secondary_evidence_sources, (str, bytes)) or not isinstance(secondary_evidence_sources, Sequence):
             raise ValueError("secondary_evidence_sources must be a sequence of Artifact/evidence declarations")
         secondary_declarations, secondary_evidence, secondary_claims = [], [], []
+        secondary_source_summaries = []
         if secondary_evidence_sources:
             if source_type != "owner_intake":
                 raise ValueError("secondary Artifact evidence can be attached only to an Owner Intake Project Run")
@@ -1344,6 +1345,30 @@ class ProjectPipeline:
                         if isinstance(claim.get("source_text"), str):
                             claim_record["source_text"] = claim["source_text"]
                         secondary_claims.append(claim_record)
+                source_locators = [
+                    {
+                        "evidence_id": item["evidence_id"],
+                        "source": deepcopy(item["source"]),
+                    }
+                    for item in secondary_evidence if item.get("source_id") == source_id
+                ]
+                secondary_source_summaries.append({
+                    "source_id": source_id,
+                    "source_type": "document",
+                    "artifact_id": artifact_id,
+                    "source_uri": source_uri,
+                    "source_sha256": artifact_sha,
+                    "file_name": original_name,
+                    "size_bytes": size_bytes,
+                    "artifact_schema_version": record["schema_version"],
+                    "custody_class": record["custody_class"],
+                    "source_class": record["source_class"],
+                    "parse_status": record["parse_status"],
+                    "quality_status": record["quality_status"],
+                    "analysis_eligibility": record["analysis_eligibility"],
+                    "use_status": record["use_status"],
+                    "locators": source_locators,
+                })
             manifest["evidence_sources"] = [*existing_sources, *secondary_declarations]
             manifest["evidence"] = [*existing_evidence, *secondary_evidence]
             manifest["claims"] = [*existing_claims, *secondary_claims]
@@ -1358,6 +1383,9 @@ class ProjectPipeline:
             "manifest_id": manifest_id, "project_run_id": run_id,
             "source_type": source_type, "primary_source_sha256": source_hash,
             "secondary_source_ids": [item["source_id"] for item in secondary_declarations],
+            # This is a Run-owned provenance projection of the existing
+            # Manifest.evidence_sources + evidence rows, not a second registry.
+            "evidence_sources": deepcopy(secondary_source_summaries),
         })
         manifest["provenance"] = provenance
         self.lifecycle.create(project_id, manifest, project_run_id=run_id)

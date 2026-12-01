@@ -37,7 +37,49 @@
         "project_run_id": {"type": "string", "pattern": "^project-[0-9a-f]{16}$"},
         "source_type": {"type": "string"},
         "primary_source_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-        "secondary_source_ids": {"type": "array", "items": {"type": "string"}}
+        "secondary_source_ids": {"type": "array", "items": {"type": "string"}},
+        "evidence_sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "source_id", "source_type", "artifact_id", "source_uri",
+              "source_sha256", "file_name", "size_bytes", "artifact_schema_version",
+              "custody_class", "source_class", "parse_status", "quality_status",
+              "analysis_eligibility", "use_status", "locators"
+            ],
+            "properties": {
+              "source_id": {"type": "string", "minLength": 1},
+              "source_type": {"const": "document"},
+              "artifact_id": {"type": "string", "pattern": "^ART-[A-F0-9]{16}$"},
+              "source_uri": {"type": "string", "pattern": "^data-analysis://artifact/ART-[A-F0-9]{16}$"},
+              "source_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+              "file_name": {"type": "string", "minLength": 1},
+              "size_bytes": {"type": "integer", "minimum": 1},
+              "artifact_schema_version": {"type": "string", "minLength": 1},
+              "custody_class": {"const": "original_as_received"},
+              "source_class": {"type": "string", "minLength": 1},
+              "parse_status": {"type": "string"},
+              "quality_status": {"type": "string"},
+              "analysis_eligibility": {"type": "string"},
+              "use_status": {"type": "string"},
+              "locators": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["evidence_id", "source"],
+                  "properties": {
+                    "evidence_id": {"type": "string", "minLength": 1},
+                    "source": {"type": "object"}
+                  },
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        }
       },
       "additionalProperties": true
     },
