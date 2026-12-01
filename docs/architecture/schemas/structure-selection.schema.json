@@ -1,0 +1,226 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Tuzhidingdong/Computation--pipeline/docs/architecture/schemas/structure-selection.schema.json",
+  "title": "Project Run Structure Selection Record",
+  "description": "Official append-only structure scope/candidate Selection. Selection never constitutes scientific approval.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "project_id",
+    "project_run_id",
+    "selection_revision",
+    "mode",
+    "selected_target_ids",
+    "excluded_target_ids",
+    "manifest_sha256",
+    "inventory_sha256",
+    "selected_by",
+    "rationale",
+    "created_at",
+    "scientific_approval",
+    "status",
+    "selection_sha256"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "structure-selection/v1"
+    },
+    "selection_id": {
+      "type": "string",
+      "pattern": "^SEL-[A-F0-9]{16}$"
+    },
+    "project_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "project_run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "manifest_id": {
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^MAN-[A-F0-9]{16}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "inventory_id": {
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^INV-[A-F0-9]{16}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "selection_revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "mode": {
+      "enum": [
+        "ALL",
+        "SPECIFIED"
+      ]
+    },
+    "selected_target_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "selected_target_id": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "excluded_target_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "manifest_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "inventory_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "selected_by": {
+      "type": "string",
+      "minLength": 1
+    },
+    "rationale": {
+      "type": "string",
+      "minLength": 1
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "candidate_selection_status": {
+      "enum": [
+        "SELECTED",
+        "NOT_SELECTED"
+      ]
+    },
+    "candidate_set_id": {
+      "type": "string",
+      "pattern": "^finite-cluster-set-[0-9a-f]{20}$"
+    },
+    "candidate_set_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "candidate_set_path": {
+      "type": "string",
+      "pattern": "^structure_candidate_sets/finite-cluster-set-[0-9a-f]{20}\\.json$"
+    },
+    "selected_candidate_id": {
+      "type": "string",
+      "pattern": "^finite-cluster-[0-9a-f]{20}$"
+    },
+    "selected_candidate_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "scientific_approval": {
+      "const": "NOT_GRANTED_BY_SCOPE_SELECTION"
+    },
+    "status": {
+      "const": "CONFIRMED"
+    },
+    "selection_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "candidate_selection_status": {
+            "const": "SELECTED"
+          }
+        },
+        "required": [
+          "candidate_selection_status"
+        ]
+      },
+      "then": {
+        "required": [
+          "selection_id",
+          "selected_target_id",
+          "candidate_set_id",
+          "candidate_set_sha256",
+          "candidate_set_path",
+          "selected_candidate_id",
+          "selected_candidate_sha256"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "candidate_selection_status": {
+            "const": "NOT_SELECTED"
+          }
+        },
+        "required": [
+          "candidate_selection_status"
+        ]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "candidate_set_id"
+              ]
+            },
+            {
+              "required": [
+                "candidate_set_sha256"
+              ]
+            },
+            {
+              "required": [
+                "candidate_set_path"
+              ]
+            },
+            {
+              "required": [
+                "selected_candidate_id"
+              ]
+            },
+            {
+              "required": [
+                "selected_candidate_sha256"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "additionalProperties": true
+}

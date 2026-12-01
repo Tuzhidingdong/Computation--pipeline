@@ -412,7 +412,7 @@
             "type": "string"
           },
           "profile_field": {
-            "type": "string"
+            "type": ["string", "null"]
           },
           "reconciliation_status": {
             "enum": [
@@ -498,7 +498,7 @@
             "type": "string"
           },
           "profile_field": {
-            "type": "string"
+            "type": ["string", "null"]
           },
           "reconciliation_status": {
             "enum": [

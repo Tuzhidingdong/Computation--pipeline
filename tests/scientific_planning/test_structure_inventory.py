@@ -302,6 +302,30 @@ def test_profile_only_targets_are_visible_but_not_misrepresented_as_verified():
     assert "SOURCE_EVIDENCE_NOT_VERIFIABLE" in target["blocking_reasons"]
 
 
+def test_legacy_target_only_selection_remains_readable_without_fabricated_candidate_identity():
+    inventory = _inventory()
+    selection = create_selection_record(
+        inventory, mode="ALL", selected_by="SYNTHETIC_TEST user",
+        rationale="SYNTHETIC_TEST legacy compatibility fixture",
+        selection_revision=1,
+    )
+    # Simulate an immutable historical record created before official object IDs
+    # and candidate-bound Selection fields existed.
+    for key in (
+        "selection_id", "manifest_id", "inventory_id", "selected_target_id",
+        "candidate_selection_status",
+    ):
+        selection.pop(key, None)
+    selection["selection_sha256"] = canonical_sha256({
+        key: value for key, value in selection.items() if key != "selection_sha256"
+    })
+    validate_selection_record(
+        selection, inventory, current_manifest_sha256=MANIFEST_SHA,
+    )
+    assert "selected_candidate_id" not in selection
+    assert "candidate_set_id" not in selection
+
+
 def test_selection_supports_all_or_explicit_subset_and_never_scientifically_approves():
     inventory = _inventory()
     target_ids = [item["target_id"] for item in inventory["targets"]]

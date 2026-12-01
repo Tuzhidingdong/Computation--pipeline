@@ -988,6 +988,10 @@ def create_selection_record(
             "selected_candidate_sha256": candidate_record["candidate_sha256"],
         })
     record["selection_sha256"] = canonical_sha256(record)
+    validate_selection_record(
+        record, inventory,
+        current_manifest_sha256=inventory["provenance"]["manifest_sha256"],
+    )
     return record
 
 
@@ -998,6 +1002,113 @@ def validate_selection_record(
     validate_structure_inventory(inventory)
     if not isinstance(selection, Mapping) or selection.get("schema_version") != SELECTION_SCHEMA_VERSION:
         raise ValueError("unsupported or malformed Structure Selection Record")
+    try:
+        from jsonschema import Draft202012Validator
+    except ImportError as exc:
+        raise RuntimeError("Structure Selection schema validation requires jsonschema") from exc
+    schema_path = (
+        Path(__file__).resolve().parents[2]
+        / "docs" / "architecture" / "schemas" / "structure-selection.schema.json"
+    )
+    try:
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"official Structure Selection schema cannot be loaded: {exc}") from exc
+    schema_errors = sorted(
+        Draft202012Validator(schema).iter_errors(selection),
+        key=lambda error: (tuple(str(x) for x in error.absolute_path), error.message),
+    )
+    if schema_errors:
+        detail = "; ".join(
+            f"{'.'.join(str(x) for x in error.absolute_path) or '
+    expected = str(selection.get("selection_sha256") or "").lower()
+    actual = canonical_sha256({k: v for k, v in selection.items() if k != "selection_sha256"})
+    if not _valid_sha(expected) or actual != expected:
+        raise ValueError("Structure Selection Record SHA-256 mismatch")
+    if selection.get("project_id") != inventory.get("project_id") or selection.get("project_run_id") != inventory.get("project_run_id"):
+        raise ValueError("Structure Selection Record Project/Run identity mismatch")
+    if inventory.get("inventory_id") is not None and selection.get("inventory_id") != inventory.get("inventory_id"):
+        raise ValueError("Structure Selection Inventory ID does not match Inventory")
+    manifest_id = (inventory.get("provenance") or {}).get("manifest_id")
+    if manifest_id is not None and selection.get("manifest_id") != manifest_id:
+        raise ValueError("Structure Selection Manifest ID does not match Inventory")
+    selection_id = selection.get("selection_id")
+    if selection_id is not None and (
+        not isinstance(selection_id, str) or not _OBJECT_ID.fullmatch(selection_id)
+        or not selection_id.startswith("SEL-")
+    ):
+        raise ValueError("Structure Selection selection_id is malformed")
+    if str(selection.get("manifest_sha256") or "").lower() != current_manifest_sha256.lower():
+        raise ValueError("Structure Selection is stale: the current Manifest SHA changed")
+    if selection.get("manifest_sha256") != inventory["provenance"]["manifest_sha256"]:
+        raise ValueError("Structure Selection Manifest SHA does not match Inventory")
+    if selection.get("inventory_sha256") != inventory.get("inventory_sha256"):
+        raise ValueError("Structure Selection is stale: the Inventory SHA changed")
+    all_ids = [x["target_id"] for x in inventory["targets"]]
+    selected, excluded = selection.get("selected_target_ids"), selection.get("excluded_target_ids")
+    if (not isinstance(selected, list) or not selected
+            or any(not isinstance(x, str) or not x for x in selected)
+            or len(selected) != len(set(selected))):
+        raise ValueError("Structure Selection must contain unique non-empty selected target IDs")
+    if (not isinstance(excluded, list)
+            or any(not isinstance(x, str) or not x for x in excluded)
+            or len(excluded) != len(set(excluded))):
+        raise ValueError("Structure Selection excluded target IDs are malformed")
+    if selection.get("mode") not in {"ALL", "SPECIFIED"}:
+        raise ValueError("Structure Selection mode must be ALL or SPECIFIED")
+    revision = selection.get("selection_revision")
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+        raise ValueError("Structure Selection revision must be a positive integer")
+    if (not isinstance(selection.get("selected_by"), str) or not selection["selected_by"].strip()
+            or not isinstance(selection.get("rationale"), str) or not selection["rationale"].strip()):
+        raise ValueError("Structure Selection must retain selected_by and rationale")
+    if set(selected).intersection(excluded) or set(selected).union(excluded) != set(all_ids):
+        raise ValueError("Structure Selection does not partition the complete Inventory")
+    if selection.get("mode") == "ALL" and set(selected) != set(all_ids):
+        raise ValueError("ALL selection does not include every Inventory target")
+    if selection.get("mode") == "SPECIFIED" and set(selected) == set(all_ids):
+        raise ValueError("SPECIFIED selection must be an explicit subset, not an implicit ALL")
+    if selection.get("status") != "CONFIRMED" or selection.get("scientific_approval") != "NOT_GRANTED_BY_SCOPE_SELECTION":
+        raise ValueError("Structure Selection status/approval semantics are invalid")
+
+    # Older target-only Selection records remain readable.
+    candidate_status = selection.get("candidate_selection_status")
+    if candidate_status is not None:
+        if candidate_status == "NOT_SELECTED":
+            if any(selection.get(key) is not None for key in (
+                "candidate_set_id", "candidate_set_sha256", "selected_candidate_id",
+                "selected_candidate_sha256", "candidate_set_path",
+            )):
+                raise ValueError("NOT_SELECTED record must not carry candidate identity fields")
+        elif candidate_status == "SELECTED":
+            if len(selected) != 1 or selection.get("selected_target_id") != selected[0]:
+                raise ValueError("candidate Selection must bind exactly one selected target")
+            if not isinstance(selection.get("candidate_set_id"), str) or not selection["candidate_set_id"].strip():
+                raise ValueError("candidate Selection candidate_set_id is missing")
+            if not _valid_sha(selection.get("candidate_set_sha256")):
+                raise ValueError("candidate Selection CandidateSet SHA is invalid")
+            if not isinstance(selection.get("selected_candidate_id"), str) or not selection["selected_candidate_id"].strip():
+                raise ValueError("candidate Selection selected_candidate_id is missing")
+            if not _valid_sha(selection.get("selected_candidate_sha256")):
+                raise ValueError("candidate Selection selected_candidate_sha256 is invalid")
+            path = selection.get("candidate_set_path")
+            normalized = path.replace("\\", "/") if isinstance(path, str) else ""
+            if not normalized or normalized.startswith("/") or any(part in {"", ".", ".."} for part in normalized.split("/")):
+                raise ValueError("candidate Selection CandidateSet path is invalid")
+        else:
+            raise ValueError("candidate_selection_status must be SELECTED or NOT_SELECTED")
+
+
+__all__ = [
+    "INVENTORY_SCHEMA_VERSION", "SELECTION_SCHEMA_VERSION",
+    "build_structure_inventory", "create_selection_record",
+    "validate_structure_inventory", "validate_selection_record",
+    "render_structure_inventory_markdown", "canonical_sha256",
+]
+}: {error.message}"
+            for error in schema_errors[:10]
+        )
+        raise ValueError("Structure Selection JSON Schema validation failed: " + detail)
     expected = str(selection.get("selection_sha256") or "").lower()
     actual = canonical_sha256({k: v for k, v in selection.items() if k != "selection_sha256"})
     if not _valid_sha(expected) or actual != expected:

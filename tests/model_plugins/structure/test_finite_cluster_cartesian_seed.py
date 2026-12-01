@@ -222,6 +222,12 @@ def test_builder_writes_unicode_provenance_as_utf8_without_locale_override(tmp_p
     assert "镁".encode("utf-8") in payload
     assert built["output_record"]["sha256"] == hashlib.sha256(payload).hexdigest()
 
+    # The independent Registry Validator must reopen the exact same file bytes,
+    # not a reserialized copy of the structure.
+    report = _validate(tmp_path, recipe, built)
+    assert report["status"] == "PASS", report
+    assert report["output_sha256s"]["builder_structure"] == built["output_record"]["sha256"]
+
 
 def test_selection_record_binds_exact_candidate_and_run_owned_candidate_set():
     from pipeline_contracts.scientific_planning.structure_inventory import (
