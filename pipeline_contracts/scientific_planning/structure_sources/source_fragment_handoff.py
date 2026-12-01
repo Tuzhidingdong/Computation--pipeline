@@ -50,7 +50,24 @@ class SourceFragmentHandoffResult:
     source_discovery_provenance: Mapping[str, Any]
 
     def to_dict(self) -> dict[str, Any]:
-        """Return a redaction-safe receipt; source bytes and local paths are omitted."""
+        """Return a redacted receipt with no source paths or full atom records."""
+        records = list(self.extraction_result.fragment_records)
+        fragment_summaries = []
+        for record in records:
+            source = record.get("source") if isinstance(record, Mapping) else {}
+            parser = record.get("parser") if isinstance(record, Mapping) else {}
+            extraction = record.get("extraction") if isinstance(record, Mapping) else {}
+            fragment_summaries.append({
+                "fragment_id": record.get("fragment_id"),
+                "role": record.get("role"),
+                "artifact_id": source.get("artifact_id") if isinstance(source, Mapping) else None,
+                "source_sha256": source.get("sha256") if isinstance(source, Mapping) else None,
+                "parser_name": parser.get("name") if isinstance(parser, Mapping) else None,
+                "parser_version": parser.get("version") if isinstance(parser, Mapping) else None,
+                "connectivity_status": record.get("connectivity_status"),
+                "unresolved_fields": list(extraction.get("unresolved_fields") or []) if isinstance(extraction, Mapping) else [],
+            })
+        evidence_ref = self.verified_source.source_evidence_ref
         return {
             "schema_version": "source_fragment_handoff/1.0.0",
             "status": self.status,
@@ -59,16 +76,26 @@ class SourceFragmentHandoffResult:
             "source_byte_size": self.verified_source.byte_size,
             "source_record_id": self.verified_source.source_record_id,
             "source_uri": self.verified_source.source_uri,
-            "evidence_ref_id": (
-                self.verified_source.source_evidence_ref.get("evidence_id")
-                if isinstance(self.verified_source.source_evidence_ref, Mapping)
-                else None
-            ),
+            "evidence_ref_id": evidence_ref.get("evidence_id") if isinstance(evidence_ref, Mapping) else None,
             "read_back_verification": dict(self.verified_source.read_back_verification),
-            "extraction": self.extraction_result.to_dict(),
+            "extraction": {
+                "status": self.extraction_result.status,
+                "records_sha256": self.extraction_result.records_sha256,
+                "fragment_count": len(records),
+                "fragments": fragment_summaries,
+                "issue_codes": [item.code for item in self.extraction_result.issues],
+            },
             "component_plan_sha256": self.component_plan.get("plan_sha256"),
             "source_discovery_provenance": dict(self.source_discovery_provenance),
-            "model_recipe_projection": deepcopy(dict(self.model_recipe_projection)),
+            "model_recipe_projection": {
+                "source_artifact_refs": deepcopy(list(self.model_recipe_projection.get("source_artifact_refs") or [])),
+                "evidence_ids": [
+                    item.get("evidence_id")
+                    for item in self.model_recipe_projection.get("evidence_refs", [])
+                    if isinstance(item, Mapping)
+                ],
+                "fragment_count": len(self.model_recipe_projection.get("fragment_records") or []),
+            },
         }
 
 
