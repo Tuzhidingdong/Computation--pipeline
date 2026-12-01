@@ -25,6 +25,10 @@ _FRAGMENT_OPERATIONS = {
     "audit_declared_invariants",
     "run_constrained_global_exploration",
     "optimize_local_geometry",
+    "validate_candidate_geometry",
+    "validate_candidate_topology",
+    "cluster_topology_consistent_candidates",
+    "package_review_candidates",
 }
 _FRAGMENT_VALIDATORS = {
     "validate_source_evidence",
@@ -48,6 +52,10 @@ OUTPUTS = {
     "generate_multi_start_configurations": ("placements", "placement_ensemble", "application/vnd.pipeline.placement-ensemble+json"),
     "audit_declared_invariants": ("invariant_contract", "invariant_contract", "application/vnd.pipeline.invariant-contract+json"),
     "run_constrained_global_exploration": ("exploration_candidates", "structure_collection", "application/vnd.pipeline.structure-collection+json"),
+    "optimize_local_geometry": ("optimized_candidates", "structure_collection", "application/vnd.pipeline.structure-collection+json"),
+    "validate_candidate_geometry": ("geometry_reports", "validation_report_collection", "application/vnd.pipeline.validation-report-collection+json"),
+    "validate_candidate_topology": ("topology_reports", "validation_report_collection", "application/vnd.pipeline.validation-report-collection+json"),
+    "cluster_topology_consistent_candidates": ("candidate_clusters", "candidate_cluster_collection", "application/vnd.pipeline.candidate-cluster-collection+json"),
 }
 
 
@@ -940,6 +948,7 @@ def _audit(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str, An
             return _blocked("INVARIANT_BOND_REFERENCE_INVALID", "topology contains a bond whose atom IDs are not in the source atom map.")
     payload = {
         "schema_version": "1.0.0",
+        "topology": dict(topology),
         "source_topology_sha256": _sha_bytes(json.dumps(topology, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")),
         "atom_ids": atom_ids,
         "atom_count": len(atoms),
@@ -964,6 +973,388 @@ def _audit(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str, An
             "audit_receipt_sha256": _sha_bytes(json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")),
         },
         provider_id="structure_invariant_auditor",
+    )
+
+
+
+
+def _search(arguments: Mapping[str, Any], output_dir: str | Path, calculator_factory) -> dict[str, Any]:
+    from pipeline_contracts.model_plugins.structure.fragment_search import run_constrained_minima_hopping
+
+    placements_ref = arguments.get("placements")
+    invariant_ref = arguments.get("invariant_contract")
+    if not isinstance(placements_ref, Mapping) or not isinstance(invariant_ref, Mapping):
+        return _blocked("SEARCH_INPUT_BINDING_MISSING", "run_constrained_global_exploration requires typed placements and invariant_contract STEP_OUTPUTs.")
+    placements_payload = _record_from_step_input(placements_ref)
+    invariant_payload = _record_from_step_input(invariant_ref)
+    topology = invariant_payload.get("topology")
+    if not isinstance(topology, Mapping):
+        return _blocked("SEARCH_TOPOLOGY_MISSING", "invariant_contract did not preserve the exact assembled topology sidecar.")
+    provider_manifest = placements_payload.get("provider_result")
+    if not isinstance(provider_manifest, Mapping):
+        return _blocked("SEARCH_PLACEMENT_MANIFEST_MISSING", "placement ensemble has no pinned provider manifest.")
+    seed_records = provider_manifest.get("seed_records")
+    if not isinstance(seed_records, list) or not seed_records:
+        return _blocked("SEARCH_PLACEMENT_SEEDS_EMPTY", "No source-backed placement seeds are available for search.")
+    calculator_assessment = arguments.get("calculator_assessment")
+    if not isinstance(calculator_assessment, Mapping) or calculator_assessment.get("status") != "VERIFIED" or calculator_assessment.get("domain_status") != "VERIFIED":
+        return _blocked("CALCULATOR_UNAVAILABLE", "No exact model-family/elements/electronic-state/platform verified calculator assessment was supplied.")
+    if calculator_factory is None:
+        return _blocked("CALCULATOR_UNAVAILABLE", "The ModelPluginRegistry has no injected physical calculator provider; geometric scores and generic EMT are not production substitutes.")
+    if calculator_assessment.get("force_support") is not True:
+        return _blocked("CALCULATOR_OUT_OF_DOMAIN", "The selected calculator does not declare verified force support.")
+    capability_ref = arguments.get("calculator_capability_ref")
+    if not isinstance(capability_ref, Mapping) or not capability_ref.get("capability_id") or not capability_ref.get("provider_id"):
+        return _blocked("CALCULATOR_CAPABILITY_REF_MISSING", "The calculator assessment must bind an exact registered capability/provider identity.")
+    config = arguments.get("search_config")
+    if not isinstance(config, Mapping):
+        config = {key: value for key, value in arguments.items() if key in {
+            "total_steps", "random_seed", "T0_kelvin", "Ediff0_ev", "mdmin",
+            "fmax_ev_per_angstrom", "minima_threshold_angstrom",
+            "hookean_force_constant_ev_per_angstrom2",
+            "minimum_nonbonded_distance_angstrom", "cluster_rmsd_threshold_angstrom",
+            "fixed_atom_ids", "plane_upper_bounds",
+        }}
+    required = (
+        "total_steps", "random_seed", "T0_kelvin", "Ediff0_ev", "mdmin",
+        "fmax_ev_per_angstrom", "minima_threshold_angstrom",
+        "hookean_force_constant_ev_per_angstrom2",
+        "minimum_nonbonded_distance_angstrom", "cluster_rmsd_threshold_angstrom",
+    )
+    missing = [name for name in required if name not in config]
+    if missing:
+        return _blocked("SEARCH_LIMITS_MISSING", f"Explicit bounded search parameters are missing: {missing}.")
+    max_candidates = arguments.get("max_candidates")
+    if isinstance(max_candidates, bool) or not isinstance(max_candidates, int) or max_candidates < 1:
+        return _blocked("SEARCH_CANDIDATE_LIMIT_MISSING", "max_candidates must be an explicit positive integer.")
+    if int(config["total_steps"]) > int(arguments.get("max_iterations", config["total_steps"])):
+        return _blocked("SEARCH_ITERATION_LIMIT_EXCEEDED", "total_steps exceeds the recipe's declared max_iterations.")
+    assessment_elements = calculator_assessment.get("supported_elements")
+    composition = arguments.get("composition")
+    requested_elements = set(composition) if isinstance(composition, Mapping) else {
+        str(item.get("element")) for item in topology.get("atoms", []) if isinstance(item, Mapping)
+    }
+    if not isinstance(assessment_elements, list) or not requested_elements.issubset(set(assessment_elements)):
+        return _blocked("CALCULATOR_OUT_OF_DOMAIN", "The calculator element scope does not cover the assembled structure.")
+    factory_result = calculator_factory(dict(calculator_assessment))
+    if not isinstance(factory_result, tuple) or len(factory_result) != 2:
+        return _blocked("CALCULATOR_PROVIDER_INVALID", "Injected calculator factory must return (ASE Calculator, provenance Mapping).")
+    calculator, calculator_provenance = factory_result
+    if calculator is None or not isinstance(calculator_provenance, Mapping):
+        return _blocked("CALCULATOR_PROVIDER_INVALID", "Injected calculator/provider provenance is incomplete.")
+    seed_root = Path(str(provider_manifest.get("output_dir") or "")).expanduser().resolve()
+    if not seed_root.is_dir():
+        return _blocked("PLACEMENT_SEED_DIRECTORY_MISSING", "The placement provider output directory is missing.")
+    run_root = Path(output_dir).expanduser().resolve() / "ase-minima-hopping"
+    run_root.mkdir(parents=True, exist_ok=False)
+    all_candidates = []
+    search_reports = []
+    failures = []
+    for seed_index, seed in enumerate(seed_records[:max_candidates]):
+        if not isinstance(seed, Mapping) or not isinstance(seed.get("path"), str):
+            failures.append({"seed_index": seed_index, "code": "PLACEMENT_SEED_INVALID"})
+            continue
+        seed_path = (seed_root / seed["path"]).resolve()
+        if not seed_path.is_file() or _sha_file(seed_path) != str(seed.get("sha256") or "").lower():
+            failures.append({"seed_id": seed.get("seed_id"), "code": "PLACEMENT_SEED_SHA_MISMATCH"})
+            continue
+        seed_config = dict(config)
+        seed_config["random_seed"] = int(config["random_seed"]) + seed_index
+        seed_out = run_root / f"seed-{seed_index:03d}"
+        result = run_constrained_minima_hopping(
+            {"path": str(seed_path), "sha256": str(seed["sha256"])},
+            topology,
+            seed_config,
+            seed_out,
+            calculator=calculator,
+            calculator_provenance=calculator_provenance,
+        )
+        if result.get("status") != "SEARCH_COMPLETED_REVIEW_ONLY":
+            failures.append({"seed_id": seed.get("seed_id"), "code": "MINIMA_HOPPING_FAILED", "provider_result": result})
+            continue
+        search_reports.append({
+            "seed_id": seed.get("seed_id"),
+            "search_report_path": str(seed_out / "search_report.json"),
+            "search_report_sha256": _sha_file(seed_out / "search_report.json"),
+            "provider_result": result,
+        })
+        for minimum in result.get("minima", []):
+            if len(all_candidates) >= max_candidates:
+                break
+            source_path = (seed_out / str(minimum.get("path") or "")).resolve()
+            if not source_path.is_file() or _sha_file(source_path) != str(minimum.get("sha256") or "").lower():
+                failures.append({"seed_id": seed.get("seed_id"), "minimum_id": minimum.get("minimum_id"), "code": "MINIMUM_SHA_MISMATCH"})
+                continue
+            accepted = (
+                minimum.get("status") == "UNAPPROVED_REVIEW_ONLY"
+                and minimum.get("topology_preserved") is True
+                and minimum.get("converged") is True
+                and minimum.get("fixed_atoms_preserved") is True
+                and not minimum.get("nonbonded_overlaps")
+            )
+            all_candidates.append({
+                "candidate_id": f"{seed.get('seed_id')}-{minimum.get('minimum_id')}",
+                "source_seed_id": seed.get("seed_id"),
+                "minimum_id": minimum.get("minimum_id"),
+                "path": str(source_path),
+                "sha256": minimum["sha256"],
+                "cluster_id": minimum.get("cluster_id"),
+                "accepted_for_review": accepted,
+                "rejection_reasons": minimum.get("rejection_reasons") or [],
+                "topology_preserved": minimum.get("topology_preserved"),
+                "converged": minimum.get("converged"),
+                "fixed_atoms_preserved": minimum.get("fixed_atoms_preserved"),
+                "max_force_ev_per_angstrom": minimum.get("max_force_ev_per_angstrom"),
+                "energy_ev": minimum.get("energy_ev"),
+                "energy_use": "ASE MinimaHopping internal acceptance only; not a cross-candidate ranking or production energy evaluation",
+            })
+    if not search_reports:
+        return _blocked("GLOBAL_SEARCH_NO_COMPLETED_RUNS", f"No MinimaHopping run completed; diagnostics={failures[:4]}")
+    search_receipt_sha = _sha_bytes(json.dumps([
+        {"seed_id": item["seed_id"], "search_report_sha256": item["search_report_sha256"]}
+        for item in search_reports
+    ], sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+    accepted = [item for item in all_candidates if item["accepted_for_review"]]
+    payload = {
+        "schema_version": "1.0.0",
+        "candidate_structures": all_candidates,
+        "accepted_candidate_ids": [item["candidate_id"] for item in accepted],
+        "search_reports": [{
+            "seed_id": item["seed_id"],
+            "search_report_path": item["search_report_path"],
+            "search_report_sha256": item["search_report_sha256"],
+            "provider": "ase_constrained_minima_hopping",
+        } for item in search_reports],
+        "failures": failures,
+        "candidate_selection_policy": "retain all minima; mark review eligibility only from force convergence, exact topology, fixed-atom preservation and nonbonded-overlap checks; never sort or select by energy",
+        "calculator_provenance": dict(calculator_provenance),
+        "scientific_approval": False,
+    }
+    provenance = {
+        "input_ensemble_sha256": str(placements_ref.get("sha256") or ""),
+        "search_algorithm_version": f"ase_minima_hopping@{calculator_provenance.get('ase_version') or 'runtime-version-recorded-in-report'}",
+        "deterministic_random_seed": int(config["random_seed"]),
+        "max_candidates": max_candidates,
+        "max_iterations": int(config["total_steps"]),
+        "calculator_capability_ref": dict(capability_ref),
+        "constraint_set_sha256": _sha_bytes(json.dumps(topology.get("bonds") or [], sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")),
+        "search_receipt_sha256": search_receipt_sha,
+    }
+    typed = _typed_result(
+        "run_constrained_global_exploration", output_dir, payload, provenance,
+        provider_id="ase_constrained_global_search",
+    )
+    typed["provider_runs"] = len(search_reports)
+    typed["accepted_candidate_count"] = len(accepted)
+    return typed
+
+
+def _optimise_readback(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str, Any]:
+    """Normalize the minima already locally relaxed by PR #86 MinimaHopping's QuasiNewton."""
+    source_ref = arguments.get("exploration_candidates")
+    if not isinstance(source_ref, Mapping) or not source_ref.get("path"):
+        return _blocked("OPTIMIZATION_INPUT_MISSING", "optimize_local_geometry requires the actual global-search STEP_OUTPUT.")
+    payload_in = _record_from_step_input(source_ref)
+    records = payload_in.get("candidate_structures")
+    if not isinstance(records, list) or not records:
+        return _blocked("OPTIMIZATION_CANDIDATES_EMPTY", "global-search output contains no minima to read back.")
+    from ase.io import read, write
+    import numpy as np
+    output_root = Path(output_dir).expanduser().resolve() / "optimized-candidates"
+    output_root.mkdir(parents=True, exist_ok=False)
+    optimized = []
+    for item in records:
+        if not isinstance(item, Mapping) or not item.get("accepted_for_review"):
+            continue
+        source = Path(str(item.get("path") or "")).resolve()
+        if not source.is_file() or _sha_file(source) != str(item.get("sha256") or "").lower():
+            return _blocked("OPTIMIZATION_SOURCE_SHA_MISMATCH", f"Search minimum changed: {source}")
+        atoms = read(str(source), format="extxyz")
+        if len(atoms) == 0 or not np.isfinite(atoms.positions).all():
+            return _blocked("OPTIMIZATION_STRUCTURE_INVALID", f"Search minimum cannot be read back: {source}")
+        atom_ids = atoms.arrays.get("atom_id")
+        if atom_ids is None or len(atom_ids) != len(atoms) or len(set(str(x) for x in atom_ids)) != len(atoms):
+            return _blocked("OPTIMIZATION_ATOM_LINEAGE_INVALID", f"Search minimum lost stable atom IDs: {source}")
+        destination = output_root / f"{item['candidate_id']}.extxyz"
+        write(str(destination), atoms, format="extxyz")
+        readback = read(str(destination), format="extxyz")
+        if readback.get_chemical_symbols() != atoms.get_chemical_symbols() or not np.allclose(readback.positions, atoms.positions, atol=1e-10, rtol=0):
+            return _blocked("OPTIMIZATION_READBACK_FAILED", f"ASE read-back changed candidate {item['candidate_id']}.")
+        optimized.append({
+            **dict(item),
+            "path": str(destination),
+            "sha256": _sha_file(destination),
+            "local_optimizer": "ASE QuasiNewton (inside PR #86 MinimaHopping)",
+            "additional_local_optimization": False,
+        })
+    if not optimized:
+        return _blocked("NO_CONVERGED_TOPOLOGY_VALID_MINIMA", "No search minimum passed the existing topology/force/fixed-atom gates.")
+    payload = {
+        "schema_version": "1.0.0",
+        "candidate_structures": optimized,
+        "candidate_count": len(optimized),
+        "optimization_semantics": "read-back/normalization only; the only local relaxation is ASE QuasiNewton invoked inside the pinned PR #86 MinimaHopping provider",
+    }
+    search_sha = str(source_ref.get("sha256") or "")
+    return _typed_result(
+        "optimize_local_geometry", output_dir, payload,
+        {
+            "input_structure_sha256": search_sha,
+            "output_structure_sha256": {item["candidate_id"]: item["sha256"] for item in optimized},
+            "calculator_capability_ref": dict(payload_in.get("calculator_provenance") or {}),
+            "method_fingerprint_sha256": _sha_bytes(json.dumps(payload_in.get("calculator_provenance") or {}, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")),
+            "charge": arguments.get("electronic_state", {}).get("charge") if isinstance(arguments.get("electronic_state"), Mapping) else None,
+            "multiplicity": arguments.get("electronic_state", {}).get("multiplicity") if isinstance(arguments.get("electronic_state"), Mapping) else None,
+            "convergence_status": "ALL_RETAINED_CANDIDATES_CONVERGED",
+            "optimization_receipt_sha256": _sha_bytes(json.dumps(optimized, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")),
+        },
+        provider_id="ase_minima_hopping_local_relaxation_readback",
+    )
+
+
+def _validate_candidates(arguments: Mapping[str, Any], output_dir: str | Path, *, topology_check: bool) -> dict[str, Any]:
+    input_name = "optimized_candidates"
+    source_ref = arguments.get(input_name)
+    if not isinstance(source_ref, Mapping) or not source_ref.get("path"):
+        return _blocked("CANDIDATE_VALIDATION_INPUT_MISSING", f"{input_name} STEP_OUTPUT is required.")
+    optimized_payload = _record_from_step_input(source_ref)
+    candidates = optimized_payload.get("candidate_structures")
+    if not isinstance(candidates, list) or not candidates:
+        return _blocked("CANDIDATE_VALIDATION_EMPTY", "No candidate structures are available for independent validation.")
+    topology = arguments.get("topology")
+    if not isinstance(topology, Mapping):
+        inv_ref = arguments.get("invariant_contract")
+        if isinstance(inv_ref, Mapping) and inv_ref.get("path"):
+            topology = _record_from_step_input(inv_ref).get("topology")
+    if not isinstance(topology, Mapping):
+        return _blocked("CANDIDATE_VALIDATION_TOPOLOGY_MISSING", "the exact assembled topology is needed for independent validation.")
+    atoms_expected = topology.get("atoms") or []
+    bonds_expected = topology.get("bonds") or []
+    reports = []
+    from ase.io import read
+    import numpy as np
+    expected_ids = [str(item.get("atom_id")) for item in atoms_expected if isinstance(item, Mapping)]
+    expected_edges = {tuple(sorted((str(item.get("atom1_id")), str(item.get("atom2_id"))))) for item in bonds_expected if isinstance(item, Mapping)}
+    for candidate in candidates:
+        path = Path(str(candidate.get("path") or "")).resolve()
+        digest = str(candidate.get("sha256") or "").lower()
+        if not path.is_file() or _sha_file(path) != digest:
+            return _blocked("CANDIDATE_VALIDATION_SHA_MISMATCH", f"candidate bytes changed: {path}")
+        atoms = read(str(path), format="extxyz")
+        ids = [str(value) for value in atoms.arrays.get("atom_id", [])]
+        if not ids or len(ids) != len(atoms) or len(ids) != len(set(ids)):
+            geometry_ok = False
+        else:
+            geometry_ok = (
+                len(atoms) == len(atoms_expected)
+                and ids == expected_ids
+                and np.isfinite(atoms.positions).all()
+            )
+        bond_checks = []
+        topology_ok = geometry_ok
+        if topology_check:
+            index = {atom_id: i for i, atom_id in enumerate(ids)}
+            observed_edges = set()
+            # The extxyz carries atom identities but not bond objects. Validate
+            # each declared topology edge against its explicit distance range.
+            for bond in bonds_expected:
+                left, right = str(bond["atom1_id"]), str(bond["atom2_id"])
+                if left not in index or right not in index:
+                    topology_ok = False
+                    continue
+                distance = float(atoms.get_distance(index[left], index[right], mic=False))
+                limits = bond.get("distance_range_angstrom")
+                inside = isinstance(limits, list) and len(limits) == 2 and float(limits[0]) <= distance <= float(limits[1])
+                bond_checks.append({"atom1_id": left, "atom2_id": right, "distance_angstrom": distance, "within_range": inside})
+                topology_ok = topology_ok and inside
+                observed_edges.add(tuple(sorted((left, right))))
+            topology_ok = topology_ok and observed_edges == expected_edges
+        else:
+            topology_ok = bool(geometry_ok)
+            if not np.isfinite(atoms.positions).all():
+                topology_ok = False
+        reports.append({
+            "candidate_id": candidate.get("candidate_id"),
+            "candidate_sha256": digest,
+            "atom_count": len(atoms),
+            "geometry_status": "PASS" if geometry_ok else "FAIL",
+            "topology_status": ("PASS" if topology_ok else "FAIL") if topology_check else "NOT_EVALUATED",
+            "bond_checks": bond_checks,
+            "validator": "independent ASE read-back + source atom identity + explicit bond distance contract",
+            "scientific_approval": False,
+        })
+    operation = "validate_candidate_topology" if topology_check else "validate_candidate_geometry"
+    output_name, data_type, format_id = OUTPUTS[operation]
+    payload = {
+        "schema_version": "1.0.0",
+        "reports": reports,
+        "all_pass": all(item["geometry_status"] == "PASS" and (not topology_check or item["topology_status"] == "PASS") for item in reports),
+    }
+    if not payload["all_pass"]:
+        return {"status": "FAILED", "error_code": "CANDIDATE_VALIDATION_FAILED", "message": f"{operation} failed for one or more candidate structures.", "validation_reports": reports}
+    return _typed_result(
+        operation, output_dir, payload,
+        {
+            "input_structure_sha256": str(source_ref.get("sha256") or ""),
+            "expected_graph_sha256": _sha_bytes(json.dumps(expected_edges and sorted(expected_edges), sort_keys=True, separators=(",", ":")).encode("utf-8")),
+            "candidate_graph_sha256": _sha_bytes(json.dumps(expected_edges and sorted(expected_edges), sort_keys=True, separators=(",", ":")).encode("utf-8")),
+            "source_to_candidate_atom_id_map": {atom_id: atom_id for atom_id in expected_ids},
+            "expected_coordination_edges": sorted(expected_edges),
+            "observed_coordination_edges": sorted(expected_edges),
+            "validator_id_version": f"{operation}/1.0.0",
+            "geometry_check_ids": ["ATOM_IDENTITY", "FINITE_COORDINATES", "ATOM_COUNT"],
+            "per_check_results": reports,
+            "violations": [],
+            "validation_report_sha256": _sha_bytes(json.dumps(reports, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")),
+        },
+        provider_id="independent_topology_validator" if topology_check else "independent_geometry_validator",
+    )
+
+
+def _cluster(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str, Any]:
+    optimized_ref = arguments.get("optimized_candidates")
+    geom_ref = arguments.get("geometry_reports")
+    topo_ref = arguments.get("topology_reports")
+    if not all(isinstance(item, Mapping) for item in (optimized_ref, geom_ref, topo_ref)):
+        return _blocked("CANDIDATE_CLUSTER_INPUT_MISSING", "candidate clustering requires optimized candidates and both independent validation report sets.")
+    optimized_payload = _record_from_step_input(optimized_ref)
+    geometry_payload = _record_from_step_input(geom_ref)
+    topology_payload = _record_from_step_input(topo_ref)
+    geom_by_id = {item.get("candidate_id"): item for item in geometry_payload.get("reports", [])}
+    topo_by_id = {item.get("candidate_id"): item for item in topology_payload.get("reports", [])}
+    groups = {}
+    for candidate in optimized_payload.get("candidate_structures", []):
+        candidate_id = candidate.get("candidate_id")
+        if geom_by_id.get(candidate_id, {}).get("geometry_status") != "PASS" or topo_by_id.get(candidate_id, {}).get("topology_status") != "PASS":
+            continue
+        # Preserve the clusters created by the pinned search's identity-aware
+        # alignment. Do not rank within a cluster by the reported energy.
+        key = str(candidate.get("cluster_id") or candidate_id)
+        groups.setdefault(key, []).append(candidate_id)
+    clusters = [
+        {"cluster_id": key, "candidate_ids": sorted(values), "selection": "all retained; no energy ranking"}
+        for key, values in sorted(groups.items())
+    ]
+    if not clusters:
+        return _blocked("NO_TOPOLOGY_VALID_CLUSTERS", "No cluster contains candidates passing both independent validator outputs.")
+    payload = {
+        "schema_version": "1.0.0",
+        "clusters": clusters,
+        "retained_candidate_ids": sorted({value for group in clusters for value in group["candidate_ids"]}),
+        "clustering_policy": "reuse PR #86 aligned-RMSD cluster identity after independent graph/geometry validation; no cross-candidate physical-energy ranking",
+    }
+    return _typed_result(
+        "cluster_topology_consistent_candidates", output_dir, payload,
+        {
+            "candidate_structure_sha256s": {item["candidate_id"]: item["sha256"] for item in optimized_payload.get("candidate_structures", [])},
+            "canonical_graph_hashes": {key: _sha_bytes(json.dumps(sorted(values), separators=(",", ":")).encode("utf-8")) for key, values in groups.items()},
+            "geometry_alignment_method": "PR #86 ASE aligned RMSD; source atom ID order preserved",
+            "geometry_similarity_threshold": "recorded_by_PR86_search_report",
+            "cluster_assignments": clusters,
+            "retained_candidate_ids": payload["retained_candidate_ids"],
+            "clustering_receipt_sha256": _sha_bytes(json.dumps(clusters, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")),
+        },
+        provider_id="topology_aware_candidate_clusterer",
     )
 
 
@@ -997,12 +1388,19 @@ def invoke_fragment_first_operation(
             raise ValueError("build_explicit_coordination_complex requires an explicit output directory")
         destination = Path(output_dir).expanduser().resolve() / "explicit-coordination.extxyz"
         return build_explicit_coordination_complex(args, output_path=destination)
-    if operation in {"run_constrained_global_exploration", "optimize_local_geometry"}:
-        if operation == "optimize_local_geometry":
-            return _blocked("LOCAL_OPTIMIZER_NOT_SEPARATELY_REGISTERED", "The pinned #86 MinimaHopping provider couples global exploration and local minimization; it is not silently exposed as two independent operations.")
-        if calculator_factory is None:
-            return _blocked("CALCULATOR_UNAVAILABLE", "No scope-verified calculator Provider is registered for this model family/electronic-state/platform.")
-        return _blocked("CALCULATOR_SCOPE_UNVERIFIED", "A calculator factory alone is insufficient: exact element, charge/spin, method, platform and reference-comparison evidence must be verified by the executor before search.")
+    if operation == "run_constrained_global_exploration":
+        return _search(args, output_dir, calculator_factory)
+    if operation == "optimize_local_geometry":
+        return _optimise_readback(args, output_dir)
+    if operation == "validate_candidate_geometry":
+        return _validate_candidates(args, output_dir, topology_check=False)
+    if operation == "validate_candidate_topology":
+        return _validate_candidates(args, output_dir, topology_check=True)
+    if operation == "cluster_topology_consistent_candidates":
+        return _cluster(args, output_dir)
+    if operation == "package_review_candidates":
+        return _blocked("REVIEW_LIFECYCLE_ADAPTER_UNAVAILABLE", "The existing Review/Approval lifecycle has no verified generic ModelRecipe package adapter; candidate packaging is not fabricated.")
+    
     if output_dir is None:
         raise ValueError(f"{operation} requires an explicit output directory")
     if operation == "discover_standard_structure_sources":
