@@ -5123,13 +5123,10 @@ class ProjectPipeline:
         plan = CalculationPlan.from_mapping(_load_json(plan_path))
         plan.require_valid()
         dft_profile_metadata = plan.metadata.get("dft_configuration_profile")
-        # Existing legacy Plans may predate the DFT Configuration Profile
-        # contract. Preserve that read path; when a profile is supplied, all
-        # BASIS/POTENTIAL provenance and on-disk bytes are verified strictly.
-        basis_potential_assets = (
-            _verify_cp2k_basis_potential_assets(dft_profile_metadata)
-            if dft_profile_metadata is not None else None
-        )
+        # The reviewed CP2K handoff has no legacy bypass: a frozen Plan without
+        # source-backed DFT profile metadata (including BASIS/POTENTIAL paths,
+        # SHA values and EvidenceRefs) is not executable as a prepared input.
+        basis_potential_assets = _verify_cp2k_basis_potential_assets(dft_profile_metadata)
         if dft_profile_metadata is not None:
             if not isinstance(dft_profile_metadata, Mapping):
                 raise ValueError("CalculationPlan DFT profile provenance must be an object")
