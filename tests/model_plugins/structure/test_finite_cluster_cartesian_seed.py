@@ -215,6 +215,20 @@ def test_registry_exposes_only_exact_cu13_icosahedron_route():
         "FINITE_CLUSTER", elements=["Cu"], geometry="decahedron", composition={"Cu": 13}
     )
     assert "build_finite_metal_cluster" not in [row["operation_id"] for row in wrong_shape["selected"]]
+    wrong_element = MODEL_PLUGIN_REGISTRY.query_operations(
+        "FINITE_CLUSTER", elements=["Ni"], geometry="icosahedron", composition={"Ni": 13}
+    )
+    assert "build_finite_metal_cluster" not in [row["operation_id"] for row in wrong_element["selected"]]
+
+
+def test_registry_refuses_legacy_generic_builder_even_though_direct_legacy_api_remains_compatible(tmp_path: Path):
+    result = MODEL_PLUGIN_REGISTRY.invoke(
+        "build_finite_metal_cluster",
+        {"shape": "decahedron", "element": "Ni", "p": 2, "q": 2, "r": 0, "lattice_constant_angstrom": 3.52},
+        output_dir=tmp_path,
+    )
+    assert result["status"] == "NEEDS_DECISION"
+    assert not (tmp_path / "ase_finite_metal_cluster.extxyz").exists()
 
 
 def test_builder_and_validator_descriptors_share_registered_receipt_contract():
@@ -279,7 +293,7 @@ def test_independent_validator_rejects_corrupted_builder_output(
 
 @pytest.mark.parametrize(
     "mutation",
-    ["missing_distance_ref", "unsupported_shape", "missing_run", "wrong_candidate"],
+    ["missing_distance_ref", "unsupported_shape", "missing_run", "missing_selection", "run_mismatch", "wrong_candidate"],
 )
 def test_builder_fails_closed_on_incomplete_or_out_of_scope_inputs(
     tmp_path: Path, mutation: str
@@ -291,6 +305,10 @@ def test_builder_fails_closed_on_incomplete_or_out_of_scope_inputs(
         recipe["construction_parameters"]["geometry"] = "decahedron"
     elif mutation == "missing_run":
         recipe.pop("project_run_binding")
+    elif mutation == "missing_selection":
+        recipe["project_run_binding"].pop("selection")
+    elif mutation == "run_mismatch":
+        recipe["project_run_binding"]["inventory"]["project_run_id"] = "SYNTHETIC_TEST-other-run"
     elif mutation == "wrong_candidate":
         recipe["selected_candidate_id"] = "finite-cluster-" + "f" * 20
 
