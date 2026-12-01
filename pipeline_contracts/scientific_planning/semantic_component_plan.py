@@ -1159,8 +1159,10 @@ def compile_component_plan(
 
     context = dict(semantic_context)
     try:
-        # Scan the complete original planning input before any target/budget projection.
+        # Scan complete original source and semantic context before any projection,
+        # including unselected Inventory targets that will not enter the prompt.
         _scan_injection(planning_input)
+        _scan_injection(semantic_context)
     except ValueError as exc:
         return _blocked({"code": "SEMANTIC_PROMPT_INJECTION_REJECTED", "message": str(exc)})
     manifest_provenance = planning_input.get("provenance") if isinstance(planning_input.get("provenance"), Mapping) else {}
