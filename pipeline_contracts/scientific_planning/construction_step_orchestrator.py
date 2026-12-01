@@ -845,7 +845,6 @@ def orchestrate_model_recipe_dag(
     root.mkdir(parents=True, exist_ok=True)
     receipt_root = root / "receipts"
     outputs_by_ref: dict[str, dict[str, Any]] = {}
-    candidate_validation_reports: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
     receipts: list[dict[str, Any]] = []
     diagnostics: list[dict[str, str]] = []
     states: dict[str, str] = {}
@@ -982,6 +981,7 @@ def orchestrate_model_recipe_dag(
                             "INDEPENDENT_VALIDATION_RECEIPT_INVALID",
                             f"{step_id}.{output_name}: independent_validation_reports must be a list.",
                         )
+                    preserved_reports_for_output: list[dict[str, Any]] = []
                     for raw_report in raw_candidate_reports:
                         if not isinstance(raw_report, Mapping):
                             raise ConstructionStepError("INDEPENDENT_VALIDATION_RECEIPT_INVALID", f"{step_id}.{output_name}: validator report must be an object.")
@@ -1002,12 +1002,13 @@ def orchestrate_model_recipe_dag(
                                 "INDEPENDENT_VALIDATION_STRUCTURE_MISMATCH",
                                 f"{validator_id}: report does not identify the exact structure bytes supplied to this validation step.",
                             )
-                        report_key = (report_candidate_id, structure_sha)
-                        reports_for_candidate = candidate_validation_reports.setdefault(report_key, {})
-                        previous_report = reports_for_candidate.get(validator_id)
-                        if previous_report and previous_report.get("report_id") != preserved_report.get("report_id"):
-                            raise ConstructionStepError("INDEPENDENT_VALIDATION_RECEIPT_CONFLICT", f"{validator_id}: conflicting immutable reports for one candidate/structure.")
-                        reports_for_candidate[validator_id] = preserved_report
+                        previous = next((item for item in preserved_reports_for_output if item.get("validator_id") == validator_id), None)
+                        if previous and previous.get("report_id") != preserved_report.get("report_id"):
+                            raise ConstructionStepError("INDEPENDENT_VALIDATION_RECEIPT_CONFLICT", f"{validator_id}: conflicting immutable reports for one output.")
+                        if not previous:
+                            preserved_reports_for_output.append(preserved_report)
+                    if preserved_reports_for_output:
+                        record["independent_validation_reports"] = preserved_reports_for_output
                     validation = validator_runner(binding, record, attempt_root)
                     if not isinstance(validation, Mapping) or validation.get("status") != "PASS" or validation.get("operation_id") != binding.get("validator_operation_id"):
                         raise ConstructionStepError("CANDIDATE_VALIDATION_FAILED", f"{step_id}.{output_name}: independent validator {binding.get('validator_operation_id')!r} did not return a matching PASS report.")
@@ -1062,6 +1063,32 @@ def orchestrate_model_recipe_dag(
 
     completed = len([state for state in states.values() if state == "SUCCEEDED"])
     all_succeeded = completed == len(order)
+    candidate_validation_reports: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
+    for output_record in outputs_by_ref.values():
+        preserved_reports = output_record.get("independent_validation_reports") or []
+        if not isinstance(preserved_reports, list):
+            diagnostics.append({"code": "INDEPENDENT_VALIDATION_RECEIPT_INVALID", "message": "Cached/output receipt independent_validation_reports is malformed."})
+            continue
+        output_path = Path(str(output_record.get("path") or ""))
+        for raw_report in preserved_reports:
+            if not isinstance(raw_report, Mapping):
+                diagnostics.append({"code": "INDEPENDENT_VALIDATION_RECEIPT_INVALID", "message": "Cached/output independent validator report is not an object."})
+                continue
+            try:
+                info = _candidate_validation_report(raw_report, output_path.parent)
+            except ConstructionStepError as exc:
+                diagnostics.append({"code": exc.code, "message": str(exc)})
+                continue
+            if info is None:
+                continue
+            validator_id, report_candidate_id, structure_sha, preserved_report = info
+            report_key = (report_candidate_id, structure_sha)
+            reports_for_candidate = candidate_validation_reports.setdefault(report_key, {})
+            previous = reports_for_candidate.get(validator_id)
+            if previous and previous.get("report_id") != preserved_report.get("report_id"):
+                diagnostics.append({"code": "INDEPENDENT_VALIDATION_RECEIPT_CONFLICT", "message": f"{validator_id}: conflicting immutable reports for one candidate/structure."})
+                continue
+            reports_for_candidate[validator_id] = preserved_report
     candidate_outputs = [
         record for record in outputs_by_ref.values()
         if str(record.get("candidate_state") or "").upper() in {"CANDIDATE", "VALIDATED_CANDIDATE", "REVIEW_READY"}
