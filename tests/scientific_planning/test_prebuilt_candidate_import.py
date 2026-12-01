@@ -521,7 +521,7 @@ def test_import_rejects_wrong_target_binding(tmp_path: Path, monkeypatch):
     ) = _fixture(tmp_path, monkeypatch)
     try:
         kwargs["target_id"] = "SYNTHETIC_TEST_wrong_target"
-        with pytest.raises(ValueError, match="mismatched target/candidate binding"):
+        with pytest.raises(ValueError, match="not the consumer Run's exact official Selection target"):
             pipeline.import_existing_structure_candidate(target_run_id, **kwargs)
         assert not (target_root / "prebuilt_candidate_imports").exists()
         assert pipeline.lifecycle.prebuilt_candidate_imports(target_run_id) == []
