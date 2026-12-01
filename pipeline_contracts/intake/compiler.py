@@ -514,7 +514,9 @@ def _coerce_value(
     if allowed is not None:
         if not isinstance(allowed, (list, tuple)):
             raise IntakeCompilationError(f"allowed_values for {path} must be an array")
-        if value not in allowed:
+        # The published immutable FieldSpec uses an empty tuple when the
+        # optional enum is absent; that is not an empty enum constraint.
+        if allowed and value not in allowed:
             raise IntakeCompilationError(
                 f"invalid value for {path} at line {line}; allowed values are {list(allowed)!r}"
             )
