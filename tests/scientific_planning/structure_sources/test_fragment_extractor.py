@@ -206,7 +206,7 @@ def test_cif_explicit_bond_loop_preserves_labels_coordinates_cell_and_occupancy(
         "source_atom_ids": ["O1", "C1"],
     }
     result = extract_fragment_records([source], [request], component_plan=plan)
-    assert result.status == "EXTRACTED"
+    assert result.status == "EXTRACTED", result.issues
     record = result.fragment_records[0]
     assert record["atom_ids"] == ["O1", "C1"]
     assert record["connectivity_status"] == "EXPLICIT"
@@ -237,7 +237,7 @@ def test_cif_without_explicit_bond_graph_is_retained_but_marked_unresolved(tmp_p
         }],
         component_plan=_plan([source]),
     )
-    assert result.status == "PARTIAL"
+    assert result.status == "PARTIAL", result.issues
     assert result.fragment_records[0]["connectivity_status"] == "UNRESOLVED"
     assert result.fragment_records[0]["bonds"] == []
     assert result.issues[0].code == "FRAGMENT_GRAPH_UNRESOLVED"
