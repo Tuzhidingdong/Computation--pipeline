@@ -449,6 +449,10 @@ def main(argv=None):
         p=sub.add_parser(name); p.add_argument("docx_file")
         p.add_argument("--plan-version"); p.add_argument("--output", required=True)
         if name == "compile-docx": p.add_argument("--project-id", required=True)
+    p=sub.add_parser("compile-v41-intake")
+    p.add_argument("intake_file")
+    p.add_argument("--plan-version")
+    p.add_argument("--output", required=True)
     p=sub.add_parser("confirm-manifest")
     p.add_argument("manifest_file"); p.add_argument("--evidence-id", action="append", required=True)
     p.add_argument("--confirmed-by", required=True); p.add_argument("--rationale", required=True)
@@ -489,6 +493,35 @@ def main(argv=None):
                     "compilation_status":result.manifest["compilation_status"],
                     "diagnostics":list(result.diagnostics)})
         return 2 if any(item.get("blocks_execution") for item in result.diagnostics) else 0
+    if args.command == "compile-v41-intake":
+        from projects.corr_dft_v4_1.intake_compiler import (
+            V41IntakeCompilationError, compile_v41_intake,
+        )
+        try:
+            result = compile_v41_intake(args.intake_file, plan_version=args.plan_version)
+        except (V41IntakeCompilationError, OSError) as exc:
+            _emit_json({"valid":False,"error":str(exc)})
+            return 2
+        write_manifest(result, args.output)
+        manifest = result.manifest
+        _emit_json({
+            "valid": True,
+            "manifest": str(Path(args.output).resolve()),
+            "compilation_status": manifest["compilation_status"],
+            "source_type": manifest["intake_source"]["source_type"],
+            "source_sha256": manifest["intake_source"]["sha256"],
+            "claims": len(manifest.get("claims", [])),
+            "evidence": len(manifest.get("evidence", [])),
+            "pending_fields": len(manifest.get("unresolved_structured_fields", [])),
+            "profile_conflicts": sum(
+                1 for item in manifest.get("profile_reconciliation", [])
+                if item.get("status") == "conflict"
+            ),
+            "diagnostics": list(result.diagnostics),
+        })
+        # A valid partial Intake is a successful compilation. Review-pending
+        # scientific fields are exposed in the Manifest, not treated as parse errors.
+        return 0
     if args.command == "confirm-manifest":
         manifest = json.loads(Path(args.manifest_file).read_text(encoding="utf-8"))
         confirmed = confirm_manifest_claims(manifest, evidence_ids=args.evidence_id,
