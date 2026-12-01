@@ -176,14 +176,133 @@ def _source_evidence_refs(arguments: Mapping[str, Any]) -> list[dict[str, Any]]:
     return normalized
 
 
+def _component_plan_query(arguments: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    raw_plan = arguments.get("component_plan")
+    if isinstance(raw_plan, Mapping) and raw_plan.get("path"):
+        wrapper = _record_from_step_input(raw_plan)
+        raw_plan = wrapper.get("component_plan")
+    if not isinstance(raw_plan, Mapping):
+        return None
+    from .semantic_component_plan import validate_component_plan, canonical_sha256
+    try:
+        validate_component_plan(raw_plan)
+    except (OSError, TypeError, ValueError, RuntimeError) as exc:
+        raise ValueError(f"ComponentPlan validation failed: {exc}") from exc
+    plan = dict(raw_plan)
+    if plan.get("status") != "PLANNED_UNAPPROVED":
+        raise ValueError(f"ComponentPlan status {plan.get('status')!r} does not permit source discovery; unresolved required fields must be resolved first.")
+    expected_sha = canonical_sha256({key: value for key, value in plan.items() if key != "plan_sha256"})
+    if str(plan.get("plan_sha256") or "").lower() != expected_sha:
+        raise ValueError("ComponentPlan plan_sha256 does not match its canonical content.")
+    composition = plan.get("composition")
+    if not isinstance(composition, Mapping) or not composition:
+        raise ValueError("ComponentPlan has no source-verified normalized composition; a COD query cannot be inferred from role descriptions.")
+    if "C" in composition:
+        order = ["C"] + (["H"] if "H" in composition else []) + sorted(set(composition) - {"C", "H"})
+    else:
+        order = sorted(composition)
+    formula = "".join(f"{symbol}{int(composition[symbol]) if int(composition[symbol]) != 1 else ''}" for symbol in order)
+    evidence_id = str(arguments.get("query_evidence_id") or "").strip()
+    evidence_refs = {str(item["evidence_id"]): item for item in plan.get("source_evidence_refs", [])}
+    if not evidence_id:
+        matching = [
+            item for item in plan.get("parameter_sources", [])
+            if item.get("parameter_path") == "composition" and item.get("source_kind") == "EVIDENCE_REF"
+        ]
+        if len(matching) == 1:
+            evidence_id = str(matching[0].get("source_ref") or "")
+    if evidence_id not in evidence_refs:
+        raise ValueError("COD query requires query_evidence_id (or a single composition EvidenceRef) bound to this ComponentPlan.")
+    query_id = "component-plan-" + expected_sha[:20]
+    locator = f"component-plan://{plan.get('plan_id')}"
+    query = {
+        "query_id": query_id,
+        "query_kind": "component_plan_exact_composition",
+        "formula": formula,
+        "source_evidence_locator": locator,
+        "source_evidence_sha256": expected_sha,
+    }
+    evidence = {
+        "evidence_id": f"ComponentPlan:{plan.get('plan_id')}",
+        "source_sha256": expected_sha,
+        "locator": {"kind": "other", "value": locator},
+        "component_plan_source_evidence_id": evidence_id,
+        "component_plan_source_sha256": evidence_refs[evidence_id].get("source_sha256"),
+    }
+    return query, evidence
+
+
+def compile_fragment_first_component_plan(
+    planning_input: Mapping[str, Any],
+    semantic_context: Mapping[str, Any],
+    *,
+    approved_decisions: Sequence[Mapping[str, Any]] = (),
+    operation_descriptors: Sequence[Mapping[str, Any]] = (),
+    transport: Any = None,
+    require_topology: bool = True,
+) -> dict[str, Any]:
+    """Public front-door to the pinned #193 semantic compiler."""
+    from .semantic_component_plan import compile_component_plan
+    return compile_component_plan(
+        planning_input,
+        semantic_context,
+        approved_decisions=approved_decisions,
+        operation_descriptors=operation_descriptors,
+        transport=transport,
+        require_topology=require_topology,
+    )
+
+
+def build_fragment_first_recipe_steps(
+    component_plan: Mapping[str, Any],
+    *,
+    operation_descriptors: Sequence[Mapping[str, Any]],
+    stage_parameters: Mapping[str, Mapping[str, Any]] | None = None,
+    stage_parameter_sources: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    geometry_type: str | None = None,
+    platform: str | None = None,
+) -> dict[str, Any]:
+    """Translate ComponentPlan intent into the #87 typed DAG without inventing stage parameters."""
+    from .semantic_component_plan import validate_component_plan
+    from .model_recipe_dag import build_fragment_first_steps
+    validate_component_plan(component_plan)
+    if component_plan.get("status") != "PLANNED_UNAPPROVED":
+        raise ValueError("only a validated PLANNED_UNAPPROVED ComponentPlan can produce a fragment-first DAG")
+    values = {key: dict(value) for key, value in (stage_parameters or {}).items() if isinstance(value, Mapping)}
+    values["discover_standard_structure_sources"] = {
+        **dict(values.get("discover_standard_structure_sources") or {}),
+        "component_plan": dict(component_plan),
+    }
+    return build_fragment_first_steps(
+        operation_descriptors=operation_descriptors,
+        source_artifact_refs=[],
+        source_evidence_refs=list(component_plan.get("source_evidence_refs") or []),
+        parameter_values=values,
+        parameter_sources=stage_parameter_sources or {},
+        decision_blocked=bool(component_plan.get("decision_record_refs") and not component_plan.get("approved_decision_records")),
+        evidence_blocked=not bool(component_plan.get("source_evidence_refs")),
+        include_discovery=True,
+        requested_elements=list((component_plan.get("composition") or {}).keys()),
+        geometry_type=geometry_type,
+        platform=platform,
+    )
+
+
 def _discover(arguments: Mapping[str, Any], output_dir: str | Path) -> dict[str, Any]:
     from .structure_sources.cod import CODClient
     from .structure_sources.cod_discovery import CODDiscoveryClient, CODQuerySpec
 
     raw_query = arguments.get("query_spec")
-    if not isinstance(raw_query, Mapping):
-        return _blocked("SOURCE_QUERY_NOT_DECLARED", "query_spec must be explicit and source-backed; the adapter will not invent query terms.")
     evidence = arguments.get("source_search_evidence")
+    if not isinstance(raw_query, Mapping):
+        try:
+            derived = _component_plan_query(arguments)
+        except (TypeError, ValueError) as exc:
+            return _blocked("COMPONENT_PLAN_SOURCE_QUERY_BLOCKED", str(exc))
+        if derived is None:
+            return _blocked("SOURCE_QUERY_NOT_DECLARED", "Pass a validated ComponentPlan or an explicit source-backed query_spec; query terms are never invented.")
+        raw_query, evidence = derived
+    
     if not isinstance(evidence, Mapping):
         return _blocked("SOURCE_SEARCH_EVIDENCE_MISSING", "source_search_evidence must identify the evidence authorizing this query.")
     evidence_id = str(evidence.get("evidence_id") or "").strip()
@@ -1563,6 +1682,8 @@ def is_fragment_first_operation(operation: str) -> bool:
 
 __all__ = [
     "OUTPUTS",
+    "build_fragment_first_recipe_steps",
+    "compile_fragment_first_component_plan",
     "invoke_fragment_first_operation",
     "is_fragment_first_operation",
 ]
