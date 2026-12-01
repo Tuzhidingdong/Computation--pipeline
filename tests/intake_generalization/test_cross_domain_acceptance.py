@@ -104,7 +104,7 @@ def test_corr_catalog_matches_exact_190_path_type_scope_snapshot():
         "object": 41, "string": 40, "string_array": 21,
     }
     assert baseline["scope_dimension_counts"] == {
-        '["model_id"]': 3, '["system_id", "model_id"]': 92,
+        '["model_id"]': 3, '["system_id","model_id"]': 92,
         '["work_package"]': 56, "[]": 39,
     }
 
@@ -178,7 +178,9 @@ def test_profile_only_values_do_not_become_owner_intake_claims(tmp_path):
     assert target["profile_value"] is not None
     assert target["status"] == "profile_only"
     assert "method.cutoff_ry" not in owner_claim_paths
-    assert manifest["field_provenance"]["method.cutoff_ry"]["source_kind"] == "profile"
+    assert manifest["profile_field_provenance"]["method.cutoff_ry"]["source_kind"] == "profile"
+    assert manifest["profile_field_provenance"]["method.cutoff_ry"]["evidence_ids"] == []
+    assert manifest["field_provenance"]["method.cutoff_ry"]["source_kind"] == "owner_intake_pending"
     assert manifest["field_provenance"]["method.cutoff_ry"]["evidence_ids"] == []
 
 
@@ -278,8 +280,13 @@ def test_pr66_wp1_resolver_requires_exact_decisions_and_six_candidate_order(tmp_
     assert len(manifest["project_decision_records"]) == 1
     assert manifest["project_decision_records"][0]["confirmed_by"] == "SYNTHETIC_TEST_OWNER"
     reordered = [expected[1], expected[0], *expected[2:]]
-    with pytest.raises((V41IntakeCompilationError, ValueError)):
-        compile_v41_intake(_write(tmp_path, _wp1_decision_intake(reordered)))
+    reordered_manifest = compile_v41_intake(
+        _write(tmp_path, _wp1_decision_intake(reordered), name="reordered_wp1.toml")
+    ).manifest
+    # The Resolver fails closed by retaining unresolved blockers; it does not
+    # raise an input exception and must not create a partial resolution/plan.
+    assert "confirmed_resolutions" not in reordered_manifest
+    assert "wp1_plan" not in reordered_manifest
 
 
 def test_python_compile_v41_intake_api_and_cli_remain_compatible(tmp_path, capsys):
