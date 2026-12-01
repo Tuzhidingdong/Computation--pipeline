@@ -458,6 +458,8 @@ def test_cod_to_unapproved_package_uses_real_fragment_first_providers(tmp_path, 
         "hookean_force_constant_ev_per_angstrom2": 5.0,
         "minimum_nonbonded_distance_angstrom": 0.30,
         "cluster_rmsd_threshold_angstrom": 0.08,
+        # Isolated coordination molecule: there is no support/slab atom to freeze.
+        "fixed_atom_ids": [],
     }
     searched, searched_ref = _invoke(
         "run_constrained_global_exploration",
