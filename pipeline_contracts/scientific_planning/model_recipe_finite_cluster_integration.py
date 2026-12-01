@@ -545,12 +545,14 @@ def run_finite_cluster_parameter_pipeline(
                 else "NOT_SELECTED"
             ),
             "builder_handoff": {
-                "status": "BLOCKED_PENDING_APPROVED_SELECTION_AND_BUILDER_CONTRACT_BRIDGE",
+                "status": "BLOCKED_PARAMETER_CANDIDATE_CONTRACT_MISMATCH",
                 "reason": (
-                    "The selected Builder adapter currently consumes the older "
-                    "finite_cluster_candidate_set/1.0.0 contract; this pipeline emits "
-                    "finite_cluster_parameter_candidate_set/1.0.0. No lossy or fabricated "
-                    "conversion is performed."
+                    "The exact PR #205 selected ASE Builder/independent Validator pair is "
+                    "registered for its finite_cluster_candidate_set/1.0.0 request only. "
+                    "This pipeline emits finite_cluster_parameter_candidate_set/1.0.0. "
+                    "A source-backed candidate projection and new owner approval boundary "
+                    "must be published before dispatch; no formula, EvidenceRef or selection "
+                    "is fabricated here."
                 ),
             },
             "execution": {

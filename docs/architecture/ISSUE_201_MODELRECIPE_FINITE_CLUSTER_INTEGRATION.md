@@ -15,7 +15,7 @@ The branch preserves the source implementation history and adds these exact comp
 | Deterministic parameter engine | PR #203 (Issue #197) | `05fa5cf3d45999844d012f5020b9e0bc2abc4271` | Draft/open; no formal review recorded |
 | Resolver core | PR #167 base file `candidate_resolver.py` | blob `41f47c0a6e472adb6510ead5b9dace7e189c4c66` | Existing public core reused |
 | Resolver adapter proposal | PR #204 (Issue #198) | `4e8581c11dd2223f90daa67bf3cc73ba8de06648` | Draft/open; no formal review recorded; not copied because its adapter expects the older CandidateSet schema |
-| Selected Builder/Validator proposal | PR #205 (Issue #199) | `5274d63fb027d08dc7d79968350c0c5850456b9f` | Draft/open; no formal review recorded; its current BuildRequest expects the older CandidateSet schema |
+| Selected Builder/Validator | PR #205 (Issue #199) | `5274d63fb027d08dc7d79968350c0c5850456b9f` | Exact PR head included as a separate merge parent; Draft/open, no formal review recorded; Builder/Validator registered for the older CandidateSet schema only |
 | Evidence budget / mixed-source fixes | PRs #193 / #194 (Issues #190 / #191) | #193 `2da4ca4cf03b6faf0b1f8e0f7e2cd79e89918f68`; #194 `109c41e27ed30b9fc8b5750486cb85dbc59f71b7` | Draft/open; exact-current review/acceptance not established |
 
 The parent PR branches were not modified, retargeted, force-pushed or merged. PRs #202 and #203 are represented as separate merge parents in this integration branch. No claim is made that a Draft component PR has been reviewed or accepted.
@@ -83,7 +83,7 @@ The owner must run this against the actual local Project Run; private TOML, Mani
 ## Explicitly not completed here
 
 - The #204 Resolver adapter is not used because its CandidateSet contract is incompatible with the #203 parameter engine output; this branch connects the existing #167 Resolver core through a narrow typed bridge instead.
-- The #205 selected Builder/Validator pair is not invoked. Its old BuildRequest schema must be upgraded to consume the parameter engine's new output without inventing source facts.
+- The #205 selected Builder/Validator pair is integrated and registered, but not invoked from the new parameter pipeline. Its old BuildRequest schema must be upgraded to consume the parameter engine's new output without inventing source facts.
 - No typed Builder STEP_OUTPUT receipt is emitted for this new parameter pipeline; execution remains blocked at the Builder handoff.
 - No real Owner Intake Project Run, geometry output, Data_analysis Artifact registration, scientific Approval, Freeze, calculator, CP2K, DFT, HPC or Slurm operation was run.
 
