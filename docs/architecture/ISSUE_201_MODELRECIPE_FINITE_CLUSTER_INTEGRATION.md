@@ -39,17 +39,17 @@ The planner persists the new result at `finite_cluster_parameter_pipeline_result
 - The parameter engine consumes exact ComponentPlan EvidenceRefs and preserves parent ID/SHA. Conflicting source values stop the stage; the adapter does not choose one.
 - Size enumeration is not silently enabled. Missing atom count remains `PENDING_ATOM_COUNT` unless a caller explicitly supplies a versioned `SizeEnumerationPolicy`.
 - Resolver input is generated from immutable Python candidate IDs, candidate content and content SHA-256. Default ranking is deterministic-only; every candidate remains available and the generated DecisionRecord is pending owner approval.
-- The integration result never invokes Builder, creates coordinates, registers Artifacts, approves a structure or freezes a model.
+- The Builder remains dormant until exactly one candidate is approved through the existing DecisionRecord lifecycle. The V2 adapter consumes the new parameter-candidate CandidateSet directly; no conversion into the legacy CandidateSet or fabricated formula EvidenceRef is performed.
+- Current verified V2 scope is deliberately narrow: Cu13 13-atom icosahedron, ASE `number_of_shells=2`, plus an explicit source-backed nearest-neighbour distance. Other element/count/geometry combinations remain fail-closed.
+- After independent Validator PASS, the orchestrator registers the exact extxyz bytes through the existing Data_analysis `register_derived_artifact()` API and resolves the registered path to recheck SHA-256. Without that API, registration remains `NOT_PERFORMED`; it is not mislabeled as a registered Artifact.
 
-## Contract gap that intentionally blocks Builder
+## Remaining scope boundaries after the V2 Builder bridge
 
-The new engine publishes `finite_cluster_parameter_candidate_set/1.0.0`. PR #204 and PR #205 currently consume the older `finite_cluster_candidate_set/1.0.0` shape. They are not wire-compatible:
+The new engine publishes `finite_cluster_parameter_candidate_set/1.0.0`. PR #204's original Resolver adapter still consumes the older CandidateSet shape and is not used; the integration branch calls the existing #167 Resolver core through a narrow typed adapter. The #205 V2 Builder bridge now directly consumes the new parameter CandidateSet, but only for the verified Cu13 scope:
 
 - The new engine can represent atom-count hypotheses with `ENUMERATION_POLICY` provenance and no fabricated formula EvidenceRef.
-- The old Resolver adapter requires a source-backed exact atom count/formula CandidateSet.
-- The old selected Builder BuildRequest also requires that old CandidateSet and a corresponding `CandidateResolutionResult`.
-
-Converting a policy-derived count hypothesis into a source formula would fabricate provenance. This branch therefore does not perform that conversion. `builder_handoff.status` remains `BLOCKED_PENDING_APPROVED_SELECTION_AND_BUILDER_CONTRACT_BRIDGE`. A follow-up must update the Builder/Validator consumer contract to accept the new parameter candidate set directly, while preserving the explicit source-backed scale requirement and approved DecisionRecord gate.
+- Policy-derived atom counts remain tagged `ENUMERATION_POLICY` and are never converted into source facts. Current V2 Cu13 route uses a source-backed Cu13 formula/count and a separate source-backed nearest-neighbour scale.
+- Unverified geometries, alloys, unsupported counts and missing physical scale remain blocked by the registered V2 adapter. The old #205 BuildRequest remains available for its existing verified scopes but is not used to down-convert the new parameter CandidateSet.
 
 The fragment-first coordination route remains the existing separate ModelRecipe DAG path. This branch does not downgrade coordination systems to unary clusters and does not claim a new end-to-end fragment-search execution.
 
@@ -63,7 +63,7 @@ A focused synthetic CI job is added for:
 4. Project/Run/Manifest identity and ComponentPlan SHA rejection;
 5. explicit versioned enumeration-policy provenance.
 
-Hosted CI is the next executable validation for this branch. These synthetic tests are not represented as local real-Owner-Intake acceptance. The real local entry remains the existing public orchestration API:
+Hosted CI is the next executable validation for this branch. These synthetic tests are not represented as local real-Owner-Intake acceptance. The real local entry remains the existing public orchestration API (pass the existing Data_analysis API to enable registered Artifact custody):
 
 ```python
 result = prepare_manifest_model_planning(
@@ -83,8 +83,9 @@ The owner must run this against the actual local Project Run; private TOML, Mani
 ## Explicitly not completed here
 
 - The #204 Resolver adapter is not used because its CandidateSet contract is incompatible with the #203 parameter engine output; this branch connects the existing #167 Resolver core through a narrow typed bridge instead.
-- The #205 selected Builder/Validator pair is integrated and registered, but not invoked from the new parameter pipeline. Its old BuildRequest schema must be upgraded to consume the parameter engine's new output without inventing source facts.
-- No typed Builder STEP_OUTPUT receipt is emitted for this new parameter pipeline; execution remains blocked at the Builder handoff.
+- The #205 V2 Builder/Validator pair is integrated and invoked only after owner-approved selection; CI verifies the Cu13 path through exact-byte independent read-back.
+- The exact generated extxyz is registered only when the existing Data_analysis API is provided; the helper is covered with a fake-API integration test. A real Owner Intake/Data_analysis-backed run has not yet been executed.
+- No typed Builder STEP_OUTPUT receipt, construction DAG fan-out/fan-in receipt set or end-to-end fragment-first STEP_OUTPUT join is emitted for this unary parameter pipeline.
 - No real Owner Intake Project Run, geometry output, Data_analysis Artifact registration, scientific Approval, Freeze, calculator, CP2K, DFT, HPC or Slurm operation was run.
 
 This PR is therefore an integration milestone, not completion of the full #201 production acceptance. Keep it Draft/open/unmerged until the Builder/Validator contract bridge, fragment-first handoff and local real-Run acceptance are complete.

@@ -2677,31 +2677,11 @@ def prepare_manifest_model_planning(
     )
     if isinstance(candidate_pipeline_result, Mapping):
         planner_result["candidate_pipeline_result"] = candidate_pipeline_result
-    # A validated extxyz is a local review candidate until the existing
-    # Data_analysis API registers and resolves the exact same bytes. Never
-    # silently mark an unregistered file as a lifecycle Artifact.
-    parameter_artifact_ref = _register_validated_parameter_candidate_artifact(
-        planner_result,
-        run_root=run_root,
-        data_analysis_api=data_analysis_api,
-        data_analysis_project_root=data_analysis_project_root,
-    )
     component_plan_result = planner_result.get("component_plan_result")
     if isinstance(component_plan_result, Mapping):
         component_plan_result = dict(component_plan_result)
     else:
         component_plan_result = None
-    # The original PlanningBundle and ModelRecipe result are immutable. Keep
-    # the semantic ComponentPlan as a separate, SHA-addressed handoff so a
-    # post-selection compile can never rewrite a previously frozen Task 2 file.
-    core_planner_result = {
-        key: deepcopy(value)
-        for key, value in planner_result.items()
-        if key not in {
-            "component_plan_result", "component_plan", "component_plan_status",
-            "component_plan_sha256", "semantic_provider",
-        }
-    }
     if approved_decisions:
         application_error = _approved_decision_consumption_error(planner_result, approved_decisions)
         if application_error:
@@ -2744,12 +2724,26 @@ def prepare_manifest_model_planning(
         if recipe.get("evidence_gaps") or planner_result.get("implementation_gaps"):
             raise ValueError("Task 2 READY status cannot carry unresolved evidence or implementation gaps")
 
+    # Only register after Lifecycle approvals have been validated and the
+    # planner's approved-decision consumption has passed. Persist the updated
+    # handoff in the core planner result after this single registration call.
     parameter_artifact_ref = _register_validated_parameter_candidate_artifact(
         planner_result,
         run_root=run_root,
         data_analysis_api=data_analysis_api,
         data_analysis_project_root=data_analysis_project_root,
     )
+    # The original PlanningBundle and ModelRecipe result are immutable. Keep
+    # the semantic ComponentPlan as a separate, SHA-addressed handoff so a
+    # post-selection compile can never rewrite a previously frozen Task 2 file.
+    core_planner_result = {
+        key: deepcopy(value)
+        for key, value in planner_result.items()
+        if key not in {
+            "component_plan_result", "component_plan", "component_plan_status",
+            "component_plan_sha256", "semantic_provider",
+        }
+    }
     planning_result = plan_project_run(
         pipeline, run_id, profile_path=profile_path,
         data_analysis_api=data_analysis_api,
