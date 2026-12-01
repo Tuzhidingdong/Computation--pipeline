@@ -1,0 +1,64 @@
+name: Independent structure validator acceptance
+
+on:
+  push:
+    branches:
+      - "integration/structure-providers-validators-20261201"
+  pull_request:
+    paths:
+      - "pipeline_contracts/scientific_planning/structure_validators.py"
+      - "pipeline_contracts/scientific_planning/plugin_registry.py"
+      - "pipeline_contracts/model_plugins/structure/adapters.py"
+      - "docs/architecture/schemas/structure-validation-report.schema.json"
+      - "pipeline_contracts/model_plugins/structure/fragment_search.py"
+      - "tests/model_plugins/structure/test_coordination_complex_builder.py"
+      - "tests/model_plugins/structure/test_fragment_search.py"
+      - "tests/scientific_planning/test_structure_validators.py"
+      - "tests/fixtures/source-backed/**"
+      - ".github/workflows/structure-validator-acceptance.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  independent-validators:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out exact branch commit
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Download and verify the pinned STK wheel
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          mkdir -p "${RUNNER_TEMP}/stk-wheelhouse"
+          python -m pip download --no-deps --only-binary=:all: \
+            --dest "${RUNNER_TEMP}/stk-wheelhouse" "stk==2026.10.25.0"
+          echo "a7eb6c42debb72d21e3889dc8a8a759e6ff76c6b47ff67d9504e1fa2b8ab1201  ${RUNNER_TEMP}/stk-wheelhouse/stk-2026.10.25.0-py3-none-any.whl" \
+            | sha256sum --check
+      - name: Install pinned scientific parsers and test dependencies
+        shell: bash
+        run: |
+          python -m pip install "${RUNNER_TEMP}/stk-wheelhouse/stk-2026.10.25.0-py3-none-any.whl"
+          python -m pip install "ase==3.30.0" "rdkit==2026.9.3" jsonschema pytest
+      - name: Run independent validator, Registry and Builder output acceptance
+        run: |
+          python -m pytest -q \
+            tests/scientific_planning/test_structure_validators.py \
+            tests/scientific_planning/test_model_recipe_dag.py \
+            tests/scientific_planning/test_structure_candidates.py \
+            tests/scientific_planning/test_model_recipe_planner.py \
+            tests/scientific_planning/test_structure_generation_adapter.py \
+            tests/model_plugins/structure/test_coordination_complex_builder.py \
+            tests/model_plugins/structure/test_fragment_search.py
+      - name: Compile integrated validators and tests
+        if: always()
+        run: |
+          python -m compileall -q \
+            pipeline_contracts/scientific_planning/structure_validators.py \
+            pipeline_contracts/scientific_planning/plugin_registry.py \
+            pipeline_contracts/model_plugins/structure/adapters.py \
+            tests/scientific_planning/test_structure_validators.py
