@@ -340,6 +340,12 @@ def test_mixed_owner_intake_and_frozen_docx_sources_keep_separate_identities(tmp
     assert {item["source_id"] for item in result["provenance"]["evidence_sources"]} == {
         "manifest-primary", "frozen-plan-docx",
     }
+    primary_source = next(
+        item for item in result["provenance"]["evidence_sources"]
+        if item["source_id"] == "manifest-primary"
+    )
+    assert primary_source["source_sha256"] == intake_sha
+    assert "sha256" not in primary_source
     validate_object(owner_ref, "EvidenceRef")
     validate_object(docx_ref, "EvidenceRef")
 

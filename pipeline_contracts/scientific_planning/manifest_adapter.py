@@ -187,10 +187,12 @@ def _build_evidence_refs(
     source_errors: dict[str, str] = {}
     source_declarations: dict[str, dict] = {}
     ambiguous_source_ids: set[str] = set()
-    source_summaries: list[dict] = [{
-        **primary,
-        "custody": "project_run_primary_source",
-    }]
+    primary_summary = {
+        key: value for key, value in primary.items() if key != "sha256"
+    }
+    primary_summary["source_sha256"] = source_sha256
+    primary_summary["custody"] = "project_run_primary_source"
+    source_summaries: list[dict] = [primary_summary]
 
     declared_sources = manifest.get("evidence_sources", [])
     if declared_sources is not None and not isinstance(declared_sources, list):
