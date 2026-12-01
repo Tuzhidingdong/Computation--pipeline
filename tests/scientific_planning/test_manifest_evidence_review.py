@@ -1159,3 +1159,64 @@ def test_missing_owner_intake_field_locator_and_cross_run_manifest_fail_closed()
         and item["field_path"] == "manifest.project.project_run_id"
         for item in package["review_items"]
     )
+
+
+
+def test_issue206_run_metadata_without_manifest_secondary_registry_is_not_promoted():
+    """Read-only replay of sanitized #206 metadata; no private source bytes or coordinates.
+
+    The #206 comment supplied the source Artifact IDs, SHA values and locators,
+    but its Run Manifest had no evidence_sources registry. The references below
+    must therefore remain unresolved rather than borrowing a separate Artifact
+    registration into this Project Run.
+    """
+    manifest = _mixed_source_owner_intake_manifest(mixed_sources=False)
+    manifest["evidence"].extend([
+        {
+            "evidence_id": "SYNTHETIC_TEST_issue206_frozen_docx",
+            "source_id": "SYNTHETIC_TEST_issue206_frozen_docx_source",
+            "source_type": "document",
+            "source_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+            "source_uri": "data-analysis://artifact/ART-E438DC49CFF44C83",
+            "source": {"paragraph": 17},
+            "block_kind": "paragraph",
+            "text": "SYNTHETIC_TEST: source excerpt intentionally omitted",
+        },
+        {
+            "evidence_id": "SYNTHETIC_TEST_issue206_literature_pdf",
+            "source_id": "SYNTHETIC_TEST_issue206_literature_pdf_source",
+            "source_type": "literature",
+            "source_sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
+            "source_uri": "data-analysis://artifact/ART-3B045D7D61BA4FBB",
+            "source": {"section": "3.3.1"},
+            "block_kind": "pdf_page",
+            "text": "SYNTHETIC_TEST: source excerpt intentionally omitted",
+        },
+    ])
+    assert "evidence_sources" not in manifest
+
+    planning_input = _mixed_source_owner_intake_planning_input(manifest)
+    package = build_manifest_evidence_review(
+        manifest,
+        planning_input,
+        expected_manifest_sha256=MANIFEST_SHA,
+        expected_source_sha256=OWNER_INTAKE_SHA,
+        source_type="owner_intake",
+    )
+
+    refs = {item["evidence_id"]: item for item in package["evidence_refs"]}
+    for evidence_id in (
+        "SYNTHETIC_TEST_issue206_frozen_docx",
+        "SYNTHETIC_TEST_issue206_literature_pdf",
+    ):
+        assert evidence_id not in refs
+        assert any(
+            item["category"] in {"SOURCE_CONFLICT", "SOURCE_EVIDENCE_MISSING"}
+            and evidence_id in item.get("evidence_ref_ids", [])
+            for item in package["review_items"]
+        )
+    registry = {
+        item["source_id"]: item
+        for item in package["source_lineage"]["evidence_sources"]
+    }
+    assert set(registry) == {"manifest-primary"}
