@@ -326,6 +326,8 @@ def _evaluate_typed_next_step_policy(
         raise TypeError("workflow-plan adapter must return the #284 RunStageState instance")
     if run_stage_state.project_id != project_id or run_stage_state.project_run_id != project_run_id:
         raise ValueError("workflow-plan adapter returned a RunStageState for another Project or Run")
+    if target_id is not None and run_stage_state.target_id != target_id:
+        raise ValueError("workflow-plan adapter returned a RunStageState for another target")
     mode = RequestMode(str(request_mode or "NEXT_STEP").upper())
     decision = NextStepExecutionPolicy().evaluate(workflow_plan, run_stage_state, mode)
     scoped = scope_planner_result_for_information_gap_loop(
