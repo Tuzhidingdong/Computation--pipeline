@@ -194,3 +194,22 @@ def test_next_step_prefers_earliest_ready_step_with_available_capability():
         blocker.step_id == "unavailable" and blocker.kind == BlockerKind.SOFTWARE_CAPABILITY
         for blocker in result.deferred_blockers
     )
+
+
+def test_downstream_source_conflict_is_deferred_not_lost_or_asked():
+    plan = WorkflowPlan((
+        step("build", 1, required=("structure.spec",)),
+        step("energy", 2, deps=("build",), required=("energy.method",)),
+    ))
+    result = NextStepExecutionPolicy().evaluate(plan, state(field_evidence=(
+        FieldEvidence("energy.method", "MANIFEST", EvidenceStatus.CONFLICT,
+                      ("manifest://one", "profile://two")),
+    )))
+    assert result.status == DecisionStatus.WAITING_FOR_NEXT_STEP_INPUT
+    assert result.missing_external_field_paths == ("structure.spec",)
+    assert result.deferred_field_paths == ()
+    assert any(
+        blocker.step_id == "energy" and blocker.kind == BlockerKind.SOURCE_CONFLICT
+        and len(blocker.source_refs) == 2
+        for blocker in result.deferred_blockers
+    )
