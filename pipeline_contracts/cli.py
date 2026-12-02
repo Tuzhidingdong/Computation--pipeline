@@ -65,7 +65,7 @@ def _project_cli(args) -> int:
         elif args.project_action == "start-text":
             from .text_intake import load_callable_spec
             text_value = (
-                Path(args.text_file).expanduser().resolve(strict=True).read_text(encoding="utf-8")
+                Path(args.text_file).expanduser().resolve(strict=True).read_bytes().decode("utf-8", errors="strict")
                 if args.text_file else args.text
             )
             result = pipeline.start_text(

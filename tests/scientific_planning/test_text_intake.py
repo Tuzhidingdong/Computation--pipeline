@@ -1,18 +1,77 @@
 from __future__ import annotations
 
 import hashlib
+import json
+from pathlib import Path
 
 import pytest
 
+pytest.importorskip("jsonschema")
+
+from pipeline_contracts.scientific_planning.manifest_adapter import (
+    adapt_manifest_for_scientific_planning,
+)
+from pipeline_contracts.scientific_planning.semantic_intent_frontend import (
+    compile_semantic_intent,
+)
 from pipeline_contracts.text_intake import (
     attach_semantic_intent_to_planning_input,
     build_user_request_manifest,
+    resume_text_project_run,
+    start_text_project_run,
     validate_user_request_provenance,
 )
 
 
+def _manifest_and_input(prompt: str, project_run_id: str = "project-synthetic"):
+    manifest, raw = build_user_request_manifest(
+        prompt, project_id="sample-project", submitted_at="2026-12-02T12:00:00Z",
+    )
+    manifest["user_request_provenance"]["project_run_id"] = project_run_id
+    manifest["project"]["project_run_id"] = project_run_id
+    manifest_sha = hashlib.sha256(
+        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    planning_input = adapt_manifest_for_scientific_planning(
+        manifest, project_id="sample-project", project_run_id=project_run_id,
+        manifest_sha256=manifest_sha,
+    )
+    return manifest, raw, planning_input
+
+
+def _semantic_intent(prompt: str, planning_input: dict):
+    evidence_ref = planning_input["evidence_refs"][0]
+    evidence_id = evidence_ref["evidence_id"]
+    quote = "compare candidate models"
+    proposal = {
+        "component_roles": [],
+        "source_facts": [{
+            "field_path": "structure.intent",
+            "raw_value": quote,
+            "evidence_quote": quote,
+            "evidence_ids": [evidence_id],
+        }],
+        "interpretations": [{
+            "field_path": "target.role",
+            "candidate_value": "general planning role",
+            "rationale": "This remains a model interpretation, not a literal source fact.",
+            "evidence_ids": [evidence_id],
+        }],
+        "constraints": [],
+        "declared_unknowns": [],
+        "unresolved_slots": [],
+    }
+    result = compile_semantic_intent(
+        [{"evidence_ref": evidence_ref, "excerpt": prompt}],
+        intent_request=prompt,
+        transport=lambda _request: proposal,
+    )
+    assert result["intent"] is not None, result
+    return result["intent"]
+
+
 def test_user_text_manifest_binds_exact_utf8_bytes_and_project_scope():
-    prompt = "Please plan from the supplied context.\nKeep unspecified values unresolved.\n"
+    prompt = "Please plan from the supplied context.\r\nKeep unspecified values unresolved.\r\n"
     manifest, raw = build_user_request_manifest(
         prompt, project_id="sample-project", submitted_by="synthetic-owner",
         submitted_at="2026-12-02T12:00:00Z",
@@ -29,6 +88,20 @@ def test_user_text_manifest_binds_exact_utf8_bytes_and_project_scope():
     validate_user_request_provenance(
         manifest, project_id="sample-project", project_run_id="project-synthetic", raw_text=raw,
     )
+
+
+def test_manifest_adapter_keeps_user_statement_as_primary_source_ref():
+    manifest, raw, planning_input = _manifest_and_input(
+        "The intended task is to compare candidate models.",
+    )
+    assert manifest["source_document"]["source_type"] == "user_statement"
+    assert planning_input["provenance"]["source_type"] == "user_statement"
+    assert planning_input["provenance"]["frozen_docx_sha256"] is None
+    ref = planning_input["evidence_refs"][0]
+    assert ref["source_type"] == "user_statement"
+    assert ref["source_sha256"] == hashlib.sha256(raw).hexdigest()
+    assert ref["source_uri"] == manifest["user_request_provenance"]["source_uri"]
+    assert ref["locator"] == {"kind": "record", "value": "user-request-text"}
 
 
 def test_changed_text_or_cross_run_provenance_is_rejected():
@@ -48,111 +121,198 @@ def test_changed_text_or_cross_run_provenance_is_rejected():
 
 
 def test_semantic_intent_projection_maps_only_quote_backed_facts():
-    refs = [{
-        "evidence_id": "user-statement-synthetic",
-        "source_type": "user_statement",
-        "source_sha256": "a" * 64,
-        "source_uri": "user-input://sha256/" + "a" * 64,
-        "locator": {"kind": "record", "value": "user-request-text"},
-    }]
-    intent = {
-        "intent_id": "semantic-intent-synthetic",
-        "intent_sha256": "b" * 64,
-        "source_evidence_refs": refs,
-        "parameter_projection": {
-            "source_facts": [{
-                "field_path": "target.purpose",
-                "value": "a general planning objective",
-                "evidence_ids": ["user-statement-synthetic"],
-            }],
-        },
-        "interpretations": [{
-            "field_path": "target.model_family",
-            "candidate_value": "CANDIDATE_FAMILY",
-            "status": "CANDIDATE",
-            "evidence_ids": ["user-statement-synthetic"],
-        }],
-        "declared_unknowns": [{
-            "field_path": "model.parameters",
-            "reason": "The source does not state this value.",
-            "evidence_ids": ["user-statement-synthetic"],
-        }],
-        "unresolved_slots": [{
-            "field_path": "model.required_input",
-            "status": "MISSING",
-            "reason": "No source value is available.",
-            "evidence_ids": [],
-        }],
-    }
-    # The helper validates the real SemanticIntent contract; patch only that validator
-    # to isolate the lossless mapping boundary from unrelated schema construction.
-    planning_input = {
-        "schema_version": "manifest-planning-input/v1",
-        "project": {"project_id": "sample-project", "project_run_id": "run-one"},
-        "provenance": {"source_type": "user_statement"},
-        "evidence_refs": refs,
-        "model_requirements": [],
-        "unresolved_or_unmapped": [],
-    }
-    import pipeline_contracts.scientific_planning.semantic_intent_frontend as frontend
-    original = frontend.validate_semantic_intent
-    frontend.validate_semantic_intent = lambda value: None
-    try:
-        mapped = attach_semantic_intent_to_planning_input(planning_input, intent)
-    finally:
-        frontend.validate_semantic_intent = original
+    prompt = "The intended task is to compare candidate models."
+    _manifest, _raw, planning_input = _manifest_and_input(prompt)
+    intent = _semantic_intent(prompt, planning_input)
+    mapped = attach_semantic_intent_to_planning_input(planning_input, intent)
 
     assert mapped["semantic_intent"] == intent
-    assert mapped["model_requirements"] == [{
-        "record_kind": "semantic_intent_source_fact",
-        "field_path": "target.purpose",
-        "value": "a general planning objective",
-        "claim_status": "SOURCE_CONFIRMED",
-        "evidence_ids": ["user-statement-synthetic"],
-        "semantic_intent_provenance": {
-            "semantic_intent_id": "semantic-intent-synthetic",
-            "semantic_intent_sha256": "b" * 64,
-        },
-    }]
-    interpretation = mapped["unresolved_or_unmapped"][0]["raw_value"]
+    fact = next(
+        row for row in mapped["model_requirements"]
+        if row.get("record_kind") == "semantic_intent_source_fact"
+    )
+    assert fact["field_path"] == "structure.intent"
+    assert fact["value"] == "compare candidate models"
+    assert fact["claim_status"] == "SOURCE_CONFIRMED"
+    assert fact["evidence_ids"] == [planning_input["evidence_refs"][0]["evidence_id"]]
+    assert fact["evidence_quote"] == "compare candidate models"
+    interpretation = next(
+        row for row in mapped["unresolved_or_unmapped"]
+        if row.get("source_manifest_path") == "semantic_intent.interpretations"
+    )["raw_value"]
     assert interpretation["status"] == "CANDIDATE"
-    assert interpretation["value"] == "CANDIDATE_FAMILY"
-    assert mapped["unresolved_or_unmapped"][1]["raw_value"]["field_path"] == "model.parameters"
-    assert mapped["unresolved_or_unmapped"][2]["raw_value"]["field_path"] == "model.required_input"
+    assert interpretation["value"] == "general planning role"
+    assert any(
+        row.get("source_manifest_path") == "semantic_intent.unresolved_slots"
+        for row in mapped["unresolved_or_unmapped"]
+    )
+    assert intent["decision_record_refs"] == []
+    assert intent["execution_authority"]["scientific_approval"] is False
 
 
 def test_semantic_intent_evidence_ref_must_match_run_input():
-    planning_input = {
-        "evidence_refs": [{
-            "evidence_id": "different-source",
-            "source_type": "user_statement",
-            "source_sha256": "c" * 64,
-            "source_uri": "user-input://sha256/" + "c" * 64,
-            "locator": {"kind": "record", "value": "user-request-text"},
-        }],
-        "model_requirements": [],
-        "unresolved_or_unmapped": [],
+    prompt = "The intended task is to compare candidate models."
+    _manifest, _raw, planning_input = _manifest_and_input(prompt)
+    intent = _semantic_intent(prompt, planning_input)
+    different = json.loads(json.dumps(planning_input))
+    different["evidence_refs"][0]["source_sha256"] = "c" * 64
+    with pytest.raises(ValueError, match="EvidenceRef"):
+        attach_semantic_intent_to_planning_input(different, intent)
+
+
+class _MemoryLifecycle:
+    def __init__(self):
+        self.manifests = {}
+        self.stage_rows = {}
+        self.create_count = 0
+
+    def create(self, project_id, manifest):
+        self.create_count += 1
+        run_id = f"project-synthetic-{self.create_count}"
+        self.manifests[run_id] = (project_id, dict(manifest))
+        self.stage_rows[run_id] = {}
+        return run_id
+
+    def update_manifest(self, run_id, manifest):
+        project_id, _ = self.manifests[run_id]
+        self.manifests[run_id] = (project_id, dict(manifest))
+
+    def transition(self, run_id, stage, status, *, outputs=None, **_kwargs):
+        self.stage_rows[run_id][stage] = {
+            "stage": stage, "status": status, "outputs": dict(outputs or {}),
+        }
+
+    def run_info(self, run_id):
+        project_id, manifest = self.manifests[run_id]
+        return {"project_run_id": run_id, "project_id": project_id, "manifest": manifest}
+
+    def stages(self, run_id):
+        return list(self.stage_rows[run_id].values())
+
+    def discard_created_run(self, run_id):
+        self.manifests.pop(run_id, None)
+        self.stage_rows.pop(run_id, None)
+
+
+class _MemoryPipeline:
+    def __init__(self, root: Path):
+        self.output_root = root
+        self.output_root.mkdir(parents=True, exist_ok=True)
+        self.lifecycle = _MemoryLifecycle()
+
+    def _run_root(self, run_id):
+        return self.output_root / run_id
+
+
+def test_start_and_resume_keep_one_run_and_report_independent_missing_gates(tmp_path, monkeypatch):
+    for key in (
+        "PIPELINE_SEMANTIC_LLM_ENDPOINT",
+        "PIPELINE_SEMANTIC_LLM_MODEL",
+        "PIPELINE_SEMANTIC_LLM_API_KEY",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    pipeline = _MemoryPipeline(tmp_path)
+    prompt = "Please plan from the supplied context.\r\nLeave unknown information unresolved.\r\n"
+    profile_resolver = lambda **_kwargs: {
+        "status": "MISSING", "profile": None, "profile_ref": None,
+        "missing_required_fields": ["planning_defaults"],
     }
-    intent = {
-        "intent_id": "semantic-intent-synthetic",
-        "intent_sha256": "b" * 64,
-        "source_evidence_refs": [{
-            "evidence_id": "another-source",
-            "source_type": "user_statement",
-            "source_sha256": "d" * 64,
-            "source_uri": "user-input://sha256/" + "d" * 64,
-            "locator": {"kind": "record", "value": "user-request-text"},
+
+    started = start_text_project_run(
+        pipeline, prompt, project_id="sample-project",
+        profile_resolver=profile_resolver,
+    )
+    run_id = started["project_run_id"]
+    assert started["project_run_created"] is True
+    assert started["status"] == "BLOCKED"
+    assert pipeline.lifecycle.create_count == 1
+    retained = Path(started["source_path"]).read_bytes()
+    assert retained == prompt.encode("utf-8")
+    codes = {item["code"] for item in started["blockers"]}
+    assert "SEMANTIC_PROVIDER_UNAVAILABLE" in codes
+    assert "PROJECT_PROFILE_MISSING" in codes
+    assert "CLARIFICATION_ADAPTER_UNAVAILABLE" in codes
+
+    resumed = resume_text_project_run(
+        pipeline, run_id, profile_resolver=profile_resolver,
+    )
+    assert resumed["project_run_id"] == run_id
+    assert resumed["project_run_created"] is False
+    assert resumed["resumed_same_project_run"] is True
+    assert pipeline.lifecycle.create_count == 1
+    assert Path(resumed["source_path"]).read_bytes() == prompt.encode("utf-8")
+
+
+def test_start_passes_typed_intent_and_scoped_answer_context_to_planner(tmp_path):
+    pipeline = _MemoryPipeline(tmp_path)
+    prompt = "The intended task is to compare candidate models."
+    manifest, raw = build_user_request_manifest(prompt, project_id="sample-project")
+    source_digest = manifest["user_request_provenance"]["content_sha256"]
+    evidence_id = manifest["evidence"][0]["evidence_id"]
+    quote = "compare candidate models"
+    proposal = {
+        "component_roles": [],
+        "source_facts": [{
+            "field_path": "structure.intent",
+            "raw_value": quote,
+            "evidence_quote": quote,
+            "evidence_ids": [evidence_id],
         }],
-        "parameter_projection": {"source_facts": []},
         "interpretations": [],
+        "constraints": [],
         "declared_unknowns": [],
         "unresolved_slots": [],
     }
-    import pipeline_contracts.scientific_planning.semantic_intent_frontend as frontend
-    original = frontend.validate_semantic_intent
-    frontend.validate_semantic_intent = lambda value: None
-    try:
-        with pytest.raises(ValueError, match="EvidenceRef"):
-            attach_semantic_intent_to_planning_input(planning_input, intent)
-    finally:
-        frontend.validate_semantic_intent = original
+    seen = {}
+
+    def transport(_request):
+        seen["transport_calls"] = seen.get("transport_calls", 0) + 1
+        return proposal
+
+    def profile_resolver(**_kwargs):
+        return {
+            "status": "FOUND",
+            "profile": {"schema_version": "1.0.0", "planning": {}},
+            "profile_ref": {
+                "source_uri": "synthetic-profile://sample-project",
+                "schema_version": "1.0.0",
+                "canonical_sha256": "d" * 64,
+            },
+        }
+
+    def answer_adapter(**kwargs):
+        seen["answer_parent_digest"] = kwargs["planning_input_sha256"]
+        return {
+            "status": "READY",
+            "schema": "pipeline.user_answer_context",
+            "schema_version": 1,
+            "project_id": kwargs["project_id"],
+            "run_id": kwargs["project_run_id"],
+            "target_id": None,
+            "parent_planning_input_digest": kwargs["planning_input_sha256"],
+            "dependency_fingerprints": {},
+            "records": [],
+        }
+
+    def planner(planning_input, *, semantic_intent=None, user_answer_context=None):
+        seen["planning_input"] = planning_input
+        seen["semantic_intent"] = semantic_intent
+        seen["user_answer_context"] = user_answer_context
+        return {"status": "PLANNABLE_ONLY", "evidence_gaps": [], "implementation_gaps": []}
+
+    result = start_text_project_run(
+        pipeline, prompt, project_id="sample-project",
+        profile_resolver=profile_resolver,
+        user_answer_context_adapter=answer_adapter,
+        semantic_transport=transport,
+        planner=planner,
+    )
+    assert result["status"] == "PLANNABLE_ONLY"
+    assert seen["transport_calls"] == 1
+    assert seen["planning_input"]["provenance"]["source_type"] == "user_statement"
+    assert seen["planning_input"]["semantic_intent"] == seen["semantic_intent"]
+    assert seen["semantic_intent"]["source_evidence_refs"][0]["source_sha256"] == source_digest
+    assert seen["user_answer_context"]["parent_planning_input_digest"] == seen["answer_parent_digest"]
+    assert result["no_builder_invoked"] is True
+    assert result["no_artifact_registered"] is True
+    assert result["no_scientific_approval"] is True

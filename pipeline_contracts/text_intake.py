@@ -196,12 +196,28 @@ def attach_semantic_intent_to_planning_input(
             raise ValueError(f"SemanticIntent parameter_source_facts[{index}] has unbound EvidenceRefs")
         if "value" not in fact:
             raise ValueError(f"SemanticIntent parameter_source_facts[{index}] has no source value")
+        field_path = fact.get("field_path")
+        if not isinstance(field_path, str) or not field_path.strip():
+            raise ValueError(f"SemanticIntent parameter_source_facts[{index}] has no field path")
+        quoted_sources = [
+            row for row in semantic_intent.get("source_facts", [])
+            if isinstance(row, Mapping)
+            and row.get("field_path") == field_path
+            and set(row.get("evidence_ids") or []).intersection(str(item) for item in ids)
+        ]
+        evidence_quotes = list(dict.fromkeys(
+            str(row.get("evidence_quote")) for row in quoted_sources
+            if isinstance(row.get("evidence_quote"), str) and row.get("evidence_quote")
+        ))
         records.append({
             "record_kind": "semantic_intent_source_fact",
-            "field_path": str(fact.get("field_path") or ""),
+            "field_path": field_path,
             "value": deepcopy(fact["value"]),
             "claim_status": "SOURCE_CONFIRMED",
             "evidence_ids": list(ids),
+            "evidence_quote": evidence_quotes[0] if len(evidence_quotes) == 1 else None,
+            "evidence_quotes": evidence_quotes,
+            "source_evidence_refs": [deepcopy(refs_by_id[str(item)]) for item in ids],
             "semantic_intent_provenance": deepcopy(provenance),
         })
     unresolved = result.setdefault("unresolved_or_unmapped", [])
@@ -299,7 +315,7 @@ def _resolve_project_profile(
             }])
         digest_candidates = [
             profile_ref.get(key) for key in
-            ("canonical_sha256", "profile_sha256", "sha256", "digest")
+            ("canonical_sha256", "profile_sha256", "source_sha256", "sha256", "digest")
         ]
         if not any(isinstance(item, str) and _SHA256_RE.fullmatch(item.lower()) for item in digest_candidates):
             return ({"status": "INVALID", "profile": None, "profile_ref": None}, [{
@@ -399,8 +415,11 @@ def _read_verified_text_run(pipeline, run_id: str) -> dict[str, Any]:
     source_value = outputs.get("source_user_text")
     if not isinstance(source_value, str) or not source_value:
         raise ValueError("Project Run does not retain a source_user_text input")
-    source_path = Path(source_value).expanduser().resolve(strict=True)
-    if source_path.is_symlink() or not source_path.is_file():
+    source_candidate = Path(source_value).expanduser()
+    if source_candidate.is_symlink():
+        raise ValueError("retained user text must not be a symlink")
+    source_path = source_candidate.resolve(strict=True)
+    if not source_path.is_file():
         raise ValueError("retained user text is not a regular file")
     try:
         source_path.relative_to(run_root)
