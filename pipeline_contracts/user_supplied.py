@@ -691,16 +691,42 @@ class UserSuppliedPackage:
                 stages["STRUCTURE_MATCHED"] = structure_match
                 blockers.extend(match_blockers)
                 blockers.extend(_basis_potential_check(info, root))
+                deck_kinds = dict(info.get("kinds") or {})
+                structure_elements = set(structure["symbols"])
+                configured_elements = {
+                    _kind_element(label, deck_kinds) for label in deck_kinds
+                } - {""}
+                missing_kinds = sorted(structure_elements - configured_elements)
+                if missing_kinds:
+                    blockers.append("CP2K deck has no explicit &KIND definition for structure elements: " + ", ".join(missing_kinds))
+                for label, definition in deck_kinds.items():
+                    if not definition.get("ELEMENT") or not definition.get("BASIS_SET") or not definition.get("POTENTIAL"):
+                        blockers.append(f"&KIND {label} must explicitly declare ELEMENT, BASIS_SET and POTENTIAL")
                 linter_result: Mapping[str, Any] = {}
                 if linter is not None:
                     dependency_paths = [_contained_file(root, x) for x in dependencies if x in file_entries]
                     linter_result = dict(linter(deck_path, dependency_paths, cp2k_version))
                     observed_version = str(linter_result.get("cp2k_version") or "")
-                    if str(linter_result.get("status", "")).lower() == "passed" and observed_version == cp2k_version:
+                    local_parser_sha = str(linter_result.get("executable_sha256") or "").lower()
+                    target_cp2k_sha = str(linter_result.get("cp2k_executable_sha256") or "").lower()
+                    cp2k_output = str(linter_result.get("cp2k_check_output") or "")
+                    linter_verified = (
+                        str(linter_result.get("status", "")).lower() == "passed"
+                        and linter_result.get("exit_code") == 0
+                        and observed_version == cp2k_version
+                        and bool(str(linter_result.get("tool_name") or "").strip())
+                        and str(linter_result.get("tool_version") or "").strip().lower() not in {"", "unknown"}
+                        and bool(_SHA256.fullmatch(local_parser_sha))
+                        and str(linter_result.get("cp2k_executable_path") or "").startswith("/")
+                        and bool(_SHA256.fullmatch(target_cp2k_sha))
+                        and str(linter_result.get("cp2k_check_status") or "").lower() == "passed"
+                        and "SUCCESS, the input could be parsed correctly." in cp2k_output
+                    )
+                    if linter_verified:
                         stages["VERSION_COMPATIBLE"] = "PASS"
                     else:
                         stages["VERSION_COMPATIBLE"] = "BLOCKED"
-                        blockers.append("target CP2K parser/linter did not prove exact version compatibility")
+                        blockers.append("target CP2K executable --check/parser/version evidence is incomplete or failed")
                 else:
                     blockers.append("no target-version CP2K parser/linter was supplied; compatibility is UNVERIFIED")
                 run_type = str(info["run_type"])
@@ -720,6 +746,22 @@ class UserSuppliedPackage:
                         "charge": info.get("charge"), "multiplicity": info.get("multiplicity"),
                         "uks": info.get("uks"), "run_type": info.get("run_type"),
                         "periodic": info.get("periodic"), "kinds": dict(info.get("kinds") or {}),
+                        "dft_method": next((values[-1] for key, values in info.get("raw_parameters", {}).items()
+                                            if key.endswith("/METHOD") and "/DFT/" in key and values), None),
+                        "scf_method": next((values[-1] for key, values in info.get("raw_parameters", {}).items()
+                                            if key.endswith("/METHOD") and "/SCF/" in key and values), None),
+                        "eps_scf": next((values[-1] for key, values in info.get("raw_parameters", {}).items()
+                                         if key.endswith("/EPS_SCF") and values), None),
+                        "max_scf": next((values[-1] for key, values in info.get("raw_parameters", {}).items()
+                                         if key.endswith("/MAX_SCF") and values), None),
+                        "cutoff": next((values[-1] for key, values in info.get("raw_parameters", {}).items()
+                                        if key.endswith("/CUTOFF") and values), None),
+                        "rel_cutoff": next((values[-1] for key, values in info.get("raw_parameters", {}).items()
+                                            if key.endswith("/REL_CUTOFF") and values), None),
+                        "poisson_solver": next((values[-1] for key, values in info.get("raw_parameters", {}).items()
+                                                if key.endswith("/POISSON_SOLVER") and values), None),
+                        "cell_vectors_angstrom": info.get("cell_vectors"),
+                        "coordinate_atom_count": len(info.get("coordinates") or []),
                     },
                     "dependencies": [
                         {"path": x, "size_bytes": file_entries[x]["size_bytes"], "sha256": file_entries[x]["sha256"]}
