@@ -406,7 +406,7 @@ def test_start_passes_typed_semantic_context_and_stage_scoped_gaps_to_planner(tm
         provider_registry=registry, model_catalog_path=catalog_path,
         selected_model_candidate_id=selected_candidate_id, planner=planner,
     )
-    assert result["status"] == "WAITING_FOR_NEXT_STEP_INPUT"
+    assert result["status"] == "WAITING_FOR_NEXT_STEP_INPUT", result.get("blockers")
     assert result["information_gap"]["pending_questions"][0]["question_id"] == "q-synthetic"
     assert seen["gap_run_id"] == result["project_run_id"]
     assert type(seen["gap_planning_input"]).__name__ == "_DigestPreservingPlanningInput"
@@ -1010,7 +1010,7 @@ def test_planner_decision_required_without_gap_rows_never_becomes_ready_or_asks_
         },
     )
     assert result["status"] == "BLOCKED"
-    assert any(item["code"] == "NEXT_STEP_POLICY_UNAVAILABLE" for item in result["blockers"])
+    assert any(item["code"] == "NEXT_STEP_WORKFLOW_PLAN_UNAVAILABLE" for item in result["blockers"])
     assert result["information_gap"] is None
     assert loop.evaluate_calls == 0
     assert result["no_scientific_approval"] is True
