@@ -620,3 +620,18 @@ def test_existing_intake_artifact_cannot_be_reused_under_another_project_run(tmp
     assert second.status == "BLOCKED_INPUT"
     assert second.blockers[0].code == "ARTIFACT_INTAKE_SCOPE_MISMATCH"
     assert len(api.register_calls) == 1
+
+
+def test_missing_public_analysis_operation_api_is_a_capability_blocker(tmp_path):
+    root = tmp_path / "data-analysis-project"
+    root.mkdir()
+    source = _source(tmp_path)
+    api = SyntheticDataAnalysisPublicAPI(root)
+    artifact_id = api.add_existing(source)
+    api.register_derived_artifact = None
+
+    receipt = _service(root, api).intake(_request(root, artifact_id=artifact_id))
+
+    assert receipt.status == "BLOCKED_CAPABILITY"
+    assert receipt.blockers[0].code == "DATA_ANALYSIS_CAPABILITY_API_MISSING"
+    assert api.read_calls == []

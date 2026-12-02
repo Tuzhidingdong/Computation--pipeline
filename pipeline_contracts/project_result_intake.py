@@ -452,7 +452,12 @@ def _find_idempotent_artifact(api: Any, root: Path, marker: str) -> str | None:
 
 
 def _ensure_capabilities(api: Any, format_id: str, reader_id: str | None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    required = ("list_dft_readers", "list_dft_operations", "get_dft_operation")
+    required = (
+        "list_dft_readers", "list_dft_operations", "get_dft_operation",
+        "read_dft_file", "register_derived_artifact",
+        "create_dft_analysis_run_from_project", "run_dft_operation",
+        "build_evidence_package",
+    )
     missing = [name for name in required if not callable(getattr(api, name, None))]
     if missing:
         raise _IntakeError("capability", "DATA_ANALYSIS_CAPABILITY_API_MISSING", "Data_analysis capability API is unavailable: " + ", ".join(missing))
@@ -777,6 +782,12 @@ class ProjectResultIntakeService:
         if artifact.artifact_id not in member_by_id:
             raise _IntakeError("input", "JOB_ANALYSIS_SELECTION_INVALID", "result Artifact is not a member of the complete same-Job manifest")
         selected_refs = tuple(refs_by_id[item] for item in selected_ids)
+        _ensure_capabilities(api, str(artifact.format_id), request.reader_id)
+        if not callable(getattr(api, "run_job_analysis", None)):
+            raise _IntakeError(
+                "capability", "JOB_SCOPED_ANALYSIS_API_UNAVAILABLE",
+                "pinned Data_analysis run_job_analysis() API is unavailable",
+            )
         operation = api.get_dft_operation(READ_OPERATION_ID)
         operation_version = operation.get("operation_version") if isinstance(operation, Mapping) else None
         if not isinstance(operation_version, str) or not operation_version.strip():
