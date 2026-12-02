@@ -77,6 +77,12 @@ def _patch_run_validation(monkeypatch, pipeline):
             "schema_version": "manifest-planning-input/v1",
             "project": {"project_id": kwargs["project_id"], "project_run_id": kwargs["project_run_id"]},
             "provenance": {"manifest_sha256": kwargs["manifest_sha256"]},
+            "systems": [{
+                "field_path": "systems.model_type",
+                "value": "MOLECULE",
+                "claim_status": "CONFIRMED",
+                "evidence_ids": [evidence["evidence_id"]],
+            }],
             "evidence_refs": [evidence],
         },
     )
