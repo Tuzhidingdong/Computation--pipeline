@@ -630,6 +630,30 @@ def plan_model_recipe_from_context(
             continue
         if is_owner_record:
             owner_refs = decision.get("source_evidence_refs") or []
+            if not owner_refs and (
+                str(decision.get("project_id") or "") != project_id
+                or str(decision.get("project_run_id") or "") != project_run_id
+            ):
+                evidence_gaps.append(evidence_gap(
+                    "OWNER_DECISION_RUN_BINDING_MISSING",
+                    f"approved_decisions.{decision.get('decision_id', 'unknown')}",
+                    "An Owner parameter decision without source EvidenceRefs must explicitly bind its immutable Project and Project Run.",
+                    "Read back a LifecycleOwnerDecisionRecord whose project_id and project_run_id match this exact planning input.",
+                    evidence_refs,
+                ))
+                continue
+            if owner_refs and (
+                (decision.get("project_id") is not None and str(decision.get("project_id")) != project_id)
+                or (decision.get("project_run_id") is not None and str(decision.get("project_run_id")) != project_run_id)
+            ):
+                evidence_gaps.append(evidence_gap(
+                    "OWNER_DECISION_RUN_BINDING_MISMATCH",
+                    f"approved_decisions.{decision.get('decision_id', 'unknown')}",
+                    "The Owner DecisionRecord is bound to a different Project or Project Run.",
+                    "Submit a decision read back from this exact Project Run; records are never borrowed across runs.",
+                    evidence_refs,
+                ))
+                continue
             known_refs = {str(item.get("evidence_id")): item for item in evidence_refs}
             if any(
                 not isinstance(ref, Mapping)
