@@ -331,6 +331,8 @@ def test_start_passes_typed_semantic_context_and_stage_scoped_gaps_to_planner(tm
         def evaluate(self, **kwargs):
             seen["gap_run_id"] = kwargs["project_run_id"]
             seen["gap_planning_input"] = kwargs["planning_input"]
+            seen["gap_profile"] = kwargs["profile"]
+            seen["gap_profile_sha256"] = kwargs["profile_sha256"]
             seen["scoped_planner_result"] = kwargs["planner_result"]
             return {
                 "schema_version": "scientific-information-gap-loop/v1",
@@ -407,6 +409,9 @@ def test_start_passes_typed_semantic_context_and_stage_scoped_gaps_to_planner(tm
     assert result["status"] == "WAITING_FOR_NEXT_STEP_INPUT"
     assert result["information_gap"]["pending_questions"][0]["question_id"] == "q-synthetic"
     assert seen["gap_run_id"] == result["project_run_id"]
+    assert type(seen["gap_planning_input"]).__name__ == "_DigestPreservingPlanningInput"
+    assert seen["gap_profile"] == {}
+    assert seen["gap_profile_sha256"] == _canonical_sha256({"schema_version": "1.0.0", "planning": {}})
     assert seen["gap_planning_input"]["semantic_intent"] == seen["semantic_context"]
     assert seen["transport_calls"] == 1
     assert seen["planning_input"]["provenance"]["source_type"] == "user_statement"
