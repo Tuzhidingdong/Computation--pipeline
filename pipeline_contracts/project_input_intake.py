@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 import hashlib
 import importlib
+import importlib.util
 import inspect
 import json
 import os
@@ -1389,6 +1390,7 @@ class ProjectInputIntake:
         if any((
             self.project_profile_resolver, self.next_step_policy, self.information_gap_loop,
             self.context_store, self.user_answer_context_builder,
+            self.user_answer_context_validator,
         )):
             return True
         if self.project_root is not None and self._load_optional_callable(
@@ -1400,7 +1402,7 @@ class ProjectInputIntake:
             "scope_information_gaps_for_next_step",
         ):
             return True
-        if self.context_store and importlib.util.find_spec(
+        if self.context_store is not None and importlib.util.find_spec(
             "pipeline_contracts.scientific_planning.information_gap_loop"
         ):
             return True
