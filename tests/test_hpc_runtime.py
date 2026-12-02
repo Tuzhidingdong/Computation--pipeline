@@ -116,6 +116,16 @@ umask 077
         self.assertIn("umask 077", script)
         self.assertIn("cd \"$SLURM_SUBMIT_DIR\"", script)
         self.assertNotIn("/site/private/home", script)
+        nested_script = render_beilong_cp2k_script(
+            header, allowed_workspace_root="/private/configured/wcl",
+            remote_workdir="/private/configured/wcl/hpc/jobs/nested",
+            resources={"module":"cp2k/2025.2","nodes":1,"ntasks":4,"cpus_per_task":1,
+                       "mem":"8G","time":"00:30:00","partition":"cpu","account":"project"},
+            module_init_path="/site/modules/module.sh", input_name="M=4.inp",
+            output_name="cp2k.out", working_directory="decks",
+        )
+        self.assertIn('cd "$SLURM_SUBMIT_DIR"/decks', nested_script)
+        self.assertIn("-i M=4.inp -o cp2k.out", nested_script)
         with self.assertRaises(Exception):
             render_beilong_cp2k_script(
                 header, allowed_workspace_root="/private/configured/wcl",
@@ -156,6 +166,16 @@ mpirun -np "${SLURM_NTASKS}" cp2k.psmp -i "$INPUT" -o "$OUTPUT"
                          "--mem=256G", "--time=12:00:00", 'INPUT="task.inp"',
                          'OUTPUT="task.out"', "module load cp2k/2025.2-openmpi"):
             self.assertIn(expected, rendered)
+
+        nested = render_ucas_cp2k_script(
+            template,
+            resources={"partition":"fat","account":"research","nodes":1,"ntasks":24,
+                       "cpus_per_task":2,"mem":"256G","time":"12:00:00",
+                       "module":"cp2k/2025.2-openmpi"},
+            input_name="M=4.inp", output_name="cp2k.out", working_directory="decks",
+        )
+        self.assertIn('cd "$SLURM_SUBMIT_DIR"/decks', nested)
+        self.assertLess(nested.index('cd "$SLURM_SUBMIT_DIR"/decks'), nested.index("mpirun"))
 
 
 class SkillBackendTests(unittest.TestCase):
@@ -207,6 +227,48 @@ class SkillBackendTests(unittest.TestCase):
             self.assertTrue(all("hpc" in x for x in ssh_calls))
             self.assertTrue(all(any(str(arg).startswith("hpc:") for arg in x) for x in scp_calls))
             self.assertTrue(all("-F" not in x for x in ssh_calls+scp_calls))
+
+    def test_nested_user_supplied_inputs_and_outputs_are_confined_to_workdir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); runner=FakeCommandRunner(); adapter=self._ucas(root,runner)
+            deck=root/"decks"/"M=4.inp"; deck.parent.mkdir()
+            deck.write_text("&GLOBAL\\nRUN_TYPE ENERGY\\n&END GLOBAL\\n",encoding="utf-8")
+            basis=root/"basis"/"BASIS_MOLOPT"; basis.parent.mkdir()
+            basis.write_text("basis",encoding="utf-8")
+            include=root/"includes"/"kind.inc"; include.parent.mkdir()
+            include.write_text("&KIND Cu\\n&END KIND\\n",encoding="utf-8")
+            script=root/"job.slurm"; script.write_text("script",encoding="utf-8")
+            payload={
+                "local_files":[
+                    {"path":str(deck),"name":"decks/M=4.inp"},
+                    {"path":str(basis),"name":"basis/BASIS_MOLOPT"},
+                    {"path":str(include),"name":"includes/kind.inc"},
+                    {"path":str(script),"name":"job.slurm"},
+                ],
+                "output_files":{"cp2k_output":"decks/cp2k.out","slurm_stdout":"slurm-JOB_ID.out"},
+                "input_filename":"decks/M=4.inp","job_script_name":"job.slurm",
+                "resources":{"module":"cp2k/2025.2-openmpi","nodes":1,"ntasks":4,
+                    "cpus_per_task":1,"mem":"8G","time":"00:30:00","partition":"node","account":"research"},
+                "python_executable":"python",
+            }
+            from pipeline_contracts.models import HpcTaskManifest
+            import hashlib
+            refs=(ArtifactRef("ART-DECK",sha256=hashlib.sha256(deck.read_bytes()).hexdigest()),)
+            manifest=HpcTaskManifest("TASK-NESTED",refs,payload=payload)
+            runner.remote_digest="0"*64
+            staged=adapter.stage_inputs(manifest)
+            self.assertIn("/decks/M=4.inp",staged.stage_reference+"/decks/M=4.inp")
+            self.assertTrue(any("mkdir -p" in " ".join(args) and "decks" in " ".join(args) and "basis" in " ".join(args)
+                                for args,_ in runner.calls))
+            scp_calls=[" ".join(args) for args,_ in runner.calls if args[0].endswith("scp.exe")]
+            self.assertEqual(len(scp_calls),4)
+            adapter.attach_task(manifest,staged.stage_reference)
+            self.assertEqual(adapter._task_context["TASK-NESTED"]["output_files"]["cp2k_output"],"decks/cp2k.out")
+            bad_payload=dict(payload)
+            bad_payload["output_files"]={"cp2k_output":"../escape.out"}
+            bad=HpcTaskManifest("TASK-ESCAPE",refs,payload=bad_payload)
+            with self.assertRaises(Exception):
+                adapter.attach_task(bad,staged.stage_reference)
 
     def test_sbatch_job_id_is_persisted_by_callback_before_job_record_command(self):
         with tempfile.TemporaryDirectory() as tmp:
