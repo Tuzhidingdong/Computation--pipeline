@@ -23,6 +23,33 @@ _USER_TEXT_FILE = "user-request.txt"
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
+class _TextIntakeBlocker(RuntimeError):
+    def __init__(self, blocker: Mapping[str, Any]):
+        self.blocker = deepcopy(dict(blocker))
+        super().__init__(str(self.blocker.get("message") or self.blocker.get("code") or "blocked"))
+
+
+class _InjectedSemanticProviderRegistry:
+    """Compatibility adapter that still routes injected transports through explicit selection."""
+
+    def __init__(self, transport):
+        if not callable(transport):
+            raise TypeError("semantic_transport must be callable")
+        self._transport = transport
+
+    def list_available_candidates(self):
+        return ({
+            "provider_id": "injected",
+            "model_id": "injected-semantic-transport",
+            "display_name": "Injected semantic transport",
+            "capabilities": ["text", "json_schema"],
+            "credential_profile_ref": "injected:semantic-transport",
+        },)
+
+    def create_transport(self, _candidate):
+        return self._transport
+
+
 def _canonical_sha256(value: Any) -> str:
     from .scientific_planning.bundle import canonical_sha256
     return canonical_sha256(value)
@@ -714,6 +741,7 @@ def _process_text_run(
     project_profile_adapter=None, project_root: str | Path | None = None,
     information_gap_loop=None, information_gap_policy_adapter=None,
     request_mode="NEXT_STEP", context_store=None, semantic_transport=None,
+    provider_registry=None, selected_model_candidate_id=None, model_catalog_path=None,
     planner=None,
 ) -> dict[str, Any]:
     from .scientific_planning.semantic_intent_frontend import (
@@ -1050,7 +1078,8 @@ def start_text_project_run(
     explicit_profile_path=None, profile_resolver=None, project_profile_adapter=None,
     project_root: str | Path | None = None,
     information_gap_loop=None, information_gap_policy_adapter=None, request_mode="NEXT_STEP",
-    context_store=None, semantic_transport=None, planner=None,
+    context_store=None, semantic_transport=None, provider_registry=None,
+    selected_model_candidate_id=None, model_catalog_path=None, planner=None,
 ) -> dict[str, Any]:
     """Create one Project Run, retain exact prompt bytes, then enter semantic planning."""
     try:
@@ -1134,7 +1163,8 @@ def start_text_project_run(
             information_gap_loop=information_gap_loop,
             information_gap_policy_adapter=information_gap_policy_adapter,
             request_mode=request_mode, context_store=context_store, semantic_transport=semantic_transport,
-            planner=planner,
+            provider_registry=provider_registry, selected_model_candidate_id=selected_model_candidate_id,
+            model_catalog_path=model_catalog_path, planner=planner,
         )
         result["project_run_created"] = True
         return result
@@ -1157,7 +1187,8 @@ def resume_text_project_run(
     pipeline, run_id: str, *, explicit_profile_path=None, profile_resolver=None,
     project_profile_adapter=None, project_root: str | Path | None = None,
     information_gap_loop=None, information_gap_policy_adapter=None, request_mode="NEXT_STEP",
-    context_store=None, semantic_transport=None, planner=None,
+    context_store=None, semantic_transport=None, provider_registry=None,
+    selected_model_candidate_id=None, model_catalog_path=None, planner=None,
 ) -> dict[str, Any]:
     """Continue a text-originated Run by its existing ID; never create a replacement Run."""
     try:
@@ -1185,7 +1216,8 @@ def resume_text_project_run(
             information_gap_loop=information_gap_loop,
             information_gap_policy_adapter=information_gap_policy_adapter,
             request_mode=request_mode, context_store=context_store, semantic_transport=semantic_transport,
-            planner=planner,
+            provider_registry=provider_registry, selected_model_candidate_id=selected_model_candidate_id,
+            model_catalog_path=model_catalog_path, planner=planner,
         )
         result["project_run_created"] = False
         result["resumed_same_project_run"] = True
