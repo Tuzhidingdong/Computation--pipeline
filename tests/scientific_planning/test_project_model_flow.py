@@ -1002,6 +1002,75 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
         )
         return pipeline, run_id, docx
 
+    def test_user_supplied_structure_registers_once_without_planner_or_builder(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline, run_id, _ = self._make_run(root)
+            inventory, selection = _confirm_synthetic_scope_selection(pipeline, run_id)
+            target_id = inventory["inventory"]["targets"][0]["target_id"]
+            self.assertEqual(selection["selection"]["selected_target_ids"], [target_id])
+
+            source = root / "user-supplied.extxyz"
+            atoms = Atoms(
+                symbols=["Cu", "O"],
+                positions=[[0.0, 0.0, 0.0], [1.9, 0.0, 0.0]],
+                cell=[12.0, 12.0, 12.0],
+                pbc=[False, False, False],
+            )
+            atoms.new_array("atom_id", np.asarray(["Cu1", "O1"], dtype=str))
+            write(str(source), atoms, format="extxyz")
+            original = source.read_bytes()
+
+            data_analysis_root = root / "Data_analysis_project"
+            api = _FakeDataAnalysis(data_analysis_root)
+            with patch(
+                "pipeline_contracts.scientific_planning.planning_orchestrator.prepare_manifest_model_planning"
+            ) as planner, patch(
+                "pipeline_contracts.scientific_planning.planning_orchestrator._load_required_model_flow_function"
+            ) as builder_loader:
+                result = pipeline.generate_models(
+                    run_id,
+                    {"user_supplied_structure": {
+                        "source_path": str(source),
+                        "format": "extxyz",
+                        "expected_sha256": hashlib.sha256(original).hexdigest(),
+                    }},
+                    data_analysis_api=api,
+                    preview_renderer=None,
+                    data_analysis_project_root=data_analysis_root,
+                )
+                planner.assert_not_called()
+                builder_loader.assert_not_called()
+
+            self.assertEqual(result["status"], "USER_SUPPLIED_STRUCTURE_READY")
+            self.assertEqual(result["source_type"], "USER_SUPPLIED")
+            self.assertEqual(result["project_id"], "synthetic-project")
+            self.assertEqual(result["project_run_id"], run_id)
+            self.assertEqual(result["target_id"], target_id)
+            self.assertEqual(result["builder_invocations"], 0)
+            self.assertTrue(result["no_builder_invoked"])
+            self.assertFalse(result["workflow_created"])
+            self.assertFalse(result["calculation_plan_created"])
+            self.assertTrue(result["no_approval_created"])
+            self.assertEqual(result["scientific_validity_status"], "NOT_ASSESSED")
+            self.assertEqual(result["owner_approval_status"], "NOT_REQUESTED")
+            self.assertEqual(set(result["object_ref"]), {
+                "object_type", "object_id", "schema_version", "sha256",
+            })
+            self.assertEqual(result["object_ref"]["object_type"], "DataAnalysisArtifact")
+            self.assertEqual(result["object_ref"]["sha256"], hashlib.sha256(original).hexdigest())
+            self.assertEqual(Path(result["resolved_structure_path"]).read_bytes(), original)
+            self.assertEqual(len(api.registrations), 1)
+            self.assertEqual(len(api.intake_ids), 1)
+            record = api.read_artifact_record(data_analysis_root, result["object_ref"]["object_id"])
+            self.assertEqual(record["sha256"], result["object_ref"]["sha256"])
+            self.assertEqual(record["source_class"], "other")
+            self.assertEqual(Path(api.resolve_artifact_path(
+                data_analysis_root, result["object_ref"]["object_id"],
+            )).read_bytes(), original)
+            self.assertTrue(Path(result["handoff_path"]).is_file())
+            pipeline.close()
+
     def test_generate_models_blocks_cross_run_approval_before_adapters_builder_or_artifacts(self):
         from pipeline_contracts.scientific_planning.bundle import canonical_sha256
 
