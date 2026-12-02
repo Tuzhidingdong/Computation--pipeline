@@ -185,7 +185,10 @@ def _candidate_validator_step_output(step, result, attempt_root):
         },
     }
 
-def _registry_operation_runner(registry, model_recipe, calculator_bindings):
+def _registry_operation_runner(
+    registry, model_recipe, calculator_bindings, structure_plugin_registry=None,
+    structure_artifact_registrar=None, handoffs=None,
+):
     def run(step, resolved_inputs, attempt_root):
         arguments = dict(step.get("parameters") or {})
         for input_name, record in resolved_inputs.items():
@@ -205,6 +208,70 @@ def _registry_operation_runner(registry, model_recipe, calculator_bindings):
             arguments["calculator"] = binding["calculator"]
             arguments["calculator_provenance"] = {
                 key: value for key, value in binding.items() if key != "calculator"
+            }
+        if isinstance(step.get("builder_capability_ref"), Mapping):
+            from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
+            from .structure_builder_runtime import invoke_registered_structure_builder
+            selected_registry = structure_plugin_registry or STRUCTURE_PLUGIN_REGISTRY
+            outcome = invoke_registered_structure_builder(
+                model_recipe,
+                {
+                    "step_id": step["step_id"],
+                    "parameters": arguments,
+                    "builder_capability_ref": step["builder_capability_ref"],
+                },
+                output_dir=attempt_root,
+                registry=selected_registry,
+            )
+            output_bindings = step.get("output_bindings") or []
+            if len(output_bindings) != 1 or not isinstance(output_bindings[0], Mapping):
+                raise ConstructionStepError(
+                    "STRUCTURE_BUILDER_OUTPUT_CONTRACT_INVALID",
+                    f"{step['step_id']}: registry Builder dispatch currently requires one explicit typed output binding.",
+                )
+            output_binding = output_bindings[0]
+            artifact = outcome["artifact"]
+            if output_binding.get("format_id") != artifact.format_id:
+                raise ConstructionStepError(
+                    "STRUCTURE_BUILDER_FORMAT_MISMATCH",
+                    f"{step['step_id']}: output binding format does not match the registered Builder format.",
+                )
+            provenance = dict(outcome["builder_result"].get("provenance") or {})
+            provenance.update({
+                "builder_plugin_id": artifact.plugin_id,
+                "builder_capability_id": artifact.capability_id,
+                "builder_capability_version": artifact.capability_version,
+                "builder_implementation_sha256": artifact.implementation_sha256,
+                "builder_parameter_schema_sha256": outcome["builder_capability_ref"]["parameter_schema_sha256"],
+                "builder_structure_sha256": artifact.sha256,
+                "independent_readback_status": outcome["validation_report"]["status"],
+            })
+            missing_provenance = [
+                key for key in output_binding.get("provenance_requirements", [])
+                if key not in provenance or provenance[key] in (None, "", [], {})
+            ]
+            if missing_provenance:
+                raise ConstructionStepError(
+                    "OUTPUT_PROVENANCE_MISSING",
+                    f"{step['step_id']}: registry Builder output is missing declared provenance fields {missing_provenance}.",
+                )
+            if isinstance(handoffs, dict):
+                handoffs[step["step_id"]] = {
+                    "artifact": artifact,
+                    "validation_report": outcome["validation_report"],
+                }
+            return {
+                "status": "SUCCEEDED",
+                "outputs": {
+                    output_binding["output_name"]: {
+                        "path": artifact.path,
+                        "data_type": output_binding["data_type"],
+                        "format_id": artifact.format_id,
+                        "schema_version": output_binding["schema_version"],
+                        "candidate_id": f"{step['step_id']}-candidate-001",
+                        "provenance": provenance,
+                    }
+                },
             }
         result = registry.invoke(
             str(step.get("operation_id") or ""), arguments, output_dir=attempt_root
@@ -230,7 +297,9 @@ def _registry_operation_runner(registry, model_recipe, calculator_bindings):
     return run
 
 
-def _public_validator_runner(validators):
+def _public_validator_runner(
+    validators, model_recipe=None, structure_artifact_registrar=None, handoffs=None,
+):
     def validate(binding, output_record, attempt_root):
         operation_id = binding.get("validator_operation_id")
         validator = getattr(validators, str(operation_id or ""), None)
@@ -270,7 +339,30 @@ def _public_validator_runner(validators):
             request["output_record"] = dict(output_record)
             request.setdefault("structure_path", output_record.get("path"))
             request.setdefault("expected_structure_sha256", output_record.get("sha256"))
-        return validator(request, output_dir=attempt_root)
+        validation = validator(request, output_dir=attempt_root)
+        step_id = (output_record.get("provenance") or {}).get("step_id")
+        if (
+            isinstance(validation, Mapping)
+            and validation.get("status") == "PASS"
+            and structure_artifact_registrar is not None
+            and isinstance(handoffs, Mapping)
+            and step_id in handoffs
+        ):
+            from .structure_builder_runtime import register_structure_artifact
+            handoff = handoffs[step_id]
+            reference = register_structure_artifact(
+                structure_artifact_registrar,
+                handoff["artifact"],
+                validation,
+                {
+                    "project_id": (model_recipe or {}).get("project_id"),
+                    "project_run_id": (model_recipe or {}).get("project_run_id"),
+                    "target_id": (model_recipe or {}).get("target_id"),
+                },
+            )
+            validation = dict(validation)
+            validation["data_analysis_artifact_ref"] = reference
+        return validation
 
     return validate
 
@@ -282,6 +374,8 @@ def execute_model_recipe_v11_dag(
     external_inputs: Mapping[str, Mapping[str, Any]] | None = None,
     calculator_bindings: Mapping[str, Mapping[str, Any]] | None = None,
     retry_failed_steps=(),
+    structure_plugin_registry=None,
+    structure_artifact_registrar=None,
     _test_seams: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Execute a v1.1 DAG through public contracts; _test_seams is test-only."""
@@ -308,8 +402,19 @@ def execute_model_recipe_v11_dag(
             validators = _public_validator_module()
             registry = _public_provider_registry()
             descriptors = registry.operation_descriptors(model_recipe.get("model_type"))
-            operation_runner = _registry_operation_runner(registry, model_recipe, calculator_bindings)
-            validator_runner = _public_validator_runner(validators)
+            handoffs: dict[str, Any] = {}
+            operation_runner = _registry_operation_runner(
+                registry, model_recipe, calculator_bindings,
+                structure_plugin_registry=structure_plugin_registry,
+                structure_artifact_registrar=structure_artifact_registrar,
+                handoffs=handoffs,
+            )
+            validator_runner = _public_validator_runner(
+                validators,
+                model_recipe=model_recipe,
+                structure_artifact_registrar=structure_artifact_registrar,
+                handoffs=handoffs,
+            )
         return orchestrate_model_recipe_dag(
             model_recipe,
             output_dir=output_dir,
