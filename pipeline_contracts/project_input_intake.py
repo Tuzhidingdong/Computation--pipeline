@@ -514,7 +514,7 @@ class ProjectInputIntake:
             }
         elif policy is None:
             policy_result = {
-                "status": "BLOCKED_CAPABILITY",
+                "status": "UNAVAILABLE",
                 "schema_version": "pipeline.next_step_policy/1",
                 "request_mode": self.request_mode,
                 "required_field_paths": [], "missing_external_field_paths": [],
@@ -604,11 +604,13 @@ class ProjectInputIntake:
         policy_status = str(policy_result.get("status") or "").upper()
         next_step_status = policy_status
         if policy_blockers:
-            next_step_status = (
-                "BLOCKED_INFORMATION_GAP_LOOP_UNAVAILABLE"
-                if any(item.get("code") == "INFORMATION_GAP_LOOP_UNAVAILABLE" for item in policy_blockers)
-                else policy_status
-            )
+            codes = {str(item.get("code") or "") for item in policy_blockers}
+            if "INFORMATION_GAP_LOOP_UNAVAILABLE" in codes or "PROJECT_PROFILE_UNAVAILABLE_FOR_INFORMATION_GAP" in codes:
+                next_step_status = "BLOCKED_INFORMATION_GAP_LOOP_UNAVAILABLE"
+            elif "NEXT_STEP_POLICY_UNAVAILABLE" in codes:
+                next_step_status = "BLOCKED_POLICY_UNAVAILABLE"
+            else:
+                next_step_status = "BLOCKED_TECHNICAL"
         return {
             "planner_result": planner_result,
             "profile_result": self._profile_summary(profile_result),
@@ -1150,11 +1152,38 @@ class ProjectInputIntake:
             structure_sha256=structure_sha, structure_ref=structure_ref,
             structure_locator=structure_locator, target_id=target_id,
         )
-        _write_json(run_root / "planning_input.json", planning_input)
-        from .scientific_planning.model_recipe_planner import plan_model_recipe_from_context
-        planner_result = plan_model_recipe_from_context(planning_input, target_id=target_id)
-        _write_json(run_root / "model_recipe_planner_result.json", planner_result)
-        next_status = self._next_step_status(planner_result)
+        planning_input_sha = _write_json(run_root / "planning_input.json", planning_input)
+        frontier = self._advance_planning_frontier(
+            planning_input=planning_input,
+            project_id=project_id,
+            run_id=run_id,
+            target_id=target_id,
+            run_root=run_root,
+        )
+        planner_result = dict(frontier["planner_result"])
+        planner_sha = _write_json(run_root / "model_recipe_planner_result.json", planner_result)
+        profile_summary = dict(frontier["profile_result"])
+        profile_sha = str(frontier["profile_sha256"])
+        profile_summary_path = run_root / "project_profile_resolution.json"
+        profile_summary_sha = _write_json(profile_summary_path, profile_summary)
+        policy_result = dict(frontier["next_step_policy_result"])
+        policy_path = run_root / "next_step_policy_result.json"
+        policy_sha = _write_json(policy_path, policy_result)
+        information_gap_result = frontier.get("information_gap_result")
+        information_gap_summary = None
+        if isinstance(information_gap_result, Mapping):
+            gap_path = run_root / "information_gap_result.json"
+            gap_sha = _write_json(gap_path, information_gap_result)
+            information_gap_summary = {
+                "result_path": gap_path.name,
+                "result_sha256": gap_sha,
+                "status": information_gap_result.get("replan_status") or information_gap_result.get("status"),
+                "session_id": information_gap_result.get("session_id"),
+                "pending_question_count": len(information_gap_result.get("pending_questions") or []),
+                "answered_question_count": len(information_gap_result.get("answered_questions") or []),
+            }
+        frontier_blockers = deepcopy(frontier.get("planner_blockers") or []) + deepcopy(frontier.get("policy_blockers") or [])
+        next_status = str(frontier["next_step_status"])
         receipt = {
             "schema_version": SCHEMA_VERSION, "status": "COMPLETED",
             "intake_id": intake_id, "mode": mode, "project_id": project_id,
@@ -1184,10 +1213,24 @@ class ProjectInputIntake:
             } if package is not None else None),
             "planning": {
                 "planning_input_path": "planning_input.json",
-                "planning_input_sha256": _sha_file(run_root / "planning_input.json"),
+                "planning_input_sha256": planning_input_sha,
                 "planner_result_path": "model_recipe_planner_result.json",
+                "planner_result_sha256": planner_sha,
                 "planner_status": planner_result.get("status"),
+                "profile_resolution_path": profile_summary_path.name,
+                "profile_resolution_sha256": profile_summary_sha,
+                "profile_resolution_status": profile_summary.get("status"),
+                "profile_ref": deepcopy(profile_summary.get("profile_ref")),
+                "profile_sha256": profile_sha,
+                "next_step_policy_path": policy_path.name,
+                "next_step_policy_sha256": policy_sha,
+                "next_step_policy_status": policy_result.get("status"),
+                "request_mode": self.request_mode,
+                "information_gap": information_gap_summary,
+                "user_answer_context_status": frontier.get("user_answer_context_status"),
+                "user_answer_record_ids": deepcopy(frontier.get("user_answer_record_ids") or []),
                 "next_step_status": next_status,
+                "blockers": frontier_blockers,
                 "evidence_gaps": deepcopy(planner_result.get("evidence_gaps") or []),
                 "implementation_gaps": deepcopy(planner_result.get("implementation_gaps") or []),
                 "decision_proposals": deepcopy(planner_result.get("decision_proposals") or []),
@@ -1224,6 +1267,7 @@ class ProjectInputIntake:
             "source_type": "owner_intake",
             "project": {
                 "project_id": project_id, "project_run_id": run_id,
+                "target_id": target_id,
                 "manifest_sha256": manifest_sha256,
                 "source_document_sha256": structure_sha256, "source_type": "owner_intake",
             },
