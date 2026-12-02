@@ -807,23 +807,31 @@ def test_full_same_run_clarification_answer_and_resume_uses_official_user_answer
         assert user_answer_context["records"][0]["record_id"] == "context-user-answer-001"
         return {"status": "PLANNABLE_ONLY", "evidence_gaps": [], "implementation_gaps": []}
 
-    def next_step_policy(**kwargs):
-        seen["policy_planner_result"] = kwargs["planner_result"]
+    from pipeline_contracts.scientific_planning.next_step_policy import (
+        CapabilityReadiness, RunStageState, WorkflowPlan, WorkflowStep,
+    )
+
+    def workflow_plan_adapter(**kwargs):
         return {
-            "status": "WAITING_FOR_NEXT_STEP_INPUT",
-            "scoped_planner_result": kwargs["planner_result"],
-            "required_field_paths": ["model_recipe.construction_steps.parameters.random_seed"],
-            "missing_external_field_paths": ["model_recipe.construction_steps.parameters.random_seed"],
-            "generated_by_pipeline_field_paths": [],
-            "deferred_field_paths": [],
-            "blockers": [],
+            "workflow_plan": WorkflowPlan((
+                WorkflowStep(
+                    "model-recipe-planning", 1,
+                    required_external_inputs=("model_recipe.construction_steps.parameters.random_seed",),
+                    capability=CapabilityReadiness("pipeline.model_recipe_planner", "1.0.0"),
+                ),
+            )),
+            "run_stage_state": RunStageState(
+                project_id=kwargs["project_id"],
+                project_run_id=kwargs["project_run_id"],
+                target_id=kwargs.get("target_id"),
+            ),
         }
 
     selection_result = start_text_project_run(
         pipeline, prompt, project_id="sample-project",
         profile_resolver=profile_resolver,
         information_gap_loop=gap_loop, context_store=context_store,
-        information_gap_policy_adapter=next_step_policy,
+        workflow_plan_adapter=workflow_plan_adapter,
         provider_registry=registry, model_catalog_path=catalog_path,
         planner=planner,
     )
@@ -838,7 +846,7 @@ def test_full_same_run_clarification_answer_and_resume_uses_official_user_answer
         pipeline, run_id,
         profile_resolver=profile_resolver,
         information_gap_loop=gap_loop, context_store=context_store,
-        information_gap_policy_adapter=next_step_policy,
+        workflow_plan_adapter=workflow_plan_adapter,
         provider_registry=registry, model_catalog_path=catalog_path,
         selected_model_candidate_id=selected_candidate_id, planner=planner,
     )
