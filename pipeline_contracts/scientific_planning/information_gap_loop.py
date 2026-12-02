@@ -474,9 +474,22 @@ class InformationGapLoop:
         target = recipe.get("target_definition")
         target = target if isinstance(target, Mapping) else {}
         origin = str(target.get("model_origin") or recipe.get("model_origin") or "").upper()
-        if origin == "SUPPLIED":
-            return True
-        return False
+        if origin != "SUPPLIED":
+            return False
+        refs = recipe.get("input_artifact_refs") or recipe.get("source_artifact_refs") or []
+        if not isinstance(refs, Sequence) or isinstance(refs, (str, bytes)):
+            return False
+        valid_refs = [
+            ref for ref in refs
+            if isinstance(ref, Mapping)
+            and ref.get("object_type") == "DataAnalysisArtifact"
+            and _text(ref.get("object_id"))
+            and _is_sha(ref.get("sha256"))
+        ]
+        # Match Planner behavior: one exact, digest-pinned Artifact is supplied.
+        # A declaration without a bound object, or multiple ambiguous objects,
+        # does not qualify as an existing structure.
+        return len(refs) == 1 and len(valid_refs) == 1
 
     @staticmethod
     def _is_irrelevant_builder_geometry(field_path: str) -> bool:
