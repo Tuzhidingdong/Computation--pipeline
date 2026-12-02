@@ -758,7 +758,7 @@ def test_full_same_run_clarification_answer_and_resume_uses_official_user_answer
         information_gap_policy_adapter=next_step_policy,
         semantic_transport=transport, planner=planner,
     )
-    assert first["status"] == "WAITING_FOR_NEXT_STEP_INPUT"
+    assert first["status"] == "WAITING_FOR_NEXT_STEP_INPUT", first
     assert first["project_run_created"] is True
     run_id = first["project_run_id"]
 
@@ -913,6 +913,7 @@ def test_planner_decision_required_without_gap_rows_never_becomes_ready_or_asks_
     assert any(item["code"] == "NEXT_STEP_POLICY_UNAVAILABLE" for item in result["blockers"])
     assert result["information_gap"] is None
     assert loop.evaluate_calls == 0
-    assert result["scientific_approval"] is False
-    assert result["decision_records_created"] is False
+    assert result["no_scientific_approval"] is True
+    assert result["no_builder_invoked"] is True
+    assert result["no_artifact_registered"] is True
 
