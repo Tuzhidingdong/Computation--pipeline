@@ -628,6 +628,13 @@ class UserSuppliedArtifactRegistration:
     structure_object_ref: Mapping[str, str]
     structure_locator: Mapping[str, Any]
     structure_provenance: Mapping[str, Any]
+    structure_custody_root: str
+    structure_artifact_record_path: str
+    structure_artifact_record_sha256: str
+    structure_validation_report_path: str
+    structure_validation_report_sha256: str
+    structure_binding_path: str
+    structure_binding_sha256: str
 
 
 class UserSuppliedPackage:
@@ -1244,6 +1251,7 @@ class UserSuppliedPackage:
         structure_registrar: Any,
         structure_handoff: Mapping[str, Any],
         structure_target_id: str,
+        structure_custody_root: str | Path,
     ) -> UserSuppliedArtifactRegistration:
         """Register the supplied StructureArtifact through #256 and other files through Data_analysis.
 
@@ -1273,6 +1281,27 @@ class UserSuppliedPackage:
         structure_binding = structure_handoff.get("binding")
         if not all(isinstance(x, Mapping) for x in (structure_artifact, structure_report, structure_binding)):
             raise UserSuppliedPackageError("StructureArtifact handoff is missing its artifact/report/binding record")
+        custody_root_input = Path(structure_custody_root).expanduser()
+        if custody_root_input.is_symlink():
+            raise UserSuppliedPackageError("StructureArtifact custody root must not be a symlink")
+        custody_root = custody_root_input.resolve(strict=True)
+        if not custody_root.is_dir():
+            raise UserSuppliedPackageError("StructureArtifact custody root must be an existing directory")
+        artifact_record_path = str(structure_artifact.get("artifact_record_path") or "")
+        validation_report_path = str(structure_report.get("validation_report_path") or "")
+        binding_path = str(structure_binding.get("binding_path") or "")
+        # Verify all three envelope references are safe files before persisting
+        # the compact references into Workflow tasks for resume-time revalidation.
+        _contained_file(custody_root, artifact_record_path)
+        _contained_file(custody_root, validation_report_path)
+        _contained_file(custody_root, binding_path)
+        artifact_record_sha256 = str(structure_artifact.get("record_sha256") or "")
+        validation_report_sha256 = str(structure_report.get("report_sha256") or "")
+        binding_sha256 = str(structure_binding.get("binding_sha256") or "")
+        if not all(_SHA256.fullmatch(value) for value in (
+            artifact_record_sha256, validation_report_sha256, binding_sha256,
+        )):
+            raise UserSuppliedPackageError("StructureArtifact/report/binding immutable SHA-256 references are incomplete")
         expected_structure_path = str(self.manifest["structure_path"])
         expected_structure = _contained_file(self.package_path, expected_structure_path)
         expected_sha = str(next(
@@ -1409,6 +1438,13 @@ class UserSuppliedPackage:
             structure_object_ref=object_ref,
             structure_locator=locator,
             structure_provenance=provenance,
+            structure_custody_root=str(custody_root),
+            structure_artifact_record_path=artifact_record_path,
+            structure_artifact_record_sha256=artifact_record_sha256,
+            structure_validation_report_path=validation_report_path,
+            structure_validation_report_sha256=validation_report_sha256,
+            structure_binding_path=binding_path,
+            structure_binding_sha256=binding_sha256,
         )
 
     def build_workflow(
@@ -1493,6 +1529,13 @@ class UserSuppliedPackage:
                 "structure_source_artifact_id": provenance["structure_artifact_id"],
                 "structure_validation_report_sha256": provenance["validation_report_sha256"],
                 "structure_binding_sha256": provenance["binding_sha256"],
+                "structure_custody_root": artifact_registration.structure_custody_root,
+                "structure_artifact_record_path": artifact_registration.structure_artifact_record_path,
+                "structure_artifact_record_sha256": artifact_registration.structure_artifact_record_sha256,
+                "structure_validation_report_path": artifact_registration.structure_validation_report_path,
+                "structure_validation_report_sha256": artifact_registration.structure_validation_report_sha256,
+                "structure_binding_path": artifact_registration.structure_binding_path,
+                "structure_binding_sha256": artifact_registration.structure_binding_sha256,
                 "structure_object_ref": structure_object_ref,
                 "structure_locator": structure_locator,
                 "structure_provenance": structure_provenance,
