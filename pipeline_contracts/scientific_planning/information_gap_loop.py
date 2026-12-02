@@ -575,16 +575,17 @@ class InformationGapLoop:
         answer_records: list[dict[str, Any]] = []
         stale_answers: list[dict[str, Any]] = []
         context_error = None
-        if self.context_store is None and needs_answer_context:
+        if needs_answer_context and self.context_store is None:
             context_error = "Scientific Context Store is not injected; questions cannot be collected safely."
-        try:
-            answer_records, stale_answers = self._context_answers(
-                project_id=project_id, project_run_id=project_run_id,
-                target_id=target_id, field_paths=field_paths or None,
-                dependencies=dependencies,
-            )
-        except Exception as exc:
-            context_error = f"{type(exc).__name__}: {exc}"
+        elif needs_answer_context:
+            try:
+                answer_records, stale_answers = self._context_answers(
+                    project_id=project_id, project_run_id=project_run_id,
+                    target_id=target_id, field_paths=field_paths or None,
+                    dependencies=dependencies,
+                )
+            except Exception as exc:
+                context_error = f"{type(exc).__name__}: {exc}"
         candidates = self._field_candidates(
             planning_input, profile_value, profile_sha.lower(), target_id,
             evidence_index, answer_records,
