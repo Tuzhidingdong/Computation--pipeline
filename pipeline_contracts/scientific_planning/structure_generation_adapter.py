@@ -691,7 +691,12 @@ def _preflight(
             }]
         planned.append({
             "step_id": step_id, "operation": operation, "operation_id": operation,
-            "capability": capability, "builder_id": raw_step.get("builder_id") or operation,
+            "capability": capability,
+            "builder_id": (
+                str(route.get("provider") or "ase_structure_loader")
+                if operation == "load_structure_model"
+                else raw_step.get("builder_id") or operation
+            ),
             "arguments": dict(args), "inputs": list(raw_step.get("inputs") or []),
             "expected_artifacts": list(raw_step.get("expected_artifacts") or []),
             "route": {
