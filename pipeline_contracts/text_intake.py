@@ -275,6 +275,7 @@ def _call_with_supported_kwargs(callback: Callable[..., Any], values: Mapping[st
 def _resolve_project_profile(
     pipeline, run_id: str, project_id: str, run_root: Path, *,
     explicit_profile_path=None, resolver=None, context_store=None,
+    project_profile_adapter=None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     callback = resolver or _load_default_profile_resolver()
     if callback is None:
@@ -291,6 +292,8 @@ def _resolve_project_profile(
             "explicit_profile_path": str(explicit_profile_path) if explicit_profile_path else None,
             "supplied_profile": None,
             "context_store": context_store,
+            "required_fields": (),
+            "project_profile_adapter": project_profile_adapter,
         })
     except Exception as exc:
         return ({"status": "FAILED", "profile": None, "profile_ref": None}, [{
@@ -322,10 +325,19 @@ def _resolve_project_profile(
                 "code": "PROJECT_PROFILE_INVALID",
                 "message": "FOUND Project Profile reference has no verifiable 64-character digest.",
             }])
+        for scope_key, expected in (("project_id", project_id), ("project_run_id", run_id)):
+            actual = profile_ref.get(scope_key)
+            if actual is not None and str(actual) != expected:
+                return ({"status": "STALE", "profile": None, "profile_ref": None}, [{
+                    "code": "PROJECT_PROFILE_STALE",
+                    "message": f"Project Profile reference {scope_key} does not match this exact Project Run.",
+                }])
         resolved["profile"] = dict(profile)
         resolved["profile_ref"] = dict(profile_ref)
+        resolved["clarification_request"] = deepcopy(resolved.get("clarification_request"))
         _write_atomic(run_root / "text_intake" / "resolved_project_profile.json", {
             "profile": dict(profile), "profile_ref": dict(profile_ref),
+            "clarification_request": deepcopy(resolved.get("clarification_request")),
         }, immutable=True)
         return resolved, []
     code = {
@@ -341,6 +353,7 @@ def _resolve_project_profile(
         "missing_required_fields": deepcopy(resolved.get("missing_required_fields") or []),
         "diagnostics": deepcopy(resolved.get("diagnostics") or []),
         "blockers": deepcopy(resolved.get("blockers") or []),
+        "clarification_request": deepcopy(resolved.get("clarification_request")),
     }]
 
 
