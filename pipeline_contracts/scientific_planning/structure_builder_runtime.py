@@ -193,8 +193,12 @@ def select_structure_builder(
     accepted: list[dict[str, Any]] = []
     rejected: list[str] = []
     for row in scope:
+        properties = row["parameter_schema"].get("properties") or {}
+        candidate_parameters = {
+            key: value for key, value in parameters.items() if key in properties
+        }
         errors = sorted(
-            jsonschema.Draft202012Validator(row["parameter_schema"]).iter_errors(dict(parameters)),
+            jsonschema.Draft202012Validator(row["parameter_schema"]).iter_errors(candidate_parameters),
             key=lambda error: (list(error.absolute_path), error.message),
         )
         if errors:
