@@ -62,6 +62,25 @@ def _project_cli(args) -> int:
         if args.project_action == "start":
             result = pipeline.start_docx(args.docx_file, project_id=args.project_id,
                                          compiler=args.compiler, plan_version=args.plan_version)
+        elif args.project_action == "start-text":
+            from .text_intake import load_callable_spec
+            text_value = (
+                Path(args.text_file).expanduser().resolve(strict=True).read_text(encoding="utf-8")
+                if args.text_file else args.text
+            )
+            result = pipeline.start_text(
+                text_value, project_id=args.project_id, submitted_by=args.submitted_by,
+                profile_path=args.project_profile,
+                profile_resolver=load_callable_spec(args.profile_resolver),
+                user_answer_context_adapter=load_callable_spec(args.user_answer_context_adapter),
+            )
+        elif args.project_action == "resume-text":
+            from .text_intake import load_callable_spec
+            result = pipeline.resume_text(
+                args.project_run_id, profile_path=args.project_profile,
+                profile_resolver=load_callable_spec(args.profile_resolver),
+                user_answer_context_adapter=load_callable_spec(args.user_answer_context_adapter),
+            )
         elif args.project_action == "start-resolved":
             result = pipeline.start_from_resolved_manifest(
                 args.resolved_manifest_file,
@@ -394,6 +413,30 @@ def main(argv=None):
     p.add_argument("--compiler",choices=["generic","corr_dft_v4_1"],default="corr_dft_v4_1")
     p.add_argument("--plan-version"); p.add_argument("--state-db",required=True)
     p.add_argument("--output-root",required=True)
+    p=project_sub.add_parser(
+        "start-text",
+        help="retain exact UTF-8 user text and start a Project Run through SemanticIntent",
+    )
+    text_source = p.add_mutually_exclusive_group(required=True)
+    text_source.add_argument("--text", help="exact user text as one shell-quoted argument")
+    text_source.add_argument("--text-file", help="path to a UTF-8 text file; bytes are retained and SHA-256 verified")
+    p.add_argument("--project-id", required=True)
+    p.add_argument("--submitted-by", help="optional user-supplied identity label; not an approval")
+    p.add_argument("--project-profile", help="explicit Project Profile path passed to the injected resolver")
+    p.add_argument("--profile-resolver", help="optional module:function implementing the #278 public resolver contract")
+    p.add_argument("--user-answer-context-adapter", help="optional module:function implementing the #279 USER_ANSWER context adapter")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
+    p=project_sub.add_parser(
+        "resume-text",
+        help="resume text-originated planning in an existing Project Run without creating another Run",
+    )
+    p.add_argument("project_run_id")
+    p.add_argument("--project-profile", help="explicit Project Profile path passed to the injected resolver")
+    p.add_argument("--profile-resolver", help="optional module:function implementing the #278 public resolver contract")
+    p.add_argument("--user-answer-context-adapter", help="optional module:function implementing the #279 USER_ANSWER context adapter")
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--output-root", required=True)
     p=project_sub.add_parser(
         "start-resolved",
         help="create an immutable Project Run from a verified resolved Manifest, its parent Manifest and Frozen DOCX",

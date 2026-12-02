@@ -1,0 +1,817 @@
+"""Provenance-preserving natural-language Project intake.
+
+The service owns intake and orchestration only. Semantic extraction is delegated to
+the existing SemanticIntent frontend; profile and USER_ANSWER resolution are injected
+through their parallel public contracts. This module never invokes a Builder.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+from datetime import datetime, timezone
+import hashlib
+import importlib
+import inspect
+import json
+from pathlib import Path
+import re
+import shutil
+import uuid
+from typing import Any, Callable, Mapping
+
+TEXT_INTAKE_SCHEMA_VERSION = "pipeline.user_request_provenance/1"
+_USER_TEXT_FILE = "user-request.txt"
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _canonical_sha256(value: Any) -> str:
+    from .scientific_planning.bundle import canonical_sha256
+    return canonical_sha256(value)
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _json_bytes(value: Any) -> bytes:
+    return (json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False) + "\n").encode("utf-8")
+
+
+def _write_atomic(path: Path, value: Any, *, immutable: bool = False) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = _json_bytes(value)
+    if immutable and path.exists():
+        if path.read_bytes() != data:
+            raise ValueError(f"immutable text-intake record already exists with different content: {path.name}")
+        return
+    temporary = path.with_name(path.name + f".{uuid.uuid4().hex}.tmp")
+    try:
+        temporary.write_bytes(data)
+        temporary.replace(path)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+
+def load_callable_spec(spec: str | None):
+    """Load an explicitly configured module:function integration, without importing vendors."""
+    if spec is None or not str(spec).strip():
+        return None
+    module_name, separator, attribute = str(spec).partition(":")
+    if not separator or not module_name.strip() or not attribute.strip():
+        raise ValueError("integration must use module:function syntax")
+    module = importlib.import_module(module_name.strip())
+    callback = getattr(module, attribute.strip(), None)
+    if not callable(callback):
+        raise TypeError(f"configured integration {spec!r} is not callable")
+    return callback
+
+
+def build_user_request_manifest(
+    text: str, *, project_id: str, submitted_by: str | None = None,
+    submitted_at: str | None = None,
+) -> tuple[dict[str, Any], bytes]:
+    """Create a generic Manifest source record bound to exact UTF-8 user text bytes."""
+    if not isinstance(project_id, str) or not project_id.strip():
+        raise ValueError("project_id must be a non-empty string")
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("user text must be a non-empty string")
+    raw = text.encode("utf-8", errors="strict")
+    digest = hashlib.sha256(raw).hexdigest()
+    source_uri = f"user-input://sha256/{digest}"
+    evidence_id = f"user-statement-{digest[:20]}"
+    timestamp = submitted_at or _utc_now()
+    provenance = {
+        "schema_version": TEXT_INTAKE_SCHEMA_VERSION,
+        "project_id": project_id,
+        "project_run_id": None,
+        "scope": {"kind": "PROJECT", "project_id": project_id},
+        "submitted_at": timestamp,
+        "submitted_by": submitted_by,
+        "encoding": "utf-8",
+        "byte_length": len(raw),
+        "content_sha256": digest,
+        "source_uri": source_uri,
+        "source_relative_path": f"source/{_USER_TEXT_FILE}",
+    }
+    manifest = {
+        "schema_version": "1.0.0",
+        "compilation_status": "READY_FOR_REVIEW",
+        "project": {
+            "project_id": project_id,
+            "source_format": "plain_text",
+            "intake_mode": "natural_language",
+        },
+        "source_document": {
+            "file_name": _USER_TEXT_FILE,
+            "size_bytes": len(raw),
+            "sha256": digest,
+            "source_type": "user_statement",
+            "source_uri": source_uri,
+            "compiler": "semantic_intent_frontend",
+        },
+        "user_request_provenance": provenance,
+        "evidence": [{
+            "evidence_id": evidence_id,
+            "source_type": "user_statement",
+            "source_sha256": digest,
+            "source_uri": source_uri,
+            "source": {"record": "user-request-text"},
+            "block_kind": "user_statement",
+        }],
+        "diagnostics": [],
+    }
+    return manifest, raw
+
+
+def validate_user_request_provenance(
+    manifest: Mapping[str, Any], *, project_id: str, project_run_id: str,
+    raw_text: bytes,
+) -> None:
+    """Fail closed unless Manifest, Run identity and exact retained bytes all agree."""
+    if not isinstance(manifest, Mapping):
+        raise ValueError("Manifest is not an object")
+    provenance = manifest.get("user_request_provenance")
+    source = manifest.get("source_document")
+    project = manifest.get("project")
+    if not isinstance(provenance, Mapping) or not isinstance(source, Mapping) or not isinstance(project, Mapping):
+        raise ValueError("user-request provenance, source record or Project identity is missing")
+    if provenance.get("schema_version") != TEXT_INTAKE_SCHEMA_VERSION:
+        raise ValueError("unsupported user-request provenance schema")
+    if str(project.get("project_id") or "") != project_id or str(provenance.get("project_id") or "") != project_id:
+        raise ValueError("user-request provenance belongs to a different Project")
+    if str(provenance.get("project_run_id") or "") != project_run_id:
+        raise ValueError("user-request provenance belongs to a different Project Run")
+    if str(provenance.get("scope", {}).get("kind") if isinstance(provenance.get("scope"), Mapping) else "") != "PROJECT":
+        raise ValueError("user-request provenance scope is not Project-scoped")
+    if source.get("source_type") != "user_statement" or provenance.get("encoding") != "utf-8":
+        raise ValueError("retained primary source is not a UTF-8 user statement")
+    actual = hashlib.sha256(raw_text).hexdigest()
+    expected = str(provenance.get("content_sha256") or "").lower()
+    if (
+        not _SHA256_RE.fullmatch(expected)
+        or expected != actual
+        or str(source.get("sha256") or "").lower() != actual
+        or provenance.get("byte_length") != len(raw_text)
+        or int(source.get("size_bytes", -1)) != len(raw_text)
+        or str(provenance.get("source_uri") or "") != f"user-input://sha256/{actual}"
+        or str(source.get("source_uri") or "") != f"user-input://sha256/{actual}"
+    ):
+        raise ValueError("retained user text bytes do not match their recorded digest/length/URI")
+
+
+def attach_semantic_intent_to_planning_input(
+    planning_input: Mapping[str, Any], semantic_intent: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Retain the complete typed intent and project only exact quote-backed facts."""
+    if not isinstance(planning_input, Mapping) or not isinstance(semantic_intent, Mapping):
+        raise TypeError("planning_input and semantic_intent must be mappings")
+    from .scientific_planning.semantic_intent_frontend import validate_semantic_intent
+    validate_semantic_intent(semantic_intent)
+    result = deepcopy(dict(planning_input))
+    refs = result.get("evidence_refs")
+    if not isinstance(refs, list):
+        raise ValueError("planning input has no EvidenceRef list")
+    refs_by_id = {
+        str(item.get("evidence_id")): dict(item)
+        for item in refs if isinstance(item, Mapping) and item.get("evidence_id")
+    }
+    if len(refs_by_id) != len(refs):
+        raise ValueError("planning input contains duplicate or malformed EvidenceRef IDs")
+    for ref in semantic_intent.get("source_evidence_refs", []):
+        evidence_id = str(ref.get("evidence_id") or "")
+        if evidence_id not in refs_by_id or _canonical_sha256(refs_by_id[evidence_id]) != _canonical_sha256(ref):
+            raise ValueError("SemanticIntent EvidenceRef is not bound unchanged to this Project Run Manifest")
+    records = result.setdefault("model_requirements", [])
+    if not isinstance(records, list):
+        raise ValueError("planning_input.model_requirements must be an array")
+    provenance = {
+        "semantic_intent_id": semantic_intent.get("intent_id"),
+        "semantic_intent_sha256": semantic_intent.get("intent_sha256"),
+    }
+    for index, fact in enumerate(semantic_intent.get("parameter_projection", {}).get("source_facts", [])):
+        if not isinstance(fact, Mapping):
+            raise ValueError(f"SemanticIntent parameter_source_facts[{index}] is malformed")
+        ids = fact.get("evidence_ids")
+        if not isinstance(ids, list) or not ids or any(str(item) not in refs_by_id for item in ids):
+            raise ValueError(f"SemanticIntent parameter_source_facts[{index}] has unbound EvidenceRefs")
+        if "value" not in fact:
+            raise ValueError(f"SemanticIntent parameter_source_facts[{index}] has no source value")
+        records.append({
+            "record_kind": "semantic_intent_source_fact",
+            "field_path": str(fact.get("field_path") or ""),
+            "value": deepcopy(fact["value"]),
+            "claim_status": "SOURCE_CONFIRMED",
+            "evidence_ids": list(ids),
+            "semantic_intent_provenance": deepcopy(provenance),
+        })
+    unresolved = result.setdefault("unresolved_or_unmapped", [])
+    if not isinstance(unresolved, list):
+        raise ValueError("planning_input.unresolved_or_unmapped must be an array")
+    for item in semantic_intent.get("interpretations", []):
+        unresolved.append({
+            "source_manifest_path": "semantic_intent.interpretations",
+            "raw_value": {
+                "field": item.get("field_path"),
+                "value": deepcopy(item.get("candidate_value")),
+                "status": item.get("status", "CANDIDATE"),
+                "evidence_ids": deepcopy(item.get("evidence_ids") or []),
+            },
+            "reason": "LLM interpretation is a candidate, not a source fact or approval.",
+            "evidence_ids": deepcopy(item.get("evidence_ids") or []),
+        })
+    for key in ("declared_unknowns", "unresolved_slots"):
+        for item in semantic_intent.get(key, []):
+            unresolved.append({
+                "source_manifest_path": f"semantic_intent.{key}",
+                "raw_value": deepcopy(dict(item)),
+                "reason": "SemanticIntent uncertainty is retained without selecting or inventing a value.",
+                "evidence_ids": deepcopy(item.get("evidence_ids") or []),
+            })
+    result["semantic_intent"] = deepcopy(dict(semantic_intent))
+    result["semantic_intent_provenance"] = deepcopy(provenance)
+    return result
+
+
+def _load_default_profile_resolver():
+    try:
+        from .project_profile_resolution import resolve_project_profile_for_run
+        return resolve_project_profile_for_run
+    except (ImportError, AttributeError):
+        return None
+
+
+def _call_with_supported_kwargs(callback: Callable[..., Any], values: Mapping[str, Any]) -> Any:
+    signature = inspect.signature(callback)
+    if any(parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in signature.parameters.values()):
+        return callback(**dict(values))
+    accepted = {key: value for key, value in values.items() if key in signature.parameters}
+    required = [
+        name for name, parameter in signature.parameters.items()
+        if parameter.default is inspect.Parameter.empty
+        and parameter.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+        and name not in accepted
+    ]
+    if required:
+        raise TypeError(f"injected adapter requires unsupported arguments: {', '.join(required)}")
+    return callback(**accepted)
+
+
+def _resolve_project_profile(
+    pipeline, run_id: str, project_id: str, run_root: Path, *,
+    explicit_profile_path=None, resolver=None, context_store=None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    callback = resolver or _load_default_profile_resolver()
+    if callback is None:
+        return ({"status": "UNAVAILABLE", "profile": None, "profile_ref": None}, [{
+            "code": "PROJECT_PROFILE_RESOLVER_UNAVAILABLE",
+            "message": "The #278 Project Profile resolver is not installed or injected; no template/default profile was selected.",
+        }])
+    try:
+        result = _call_with_supported_kwargs(callback, {
+            "project_id": project_id,
+            "project_run_id": run_id,
+            "project_root": str(pipeline.output_root),
+            "run_root": str(run_root),
+            "explicit_profile_path": str(explicit_profile_path) if explicit_profile_path else None,
+            "supplied_profile": None,
+            "context_store": context_store,
+        })
+    except Exception as exc:
+        return ({"status": "FAILED", "profile": None, "profile_ref": None}, [{
+            "code": "PROJECT_PROFILE_RESOLUTION_FAILED",
+            "message": f"{type(exc).__name__}: the injected Project Profile resolver failed.",
+        }])
+    if not isinstance(result, Mapping):
+        return ({"status": "INVALID", "profile": None, "profile_ref": None}, [{
+            "code": "PROJECT_PROFILE_RESOLVER_INVALID_OUTPUT",
+            "message": "Project Profile resolver did not return a mapping.",
+        }])
+    resolved = deepcopy(dict(result))
+    status = str(resolved.get("status") or "INVALID").upper()
+    resolved["status"] = status
+    if status == "FOUND":
+        profile = resolved.get("profile")
+        profile_ref = resolved.get("profile_ref")
+        if not isinstance(profile, Mapping) or not isinstance(profile_ref, Mapping):
+            return ({"status": "INVALID", "profile": None, "profile_ref": None}, [{
+                "code": "PROJECT_PROFILE_INVALID",
+                "message": "FOUND Project Profile result must contain both a profile mapping and its verified profile_ref.",
+            }])
+        digest_candidates = [
+            profile_ref.get(key) for key in
+            ("canonical_sha256", "profile_sha256", "sha256", "digest")
+        ]
+        if not any(isinstance(item, str) and _SHA256_RE.fullmatch(item.lower()) for item in digest_candidates):
+            return ({"status": "INVALID", "profile": None, "profile_ref": None}, [{
+                "code": "PROJECT_PROFILE_INVALID",
+                "message": "FOUND Project Profile reference has no verifiable 64-character digest.",
+            }])
+        resolved["profile"] = dict(profile)
+        resolved["profile_ref"] = dict(profile_ref)
+        _write_atomic(run_root / "text_intake" / "resolved_project_profile.json", {
+            "profile": dict(profile), "profile_ref": dict(profile_ref),
+        }, immutable=True)
+        return resolved, []
+    code = {
+        "MISSING": "PROJECT_PROFILE_MISSING",
+        "CONFLICT": "PROJECT_PROFILE_CONFLICT",
+        "INVALID": "PROJECT_PROFILE_INVALID",
+        "STALE": "PROJECT_PROFILE_STALE",
+        "UNAVAILABLE": "PROJECT_PROFILE_RESOLVER_UNAVAILABLE",
+    }.get(status, "PROJECT_PROFILE_RESOLUTION_BLOCKED")
+    return resolved, [{
+        "code": code,
+        "message": "Project Profile was not resolved; no profile value was inferred or borrowed.",
+        "missing_required_fields": deepcopy(resolved.get("missing_required_fields") or []),
+        "diagnostics": deepcopy(resolved.get("diagnostics") or []),
+        "blockers": deepcopy(resolved.get("blockers") or []),
+    }]
+
+
+def _resolve_user_answer_context(
+    adapter, *, project_id: str, run_id: str, planning_input: Mapping[str, Any],
+    planning_input_sha256: str, context_store=None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    if adapter is None:
+        return ({"status": "UNAVAILABLE"}, [{
+            "code": "CLARIFICATION_ADAPTER_UNAVAILABLE",
+            "message": "The #279 USER_ANSWER context adapter is not installed or injected; no duplicate question was generated.",
+        }])
+    try:
+        raw = _call_with_supported_kwargs(adapter, {
+            "project_id": project_id,
+            "project_run_id": run_id,
+            "run_id": run_id,
+            "target_id": None,
+            "planning_input": deepcopy(dict(planning_input)),
+            "planning_input_sha256": planning_input_sha256,
+            "context_store": context_store,
+        })
+    except Exception as exc:
+        return ({"status": "FAILED"}, [{
+            "code": "CLARIFICATION_ADAPTER_FAILED",
+            "message": f"{type(exc).__name__}: the USER_ANSWER context adapter failed.",
+        }])
+    if not isinstance(raw, Mapping):
+        return ({"status": "INVALID"}, [{
+            "code": "USER_ANSWER_CONTEXT_INVALID",
+            "message": "USER_ANSWER context adapter did not return a mapping.",
+        }])
+    context = deepcopy(dict(raw))
+    status = str(context.get("status") or "INVALID").upper()
+    context["status"] = status
+    if status in {"READY", "AVAILABLE", "FOUND", "EMPTY", "NO_ACTIVE_ANSWERS"}:
+        if (
+            context.get("schema") != "pipeline.user_answer_context"
+            or context.get("schema_version") != 1
+            or str(context.get("project_id") or "") != project_id
+            or str(context.get("run_id") or "") != run_id
+            or str(context.get("parent_planning_input_digest") or "").lower() != planning_input_sha256.lower()
+            or not isinstance(context.get("dependency_fingerprints"), Mapping)
+            or not isinstance(context.get("records"), list)
+        ):
+            return ({"status": "INVALID"}, [{
+                "code": "USER_ANSWER_CONTEXT_INVALID",
+                "message": "USER_ANSWER context scope, schema, parent digest or records do not match this exact Project Run planning input.",
+            }])
+        return context, []
+    return context, [{
+        "code": {
+            "MISSING": "USER_ANSWER_CONTEXT_MISSING",
+            "CONFLICT": "USER_ANSWER_CONTEXT_CONFLICT",
+            "STALE": "USER_ANSWER_CONTEXT_STALE",
+            "INVALID": "USER_ANSWER_CONTEXT_INVALID",
+            "UNAVAILABLE": "CLARIFICATION_ADAPTER_UNAVAILABLE",
+        }.get(status, "CLARIFICATION_CONTEXT_BLOCKED"),
+        "message": "The clarification context is not safely usable for this planning pass; no answer was promoted or selected.",
+        "diagnostics": deepcopy(context.get("diagnostics") or []),
+        "blockers": deepcopy(context.get("blockers") or []),
+    }]
+
+
+def _read_verified_text_run(pipeline, run_id: str) -> dict[str, Any]:
+    info = pipeline.lifecycle.run_info(run_id)
+    project_id = str(info.get("project_id") or "")
+    run_root = pipeline._run_root(run_id).resolve(strict=True)
+    stages = pipeline.lifecycle.stages(run_id)
+    ingest = next((item for item in stages if item.get("stage") == "DOCX_INGEST"), None)
+    outputs = (ingest or {}).get("outputs") or {}
+    source_value = outputs.get("source_user_text")
+    if not isinstance(source_value, str) or not source_value:
+        raise ValueError("Project Run does not retain a source_user_text input")
+    source_path = Path(source_value).expanduser().resolve(strict=True)
+    if source_path.is_symlink() or not source_path.is_file():
+        raise ValueError("retained user text is not a regular file")
+    try:
+        source_path.relative_to(run_root)
+    except ValueError as exc:
+        raise ValueError("retained user text escapes the Project Run root") from exc
+    raw = source_path.read_bytes()
+    validate_user_request_provenance(
+        info["manifest"], project_id=project_id, project_run_id=run_id, raw_text=raw,
+    )
+    if str(outputs.get("source_sha256") or "").lower() != hashlib.sha256(raw).hexdigest():
+        raise ValueError("DOCX_INGEST source SHA-256 does not match retained user text")
+    text_value = raw.decode("utf-8", errors="strict")
+    return {
+        "project_id": project_id, "run_id": run_id, "run_root": run_root,
+        "manifest": deepcopy(info["manifest"]), "source_path": source_path,
+        "raw": raw, "text": text_value, "source_sha256": hashlib.sha256(raw).hexdigest(),
+    }
+
+
+def _base_planning_input(run: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
+    from .scientific_planning.manifest_adapter import adapt_manifest_for_scientific_planning
+    manifest_path = Path(run["run_root"]) / "manifest.json"
+    manifest_sha = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+    planning_input = adapt_manifest_for_scientific_planning(
+        run["manifest"], project_id=run["project_id"], project_run_id=run["run_id"],
+        manifest_sha256=manifest_sha,
+    )
+    provenance = planning_input.get("provenance") or {}
+    if (
+        planning_input.get("schema_version") != "manifest-planning-input/v1"
+        or str((planning_input.get("project") or {}).get("project_id") or "") != run["project_id"]
+        or str((planning_input.get("project") or {}).get("project_run_id") or "") != run["run_id"]
+        or str(provenance.get("source_type") or "") != "user_statement"
+        or str(provenance.get("source_document_sha256") or "").lower() != run["source_sha256"]
+    ):
+        raise ValueError("Manifest adapter returned planning input with mismatched Project/Run/source identity")
+    return planning_input, manifest_sha
+
+
+def _persist_attempt(run_root: Path, attempt: Mapping[str, Any]) -> None:
+    attempts = run_root / "text_intake" / "attempts"
+    attempt_id = str(attempt["attempt_id"])
+    _write_atomic(attempts / f"{attempt_id}.json", dict(attempt), immutable=True)
+    _write_atomic(run_root / "text_intake" / "latest_result.json", dict(attempt))
+
+
+def _process_text_run(
+    pipeline, run_id: str, *, explicit_profile_path=None, profile_resolver=None,
+    user_answer_context_adapter=None, context_store=None, semantic_transport=None,
+    planner=None,
+) -> dict[str, Any]:
+    from .scientific_planning.semantic_intent_frontend import (
+        compile_semantic_intent, validate_semantic_intent,
+    )
+
+    run = _read_verified_text_run(pipeline, run_id)
+    run_root = run["run_root"]
+    text_dir = run_root / "text_intake"
+    text_dir.mkdir(parents=True, exist_ok=True)
+    blockers: list[dict[str, Any]] = []
+    profile_result, profile_blockers = _resolve_project_profile(
+        pipeline, run_id, run["project_id"], run_root,
+        explicit_profile_path=explicit_profile_path,
+        resolver=profile_resolver, context_store=context_store,
+    )
+    blockers.extend(profile_blockers)
+
+    planning_input, manifest_sha = _base_planning_input(run)
+    semantic_path = text_dir / "semantic_intent.json"
+    semantic_result = None
+    semantic_intent = None
+    if semantic_path.is_file():
+        try:
+            semantic_intent = json.loads(semantic_path.read_text(encoding="utf-8"))
+            validate_semantic_intent(semantic_intent)
+            expected_ref = next(
+                ref for ref in planning_input["evidence_refs"]
+                if ref.get("evidence_id") == f"user-statement-{run['source_sha256'][:20]}"
+            )
+            if expected_ref not in semantic_intent.get("source_evidence_refs", []):
+                raise ValueError("saved SemanticIntent does not bind this Run's exact user statement EvidenceRef")
+            semantic_result = {
+                "status": semantic_intent.get("status"), "intent": semantic_intent,
+                "blockers": [], "provider": semantic_intent.get("provider") or {},
+                "details": {"reused_saved_semantic_intent": True},
+            }
+        except Exception as exc:
+            blockers.append({
+                "code": "SEMANTIC_INTENT_PROVENANCE_INVALID",
+                "message": f"{type(exc).__name__}: saved SemanticIntent failed validation against this exact Project Run.",
+            })
+    if semantic_result is None and not any(item["code"] == "SEMANTIC_INTENT_PROVENANCE_INVALID" for item in blockers):
+        user_ref = next(
+            (ref for ref in planning_input.get("evidence_refs", [])
+             if ref.get("evidence_id") == f"user-statement-{run['source_sha256'][:20]}"),
+            None,
+        )
+        if not isinstance(user_ref, Mapping):
+            blockers.append({
+                "code": "SEMANTIC_INTENT_PROVENANCE_INVALID",
+                "message": "Manifest adapter did not produce the user statement's source-bound EvidenceRef.",
+            })
+        else:
+            semantic_result = compile_semantic_intent(
+                [{"evidence_ref": dict(user_ref), "excerpt": run["text"]}],
+                intent_request=run["text"], transport=semantic_transport,
+            )
+            blockers.extend(deepcopy(semantic_result.get("blockers") or []))
+            semantic_intent = semantic_result.get("intent")
+            if isinstance(semantic_intent, Mapping):
+                try:
+                    validate_semantic_intent(semantic_intent)
+                    _write_atomic(semantic_path, dict(semantic_intent), immutable=True)
+                except Exception as exc:
+                    semantic_intent = None
+                    blockers.append({
+                        "code": "SEMANTIC_INTENT_PROVENANCE_INVALID",
+                        "message": f"{type(exc).__name__}: compiled SemanticIntent failed exact Run validation.",
+                    })
+
+    if isinstance(semantic_intent, Mapping):
+        try:
+            planning_input = attach_semantic_intent_to_planning_input(planning_input, semantic_intent)
+            _write_atomic(text_dir / "manifest_planning_input.json", planning_input, immutable=True)
+        except Exception as exc:
+            planning_input = None
+            blockers.append({
+                "code": "MANIFEST_PLANNING_INPUT_INVALID",
+                "message": f"{type(exc).__name__}: SemanticIntent could not be mapped losslessly into the Run-scoped planning input.",
+            })
+    else:
+        # Keep the source-only planning input for diagnostics; no Planner call occurs without a typed intent.
+        _write_atomic(text_dir / "manifest_planning_input.source_only.json", planning_input, immutable=True)
+
+    user_answer_context = {"status": "NOT_READY"}
+    user_answer_blockers = []
+    if isinstance(planning_input, Mapping) and isinstance(semantic_intent, Mapping):
+        planning_input_sha = _canonical_sha256(planning_input)
+        user_answer_context, user_answer_blockers = _resolve_user_answer_context(
+            user_answer_context_adapter,
+            project_id=run["project_id"], run_id=run_id,
+            planning_input=planning_input, planning_input_sha256=planning_input_sha,
+            context_store=context_store,
+        )
+    else:
+        planning_input_sha = _canonical_sha256(planning_input)
+        if user_answer_context_adapter is None:
+            user_answer_blockers = [{
+                "code": "CLARIFICATION_ADAPTER_UNAVAILABLE",
+                "message": "The #279 USER_ANSWER context adapter is not installed or injected; no question was generated before semantic intake was ready.",
+            }]
+        else:
+            user_answer_blockers = [{
+                "code": "CLARIFICATION_CONTEXT_PENDING_SEMANTIC_INTENT",
+                "message": "USER_ANSWER context is deferred until a valid SemanticIntent exists for this Run.",
+            }]
+    blockers.extend(user_answer_blockers)
+
+    planner_result = None
+    if isinstance(planning_input, Mapping) and isinstance(semantic_intent, Mapping):
+        try:
+            planner_callback = planner
+            if planner_callback is None:
+                from .scientific_planning.model_recipe_planner import plan_model_recipe_from_context
+                planner_callback = plan_model_recipe_from_context
+            signature = inspect.signature(planner_callback)
+            planner_kwargs = {}
+            if "semantic_intent" in signature.parameters:
+                planner_kwargs["semantic_intent"] = deepcopy(dict(semantic_intent))
+            if "user_answer_context" in signature.parameters:
+                if user_answer_context.get("status") in {"READY", "AVAILABLE", "FOUND", "EMPTY", "NO_ACTIVE_ANSWERS"}:
+                    planner_kwargs["user_answer_context"] = deepcopy(user_answer_context)
+            elif user_answer_context.get("records"):
+                blockers.append({
+                    "code": "PLANNER_USER_ANSWER_CONTEXT_UNSUPPORTED",
+                    "message": "The active Planner version cannot yet consume the verified USER_ANSWER context; no answers were reclassified or applied.",
+                })
+            planner_result = planner_callback(planning_input, **planner_kwargs)
+            if not isinstance(planner_result, Mapping):
+                raise TypeError("ModelRecipe Planner did not return a mapping")
+            planner_result = deepcopy(dict(planner_result))
+            gaps = list(planner_result.get("evidence_gaps") or []) + list(planner_result.get("implementation_gaps") or [])
+            if any(
+                isinstance(item, Mapping) and item.get("code") == "PLANNING_INPUT_IDENTITY_INCOMPLETE"
+                for item in gaps
+            ):
+                blockers.append({
+                    "code": "MODEL_RECIPE_PLANNER_SOURCE_TYPE_UNSUPPORTED",
+                    "message": "The active Planner does not yet accept the primary user_statement source type; refusing to relabel the prompt as a document.",
+                })
+            _write_atomic(text_dir / "model_recipe_planning_result.latest.json", planner_result)
+        except Exception as exc:
+            blockers.append({
+                "code": "MODEL_RECIPE_PLANNER_FAILED",
+                "message": f"{type(exc).__name__}: source-neutral ModelRecipe planning failed closed.",
+            })
+
+    attempt = {
+        "schema_version": TEXT_INTAKE_SCHEMA_VERSION,
+        "attempt_id": uuid.uuid4().hex,
+        "project_id": run["project_id"],
+        "project_run_id": run_id,
+        "user_request_provenance": deepcopy(run["manifest"]["user_request_provenance"]),
+        "manifest_sha256": manifest_sha,
+        "semantic_intent_status": semantic_result.get("status") if isinstance(semantic_result, Mapping) else "NOT_RUN",
+        "semantic_intent_id": semantic_intent.get("intent_id") if isinstance(semantic_intent, Mapping) else None,
+        "semantic_intent_sha256": semantic_intent.get("intent_sha256") if isinstance(semantic_intent, Mapping) else None,
+        "provider": deepcopy((semantic_result or {}).get("provider") or {}) if isinstance(semantic_result, Mapping) else {},
+        "project_profile_resolution": {
+            "status": profile_result.get("status"),
+            "profile_ref": deepcopy(profile_result.get("profile_ref")),
+            "missing_required_fields": deepcopy(profile_result.get("missing_required_fields") or []),
+        },
+        "planning_input_sha256": planning_input_sha,
+        "user_answer_context_status": user_answer_context.get("status"),
+        "model_recipe_planner_status": planner_result.get("status") if isinstance(planner_result, Mapping) else "NOT_RUN",
+        "model_recipe_planner_result": deepcopy(planner_result),
+        "blockers": blockers,
+        "scientific_approval": False,
+        "decision_records_created": False,
+        "builder_invoked": False,
+        "artifact_registered": False,
+        "workflow_created": False,
+        "calculation_plan_created": False,
+    }
+    _persist_attempt(run_root, attempt)
+    status = "BLOCKED" if blockers else str(attempt["model_recipe_planner_status"] or "PLANNABLE_ONLY")
+    return {
+        "status": status,
+        "project_id": run["project_id"],
+        "project_run_id": run_id,
+        "source_type": "user_statement",
+        "source_sha256": run["source_sha256"],
+        "source_path": str(run["source_path"]),
+        "semantic_intent_status": attempt["semantic_intent_status"],
+        "semantic_intent_id": attempt["semantic_intent_id"],
+        "semantic_intent_sha256": attempt["semantic_intent_sha256"],
+        "project_profile_status": profile_result.get("status"),
+        "user_answer_context_status": user_answer_context.get("status"),
+        "planning_input_sha256": planning_input_sha,
+        "planning_status": attempt["model_recipe_planner_status"],
+        "planner_result": deepcopy(planner_result),
+        "blockers": deepcopy(blockers),
+        "no_builder_invoked": True,
+        "no_artifact_registered": True,
+        "no_scientific_approval": True,
+        "attempt_id": attempt["attempt_id"],
+    }
+
+
+def start_text_project_run(
+    pipeline, text: str, *, project_id: str, submitted_by: str | None = None,
+    explicit_profile_path=None, profile_resolver=None,
+    user_answer_context_adapter=None, context_store=None, semantic_transport=None,
+    planner=None,
+) -> dict[str, Any]:
+    """Create one Project Run, retain exact prompt bytes, then enter semantic planning."""
+    try:
+        manifest, raw = build_user_request_manifest(
+            text, project_id=project_id, submitted_by=submitted_by,
+        )
+    except Exception as exc:
+        return {
+            "status": "BLOCKED",
+            "blockers": [{
+                "code": "TEXT_INTAKE_PROVENANCE_INVALID",
+                "message": f"{type(exc).__name__}: project identity or user text is invalid UTF-8/non-empty input.",
+            }],
+            "project_run_created": False,
+        }
+    run_id = None
+    run_root = None
+    try:
+        run_id = pipeline.lifecycle.create(project_id, manifest)
+        run_root = pipeline._run_root(run_id)
+        (run_root / "source").mkdir(parents=True, exist_ok=False)
+        source_path = run_root / "source" / _USER_TEXT_FILE
+        source_path.write_bytes(raw)
+        if hashlib.sha256(source_path.read_bytes()).hexdigest() != manifest["user_request_provenance"]["content_sha256"]:
+            raise ValueError("retained user text failed SHA-256 read-back")
+        manifest["user_request_provenance"]["project_run_id"] = run_id
+        manifest["project"]["project_run_id"] = run_id
+        validate_user_request_provenance(
+            manifest, project_id=project_id, project_run_id=run_id, raw_text=raw,
+        )
+        manifest_path = run_root / "manifest.json"
+        _write_atomic(manifest_path, manifest)
+        pipeline.lifecycle.update_manifest(run_id, manifest)
+        diagnostics_path = run_root / "compile_diagnostics.json"
+        _write_atomic(diagnostics_path, [])
+        manifest_sha = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+        pipeline.lifecycle.transition(
+            run_id, "DOCX_INGEST", "COMPLETED",
+            outputs={
+                "source_user_text": str(source_path),
+                "source_sha256": manifest["user_request_provenance"]["content_sha256"],
+                "source_size_bytes": len(raw),
+                "source_type": "user_statement",
+            },
+        )
+        pipeline.lifecycle.transition(
+            run_id, "PLAN_COMPILE", "COMPLETED",
+            outputs={
+                "manifest_path": str(manifest_path),
+                "manifest_sha256": manifest_sha,
+                "diagnostics_path": str(diagnostics_path),
+                "intake_kind": "natural_language",
+            },
+        )
+        pipeline.lifecycle.transition(
+            run_id, "EVIDENCE_REVIEW", "RUNNING",
+            outputs={"review_required": True, "primary_source_type": "user_statement"},
+        )
+    except Exception as exc:
+        if run_id is not None:
+            try:
+                pipeline.lifecycle.discard_created_run(run_id)
+            except Exception:
+                pass
+        if run_root is not None:
+            shutil.rmtree(run_root, ignore_errors=True)
+        return {
+            "status": "BLOCKED",
+            "project_run_id": run_id,
+            "blockers": [{
+                "code": "TEXT_INTAKE_RUN_CREATION_FAILED",
+                "message": f"{type(exc).__name__}: Project Run creation or source read-back failed.",
+            }],
+            "project_run_created": False,
+        }
+    try:
+        result = _process_text_run(
+            pipeline, run_id, explicit_profile_path=explicit_profile_path,
+            profile_resolver=profile_resolver,
+            user_answer_context_adapter=user_answer_context_adapter,
+            context_store=context_store, semantic_transport=semantic_transport,
+            planner=planner,
+        )
+        result["project_run_created"] = True
+        return result
+    except Exception as exc:
+        return {
+            "status": "BLOCKED",
+            "project_id": project_id,
+            "project_run_id": run_id,
+            "project_run_created": True,
+            "blockers": [{
+                "code": "TEXT_INTAKE_PROCESSING_FAILED",
+                "message": f"{type(exc).__name__}: text intake was retained, but semantic planning failed closed.",
+            }],
+            "no_builder_invoked": True,
+            "no_artifact_registered": True,
+        }
+
+
+def resume_text_project_run(
+    pipeline, run_id: str, *, explicit_profile_path=None, profile_resolver=None,
+    user_answer_context_adapter=None, context_store=None, semantic_transport=None,
+    planner=None,
+) -> dict[str, Any]:
+    """Continue a text-originated Run by its existing ID; never create a replacement Run."""
+    try:
+        run = _read_verified_text_run(pipeline, run_id)
+    except KeyError:
+        return {
+            "status": "BLOCKED", "project_run_id": run_id,
+            "blockers": [{"code": "PROJECT_RUN_NOT_FOUND", "message": "The requested Project Run does not exist."}],
+            "project_run_created": False,
+        }
+    except Exception as exc:
+        return {
+            "status": "BLOCKED", "project_run_id": run_id,
+            "blockers": [{
+                "code": "TEXT_INTAKE_PROVENANCE_INVALID",
+                "message": f"{type(exc).__name__}: this Run cannot be resumed because its original prompt provenance failed verification.",
+            }],
+            "project_run_created": False,
+        }
+    try:
+        result = _process_text_run(
+            pipeline, run_id, explicit_profile_path=explicit_profile_path,
+            profile_resolver=profile_resolver,
+            user_answer_context_adapter=user_answer_context_adapter,
+            context_store=context_store, semantic_transport=semantic_transport,
+            planner=planner,
+        )
+        result["project_run_created"] = False
+        result["resumed_same_project_run"] = True
+        return result
+    except Exception as exc:
+        return {
+            "status": "BLOCKED",
+            "project_id": run["project_id"],
+            "project_run_id": run_id,
+            "project_run_created": False,
+            "resumed_same_project_run": True,
+            "blockers": [{
+                "code": "TEXT_INTAKE_PROCESSING_FAILED",
+                "message": f"{type(exc).__name__}: same-Run resume failed closed.",
+            }],
+            "no_builder_invoked": True,
+            "no_artifact_registered": True,
+        }
+
+
+__all__ = [
+    "TEXT_INTAKE_SCHEMA_VERSION",
+    "attach_semantic_intent_to_planning_input",
+    "build_user_request_manifest",
+    "load_callable_spec",
+    "resume_text_project_run",
+    "start_text_project_run",
+    "validate_user_request_provenance",
+]
