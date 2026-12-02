@@ -828,3 +828,81 @@ def test_full_same_run_clarification_answer_and_resume_uses_official_user_answer
     latest = (Path(first["source_path"]).parent.parent / "text_intake" / "latest_result.json").read_text(encoding="utf-8")
     assert "Use the explicitly supplied synthetic seed" not in latest
     assert "context-user-answer-001" not in latest
+
+def test_planner_decision_required_without_gap_rows_never_becomes_ready_or_asks_user(tmp_path):
+    pipeline = _MemoryPipeline(tmp_path)
+    prompt = "Preserve unresolved formal decisions."
+    manifest, _raw = build_user_request_manifest(prompt, project_id="sample-project")
+    evidence_id = manifest["evidence"][0]["evidence_id"]
+    quote = "unresolved formal decisions"
+    proposal = {
+        "component_roles": [],
+        "source_facts": [{
+            "field_path": "planning.intent",
+            "raw_value": quote,
+            "evidence_quote": quote,
+            "evidence_ids": [evidence_id],
+        }],
+        "interpretations": [],
+        "constraints": [],
+        "declared_unknowns": [],
+        "unresolved_slots": [],
+    }
+
+    def profile_resolver(**kwargs):
+        profile = {"schema_version": "1.0.0", "planning": {}}
+        return {
+            "status": "FOUND",
+            "profile": profile,
+            "profile_ref": {
+                "project_id": "sample-project",
+                "project_run_id": kwargs["project_run_id"],
+                "canonical_sha256": _canonical_sha256(profile),
+                "source_uri": "synthetic-profile://sample-project",
+            },
+        }
+
+    class ContextStore:
+        def __init__(self, connection):
+            self.connection = connection
+        def get_records(self, **_kwargs):
+            return ()
+
+    context_store = ContextStore(pipeline.lifecycle.store._db)
+
+    class GapLoop:
+        def __init__(self):
+            self._db = pipeline.lifecycle.store._db
+            self.context_store = context_store
+            self.evaluate_calls = 0
+        def evaluate(self, **_kwargs):
+            self.evaluate_calls += 1
+            raise AssertionError("formal Owner decision must not become a user question")
+        def build_replan_request(self, **_kwargs):
+            return {"status": "NO_NEW_ANSWERS"}
+
+    loop = GapLoop()
+
+    result = start_text_project_run(
+        pipeline, prompt, project_id="sample-project",
+        profile_resolver=profile_resolver,
+        information_gap_loop=loop, context_store=context_store,
+        semantic_transport=lambda _request: proposal,
+        planner=lambda planning_input, **_kwargs: {
+            "status": "DECISION_REQUIRED",
+            "evidence_gaps": [],
+            "implementation_gaps": [],
+            "owner_decision_requirements": [{
+                "decision_key": "model_recipe.target_definition.scientific_role",
+                "status": "NEEDS_OWNER_DECISION",
+            }],
+            "decision_proposals": [{"classification": "GENUINE_SCIENTIFIC_DECISION"}],
+        },
+    )
+    assert result["status"] == "BLOCKED"
+    assert any(item["code"] == "NEXT_STEP_POLICY_UNAVAILABLE" for item in result["blockers"])
+    assert result["information_gap"] is None
+    assert loop.evaluate_calls == 0
+    assert result["scientific_approval"] is False
+    assert result["decision_records_created"] is False
+
