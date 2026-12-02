@@ -1251,3 +1251,51 @@ def test_full_workflow_requires_explicit_complete_workflow_adapter(tmp_path):
     )
     assert ready_result["information_gap"] is None
     assert loop.evaluate_calls == 0
+
+
+def test_rejected_builder_capability_blocks_when_builder_stage_is_current():
+    from pipeline_contracts.scientific_planning.next_step_policy import DecisionStatus
+    from pipeline_contracts.text_intake import (
+        _default_text_workflow_plan_adapter,
+        _evaluate_typed_next_step_policy,
+    )
+
+    planning_input = {
+        "project": {
+            "project_id": "sample-project",
+            "project_run_id": "sample-run",
+            "target_id": None,
+        },
+        "provenance": {},
+    }
+    planner_result = {
+        "status": "BLOCKED",
+        "evidence_gaps": [{
+            "code": "SCIENTIFIC_INFORMATION_MISSING",
+            "field_path": "model_recipe.construction_steps.parameters.random_seed",
+        }],
+        "implementation_gaps": [],
+        "rejected_capabilities": [{
+            "code": "MODEL_BUILDER_CAPABILITY_REJECTED",
+            "capability_id": "BuilderModelRecipe",
+            "field_path": "model_recipe.plugin_id",
+        }],
+    }
+
+    result = _evaluate_typed_next_step_policy(
+        _default_text_workflow_plan_adapter,
+        planner_result=planner_result,
+        planning_input=planning_input,
+        profile=None,
+        project_id="sample-project",
+        project_run_id="sample-run",
+        target_id=None,
+        request_mode="NEXT_STEP",
+    )
+    assert result["status"] == DecisionStatus.BLOCKED_CAPABILITY.value
+    assert result["scoped_planner_result"] is None
+    assert any(
+        item["code"] == "PLANNER_REJECTED_CAPABILITY"
+        and item["kind"] == "SOFTWARE_CAPABILITY"
+        for item in result["blockers"]
+    )
