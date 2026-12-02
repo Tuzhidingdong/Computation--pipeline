@@ -1312,6 +1312,7 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
                 "project_run_id": run_id,
                 "target_id": "SYNTHETIC_TEST-scope-target",
                 "model_type": "MOLECULE",
+                "composition": {"Cu": 1, "O": 1},
                 "topology": topology,
                 "input_artifact_refs": [],
                 "source_artifact_refs": [],
