@@ -633,7 +633,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 "    &END COORD"
             )
             external = (
-                "    &COORD\\n"
+                "    &COORD\n"
                 "      COORD_FILE_NAME ../coords/positions.xyz\n"
                 "      COORD_FILE_FORMAT XYZ\n"
                 "    &END COORD"
@@ -652,6 +652,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
             self.assertEqual(report["status"], "READY_FOR_USER_CONFIRMATION")
             case = report["cases"][0]
             self.assertEqual(case["coordinates_source"], "../coords/positions.xyz")
+            self.assertEqual(deck.read_text(encoding="utf-8").count("COORD_FILE_NAME ../coords/positions.xyz"), 1)
             self.assertIn("coords/positions.xyz", [item["path"] for item in case["dependencies"]])
             self.assertEqual(
                 package.manifest["deck_dependencies"]["decks/M=2.inp"]["resolved_dependency_paths"],
