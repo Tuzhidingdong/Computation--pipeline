@@ -332,6 +332,7 @@ class ScientificInformationGapLoop:
         profile_sha256: str | None,
         bound_artifacts: Sequence[Any],
         target_id: str | None,
+        planner_result: Mapping[str, Any],
     ) -> dict[str, Any]:
         project = _mapping(planning_input.get("project"))
         provenance = _mapping(planning_input.get("provenance"))
@@ -355,12 +356,20 @@ class ScientificInformationGapLoop:
         source_refs.sort(key=lambda item: str(item.get("evidence_id") or _sha(item)))
         artifact_refs = [deepcopy(item) for item in bound_artifacts]
         artifact_refs.sort(key=lambda item: _sha(item))
+        planner_context = {
+            "model_recipe": planner_result.get("model_recipe"),
+            "evidence_gaps": planner_result.get("evidence_gaps") or [],
+            "implementation_gaps": planner_result.get("implementation_gaps") or [],
+            "decision_proposals": planner_result.get("decision_proposals") or [],
+            "owner_decision_requirements": planner_result.get("owner_decision_requirements") or [],
+        }
         context = {
             "project_id": self.project_id,
             "project_run_id": self.project_run_id,
             "target_id": chosen_target or None,
             "parent_manifest_sha256": manifest_sha,
             "parent_planning_input_sha256": planning_sha,
+            "parent_planner_result_sha256": _sha(planner_context),
             "parent_profile_sha256": profile_sha,
             "source_refs": source_refs,
             "bound_artifact_refs": artifact_refs,
@@ -417,6 +426,7 @@ class ScientificInformationGapLoop:
             profile_sha256=profile_sha256,
             bound_artifacts=bound_artifacts,
             target_id=target_id,
+            planner_result=planner_result,
         )
         known = _collect_known_values(manifest, planning_input, profile_value, bound_artifacts)
         valid_records, corrupt_records = self._load_records()
@@ -425,7 +435,7 @@ class ScientificInformationGapLoop:
         for record in valid_records:
             fields = (
                 "target_id", "parent_manifest_sha256", "parent_planning_input_sha256",
-                "parent_profile_sha256", "context_sha256",
+                "parent_planner_result_sha256", "parent_profile_sha256", "context_sha256",
             )
             changed = [
                 name for name in fields
@@ -743,6 +753,7 @@ class ScientificInformationGapLoop:
             "answered_at": datetime.now(timezone.utc).isoformat(),
             "parent_manifest_sha256": context.get("parent_manifest_sha256"),
             "parent_planning_input_sha256": context.get("parent_planning_input_sha256"),
+            "parent_planner_result_sha256": context.get("parent_planner_result_sha256"),
             "parent_profile_sha256": context.get("parent_profile_sha256"),
             "context_sha256": context.get("context_sha256"),
             "relevant_source_refs": relevant_refs,
