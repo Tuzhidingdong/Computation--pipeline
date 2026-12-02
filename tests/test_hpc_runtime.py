@@ -27,11 +27,11 @@ class FakeCommandRunner:
         self.calls.append((args, timeout))
         joined = " ".join(args)
         if "--version" in joined:
-            return CommandOutput(0, "CP2K version 2025.2 (Development Version)\\n", "")
+            return CommandOutput(0, "CP2K version 2025.2 (Development Version)\n", "")
         if "CP2K_EXECUTABLE_PATH=" in joined:
-            return CommandOutput(0, "CP2K_EXECUTABLE_PATH=/opt/cp2k/2025.2/bin/cp2k.psmp\\n" + "d"*64 + "  /opt/cp2k/2025.2/bin/cp2k.psmp\\n", "")
+            return CommandOutput(0, "CP2K_EXECUTABLE_PATH=/opt/cp2k/2025.2/bin/cp2k.psmp\n" + "d"*64 + "  /opt/cp2k/2025.2/bin/cp2k.psmp\n", "")
         if "--check -i" in joined:
-            return CommandOutput(0, "SUCCESS, the input could be parsed correctly.\\n", "")
+            return CommandOutput(0, "SUCCESS, the input could be parsed correctly.\n", "")
         if "sbatch --parsable" in joined:
             if self.sbatch_mode == "lost":
                 return CommandOutput(255, "", "connection lost after dispatch")
