@@ -24,11 +24,6 @@ _CONFIRMED = {
     "CONFIRMED", "USER_CONFIRMED", "APPROVED", "SOURCE_CONFIRMED",
     "CONFIRMED_BY_USER", "USER_APPROVED",
 }
-_MODEL_TYPES = {
-    "MOLECULE", "CONFORMER", "CRYSTAL", "SURFACE", "SLAB", "ADSORPTION",
-    "INTERFACE", "EXPLICIT_SOLVENT", "IMPLICIT_SOLVATION_CONTEXT",
-    "TRANSITION_STATE_PATH", "FINITE_CLUSTER", "COORDINATION_COMPLEX",
-}
 _MODEL_TYPE_ALIASES = {
     "MOLECULAR": "MOLECULE", "FINITE_MOLECULE": "MOLECULE",
     "CONFORMER_GENERATION": "CONFORMER", "BULK_CRYSTAL": "CRYSTAL",
@@ -224,10 +219,38 @@ def _confirmed_value(record: Mapping[str, Any], evidence_by_id: Mapping[str, dic
     )
 
 
-def _normalise_model_type(value: Any) -> str | None:
+def _normalise_model_type(
+    value: Any, capability_routes: Mapping[str, Any] | None = None,
+) -> str | None:
+    """Accept only model families backed by a registered capability route."""
     token = str(value or "").strip().upper().replace("-", "_").replace(" ", "_")
     token = _MODEL_TYPE_ALIASES.get(token, token)
-    return token if token in _MODEL_TYPES else None
+    if not token:
+        return None
+
+    injected = None
+    if isinstance(capability_routes, Mapping):
+        injected = capability_routes.get(token)
+        if injected is None:
+            injected = capability_routes.get(token.casefold())
+        if injected is None:
+            injected = capability_routes.get(token.casefold().replace("_", " "))
+    if isinstance(injected, Mapping) or (isinstance(injected, str) and injected.strip()):
+        return token
+
+    try:
+        from .plugin_registry import MODEL_PLUGIN_REGISTRY
+        route = MODEL_PLUGIN_REGISTRY.route(token)
+    except Exception:
+        return None
+    if not isinstance(route, Mapping):
+        return None
+    # A registered but currently unavailable family remains a recognized model
+    # type so the Planner can return a software capability blocker, not mislabel
+    # it as an invalid scientific choice. Unknown route fallbacks have no plugin_id.
+    if route.get("plugin_id") or route.get("capability_id") or route.get("builder_operation_id"):
+        return token
+    return None
 
 
 def _equivalent(a: Any, b: Any) -> bool:
@@ -666,7 +689,7 @@ def plan_model_recipe_from_context(
     approved_model_type, model_type_options = apply_approval("model_recipe.model_type", model_type_options)
     if approved_model_type is not None:
         model_type_value = approved_model_type
-    model_type = _normalise_model_type(model_type_value)
+    model_type = _normalise_model_type(model_type_value, capability_routes)
     if (
         (approved_by_subject.get("model_recipe.model_type", {}).get("approval_ref") or {}).get("object_type")
         == "LifecycleOwnerDecisionRecord"
