@@ -85,6 +85,6 @@ python -m pytest -q tests/test_project_input_intake.py
 python -m compileall -q pipeline_contracts/project_input_intake.py tests/test_project_input_intake.py
 ~~~
 
-The CI workflow runs the focused tests and dependency regressions on Linux and native Windows (legacy UTF-8 mode disabled). It separately attempts the pinned Data_analysis checkout at 1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11; if that checkout is unavailable, its real-integration test is reported as BLOCKED/NOT_RUN. The synthetic API double is never used to claim real Data_analysis integration.
+The CI workflow runs the focused tests and dependency regressions on Linux and native Windows (legacy UTF-8 mode disabled). It separately attempts the pinned Data_analysis checkout at 1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11. The workflow uses the optional repository Actions secret DATA_ANALYSIS_ACCESS_TOKEN (read-only access to Tuzhidingdong/Data_analysis); without that secret, the local GITHUB_TOKEN cannot read the private repository and the real-integration test is reported as BLOCKED/NOT_RUN. The synthetic API double is never used to claim real Data_analysis integration.
 
 No calculations, HPC submission, scientific review/approval, Model Freeze or merge are part of this intake.
