@@ -25,7 +25,27 @@ class SyntheticProjectAdapter:
     adapter_id = SYNTHETIC_ID
     version = "0.1.0"
     api_version = "1.0.0"
-    capabilities = {"document_compiler": "1.0.0"}
+    capabilities = {
+        "document_compiler": "1.0.0",
+        "review_package_builder": "1.0.0",
+    }
+
+    def __init__(self):
+        self.review_calls = []
+
+    def build_review_package(self, candidates, output_dir, *, preview_renderer=None):
+        output = Path(output_dir)
+        output.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "review_status": "AWAITING_USER_REVIEW",
+            "candidate_ids": [item["candidate_id"] for item in candidates],
+            "adapter_id": self.adapter_id,
+            "preview_renderer_provided": callable(preview_renderer),
+        }
+        target = output / "synthetic_review_package.json"
+        target.write_text(__import__("json").dumps(payload, sort_keys=True), encoding="utf-8")
+        self.review_calls.append(payload)
+        return target
 
     def compile_document(self, source_path, *, plan_version=None):
         source = Path(source_path)
@@ -74,6 +94,39 @@ def test_non_corr_project_adapter_uses_the_same_project_pipeline_lifecycle(tmp_p
         assert pipeline.store._db.execute(
             "SELECT COUNT(*) AS n FROM workflow_runs"
         ).fetchone()["n"] == 0
+    finally:
+        pipeline.close()
+        DEFAULT_PROJECT_ADAPTER_REGISTRY.unregister(SYNTHETIC_ID)
+
+
+def test_non_corr_review_package_capability_is_resolved_from_the_exact_project_run(tmp_path):
+    adapter = SyntheticProjectAdapter()
+    source = tmp_path / "synthetic-review-input.bin"
+    source.write_bytes(b"SYNTHETIC_TEST source bytes")
+    register_project_adapter(adapter)
+    pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
+    try:
+        result = pipeline.start_docx(
+            source,
+            project_id="SYNTHETIC_TEST_PROJECT",
+            compiler=SYNTHETIC_ID,
+        )
+        run_id = result["project_run_id"]
+        resolved = pipeline._project_adapter_for_run(
+            run_id,
+            required_capabilities=("review_package_builder",),
+        )
+        assert resolved is adapter
+        review_path = resolved.build_review_package(
+            [{"candidate_id": "SYNTHETIC_TEST-candidate"}],
+            tmp_path / "review-package",
+            preview_renderer=None,
+        )
+        package = __import__("json").loads(Path(review_path).read_text(encoding="utf-8"))
+        assert package["review_status"] == "AWAITING_USER_REVIEW"
+        assert package["adapter_id"] == SYNTHETIC_ID
+        assert package["candidate_ids"] == ["SYNTHETIC_TEST-candidate"]
+        assert len(adapter.review_calls) == 1
     finally:
         pipeline.close()
         DEFAULT_PROJECT_ADAPTER_REGISTRY.unregister(SYNTHETIC_ID)
