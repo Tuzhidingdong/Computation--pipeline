@@ -559,7 +559,7 @@ def test_compatible_replanner_receives_user_answers_separately_and_suppresses_fi
 def test_user_answer_is_never_reused_across_targets_in_same_run(workflow_store):
     context = FakeScientificContextStore()
     loop = _loop(workflow_store, context)
-    planning_input = _planning_input(target_id="target-1")
+    planning_input = _planning_input(target_id=None)
     planner_result = _missing("model_recipe.construction_steps.parameters.distance")
     first = loop.evaluate(
         project_id="project-synthetic", project_run_id="run-synthetic-1",
@@ -595,3 +595,13 @@ def test_declared_supplied_structure_without_digest_pinned_artifact_does_not_byp
         item["kind"] == "IRRELEVANT_BUILDER_INPUT_BYPASSED_BY_SUPPLIED_STRUCTURE"
         for item in result["classified_blockers"]
     )
+
+
+def test_manifest_selected_target_mismatch_is_rejected(workflow_store):
+    with pytest.raises(InformationGapError, match="does not match"):
+        _loop(workflow_store, FakeScientificContextStore()).evaluate(
+            project_id="project-synthetic", project_run_id="run-synthetic-1",
+            planning_input=_planning_input(target_id="target-1"),
+            planner_result=_missing("model_recipe.construction_steps.parameters.distance"),
+            profile={}, profile_sha256=PROFILE_SHA, target_id="target-2",
+        )
