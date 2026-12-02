@@ -843,7 +843,7 @@ class UserSuppliedPackage:
                 stages["PARSED"] = "PASS"
                 blockers.extend(missing)
                 deck_text = deck_path.read_text(encoding="utf-8", errors="strict")
-                if re.search(r"(?im)^\\s*[!#]\\s*PREVIEW_NOT_FOR_EXECUTION\\b", deck_text):
+                if re.search(r"(?im)^\s*[!#]\s*PREVIEW_NOT_FOR_EXECUTION\b", deck_text):
                     blockers.append(
                         "input deck explicitly declares PREVIEW_NOT_FOR_EXECUTION; "
                         "import a separately reviewed non-preview deck before execution authorization"
