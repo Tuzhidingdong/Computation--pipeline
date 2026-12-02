@@ -1,0 +1,321 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from pipeline_contracts.user_supplied import (
+    UserSuppliedPackage,
+    UserSuppliedPackageError,
+)
+from pipeline_contracts.workflow import (
+    ExecutionResult,
+    WorkflowController,
+    WorkflowStore,
+)
+
+
+CP2K_DECK = """&GLOBAL
+  PROJECT M={multiplicity}
+  RUN_TYPE ENERGY
+&END GLOBAL
+&FORCE_EVAL
+  METHOD QS
+  &DFT
+    CHARGE 0
+    MULTIPLICITY {multiplicity}
+    UKS TRUE
+    BASIS_SET_FILE_NAME ../basis/BASIS_MOLOPT
+    POTENTIAL_FILE_NAME ../basis/GTH_POTENTIALS
+  &END DFT
+  &SUBSYS
+    &CELL
+      A 10.0 0.0 0.0
+      B 0.0 10.0 0.0
+      C 0.0 0.0 10.0
+      PERIODIC NONE
+      UNIT ANGSTROM
+    &END CELL
+    @INCLUDE ../includes/kind.inc
+    &COORD
+      UNIT ANGSTROM
+      Cu 5.0 5.0 5.0
+    &END COORD
+  &END SUBSYS
+&END FORCE_EVAL
+"""
+
+
+class FakeUserSuppliedAdapter:
+    execution_mode = "mock"
+
+    def __init__(self):
+        self.preflights = []
+        self.executions = []
+
+    def preflight_user_supplied(self, task, handoff):
+        self.preflights.append((task["task_id"], handoff["case_id"]))
+        return {"ready": True, "status": "MOCK_TECHNICAL_PREFLIGHT"}
+
+    def execute_user_supplied(self, task, handoff, existing_job_id=None, **kwargs):
+        self.executions.append((task["task_id"], handoff["deck_sha256"]))
+        return ExecutionResult(
+            status="COMPLETED",
+            job_id=existing_job_id or "mock-" + task["task_id"],
+            scheduler_state="COMPLETED",
+            application_exit_code=0,
+            output_artifacts=({
+                "artifact_id": "mock-output-" + task["task_id"],
+                "sha256": "a" * 64,
+                "kind": "cp2k_output",
+            },),
+            execution_mode="mock",
+        )
+
+    def analyze(self, task, artifacts):
+        raise AssertionError("USER_SUPPLIED execution must not create scientific Evidence")
+
+
+class UserSuppliedPackageTests(unittest.TestCase):
+    def make_source(self, root: Path) -> tuple[Path, Path]:
+        source = root / "source"
+        (source / "decks").mkdir(parents=True)
+        (source / "includes").mkdir()
+        (source / "basis").mkdir()
+        structure = source / "structure.extxyz"
+        structure.write_text(
+            '1\nLattice="10 0 0 0 10 0 0 0 10" Properties=species:S:1:pos:R:3 pbc="F F F"\n'
+            "Cu 5.0 5.0 5.0\n",
+            encoding="utf-8",
+        )
+        (source / "includes" / "kind.inc").write_text(
+            "&KIND Cu\n"
+            "  ELEMENT Cu\n"
+            "  BASIS_SET DZVP-MOLOPT-SR-GTH-q11\n"
+            "  POTENTIAL GTH-PBE-q11\n"
+            "&END KIND\n",
+            encoding="utf-8",
+        )
+        (source / "basis" / "BASIS_MOLOPT").write_text(
+            "Cu DZVP-MOLOPT-SR-GTH-q11\n", encoding="utf-8"
+        )
+        (source / "basis" / "GTH_POTENTIALS").write_text(
+            "Cu GTH-PBE-q11\n", encoding="utf-8"
+        )
+        decks = []
+        for multiplicity in (2, 4, 6):
+            deck = source / "decks" / f"M={multiplicity}.inp"
+            deck.write_text(CP2K_DECK.format(multiplicity=multiplicity), encoding="utf-8")
+            decks.append(deck)
+        return source, structure
+
+    @staticmethod
+    def fake_linter(deck_path, dependency_paths, cp2k_version):
+        return {
+            "status": "passed",
+            "exit_code": 0,
+            "cp2k_version": cp2k_version,
+            "tool_name": "synthetic-cp2k-input-linter",
+            "tool_version": "test-1",
+            "executable_sha256": "b" * 64,
+            "dependency_count": len(tuple(dependency_paths)),
+        }
+
+    def import_three_decks(self, root: Path):
+        source, structure = self.make_source(root)
+        return UserSuppliedPackage.import_package(
+            source,
+            structure_file=structure,
+            input_files=sorted((source / "decks").glob("*.inp")),
+            store_root=root / "packages",
+            project_id="project-fixture",
+            run_id="source-run-fixture",
+            imported_by="test-owner",
+        )
+
+    def validated_authorized_package(self, root: Path):
+        package = self.import_three_decks(root)
+        target = {"backend": "ucas", "resources": {"profile": "fixture-small"}}
+        runtime = {
+            "execution": target,
+            "hpc_backends": {"ucas": {"enabled": True}},
+            "resource_profiles": {"fixture-small": {"nodes": 1}},
+        }
+        report = package.validate(
+            cp2k_version="2025.2",
+            linter=self.fake_linter,
+            execution_target=target,
+        )
+        self.assertEqual(report["status"], "READY_FOR_USER_CONFIRMATION")
+        self.assertEqual(
+            [case["stages"] for case in report["cases"]],
+            [
+                {
+                    "PARSED": "PASS",
+                    "DEPENDENCIES_RESOLVED": "PASS",
+                    "STRUCTURE_MATCHED": "PASS",
+                    "VERSION_COMPATIBLE": "PASS",
+                }
+            ] * 3,
+        )
+        authorization = package.confirm_execution(
+            report,
+            runtime_config=runtime,
+            actor="test-owner",
+            confirm_exact_package=True,
+        )
+        return package, runtime, report, authorization
+
+    def test_byte_preserving_import_validates_and_confirms_three_independent_decks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            package, runtime, report, authorization = self.validated_authorized_package(root)
+
+            self.assertEqual(package.manifest["source_kind"], "USER_SUPPLIED")
+            self.assertEqual(len(report["cases"]), 3)
+            self.assertEqual(
+                {case["key_parameters"]["multiplicity"] for case in report["cases"]},
+                {2, 4, 6},
+            )
+            manifest_entries = {item["path"]: item for item in package.manifest["files"]}
+            for relative, entry in manifest_entries.items():
+                stored = package.package_path / relative
+                self.assertEqual(stored.stat().st_size, entry["size_bytes"])
+                import hashlib
+                self.assertEqual(hashlib.sha256(stored.read_bytes()).hexdigest(), entry["sha256"])
+
+            package.verify_execution_authorization(
+                authorization, runtime_config=runtime, report=report,
+            )
+            artifact_ids = {package.manifest["structure_path"]: "ART-STRUCTURE"}
+            for index, case in enumerate(report["cases"], start=1):
+                artifact_ids[case["deck_path"]] = f"ART-DECK-{index}"
+                for dependency in case["dependencies"]:
+                    artifact_ids[dependency["path"]] = "ART-DEP-" + dependency["sha256"][:12]
+            plan, tasks = package.build_workflow(
+                report, authorization, runtime_config=runtime,
+                project_root=root, artifact_ids=artifact_ids,
+            )
+            self.assertEqual(len(tasks), 3)
+            self.assertEqual(len({task["task_id"] for task in tasks}), 3)
+            self.assertTrue(all(task["dependencies"] == [] for task in tasks))
+            self.assertEqual(
+                {task["parameters"]["multiplicity"] for task in tasks},
+                {2, 4, 6},
+            )
+            self.assertEqual(plan.metadata["source_kind"], "USER_SUPPLIED")
+            self.assertNotIn("ModelRecipe", json.dumps(plan.as_dict()))
+            self.assertNotIn("model_approval", json.dumps(plan.as_dict()).lower())
+
+    def test_workflow_executes_three_decks_without_generated_geo_opt_energy_expansion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            package, runtime, report, authorization = self.validated_authorized_package(root)
+            artifact_ids = {package.manifest["structure_path"]: "ART-STRUCTURE"}
+            for index, case in enumerate(report["cases"], start=1):
+                artifact_ids[case["deck_path"]] = f"ART-DECK-{index}"
+                for dependency in case["dependencies"]:
+                    artifact_ids[dependency["path"]] = "ART-DEP-" + dependency["sha256"][:12]
+            plan, tasks = package.build_workflow(
+                report, authorization, runtime_config=runtime,
+                project_root=root, artifact_ids=artifact_ids,
+            )
+            adapter = FakeUserSuppliedAdapter()
+            store = WorkflowStore(root / "workflow.sqlite")
+            self.addCleanup(store.close)
+            controller = WorkflowController(store, adapter)
+            workflow_run_id = controller.create_user_supplied(plan, tasks)
+
+            self.assertEqual(controller.run(workflow_run_id, plan), "COMPLETED")
+            persisted = store.tasks(workflow_run_id)
+            self.assertEqual(len(persisted), 3)
+            self.assertEqual([row["status"] for row in persisted], ["COMPLETED"] * 3)
+            self.assertEqual(len(adapter.preflights), 3)
+            self.assertEqual(len(adapter.executions), 3)
+            self.assertTrue(
+                all(json.loads(row["result_json"])["scientific_qc"] == "NOT_ASSESSED" for row in persisted)
+            )
+            self.assertTrue(
+                all(json.loads(row["result_json"])["scientific_approval"] == "NOT_CLAIMED" for row in persisted)
+            )
+            self.assertFalse(any(row["operation"] == "cp2k.geo_opt" for row in persisted))
+            events = [row["event"] for row in store.events(workflow_run_id)]
+            self.assertEqual(events.count("USER_SUPPLIED_CASE_COMPLETED"), 3)
+            self.assertNotIn("DYNAMIC_TASK_ADDED", events)
+
+    def test_execution_authorization_is_invalidated_by_runtime_or_package_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            package, runtime, report, authorization = self.validated_authorized_package(root)
+
+            changed_runtime = json.loads(json.dumps(runtime))
+            changed_runtime["execution"]["resources"]["profile"] = "different-profile"
+            with self.assertRaises(UserSuppliedPackageError):
+                package.verify_execution_authorization(
+                    authorization, runtime_config=changed_runtime, report=report,
+                )
+
+            basis = package.package_path / "basis" / "BASIS_MOLOPT"
+            basis.write_text("modified after user confirmation\n", encoding="utf-8")
+            with self.assertRaises(UserSuppliedPackageError):
+                package.verify_execution_authorization(
+                    authorization, runtime_config=runtime, report=report,
+                )
+
+    def test_structure_mismatch_and_missing_linter_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, structure = self.make_source(root)
+            structure.write_text(
+                '1\nLattice="10 0 0 0 10 0 0 0 10" Properties=species:S:1:pos:R:3 pbc="F F F"\n'
+                "Cu 5.5 5.0 5.0\n",
+                encoding="utf-8",
+            )
+            package = UserSuppliedPackage.import_package(
+                source, structure_file=structure, input_files=sorted((source / "decks").glob("*.inp")),
+                store_root=root / "packages", project_id="p", run_id="r", imported_by="owner",
+            )
+            target = {"backend": "ucas", "resources": {"profile": "fixture-small"}}
+            report = package.validate(cp2k_version="2025.2", execution_target=target)
+            self.assertEqual(report["status"], "BLOCKED")
+            self.assertTrue(all(case["status"] == "BLOCKED" for case in report["cases"]))
+            self.assertTrue(any("no target-version" in item.lower()
+                                for case in report["cases"] for item in case["blockers"]))
+
+    def test_import_rejects_source_path_escape_and_symlink_dependency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, structure = self.make_source(root)
+            outside = root / "outside.inp"
+            outside.write_text("&GLOBAL\nRUN_TYPE ENERGY\n&END GLOBAL\n", encoding="utf-8")
+            with self.assertRaises(UserSuppliedPackageError):
+                UserSuppliedPackage.import_package(
+                    source, structure_file=structure, input_files=[outside],
+                    store_root=root / "packages", project_id="p", run_id="r", imported_by="owner",
+                )
+
+            link = source / "basis" / "LINK_BASIS"
+            try:
+                link.symlink_to(source / "basis" / "BASIS_MOLOPT")
+            except (OSError, NotImplementedError):
+                self.skipTest("symlink creation is unavailable in this environment")
+            deck = source / "decks" / "M=2.inp"
+            deck.write_text(CP2K_DECK.format(multiplicity=2).replace(
+                "BASIS_MOLOPT", "LINK_BASIS"
+            ), encoding="utf-8")
+            package = UserSuppliedPackage.import_package(
+                source, structure_file=structure, input_files=[deck],
+                store_root=root / "packages", project_id="p", run_id="r", imported_by="owner",
+            )
+            report = package.validate(
+                cp2k_version="2025.2", linter=self.fake_linter,
+                execution_target={"backend":"ucas","resources":{"profile":"fixture-small"}},
+            )
+            self.assertEqual(report["status"], "BLOCKED")
+            self.assertTrue(any("symlink" in item.lower()
+                                for case in report["cases"] for item in case["blockers"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
