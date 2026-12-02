@@ -306,6 +306,16 @@ class InformationGapLoop:
                 stale.append(dict(item))
                 continue
             valid.append(dict(item))
+        # get_records may include immutable history. A newer revision supersedes
+        # its parent; do not treat the historical value as a live conflict.
+        superseded_ids = {
+            str(item.get("supersedes_record_id"))
+            for item in valid if item.get("supersedes_record_id")
+        }
+        valid = [
+            item for item in valid
+            if str(item.get("record_id")) not in superseded_ids
+        ]
         return valid, stale
 
     @staticmethod
