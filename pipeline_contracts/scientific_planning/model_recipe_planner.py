@@ -472,7 +472,7 @@ def _parameter_source_row(
     return row
 
 
-def plan_model_recipe_from_context(def plan_model_recipe_from_context(
+def plan_model_recipe_from_context(
     planning_input: Mapping[str, Any],
     *,
     capability_routes: Mapping[str, Any] | None = None,
