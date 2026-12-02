@@ -1300,13 +1300,24 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
             "case": case,
         }
 
+    def _assert_confirmed_cp2k_executable(self, verified: Mapping[str, Any]) -> None:
+        selected = dict((verified.get("case") or {}).get("linter") or {})
+        expected_path = str(selected.get("cp2k_executable_path") or "")
+        expected_sha = str(selected.get("cp2k_executable_sha256") or "").lower()
+        if not expected_path or not re.fullmatch(r"[0-9a-f]{64}", expected_sha):
+            raise RealWorkflowUnavailable("USER_SUPPLIED validation report does not bind the remote CP2K executable identity")
+        observed = self.hpc.cp2k_executable_identity()
+        if observed.get("cp2k_executable_path") != expected_path or observed.get("cp2k_executable_sha256") != expected_sha:
+            raise RealWorkflowUnavailable("remote CP2K executable path/SHA-256 changed since user execution confirmation")
+
     def preflight_user_supplied(self, task: Mapping[str, Any], handoff: Mapping[str, Any]) -> Mapping[str, Any]:
         try:
-            self._verify_user_supplied_handoff(task, handoff)
+            verified = self._verify_user_supplied_handoff(task, handoff)
             self._prepared_execution = True
             base = self.preflight(task)
             if not base.get("ready"):
                 return base
+            self._assert_confirmed_cp2k_executable(verified)
             return {**dict(base), "status": "USER_SUPPLIED_TECHNICAL_PREFLIGHT_PASSED",
                     "source_kind": "USER_SUPPLIED", "scientific_review": "NOT_ASSESSED",
                     "scientific_approval": "NOT_CLAIMED"}
@@ -1327,6 +1338,12 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
                 diagnostics=("persisted USER_SUPPLIED handoff differs from the explicit task handoff",),
                 execution_mode="real")
         state["user_supplied_input_handoff"] = dict(handoff)
+        try:
+            verified = self._verify_user_supplied_handoff(task, handoff)
+            self._assert_confirmed_cp2k_executable(verified)
+        except Exception as exc:
+            return ExecutionResult("FAILED_PERMANENT", job_id=existing_job_id,
+                diagnostics=(f"{type(exc).__name__}: {exc}",), execution_mode="real")
         return self.execute(task, existing_job_id=existing_job_id, runtime_state=state,
                             on_submission_intent=on_submission_intent, on_job_submitted=on_job_submitted)
 
