@@ -524,11 +524,12 @@ class UserSuppliedPackageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source, structure = self.make_source(root)
-            (source / "decks" / "kind.inc").write_text(
-                "&KIND Cu\\n  ELEMENT Cu\\n  BASIS_SET DZVP-MOLOPT-SR-GTH-q11\\n"
-                "  POTENTIAL GTH-PBE-q11\\n&END KIND\\n",
-                encoding="utf-8",
-            )
+            for kind_path in (source / "decks" / "kind.inc", source / "kind.inc"):
+                kind_path.write_text(
+                    "&KIND Cu\n  ELEMENT Cu\n  BASIS_SET DZVP-MOLOPT-SR-GTH-q11\n"
+                    "  POTENTIAL GTH-PBE-q11\n&END KIND\n",
+                    encoding="utf-8",
+                )
             deck = source / "decks" / "M=2.inp"
             deck.write_text(
                 deck.read_text(encoding="utf-8").replace(
@@ -560,22 +561,22 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 directory.mkdir(parents=True)
             structure = source / "结构 file.extxyz"
             structure.write_text(
-                '1\\nLattice="10 0 0 0 10 0 0 0 10" Properties=species:S:1:pos:R:3 pbc="F F F"\\n'
-                "Cu 5.0 5.0 5.0\\n", encoding="utf-8",
+                '1\nLattice="10 0 0 0 10 0 0 0 10" Properties=species:S:1:pos:R:3 pbc="F F F"\n'
+                "Cu 5.0 5.0 5.0\n", encoding="utf-8",
             )
             (includes / "kind definition.inc").write_text(
-                "&KIND Cu\\n ELEMENT Cu\\n BASIS_SET DZVP-MOLOPT-SR-GTH-q11\\n"
-                " POTENTIAL GTH-PBE-q11\\n&END KIND\\n", encoding="utf-8",
+                "&KIND Cu\n ELEMENT Cu\n BASIS_SET DZVP-MOLOPT-SR-GTH-q11\n"
+                " POTENTIAL GTH-PBE-q11\n&END KIND\n", encoding="utf-8",
             )
-            (basis / "basis library.dat").write_text("Cu DZVP-MOLOPT-SR-GTH-q11\\n",encoding="utf-8")
-            (basis / "potential library.dat").write_text("Cu GTH-PBE-q11\\n",encoding="utf-8")
+            (basis / "basis library.dat").write_text("Cu DZVP-MOLOPT-SR-GTH-q11\n",encoding="utf-8")
+            (basis / "potential library.dat").write_text("Cu GTH-PBE-q11\n",encoding="utf-8")
             deck = decks / "Cu13 M=2 input.inp"
             deck_bytes = CP2K_DECK.format(multiplicity=2).replace(
-                "../basis/BASIS_MOLOPT", "../basis/basis library.dat"
+                "../basis/BASIS_MOLOPT", "\"../basis/basis library.dat\""
             ).replace(
-                "../basis/GTH_POTENTIALS", "../basis/potential library.dat"
+                "../basis/GTH_POTENTIALS", "\"../basis/potential library.dat\""
             ).replace(
-                "../includes/kind.inc", "../includes/kind definition.inc"
+                "../includes/kind.inc", "\"../includes/kind definition.inc\""
             ).encode("utf-8")
             deck.write_bytes(deck_bytes)
             package = UserSuppliedPackage.import_package(
