@@ -112,6 +112,7 @@ def render_ucas_cp2k_script(
     input_name: str,
     output_name: str,
     cp2k_data_dir: str | None = None,
+    working_directory: str | None = None,
 ) -> str:
     """Adapt the installed UCAS CP2K template while keeping its module/launcher body."""
     _safe_relative_staging_name(input_name, "input filename")
@@ -159,6 +160,13 @@ def render_ucas_cp2k_script(
         if insertion is None:
             raise ContractError("UCAS template lacks a CP2K module load line")
         lines.insert(insertion, export_line)
+    if working_directory:
+        safe_workdir = _safe_relative_staging_name(working_directory, "CP2K working directory")
+        change_directory = 'cd "$SLURM_SUBMIT_DIR"/' + shlex.quote(safe_workdir)
+        launcher = next((i for i, line in enumerate(lines) if re.search(r"\bmpirun\b", line)), None)
+        if launcher is None:
+            raise ContractError("UCAS CP2K template has no mpirun launch command")
+        lines.insert(launcher, change_directory)
     script = "\n".join(lines).rstrip() + "\n"
     if "#SBATCH --job-name=cp2k" not in script:
         raise ContractError("UCAS batch template did not retain a generic job name")
@@ -176,6 +184,7 @@ def render_beilong_cp2k_script(
     output_name: str,
     cp2k_executable: str = "cp2k.psmp",
     cp2k_data_dir: str | None = None,
+    working_directory: str | None = None,
 ) -> str:
     """Apply the upstream BSCC-A privacy header and its wcl directory rules."""
     root = _remote_path(allowed_workspace_root, "BeiLong allowed workspace")
@@ -218,10 +227,14 @@ def render_beilong_cp2k_script(
         cp2k_data_export = 'export CP2K_DATA_DIR="$SLURM_SUBMIT_DIR"'
     else:
         cp2k_data_export = f"export CP2K_DATA_DIR={shlex.quote(data_dir)}" if data_dir else 'export CP2K_DATA_DIR="$SLURM_SUBMIT_DIR"'
+    working_cd = (
+        'cd "$SLURM_SUBMIT_DIR"/' + shlex.quote(_safe_relative_staging_name(working_directory, "CP2K working directory"))
+        if working_directory else 'cd "$SLURM_SUBMIT_DIR"'
+    )
     body = f"""
 set -euo pipefail
 umask 077
-cd "$SLURM_SUBMIT_DIR"
+{working_cd}
 MODULE_INIT={shlex.quote(module_init_path)}
 test -r "$MODULE_INIT"
 source "$MODULE_INIT"
@@ -325,7 +338,7 @@ class SkillSlurmBackend:
         output_files = dict(manifest.payload.get("output_files") or {})
         for role, filename in output_files.items():
             _safe_token(str(role), "output role")
-            _safe_token(str(filename), "output filename")
+            _safe_relative_staging_name(str(filename), "output filename")
         self._task_context[manifest.task_id] = {
             "manifest": manifest, "remote_workdir": root, "output_files": output_files,
             "input_hashes": dict(manifest.payload.get("input_hashes") or {}),
@@ -593,7 +606,7 @@ class SkillSlurmBackend:
         stage_dir.mkdir(parents=True, exist_ok=True)
         refs: list[ArtifactRef] = []
         for role in output_selection:
-            filename = _safe_token(str(output_files[role]), "output filename")
+            filename = _safe_relative_staging_name(str(output_files[role]), "output filename")
             filename = filename.replace("JOB_ID", job_reference.job_id)
             if self.backend_id == "beilong" and role == "slurm_stdout":
                 remote_file = self.allowed_workspace_root.rstrip("/") + "/hpc/logs/wcl-" + job_reference.job_id + ".out"
@@ -605,7 +618,8 @@ class SkillSlurmBackend:
             expected = remote_line.split()[0].lower() if remote_line else ""
             if not re.fullmatch(r"[0-9a-f]{64}", expected):
                 raise HpcRuntimeError(f"remote output {filename} did not return a valid SHA-256")
-            target = stage_dir / filename
+            target = stage_dir.joinpath(*PurePosixPath(filename).parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
             if target.exists() and sha256_file(target) != expected:
                 target = stage_dir / f"{target.stem}.{job_reference.job_id}{target.suffix}"
             if not target.exists():
