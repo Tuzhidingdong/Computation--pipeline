@@ -869,7 +869,10 @@ class UserSuppliedPackage:
                 raise UserSuppliedPackageError("existing immutable validation report differs from this report digest")
         else:
             _atomic_write(report_path, report_bytes)
-        self._verify_technical_report(report)
+        if report["status"] == "READY_FOR_USER_CONFIRMATION":
+            self._verify_technical_report(report)
+        else:
+            self._validate_manifest()
         return report
 
     def _verify_technical_report(self, report: Mapping[str, Any]) -> None:
