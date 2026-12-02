@@ -592,6 +592,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
             report = package.validate(
                 cp2k_version="2025.2", linter=self.fake_linter,
                 execution_target={"backend":"ucas","resources":{"profile":"fixture-small"}},
+                structure_target_id="external-coordinate-target",
             )
             self.assertEqual(report["status"], "READY_FOR_USER_CONFIRMATION")
             case = report["cases"][0]
@@ -638,6 +639,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
             report = package.validate(
                 cp2k_version="2025.2", linter=self.fake_linter,
                 execution_target=target,
+                structure_target_id="forged-report-target",
             )
             forged = json.loads(json.dumps(report))
             forged["cases"][0]["multiplicity"] = 99
@@ -813,6 +815,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
             report = package.validate(
                 cp2k_version="2025.2", linter=self.fake_linter,
                 execution_target={"backend":"ucas","resources":{"profile":"fixture-small"}},
+                structure_target_id="unicode-target",
             )
             self.assertEqual(report["status"], "READY_FOR_USER_CONFIRMATION")
             stored_deck = package.package_path / "方案 A" / "Cu13 M=2 input.inp"
