@@ -2973,6 +2973,10 @@ def prepare_manifest_model_planning(
             profile=current_profile,
             profile_sha256=current_profile_sha,
             bound_artifacts=bound_artifacts,
+            # This call is already pinned to the exact Project Run selected by
+            # ProjectLifecycle; explicitly allow only that Run/Profile context
+            # to be inherited by this one selected target.
+            allow_run_scoped_sources=True,
         )
     except (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
         # Keep the original Planner result intact while reporting the exact
