@@ -524,15 +524,17 @@ class UserSuppliedPackageTests(unittest.TestCase):
             self.assertEqual(len({task["task_id"] for task in tasks}),3)
             handoffs={task["stage_id"]:task["user_supplied_input_handoff"]
                       for task in tasks}
+            beta_case_id=by_deck["decks/case-beta.inp"]["case_id"]
+            alpha_case_id=by_deck["decks/case-alpha.inp"]["case_id"]
             self.assertIn("basis/BASIS_ALTERNATE",{
-                item["path"] for item in handoffs["case-beta"]["dependencies"]
+                item["path"] for item in handoffs[beta_case_id]["dependencies"]
             })
             self.assertNotIn("basis/BASIS_ALTERNATE",{
-                item["path"] for item in handoffs["case-alpha"]["dependencies"]
+                item["path"] for item in handoffs[alpha_case_id]["dependencies"]
             })
             case_dependencies=plan.metadata["case_dependencies"]
             self.assertTrue(any(
-                item["case_id"]=="case-beta" and item["role"]=="basis"
+                item["case_id"]==beta_case_id and item["role"]=="basis"
                 and item["relative_path"]=="basis/BASIS_ALTERNATE"
                 for item in case_dependencies
             ))
