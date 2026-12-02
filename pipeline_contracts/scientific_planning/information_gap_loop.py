@@ -133,15 +133,16 @@ def _flatten_profile(value: Mapping[str, Any], prefix: str = "") -> list[tuple[s
     return rows
 
 
-def _target_matches(candidate: Mapping[str, Any], target_id: str | None) -> bool:
+def _target_matches(
+    candidate: Mapping[str, Any], target_id: str | None, *,
+    allow_run_scoped_sources: bool,
+) -> bool:
     candidate_target = candidate.get("target_id")
-    # The Manifest and Project Profile passed to evaluate() are already pinned
-    # to this exact Project Run. Run-/Project-scoped source records therefore
-    # participate in this planning call. Persisted USER_ANSWER records are
-    # separately filtered by exact target scope in _context_answers().
-    if candidate.get("source_kind") in {"MANIFEST", "PROJECT_PROFILE"} and candidate_target is None:
-        return True
     if candidate_target is None:
+        # A Project/Run-scoped Manifest claim or Project Profile value may be
+        # inherited by a target only when the caller explicitly opts in.
+        if candidate.get("source_kind") in {"MANIFEST", "PROJECT_PROFILE"}:
+            return target_id is None or allow_run_scoped_sources
         return target_id is None
     return target_id is not None and str(candidate_target) == target_id
 
@@ -386,6 +387,7 @@ class InformationGapLoop:
         target_id: str | None,
         evidence_index: Mapping[str, Mapping[str, Any]],
         answer_records: Sequence[Mapping[str, Any]],
+        *, allow_run_scoped_sources: bool,
     ) -> list[dict[str, Any]]:
         candidates: list[dict[str, Any]] = []
         for group in (
@@ -431,8 +433,9 @@ class InformationGapLoop:
             })
         return [
             item for item in candidates
-            if _target_matches(item, target_id)
-            and item.get("value") is not None
+            if _target_matches(
+                item, target_id, allow_run_scoped_sources=allow_run_scoped_sources,
+            ) and item.get("value") is not None
         ]
 
     @staticmethod
@@ -514,6 +517,7 @@ class InformationGapLoop:
         planning_input: Mapping[str, Any], planner_result: Mapping[str, Any],
         profile: Mapping[str, Any] | None = None, profile_sha256: str | None = None,
         target_id: str | None = None, bound_artifacts: Sequence[Mapping[str, Any]] = (),
+        allow_run_scoped_sources: bool = False,
     ) -> dict[str, Any]:
         """Classify blockers and persist the minimum set of questions for one exact Run."""
         project_id = _text(project_id)
@@ -584,6 +588,7 @@ class InformationGapLoop:
         candidates = self._field_candidates(
             planning_input, profile_value, profile_sha.lower(), target_id,
             evidence_index, answer_records,
+            allow_run_scoped_sources=allow_run_scoped_sources,
         )
         supplied_structure = self._is_supplied_structure(planning_input, planner_result, bound_artifacts)
         owner_paths = {
