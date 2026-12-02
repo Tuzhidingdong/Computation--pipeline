@@ -4,9 +4,13 @@ import hashlib
 from pathlib import Path
 
 from pipeline_contracts.calculation_input import (
+    CalculationInputError,
     calculation_input_from_user_supplied_handoff,
     get_calculation_input_backend,
+    validate_user_supplied_handoff,
 )
+
+import pytest
 
 
 def _handoff(root: Path, *, project="project-a", run="run-a", target="target-a",
@@ -88,3 +92,55 @@ def test_cp2k_parser_recognizes_both_comment_markers_without_truncating_quoted_p
     assert parsed["status"] == "PASS"
     assert parsed["run_type"] == "ENERGY"
     assert parsed["includes"] == ["relative/include!#name.inc"]
+
+class _SuppliedInputPlan:
+    execution = {"input_backend_id": "cp2k"}
+    calculations = ({
+        "id": "target-a",
+        "operation": "cp2k.energy",
+        "tool_version": "test-version",
+    },)
+
+    def require_valid(self, *, include_backend_plan=True):
+        assert include_backend_plan is False
+
+
+def test_validated_user_supplied_handoff_keeps_scoped_calculation_input_identity(tmp_path):
+    handoff = _handoff(tmp_path / "package")
+    handoff["calculation_input_backend_id"] = "cp2k"
+    handoff["calculation_input_format_id"] = "cp2k_input"
+
+    def fake_validator(input_path):
+        assert Path(input_path).is_file()
+        return {"status": "passed", "cp2k_version": "test-version"}
+
+    result = validate_user_supplied_handoff(
+        handoff,
+        _SuppliedInputPlan(),
+        input_backend_id="cp2k",
+        format_id="cp2k_input",
+        context={"cp2k_validator": fake_validator},
+    )
+    projected = calculation_input_from_user_supplied_handoff(
+        handoff, input_backend_id="cp2k", format_id="cp2k_input"
+    )
+    record = result["calculation_input"]
+    assert record["input_id"] == projected.input_id
+    assert record["file"]["artifact_id"] == handoff["deck_artifact_id"]
+    assert record["validation_status"] == "PASS"
+    assert "authorization_digest" not in record["source"]
+
+
+def test_validated_user_supplied_handoff_rejects_plan_backend_mismatch(tmp_path):
+    handoff = _handoff(tmp_path / "package")
+    with pytest.raises(CalculationInputError, match="backend differs"):
+        validate_user_supplied_handoff(
+            handoff,
+            type("DifferentBackendPlan", (), {
+                "execution": {"input_backend_id": "other"},
+                "calculations": ({"id": "target-a", "operation": "cp2k.energy"},),
+                "require_valid": lambda self, **kwargs: None,
+            })(),
+            input_backend_id="cp2k",
+            format_id="cp2k_input",
+        )
