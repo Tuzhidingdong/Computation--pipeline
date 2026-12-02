@@ -2153,6 +2153,16 @@ def plan_model_recipe_from_context(
             operation and operation != "invoke_registered_structure_builder"
             and not existing_structure_input and not implementation_gaps and not decision_proposals
             and route_status in {"SUPPORTED", "AVAILABLE", "READY", "INTEGRATED"}
+            and (
+                (not evidence_gaps and not missing_parameters)
+                or (
+                    bool(missing_parameters)
+                    and bool(route.get("builder_operation_id"))
+                    and model_type not in {"FINITE_CLUSTER", "COORDINATION_COMPLEX"}
+                    and len(evidence_gaps) == len(missing_parameters)
+                    and all(item.get("code") == "MODEL_CONSTRUCTION_INPUT_MISSING" for item in evidence_gaps)
+                )
+            )
         ):
             construction_steps.append({
                 "step_id": "construct-model-001",
