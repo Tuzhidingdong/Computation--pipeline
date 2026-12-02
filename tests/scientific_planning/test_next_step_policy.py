@@ -180,3 +180,17 @@ def test_public_decision_is_versioned_and_hash_bound():
     assert data["schema"] == "pipeline.next_step_execution_policy"
     assert data["schema_version"] == "1.0.0"
     assert len(data["decision_sha256"]) == 64
+
+
+def test_next_step_prefers_earliest_ready_step_with_available_capability():
+    plan = WorkflowPlan((
+        step("unavailable", 1, capability=cap(identity="missing-plugin", available=False)),
+        step("available", 2, required=("available.input",)),
+    ))
+    result = NextStepExecutionPolicy().evaluate(plan, state())
+    assert result.next_step_id == "available"
+    assert result.status == DecisionStatus.WAITING_FOR_NEXT_STEP_INPUT
+    assert any(
+        blocker.step_id == "unavailable" and blocker.kind == BlockerKind.SOFTWARE_CAPABILITY
+        for blocker in result.deferred_blockers
+    )
