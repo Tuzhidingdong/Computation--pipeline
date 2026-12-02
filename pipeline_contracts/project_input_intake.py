@@ -169,6 +169,7 @@ class ProjectInputIntake:
         planner=None,
         request_mode: str = "NEXT_STEP",
         workflow_request: Mapping[str, Any] | None = None,
+        allow_run_scoped_sources: bool = False,
     ):
         self.store = WorkflowStore(state_db)
         self.lifecycle = ProjectLifecycle(self.store)
@@ -189,6 +190,7 @@ class ProjectInputIntake:
         if self.request_mode not in {"NEXT_STEP", "FULL_WORKFLOW"}:
             raise ValueError("request_mode must be NEXT_STEP or FULL_WORKFLOW")
         self.workflow_request = dict(workflow_request or {})
+        self.allow_run_scoped_sources = bool(allow_run_scoped_sources)
 
     def close(self) -> None:
         self.store.close()
@@ -574,7 +576,7 @@ class ProjectInputIntake:
                                     profile_sha256=profile_sha,
                                     target_id=target_id,
                                     bound_artifacts=(),
-                                    allow_run_scoped_sources=False,
+                                    allow_run_scoped_sources=self.allow_run_scoped_sources,
                                 )
                                 required_result_keys = (
                                     "session_id", "pending_questions", "answered_questions",
