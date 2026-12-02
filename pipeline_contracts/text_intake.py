@@ -298,6 +298,79 @@ def _call_with_supported_kwargs(callback: Callable[..., Any], values: Mapping[st
         raise TypeError(f"injected adapter requires unsupported arguments: {', '.join(required)}")
     return callback(**accepted)
 
+def _evaluate_typed_next_step_policy(
+    adapter: Callable[..., Any], *, planner_result: Mapping[str, Any],
+    planning_input: Mapping[str, Any], profile: Mapping[str, Any] | None,
+    project_id: str, project_run_id: str, target_id: str | None,
+    request_mode: str,
+) -> dict[str, Any]:
+    """Bridge a Project-owned workflow-plan adapter to the shared #284 policy API."""
+    from .scientific_planning.next_step_policy import (
+        DecisionStatus, NextStepExecutionPolicy, RequestMode, RunStageState,
+        WorkflowPlan, scope_planner_result_for_information_gap_loop,
+    )
+    context = _call_with_supported_kwargs(adapter, {
+        "project_id": project_id, "project_run_id": project_run_id, "target_id": target_id,
+        "planning_input": deepcopy(dict(planning_input)),
+        "planner_result": deepcopy(dict(planner_result)),
+        "profile": deepcopy(dict(profile)) if isinstance(profile, Mapping) else None,
+        "request_mode": request_mode,
+    })
+    if not isinstance(context, Mapping):
+        raise TypeError("workflow-plan adapter must return a mapping")
+    workflow_plan = context.get("workflow_plan")
+    run_stage_state = context.get("run_stage_state")
+    if not isinstance(workflow_plan, WorkflowPlan):
+        raise TypeError("workflow-plan adapter must return the #284 WorkflowPlan instance")
+    if not isinstance(run_stage_state, RunStageState):
+        raise TypeError("workflow-plan adapter must return the #284 RunStageState instance")
+    if run_stage_state.project_id != project_id or run_stage_state.project_run_id != project_run_id:
+        raise ValueError("workflow-plan adapter returned a RunStageState for another Project or Run")
+    mode = RequestMode(str(request_mode or "NEXT_STEP").upper())
+    decision = NextStepExecutionPolicy().evaluate(workflow_plan, run_stage_state, mode)
+    scoped = scope_planner_result_for_information_gap_loop(
+        planner_result, decision, planning_input=planning_input, profile=profile,
+    )
+    status = decision.status.value
+    blockers = [{
+        "code": item.code, "kind": item.kind.value, "message": item.message,
+        "step_id": item.step_id, "field_paths": list(item.field_paths),
+        "source_refs": list(item.source_refs),
+    } for item in decision.blockers]
+    scoped_planner_result = None
+    scoped_planning_input = None
+    scoped_profile = None
+    if decision.status in {
+        DecisionStatus.WAITING_FOR_NEXT_STEP_INPUT,
+        DecisionStatus.FULL_WORKFLOW_INPUTS_REQUIRED,
+    }:
+        if not scoped.should_evaluate or not isinstance(scoped.planner_result, Mapping):
+            status = DecisionStatus.BLOCKED_TECHNICAL.value
+            blockers.append({
+                "code": "NEXT_STEP_POLICY_NO_MATCHING_PLANNER_GAPS",
+                "kind": "TECHNICAL_PROVENANCE",
+                "message": "The policy identified required fields but no exact source-neutral Planner gaps matched them.",
+                "step_id": decision.next_step_id,
+                "field_paths": list(decision.missing_external_field_paths),
+                "source_refs": [],
+            })
+        else:
+            scoped_planner_result = deepcopy(dict(scoped.planner_result))
+            scoped_planning_input = scoped.planning_input
+            scoped_profile = deepcopy(dict(scoped.profile)) if isinstance(scoped.profile, Mapping) else {}
+    return {
+        "status": status, "request_mode": mode.value,
+        "required_field_paths": list(decision.required_field_paths),
+        "missing_external_field_paths": list(decision.missing_external_field_paths),
+        "generated_by_pipeline_field_paths": list(decision.generated_by_pipeline_field_paths),
+        "deferred_field_paths": list(decision.deferred_field_paths),
+        "blockers": blockers, "policy_decision": decision.to_dict(),
+        "scoped_planner_result": scoped_planner_result,
+        "scoped_planning_input": scoped_planning_input,
+        "scoped_profile": scoped_profile, "scope_reason": scoped.reason,
+    }
+
+
 
 def _resolve_project_profile(
     pipeline, run_id: str, project_id: str, run_root: Path, *,
@@ -742,7 +815,7 @@ def _process_text_run(
     information_gap_loop=None, information_gap_policy_adapter=None,
     request_mode="NEXT_STEP", context_store=None, semantic_transport=None,
     provider_registry=None, selected_model_candidate_id=None, model_catalog_path=None,
-    planner=None,
+    workflow_plan_adapter=None, planner=None,
 ) -> dict[str, Any]:
     from .scientific_planning.semantic_intent_frontend import (
         compile_semantic_intent, validate_semantic_intent,
@@ -1059,14 +1132,14 @@ def _process_text_run(
                 "blockers": [],
                 "policy": "PLANNER_READY_WITH_NO_PENDING_DECISIONS_OR_GAPS",
             }
-        elif information_gap_policy_adapter is None:
+        elif information_gap_policy_adapter is None and workflow_plan_adapter is None:
             blockers.append({
-                "code": "NEXT_STEP_POLICY_UNAVAILABLE",
-                "message": "The stage-aware #284 policy is not installed or injected; the Planner result is retained, but no future-stage questions are generated.",
+                "code": "NEXT_STEP_WORKFLOW_PLAN_UNAVAILABLE",
+                "message": "The #284 policy engine is installed, but this Project Run has no WorkflowPlan/RunStageState adapter; refusing to turn unsorted Planner gaps into questions.",
             })
         else:
             try:
-                information_gap_policy_result = _call_with_supported_kwargs(information_gap_policy_adapter, {
+                policy_kwargs = {
                     "planning_input": deepcopy(dict(planning_input)),
                     "planner_result": deepcopy(dict(planner_result)),
                     "profile": deepcopy(profile_result.get("profile")) if isinstance(profile_result.get("profile"), Mapping) else None,
@@ -1074,7 +1147,20 @@ def _process_text_run(
                     "project_id": run["project_id"], "project_run_id": run_id,
                     "target_id": (planning_input.get("project") or {}).get("target_id"),
                     "request_mode": request_mode,
-                })
+                }
+                if information_gap_policy_adapter is not None:
+                    information_gap_policy_result = _call_with_supported_kwargs(information_gap_policy_adapter, policy_kwargs)
+                else:
+                    information_gap_policy_result = _evaluate_typed_next_step_policy(
+                        workflow_plan_adapter,
+                        planner_result=policy_kwargs["planner_result"],
+                        planning_input=policy_kwargs["planning_input"],
+                        profile=policy_kwargs["profile"],
+                        project_id=policy_kwargs["project_id"],
+                        project_run_id=policy_kwargs["project_run_id"],
+                        target_id=policy_kwargs["target_id"],
+                        request_mode=request_mode,
+                    )
                 if not isinstance(information_gap_policy_result, Mapping):
                     raise TypeError("next-step policy did not return a mapping")
                 policy_status = str(information_gap_policy_result.get("status") or "").upper()
@@ -1084,10 +1170,18 @@ def _process_text_run(
                         raise ValueError("next-step policy omitted its scoped_planner_result")
                     if resolved_gap_loop is None:
                         raise ValueError("InformationGapLoop is not available for scoped missing inputs")
+                    scoped_input = information_gap_policy_result.get("scoped_planning_input")
+                    scoped_profile = information_gap_policy_result.get("scoped_profile")
+                    scoped_profile_result = dict(profile_result)
+                    planning_input_for_gap_loop = (
+                        scoped_input if isinstance(scoped_input, Mapping) else planning_input
+                    )
+                    if isinstance(scoped_profile, Mapping):
+                        scoped_profile_result["profile"] = dict(scoped_profile)
                     information_gap_result, information_gap_blockers = _evaluate_information_gap_loop(
                         resolved_gap_loop, project_id=run["project_id"], run_id=run_id,
-                        planning_input=planning_input, planner_result=scoped_planner_result,
-                        profile_result=profile_result,
+                        planning_input=planning_input_for_gap_loop, planner_result=scoped_planner_result,
+                        profile_result=scoped_profile_result,
                     )
                     blockers.extend(information_gap_blockers)
                 elif policy_status not in {"READY_TO_EXECUTE_NEXT_STEP", "BLOCKED_CAPABILITY", "BLOCKED_TECHNICAL"}:
@@ -1173,7 +1267,8 @@ def start_text_project_run(
     pipeline, text: str, *, project_id: str, submitted_by: str | None = None,
     explicit_profile_path=None, profile_resolver=None, project_profile_adapter=None,
     project_root: str | Path | None = None,
-    information_gap_loop=None, information_gap_policy_adapter=None, request_mode="NEXT_STEP",
+    information_gap_loop=None, information_gap_policy_adapter=None,
+    workflow_plan_adapter=None, request_mode="NEXT_STEP",
     context_store=None, semantic_transport=None, provider_registry=None,
     selected_model_candidate_id=None, model_catalog_path=None, planner=None,
 ) -> dict[str, Any]:
@@ -1260,7 +1355,7 @@ def start_text_project_run(
             information_gap_policy_adapter=information_gap_policy_adapter,
             request_mode=request_mode, context_store=context_store, semantic_transport=semantic_transport,
             provider_registry=provider_registry, selected_model_candidate_id=selected_model_candidate_id,
-            model_catalog_path=model_catalog_path, planner=planner,
+            model_catalog_path=model_catalog_path, workflow_plan_adapter=workflow_plan_adapter, planner=planner,
         )
         result["project_run_created"] = True
         return result
@@ -1282,7 +1377,8 @@ def start_text_project_run(
 def resume_text_project_run(
     pipeline, run_id: str, *, explicit_profile_path=None, profile_resolver=None,
     project_profile_adapter=None, project_root: str | Path | None = None,
-    information_gap_loop=None, information_gap_policy_adapter=None, request_mode="NEXT_STEP",
+    information_gap_loop=None, information_gap_policy_adapter=None,
+    workflow_plan_adapter=None, request_mode="NEXT_STEP",
     context_store=None, semantic_transport=None, provider_registry=None,
     selected_model_candidate_id=None, model_catalog_path=None, planner=None,
 ) -> dict[str, Any]:
@@ -1313,7 +1409,7 @@ def resume_text_project_run(
             information_gap_policy_adapter=information_gap_policy_adapter,
             request_mode=request_mode, context_store=context_store, semantic_transport=semantic_transport,
             provider_registry=provider_registry, selected_model_candidate_id=selected_model_candidate_id,
-            model_catalog_path=model_catalog_path, planner=planner,
+            model_catalog_path=model_catalog_path, workflow_plan_adapter=workflow_plan_adapter, planner=planner,
         )
         result["project_run_created"] = False
         result["resumed_same_project_run"] = True
