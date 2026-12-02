@@ -839,6 +839,14 @@
           "type": "string",
           "minLength": 1
         },
+        "project_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1
+        },
         "model_type": {
           "type": "string",
           "minLength": 1,
@@ -1340,6 +1348,48 @@
                   "type": "string",
                   "minLength": 1
                 }
+              },
+              "builder_capability_ref": {
+                "type": "object",
+                "required": [
+                  "schema_version",
+                  "plugin_id",
+                  "capability_id",
+                  "capability_version",
+                  "implementation_version",
+                  "implementation_sha256",
+                  "parameter_schema_sha256"
+                ],
+                "properties": {
+                  "schema_version": {
+                    "const": "structure_builder_capability_ref/1.0.0"
+                  },
+                  "plugin_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "capability_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "capability_version": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "implementation_version": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "implementation_sha256": {
+                    "type": "string",
+                    "pattern": "^[a-fA-F0-9]{64}$"
+                  },
+                  "parameter_schema_sha256": {
+                    "type": "string",
+                    "pattern": "^[a-fA-F0-9]{64}$"
+                  }
+                },
+                "additionalProperties": false
               },
               "operation_descriptor_ref": {
                 "type": "object",
