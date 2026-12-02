@@ -76,26 +76,37 @@ def _contained_file(root: Path, relative: str) -> Path:
 
 def _resolve_reference(root: Path, referring_file: Path, reference: str) -> str:
     value = reference.strip().strip("\"'")
-    if not value or "$" in value or "%" in value:
+    if not value or "\x00" in value or "$" in value or "%" in value:
         raise UserSuppliedPackageError(f"unexpanded CP2K path variable is unsupported: {reference!r}")
-    safe = _safe_relative(value)
-    candidates = []
-    for base in (referring_file.parent, root):
-        candidate = base.joinpath(*PurePosixPath(safe).parts)
-        if candidate.exists() or candidate.is_symlink():
-            resolved = candidate.resolve(strict=True)
-            if resolved not in candidates:
-                candidates.append(resolved)
+    normalized = value.replace("\\", "/")
+    path = PurePosixPath(normalized)
+    if path.is_absolute() or re.match(r"^[A-Za-z]:", normalized):
+        raise UserSuppliedPackageError(f"absolute CP2K dependency path is forbidden: {reference!r}")
+    package_root = root.resolve(strict=True)
+    candidates: list[Path] = []
+    for base in (referring_file.parent, package_root):
+        lexical = base.joinpath(*path.parts)
+        if not lexical.exists() and not lexical.is_symlink():
+            continue
+        resolved = lexical.resolve(strict=True)
+        try:
+            relative = resolved.relative_to(package_root)
+        except ValueError as exc:
+            raise UserSuppliedPackageError(f"CP2K dependency escapes package root: {reference!r}") from exc
+        current = package_root
+        for part in relative.parts:
+            current = current / part
+            if current.is_symlink():
+                raise UserSuppliedPackageError(f"CP2K dependency traverses a symlink: {reference!r}")
+        if not resolved.is_file():
+            raise UserSuppliedPackageError(f"CP2K dependency is not a regular file: {reference!r}")
+        if resolved not in candidates:
+            candidates.append(resolved)
+    if not candidates:
+        raise FileNotFoundError(f"referenced package dependency is missing: {reference!r}")
     if len(candidates) != 1:
-        if not candidates:
-            raise FileNotFoundError(f"referenced package dependency is missing: {value!r}")
-        raise UserSuppliedPackageError(f"ambiguous CP2K dependency reference {value!r}")
-    try:
-        relative = candidates[0].relative_to(root.resolve(strict=True)).as_posix()
-    except ValueError as exc:
-        raise UserSuppliedPackageError(f"dependency resolves outside package root: {value!r}") from exc
-    return _safe_relative(relative)
-
+        raise UserSuppliedPackageError(f"ambiguous CP2K dependency reference {reference!r}")
+    return candidates[0].relative_to(package_root).as_posix()
 
 def _strip_cp2k_comment(line: str) -> str:
     quoted = False
