@@ -44,6 +44,48 @@ def _sha(path: Path) -> str:
     return sha256_file(path)
 
 
+def _read_structure_custody_json(
+    custody_root: str | Path,
+    relative_path: str,
+    *,
+    digest_field: str,
+    expected_digest: str,
+    label: str,
+) -> dict[str, Any]:
+    """Read one #250 immutable envelope file without following symlinks or path escapes."""
+    supplied_root = Path(custody_root).expanduser()
+    if supplied_root.is_symlink():
+        raise RealWorkflowUnavailable(f"USER_SUPPLIED {label} custody root must not be a symlink")
+    try:
+        root = supplied_root.resolve(strict=True)
+    except OSError as exc:
+        raise RealWorkflowUnavailable(f"USER_SUPPLIED {label} custody root is unavailable") from exc
+    if not root.is_dir() or not isinstance(relative_path, str) or not relative_path or "\\" in relative_path:
+        raise RealWorkflowUnavailable(f"USER_SUPPLIED {label} custody reference is invalid")
+    pure = PurePosixPath(relative_path)
+    if pure.is_absolute() or any(part in {"", ".", ".."} for part in pure.parts):
+        raise RealWorkflowUnavailable(f"USER_SUPPLIED {label} custody path contains unsafe components")
+    current = root
+    for part in pure.parts:
+        current = current / part
+        if current.is_symlink():
+            raise RealWorkflowUnavailable(f"USER_SUPPLIED {label} custody path traverses a symlink")
+    try:
+        resolved = current.resolve(strict=True)
+        resolved.relative_to(root)
+    except (OSError, ValueError) as exc:
+        raise RealWorkflowUnavailable(f"USER_SUPPLIED {label} custody file is missing or escapes its root") from exc
+    if not resolved.is_file():
+        raise RealWorkflowUnavailable(f"USER_SUPPLIED {label} custody reference is not a regular file")
+    try:
+        value = json.loads(resolved.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise RealWorkflowUnavailable(f"USER_SUPPLIED {label} custody JSON is invalid") from exc
+    if not isinstance(value, dict) or value.get(digest_field) != expected_digest:
+        raise RealWorkflowUnavailable(f"USER_SUPPLIED {label} custody digest reference is stale or inconsistent")
+    return value
+
+
 def _file_uri_path(uri: str) -> Path:
     parsed = urlparse(uri or "")
     if parsed.scheme != "file":
@@ -1320,33 +1362,52 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
             or deck_record.get("sha256") != value["deck_sha256"]
         ):
             raise RealWorkflowUnavailable("USER_SUPPLIED deck original-custody/source-class/format/SHA differs from authorized package")
-        structure_record = read_record(str(self.da_project_root), structure_id)
-        marker = str(structure_record.get("received_from") or "")
-        marker_prefix = "pipeline-structure-artifact-bridge/1:"
-        if not marker.startswith(marker_prefix):
-            raise RealWorkflowUnavailable("USER_SUPPLIED structure Artifact is not registered through the canonical #256 bridge")
         try:
-            marker_payload = json.loads(marker[len(marker_prefix):])
-        except json.JSONDecodeError as exc:
-            raise RealWorkflowUnavailable("canonical StructureArtifact bridge provenance marker is invalid") from exc
-        expected_marker_payload = {
-            "project_id": package.manifest["project_id"],
-            "project_run_id": package.manifest["run_id"],
-            "target_id": report["structure_target_id"],
-            "source_type": "USER_SUPPLIED",
-            "source_sha256": value["structure_sha256"],
-            "derived_structure_sha256": provenance.get("derived_structure_sha256"),
-            "structure_fingerprint_sha256": provenance.get("structure_fingerprint_sha256"),
-        }
+            from .model_plugins.structure.data_analysis_artifact_bridge import make_structure_artifact_registrar
+        except ImportError as exc:
+            raise RealWorkflowUnavailable(
+                "canonical #256 StructureArtifact → DataAnalysisArtifact bridge is unavailable in this checkout"
+            ) from exc
+        custody_root = str(value.get("structure_custody_root") or "")
+        structure_artifact = _read_structure_custody_json(
+            custody_root, str(value.get("structure_artifact_record_path") or ""),
+            digest_field="record_sha256",
+            expected_digest=str(value.get("structure_artifact_record_sha256") or ""),
+            label="StructureArtifact",
+        )
+        structure_validation_report = _read_structure_custody_json(
+            custody_root, str(value.get("structure_validation_report_path") or ""),
+            digest_field="report_sha256",
+            expected_digest=str(value.get("structure_validation_report_sha256") or ""),
+            label="StructureArtifact validation report",
+        )
+        structure_binding = _read_structure_custody_json(
+            custody_root, str(value.get("structure_binding_path") or ""),
+            digest_field="binding_sha256",
+            expected_digest=str(value.get("structure_binding_sha256") or ""),
+            label="StructureArtifact Run/target binding",
+        )
+        registrar = make_structure_artifact_registrar(
+            custody_root=custody_root,
+            data_analysis_api=self.da_api,
+            data_analysis_project_root=self.da_project_root,
+        )
+        canonical_bridge = registrar.register_with_provenance(
+            structure_artifact, structure_validation_report, structure_binding,
+        )
+        structure_record = read_record(str(self.da_project_root), structure_id)
         if (
-            structure_record.get("artifact_id") != structure_id
+            dict(canonical_bridge.get("object_ref") or {}) != object_ref
+            or dict(canonical_bridge.get("provenance") or {}) != provenance
+            or str((canonical_bridge.get("locator") or {}).get("resolved_path") or "")
+                != str(structure_artifact_path)
+            or structure_record.get("artifact_id") != structure_id
             or structure_record.get("schema_version") != object_ref.get("schema_version")
             or structure_record.get("custody_class") != "original_as_received"
             or structure_record.get("source_class") != "other"
             or structure_record.get("sha256") != value["structure_sha256"]
-            or marker_payload != expected_marker_payload
         ):
-            raise RealWorkflowUnavailable("canonical StructureArtifact ObjectRef custody/provenance does not match its bridge handoff")
+            raise RealWorkflowUnavailable("canonical StructureArtifact custody/report/binding/ObjectRef read-back differs from the Workflow handoff")
         if (
             _sha(Path(structure_artifact_path)) != value["structure_sha256"]
             or _sha(Path(deck_artifact_path)) != value["deck_sha256"]
