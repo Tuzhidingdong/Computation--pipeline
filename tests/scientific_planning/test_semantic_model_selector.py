@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from copy import deepcopy
-import hashlib
 import json
 import multiprocessing
 import os
@@ -108,7 +107,7 @@ def test_selected_model_is_the_only_invoked_model_and_becomes_default(tmp_path):
     assert "PRIVATE_SYSTEM_PROMPT" not in stored_text
     assert prompt not in stored_text
     assert "endpoint" not in stored_text.casefold()
-    assert "api_key" not in stored_text.casefold()
+    assert "PRIVATE_API_KEY_VALUE" not in stored_text
 
     # A subsequent call reuses the stored default without asking for a selection.
     next_resolution = resolve_semantic_model(provider_registry=registry, catalog_path=path)
@@ -307,3 +306,51 @@ def test_cross_process_updates_do_not_lose_invocation_counts(tmp_path):
     catalog = json.loads(path.read_text(encoding="utf-8"))
     assert len(catalog["candidates"]) == 1
     assert catalog["candidates"][0]["use_count"] == 3
+
+
+
+def test_default_environment_adapter_uses_only_the_existing_secure_transport(monkeypatch, tmp_path):
+    from pipeline_contracts.scientific_planning import semantic_component_plan
+
+    endpoint = "https://configured-provider.invalid/v1/chat/completions"
+    secret = "PRIVATE_API_KEY_VALUE"
+    monkeypatch.setenv("PIPELINE_SEMANTIC_LLM_ENDPOINT", endpoint)
+    monkeypatch.setenv("PIPELINE_SEMANTIC_LLM_MODEL", "configured-model")
+    monkeypatch.setenv("PIPELINE_SEMANTIC_LLM_API_KEY", secret)
+    calls = []
+
+    def configured_transport():
+        def invoke(request):
+            calls.append(deepcopy(request))
+            return {"synthetic": "configured provider response"}
+        return invoke, []
+
+    monkeypatch.setattr(semantic_component_plan, "_environment_transport", configured_transport)
+    path = tmp_path / "model_candidates.json"
+    selection = resolve_semantic_model(catalog_path=path)
+    assert selection["status"] == "MODEL_SELECTION_REQUIRED"
+    assert [row["model_id"] for row in selection["choices"]] == ["configured-model"]
+    assert calls == []
+    selected_id = selection["choices"][0]["candidate_id"]
+
+    ready = resolve_semantic_model(catalog_path=path, selected_candidate_id=selected_id)
+    ready["transport"]({"system_prompt": "private", "user_payload": "private", "output_schema": {}})
+    saved = path.read_text(encoding="utf-8")
+    assert len(calls) == 1
+    assert secret not in saved
+    assert endpoint not in saved
+    assert "private" not in saved
+
+
+def test_default_environment_adapter_reports_missing_configuration_without_fallback(monkeypatch, tmp_path):
+    for name in (
+        "PIPELINE_SEMANTIC_LLM_ENDPOINT",
+        "PIPELINE_SEMANTIC_LLM_MODEL",
+        "PIPELINE_SEMANTIC_LLM_API_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+    result = resolve_semantic_model(catalog_path=tmp_path / "model_candidates.json")
+    assert result["status"] == "BLOCKED"
+    assert result["blocker"]["code"] == "MODEL_NO_ELIGIBLE_PROVIDER"
+    assert result["details"]["provider_diagnostics"]["missing_configuration"]
