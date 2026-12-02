@@ -1306,7 +1306,6 @@ def test_owner_intake_claim_binding_generates_hash_chained_docx_pdf_rows_and_sel
         da_root = tmp_path / "data-analysis-project"
         artifacts_dir = da_root / "registry" / "artifacts"
         artifacts_dir.mkdir(parents=True)
-        artifact_payloads = []
 
         for artifact_id, name in (
             ("ART-E438DC49CFF44C83", "Cu13_plan.docx"),
@@ -1352,7 +1351,6 @@ def test_owner_intake_claim_binding_generates_hash_chained_docx_pdf_rows_and_sel
             (artifacts_dir / f"{artifact_id}.json").write_text(
                 json.dumps(record), encoding="utf-8",
             )
-            artifact_payloads.append((artifact_id, artifact_path))
 
         def _resolve_artifact(project_root, artifact_id):
             record_path = Path(project_root) / "registry" / "artifacts" / f"{artifact_id}.json"
@@ -1372,11 +1370,57 @@ def test_owner_intake_claim_binding_generates_hash_chained_docx_pdf_rows_and_sel
         # claim value. The caller cannot supply a replacement claim value.
         initial_inventory = pipeline.build_structure_inventory(run_id)["inventory"]
         target_id = initial_inventory["targets"][0]["target_id"]
+        manifest_bytes_before = manifest_path.read_bytes()
+        manifest_sha_before = hashlib.sha256(manifest_bytes_before).hexdigest()
         binding_args = {
-            "expected_manifest_sha256": hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+            "expected_manifest_sha256": manifest_sha_before,
             "data_analysis_api": api,
             "data_analysis_project_root": da_root,
         }
+
+        with pytest.raises(ValueError, match="not present in this Run's Inventory"):
+            pipeline.bind_secondary_evidence_sources(
+                run_id,
+                [{
+                    "source_id": "cross-run-target",
+                    "source_type": "document",
+                    "artifact_id": "ART-E438DC49CFF44C83",
+                    "claim_bindings": [{
+                        "target_id": "target-from-another-run",
+                        "field_path": "systems.Cu-20.cluster.shape",
+                    }],
+                }],
+                **binding_args,
+            )
+        assert not (run_root / "secondary_evidence_bindings").exists()
+
+        with pytest.raises(ValueError, match="duplicate secondary source_id or Data_analysis Artifact identity"):
+            pipeline.bind_secondary_evidence_sources(
+                run_id,
+                [
+                    {
+                        "source_id": "same-artifact-one",
+                        "source_type": "document",
+                        "artifact_id": "ART-E438DC49CFF44C83",
+                        "claim_bindings": [{
+                            "target_id": target_id,
+                            "field_path": "systems.Cu-20.cluster.shape",
+                        }],
+                    },
+                    {
+                        "source_id": "same-artifact-two",
+                        "source_type": "document",
+                        "artifact_id": "ART-E438DC49CFF44C83",
+                        "claim_bindings": [{
+                            "target_id": target_id,
+                            "field_path": "systems.Cu-20.cluster.shape",
+                        }],
+                    },
+                ],
+                **binding_args,
+            )
+        assert not (run_root / "secondary_evidence_bindings").exists()
+
         first = pipeline.bind_secondary_evidence_sources(
             run_id,
             [
@@ -1443,9 +1487,9 @@ def test_owner_intake_claim_binding_generates_hash_chained_docx_pdf_rows_and_sel
         assert {row["evidence_id"] for row in second_record["evidence_rows"]}.issubset(review_refs)
 
         # The retained TOML Manifest bytes are untouched; the binding is an overlay.
-        assert manifest_path.read_bytes() == json.dumps(
-            manifest, ensure_ascii=False, sort_keys=True, indent=2,
-        ).encode("utf-8") + b"\n" or json.loads(manifest_path.read_text(encoding="utf-8")) == manifest
+        assert manifest_path.read_bytes() == manifest_bytes_before
+        assert hashlib.sha256(manifest_path.read_bytes()).hexdigest() == manifest_sha_before
+        assert json.loads(manifest_path.read_text(encoding="utf-8")) == manifest
         assert "evidence_sources" not in json.loads(manifest_path.read_text(encoding="utf-8"))
 
         inventory = pipeline.build_structure_inventory(run_id)["inventory"]
