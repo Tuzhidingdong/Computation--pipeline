@@ -359,7 +359,7 @@ def _resolve_project_profile(
 
 def _resolve_user_answer_context(
     adapter, *, project_id: str, run_id: str, planning_input: Mapping[str, Any],
-    planning_input_sha256: str, context_store=None,
+    planning_input_sha256: str, context_store=None, information_gap_result=None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     if adapter is None:
         return ({"status": "UNAVAILABLE"}, [{
@@ -375,6 +375,7 @@ def _resolve_user_answer_context(
             "planning_input": deepcopy(dict(planning_input)),
             "planning_input_sha256": planning_input_sha256,
             "context_store": context_store,
+            "information_gap_result": deepcopy(information_gap_result),
         })
     except Exception as exc:
         return ({"status": "FAILED"}, [{
@@ -485,10 +486,10 @@ def _resolve_information_gap_components(pipeline, *, information_gap_loop=None, 
             "code": "INFORMATION_GAP_CONTEXT_STORE_MISMATCH",
             "message": "InformationGapLoop is not using the same injected Scientific Context Store instance.",
         }]
-    if not callable(getattr(resolved_loop, "evaluate", None)):
+    if not callable(getattr(resolved_loop, "evaluate", None)) or not callable(getattr(resolved_loop, "build_replan_request", None)):
         return None, resolved_context_store, [{
             "code": "INFORMATION_GAP_LOOP_INVALID",
-            "message": "Injected InformationGapLoop does not expose the public evaluate() contract.",
+            "message": "InformationGapLoop must expose both evaluate() and build_replan_request() public contracts.",
         }]
     return resolved_loop, resolved_context_store, []
 
@@ -555,6 +556,116 @@ def _information_gap_attempt_summary(result):
         "blocking_software_gap_count": len(result.get("blocking_software_gaps") or []),
         "blocking_technical_failure_count": len(result.get("blocking_technical_failures") or []),
         "stale_answer_record_count": len(result.get("stale_answer_records") or []),
+    }
+
+
+
+def _build_information_gap_replan_request(
+    loop, *, run_root: Path, planning_input: Mapping[str, Any],
+    profile_result: Mapping[str, Any],
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """Validate a prior clarification session before exposing its USER_ANSWER records."""
+    latest_path = run_root / "text_intake" / "latest_result.json"
+    if not latest_path.is_file():
+        return None, []
+    try:
+        previous = json.loads(latest_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return None, [{
+            "code": "INFORMATION_GAP_PREVIOUS_ATTEMPT_INVALID",
+            "message": f"{type(exc).__name__}: previous text-intake attempt cannot be read safely.",
+        }]
+    if not isinstance(previous, Mapping):
+        return None, [{
+            "code": "INFORMATION_GAP_PREVIOUS_ATTEMPT_INVALID",
+            "message": "Previous text-intake attempt is not a mapping.",
+        }]
+    previous_gap = previous.get("information_gap_loop")
+    session_id = previous_gap.get("session_id") if isinstance(previous_gap, Mapping) else None
+    if not session_id:
+        return None, []
+    if str(profile_result.get("status") or "").upper() != "FOUND":
+        return None, [{
+            "code": "INFORMATION_GAP_REPLAN_PROFILE_UNAVAILABLE",
+            "message": "A prior clarification session cannot be resumed until its verified Project Profile is resolved again.",
+        }]
+    profile_sha = _profile_digest(profile_result)
+    previous_planner = previous.get("model_recipe_planner_result")
+    if profile_sha is None or not isinstance(previous_planner, Mapping):
+        return None, [{
+            "code": "INFORMATION_GAP_PREVIOUS_ATTEMPT_INVALID",
+            "message": "Previous clarification session lacks its verified Profile digest or exact Planner result.",
+        }]
+    builder = getattr(loop, "build_replan_request", None)
+    if not callable(builder):
+        return None, [{
+            "code": "INFORMATION_GAP_REPLAN_UNAVAILABLE",
+            "message": "InformationGapLoop does not expose build_replan_request().",
+        }]
+    try:
+        request = builder(
+            session_id=str(session_id),
+            planning_input=deepcopy(dict(planning_input)),
+            profile_sha256=profile_sha,
+            planner_result=deepcopy(dict(previous_planner)),
+        )
+    except Exception as exc:
+        return None, [{
+            "code": "INFORMATION_GAP_REPLAN_VALIDATION_FAILED",
+            "message": f"{type(exc).__name__}: previous USER_ANSWER records could not be verified.",
+        }]
+    if not isinstance(request, Mapping):
+        return None, [{
+            "code": "INFORMATION_GAP_REPLAN_INVALID",
+            "message": "build_replan_request() did not return a mapping.",
+        }]
+    request = deepcopy(dict(request))
+    status = str(request.get("status") or "").upper()
+    if status in {"READY", "NO_NEW_ANSWERS"}:
+        if (
+            request.get("schema_version") != "information-gap-replan/v1"
+            or str(request.get("planning_input_sha256") or "").lower() != _canonical_sha256(planning_input).lower()
+            or not isinstance(request.get("user_answer_context"), list)
+        ):
+            return None, [{
+                "code": "INFORMATION_GAP_REPLAN_INVALID",
+                "message": "Replan request schema, planning digest or USER_ANSWER collection is invalid.",
+            }]
+        for record in request.get("user_answer_context", []):
+            if not isinstance(record, Mapping) or record.get("source_kind") != "USER_ANSWER":
+                return None, [{
+                    "code": "INFORMATION_GAP_REPLAN_INVALID",
+                    "message": "Replan request contains a non-USER_ANSWER or malformed context record.",
+                }]
+        return request, []
+    code = {
+        "STALE_INPUT": "INFORMATION_GAP_REPLAN_STALE_INPUT",
+        "STALE_ANSWERS": "INFORMATION_GAP_REPLAN_STALE_ANSWERS",
+    }.get(status, "INFORMATION_GAP_REPLAN_BLOCKED")
+    return None, [{
+        "code": code,
+        "message": "The prior clarification session is stale or blocked; re-evaluate its questions before using any answer.",
+        "replan_status": request.get("replan_status"),
+        "reason": request.get("reason"),
+        "stale_answer_record_ids": deepcopy(request.get("stale_answer_record_ids") or []),
+    }]
+
+
+def _information_gap_replan_summary(request):
+    if not isinstance(request, Mapping):
+        return None
+    answer_records = request.get("user_answer_context")
+    return {
+        "schema_version": request.get("schema_version"),
+        "status": request.get("status"),
+        "replan_status": request.get("replan_status"),
+        "planning_input_sha256": request.get("planning_input_sha256"),
+        "suppressed_field_paths": deepcopy(request.get("suppressed_field_paths") or []),
+        "suppressed_question_ids": deepcopy(request.get("suppressed_question_ids") or []),
+        "verified_user_answer_count": len(answer_records) if isinstance(answer_records, list) else 0,
+        "preserve_manifest_and_evidence_bytes": request.get("preserve_manifest_and_evidence_bytes") is True,
+        "user_answers_are_not_evidence": request.get("user_answers_are_not_evidence") is True,
+        "user_answers_are_not_owner_approval": request.get("user_answers_are_not_owner_approval") is True,
     }
 
 def _read_verified_text_run(pipeline, run_id: str) -> dict[str, Any]:
@@ -716,16 +827,33 @@ def _process_text_run(
             pipeline, information_gap_loop=information_gap_loop,
             context_store=context_store,
         )
+    information_gap_replan_request = None
+    information_gap_replan_blockers: list[dict[str, Any]] = []
+    if (
+        isinstance(planning_input, Mapping)
+        and isinstance(semantic_intent, Mapping)
+        and resolved_gap_loop is not None
+    ):
+        information_gap_replan_request, information_gap_replan_blockers = _build_information_gap_replan_request(
+            resolved_gap_loop, run_root=run_root, planning_input=planning_input,
+            profile_result=profile_result,
+        )
+
     user_answer_context = {"status": "NOT_READY"}
     user_answer_blockers = []
     if isinstance(planning_input, Mapping) and isinstance(semantic_intent, Mapping):
         planning_input_sha = _canonical_sha256(planning_input)
-        user_answer_context, user_answer_blockers = _resolve_user_answer_context(
-            user_answer_context_adapter,
-            project_id=run["project_id"], run_id=run_id,
-            planning_input=planning_input, planning_input_sha256=planning_input_sha,
-            context_store=resolved_context_store,
-        )
+        if information_gap_replan_blockers:
+            user_answer_context = {"status": "STALE"}
+            user_answer_blockers = []
+        else:
+            user_answer_context, user_answer_blockers = _resolve_user_answer_context(
+                user_answer_context_adapter,
+                project_id=run["project_id"], run_id=run_id,
+                planning_input=planning_input, planning_input_sha256=planning_input_sha,
+                context_store=resolved_context_store,
+                information_gap_result=information_gap_replan_request,
+            )
     else:
         planning_input_sha = _canonical_sha256(planning_input)
         if user_answer_context_adapter is None:
@@ -738,6 +866,7 @@ def _process_text_run(
                 "code": "CLARIFICATION_CONTEXT_PENDING_SEMANTIC_INTENT",
                 "message": "USER_ANSWER context is deferred until a valid SemanticIntent exists for this Run.",
             }]
+    blockers.extend(information_gap_replan_blockers)
     blockers.extend(user_answer_blockers)
     blockers.extend(gap_components_blockers)
 
@@ -807,6 +936,7 @@ def _process_text_run(
             "clarification_request": deepcopy(profile_result.get("clarification_request")),
         },
         "information_gap_loop": _information_gap_attempt_summary(information_gap_result),
+        "information_gap_replan": _information_gap_replan_summary(information_gap_replan_request),
         "planning_input_sha256": planning_input_sha,
         "user_answer_context_status": user_answer_context.get("status"),
         "model_recipe_planner_status": planner_result.get("status") if isinstance(planner_result, Mapping) else "NOT_RUN",
@@ -837,6 +967,7 @@ def _process_text_run(
         "project_profile_clarification_request": deepcopy(profile_result.get("clarification_request")),
         "user_answer_context_status": user_answer_context.get("status"),
         "information_gap": deepcopy(information_gap_result),
+        "information_gap_replan": _information_gap_replan_summary(information_gap_replan_request),
         "planning_input_sha256": planning_input_sha,
         "planning_status": attempt["model_recipe_planner_status"],
         "planner_result": deepcopy(planner_result),
