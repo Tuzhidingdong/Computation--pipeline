@@ -444,13 +444,13 @@ def main(argv=None):
     p.add_argument("--output-root", required=True)
     p=project_sub.add_parser(
         "bind-secondary-evidence",
-        help="bind existing custody-verified Data_analysis DOCX/PDF Artifacts to evidence rows in one Owner Intake Run; retains no source contents",
+        help="register custody-verified Data_analysis DOCX/PDF Evidence rows in one Owner Intake Run; accepts existing evidence_ids or exact Inventory claim_bindings and retains no source contents",
     )
     p.add_argument("project_run_id")
     p.add_argument("--state-db", required=True)
     p.add_argument("--output-root", required=True)
     p.add_argument("--binding-json", required=True,
-                   help="UTF-8 JSON containing sources with source_id, source_type, artifact_id and evidence_ids")
+                   help="UTF-8 JSON containing sources with source_id, source_type, artifact_id, and either existing evidence_ids or claim_bindings[{target_id,field_path}]")
     p.add_argument("--expected-manifest-sha256", required=True)
     p.add_argument("--data-analysis-source-root", required=True,
                    help="clean checkout at the pinned Data_analysis PR #11 commit")
