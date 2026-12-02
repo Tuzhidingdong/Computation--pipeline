@@ -1167,6 +1167,24 @@ class UserSuppliedPackage:
                 or case.get("uks") != info.get("uks")
             ):
                 raise UserSuppliedPackageError(f"validation report parsed parameters differ from original CP2K deck: {deck_relative}")
+            structure_match, structure_blockers, structure_comparison = _compare_structure(
+                info, structure, self.package_path,
+            )
+            if (
+                structure_match != "PASS"
+                or structure_blockers
+                or dict(case.get("structure_comparison") or {}) != structure_comparison
+            ):
+                raise UserSuppliedPackageError(
+                    f"validation report structure relation differs from independently recomputed input geometry: {deck_relative}"
+                )
+            if re.search(
+                r"(?im)^\\s*[!#]\\s*PREVIEW_NOT_FOR_EXECUTION\\b",
+                deck_path.read_text(encoding="utf-8", errors="strict"),
+            ):
+                raise UserSuppliedPackageError(
+                    f"PREVIEW_NOT_FOR_EXECUTION input cannot be confirmed: {deck_relative}"
+                )
             if case.get("status") != "READY_FOR_USER_CONFIRMATION":
                 raise UserSuppliedPackageError(f"deck is not technically ready for confirmation: {deck_relative}")
             if any((case.get("stages") or {}).get(stage) != "PASS" for stage in required_stages):
