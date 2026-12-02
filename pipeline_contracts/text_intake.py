@@ -1,4 +1,4 @@
-"""Provenance-preserving natural-language Project intake.""Provenance-preserving natural-language Project intake.
+"""Provenance-preserving natural-language Project intake.
 
 The service owns intake and orchestration only. Semantic extraction is delegated to
 the existing SemanticIntent frontend; profile and USER_ANSWER resolution are injected
@@ -741,7 +741,10 @@ def _persist_attempt(run_root: Path, attempt: Mapping[str, Any]) -> None:
     attempts = run_root / "text_intake" / "attempts"
     attempt_id = str(attempt["attempt_id"])
     _write_atomic(attempts / f"{attempt_id}.json", dict(attempt), immutable=True)
-    _write_atomic(run_root /def _process_text_run(
+    _write_atomic(run_root / "text_intake" / "latest_result.json", dict(attempt))
+
+
+def _process_text_run(
     pipeline, run_id: str, *, explicit_profile_path=None, profile_resolver=None,
     project_profile_adapter=None, user_answer_context_adapter=None,
     information_gap_loop=None, context_store=None, semantic_transport=None,
@@ -983,9 +986,6 @@ def _persist_attempt(run_root: Path, attempt: Mapping[str, Any]) -> None:
         "no_builder_invoked": True,
         "no_artifact_registered": True,
         "no_scientific_approval": True,
-        "attempt_id": attempt["attempt_id"],
-    }
-rue,
         "attempt_id": attempt["attempt_id"],
     }
 
