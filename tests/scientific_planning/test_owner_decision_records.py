@@ -77,12 +77,6 @@ def _patch_run_validation(monkeypatch, pipeline):
             "schema_version": "manifest-planning-input/v1",
             "project": {"project_id": kwargs["project_id"], "project_run_id": kwargs["project_run_id"]},
             "provenance": {"manifest_sha256": kwargs["manifest_sha256"]},
-            "systems": [{
-                "field_path": "systems.model_type",
-                "value": "MOLECULE",
-                "claim_status": "CONFIRMED",
-                "evidence_ids": [evidence["evidence_id"]],
-            }],
             "evidence_refs": [evidence],
         },
     )
@@ -377,6 +371,18 @@ def test_owner_can_supply_registered_builder_parameter_via_verified_lifecycle_re
         manifest_sha = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
         source_document_path = pipeline._run_root(run_id) / "source" / "source.docx"
         source_document_sha = hashlib.sha256(source_document_path.read_bytes()).hexdigest()
+        owner_model_type_result = pipeline.submit_owner_scientific_decision(
+            run_id,
+            target_id=TARGET,
+            decision_key="model_recipe.model_type",
+            decision_value="MOLECULE",
+            owner_identity="SYNTHETIC_TEST_OWNER",
+            owner_authority="PROJECT_OWNER",
+            authorization_ref="SYNTHETIC_TEST_MODEL_TYPE_AUTHORIZATION",
+            rationale="SYNTHETIC_TEST Owner selects the molecular model family.",
+            source_evidence_ids=[evidence["evidence_id"]],
+            owner_authorizer=_authorized,
+        )
         owner_result = pipeline.submit_owner_scientific_decision(
             run_id,
             target_id=TARGET,
@@ -390,15 +396,23 @@ def test_owner_can_supply_registered_builder_parameter_via_verified_lifecycle_re
             owner_authorizer=_authorized,
         )
 
+        assert owner_model_type_result["status"] == "OWNER_DECISION_RECORDED"
+        assert owner_model_type_result["read_back_verified"] is True
         assert owner_result["status"] == "OWNER_DECISION_RECORDED"
         assert owner_result["read_back_verified"] is True
         assert owner_result["builder_invoked"] is False
         assert owner_result["artifact_registered"] is False
 
+        stored_model_type = pipeline.lifecycle.owner_scientific_decision_record(
+            owner_model_type_result["decision_record_id"]
+        )
         stored = pipeline.lifecycle.owner_scientific_decision_record(
             owner_result["decision_record_id"]
         )
+        model_type_decision = owner_model_type_result["planner_decision_record"]
         decision = owner_result["planner_decision_record"]
+        assert stored_model_type["record_sha256"] == owner_model_type_result["record_sha256"]
+        assert model_type_decision["selected_value"] == "MOLECULE"
         assert stored["record_sha256"] == owner_result["record_sha256"]
         assert stored["decision_record"]["approval_ref"]["sha256"] == stored["record_sha256"]
         assert decision["owner_identity"] == "SYNTHETIC_TEST_OWNER"
@@ -426,12 +440,7 @@ def test_owner_can_supply_registered_builder_parameter_via_verified_lifecycle_re
                 "claim_status": "CONFIRMED",
                 "evidence_ids": [evidence["evidence_id"]],
             }],
-            "systems": [{
-                "field_path": "systems.model_type",
-                "value": "MOLECULE",
-                "claim_status": "CONFIRMED",
-                "evidence_ids": [evidence["evidence_id"]],
-            }],
+            "systems": [],
             "task_intents": [],
             "model_requirements": [{
                 "field_path": "model_requirements.random_seed",
@@ -460,12 +469,13 @@ def test_owner_can_supply_registered_builder_parameter_via_verified_lifecycle_re
         result = plan_model_recipe_from_context(
             planning_input,
             capability_routes=capability_routes,
-            approved_decisions=[decision],
+            approved_decisions=[model_type_decision, decision],
             target_id=TARGET,
         )
 
         assert result["status"] == "READY"
         recipe = result["model_recipe"]
+        assert recipe["model_type"] == "MOLECULE"
         step = recipe["construction_steps"][0]
         assert step["parameters"] == {"smiles": "CCO", "random_seed": 17}
         source_row = next(
@@ -485,6 +495,7 @@ def test_owner_can_supply_registered_builder_parameter_via_verified_lifecycle_re
         assert stored_decision["project_id"] == PROJECT
         assert stored_decision["project_run_id"] == run_id
         assert stored_decision["source_evidence_refs"] == []
+        assert model_type_decision["project_run_id"] == run_id
 
         foreign_run_decision = dict(decision)
         foreign_run_decision["project_run_id"] = "SYNTHETIC_TEST_OTHER_RUN"
