@@ -234,7 +234,7 @@ def test_start_and_resume_keep_one_run_and_report_independent_missing_gates(tmp_
     codes = {item["code"] for item in started["blockers"]}
     assert "SEMANTIC_PROVIDER_UNAVAILABLE" in codes
     assert "PROJECT_PROFILE_MISSING" in codes
-    assert "CLARIFICATION_ADAPTER_UNAVAILABLE" in codes
+    assert "CLARIFICATION_ADAPTER_UNAVAILABLE" not in codes
 
     resumed = resume_text_project_run(
         pipeline, run_id, profile_resolver=profile_resolver,
@@ -246,10 +246,10 @@ def test_start_and_resume_keep_one_run_and_report_independent_missing_gates(tmp_
     assert Path(resumed["source_path"]).read_bytes() == prompt.encode("utf-8")
 
 
-def test_start_passes_typed_intent_and_scoped_answer_context_to_planner(tmp_path):
+def test_start_passes_typed_semantic_context_and_stage_scoped_gaps_to_planner(tmp_path):
     pipeline = _MemoryPipeline(tmp_path)
     prompt = "The intended task is to compare candidate models."
-    manifest, raw = build_user_request_manifest(prompt, project_id="sample-project")
+    manifest, _raw = build_user_request_manifest(prompt, project_id="sample-project")
     source_digest = manifest["user_request_provenance"]["content_sha256"]
     evidence_id = manifest["evidence"][0]["evidence_id"]
     quote = "compare candidate models"
@@ -272,55 +272,42 @@ def test_start_passes_typed_intent_and_scoped_answer_context_to_planner(tmp_path
         seen["transport_calls"] = seen.get("transport_calls", 0) + 1
         return proposal
 
-    def profile_resolver(**_kwargs):
+    def profile_resolver(**kwargs):
         profile = {"schema_version": "1.0.0", "planning": {}}
         return {
-            "status": "FOUND",
-            "profile": profile,
+            "status": "FOUND", "profile": profile,
             "profile_ref": {
                 "project_id": "sample-project",
-                "project_run_id": _kwargs["project_run_id"],
-                "source_uri": "synthetic-profile://sample-project",
+                "project_run_id": kwargs["project_run_id"],
                 "schema_version": "1.0.0",
                 "canonical_sha256": _canonical_sha256(profile),
+                "source_uri": "synthetic-profile://sample-project",
             },
         }
 
-    def answer_adapter(**kwargs):
-        seen["answer_parent_digest"] = kwargs["planning_input_sha256"]
-        return {
-            "status": "READY",
-            "schema": "pipeline.user_answer_context",
-            "schema_version": 1,
-            "project_id": kwargs["project_id"],
-            "run_id": kwargs["project_run_id"],
-            "target_id": None,
-            "parent_planning_input_digest": kwargs["planning_input_sha256"],
-            "dependency_fingerprints": {},
-            "records": [],
-        }
-
-    class _FakeContextStore:
+    class ContextStore:
         def __init__(self, connection):
             self.connection = connection
+        def get_records(self, **_kwargs):
+            return ()
 
-    context_store = _FakeContextStore(pipeline.lifecycle.store._db)
+    context_store = ContextStore(pipeline.lifecycle.store._db)
 
-    class _GapLoop:
-        def __init__(self, connection, context_store):
-            self._db = connection
+    class GapLoop:
+        def __init__(self):
+            self._db = pipeline.lifecycle.store._db
             self.context_store = context_store
-
         def evaluate(self, **kwargs):
             seen["gap_run_id"] = kwargs["project_run_id"]
             seen["gap_planning_input"] = kwargs["planning_input"]
+            seen["scoped_planner_result"] = kwargs["planner_result"]
             return {
                 "schema_version": "scientific-information-gap-loop/v1",
                 "status": "WAITING_FOR_USER",
                 "session_id": "ig-synthetic-session",
                 "pending_questions": [{
                     "question_id": "q-synthetic",
-                    "field_path": "structure.intent",
+                    "field_path": "model_recipe.construction_steps.parameters.random_seed",
                     "blocker_kind": "SCIENTIFIC_INFORMATION_MISSING",
                 }],
                 "answered_questions": [],
@@ -328,34 +315,57 @@ def test_start_passes_typed_intent_and_scoped_answer_context_to_planner(tmp_path
                 "blocking_technical_failures": [],
                 "replan_status": "WAITING_FOR_USER",
             }
+        def build_replan_request(self, **_kwargs):
+            return {"status": "NO_NEW_ANSWERS"}
 
-    def planner(planning_input, *, semantic_intent=None, user_answer_context=None):
+    def planner(planning_input, *, semantic_context=None, user_answer_context=None, target_id=None):
         seen["planning_input"] = planning_input
-        seen["semantic_intent"] = semantic_intent
+        seen["semantic_context"] = semantic_context
         seen["user_answer_context"] = user_answer_context
-        return {"status": "PLANNABLE_ONLY", "evidence_gaps": [], "implementation_gaps": []}
+        return {
+            "status": "WAITING_FOR_USER",
+            "evidence_gaps": [{
+                "code": "SCIENTIFIC_INFORMATION_MISSING",
+                "field_path": "model_recipe.construction_steps.parameters.random_seed",
+            }],
+            "implementation_gaps": [],
+        }
+
+    def next_step_policy(**kwargs):
+        seen["policy_planner_result"] = kwargs["planner_result"]
+        seen["policy_mode"] = kwargs["request_mode"]
+        return {
+            "status": "WAITING_FOR_NEXT_STEP_INPUT",
+            "scoped_planner_result": kwargs["planner_result"],
+            "required_field_paths": ["model_recipe.construction_steps.parameters.random_seed"],
+            "missing_external_field_paths": ["model_recipe.construction_steps.parameters.random_seed"],
+            "generated_by_pipeline_field_paths": [],
+            "deferred_field_paths": [],
+            "blockers": [],
+        }
 
     result = start_text_project_run(
         pipeline, prompt, project_id="sample-project",
         profile_resolver=profile_resolver,
-        user_answer_context_adapter=answer_adapter,
-        information_gap_loop=_GapLoop(pipeline.lifecycle.store._db, context_store),
-        context_store=context_store,
-        semantic_transport=transport,
-        planner=planner,
+        information_gap_loop=GapLoop(), context_store=context_store,
+        information_gap_policy_adapter=next_step_policy,
+        semantic_transport=transport, planner=planner,
     )
-    assert result["status"] == "WAITING_FOR_USER"
+    assert result["status"] == "WAITING_FOR_NEXT_STEP_INPUT"
     assert result["information_gap"]["pending_questions"][0]["question_id"] == "q-synthetic"
     assert seen["gap_run_id"] == result["project_run_id"]
-    assert seen["gap_planning_input"]["semantic_intent"] == seen["semantic_intent"]
+    assert seen["gap_planning_input"]["semantic_intent"] == seen["semantic_context"]
     assert seen["transport_calls"] == 1
     assert seen["planning_input"]["provenance"]["source_type"] == "user_statement"
-    assert seen["planning_input"]["semantic_intent"] == seen["semantic_intent"]
-    assert seen["semantic_intent"]["source_evidence_refs"][0]["source_sha256"] == source_digest
-    assert seen["user_answer_context"]["parent_planning_input_digest"] == seen["answer_parent_digest"]
+    assert seen["planning_input"]["semantic_intent"] == seen["semantic_context"]
+    assert seen["semantic_context"]["source_evidence_refs"][0]["source_sha256"] == source_digest
+    assert seen["user_answer_context"] is None
+    assert seen["policy_mode"] == "NEXT_STEP"
+    assert seen["scoped_planner_result"] == seen["policy_planner_result"]
     assert result["no_builder_invoked"] is True
     assert result["no_artifact_registered"] is True
     assert result["no_scientific_approval"] is True
+
 
 def test_profile_resolver_receives_confirmed_adapter_contract_and_returns_clarification_request(tmp_path):
     pipeline = _MemoryPipeline(tmp_path)
@@ -577,14 +587,13 @@ def test_information_gap_binding_reuses_loop_context_store_and_requires_exact_co
     assert resolved_store is None
     assert blockers[0]["code"] == "SCIENTIFIC_CONTEXT_STORE_DATABASE_MISMATCH"
 
-def test_full_same_run_clarification_answer_and_resume_keeps_answer_out_of_run_json(tmp_path):
+def test_full_same_run_clarification_answer_and_resume_uses_official_user_answer_adapter(tmp_path):
     import json
-    from pipeline_contracts.text_intake import _canonical_sha256
+
+    from pipeline_contracts.scientific_planning.bundle import canonical_sha256
 
     pipeline = _MemoryPipeline(tmp_path)
     prompt = "Plan from this request and leave unspecified values unresolved."
-    manifest, _raw = build_user_request_manifest(prompt, project_id="sample-project")
-    evidence_id = manifest["evidence"][0]["evidence_id"]
     proposal = {
         "component_roles": [],
         "source_facts": [],
@@ -592,55 +601,53 @@ def test_full_same_run_clarification_answer_and_resume_keeps_answer_out_of_run_j
         "constraints": [],
         "declared_unknowns": [],
         "unresolved_slots": [{
-            "field_path": "planning.scope",
+            "field_path": "model_recipe.construction_steps.parameters.random_seed",
             "status": "MISSING",
-            "reason": "The source does not state the requested scope.",
+            "reason": "The requested Builder parameter was not supplied.",
             "evidence_ids": [],
         }],
     }
-    seen = {"transport_calls": 0, "planner_calls": [], "adapter_calls": [], "evaluations": 0}
+    seen = {"transport_calls": 0, "planner_calls": [], "evaluations": 0, "replan_calls": 0}
 
     def transport(_request):
         seen["transport_calls"] += 1
         return proposal
 
     profile = {"schema_version": "1.0.0", "project_id": "sample-project"}
+    profile_sha = canonical_sha256(profile)
     profile_ref = {
         "project_id": "sample-project",
-        "project_run_id": None,
-        "canonical_sha256": _canonical_sha256(profile),
+        "canonical_sha256": profile_sha,
         "source_ref": "synthetic-profile://sample-project",
     }
 
     def profile_resolver(**kwargs):
-        seen["profile_context_store"] = kwargs["context_store"]
         current_ref = {**profile_ref, "project_run_id": kwargs["project_run_id"]}
         return {"status": "FOUND", "profile": profile, "profile_ref": current_ref}
-
-    answer_record = {
-        "record_id": "context-user-answer-001",
-        "record_sha256": "b" * 64,
-        "source_kind": "USER_ANSWER",
-        "project_id": "sample-project",
-        "project_run_id": "run-from-adapter",
-        "target_id": None,
-        "field_path": "planning.scope",
-        "original_answer": "A bounded synthetic scope",
-        "normalized_value": "A bounded synthetic scope",
-        "trust_level": "USER",
-        "dependencies": {
-            "parent_manifest_sha256": "c" * 64,
-            "parent_planning_input_sha256": "d" * 64,
-            "profile_sha256": "a" * 64,
-            "target_id": None,
-        },
-    }
 
     class ContextStore:
         def __init__(self, connection):
             self.connection = connection
+            self.records = []
+        def get_records(
+            self, *, project_id, project_run_id, target_id,
+            source_kind, field_paths=None, include_superseded=True,
+        ):
+            seen["store_read_scope"] = (project_id, project_run_id, target_id, source_kind)
+            rows = [
+                dict(row) for row in self.records
+                if row["project_id"] == project_id
+                and row["project_run_id"] == project_run_id
+                and row.get("target_id") == target_id
+                and row["source_kind"] == source_kind
+            ]
+            if field_paths is not None:
+                rows = [row for row in rows if row["field_path"] in field_paths]
+            return rows
 
     context_store = ContextStore(pipeline.lifecycle.store._db)
+    result_run_id = [None]
+    planning_input_holder = {}
 
     class GapLoop:
         def __init__(self):
@@ -653,132 +660,169 @@ def test_full_same_run_clarification_answer_and_resume_keeps_answer_out_of_run_j
             if result_run_id[0] is None:
                 result_run_id[0] = kwargs["project_run_id"]
             assert kwargs["project_run_id"] == result_run_id[0]
-            if seen["evaluations"] == 1:
-                return {
-                    "schema_version": "scientific-information-gap-loop/v1",
-                    "status": "WAITING_FOR_USER",
-                    "session_id": "same-information-gap-session",
-                    "pending_questions": [{
-                        "question_id": "question-scope-001",
-                        "field_path": "planning.scope",
-                    }],
-                    "answered_questions": [],
-                    "blocking_software_gaps": [],
-                    "blocking_technical_failures": [],
-                    "replan_status": "WAITING_FOR_USER",
-                }
+            planning_input_holder.clear()
+            planning_input_holder.update(kwargs["planning_input"])
             return {
                 "schema_version": "scientific-information-gap-loop/v1",
-                "status": "NO_CLARIFICATION_NEEDED",
+                "status": "WAITING_FOR_USER",
                 "session_id": "same-information-gap-session",
-                "pending_questions": [],
-                "answered_questions": [{
-                    "question_id": "question-scope-001",
-                    "field_path": "planning.scope",
+                "pending_questions": [{
+                    "question_id": "question-seed-001",
+                    "field_path": "model_recipe.construction_steps.parameters.random_seed",
                 }],
+                "answered_questions": [],
                 "blocking_software_gaps": [],
                 "blocking_technical_failures": [],
-                "replan_status": "NO_CLARIFICATION_NEEDED",
+                "replan_status": "WAITING_FOR_USER",
             }
 
         def build_replan_request(self, **kwargs):
+            seen["replan_calls"] += 1
             assert kwargs["session_id"] == "same-information-gap-session"
             assert kwargs["planning_input"]["project"]["project_run_id"] == result_run_id[0]
+            record = context_store.records[0]
+            deps = record["dependencies"]
+            assert deps["parent_planning_input_sha256"] == canonical_sha256(kwargs["planning_input"])
+            summary = {
+                "record_id": record["record_id"],
+                "record_sha256": record["record_sha256"],
+                "source_kind": "USER_ANSWER",
+                "field_path": record["field_path"],
+                "original_answer": record["original_answer"],
+                "normalized_value": record["normalized_value"],
+                "unit": record["unit"],
+                "target_id": record["target_id"],
+                "dependencies": dict(deps),
+            }
             return {
                 "schema_version": "information-gap-replan/v1",
                 "status": "READY",
                 "replan_status": "READY_FOR_REPLAN",
-                "planning_input": kwargs["planning_input"],
-                "planning_input_sha256": _canonical_sha256(kwargs["planning_input"]),
-                "user_answer_context": [{
-                    **answer_record,
-                    "project_run_id": result_run_id[0],
-                    "dependencies": {
-                        **answer_record["dependencies"],
-                        "parent_planning_input_sha256": _canonical_sha256(kwargs["planning_input"]),
-                    },
-                }],
-                "suppressed_field_paths": ["planning.scope"],
-                "suppressed_question_ids": ["question-scope-001"],
+                "planning_input": dict(kwargs["planning_input"]),
+                "planning_input_sha256": canonical_sha256(kwargs["planning_input"]),
+                "user_answer_context": [summary],
+                "suppressed_field_paths": [record["field_path"]],
+                "suppressed_question_ids": ["question-seed-001"],
                 "preserve_manifest_and_evidence_bytes": True,
                 "user_answers_are_not_evidence": True,
                 "user_answers_are_not_owner_approval": True,
             }
 
     gap_loop = GapLoop()
-    result_run_id = [None]
 
-    def answer_adapter(**kwargs):
-        seen["adapter_calls"].append(kwargs)
-        request = kwargs["information_gap_result"]
-        records = request.get("user_answer_context", []) if isinstance(request, Mapping) else []
-        return {
-            "status": "READY",
-            "schema": "pipeline.user_answer_context",
-            "schema_version": 1,
-            "project_id": kwargs["project_id"],
-            "run_id": kwargs["project_run_id"],
-            "target_id": None,
-            "parent_planning_input_digest": kwargs["planning_input_sha256"],
-            "dependency_fingerprints": {
-                "parent_manifest_sha256": "c" * 64,
-                "parent_planning_input_sha256": kwargs["planning_input_sha256"],
-                "profile_sha256": "a" * 64,
-            },
-            "records": records,
-        }
-
-    def planner(planning_input, *, semantic_intent=None, user_answer_context=None):
+    def planner(planning_input, *, semantic_context=None, user_answer_context=None, target_id=None):
         seen["planner_calls"].append({
             "run_id": planning_input["project"]["project_run_id"],
-            "answer_context": user_answer_context,
-            "intent": semantic_intent,
+            "context": user_answer_context,
+            "semantic_context": semantic_context,
         })
         if len(seen["planner_calls"]) == 1:
             return {
                 "status": "WAITING_FOR_USER",
                 "evidence_gaps": [{
                     "code": "SCIENTIFIC_INFORMATION_MISSING",
-                    "field_path": "planning.scope",
+                    "field_path": "model_recipe.construction_steps.parameters.random_seed",
                 }],
                 "implementation_gaps": [],
             }
         assert user_answer_context["records"][0]["source_kind"] == "USER_ANSWER"
-        assert user_answer_context["records"][0]["field_path"] == "planning.scope"
+        assert user_answer_context["records"][0]["field_path"] == "model_recipe.construction_steps.parameters.random_seed"
+        assert user_answer_context["records"][0]["record_id"] == "context-user-answer-001"
         return {"status": "PLANNABLE_ONLY", "evidence_gaps": [], "implementation_gaps": []}
+
+    def next_step_policy(**kwargs):
+        seen["policy_planner_result"] = kwargs["planner_result"]
+        return {
+            "status": "WAITING_FOR_NEXT_STEP_INPUT",
+            "scoped_planner_result": kwargs["planner_result"],
+            "required_field_paths": ["model_recipe.construction_steps.parameters.random_seed"],
+            "missing_external_field_paths": ["model_recipe.construction_steps.parameters.random_seed"],
+            "generated_by_pipeline_field_paths": [],
+            "deferred_field_paths": [],
+            "blockers": [],
+        }
 
     first = start_text_project_run(
         pipeline, prompt, project_id="sample-project",
         profile_resolver=profile_resolver,
-        user_answer_context_adapter=answer_adapter,
         information_gap_loop=gap_loop, context_store=context_store,
+        information_gap_policy_adapter=next_step_policy,
         semantic_transport=transport, planner=planner,
     )
-    result_run_id[0] = first["project_run_id"]
-    assert seen["profile_context_store"] is context_store
-    assert first["status"] == "WAITING_FOR_USER"
+    assert first["status"] == "WAITING_FOR_NEXT_STEP_INPUT"
     assert first["project_run_created"] is True
-    assert first["information_gap"]["pending_questions"][0]["question_id"] == "question-scope-001"
+    run_id = first["project_run_id"]
+
+    # Simulate #267 submit_answer() writing one immutable #261 USER_ANSWER record.
+    planning_input = json.loads(
+        (pipeline._run_root(run_id) / "text_intake" / "manifest_planning_input.json").read_text(encoding="utf-8")
+    )
+    manifest_sha = (
+        planning_input.get("provenance", {}).get("manifest_sha256")
+        or planning_input["project"]["manifest_sha256"]
+    )
+    planning_sha = canonical_sha256(planning_input)
+    record_payload = {
+        "record_id": "context-user-answer-001",
+        "schema_version": "1.0.0",
+        "project_id": "sample-project",
+        "project_run_id": run_id,
+        "target_id": None,
+        "field_path": "model_recipe.construction_steps.parameters.random_seed",
+        "value": 2718,
+        "normalized_value": 2718,
+        "original_answer": "Use the explicitly supplied synthetic seed",
+        "unit": None,
+        "data_type": "integer",
+        "source_kind": "USER_ANSWER",
+        "source_ref": None,
+        "source_refs": [{"kind": "clarification_question", "ref": "question-seed-001"}],
+        "source_sha256": None,
+        "locator": None,
+        "source_metadata": {"question_id": "question-seed-001"},
+        "trust_level": "USER_SUPPLIED",
+        "confirmation_status": "UNCONFIRMED",
+        "generated_by": None,
+        "stage": None,
+        "created_at": "2026-12-02T00:00:00Z",
+        "created_by": None,
+        "dependencies": {
+            "parent_manifest_sha256": manifest_sha,
+            "parent_planning_input_sha256": planning_sha,
+            "profile_sha256": profile_sha,
+            "target_id": None,
+        },
+        "dependency_summary": None,
+        "version": 1,
+        "supersedes_record_id": None,
+    }
+    record = {
+        **record_payload,
+        "record_sha256": canonical_sha256(record_payload),
+        "lifecycle_state": "ACTIVE",
+    }
+    context_store.records.append(record)
 
     resumed = resume_text_project_run(
-        pipeline, first["project_run_id"],
+        pipeline, run_id,
         profile_resolver=profile_resolver,
-        user_answer_context_adapter=answer_adapter,
         information_gap_loop=gap_loop, context_store=context_store,
         semantic_transport=transport, planner=planner,
     )
-    assert resumed["status"] == "NO_CLARIFICATION_NEEDED"
+    assert resumed["status"] == "READY_TO_EXECUTE_NEXT_STEP"
     assert resumed["resumed_same_project_run"] is True
     assert resumed["project_run_created"] is False
-    assert resumed["project_run_id"] == first["project_run_id"]
+    assert resumed["project_run_id"] == run_id
     assert pipeline.lifecycle.create_count == 1
     assert seen["transport_calls"] == 1
-    assert seen["evaluations"] == 2
+    assert seen["evaluations"] == 1
+    assert seen["replan_calls"] == 1
     assert len(seen["planner_calls"]) == 2
-    assert seen["planner_calls"][1]["run_id"] == first["project_run_id"]
-    assert seen["planner_calls"][1]["answer_context"]["records"][0]["source_kind"] == "USER_ANSWER"
+    assert seen["planner_calls"][1]["run_id"] == run_id
+    assert seen["planner_calls"][1]["context"]["records"][0]["record_id"] == "context-user-answer-001"
+    assert seen["store_read_scope"] == ("sample-project", run_id, None, "USER_ANSWER")
+    assert seen["planner_calls"][1]["semantic_context"]["intent_id"] == seen["planner_calls"][0]["semantic_context"]["intent_id"]
 
     latest = (Path(first["source_path"]).parent.parent / "text_intake" / "latest_result.json").read_text(encoding="utf-8")
-    assert "A bounded synthetic scope" not in latest
+    assert "Use the explicitly supplied synthetic seed" not in latest
     assert "context-user-answer-001" not in latest
-
