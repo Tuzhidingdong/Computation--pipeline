@@ -15,9 +15,10 @@ The full validated `SemanticIntent` is retained in the Run. Only the existing co
 
 ## Parallel dependency seams
 
-- Project Profile resolution is injected using `resolve_project_profile_for_run(project_id, project_run_id, project_root, run_root, explicit_profile_path, supplied_profile, context_store)`. Only `FOUND` with both a Profile and its verified `profile_ref` is accepted. No project template fallback occurs.
+- Project Profile resolution uses the #278 confirmed `resolve_project_profile_for_run(..., required_fields=(), project_profile_adapter=None)` contract. The read-only ProjectAdapter bridge remains optional and separate. Only `FOUND` with both a Profile and its verified `profile_ref` is accepted. Its structured `clarification_request` is returned unchanged; no project template fallback occurs.
+- The #257 `InformationGapLoop` is loaded when available and constructed with the exact existing `pipeline.lifecycle.store`; the #261 `ScientificContextStore` is bound to that same WorkflowStore. Connection identity is checked before evaluation. #257 owns question persistence and writes answers only as #261 `USER_ANSWER` Context Records.
 - Clarification/answer context is injected through the #279 `user_answer_context` adapter. The payload is checked for schema, Project/Run scope and exact parent Planning Input digest before it is passed to a Planner that advertises the parameter.
-- Missing provider, Profile resolver, USER_ANSWER adapter, malformed provenance and incompatible Planner source type are independent machine-readable blockers. Ordinary answers are never reclassified as Literature Evidence, Owner DecisionRecords or approvals.
+- Missing provider, Profile resolver, USER_ANSWER adapter, Context Store, InformationGapLoop, malformed provenance and incompatible Planner source type are independent machine-readable blockers. If #261/#267 are absent from the selected base, the pipeline returns an explicit unavailable blocker and does not create another database or answer store. Ordinary answers are never reclassified as Literature Evidence, Owner DecisionRecords or approvals.
 
 The API can be called again with the existing Run ID. It verifies the original prompt bytes and reuses a previously validated SemanticIntent, so resume does not create a new Project Run or replace the user's original text.
 

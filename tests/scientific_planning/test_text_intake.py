@@ -353,3 +353,87 @@ def test_start_passes_typed_intent_and_scoped_answer_context_to_planner(tmp_path
     assert result["no_builder_invoked"] is True
     assert result["no_artifact_registered"] is True
     assert result["no_scientific_approval"] is True
+
+def test_profile_resolver_receives_confirmed_adapter_contract_and_returns_clarification_request(tmp_path):
+    pipeline = _MemoryPipeline(tmp_path)
+    seen = {}
+    profile_adapter = object()
+
+    def resolver(**kwargs):
+        seen.update(kwargs)
+        return {
+            "status": "MISSING",
+            "profile": None,
+            "profile_ref": None,
+            "missing_required_fields": ["planning_defaults"],
+            "clarification_request": {
+                "schema_version": "project-profile-clarification/v1",
+                "questions": [{
+                    "field_path": "planning_defaults",
+                    "reason": "No active value was found.",
+                }],
+            },
+        }
+
+    result = start_text_project_run(
+        pipeline, "Keep all unspecified values unresolved.",
+        project_id="sample-project", profile_resolver=resolver,
+        project_profile_adapter=profile_adapter,
+    )
+    assert seen["required_fields"] == ()
+    assert seen["project_profile_adapter"] is profile_adapter
+    assert result["project_profile_clarification_request"]["questions"][0]["field_path"] == "planning_defaults"
+    assert result["status"] == "BLOCKED"
+
+
+def test_information_gap_and_context_store_must_share_workflow_connection(tmp_path):
+    pipeline = _MemoryPipeline(tmp_path)
+    connection = pipeline.lifecycle.store._db
+
+    class ContextStore:
+        def __init__(self, conn):
+            self.connection = conn
+
+    class GapLoop:
+        def __init__(self, conn, context_store):
+            self._db = conn
+            self.context_store = context_store
+
+        def evaluate(self, **_kwargs):
+            return {
+                "schema_version": "scientific-information-gap-loop/v1",
+                "session_id": "ig-synthetic",
+                "pending_questions": [],
+                "answered_questions": [],
+                "blocking_software_gaps": [],
+                "replan_status": "NO_CLARIFICATION_NEEDED",
+            }
+
+    from pipeline_contracts.text_intake import _resolve_information_gap_components
+    good_store = ContextStore(connection)
+    loop, resolved, blockers = _resolve_information_gap_components(
+        pipeline, information_gap_loop=GapLoop(connection, good_store),
+        context_store=good_store,
+    )
+    assert loop is not None
+    assert resolved is good_store
+    assert blockers == []
+
+    wrong_store = ContextStore(sqlite3.connect(":memory:"))
+    loop, resolved, blockers = _resolve_information_gap_components(
+        pipeline, information_gap_loop=GapLoop(connection, wrong_store),
+        context_store=wrong_store,
+    )
+    assert loop is not None
+    assert resolved is None
+    assert blockers[0]["code"] == "SCIENTIFIC_CONTEXT_STORE_DATABASE_MISMATCH"
+
+
+def test_missing_parallel_context_dependencies_return_blocker_without_creating_store(tmp_path):
+    pipeline = _MemoryPipeline(tmp_path)
+    from pipeline_contracts.text_intake import _resolve_information_gap_components
+    loop, context_store, blockers = _resolve_information_gap_components(pipeline)
+    assert loop is None
+    assert context_store is None
+    assert blockers[0]["code"] == "INFORMATION_GAP_LOOP_UNAVAILABLE"
+
