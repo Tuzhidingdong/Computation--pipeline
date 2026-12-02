@@ -393,4 +393,7 @@ def register_structure_artifact(
         raise ValueError("#256 registrar returned an incomplete DataAnalysisArtifact ObjectRef")
     if reference["object_type"] != "DataAnalysisArtifact" or reference["sha256"].lower() != artifact.sha256:
         raise ValueError("#256 registrar ObjectRef must identify the exact validated StructureArtifact bytes")
+    for binding_key in ("project_id", "project_run_id", "target_id"):
+        if binding_key in reference and reference[binding_key] != run_binding.get(binding_key):
+            raise ValueError(f"#256 registrar ObjectRef {binding_key} does not match the exact ModelRecipe Run/target binding")
     return dict(reference)
