@@ -456,6 +456,26 @@ def _basis_potential_check(info: Mapping[str, Any], root: Path) -> list[str]:
     return blockers
 
 
+
+def _ensure_directory_tree(root: Path, relative_parts: Sequence[str]) -> Path:
+    base = root.resolve(strict=True)
+    current = base
+    for part in relative_parts:
+        safe = _safe_relative(part)
+        if "/" in safe:
+            raise UserSuppliedPackageError("directory component must be a single safe path segment")
+        current = current / safe
+        if current.is_symlink():
+            raise UserSuppliedPackageError(f"refusing symlink directory component: {current}")
+        if current.exists() and not current.is_dir():
+            raise UserSuppliedPackageError(f"expected a directory but found a file: {current}")
+        current.mkdir(exist_ok=True)
+        try:
+            current.resolve(strict=True).relative_to(base)
+        except ValueError as exc:
+            raise UserSuppliedPackageError(f"directory path escapes its root: {current}") from exc
+    return current
+
 def _atomic_write(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() or path.is_symlink():
@@ -762,11 +782,16 @@ class UserSuppliedPackage:
             "resources": (report.get("execution_target") or {}).get("resources"),
             "runtime_config_sha256": runtime_digest,
         }
-        report_directory = self.package_path / "validation_reports"
-        report_directory.mkdir(exist_ok=True)
+        report_directory = _ensure_directory_tree(self.package_path, ("validation_reports",))
+        _ensure_directory_tree(self.package_path, ("authorizations",))
         report_path = report_directory / (str(report["report_digest"]) + ".json")
+        report_bytes = (json.dumps(dict(report), ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8")
+        if report_path.is_symlink():
+            raise UserSuppliedPackageError("validation report path must not be a symlink")
         if not report_path.exists():
-            _atomic_write(report_path, (json.dumps(dict(report), ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8"))
+            _atomic_write(report_path, report_bytes)
+        elif report_path.read_bytes() != report_bytes:
+            raise UserSuppliedPackageError("existing validation report differs from the exact validation digest")
         authorization = {
             "schema_version": SCHEMA_VERSION, "authorization_id": "usa-" + uuid.uuid4().hex,
             "source_kind": SOURCE_KIND, "actor": actor,
@@ -863,19 +888,13 @@ class UserSuppliedPackage:
         artifact_ids = {structure_rel: structure_id}
         for deck_rel in self.manifest["input_decks"]:
             deck_path = _contained_file(self.package_path, deck_rel)
-            derived_root = root / "data" / "derived" / "user_supplied" / self.package_path.name
-            derived_target = derived_root.joinpath(*PurePosixPath(deck_rel).parts)
-            derived_root.mkdir(parents=True, exist_ok=True)
-            try:
-                derived_root.resolve(strict=True).relative_to(root)
-            except ValueError as exc:
-                raise UserSuppliedPackageError("Data_analysis derived input path escapes its project root") from exc
-            current = root
-            for part in (Path("data/derived/user_supplied") / Path(self.package_path.name) / Path(deck_rel)).parts:
-                current = current / part
-                if current.is_symlink():
-                    raise UserSuppliedPackageError(f"refusing symlink Data_analysis derived path component: {current}")
-            derived_target.parent.mkdir(parents=True, exist_ok=True)
+            deck_parts = PurePosixPath(deck_rel).parts
+            _ensure_directory_tree(
+                root, ("data", "derived", "user_supplied", self.package_path.name, *deck_parts[:-1]),
+            )
+            derived_target = root.joinpath(
+                "data", "derived", "user_supplied", self.package_path.name, *deck_parts,
+            )
             if derived_target.exists() or derived_target.is_symlink():
                 if not derived_target.is_file() or sha256_file(derived_target) != sha256_file(deck_path):
                     raise UserSuppliedPackageError(f"existing derived input differs from immutable user deck: {deck_rel}")
