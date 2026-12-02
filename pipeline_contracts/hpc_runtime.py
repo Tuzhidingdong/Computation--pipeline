@@ -332,6 +332,69 @@ class SkillSlurmBackend:
     def _read_only_preflight(self) -> None:
         raise NotImplementedError
 
+    def syntax_check_cp2k_input(
+        self,
+        remote_workdir: str,
+        input_relative_path: str,
+        *,
+        cp2k_data_dir: str | None = None,
+    ) -> dict[str, str]:
+        """Run the selected remote CP2K binary's parser-only --check; never starts a calculation."""
+        root = _remote_path(remote_workdir, "remote_workdir")
+        self._validate_remote_workdir(root)
+        relative = _safe_relative_staging_name(input_relative_path, "CP2K input path")
+        input_path = PurePosixPath(relative)
+        working_directory = str(input_path.parent)
+        working_root = root if working_directory == "." else root + "/" + working_directory
+        if working_directory != ".":
+            _safe_relative_staging_name(working_directory, "CP2K working directory")
+        resources = dict(self.config.get("resource_profile") or {})
+        module_name = str(resources.get("module") or "")
+        executable = str(self.config.get("cp2k_executable") or "cp2k.psmp")
+        if self.backend_id == "beilong":
+            module_init = str(self.config.get("module_init_path") or "")
+            if not module_init:
+                raise HpcRuntimeError("BeiLong runtime config must supply module_init_path")
+            prefix = (
+                "source " + shlex.quote(module_init) + " >/dev/null 2>&1"
+                + " && module load " + shlex.quote(module_name) + " >/dev/null 2>&1"
+            )
+        elif self.backend_id == "ucas":
+            prefix = (
+                "source /etc/profile.d/modules.sh"
+                " && module use /public/env/modules/apps"
+                " && module use /public/env/modules/tools"
+                " && module load " + shlex.quote(module_name)
+            )
+        else:
+            raise HpcRuntimeError(f"unsupported CP2K syntax-check backend: {self.backend_id}")
+        data_dir = _remote_path(cp2k_data_dir or root, "CP2K_DATA_DIR")
+        command = (
+            prefix
+            + " && cd -- " + shlex.quote(working_root)
+            + " && export CP2K_DATA_DIR=" + shlex.quote(data_dir)
+            + " && test -f " + shlex.quote(input_path.name)
+            + " && set +e"
+            + " && output=$(" + shlex.quote(executable) + " --check -i "
+            + shlex.quote(input_path.name) + " 2>&1)"
+            + " && status=$?"
+            + " && set -e"
+            + " && printf '%s\\n' \"$output\""
+            + " && test \"$status\" -eq 0"
+            + " && printf '%s\\n' \"$output\" | grep -Fq 'SUCCESS, the input could be parsed correctly.'"
+        )
+        result = self._ssh(["bash", "-lc", command])
+        output = (str(result.stdout or "") + "\n" + str(result.stderr or "")).strip()
+        if "SUCCESS, the input could be parsed correctly." not in output:
+            raise HpcRuntimeError("target CP2K --check did not emit its parser-success marker")
+        return {"status": "passed", "output": output[-8000:], "input_path": relative}
+
+    def cleanup_staging_directory(self, remote_workdir: str) -> None:
+        """Remove a temporary validation-only staging directory under the configured remote root."""
+        root = _remote_path(remote_workdir, "remote_workdir")
+        self._validate_remote_workdir(root)
+        self._ssh(["rm", "-rf", "--", root])
+
     def cp2k_executable_identity(self) -> dict[str, str]:
         """Return the resolved remote CP2K executable path and its byte-level SHA-256."""
         resources = dict(self.config.get("resource_profile") or {})
