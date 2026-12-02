@@ -480,47 +480,136 @@ def _deck_coordinates(info: Mapping[str, Any], package_root: Path) -> tuple[list
     return None
 
 
-def _compare_structure(info: Mapping[str, Any], structure: Mapping[str, Any], package_root: Path) -> tuple[str, list[str]]:
+def _compare_structure(
+    info: Mapping[str, Any], structure: Mapping[str, Any], package_root: Path,
+) -> tuple[str, list[str], dict[str, Any]]:
+    """Compare a CP2K deck with its source structure without hiding geometry edits.
+
+    Periodic systems require exact coordinates and cell identity. Non-periodic
+    systems may express the same ordered geometry after a *pure rigid translation*
+    and may use a different finite execution box, provided the complete geometry
+    is contained in that box. Rotation, scaling, reordering and internal changes
+    remain blockers.
+    """
     blockers: list[str] = []
+    comparison: dict[str, Any] = {
+        "coordinate_relation": "UNVERIFIED",
+        "translation_angstrom": None,
+        "maximum_translation_residual_angstrom": None,
+        "cell_relation": "UNVERIFIED",
+        "periodicity": None,
+    }
     coordinates = _deck_coordinates(info, package_root)
     if coordinates is None:
-        return "UNVERIFIED", ["deck coordinate source is missing or uses unsupported units/labels"]
+        return "UNVERIFIED", ["deck coordinate source is missing or uses unsupported units/labels"], comparison
     symbols, positions = coordinates
-    if symbols != list(structure["symbols"]):
+    source_symbols = list(structure["symbols"])
+    source_positions = list(structure["positions"])
+    if symbols != source_symbols:
         blockers.append("coordinate element/order differs from imported structure")
-    if len(positions) != len(structure["positions"]):
+    if len(positions) != len(source_positions):
         blockers.append("coordinate atom count differs from imported structure")
-    elif not blockers:
-        for index, (left, right) in enumerate(zip(positions, structure["positions"])):
-            if any(abs(float(a) - float(b)) > 1e-5 for a, b in zip(left, right)):
-                blockers.append(f"coordinate mismatch at atom {index + 1}")
-                break
+    elif not blockers and positions:
+        try:
+            import numpy as np
+            deltas = np.asarray(positions, dtype=float) - np.asarray(source_positions, dtype=float)
+            translation = deltas[0]
+            residual = deltas - translation
+            maximum_residual = float(np.max(np.abs(residual)))
+            translation_value = [float(value) for value in translation.tolist()]
+            comparison["translation_angstrom"] = translation_value
+            comparison["maximum_translation_residual_angstrom"] = maximum_residual
+            if maximum_residual > 1e-5:
+                comparison["coordinate_relation"] = "INTERNAL_GEOMETRY_CHANGED"
+                blockers.append("CP2K coordinates are not the original geometry under one rigid translation")
+            elif float(np.max(np.abs(translation))) <= 1e-5:
+                comparison["coordinate_relation"] = "EXACT"
+            else:
+                comparison["coordinate_relation"] = "RIGID_TRANSLATION"
+        except Exception as exc:
+            return "UNVERIFIED", [f"cannot compare source and CP2K coordinates: {exc}"], comparison
+
     if info.get("cell_vectors") is None:
-        return ("UNVERIFIED" if not blockers else "FAIL"), blockers + ["CP2K &CELL vectors are not explicit; cell match cannot be established"]
+        return ("FAIL" if blockers else "UNVERIFIED"), blockers + [
+            "CP2K &CELL vectors are not explicit; cell containment/match cannot be established"
+        ], comparison
     vectors = info["cell_vectors"]
-    cell_units = [value for key, values in (info.get("raw_parameters") or {}).items()
-                  if key.endswith("/UNIT") and "/SUBSYS/CELL/" in key for value in values]
+    cell_units = [
+        value for key, values in (info.get("raw_parameters") or {}).items()
+        if key.endswith("/UNIT") and "/SUBSYS/CELL/" in key for value in values
+    ]
     cell_scale = 1.0
     if cell_units:
         unit = str(cell_units[-1]).upper()
         if unit in {"BOHR", "A.U."}:
             cell_scale = _BOHR_TO_ANGSTROM
         elif unit not in {"ANGSTROM", "ANGSTROEM", "A"}:
-            return "UNVERIFIED", blockers + [f"unsupported CP2K cell unit {unit!r}"]
-    vectors = tuple(tuple(float(value) * cell_scale for value in row) for row in vectors)
-    observed_cell = structure["cell"]
-    if len(vectors) != 3 or len(observed_cell) != 3 or any(
-        abs(float(vectors[i][j]) - float(observed_cell[i][j])) > 1e-5
-        for i in range(3) for j in range(3)
-    ):
-        blockers.append("CP2K &CELL differs from imported structure cell")
+            return ("FAIL" if blockers else "UNVERIFIED"), blockers + [
+                f"unsupported CP2K cell unit {unit!r}"
+            ], comparison
+    try:
+        import numpy as np
+        vectors_array = np.asarray(
+            [[float(value) * cell_scale for value in row] for row in vectors],
+            dtype=float,
+        )
+        if vectors_array.shape != (3, 3) or not np.isfinite(vectors_array).all():
+            return ("FAIL" if blockers else "UNVERIFIED"), blockers + [
+                "CP2K &CELL must contain finite 3x3 vectors"
+            ], comparison
+        if np.linalg.matrix_rank(vectors_array) != 3:
+            return ("FAIL" if blockers else "UNVERIFIED"), blockers + [
+                "CP2K &CELL vectors are singular"
+            ], comparison
+    except Exception as exc:
+        return ("FAIL" if blockers else "UNVERIFIED"), blockers + [
+            f"cannot validate CP2K &CELL vectors: {exc}"
+        ], comparison
+
     periodic = str(info.get("periodic") or "").upper()
     if periodic not in {"NONE", "X", "Y", "Z", "XY", "XZ", "YZ", "XYZ"}:
-        return ("UNVERIFIED" if not blockers else "FAIL"), blockers + ["CP2K periodicity is not explicit"]
+        return ("FAIL" if blockers else "UNVERIFIED"), blockers + [
+            "CP2K periodicity is not explicit"
+        ], comparison
     expected_pbc = [axis in periodic for axis in "XYZ"]
-    if list(structure["pbc"]) != expected_pbc:
+    source_pbc = [bool(value) for value in structure["pbc"]]
+    comparison["periodicity"] = periodic
+    if source_pbc != expected_pbc:
         blockers.append("CP2K periodicity differs from imported structure PBC")
-    return ("FAIL", blockers) if blockers else ("PASS", [])
+        return "FAIL", blockers, comparison
+
+    observed_cell = np.asarray(structure["cell"], dtype=float)
+    same_cell = (
+        observed_cell.shape == (3, 3)
+        and bool(np.all(np.abs(vectors_array - observed_cell) <= 1e-5))
+    )
+    if periodic != "NONE":
+        if comparison["coordinate_relation"] != "EXACT":
+            blockers.append("periodic CP2K coordinates must exactly match the imported structure")
+        if not same_cell:
+            blockers.append("periodic CP2K &CELL differs from imported structure cell")
+        comparison["cell_relation"] = "EXACT" if same_cell else "PERIODIC_CELL_CHANGED"
+    else:
+        # With PBC disabled, CP2K's CELL is a finite computational box rather
+        # than the source crystal lattice. Keep it independent, but prove every
+        # deck coordinate lies inside the selected box.
+        try:
+            fractional = np.asarray(positions, dtype=float) @ np.linalg.inv(vectors_array)
+            if (
+                fractional.shape != (len(positions), 3)
+                or not np.isfinite(fractional).all()
+                or bool(np.any(fractional < -1e-5))
+                or bool(np.any(fractional > 1.0 + 1e-5))
+            ):
+                blockers.append("non-periodic CP2K &CELL does not contain every deck coordinate")
+            comparison["cell_relation"] = (
+                "SAME_AS_SOURCE_NONPERIODIC_BOX"
+                if same_cell else "DIFFERENT_NONPERIODIC_EXECUTION_BOX"
+            )
+        except Exception as exc:
+            blockers.append(f"cannot verify coordinate containment in non-periodic CP2K &CELL: {exc}")
+            comparison["cell_relation"] = "UNVERIFIED"
+    return ("FAIL", blockers, comparison) if blockers else ("PASS", [], comparison)
 
 
 def _basis_potential_check(info: Mapping[str, Any], root: Path) -> list[str]:
@@ -860,7 +949,7 @@ class UserSuppliedPackage:
                     stages["DEPENDENCIES_RESOLVED"] = "PASS"
                 else:
                     stages["DEPENDENCIES_RESOLVED"] = "BLOCKED"
-                structure_match, match_blockers = _compare_structure(info, structure, root)
+                structure_match, match_blockers, structure_comparison = _compare_structure(info, structure, root)
                 stages["STRUCTURE_MATCHED"] = structure_match
                 blockers.extend(match_blockers)
                 blockers.extend(_basis_potential_check(info, root))
@@ -917,6 +1006,7 @@ class UserSuppliedPackage:
                     "potential_file_path": info.get("resolved_potential_file"),
                     "charge": info.get("charge"), "multiplicity": info.get("multiplicity"), "uks": info.get("uks"),
                     "coordinates_source": "INLINE" if info.get("coordinates") else info.get("coordinate_file"),
+                    "structure_comparison": structure_comparison,
                     "key_parameters": {
                         "charge": info.get("charge"), "multiplicity": info.get("multiplicity"),
                         "uks": info.get("uks"), "run_type": info.get("run_type"),
