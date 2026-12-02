@@ -243,6 +243,25 @@ def test_conflicting_manifest_and_profile_values_keep_both_provenances(workflow_
     }
     assert len(question["source_refs"]) == 2
     assert all(item["source_refs"] for item in question["conflicting_options"])
+    stored = workflow_store._db.execute(
+        "SELECT question_json FROM information_gap_questions WHERE question_id=?",
+        (question["question_id"],),
+    ).fetchone()["question_json"]
+    assert '"value":1' not in stored
+    assert '"value":2' not in stored
+    assert "conflicting_options" not in stored
+    assert "source_blocker" not in stored
+    # Re-evaluation rebuilds the live options from their original source records.
+    repeated = _loop(workflow_store, context).evaluate(
+        project_id="project-synthetic",
+        project_run_id="run-synthetic-1",
+        planning_input=planning_input,
+        planner_result=_missing("model_requirements.charge"),
+        profile={"charge": 2},
+        profile_sha256=PROFILE_SHA,
+        target_id="target-1",
+    )
+    assert len(repeated["pending_questions"][0]["conflicting_options"]) == 2
 
 
 def test_missing_builder_suppresses_all_user_questions(workflow_store):
