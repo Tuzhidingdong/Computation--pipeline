@@ -23,6 +23,14 @@ from .information_gap_loop import (
     InformationGapLoop,
     ScientificContextStorePort,
 )
+from .user_answer_context import (
+    USER_ANSWER_CONTEXT_SCHEMA,
+    USER_ANSWER_CONTEXT_VERSION,
+    UserAnswerContextError,
+    build_user_answer_context,
+    create_user_answer_planner_adapter,
+    validate_user_answer_context,
+)
 
 __all__ = [
     "CandidateResolverContractError",
@@ -40,4 +48,10 @@ __all__ = [
     "InformationGapError",
     "InformationGapLoop",
     "ScientificContextStorePort",
+    "USER_ANSWER_CONTEXT_SCHEMA",
+    "USER_ANSWER_CONTEXT_VERSION",
+    "UserAnswerContextError",
+    "build_user_answer_context",
+    "create_user_answer_planner_adapter",
+    "validate_user_answer_context",
 ]
