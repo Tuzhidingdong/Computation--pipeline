@@ -270,6 +270,131 @@ class UserSuppliedPackageTests(unittest.TestCase):
                     authorization, runtime_config=runtime, report=report,
                 )
 
+    def test_single_user_authored_deck_needs_no_pipeline_builder_or_owner_objects(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, structure = self.make_source(root)
+            deck = source / "decks" / "M=2.inp"
+            package = UserSuppliedPackage.import_package(
+                source, structure_file=structure, input_files=[deck],
+                store_root=root / "packages", project_id="single-project",
+                run_id="single-source-run", imported_by="local-owner",
+            )
+            target = {"backend":"ucas","resources":{"profile":"fixture-small"}}
+            runtime = {
+                "execution": target,
+                "hpc_backends": {"ucas":{"enabled":True}},
+                "resource_profiles": {"fixture-small":{"nodes":1}},
+            }
+            report = package.validate(
+                cp2k_version="2025.2", linter=self.fake_linter,
+                execution_target=target,
+            )
+            self.assertEqual(report["status"], "READY_FOR_USER_CONFIRMATION")
+            self.assertEqual(len(report["cases"]), 1)
+            authorization = package.confirm_execution(
+                report, runtime_config=runtime, actor="local-owner",
+                confirm_exact_package=True,
+            )
+            artifact_ids = {package.manifest["structure_path"]:"ART-STRUCTURE",
+                            deck.relative_to(source).as_posix():"ART-DECK"}
+            for dependency in report["cases"][0]["dependencies"]:
+                artifact_ids[dependency["path"]] = "ART-" + dependency["sha256"][:16]
+            plan, tasks = package.build_workflow(
+                report, authorization, runtime_config=runtime,
+                project_root=root, artifact_ids=artifact_ids,
+            )
+            self.assertEqual(len(tasks), 1)
+            self.assertEqual(tasks[0]["execution_input_mode"], "USER_SUPPLIED")
+            self.assertEqual(plan.metadata["source_kind"], "USER_SUPPLIED")
+            self.assertEqual(report["scientific_approval"], "NOT_CLAIMED")
+            self.assertNotEqual(report["status"], "COMPLETED")
+            serialized = json.dumps(plan.as_dict()).lower()
+            for forbidden in ("candidateset", "modelrecipe", "decisionrecord", "model_approval", "model_freeze"):
+                self.assertNotIn(forbidden.lower(), serialized)
+
+    def test_external_coordinate_file_and_relative_dependency_closure_are_verified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, structure = self.make_source(root)
+            (source / "coords").mkdir()
+            (source / "coords" / "positions.xyz").write_text(
+                "1\\nexternal coordinate fixture\\nCu 5.0 5.0 5.0\\n",
+                encoding="utf-8",
+            )
+            deck = source / "decks" / "M=2.inp"
+            original = deck.read_text(encoding="utf-8")
+            inline = (
+                "    &COORD\\n"
+                "      UNIT ANGSTROM\\n"
+                "      Cu 5.0 5.0 5.0\\n"
+                "    &END COORD"
+            )
+            external = (
+                "    &COORD\\n"
+                "      COORD_FILE_NAME ../coords/positions.xyz\\n"
+                "      COORD_FILE_FORMAT XYZ\\n"
+                "    &END COORD"
+            )
+            deck.write_text(original.replace(inline, external), encoding="utf-8")
+            package = UserSuppliedPackage.import_package(
+                source, structure_file=structure, input_files=[deck],
+                store_root=root / "packages", project_id="external-coord",
+                run_id="external-coord-run", imported_by="tester",
+            )
+            report = package.validate(
+                cp2k_version="2025.2", linter=self.fake_linter,
+                execution_target={"backend":"ucas","resources":{"profile":"fixture-small"}},
+            )
+            self.assertEqual(report["status"], "READY_FOR_USER_CONFIRMATION")
+            case = report["cases"][0]
+            self.assertEqual(case["coordinates_source"], "../coords/positions.xyz")
+            self.assertIn("coords/positions.xyz", [item["path"] for item in case["dependencies"]])
+            self.assertEqual(
+                package.manifest["deck_dependencies"]["decks/M=2.inp"]["resolved_dependency_paths"],
+                sorted(item["path"] for item in case["dependencies"]),
+            )
+
+    def test_element_and_periodicity_mismatches_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, structure = self.make_source(root)
+            deck = source / "decks" / "M=2.inp"
+            original = deck.read_text(encoding="utf-8")
+            bad_element = original.replace("      Cu 5.0 5.0 5.0", "      C 5.0 5.0 5.0")
+            bad_periodic = bad_element.replace("PERIODIC NONE", "PERIODIC XYZ")
+            deck.write_text(bad_periodic, encoding="utf-8")
+            package = UserSuppliedPackage.import_package(
+                source, structure_file=structure, input_files=[deck],
+                store_root=root / "packages", project_id="mismatch",
+                run_id="mismatch-run", imported_by="tester",
+            )
+            report = package.validate(
+                cp2k_version="2025.2", linter=self.fake_linter,
+                execution_target={"backend":"ucas","resources":{"profile":"fixture-small"}},
+            )
+            self.assertEqual(report["status"], "BLOCKED")
+            blockers = " ".join(report["cases"][0]["blockers"])
+            self.assertIn("element/order differs", blockers)
+            self.assertIn("periodicity differs", blockers)
+
+    def test_user_confirmation_must_be_explicit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            package = self.import_three_decks(root)
+            target = {"backend":"ucas","resources":{"profile":"fixture-small"}}
+            report = package.validate(
+                cp2k_version="2025.2", linter=self.fake_linter,
+                execution_target=target,
+            )
+            with self.assertRaises(UserSuppliedPackageError):
+                package.confirm_execution(
+                    report,
+                    runtime_config={"execution":target},
+                    actor="test-owner",
+                    confirm_exact_package=False,
+                )
+
     def test_structure_mismatch_and_missing_linter_fail_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
