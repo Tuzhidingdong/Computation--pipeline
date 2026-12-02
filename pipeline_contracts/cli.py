@@ -801,6 +801,7 @@ def main(argv=None):
                     structure_registrar=structure_registrar,
                     structure_handoff=structure_handoff,
                     structure_target_id=report["structure_target_id"],
+                    structure_custody_root=args.structure_custody_root,
                 )
                 plan, tasks = package.build_workflow(
                     report, authorization, runtime_config=runtime,
