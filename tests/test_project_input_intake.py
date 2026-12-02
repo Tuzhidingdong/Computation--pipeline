@@ -271,3 +271,39 @@ def test_structure_and_deck_paths_must_stay_inside_source_root_and_be_regular_fi
                 project_id="path-guard-project", imported_by="tester",
                 data_analysis_api=api, data_analysis_project_root=data_root,
             )
+
+
+def test_pinned_data_analysis_project_intake_uses_existing_public_registry(tmp_path):
+    import os
+    source_root = os.environ.get("PIPELINE_DATA_ANALYSIS_SOURCE_ROOT")
+    if not source_root:
+        pytest.skip("requires the exact pinned Data_analysis checkout")
+    from pipeline_contracts.integrations.data_analysis import build_data_analysis_integration
+
+    structure = tmp_path / "real-data-analysis-source.extxyz"
+    structure.write_text(
+        '1\nLattice="10 0 0 0 10 0 0 0 10" Properties=species:S:1:pos:R:3 pbc="F F F"\n'
+        "X 5.0 5.0 5.0\n",
+        encoding="utf-8",
+    )
+    data_root = tmp_path / "existing-data-analysis-project"
+    data_root.mkdir()
+    integration = build_data_analysis_integration(
+        tmp_path, tmp_path,
+        source_root=source_root,
+        data_analysis_project_root=data_root,
+    )
+    api = integration["data_analysis_api"]
+    with ProjectInputIntake(tmp_path / "real-workflow.sqlite", tmp_path / "real-project-runs") as intake:
+        receipt = intake.intake_structure(
+            structure,
+            project_id="real-data-analysis-integration-project",
+            data_analysis_api=api,
+            data_analysis_project_root=data_root,
+        )
+        ref = receipt["structure"]["artifact_ref"]
+        record = api.read_artifact_record(data_root, ref["object_id"])
+        resolved = api.resolve_artifact_path(data_root, ref["object_id"])
+        assert record["sha256"] == ref["sha256"]
+        assert hashlib.sha256(resolved.read_bytes()).hexdigest() == ref["sha256"]
+        assert integration["data_analysis_integration"]["api_commit"] == "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11"
