@@ -566,6 +566,38 @@ def test_supplied_structure_artifact_selects_import_and_skips_builder_inputs():
     }
 
 
+def test_custom_registered_model_family_is_accepted_without_planner_allowlist():
+    planning_input = _planning_input()
+    planning_input["systems"] = [
+        _claim("systems.model_type", "CUSTOM_ATOMISTIC_MODEL"),
+    ]
+    planning_input["model_requirements"] = [
+        _claim("model_requirements.custom_parameter", "explicit-owner-value"),
+    ]
+    capability = {
+        "CUSTOM_ATOMISTIC_MODEL": {
+            "status": "SUPPORTED",
+            "plugin_id": "custom_atomistic_plugin",
+            "builder_operation_id": "build_custom_atomistic_model",
+            "entrypoint": "build_custom_atomistic_model",
+            "parameter_fields": ["custom_parameter"],
+            "required_parameters": ["custom_parameter"],
+        }
+    }
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=capability,
+    )
+
+    assert result["status"] == "READY"
+    recipe = result["model_recipe"]
+    assert recipe["model_type"] == "CUSTOM_ATOMISTIC_MODEL"
+    step = recipe["construction_steps"][0]
+    assert step["operation_id"] == "build_custom_atomistic_model"
+    assert step["parameters"] == {"custom_parameter": "explicit-owner-value"}
+
+
 def test_required_inputs_come_from_selected_capability_and_report_exact_missing_field():
     planning_input = _planning_input()
     planning_input["systems"] = [_claim("systems.model_type", "CRYSTAL")]
