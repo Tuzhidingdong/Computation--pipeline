@@ -1006,9 +1006,12 @@ def execute_model_recipe(
     """Execute each explicit ModelRecipe construction step using registered builders.
 
     Standard ModelRecipe steps select a registered route by operation_id and
-    supply Builder parameters through the schema's parameters Mapping. Legacy
-    custom recipes remain accepted through operation/builder_id and arguments.
-    The v4.1 ASE Builder remains a separately gated legacy/custom route.
+    supply Builder parameters through the schema's parameters Mapping. For a
+    supplied structure, external_inputs is keyed by DataAnalysisArtifact object_id
+    and provides {"path": ..., "sha256": ...}; the file SHA must equal the Recipe
+    ObjectRef SHA. The local path is resolved only at execution and is never
+    written into the ModelRecipe. Legacy custom recipes remain accepted through
+    operation/builder_id and arguments. The v4.1 ASE Builder remains separately gated.
     """
     if not isinstance(model_recipe, Mapping):
         return {"status": FAILED_VALIDATION, "candidate_structures": [], "provenance": {},
