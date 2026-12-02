@@ -169,6 +169,13 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 "derived_structure_sha256": "f" * 64,
                 "structure_fingerprint_sha256": report["structure"]["fingerprint"],
             },
+            structure_custody_root=str(package.package_path.parent),
+            structure_artifact_record_path="project/run/structure_artifact.json",
+            structure_artifact_record_sha256="b"*64,
+            structure_validation_report_path="project/run/validation.json",
+            structure_validation_report_sha256="d"*64,
+            structure_binding_path="project/run/binding.json",
+            structure_binding_sha256="e"*64,
         )
 
     def validated_authorized_package(self, root: Path):
