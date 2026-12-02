@@ -3987,6 +3987,1136 @@ class ProjectPipeline:
             "workflow_created": False,
         }
 
+
+    def attest_legacy_producer_candidate(
+        self,
+        source_run_id: str,
+        *,
+        target_id: str,
+        candidate_set_path: str | Path,
+        source_structure_path: str | Path,
+        original_validator_receipt_path: str | Path,
+        local_binding_receipt_path: str | Path,
+        expected_local_binding_receipt_file_sha256: str,
+        expected_candidate_set_id: str,
+        expected_candidate_set_sha256: str,
+        candidate_id: str,
+        expected_candidate_sha256: str,
+        expected_structure_sha256: str,
+        expected_structure_size_bytes: int,
+        expected_original_validator_receipt_file_sha256: str,
+        trust_store_path: str | Path | None = None,
+        authorization_signer=None,
+        provider_id: str | None = None,
+        key_id: str | None = None,
+        signer_identity: str | None = None,
+        signer_authority: str | None = None,
+        authorization_ref: str | None = None,
+        expires_at: str | None = None,
+    ) -> dict:
+        """Create a separate, signed post-hoc sidecar for a historical target-only Selection.
+
+        This never edits historical Run files. A new read-back receipt is generated
+        through the registered Validator only after all original source EvidenceRefs
+        can be reconstructed exactly. Authorization is accepted only when a signer
+        produces an Ed25519 proof which verifies against an operator-provisioned,
+        exact-scope trust store. Missing trust or evidence leaves an ineligible record.
+        """
+        from datetime import datetime, timezone
+        import uuid
+        from .scientific_planning.finite_cluster_candidates import validate_finite_cluster_candidate_set
+        from .scientific_planning.legacy_producer_attestation import (
+            ATTESTATION_SCHEMA_VERSION,
+            canonical_json as legacy_canonical_json,
+            canonical_sha256 as legacy_canonical_sha256,
+            safe_run_file,
+            validate_local_binding_receipt,
+            make_legacy_producer_binding,
+            verify_authorization_envelope,
+            verify_validator_report_bytes,
+            persist_attestation_append_only,
+        )
+        from .scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
+
+        if not source_run_id or not target_id or not candidate_id:
+            raise ValueError("source_run_id, target_id and candidate_id are required")
+        source_info = self.lifecycle.run_info(source_run_id)
+        project_id = str(source_info.get("project_id") or "")
+        if not project_id:
+            raise ValueError("historical producer Run has no Project identity")
+        source_root = self._run_root(source_run_id).resolve(strict=True)
+        scope = self.validate_structure_selection(source_run_id)
+        inventory = scope["inventory"]
+        selection = scope["selection"]
+        if (
+            selection.get("schema_version") != "structure-selection/v1"
+            or selection.get("status") != "CONFIRMED"
+            or selection.get("selected_target_ids") != [target_id]
+            or selection.get("candidate_selection_status") not in (None, "NOT_SELECTED")
+            or any(key in selection for key in (
+                "candidate_set_id", "candidate_set_sha256", "candidate_set_path",
+                "selected_candidate_id", "selected_candidate_sha256",
+            ))
+        ):
+            raise ValueError("legacy attestation is permitted only for the exact unchanged target-only historical Selection")
+        target_rows = [
+            row for row in inventory.get("targets", [])
+            if isinstance(row, Mapping) and row.get("target_id") == target_id
+        ]
+        if len(target_rows) != 1:
+            raise ValueError("historical Inventory must contain the exact target exactly once")
+        inventory_target = dict(target_rows[0])
+
+        manifest_path, manifest_rel, manifest_bytes = safe_run_file(
+            source_root, "manifest.json", "historical Manifest",
+        )
+        inventory_path, inventory_rel, inventory_bytes = safe_run_file(
+            source_root, "structure_inventory.json", "historical Inventory",
+        )
+        selection_path, selection_rel, selection_bytes = safe_run_file(
+            source_root, "structure_selection.json", "historical target-only Selection",
+        )
+        manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
+        inventory_file_sha = hashlib.sha256(inventory_bytes).hexdigest()
+        selection_file_sha = hashlib.sha256(selection_bytes).hexdigest()
+        inventory_sha = str(inventory.get("inventory_sha256") or "").lower()
+        selection_sha = str(selection.get("selection_sha256") or "").lower()
+        if (
+            manifest_sha != str(selection.get("manifest_sha256") or "").lower()
+            or inventory_sha != str(selection.get("inventory_sha256") or "").lower()
+            or selection_sha != legacy_canonical_sha256({
+                key: value for key, value in selection.items() if key != "selection_sha256"
+            })
+        ):
+            raise ValueError("historical Manifest/Inventory/Selection content identities are stale")
+        manifest = _load_json_mapping(manifest_path, label="historical Manifest")
+        if dict(source_info.get("manifest") or {}) != manifest:
+            raise ValueError("historical Manifest differs from the same Run WorkflowStore snapshot")
+
+        set_path, set_rel, set_bytes = safe_run_file(
+            source_root, candidate_set_path, "historical CandidateSet",
+        )
+        candidate_set = json.loads(set_bytes.decode("utf-8"))
+        if not isinstance(candidate_set, Mapping):
+            raise ValueError("historical CandidateSet must be a JSON object")
+        candidate_set = dict(candidate_set)
+        validate_finite_cluster_candidate_set(candidate_set)
+        if (
+            candidate_set.get("candidate_set_id") != expected_candidate_set_id
+            or candidate_set.get("candidate_set_sha256") != expected_candidate_set_sha256
+        ):
+            raise ValueError("historical CandidateSet ID/SHA differs from the explicitly supplied pin")
+        candidates = [
+            row for row in candidate_set.get("geometry_candidates", [])
+            if isinstance(row, Mapping) and row.get("candidate_id") == candidate_id
+        ]
+        if len(candidates) != 1 or candidates[0].get("candidate_sha256") != expected_candidate_sha256:
+            raise ValueError("historical CandidateSet candidate fingerprint does not match the explicit pin")
+        candidate = dict(candidates[0])
+
+        structure_path, structure_rel, structure_bytes = safe_run_file(
+            source_root, source_structure_path, "historical producer structure",
+        )
+        structure_sha = hashlib.sha256(structure_bytes).hexdigest()
+        if (
+            structure_sha != str(expected_structure_sha256).lower()
+            or len(structure_bytes) != expected_structure_size_bytes
+        ):
+            raise ValueError("historical structure bytes do not match the explicit SHA-256/size pin")
+        try:
+            from ase.io import read as ase_read
+            import io
+            frames = ase_read(
+                io.StringIO(structure_bytes.decode("utf-8")),
+                index=":", format="extxyz",
+            )
+        except Exception as exc:
+            raise ValueError(f"historical extxyz cannot be independently parsed: {type(exc).__name__}: {exc}") from exc
+        if not isinstance(frames, list) or len(frames) != 1:
+            raise ValueError("historical extxyz must contain exactly one structure frame")
+        atoms = frames[0]
+        if (
+            len(atoms) != 13
+            or dict(sorted(__import__("collections").Counter(atoms.get_chemical_symbols()).items())) != {"Cu": 13}
+            or atoms.pbc.tolist() != [False, False, False]
+        ):
+            raise ValueError("historical structure is not the exact isolated Cu13 finite-cluster contract")
+        embedded_text = atoms.info.get("pipeline_finite_cluster_provenance_json")
+        if not isinstance(embedded_text, str):
+            raise ValueError("historical extxyz lacks embedded finite-cluster producer provenance")
+        embedded_provenance = json.loads(embedded_text)
+        if not isinstance(embedded_provenance, Mapping):
+            raise ValueError("historical extxyz embedded producer provenance must be an object")
+        embedded_provenance = dict(embedded_provenance)
+        embedded_binding = embedded_provenance.get("project_run_binding")
+        if not isinstance(embedded_binding, Mapping):
+            raise ValueError("historical extxyz lacks embedded original Project Run binding")
+        if (
+            embedded_provenance.get("candidate_set_id") != expected_candidate_set_id
+            or embedded_provenance.get("candidate_set_sha256") != expected_candidate_set_sha256
+            or embedded_provenance.get("selected_candidate_id") != candidate_id
+            or embedded_provenance.get("scientific_approval") is not False
+            or embedded_provenance.get("seed_status") != "IDEALIZED_UNRELAXED_NOT_APPROVED"
+        ):
+            raise ValueError("historical extxyz candidate or approval provenance differs from the exact source CandidateSet")
+        construction_parameters = embedded_provenance.get("construction_parameters")
+        source_refs = embedded_provenance.get("source_evidence_refs")
+        pre_validation_blockers = []
+        if not isinstance(construction_parameters, Mapping):
+            pre_validation_blockers.append("HISTORICAL_CONSTRUCTION_PARAMETERS_MISSING")
+            construction_parameters = {}
+        if not isinstance(source_refs, list):
+            pre_validation_blockers.append("HISTORICAL_SOURCE_EVIDENCEREFS_MISSING_OR_INVALID")
+            source_refs = []
+        elif not source_refs:
+            pre_validation_blockers.append("HISTORICAL_SOURCE_EVIDENCEREFS_EMPTY")
+
+        local_receipt_input = Path(local_binding_receipt_path).expanduser()
+        if local_receipt_input.is_symlink():
+            raise ValueError("raw local binding receipt must not be a symlink")
+        local_receipt_path = local_receipt_input.resolve(strict=True)
+        if not local_receipt_path.is_file():
+            raise ValueError("raw local binding receipt must be a regular file")
+        local_receipt_bytes = local_receipt_path.read_bytes()
+        local_receipt = validate_local_binding_receipt(
+            local_receipt_bytes,
+            expected_file_sha256=expected_local_binding_receipt_file_sha256,
+            project_id=project_id,
+            project_run_id=source_run_id,
+            target_id=target_id,
+            manifest_sha256=manifest_sha,
+            inventory_sha256=inventory_sha,
+            selection_sha256=selection_sha,
+            candidate_set_id=expected_candidate_set_id,
+            candidate_set_sha256=expected_candidate_set_sha256,
+            candidate_id=candidate_id,
+        )
+
+        old_receipt_path, old_receipt_rel, old_receipt_bytes = safe_run_file(
+            source_root, original_validator_receipt_path, "original historical Validator receipt",
+        )
+        old_receipt_file_sha = hashlib.sha256(old_receipt_bytes).hexdigest()
+        if old_receipt_file_sha != str(expected_original_validator_receipt_file_sha256).lower():
+            raise ValueError("original historical Validator receipt file SHA-256 differs from the explicit pin")
+        old_report = json.loads(old_receipt_bytes.decode("utf-8"))
+        if not isinstance(old_report, Mapping):
+            raise ValueError("original historical Validator receipt must be a JSON object")
+        old_report = dict(old_report)
+        recomputed_old_digest = legacy_canonical_sha256({
+            key: value for key, value in old_report.items() if key != "output_report_sha256"
+        })
+        recomputed_old_report_id = "validation-report-" + legacy_canonical_sha256({
+            key: value for key, value in old_report.items()
+            if key not in {"report_id", "output_report_sha256"}
+        })[:24]
+        old_report_self_consistency = (
+            "SELF_CONSISTENT"
+            if (
+                old_report.get("output_report_sha256") == recomputed_old_digest
+                and old_report.get("report_id") == recomputed_old_report_id
+            )
+            else "RECORDED_DIGEST_MISMATCH"
+        )
+
+        # The original receipt is retained as historical evidence only. It must
+        # still identify the exact Producer Run/candidate/structure/source records;
+        # its old self-digest may be mismatched and is never reused as a new PASS.
+        old_inputs = old_report.get("input_sha256s") or {}
+        old_outputs = old_report.get("output_sha256s") or {}
+        old_input_ids = old_report.get("input_ids") or {}
+        old_report_identity_matches = (
+            old_report.get("schema_version") == "StructureValidationReport/1.0.0"
+            and old_report.get("validator_id") == "validate_finite_cluster_build_readback"
+            and old_report.get("operation_id") == "validate_finite_cluster_build_readback"
+            and old_report.get("status") == "PASS"
+            and old_report.get("candidate_id") == candidate_id
+            and old_input_ids.get("project_run_id") == source_run_id
+            and old_input_ids.get("candidate_id") == candidate_id
+            and old_inputs.get("manifest") == manifest_sha
+            and old_inputs.get("inventory") == inventory_sha
+            and old_inputs.get("selection") == selection_sha
+            and old_inputs.get("candidate_set") == expected_candidate_set_sha256
+            and old_outputs.get("builder_structure") == structure_sha
+        )
+
+        # Do not infer source custody from the local QA receipt. CandidateSet
+        # EvidenceRefs must be independently present, unchanged, in the official
+        # Inventory target (the #219 mismatch therefore fails closed here).
+        target_refs = {
+            row.get("evidence_id"): dict(row)
+            for row in inventory_target.get("source_evidence_refs", [])
+            if isinstance(row, Mapping) and isinstance(row.get("evidence_id"), str)
+        }
+        candidate_refs = candidate_set.get("source_evidence_refs")
+        evidence_blockers = list(pre_validation_blockers)
+        if not old_report_identity_matches:
+            evidence_blockers.append("ORIGINAL_VALIDATOR_RECEIPT_SOURCE_IDENTITY_MISMATCH")
+        if not isinstance(candidate_refs, list) or not candidate_refs:
+            evidence_blockers.append("CANDIDATE_SET_SOURCE_EVIDENCE_REFS_MISSING")
+        else:
+            for raw_ref in candidate_refs:
+                if (
+                    not isinstance(raw_ref, Mapping)
+                    or target_refs.get(raw_ref.get("evidence_id")) != dict(raw_ref)
+                ):
+                    evidence_blockers.append(
+                        "CANDIDATE_SET_EVIDENCEREF_NOT_RETAINED_BY_OFFICIAL_INVENTORY_TARGET"
+                    )
+                    break
+        for raw_ref in source_refs:
+            if (
+                not isinstance(raw_ref, Mapping)
+                or target_refs.get(raw_ref.get("evidence_id")) != dict(raw_ref)
+            ):
+                evidence_blockers.append(
+                    "STRUCTURE_EVIDENCEREF_NOT_RETAINED_BY_OFFICIAL_INVENTORY_TARGET"
+                )
+                break
+        embedded_refs_by_id = {
+            row.get("evidence_id"): dict(row)
+            for row in source_refs
+            if isinstance(row, Mapping) and isinstance(row.get("evidence_id"), str)
+        }
+        if (
+            len(embedded_refs_by_id) != len(source_refs)
+            or any(
+                not isinstance(row, Mapping)
+                or not all(key in row for key in ("evidence_id", "source_type", "source_uri", "source_sha256", "locator"))
+                for row in source_refs
+            )
+        ):
+            evidence_blockers.append("EMBEDDED_SOURCE_EVIDENCEREFS_INVALID_OR_DUPLICATED")
+        if not isinstance(candidate_refs, list) or any(
+            not isinstance(row, Mapping) or embedded_refs_by_id.get(row.get("evidence_id")) != dict(row)
+            for row in candidate_refs
+        ):
+            evidence_blockers.append("CANDIDATE_SET_EVIDENCEREFS_DIFFER_FROM_EMBEDDED_STRUCTURE_PROVENANCE")
+
+        import uuid as _uuid
+        attestation_id = "legacy-cu13-attestation-" + _uuid.uuid4().hex[:20]
+        created_at = datetime.now(timezone.utc).isoformat()
+        manifest_status = str(manifest.get("compilation_status") or "PERSISTED")
+        inventory_status = str(inventory.get("status") or "PERSISTED")
+        original_selection = {
+            "schema_version": selection.get("schema_version"),
+            "status": selection.get("status"),
+            "sha256": selection_sha,
+            "file_sha256": selection_file_sha,
+            "selected_target_ids": list(selection.get("selected_target_ids") or []),
+            "candidate_bound": False,
+            "selection_revision": selection.get("selection_revision"),
+            "mode": selection.get("mode"),
+            "selected_by": selection.get("selected_by"),
+            "created_at": selection.get("created_at"),
+        }
+        attestation = {
+            "schema_version": ATTESTATION_SCHEMA_VERSION,
+            "attestation_id": attestation_id,
+            "attestation_kind": "POST_HOC_LEGACY_BINDING",
+            "attestation_status": "INCOMPLETE",
+            "created_at": created_at,
+            "producer": {
+                "project_id": project_id,
+                "project_run_id": source_run_id,
+                "target_id": target_id,
+            },
+            "historical_records": {
+                "manifest": {
+                    "schema_version": str(manifest.get("schema_version") or "unknown"),
+                    "status": manifest_status,
+                    "sha256": manifest_sha,
+                    "relative_path": manifest_rel,
+                },
+                "inventory": {
+                    "schema_version": str(inventory.get("schema_version") or "unknown"),
+                    "status": inventory_status,
+                    "sha256": inventory_sha,
+                    "file_sha256": inventory_file_sha,
+                    "relative_path": inventory_rel,
+                },
+                "selection": original_selection,
+            },
+            "original_local_binding_receipt": local_receipt,
+            "candidate_set": {
+                "candidate_set_id": expected_candidate_set_id,
+                "candidate_set_sha256": expected_candidate_set_sha256,
+                "relative_path": set_rel,
+                "file_sha256": hashlib.sha256(set_bytes).hexdigest(),
+            },
+            "candidate": {
+                "candidate_id": candidate_id,
+                "candidate_sha256": expected_candidate_sha256,
+                "composition": dict(candidate.get("composition") or {}),
+                "atom_count": int(candidate.get("actual_atom_count") or 0),
+                "geometry_family": candidate.get("geometry_family"),
+            },
+            "structure": {
+                "relative_path": structure_rel,
+                "path_scope": "PRODUCER_RUN",
+                "sha256": structure_sha,
+                "size_bytes": len(structure_bytes),
+                "format_id": "extxyz",
+                "embedded_project_run_binding": dict(embedded_binding),
+            },
+            "original_validator_receipt": {
+                "relative_path": old_receipt_rel,
+                "file_sha256": old_receipt_file_sha,
+                "recorded_report_id": old_report.get("report_id"),
+                "recorded_output_report_sha256": old_report.get("output_report_sha256"),
+                "recomputed_report_id": recomputed_old_report_id,
+                "recomputed_output_report_sha256": recomputed_old_digest,
+                "self_consistency": old_report_self_consistency,
+            },
+            "independent_validator": {
+                "status": "BLOCKED" if evidence_blockers else "NOT_RUN",
+                "validator_id": "validate_finite_cluster_build_readback",
+                "linked_original_validator_receipt_file_sha256": old_receipt_file_sha,
+                "report_id": None,
+                "output_report_sha256": None,
+                "report_file_sha256": None,
+                "relative_path": None,
+            },
+            "source_evidence_refs": [
+                dict(row) for row in source_refs
+                if isinstance(row, Mapping)
+                and all(key in row for key in ("evidence_id", "source_type", "source_uri", "source_sha256", "locator"))
+            ],
+            "verification": {
+                "software": "Computation--pipeline registered finite-cluster read-back Validator",
+                "pipeline_commit": str(
+                    subprocess.run(
+                        ["git", "rev-parse", "HEAD"],
+                        cwd=Path(__file__).resolve().parents[1],
+                        capture_output=True, text=True, check=True,
+                    ).stdout.strip()
+                ),
+                "verified_at": datetime.now(timezone.utc).isoformat(),
+                "blockers": list(evidence_blockers),
+            },
+            "eligibility": {
+                "import_eligible": False,
+                "reasons": list(evidence_blockers),
+            },
+            "approval_state": {
+                "official_historical_candidate_selection": False,
+                "scientific_approval": False,
+                "artifact_approval": False,
+                "freeze": False,
+            },
+            "authorization": None,
+            "attestation_payload_sha256": "",
+        }
+
+        # Build the new Validator's official same-Run binding from the untouched
+        # historical objects. Candidate fields are intentionally absent from the
+        # official Selection projection; they remain only in LegacyProducerBinding.
+        receipt_binding = json.loads(local_receipt_bytes.decode("utf-8")).get("project_run_binding") or {}
+        official_binding = {
+            "project_run_id": source_run_id,
+            "manifest": {
+                "manifest_id": (receipt_binding.get("manifest") or {}).get("manifest_id"),
+                "project_run_id": source_run_id,
+                "sha256": manifest_sha,
+            },
+            "inventory": {
+                "inventory_id": (receipt_binding.get("inventory") or {}).get("inventory_id"),
+                "project_run_id": source_run_id,
+                "sha256": inventory_sha,
+                "selected_target_id": target_id,
+            },
+            "selection": {
+                "selection_id": (receipt_binding.get("selection") or {}).get("selection_id"),
+                "project_run_id": source_run_id,
+                "sha256": selection_sha,
+                "selection_sha256": selection_sha,
+                "selected_target_ids": [target_id],
+                "selected_target_id": target_id,
+                "schema_version": selection.get("schema_version"),
+                "status": selection.get("status"),
+                "mode": selection.get("mode"),
+            },
+        }
+        if any(not (official_binding[name].get(id_key) or "").strip() for name, id_key in (
+            ("manifest", "manifest_id"), ("inventory", "inventory_id"), ("selection", "selection_id"),
+        )):
+            raise ValueError("local receipt does not provide the original derived IDs needed to reconstruct the exact Validator binding")
+        legacy_binding = make_legacy_producer_binding(attestation)
+
+        if not evidence_blockers:
+            report_dir = (
+                source_root / "legacy_producer_attestations"
+                / "validator_reports" / attestation_id
+            )
+            if report_dir.exists() or report_dir.is_symlink():
+                raise FileExistsError("new independent Validator sidecar path already exists")
+            validator_request = {
+                "project_id": project_id,
+                "construction_parameters": dict(construction_parameters),
+                "geometry_candidate_set": candidate_set,
+                "selected_candidate_id": candidate_id,
+                "project_run_binding": official_binding,
+                "legacy_producer_binding": legacy_binding,
+                "source_evidence_refs": [dict(row) for row in source_refs],
+                "output_record": {
+                    "format_id": "extxyz",
+                    "path": str(structure_path),
+                    "sha256": structure_sha,
+                    "size_bytes": len(structure_bytes),
+                },
+                "project_root": str(source_root),
+                "output_root": str(source_root),
+            }
+            try:
+                report = MODEL_PLUGIN_REGISTRY.invoke(
+                    "validate_finite_cluster_build_readback",
+                    validator_request,
+                    output_dir=report_dir,
+                )
+                if report.get("status") == "PASS":
+                    report_path = Path(str(report.get("report_path") or "")).resolve(strict=True)
+                    report_rel = report_path.relative_to(source_root).as_posix()
+                    report_bytes = report_path.read_bytes()
+                    independent = verify_validator_report_bytes(
+                        report_bytes,
+                        expected_file_sha256=str(report.get("report_file_sha256") or ""),
+                        expected_structure_sha256=structure_sha,
+                        expected_candidate_id=candidate_id,
+                        expected_manifest_sha256=manifest_sha,
+                        expected_inventory_sha256=inventory_sha,
+                        expected_selection_sha256=selection_sha,
+                        expected_candidate_set_sha256=expected_candidate_set_sha256,
+                        legacy_binding_sha256=legacy_binding["binding_sha256"],
+                    )
+                    attestation["independent_validator"] = {
+                        "status": "PASS",
+                        "validator_id": "validate_finite_cluster_build_readback",
+                        "report_id": independent["report_id"],
+                        "output_report_sha256": independent["output_report_sha256"],
+                        "report_file_sha256": independent["report_file_sha256"],
+                        "relative_path": report_rel,
+                        "linked_original_validator_receipt_file_sha256": old_receipt_file_sha,
+                    }
+                else:
+                    validator_status = str(report.get("status") or "BLOCKED")
+                    attestation["independent_validator"].update({
+                        "status": validator_status,
+                        "report_id": report.get("report_id"),
+                        "output_report_sha256": report.get("output_report_sha256"),
+                        "report_file_sha256": report.get("report_file_sha256"),
+                        "relative_path": (
+                            Path(str(report["report_path"])).resolve().relative_to(source_root).as_posix()
+                            if report.get("report_path") and Path(str(report["report_path"])).is_file()
+                            else None
+                        ),
+                    })
+                    attestation["verification"]["blockers"].append(
+                        "INDEPENDENT_VALIDATOR_" + validator_status
+                    )
+                    attestation["eligibility"]["reasons"].append(
+                        "INDEPENDENT_VALIDATOR_" + validator_status
+                    )
+            except Exception as exc:
+                attestation["independent_validator"].update({
+                    "status": "BLOCKED",
+                    "error_type": type(exc).__name__,
+                    "error_message": str(exc)[:1000],
+                })
+                blocker = "INDEPENDENT_VALIDATOR_EXCEPTION:" + type(exc).__name__
+                attestation["verification"]["blockers"].append(blocker)
+                attestation["eligibility"]["reasons"].append(blocker)
+
+        independent_pass = attestation["independent_validator"]["status"] == "PASS"
+        can_request_signature = (
+            independent_pass
+            and not evidence_blockers
+            and bool(trust_store_path)
+            and callable(authorization_signer)
+            and all(isinstance(value, str) and value.strip() for value in (
+                provider_id, key_id, signer_identity, signer_authority, authorization_ref, expires_at,
+            ))
+        )
+        if can_request_signature:
+            attestation["attestation_status"] = "COMPLETE"
+            attestation["eligibility"] = {"import_eligible": True, "reasons": []}
+            payload_body = {
+                key: value for key, value in attestation.items()
+                if key not in {
+                    "authorization", "attestation_payload_sha256", "attestation_sha256",
+                    "ledger_revision", "previous_attestation_sha256",
+                }
+            }
+            payload_sha = legacy_canonical_sha256(payload_body)
+            attestation["attestation_payload_sha256"] = payload_sha
+            issued_at = datetime.now(timezone.utc).isoformat()
+            claim = {
+                "schema_version": "LegacyProducerAttestationAuthorization/1.0.0",
+                "provider_id": provider_id,
+                "key_id": key_id,
+                "signer_identity": signer_identity,
+                "signer_authority": signer_authority,
+                "authorization_ref": authorization_ref,
+                "project_id": project_id,
+                "producer_project_run_id": source_run_id,
+                "target_id": target_id,
+                "attestation_id": attestation_id,
+                "attestation_payload_sha256": payload_sha,
+                "issued_at": issued_at,
+                "expires_at": expires_at,
+            }
+            try:
+                trust_file = Path(trust_store_path).expanduser()
+                if trust_file.is_symlink() or not trust_file.is_file():
+                    raise PermissionError("operator trust store must be a regular non-symlink file")
+                trust_file = trust_file.resolve(strict=True)
+                try:
+                    trust_file.relative_to(source_root)
+                except ValueError:
+                    pass
+                else:
+                    raise PermissionError("operator trust store must be provisioned outside the producer Project Run")
+                signature = authorization_signer(dict(claim))
+                if not isinstance(signature, str) or not signature.strip():
+                    raise PermissionError("trusted Owner signer did not return an Ed25519 signature")
+                envelope = {**claim, "signature_ed25519_base64": signature}
+                verify_authorization_envelope(
+                    envelope,
+                    trust_store_path=trust_store_path,
+                    expected_payload_sha256=payload_sha,
+                    project_id=project_id,
+                    producer_project_run_id=source_run_id,
+                    target_id=target_id,
+                    attestation_id=attestation_id,
+                )
+                attestation["authorization"] = envelope
+            except Exception as exc:
+                attestation["authorization"] = None
+                attestation["attestation_status"] = "INCOMPLETE"
+                attestation["eligibility"] = {
+                    "import_eligible": False,
+                    "reasons": ["OWNER_AUTHORIZATION_SIGNATURE_OR_TRUST_VERIFICATION_FAILED"],
+                }
+                attestation["verification"]["blockers"].append(
+                    "OWNER_AUTHORIZATION_SIGNATURE_OR_TRUST_VERIFICATION_FAILED:"
+                    + type(exc).__name__
+                )
+                attestation["attestation_payload_sha256"] = legacy_canonical_sha256({
+                    key: value for key, value in attestation.items()
+                    if key not in {
+                        "authorization", "attestation_payload_sha256", "attestation_sha256",
+                        "ledger_revision", "previous_attestation_sha256",
+                    }
+                })
+        else:
+            reasons = []
+            if not independent_pass:
+                reasons.append("INDEPENDENT_VALIDATOR_PASS_REQUIRED")
+            if not trust_store_path:
+                reasons.append("TRUST_STORE_NOT_CONFIGURED")
+            if not callable(authorization_signer):
+                reasons.append("TRUSTED_ED25519_SIGNER_NOT_CONFIGURED")
+            if not (provider_id and key_id and signer_identity and signer_authority in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"} and authorization_ref and expires_at):
+                reasons.append("EXACT_SCOPE_OWNER_AUTHORIZATION_METADATA_MISSING")
+            attestation["verification"]["blockers"].extend(reasons)
+            attestation["eligibility"]["reasons"].extend(reasons)
+            attestation["attestation_status"] = "INCOMPLETE"
+            attestation["attestation_payload_sha256"] = legacy_canonical_sha256({
+                key: value for key, value in attestation.items()
+                if key not in {
+                    "authorization", "attestation_payload_sha256", "attestation_sha256",
+                    "ledger_revision", "previous_attestation_sha256",
+                }
+            })
+
+        sidecar_path = persist_attestation_append_only(source_root, attestation)
+        persisted_attestation_bytes = (source_root / sidecar_path).read_bytes()
+        attestation_file_sha = hashlib.sha256(persisted_attestation_bytes).hexdigest()
+        if attestation["attestation_status"] == "COMPLETE":
+            persisted_bytes = (source_root / sidecar_path).read_bytes()
+            persisted_record = json.loads(persisted_bytes.decode("utf-8"))
+            from .scientific_planning.legacy_producer_attestation import verify_legacy_attestation_record
+            verify_legacy_attestation_record(
+                persisted_record, trust_store_path=trust_store_path,
+            )
+        return {
+            "status": "LEGACY_ATTESTATION_COMPLETE" if attestation["attestation_status"] == "COMPLETE" else "LEGACY_ATTESTATION_INCOMPLETE",
+            "attestation_id": attestation_id,
+            "attestation_path": sidecar_path,
+            "attestation_sha256": attestation["attestation_sha256"],
+            "attestation_file_sha256": attestation_file_sha,
+            "attestation_payload_sha256": attestation["attestation_payload_sha256"],
+            "producer_project_run_id": source_run_id,
+            "target_id": target_id,
+            "candidate_id": candidate_id,
+            "candidate_set_id": expected_candidate_set_id,
+            "structure_sha256": structure_sha,
+            "original_validator_receipt_file_sha256": old_receipt_file_sha,
+            "original_validator_receipt_self_consistency": old_report_self_consistency,
+            "independent_validator": dict(attestation["independent_validator"]),
+            "authorization_verified": attestation["authorization"] is not None,
+            "official_historical_candidate_selection": False,
+            "scientific_approval": False,
+            "artifact_approval": False,
+            "freeze": False,
+            "eligibility": dict(attestation["eligibility"]),
+            "blockers": list(attestation["verification"]["blockers"]),
+        }
+
+
+
+    def import_legacy_attested_structure_candidate(
+        self,
+        run_id: str,
+        *,
+        source_run_id: str,
+        attestation_path: str | Path,
+        expected_attestation_sha256: str,
+        trust_store_path: str | Path,
+    ) -> dict:
+        """Import only a COMPLETE, trusted, post-hoc legacy attestation into a modern target Run."""
+        from .scientific_planning.legacy_producer_attestation import (
+            safe_run_file,
+            make_legacy_producer_binding,
+            verify_legacy_attestation_record,
+            verify_legacy_binding_for_validator,
+            verify_validator_report_bytes,
+        )
+        from .scientific_planning.finite_cluster_candidates import validate_finite_cluster_candidate_set
+        from .scientific_planning.prebuilt_candidate_import import (
+            build_prebuilt_candidate_review,
+            prepare_prebuilt_candidate_import,
+        )
+
+        if source_run_id == run_id:
+            raise ValueError("legacy prebuilt import requires distinct producer and consumer Project Runs")
+        source_info = self.lifecycle.run_info(source_run_id)
+        target_info = self.lifecycle.run_info(run_id)
+        project_id = str(target_info.get("project_id") or "")
+        if not project_id or str(source_info.get("project_id") or "") != project_id:
+            raise ValueError("legacy prebuilt import cannot cross Project identities")
+        target_stages = {item["stage"]: item for item in self.lifecycle.stages(run_id)}
+        for stage_name in (
+            "MODEL_GENERATE", "MODEL_VALIDATE", "MODEL_REVIEW",
+            "MODEL_APPROVAL", "MODEL_ARTIFACT_FREEZE",
+            "CALCULATION_PLAN", "WORKFLOW_EXECUTION",
+        ):
+            stage = target_stages.get(stage_name)
+            if stage is None or stage.get("status") != "PENDING":
+                raise RuntimeError(
+                    "legacy prebuilt import must be attached before consumer model execution/review begins; "
+                    f"{stage_name} is {stage.get('status') if stage else 'missing'}"
+                )
+        if target_stages.get("DOCX_INGEST", {}).get("status") != "COMPLETED":
+            raise RuntimeError("consumer Run must have a completed retained source-ingest record")
+        if target_stages.get("PLAN_COMPILE", {}).get("status") != "COMPLETED":
+            raise RuntimeError("consumer Run PLAN_COMPILE must be COMPLETED before a legacy-attested import")
+        if target_stages.get("EVIDENCE_REVIEW", {}).get("status") != "COMPLETED":
+            raise RuntimeError("consumer Run Evidence Review must be COMPLETED before a legacy-attested import")
+
+        source_root = self._run_root(source_run_id).resolve(strict=True)
+        target_root = self._run_root(run_id).resolve(strict=True)
+        attestation_file, attestation_rel, attestation_bytes = safe_run_file(
+            source_root, attestation_path, "LegacyProducerAttestation",
+        )
+        actual_attestation_file_sha = hashlib.sha256(attestation_bytes).hexdigest()
+        if actual_attestation_file_sha != str(expected_attestation_sha256).lower():
+            raise ValueError("LegacyProducerAttestation sidecar file SHA-256 mismatch")
+        attestation = _load_json_mapping(attestation_file, label="LegacyProducerAttestation")
+        trust_file = Path(trust_store_path).expanduser()
+        if trust_file.is_symlink() or not trust_file.is_file():
+            raise PermissionError("operator trust store must be a regular non-symlink file")
+        trust_file = trust_file.resolve(strict=True)
+        for run_root in (source_root, target_root):
+            try:
+                trust_file.relative_to(run_root)
+            except ValueError:
+                continue
+            raise PermissionError("operator trust store must be provisioned outside producer and consumer Project Runs")
+        verified = verify_legacy_attestation_record(
+            attestation, trust_store_path=trust_file,
+        )
+        producer = attestation.get("producer") or {}
+        if (
+            producer.get("project_id") != project_id
+            or producer.get("project_run_id") != source_run_id
+        ):
+            raise ValueError("signed LegacyProducerAttestation Project/producer Run identity mismatch")
+        if verified.get("producer_binding_mode") != "LEGACY_ATTESTED":
+            raise PermissionError("legacy producer authorization did not verify")
+
+        source_scope = self.validate_structure_selection(source_run_id)
+        target_scope = self.validate_structure_selection(run_id)
+        source_inventory = source_scope["inventory"]
+        source_selection = source_scope["selection"]
+        target_inventory = target_scope["inventory"]
+        target_selection = target_scope["selection"]
+        target_candidate_set = target_scope.get("candidate_set")
+        if not isinstance(target_candidate_set, Mapping):
+            raise ValueError("consumer Run must retain an official candidate-bound CandidateSet/Selection")
+        target_id = str(producer.get("target_id") or "")
+        candidate_id = str((attestation.get("candidate") or {}).get("candidate_id") or "")
+        if target_selection.get("selected_target_id") != target_id:
+            raise ValueError("consumer official Selection does not select the exact legacy producer target")
+        if target_selection.get("selected_candidate_id") != candidate_id:
+            raise ValueError("consumer official Selection does not select the exact attested candidate")
+        if (
+            source_selection.get("status") != "CONFIRMED"
+            or source_selection.get("selected_target_ids") != [target_id]
+            or source_selection.get("candidate_selection_status") not in (None, "NOT_SELECTED")
+            or any(key in source_selection for key in (
+                "candidate_set_id", "candidate_set_sha256", "candidate_set_path",
+                "selected_candidate_id", "selected_candidate_sha256",
+            ))
+        ):
+            raise ValueError("historical producer Selection must remain target-only and unchanged")
+
+        historical = attestation.get("historical_records") or {}
+        expected_source_manifest_sha = str((historical.get("manifest") or {}).get("sha256") or "")
+        expected_source_inventory_sha = str((historical.get("inventory") or {}).get("sha256") or "")
+        expected_source_selection_sha = str((historical.get("selection") or {}).get("sha256") or "")
+        if (
+            source_selection.get("selection_sha256") != expected_source_selection_sha
+            or source_selection.get("manifest_sha256") != expected_source_manifest_sha
+            or source_selection.get("inventory_sha256") != expected_source_inventory_sha
+            or source_inventory.get("inventory_sha256") != expected_source_inventory_sha
+        ):
+            raise ValueError("current historical Manifest/Inventory/target-only Selection differs from signed attestation")
+        _, _, current_manifest_bytes = safe_run_file(source_root, "manifest.json", "current historical Manifest")
+        _, _, current_inventory_bytes = safe_run_file(source_root, "structure_inventory.json", "current historical Inventory")
+        _, _, current_selection_bytes = safe_run_file(source_root, "structure_selection.json", "current historical Selection")
+        for label, raw, expected in (
+            ("Manifest", current_manifest_bytes, expected_source_manifest_sha),
+            ("Inventory file", current_inventory_bytes, str((historical.get("inventory") or {}).get("file_sha256") or "")),
+            ("Selection file", current_selection_bytes, str((historical.get("selection") or {}).get("file_sha256") or "")),
+        ):
+            actual = hashlib.sha256(raw).hexdigest()
+            if expected and actual != expected:
+                raise ValueError(f"current historical {label} bytes differ from the signed attestation")
+
+        candidate_set_ref = attestation.get("candidate_set") or {}
+        candidate_set_rel = str(candidate_set_ref.get("relative_path") or "")
+        set_path, set_rel, set_bytes = safe_run_file(
+            source_root, candidate_set_rel, "attested producer CandidateSet",
+        )
+        candidate_set = json.loads(set_bytes.decode("utf-8"))
+        if not isinstance(candidate_set, Mapping):
+            raise ValueError("attested producer CandidateSet must be a JSON object")
+        candidate_set = dict(candidate_set)
+        validate_finite_cluster_candidate_set(candidate_set)
+        if (
+            candidate_set.get("candidate_set_id") != candidate_set_ref.get("candidate_set_id")
+            or candidate_set.get("candidate_set_sha256") != candidate_set_ref.get("candidate_set_sha256")
+            or (
+                candidate_set_ref.get("file_sha256")
+                and hashlib.sha256(set_bytes).hexdigest() != candidate_set_ref.get("file_sha256")
+            )
+        ):
+            raise ValueError("current producer CandidateSet identity/file bytes differ from the signed attestation")
+        candidate = (attestation.get("candidate") or {})
+        structure_ref = attestation.get("structure") or {}
+        structure_path, structure_rel, structure_bytes = safe_run_file(
+            source_root, str(structure_ref.get("relative_path") or ""), "attested producer structure",
+        )
+        structure_sha = hashlib.sha256(structure_bytes).hexdigest()
+        if (
+            structure_sha != structure_ref.get("sha256")
+            or len(structure_bytes) != int(structure_ref.get("size_bytes") or 0)
+        ):
+            raise ValueError("current producer structure bytes differ from the signed attestation")
+        original_binding = structure_ref.get("embedded_project_run_binding")
+        refs = attestation.get("source_evidence_refs")
+        if not isinstance(refs, list) or not refs:
+            raise ValueError("signed legacy attestation has no source EvidenceRefs")
+        candidate_refs = candidate_set.get("source_evidence_refs")
+        refs_by_id = {
+            item.get("evidence_id"): dict(item)
+            for item in refs
+            if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str)
+        }
+        if len(refs_by_id) != len(refs):
+            raise ValueError("signed legacy attestation source EvidenceRefs are duplicated or malformed")
+        if (
+            not isinstance(candidate_refs, list)
+            or not candidate_refs
+            or any(
+                not isinstance(item, Mapping)
+                or refs_by_id.get(item.get("evidence_id")) != dict(item)
+                for item in candidate_refs
+            )
+        ):
+            raise ValueError("current CandidateSet source EvidenceRefs are not preserved by the attested structure provenance")
+        legacy_binding = make_legacy_producer_binding(attestation)
+        binding_check = verify_legacy_binding_for_validator(
+            legacy_binding,
+            project_id=project_id,
+            project_run_id=source_run_id,
+            target_id=target_id,
+            candidate_set=candidate_set,
+            candidate_id=candidate_id,
+            structure_sha256=structure_sha,
+            structure_size_bytes=len(structure_bytes),
+            source_evidence_refs=refs if isinstance(refs, list) else [],
+            official_selection=source_selection,
+        )
+        if not isinstance(original_binding, Mapping):
+            raise ValueError("signed attestation lacks original embedded producer binding")
+        source_target_rows = [
+            item for item in source_inventory.get("targets", [])
+            if isinstance(item, Mapping) and item.get("target_id") == target_id
+        ]
+        consumer_target_rows = [
+            item for item in target_inventory.get("targets", [])
+            if isinstance(item, Mapping) and item.get("target_id") == target_id
+        ]
+        if len(source_target_rows) != 1 or len(consumer_target_rows) != 1:
+            raise ValueError("both producer and consumer Inventories must retain the exact same target")
+        source_target_refs = {
+            item.get("evidence_id"): dict(item)
+            for item in source_target_rows[0].get("source_evidence_refs", [])
+            if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str)
+        }
+        consumer_target_refs = {
+            item.get("evidence_id"): dict(item)
+            for item in consumer_target_rows[0].get("source_evidence_refs", [])
+            if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str)
+        }
+        if not isinstance(refs, list) or not refs:
+            raise ValueError("signed attestation has no source EvidenceRefs")
+        for raw_ref in refs:
+            if (
+                not isinstance(raw_ref, Mapping)
+                or source_target_refs.get(raw_ref.get("evidence_id")) != dict(raw_ref)
+                or consumer_target_refs.get(raw_ref.get("evidence_id")) != dict(raw_ref)
+            ):
+                raise ValueError(
+                    "producer/consumer target EvidenceRefs do not preserve the exact attested source locator"
+                )
+
+        old_validator_ref = attestation.get("original_validator_receipt") or {}
+        old_path, old_rel, old_bytes = safe_run_file(
+            source_root, str(old_validator_ref.get("relative_path") or ""),
+            "original historical Validator receipt",
+        )
+        old_file_sha = hashlib.sha256(old_bytes).hexdigest()
+        if old_file_sha != old_validator_ref.get("file_sha256"):
+            raise ValueError("original historical Validator receipt bytes differ from signed attestation")
+        old_report = json.loads(old_bytes.decode("utf-8"))
+        if not isinstance(old_report, Mapping):
+            raise ValueError("original historical Validator receipt is not a JSON object")
+        old_report = dict(old_report)
+        old_digest = __import__("hashlib").sha256(
+            __import__("json").dumps(
+                old_report, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
+            ).encode("utf-8")
+        ).hexdigest()
+        old_digest = __import__(
+            "pipeline_contracts.scientific_planning.legacy_producer_attestation",
+            fromlist=["canonical_sha256"],
+        ).canonical_sha256({
+            key: value for key, value in old_report.items() if key != "output_report_sha256"
+        })
+        old_id = "validation-report-" + __import__(
+            "pipeline_contracts.scientific_planning.legacy_producer_attestation",
+            fromlist=["canonical_sha256"],
+        ).canonical_sha256({
+            key: value for key, value in old_report.items()
+            if key not in {"report_id", "output_report_sha256"}
+        })[:24]
+        if (
+            old_id != old_validator_ref.get("recomputed_report_id")
+            or old_digest != old_validator_ref.get("recomputed_output_report_sha256")
+        ):
+            raise ValueError("original historical Validator receipt recomputation differs from signed attestation")
+
+        independent = attestation.get("independent_validator") or {}
+        validator_relative = str(independent.get("relative_path") or "")
+        validator_path, validator_rel, validator_bytes = safe_run_file(
+            source_root, validator_relative, "new independent Validator report",
+        )
+        validator_sha = hashlib.sha256(validator_bytes).hexdigest()
+        if validator_sha != independent.get("report_file_sha256"):
+            raise ValueError("new independent Validator report file SHA differs from signed attestation")
+        new_validator_summary = verify_validator_report_bytes(
+            validator_bytes,
+            expected_file_sha256=validator_sha,
+            expected_structure_sha256=structure_sha,
+            expected_candidate_id=candidate_id,
+            expected_manifest_sha256=expected_source_manifest_sha,
+            expected_inventory_sha256=expected_source_inventory_sha,
+            expected_selection_sha256=expected_source_selection_sha,
+            expected_candidate_set_sha256=str(candidate_set_ref.get("candidate_set_sha256") or ""),
+            legacy_binding_sha256=binding_check["binding_sha256"],
+        )
+
+        target_candidate_set_path = target_root / str(target_selection.get("candidate_set_path") or "")
+        if not target_candidate_set_path.is_file():
+            raise FileNotFoundError("consumer CandidateSet file is missing")
+        target_manifest_path = target_root / "manifest.json"
+        source_manifest_path = source_root / "manifest.json"
+        legacy_attestation_ref = {
+            "attestation_id": attestation.get("attestation_id"),
+            "attestation_sha256": attestation.get("attestation_sha256"),
+            "attestation_payload_sha256": attestation.get("attestation_payload_sha256"),
+            "relative_path": attestation_rel,
+            "attestation_file_sha256": actual_attestation_file_sha,
+            "original_validator_receipt": {
+                "relative_path": old_validator_ref.get("relative_path"),
+                "file_sha256": old_validator_ref.get("file_sha256"),
+                "recorded_report_id": old_validator_ref.get("recorded_report_id"),
+                "recorded_output_report_sha256": old_validator_ref.get("recorded_output_report_sha256"),
+                "recomputed_report_id": old_validator_ref.get("recomputed_report_id"),
+                "recomputed_output_report_sha256": old_validator_ref.get("recomputed_output_report_sha256"),
+                "self_consistency": old_validator_ref.get("self_consistency"),
+            },
+        }
+        import_record, imported_structure_bytes = prepare_prebuilt_candidate_import(
+            project_id=project_id,
+            source_run_id=source_run_id,
+            target_run_id=run_id,
+            source_run_root=source_root,
+            target_run_root=target_root,
+            source_manifest_path=source_manifest_path,
+            target_manifest_path=target_manifest_path,
+            source_inventory=source_inventory,
+            source_selection=source_selection,
+            source_candidate_set=candidate_set,
+            target_inventory=target_inventory,
+            target_selection=target_selection,
+            target_candidate_set=target_candidate_set,
+            source_candidate_set_path=set_path,
+            target_candidate_set_path=target_candidate_set_path,
+            source_structure_path=structure_path,
+            source_validator_receipt_path=validator_path,
+            target_id=target_id,
+            expected_source_manifest_sha256=expected_source_manifest_sha,
+            expected_source_inventory_sha256=expected_source_inventory_sha,
+            expected_source_selection_sha256=expected_source_selection_sha,
+            expected_candidate_set_id=str(candidate_set_ref.get("candidate_set_id") or ""),
+            expected_candidate_set_sha256=str(candidate_set_ref.get("candidate_set_sha256") or ""),
+            expected_candidate_id=candidate_id,
+            expected_candidate_sha256=str(candidate.get("candidate_sha256") or ""),
+            expected_structure_sha256=structure_sha,
+            expected_structure_size_bytes=len(structure_bytes),
+            expected_validator_receipt_file_sha256=validator_sha,
+            legacy_producer_binding=legacy_binding,
+            legacy_attestation_ref=legacy_attestation_ref,
+        )
+
+        def safe_consumer_path(relative_value: str, label: str) -> Path:
+            relative_path = Path(relative_value)
+            if relative_path.is_absolute() or ".." in relative_path.parts:
+                raise ValueError(f"{label} must be a contained Project Run-relative path")
+            current = target_root
+            for part in relative_path.parts:
+                current = current / part
+                if current.is_symlink():
+                    raise ValueError(f"{label} and its parent directories must not be symlinks")
+            resolved = current.resolve()
+            try:
+                resolved.relative_to(target_root)
+            except ValueError as exc:
+                raise ValueError(f"{label} escapes the consumer Project Run") from exc
+            return resolved
+
+        candidate_ref = import_record["consumer"]["candidate_id"]
+        relative_structure = str(import_record["consumer"]["imported_structure_relative_path"])
+        destination = safe_consumer_path(relative_structure, "consumer legacy-attested structure")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if destination.exists():
+            if not destination.is_file() or destination.read_bytes() != imported_structure_bytes:
+                raise FileExistsError("consumer legacy-attested structure path already contains different bytes")
+        else:
+            temporary = destination.with_name("." + destination.name + ".importing")
+            if temporary.exists() or temporary.is_symlink():
+                raise FileExistsError("consumer legacy-attested structure temporary path already exists")
+            temporary.write_bytes(imported_structure_bytes)
+            if hashlib.sha256(temporary.read_bytes()).hexdigest() != structure_sha:
+                temporary.unlink(missing_ok=True)
+                raise ValueError("consumer byte-identical legacy-attested structure copy failed SHA-256 verification")
+            temporary.replace(destination)
+            destination.chmod(0o444)
+
+        record_relative = f"prebuilt_candidate_imports/{candidate_ref}/import_record.json"
+        record_path = safe_consumer_path(record_relative, "legacy-attested import record")
+        record_path.parent.mkdir(parents=True, exist_ok=True)
+        serialized_record = json.dumps(import_record, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+        if record_path.is_symlink():
+            raise FileExistsError("legacy-attested import record path must not be a symlink")
+        if record_path.exists():
+            if record_path.read_text(encoding="utf-8") != serialized_record:
+                raise FileExistsError("consumer import record path already contains different content")
+        else:
+            record_path.write_text(serialized_record, encoding="utf-8")
+            record_path.chmod(0o444)
+        self.lifecycle.record_prebuilt_candidate_import(run_id, candidate_ref, import_record)
+
+        review_record = build_prebuilt_candidate_review(import_record)
+        review_relative = f"prebuilt_candidate_reviews/{candidate_ref}.json"
+        review_path = safe_consumer_path(review_relative, "legacy-attested candidate Review")
+        review_path.parent.mkdir(parents=True, exist_ok=True)
+        serialized_review = json.dumps(review_record, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+        if review_path.is_symlink():
+            raise FileExistsError("legacy-attested Review path must not be a symlink")
+        if review_path.exists():
+            if review_path.read_text(encoding="utf-8") != serialized_review:
+                raise FileExistsError("consumer prebuilt Review path already contains different content")
+        else:
+            review_path.write_text(serialized_review, encoding="utf-8")
+            review_path.chmod(0o444)
+        self.lifecycle.record_prebuilt_candidate_review(run_id, candidate_ref, review_record)
+
+        self.store.event(run_id, None, "LEGACY_ATTESTED_PREBUILT_CANDIDATE_IMPORTED", {
+            "stage": "PREBUILT_CANDIDATE_IMPORT",
+            "status": "CONSUMER_REFERENCE_VERIFIED",
+            "producer_binding_mode": "LEGACY_ATTESTED",
+            "attestation_id": verified["attestation_id"],
+            "attestation_sha256": verified["attestation_sha256"],
+            "import_id": import_record["import_id"],
+            "record_sha256": import_record["record_sha256"],
+            "producer_project_run_id": source_run_id,
+            "consumer_project_run_id": run_id,
+            "candidate_id": candidate_ref,
+            "structure_sha256": structure_sha,
+            "source_validator_report_id": new_validator_summary["report_id"],
+            "model_generate_stage_unchanged": True,
+            "builder_invoked": False,
+            "artifact_registered": False,
+            "scientific_approval": False,
+            "freeze": False,
+        })
+        return {
+            "status": "IMPORTED_PENDING_UNAPPROVED",
+            "producer_binding_mode": "LEGACY_ATTESTED",
+            "project_run_id": run_id,
+            "producer_project_run_id": source_run_id,
+            "consumer_project_run_id": run_id,
+            "attestation_id": verified["attestation_id"],
+            "attestation_sha256": verified["attestation_sha256"],
+            "import_id": import_record["import_id"],
+            "import_record_sha256": import_record["record_sha256"],
+            "review_id": review_record["review_id"],
+            "review_record_sha256": review_record["review_record_sha256"],
+            "review_status": review_record["review_status"],
+            "candidate_id": candidate_ref,
+            "structure_sha256": structure_sha,
+            "structure_size_bytes": len(imported_structure_bytes),
+            "structure_relative_path": relative_structure,
+            "validator_report_id": new_validator_summary["report_id"],
+            "producer_validator_status": "PASS_SOURCE_RUN_ONLY",
+            "consumer_run_validation_status": "NOT_PERFORMED",
+            "candidate_status": "PENDING_UNAPPROVED",
+            "builder_invoked": False,
+            "prebuilt_candidate_reference_registered": True,
+            "data_analysis_artifact_registered": False,
+            "artifact_registered": False,
+            "model_generate_completed": False,
+            "artifact_approval": False,
+            "scientific_approval": False,
+            "freeze": False,
+            "calculation_plan_created": False,
+            "workflow_created": False,
+        }
+
+
     def _single_target_structure_selection_gate(
         self, run_id: str, *, expected_model_family: str | None = None,
     ) -> dict:

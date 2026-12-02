@@ -144,12 +144,45 @@ def _load_candidate_set(path: Path, *, expected: Mapping[str, Any], label: str) 
     return dict(value), _sha256(payload)
 
 
+def _verify_legacy_selection(
+    selection: Mapping[str, Any], *, inventory: Mapping[str, Any],
+    run_id: str, project_id: str, manifest_sha256: str,
+    inventory_sha256: str, target_id: str,
+) -> str:
+    """Verify an official target-only Selection without promoting a local candidate claim."""
+    from .structure_inventory import validate_selection_record
+    validate_selection_record(selection, inventory, current_manifest_sha256=manifest_sha256)
+    forbidden = {
+        "candidate_set_id", "candidate_set_sha256", "candidate_set_path",
+        "selected_candidate_id", "selected_candidate_sha256",
+    }
+    if any(key in selection for key in forbidden):
+        raise ValueError("legacy producer official Selection must remain target-only")
+    if selection.get("candidate_selection_status") not in (None, "NOT_SELECTED"):
+        raise ValueError("legacy producer Selection is not explicitly target-only")
+    if (
+        selection.get("schema_version") != "structure-selection/v1"
+        or selection.get("project_id") != project_id
+        or selection.get("project_run_id") != run_id
+        or selection.get("status") != "CONFIRMED"
+        or selection.get("selected_target_ids") != [target_id]
+        or selection.get("manifest_sha256") != manifest_sha256
+        or selection.get("inventory_sha256") != inventory_sha256
+    ):
+        raise ValueError("legacy producer Selection does not bind the exact same-Run target-only scope")
+    selection_sha = _digest(selection.get("selection_sha256"), "legacy target-only Selection SHA-256")
+    calculated = canonical_sha256({key: value for key, value in selection.items() if key != "selection_sha256"})
+    if calculated != selection_sha:
+        raise ValueError("legacy target-only Selection content SHA-256 mismatch")
+    return selection_sha
+
 def _verify_validator_report(
     receipt_bytes: bytes, *, expected_file_sha256: str,
     source_run_id: str, candidate_id: str, structure_sha256: str,
     candidate_set_sha256: str, source_manifest_sha256: str,
     source_inventory_sha256: str, source_selection_sha256: str,
     candidate_set: Mapping[str, Any], embedded_provenance: Mapping[str, Any],
+    legacy_binding: Mapping[str, Any] | None = None,
 ) -> dict:
     if _sha256(receipt_bytes) != _digest(expected_file_sha256, "expected_validator_receipt_file_sha256"):
         raise ValueError("original Validator receipt file SHA-256 mismatch")
@@ -160,6 +193,86 @@ def _verify_validator_report(
     if not isinstance(report, Mapping):
         raise ValueError("original Validator receipt must contain a JSON object")
     report = dict(report)
+    if legacy_binding is not None:
+        from .legacy_producer_attestation import verify_validator_report_bytes
+        legacy = dict(legacy_binding)
+        legacy_sha = _digest(legacy.get("binding_sha256"), "LegacyProducerBinding SHA-256")
+        summary = verify_validator_report_bytes(
+            receipt_bytes,
+            expected_file_sha256=expected_file_sha256,
+            expected_structure_sha256=structure_sha256,
+            expected_candidate_id=candidate_id,
+            expected_manifest_sha256=source_manifest_sha256,
+            expected_inventory_sha256=source_inventory_sha256,
+            expected_selection_sha256=source_selection_sha256,
+            expected_candidate_set_sha256=candidate_set_sha256,
+            legacy_binding_sha256=legacy_sha,
+        )
+        provenance = report.get("provenance") or {}
+        input_ids = report.get("input_ids") or {}
+        official_binding = provenance.get("project_run_binding") or {}
+        embedded_binding = embedded_provenance.get("project_run_binding") or {}
+        if (
+            input_ids.get("project_run_id") != source_run_id
+            or input_ids.get("candidate_id") != candidate_id
+            or provenance.get("source_evidence_refs") != embedded_provenance.get("source_evidence_refs")
+            or provenance.get("construction_parameters") != embedded_provenance.get("construction_parameters")
+            or provenance.get("embedded_producer_project_run_binding") != embedded_binding
+            or provenance.get("legacy_producer_binding_sha256") != legacy_sha
+            or provenance.get("producer_binding_mode") != "LEGACY_ATTESTED"
+            or provenance.get("official_historical_selection_mode") != "TARGET_ONLY"
+        ):
+            raise ValueError("new independent Validator report does not preserve separate legacy and official Selection identities")
+        forbidden = {
+            "candidate_selection_status", "candidate_set_id", "candidate_set_sha256",
+            "candidate_set_path", "selected_candidate_id", "selected_candidate_sha256",
+        }
+        selection_binding = official_binding.get("selection") or {}
+        if any(key in selection_binding for key in forbidden):
+            raise ValueError("new Validator report promoted the historical target-only Selection")
+        for name, digest in (
+            ("manifest", source_manifest_sha256),
+            ("inventory", source_inventory_sha256),
+            ("selection", source_selection_sha256),
+        ):
+            reference = official_binding.get(name) or {}
+            if (
+                reference.get("project_run_id") != source_run_id
+                or _digest(reference.get("sha256"), f"new Validator official {name} SHA") != digest
+            ):
+                raise ValueError(f"new Validator report official {name} binding is stale")
+            if input_ids.get(f"{name}_id") != reference.get(f"{name}_id"):
+                raise ValueError(f"new Validator report {name} ID differs from its official binding")
+        checks = report.get("checks")
+        if not isinstance(checks, list):
+            raise ValueError("new independent Validator checks must be an array")
+        check_map = {
+            str(item.get("check_id")): item for item in checks if isinstance(item, Mapping)
+        }
+        required = _REQUIRED_VALIDATOR_CHECKS | {"legacy_producer_binding"}
+        missing = sorted(required - set(check_map))
+        failed = sorted(
+            key for key in required
+            if key in check_map and check_map[key].get("status") != "PASS"
+        )
+        if missing or failed:
+            raise ValueError(
+                "new independent Validator lacks passing legacy read-back checks: "
+                + ", ".join(missing + failed)
+            )
+        observed_composition = check_map["exact_cu13_composition"].get("observed")
+        if (
+            not isinstance(observed_composition, Mapping)
+            or observed_composition.get("composition") != dict(candidate_set.get("composition") or {})
+        ):
+            raise ValueError("new Validator composition check does not match the exact CandidateSet")
+        if check_map["isolated_nonperiodic_cluster"].get("observed") != [False, False, False]:
+            raise ValueError("new Validator does not prove the isolated non-periodic contract")
+        summary["receipt_file_sha256"] = summary["report_file_sha256"]
+        summary["producer_project_run_id"] = source_run_id
+        summary["candidate_id"] = candidate_id
+        summary["builder_structure_sha256"] = structure_sha256
+        return summary
     if (report.get("schema_version") != "StructureValidationReport/1.0.0"
             or report.get("validator_id") != _VALIDATOR_ID
             or report.get("operation_id") != _VALIDATOR_ID):
@@ -305,6 +418,8 @@ def prepare_prebuilt_candidate_import(
     expected_structure_sha256: str,
     expected_structure_size_bytes: int,
     expected_validator_receipt_file_sha256: str,
+    legacy_producer_binding: Mapping[str, Any] | None = None,
+    legacy_attestation_ref: Mapping[str, Any] | None = None,
 ) -> tuple[dict, bytes]:
     """Verify both Run sides and return an immutable import record plus exact source bytes."""
     if not source_run_id or not target_run_id or source_run_id == target_run_id:
@@ -389,13 +504,21 @@ def prepare_prebuilt_candidate_import(
     if candidate_sha != _digest(expected_candidate_sha256, "expected_candidate_sha256"):
         raise ValueError("producer candidate fingerprint differs from the requested candidate SHA")
 
-    source_selection_sha = _verify_selection(
-        source_selection, run_id=source_run_id, project_id=project_id,
-        manifest_sha256=source_manifest_sha, inventory_sha256=source_inventory_sha,
-        target_id=target_id, candidate_set_id=candidate_set_id,
-        candidate_set_sha256=candidate_set_sha, candidate_id=candidate_id,
-        candidate_sha256=candidate_sha, label="producer Selection",
-    )
+    if legacy_producer_binding is not None:
+        source_selection_sha = _verify_legacy_selection(
+            source_selection, inventory=source_inventory,
+            run_id=source_run_id, project_id=project_id,
+            manifest_sha256=source_manifest_sha,
+            inventory_sha256=source_inventory_sha, target_id=target_id,
+        )
+    else:
+        source_selection_sha = _verify_selection(
+            source_selection, run_id=source_run_id, project_id=project_id,
+            manifest_sha256=source_manifest_sha, inventory_sha256=source_inventory_sha,
+            target_id=target_id, candidate_set_id=candidate_set_id,
+            candidate_set_sha256=candidate_set_sha, candidate_id=candidate_id,
+            candidate_sha256=candidate_sha, label="producer Selection",
+        )
     target_selection_sha = _verify_selection(
         target_selection, run_id=target_run_id, project_id=project_id,
         manifest_sha256=target_manifest_sha, inventory_sha256=target_inventory_sha,
@@ -432,6 +555,17 @@ def prepare_prebuilt_candidate_import(
             )
             if not pbc_ok:
                 raise ValueError(f"{label} target PBC contract is not isolated/non-periodic")
+        if legacy_producer_binding is not None:
+            target_refs = {
+                item.get("evidence_id"): item
+                for item in target.get("source_evidence_refs", [])
+                if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str)
+            }
+            for raw_ref in source_candidate_set.get("source_evidence_refs", []):
+                if not isinstance(raw_ref, Mapping) or target_refs.get(raw_ref.get("evidence_id")) != dict(raw_ref):
+                    raise ValueError(
+                        f"{label} target EvidenceRefs do not retain the CandidateSet source locator unchanged"
+                    )
         return target
 
     source_target = selected_target(source_inventory, "producer")
@@ -530,6 +664,7 @@ def prepare_prebuilt_candidate_import(
         source_selection_sha256=source_selection_sha,
         candidate_set=source_candidate_set,
         embedded_provenance=embedded_provenance,
+        legacy_binding=legacy_producer_binding,
     )
 
     # The import is a consumer-side reference only. The extxyz bytes are copied
@@ -554,7 +689,7 @@ def prepare_prebuilt_candidate_import(
                 "selection_sha256": source_selection_sha,
                 "validator_selection_id": embedded_provenance["project_run_binding"]["selection"]["selection_id"],
                 "selected_target_id": target_id,
-                "selected_candidate_id": candidate_id,
+                **({"selected_candidate_id": candidate_id} if legacy_producer_binding is None else {}),
             },
             "candidate_set": {
                 "candidate_set_id": candidate_set_id,
@@ -588,7 +723,11 @@ def prepare_prebuilt_candidate_import(
                 "report_id": report_summary["report_id"],
                 "output_report_sha256": report_summary["output_report_sha256"],
                 "status": "PASS",
-                "reuse_semantics": "IMMUTABLE_PRODUCER_RUN_REFERENCE_ONLY",
+                "reuse_semantics": (
+                    "NEW_INDEPENDENT_SOURCE_RUN_READBACK_ONLY"
+                    if legacy_producer_binding is not None
+                    else "IMMUTABLE_PRODUCER_RUN_REFERENCE_ONLY"
+                ),
             },
         },
         "consumer": {
@@ -616,6 +755,17 @@ def prepare_prebuilt_candidate_import(
             "source_validator_receipt_is_consumer_validation": False,
         },
     }
+    if legacy_producer_binding is not None:
+        if not isinstance(legacy_attestation_ref, Mapping):
+            raise ValueError("LEGACY_ATTESTED import requires a verified LegacyProducerAttestation reference")
+        record["producer_binding_mode"] = "LEGACY_ATTESTED"
+        record["producer"]["legacy_producer_attestation"] = dict(legacy_attestation_ref)
+        record["producer"]["historical_validator_receipt_reference"] = dict(
+            legacy_attestation_ref.get("original_validator_receipt") or {}
+        )
+        record["producer"]["validator_receipt_reference"]["reuse_semantics"] = (
+            "NEW_INDEPENDENT_SOURCE_RUN_READBACK_ONLY"
+        )
     record["import_id"] = "prebuilt-import-" + canonical_sha256(record)[:24]
     record["record_sha256"] = canonical_sha256(record)
     return record, structure_bytes
@@ -649,17 +799,30 @@ def build_prebuilt_candidate_review(import_record: Mapping[str, Any]) -> dict:
         "structure_sha256": producer["structure"]["sha256"],
         "producer_validator_status": "PASS_SOURCE_RUN_ONLY",
         "consumer_run_validation_status": "NOT_PERFORMED",
-        "review_contract": "PREBUILT_CANDIDATE_IMPORT/1.0.0",
+        "review_contract": (
+            "LEGACY_ATTESTED_PREBUILT_IMPORT/1.0.0"
+            if record.get("producer_binding_mode") == "LEGACY_ATTESTED"
+            else "PREBUILT_CANDIDATE_IMPORT/1.0.0"
+        ),
         "review_scope": [
             "producer identity and immutable source path",
             "exact structure bytes and candidate fingerprint",
             "producer Validator receipt content and exact output SHA binding",
             "consumer Manifest/Inventory/Selection/target compatibility",
+            *(
+                ["separate post-hoc LegacyProducerAttestation; historical Selection remains target-only"]
+                if record.get("producer_binding_mode") == "LEGACY_ATTESTED" else []
+            ),
         ],
         "scientific_approval": False,
         "artifact_approval": False,
         "freeze": False,
     }
+    if record.get("producer_binding_mode") == "LEGACY_ATTESTED":
+        review["producer_binding_mode"] = "LEGACY_ATTESTED"
+        review["legacy_attestation_id"] = (
+            record.get("producer", {}).get("legacy_producer_attestation", {}).get("attestation_id")
+        )
     review["review_id"] = "prebuilt-review-" + canonical_sha256(review)[:24]
     review["review_record_sha256"] = canonical_sha256(review)
     return review

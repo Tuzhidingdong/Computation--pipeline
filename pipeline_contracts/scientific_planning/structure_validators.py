@@ -1270,6 +1270,8 @@ def validate_finite_cluster_build_readback(
     binding = _mapping(request.get("project_run_binding"))
     output_record = _mapping(request.get("output_record"))
     candidate_set = _mapping(request.get("geometry_candidate_set"))
+    legacy_binding = _mapping(request.get("legacy_producer_binding"))
+    is_legacy_attested = bool(legacy_binding)
     source_refs: list[dict[str, Any]] = []
 
     def valid_sha(value: Any) -> bool:
@@ -1395,13 +1397,40 @@ def validate_finite_cluster_build_readback(
                 raise ValueError(f"{name} belongs to a different Project Run")
             normalized_binding[name] = dict(record)
             input_hashes[name] = str(record["sha256"]).lower()
-        target_id = normalized_binding["selection"].get("selected_target_id")
+        selection_target_ids = normalized_binding["selection"].get("selected_target_ids")
+        selection_target_id = normalized_binding["selection"].get("selected_target_id")
+        if is_legacy_attested:
+            target_id = (
+                selection_target_id
+                or (selection_target_ids[0] if isinstance(selection_target_ids, list) and len(selection_target_ids) == 1 else None)
+                or legacy_binding.get("target_id")
+            )
+        else:
+            target_id = selection_target_id
+        inventory_target_id = normalized_binding["inventory"].get("selected_target_id")
         if (
             not isinstance(target_id, str) or not target_id.strip()
-            or normalized_binding["inventory"].get("selected_target_id") != target_id
+            or (inventory_target_id is not None and inventory_target_id != target_id)
         ):
             raise ValueError("Inventory and Selection target binding does not match")
-        if normalized_binding["selection"].get("selected_candidate_id") != selected_id:
+        if is_legacy_attested and (
+            not isinstance(selection_target_ids, list) or selection_target_ids != [target_id]
+        ):
+            raise ValueError("LEGACY_ATTESTED read-back requires exactly the historical target-only target scope")
+        if is_legacy_attested:
+            # Candidate binding is carried only by the post-hoc sidecar.
+            # The official historical Selection remains target-only.
+            official_selection = normalized_binding["selection"]
+            forbidden_selection_fields = {
+                "candidate_selection_status", "candidate_set_id",
+                "candidate_set_sha256", "candidate_set_path",
+                "selected_candidate_id", "selected_candidate_sha256",
+            }
+            if any(key in official_selection for key in forbidden_selection_fields):
+                raise ValueError("LEGACY_ATTESTED read-back requires an unchanged target-only official Selection")
+            if official_selection.get("status") != "CONFIRMED":
+                raise ValueError("historical target-only Selection must remain CONFIRMED")
+        elif normalized_binding["selection"].get("selected_candidate_id") != selected_id:
             raise ValueError("Selection selected_candidate_id does not match the candidate being validated")
 
         raw_refs = request.get("source_evidence_refs")
@@ -1603,6 +1632,52 @@ def validate_finite_cluster_build_readback(
             embedded_provenance = json.loads(embedded)
         except json.JSONDecodeError as exc:
             raise ValueError("embedded finite-cluster provenance is not valid JSON") from exc
+        embedded_binding = _mapping(embedded_provenance.get("project_run_binding"))
+        if is_legacy_attested:
+            from .legacy_producer_attestation import verify_legacy_binding_for_validator
+            legacy_summary = verify_legacy_binding_for_validator(
+                legacy_binding,
+                project_id=str(legacy_binding.get("project_id") or ""),
+                project_run_id=str(run_id),
+                target_id=str(target_id),
+                candidate_set=candidate_set,
+                candidate_id=str(selected_id),
+                structure_sha256=actual_sha,
+                structure_size_bytes=len(raw),
+                source_evidence_refs=source_refs,
+                official_selection=normalized_binding["selection"],
+            )
+            if embedded_binding != legacy_binding.get("embedded_project_run_binding"):
+                raise ValueError("extxyz embedded producer binding differs from the separate LegacyProducerBinding")
+            for name, id_key in (
+                ("manifest", "manifest_id"), ("inventory", "inventory_id"),
+                ("selection", "selection_id"),
+            ):
+                historic = _mapping(embedded_binding.get(name))
+                official = _mapping(normalized_binding.get(name))
+                if (
+                    historic.get("project_run_id") != run_id
+                    or historic.get("sha256") != official.get("sha256")
+                    or historic.get(id_key) != official.get(id_key)
+                ):
+                    raise ValueError(f"embedded legacy {name} reference differs from the official Run record")
+            historic_selection = _mapping(embedded_binding.get("selection"))
+            if (
+                historic_selection.get("selected_target_id") != target_id
+                or historic_selection.get("selected_candidate_id") != selected_id
+            ):
+                raise ValueError("embedded legacy candidate binding does not match the separately attested candidate")
+            input_hashes["legacy_producer_binding"] = legacy_summary["binding_sha256"]
+            _check(
+                checks, violations, "legacy_producer_binding", True,
+                "A separate hash-sealed LegacyProducerBinding verifies the historical target-only Selection and unchanged candidate/structure bytes.",
+                observed={
+                    "attestation_id": legacy_summary["attestation_id"],
+                    "binding_sha256": legacy_summary["binding_sha256"],
+                    "official_selection_mode": "TARGET_ONLY",
+                },
+                expected={"project_run_id": run_id, "target_id": target_id, "candidate_id": selected_id},
+            )
         expected_provenance = {
             "schema_version": "finite_cluster_build_provenance/1.0.0",
             "builder_operation_id": "build_finite_metal_cluster",
@@ -1613,7 +1688,7 @@ def validate_finite_cluster_build_readback(
             "selected_candidate_id": selected_id,
             "composition": {"Cu": 13},
             "geometry": "icosahedron",
-            "project_run_binding": dict(binding),
+            "project_run_binding": dict(embedded_binding if is_legacy_attested else binding),
             "source_evidence_refs": source_refs,
             "construction_parameters": dict(parameters),
             "ase_version": ase_version,
@@ -1626,7 +1701,7 @@ def validate_finite_cluster_build_readback(
             checks, violations, "embedded_run_candidate_evidence_lineage",
             embedded_provenance == expected_provenance
             and atoms.info.get("pipeline_finite_cluster_state") == "IDEALIZED_UNRELAXED_NOT_APPROVED",
-            "Embedded provenance preserves the selected candidate, Project Run/Manifest/Inventory/Selection, all EvidenceRefs and exact construction parameters.",
+            "Embedded provenance preserves the producer Run/Manifest/Inventory/target-only Selection and the separately attested legacy candidate binding, all EvidenceRefs and exact construction parameters.",
             observed={
                 "candidate_id": embedded_provenance.get("selected_candidate_id") if isinstance(embedded_provenance, Mapping) else None,
                 "project_run_id": _mapping(embedded_provenance.get("project_run_binding")).get("project_run_id") if isinstance(embedded_provenance, Mapping) else None,
@@ -1658,6 +1733,14 @@ def validate_finite_cluster_build_readback(
         "seed_status": "IDEALIZED_UNRELAXED_NOT_APPROVED",
         "scientific_approval": False,
     })
+    if is_legacy_attested:
+        report["provenance"].update({
+            "producer_binding_mode": "LEGACY_ATTESTED",
+            "legacy_producer_binding_sha256": legacy_summary["binding_sha256"],
+            "legacy_producer_attestation_id": legacy_summary["attestation_id"],
+            "embedded_producer_project_run_binding": dict(embedded_binding),
+            "official_historical_selection_mode": "TARGET_ONLY",
+        })
     report["report_id"] = f"validation-report-{canonical_sha256({key: value for key, value in report.items() if key not in {'report_id', 'output_report_sha256'}})[:24]}"
     report["output_report_sha256"] = canonical_sha256({
         key: value for key, value in report.items() if key != "output_report_sha256"
