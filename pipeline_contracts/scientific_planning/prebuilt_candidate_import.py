@@ -169,9 +169,14 @@ def _verify_validator_report(
     if report.get("violations") or report.get("blockers"):
         raise ValueError("original Validator receipt contains violations or blockers despite its status")
     report_sha = _digest(report.get("output_report_sha256"), "Validator output_report_sha256")
+    from .structure_validators import canonical_sha256 as validator_canonical_sha256
     report_body = {key: value for key, value in report.items() if key != "output_report_sha256"}
-    if canonical_sha256(report_body) != report_sha:
-        raise ValueError("Validator output_report_sha256 does not match the actual report contents")
+    calculated_report_sha = validator_canonical_sha256(report_body)
+    if calculated_report_sha != report_sha:
+        raise ValueError(
+            "Validator output_report_sha256 does not match the actual report contents "
+            f"(recorded={report_sha}, calculated={calculated_report_sha})"
+        )
     report_id = report.get("report_id")
     if not isinstance(report_id, str) or not report_id:
         raise ValueError("original Validator report_id is missing")
@@ -179,7 +184,7 @@ def _verify_validator_report(
         key: value for key, value in report.items()
         if key not in {"report_id", "output_report_sha256"}
     }
-    expected_report_id = "validation-report-" + canonical_sha256(identity_body)[:24]
+    expected_report_id = "validation-report-" + validator_canonical_sha256(identity_body)[:24]
     if report_id != expected_report_id:
         raise ValueError("Validator report_id does not match its canonical report identity")
 
