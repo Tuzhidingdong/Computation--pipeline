@@ -89,14 +89,14 @@ def materialize_operation_parameters(operation_id: str, parameters: Mapping[str,
         name=VACUUM_PADDING_PARAMETER
         if name in values:
             rows=sources.get(name,[])
-            if len(rows)!=1 or rows[0].get("source_kind") not in {"MANIFEST_EVIDENCE","APPROVED_DECISION"}:
+            if len(rows)!=1 or rows[0].get("source_kind") not in {"MANIFEST_EVIDENCE","PROJECT_PROFILE","APPROVED_DECISION"}:
                 return {"status":"PENDING_PARAMETER_PROVENANCE","parameters":values,"parameter_sources":sources,
                         "operation_descriptor_ref":ref,"blockers":[f"{name} requires exactly one source-backed Manifest Evidence or approved DecisionRecord provenance row"]}
             source_row=rows[0]
             if source_row.get("value_sha256")!=canonical_sha256(values[name]):
                 return {"status":"PENDING_PARAMETER_PROVENANCE","parameters":values,"parameter_sources":sources,
                         "operation_descriptor_ref":ref,"blockers":[f"{name} source provenance hash does not match the explicit value"]}
-            if source_row.get("source_kind")=="MANIFEST_EVIDENCE":
+            if source_row.get("source_kind") in {"MANIFEST_EVIDENCE", "PROJECT_PROFILE"}:
                 evidence_ids=source_row.get("evidence_ids")
                 if not isinstance(evidence_ids,list) or not evidence_ids:
                     return {"status":"PENDING_PARAMETER_PROVENANCE","parameters":values,"parameter_sources":sources,
@@ -168,7 +168,7 @@ def validate_operation_descriptor_provenance(recipe: Mapping[str,Any]) -> None:
                 if (decision is None or decision.get("status")!="APPROVED_BY_USER"
                     or decision.get("subject")!=expected_subject or decision.get("selected_value")!=value):
                     raise ValueError(f"{path} does not resolve to a matching approved DecisionRecord subject/value")
-            elif kind not in {"MANIFEST_EVIDENCE","ARTIFACT_METADATA","APPROVED_POLICY"}:
+            elif kind not in {"MANIFEST_EVIDENCE","PROJECT_PROFILE","ARTIFACT_METADATA","APPROVED_POLICY"}:
                 raise ValueError(f"{path} has unsupported parameter source_kind {kind!r}")
 
 __all__=["OperationDescriptorNotFound","list_operation_descriptors","load_operation_descriptor",
