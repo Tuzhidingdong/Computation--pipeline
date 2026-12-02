@@ -489,6 +489,8 @@ class InformationGapLoop:
         answer_records: list[dict[str, Any]] = []
         stale_answers: list[dict[str, Any]] = []
         context_error = None
+        if self.context_store is None:
+            context_error = "Scientific Context Store is not injected; questions cannot be collected safely."
         try:
             answer_records, stale_answers = self._context_answers(
                 project_id=project_id, project_run_id=project_run_id,
@@ -524,6 +526,12 @@ class InformationGapLoop:
             deepcopy(dict(item)) for item in planner_result.get("implementation_gaps", [])
             if isinstance(item, Mapping)
         ]
+        if context_error:
+            software.append({
+                "code": "SCIENTIFIC_CONTEXT_STORE_UNAVAILABLE",
+                "message": context_error,
+                "user_question": False,
+            })
         for gap in planner_result.get("implementation_gaps", []) or []:
             if isinstance(gap, Mapping):
                 classified.append({
@@ -708,7 +716,12 @@ class InformationGapLoop:
                 "software_gap_count": len(software), "technical_gap_count": len(technical),
                 "context_store_available": self.context_store is not None,
             }, now=now)
-        pending = self._question_rows(session_id, statuses=("PENDING",))
+        stored_pending = self._question_rows(session_id, statuses=("PENDING",))
+        # Do not expose a question as actionable while the shared USER_ANSWER
+        # persistence API is absent. Keep the candidate in WorkflowStore so a
+        # later evaluation with the injected Context Store can activate it.
+        pending = stored_pending if self.context_store is not None and context_error is None else []
+        question_candidates = stored_pending if not pending else []
         persisted_owner = self._question_rows(session_id, statuses=("OWNER_AUTHORIZATION_REQUIRED",))
         answered = [
             {
@@ -723,12 +736,12 @@ class InformationGapLoop:
         answered = list({item["record_id"]: item for item in answered}.values())
         if technical:
             replan_status = "BLOCKED_TECHNICAL"
+        elif context_error:
+            replan_status = "BLOCKED_CONTEXT_STORE_UNAVAILABLE"
         elif pending:
             replan_status = "WAITING_FOR_USER"
         elif persisted_owner or owner_requirements or decision_proposals:
             replan_status = "OWNER_AUTHORIZATION_REQUIRED"
-        elif context_error:
-            replan_status = "BLOCKED_CONTEXT_STORE_UNAVAILABLE"
         elif answered:
             replan_status = "READY_TO_REPLAN"
         else:
@@ -744,6 +757,7 @@ class InformationGapLoop:
             "planner_result_sha256": planner_sha,
             "classified_blockers": classified,
             "pending_questions": pending,
+            "question_candidates": question_candidates,
             "answered_questions": answered,
             "owner_decision_requirements": persisted_owner,
             "blocking_software_gaps": software,
