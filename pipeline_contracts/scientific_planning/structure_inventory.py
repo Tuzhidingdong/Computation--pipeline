@@ -855,6 +855,58 @@ def build_structure_inventory(
             refs_by_id.pop(evidence_id, None)
             continue
         refs_by_id[evidence_id] = candidate
+
+    raw_secondary_bindings = provenance.get("secondary_evidence_target_bindings", [])
+    if not isinstance(raw_secondary_bindings, list):
+        raise ValueError("Task 1 secondary_evidence_target_bindings must be an array")
+    target_ids = {
+        str(item.get("target_id")): item for item in targets.values()
+        if isinstance(item, Mapping) and isinstance(item.get("target_id"), str)
+    }
+    secondary_bindings_by_target: dict[str, list[dict]] = {}
+    for raw_binding in raw_secondary_bindings:
+        if not isinstance(raw_binding, Mapping):
+            raise ValueError("secondary target Evidence binding must be an object")
+        target_id = raw_binding.get("target_id")
+        source_id = raw_binding.get("source_id")
+        field_path = raw_binding.get("field_path")
+        status_value = raw_binding.get("status")
+        evidence_ids = raw_binding.get("evidence_ids")
+        if (
+            not isinstance(target_id, str) or target_id not in target_ids
+            or not isinstance(source_id, str) or source_id not in source_registry
+            or not isinstance(field_path, str) or not field_path.strip()
+            or status_value not in {"SUPPORTED", "SOURCE_EVIDENCE_MISSING"}
+            or not isinstance(evidence_ids, list)
+            or any(not isinstance(value, str) or not value for value in evidence_ids)
+            or len(evidence_ids) != len(set(evidence_ids))
+            or (status_value == "SUPPORTED" and not evidence_ids)
+            or (status_value == "SOURCE_EVIDENCE_MISSING" and evidence_ids)
+        ):
+            raise ValueError("secondary target Evidence binding identity or support status is malformed")
+        source = source_registry[source_id]
+        if (
+            raw_binding.get("artifact_id") != source.get("artifact_id")
+            or str(raw_binding.get("artifact_sha256") or "").lower()
+                != str(source.get("source_sha256") or "").lower()
+            or raw_binding.get("source_uri") != source.get("source_uri")
+        ):
+            raise ValueError("secondary target Evidence binding does not match its registered Artifact custody")
+        for evidence_id in evidence_ids:
+            ref = refs_by_id.get(evidence_id)
+            if (
+                ref is None or evidence_id in invalid_evidence_ref_ids
+                or ref.get("source_id") != source_id
+                or ref.get("source_type") != source.get("source_type")
+                or str(ref.get("source_sha256") or "").lower()
+                    != str(source.get("source_sha256") or "").lower()
+                or ref.get("source_uri") != source.get("source_uri")
+            ):
+                raise ValueError(
+                    f"secondary target claim {target_id}:{field_path} does not resolve to its custody-matched EvidenceRef"
+                )
+        secondary_bindings_by_target.setdefault(target_id, []).append(dict(raw_binding))
+
     # Attach Task 1 projection records without treating Profile data as DOCX evidence.
     task1_records = []
     for group in ("systems", "model_requirements"):
@@ -903,6 +955,29 @@ def build_structure_inventory(
                     }),
                     "raw_record": deepcopy(dict(record)),
                 })
+        target_id = str(target.get("target_id") or "")
+        target_claim_bindings = secondary_bindings_by_target.get(target_id, [])
+        missing_claims = []
+        for claim_binding in target_claim_bindings:
+            if claim_binding["status"] == "SUPPORTED":
+                for evidence_id in claim_binding["evidence_ids"]:
+                    if evidence_id not in target["source_evidence_ids"]:
+                        target["source_evidence_ids"].append(evidence_id)
+                target["source_records"].append({
+                    "source_type": "secondary_document_claim",
+                    "source_path": (
+                        f"{claim_binding['source_id']}:{claim_binding['field_path']}"
+                    ),
+                    "source_sha256": str(claim_binding["artifact_sha256"]).lower(),
+                    "evidence_ids": list(claim_binding["evidence_ids"]),
+                })
+            else:
+                missing_claims.append(deepcopy(claim_binding))
+        if target_claim_bindings:
+            target["secondary_document_claim_bindings"] = deepcopy(target_claim_bindings)
+        if missing_claims:
+            target["source_evidence_missing_claims"] = missing_claims
+
         target["source_evidence_ids"].sort()
         target["source_evidence_refs"] = [
             deepcopy(refs_by_id[x]) for x in target["source_evidence_ids"] if x in refs_by_id
@@ -920,11 +995,16 @@ def build_structure_inventory(
             "missing": missing,
             "available_parameters": sorted((target.get("parameters") or {}).keys()),
         }
+        if missing_claims:
+            reasons = sorted(set(reasons + ["SOURCE_EVIDENCE_MISSING"]))
+            if status != "NEEDS_SCIENTIFIC_DECISION":
+                status = "MISSING_SOURCE_EVIDENCE"
         target["status"] = status
         target["blocking_reasons"] = reasons
         target["evidence_status"] = (
             "VERIFIED" if target["source_evidence_ids"]
             and len(target["source_evidence_refs"]) == len(target["source_evidence_ids"])
+            and not missing_claims
             else "NOT_VERIFIED"
         )
 
