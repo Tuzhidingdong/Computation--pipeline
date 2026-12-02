@@ -1390,6 +1390,13 @@ class UserSuppliedPackage:
             )
         if not isinstance(structure_handoff, Mapping):
             raise UserSuppliedPackageError("validated StructureArtifact, report and Run/target binding are required")
+        if (
+            structure_handoff.get("route") != "USER_SUPPLIED_STRUCTURE_IMPORT"
+            or structure_handoff.get("builder_invocations") != 0
+        ):
+            raise UserSuppliedPackageError(
+                "the canonical #250 user-supplied intake must validate and bind the structure without invoking a Builder"
+            )
         structure_artifact = structure_handoff.get("artifact")
         structure_report = structure_handoff.get("validation_report")
         structure_binding = structure_handoff.get("binding")
