@@ -382,7 +382,7 @@ def test_official_selection_binds_one_candidate_and_rejects_mismatched_identity(
         )
 
 
-def test_registry_exposes_only_exact_cu13_icosahedron_route():
+def test_registry_exposes_only_verified_cu13_icosahedron_operations():
     query = MODEL_PLUGIN_REGISTRY.query_operations(
         "FINITE_CLUSTER",
         elements=["Cu"],
@@ -390,7 +390,12 @@ def test_registry_exposes_only_exact_cu13_icosahedron_route():
         composition={"Cu": 13},
     )
     selected = [row["operation_id"] for row in query["selected"]]
-    assert selected == ["build_finite_metal_cluster"]
+    assert len(selected) == 3
+    assert set(selected) == {
+        "build_finite_metal_cluster",
+        "build_selected_finite_cluster_candidate",
+        "validate_selected_finite_cluster_candidate_readback",
+    }
 
     planning_query = MODEL_PLUGIN_REGISTRY.query_operations("FINITE_CLUSTER")
     planning_builder = next(row for row in planning_query["selected"] if row["operation_id"] == "build_finite_metal_cluster")
