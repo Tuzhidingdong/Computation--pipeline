@@ -648,3 +648,76 @@ def test_cp2k_plan_rejects_invalid_cell_geometry():
     issues = backend.validate_plan(plan)
     assert any("structure.cell.a must be positive and finite" in item for item in issues)
     assert any("structure.cell.gamma must be finite" in item for item in issues)
+
+
+
+def _minimal_cp2k_input_plan() -> CalculationPlan:
+    return CalculationPlan.from_mapping({
+        "schema_version": "1.0",
+        "plan_id": "user-input-only",
+        "title": "Owner supplied CP2K deck",
+        "scientific_question": "Validate the provided input without regenerating it",
+        "project_root": ".",
+        "structure": {"artifact_id": "STRUCT-USER", "sha256": "a" * 64},
+        "method": {},
+        "calculations": [
+            {"id": "single-point", "operation": "cp2k.energy", "tool_version": "2025.2"}
+        ],
+        "execution": {
+            "input_backend_id": "cp2k",
+            "backend": "ucas",
+            "resources": {"profile": "owner-selected"},
+        },
+        "analysis": {},
+        "quality_gates": {},
+        "retry_policy": {"infrastructure_retries": 0},
+        "metadata": {},
+    })
+
+
+def test_owner_supplied_cp2k_deck_needs_no_generation_method_fields(tmp_path):
+    plan = _minimal_cp2k_input_plan()
+    existing = tmp_path / "owner-written.inp"
+    existing.write_text(
+        "&GLOBAL\\n  RUN_TYPE ENERGY\\n&END GLOBAL\\n"
+        "&FORCE_EVAL\\n  METHOD Quickstep\\n&END FORCE_EVAL\\n",
+        encoding="utf-8",
+    )
+    calls = []
+
+    def linter(input_path):
+        calls.append(str(input_path))
+        return {"status": "passed", "cp2k_version": "2025.2"}
+
+    result = prepare_calculation_input(
+        plan,
+        run_id="RUN-USER-INP",
+        target_id="single-point",
+        structure_ref={"artifact_id": "STRUCT-USER", "sha256": "a" * 64},
+        existing_input_path=existing,
+        format_id="cp2k_input",
+        context={"cp2k_validator": linter},
+    )
+
+    assert result["generator_called"] is False
+    assert result["technical_validation_status"] == "PASS"
+    assert result["calculation_input"]["backend_id"] == "cp2k"
+    assert plan.method == {}
+    assert calls == [str(existing)]
+
+
+def test_owner_supplied_cp2k_plan_without_method_cannot_generate_a_deck(tmp_path):
+    plan = _minimal_cp2k_input_plan()
+    output = tmp_path / "must-not-generate.inp"
+
+    with pytest.raises(PlanValidationError):
+        prepare_calculation_input(
+            plan,
+            run_id="RUN-USER-INP-GENERATE",
+            target_id="single-point",
+            structure_ref={"artifact_id": "STRUCT-USER", "sha256": "a" * 64},
+            output_path=output,
+            format_id="cp2k_input",
+        )
+
+    assert not output.exists()
