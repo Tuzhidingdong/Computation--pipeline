@@ -491,6 +491,8 @@ def _evaluate_typed_next_step_policy(
         )
 
     implementation_gaps = planner_result.get("implementation_gaps") or []
+    evidence_rows = planner_result.get("evidence_gaps") or []
+    rejected_capabilities = planner_result.get("rejected_capabilities") or []
     deferred_step_ids = {
         str(item.step_id) for item in decision.deferred_blockers if getattr(item, "step_id", None)
     }
@@ -515,20 +517,70 @@ def _evaluate_typed_next_step_policy(
             status_value=DecisionStatus.BLOCKED_CAPABILITY.value,
         )
 
+    current_rejected_capabilities = []
+    deferred_rejected_capabilities = []
+    for row in rejected_capabilities:
+        row_step_id = str(row.get("step_id") or "") if isinstance(row, Mapping) else ""
+        if row_step_id and row_step_id in deferred_step_ids:
+            deferred_rejected_capabilities.append(row)
+        elif (
+            decision.next_step_id == "model-recipe-definition"
+            and _is_builder_stage_gap(row)
+        ):
+            deferred_rejected_capabilities.append(row)
+        else:
+            current_rejected_capabilities.append(row)
+    if current_rejected_capabilities:
+        add_planner_blocker(
+            "PLANNER_REJECTED_CAPABILITY", "SOFTWARE_CAPABILITY",
+            "The current Planner stage rejected a required software capability. It cannot be converted into a user science question.",
+            current_rejected_capabilities,
+            status_value=DecisionStatus.BLOCKED_CAPABILITY.value,
+        )
+
     planner_status = str(planner_result.get("status") or "").upper()
-    if planner_status in {"DECISION_REQUIRED", "BLOCKED", "FAILED", "INVALID"} and not (
-        owner_requirements or decision_proposals or implementation_gaps
+    # BLOCKED is also the Planner's normal status when typed evidence gaps
+    # identify missing inputs. Only unclassified terminal/non-ready states
+    # become global blockers here; recognized gaps are validated below.
+    if planner_status in {"FAILED", "INVALID"}:
+        add_planner_blocker(
+            "PLANNER_STATUS_NOT_READY", "TECHNICAL_PROVENANCE",
+            f"The ModelRecipe Planner returned {planner_status}; this is not an actionable input request.",
+            [],
+            status_value=DecisionStatus.BLOCKED_TECHNICAL.value,
+        )
+    elif planner_status == "DECISION_REQUIRED" and not (
+        owner_requirements or decision_proposals
     ):
         add_planner_blocker(
             "PLANNER_STATUS_NOT_READY", "TECHNICAL_PROVENANCE",
-            f"The ModelRecipe Planner returned {planner_status} without a corresponding typed decision or capability record; it cannot be promoted to a ready state.",
+            "The ModelRecipe Planner returned DECISION_REQUIRED without a typed Owner decision or proposal.",
+            [],
+            status_value=DecisionStatus.BLOCKED_TECHNICAL.value,
+        )
+    elif planner_status in {"TOOL_UNAVAILABLE", "IMPLEMENTATION_GAP", "CAPABILITY_UNAVAILABLE"} and not (
+        current_implementation_gaps or current_rejected_capabilities
+    ):
+        add_planner_blocker(
+            "PLANNER_CAPABILITY_STATUS_UNCLASSIFIED", "SOFTWARE_CAPABILITY",
+            f"The ModelRecipe Planner returned {planner_status} without a current-stage capability record.",
+            [],
+            status_value=DecisionStatus.BLOCKED_CAPABILITY.value,
+        )
+    elif planner_status == "BLOCKED" and not (
+        evidence_rows or owner_requirements or decision_proposals
+        or current_implementation_gaps or current_rejected_capabilities
+        or deferred_implementation_gaps or deferred_rejected_capabilities
+    ):
+        add_planner_blocker(
+            "PLANNER_STATUS_NOT_READY", "TECHNICAL_PROVENANCE",
+            "The ModelRecipe Planner returned BLOCKED without a typed evidence gap, Owner decision or capability record.",
             [],
             status_value=DecisionStatus.BLOCKED_TECHNICAL.value,
         )
 
     current_paths = set(decision.missing_external_field_paths)
     deferred_paths = set(decision.deferred_field_paths)
-    evidence_rows = planner_result.get("evidence_gaps") or []
     unmatched_current_rows = []
     for row in evidence_rows:
         if not isinstance(row, Mapping):
@@ -589,6 +641,7 @@ def _evaluate_typed_next_step_policy(
             and (row.get("field_path") or row.get("path")) in deferred_paths
         ],
         "deferred_planner_implementation_gaps": deepcopy(list(deferred_implementation_gaps)),
+        "deferred_planner_rejected_capabilities": deepcopy(list(deferred_rejected_capabilities)),
         "policy_decision": decision.to_dict(),
         "scoped_planner_result": scoped_planner_result,
         "scoped_planning_input": scoped_planning_input,
