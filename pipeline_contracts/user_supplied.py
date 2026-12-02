@@ -960,6 +960,7 @@ class UserSuppliedPackage:
             and all(item["status"] == "READY_FOR_USER_CONFIRMATION" for item in case_reports)
             and resolved_target.get("backend") in {"ucas", "beilong"}
             and bool((resolved_target.get("resources") or {}).get("profile"))
+            and bool(structure_target_id)
         )
         report = {
             "schema_version": SCHEMA_VERSION, "source_kind": SOURCE_KIND, "package_id": self.package_path.name,
@@ -1489,6 +1490,9 @@ class UserSuppliedPackage:
                 "structure_path": self.manifest["structure_path"], "structure_sha256": report["structure"]["sha256"],
                 "structure_target_id": report["structure_target_id"],
                 "structure_artifact_id": structure_artifact_id,
+                "structure_source_artifact_id": provenance["structure_artifact_id"],
+                "structure_validation_report_sha256": provenance["validation_report_sha256"],
+                "structure_binding_sha256": provenance["binding_sha256"],
                 "structure_object_ref": structure_object_ref,
                 "structure_locator": structure_locator,
                 "structure_provenance": structure_provenance,
