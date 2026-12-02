@@ -1222,6 +1222,7 @@ def test_valid_typed_semantic_intent_sidecar_is_accepted_with_exact_input_eviden
 
 
 def test_text_intake_run_adapter_consumes_exact_information_gap_replan_envelope():
+    from pipeline_contracts.scientific_planning.bundle import canonical_sha256
     from pipeline_contracts.scientific_planning.user_answer_context import (
         USER_ANSWER_CONTEXT_SCHEMA,
         build_user_answer_context_for_run,
