@@ -161,3 +161,20 @@ Successful generation yields an unapproved structure candidate for review. A rea
 PASS is technical validation only; it is not scientific approval, Owner authorization,
 Freeze, or permission to launch a calculator. This task does not submit DFT, CP2K, HPC,
 molecular dynamics, or other electronic-structure jobs.
+
+
+## Finite-cluster specialization boundary
+
+The production Cu13 capability is invoked in a dedicated runtime regression with its complete
+strict contract: a validated Cu13/icosahedron CandidateSet, one explicit candidate ID,
+same-Run Manifest/Inventory/Selection binding, and evidence-backed distance parameters.
+This demonstrates that the real registry entrypoint can execute through the shared pinned
+runtime without broadening its scope.
+
+The Planner's pre-existing FINITE_CLUSTER workflow still owns candidate enumeration,
+Resolver selection, proposed decisions, and the parameter-candidate sidecar. #255 does not
+replace that multi-stage workflow with the generic one-step route. In particular, it must not
+invent the Project Inventory/Selection identifiers or collapse a pending decision into an
+approved candidate merely to call the Cu13 plugin. Once the existing workflow supplies the
+exact validated Cu13 Builder contract, it can be dispatched through this shared runtime;
+until then the established finite-cluster path remains unchanged.
