@@ -1283,3 +1283,40 @@ def test_text_intake_run_adapter_consumes_exact_information_gap_replan_envelope(
     assert context["records"][0]["record_id"] == record["record_id"]
     assert context["records"][0]["trust_level"] == "UNVERIFIED"
     assert context["records"][0]["created_by"] is None
+
+
+def test_user_answer_cannot_satisfy_a_formal_owner_model_family_decision():
+    from pipeline_contracts.scientific_planning.user_answer_context import (
+        build_user_answer_context,
+    )
+
+    planning_input = _planning_input()
+    planning_input["systems"] = []
+    record = _user_answer_record(
+        planning_input,
+        value="MOLECULE",
+        field_path="model_recipe.model_type",
+    )
+    context = build_user_answer_context(
+        planning_input,
+        target_id="target-1",
+        records=[record],
+    )
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+        target_id="target-1",
+        user_answer_context=context,
+    )
+
+    assert result["model_recipe"] is None
+    assert result["user_answer_context"]["consumed_record_ids"] == []
+    assert result["user_answer_context"]["status"] == "VALIDATED_NOT_APPLIED"
+    assert any(
+        item["decision_key"] == "model_recipe.model_type"
+        and item["status"] == "NEEDS_OWNER_DECISION"
+        for item in result["owner_decision_requirements"]
+    )
+    assert result["decision_records"] == []
+    assert result["decision_proposals"] == []
