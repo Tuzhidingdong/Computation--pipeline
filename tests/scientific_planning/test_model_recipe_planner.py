@@ -560,7 +560,10 @@ def test_supplied_structure_artifact_selects_import_and_skips_builder_inputs():
     assert recipe["target_definition"]["model_origin"] == "SUPPLIED"
     assert [step["operation_id"] for step in recipe["construction_steps"]] == ["load_structure_model"]
     assert recipe["construction_steps"][0]["inputs"] == ["registered_input_artifact_refs"]
-    assert recipe["construction_steps"][0]["parameters"] == {"structure_type": "MOLECULE"}
+    assert recipe["construction_steps"][0]["parameters"] == {
+        "structure_type": "MOLECULE",
+        "artifact_id": "ART-STRUCTURE-SYNTHETIC-001",
+    }
 
 
 def test_required_inputs_come_from_selected_capability_and_report_exact_missing_field():
