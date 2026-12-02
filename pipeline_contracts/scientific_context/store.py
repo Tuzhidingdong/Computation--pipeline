@@ -126,17 +126,29 @@ class ScientificContextStore:
             def __init__(inner, connection):
                 inner.connection = connection
                 inner.name = "scientific_context_" + uuid.uuid4().hex
+                inner.parent_transaction = False
 
             def __enter__(inner):
-                inner.connection.execute(f"SAVEPOINT {inner.name}")
+                inner.parent_transaction = inner.connection.in_transaction
+                if inner.parent_transaction:
+                    inner.connection.execute(f"SAVEPOINT {inner.name}")
+                else:
+                    # Acquire the SQLite writer reservation before reading dependencies
+                    # or idempotency keys; this avoids WAL read-to-write upgrade races.
+                    inner.connection.execute("BEGIN IMMEDIATE")
                 return inner
 
             def __exit__(inner, exc_type, exc, traceback):
-                if exc_type is None:
-                    inner.connection.execute(f"RELEASE SAVEPOINT {inner.name}")
+                if inner.parent_transaction:
+                    if exc_type is None:
+                        inner.connection.execute(f"RELEASE SAVEPOINT {inner.name}")
+                    else:
+                        inner.connection.execute(f"ROLLBACK TO SAVEPOINT {inner.name}")
+                        inner.connection.execute(f"RELEASE SAVEPOINT {inner.name}")
+                elif exc_type is None:
+                    inner.connection.execute("COMMIT")
                 else:
-                    inner.connection.execute(f"ROLLBACK TO SAVEPOINT {inner.name}")
-                    inner.connection.execute(f"RELEASE SAVEPOINT {inner.name}")
+                    inner.connection.execute("ROLLBACK")
                 return False
 
         return Savepoint(self._db)
@@ -387,6 +399,18 @@ class ScientificContextStore:
         normalized_locator = _json_copy(locator)
         metadata = _json_copy(dict(source_metadata or {}))
         deps = self._validate_dependencies(dependencies)
+        if digest is not None:
+            source_dependency_key = (
+                f"source_sha256:{source}" if source is not None else "source_sha256"
+            )
+            if (
+                source_dependency_key in deps
+                and deps[source_dependency_key] != digest
+            ):
+                raise ContextValidationError(
+                    "source_sha256 disagrees with its explicit dependency fingerprint"
+                )
+            deps[source_dependency_key] = digest
         actor_id, actor_trust = self._actor()
         if kind == "USER_ANSWER":
             # The ordinary answer API cannot self-assert identity, confirmation, or trust.
@@ -471,6 +495,16 @@ class ScientificContextStore:
             ).fetchone()
             if existing is not None:
                 return self._load_record(existing[0])
+            if supersedes_record_id is not None:
+                current_old = self._load_record(supersedes_record_id)
+                if current_old["lifecycle_state"] == "SUPERSEDED":
+                    raise ContextValidationError(
+                        "a concurrently superseded record cannot be revised again"
+                    )
+                if int(current_old["version"]) + 1 != version:
+                    raise ContextValidationError(
+                        "superseded record version changed during revision"
+                    )
             self._db.execute(
                 """
                 INSERT INTO scientific_context_records
@@ -586,7 +620,8 @@ class ScientificContextStore:
     def _lifecycle_state(self, record_id: str) -> str:
         rows = self._db.execute(
             """
-            SELECT event_type FROM scientific_context_events
+            SELECT event_type, event_sha256, event_json
+            FROM scientific_context_events
             WHERE record_id=? ORDER BY rowid
             """,
             (record_id,),
@@ -594,6 +629,22 @@ class ScientificContextStore:
         state = "ACTIVE"
         superseded = False
         for row in rows:
+            try:
+                event = json.loads(row[2])
+            except (TypeError, json.JSONDecodeError) as exc:
+                raise CorruptContextRecordError(
+                    f"audit event for record {record_id} is not valid JSON"
+                ) from exc
+            supplied = event.pop("event_sha256", None)
+            if (
+                supplied != _digest(event)
+                or supplied != row[1]
+                or event.get("event_type") != row[0]
+                or event.get("record_id") != record_id
+            ):
+                raise CorruptContextRecordError(
+                    f"audit event for record {record_id} failed integrity verification"
+                )
             event_type = row[0]
             if event_type == "RECORD_SUPERSEDED":
                 superseded = True
@@ -672,21 +723,31 @@ class ScientificContextStore:
             clauses.append("record_id=?")
             params.append(_text(record_id, "record_id"))
         rows = self._db.execute(
-            "SELECT event_json, event_sha256 FROM scientific_context_events WHERE "
-            + " AND ".join(clauses) + " ORDER BY rowid",
+            """
+            SELECT project_id, project_run_id, target_id, record_id,
+                   event_type, event_json, event_sha256
+            FROM scientific_context_events WHERE
+            """ + " AND ".join(clauses) + " ORDER BY rowid",
             params,
         ).fetchall()
         events: list[dict[str, Any]] = []
         for row in rows:
             try:
-                event = json.loads(row[0])
+                event = json.loads(row[5])
             except (TypeError, json.JSONDecodeError) as exc:
                 raise CorruptContextRecordError("context audit event is not valid JSON") from exc
             supplied = event.pop("event_sha256", None)
             actual = _digest(event)
-            if supplied != actual or supplied != row[1]:
+            indexed = (
+                event.get("project_id"), event.get("project_run_id"),
+                event.get("target_id"), event.get("record_id"), event.get("event_type"),
+            )
+            if (
+                supplied != actual or supplied != row[6]
+                or indexed != (row[0], row[1], row[2], row[3], row[4])
+            ):
                 raise CorruptContextRecordError(
-                    f"context event {event.get('event_id')} failed SHA-256 verification"
+                    f"context event {event.get('event_id')} failed integrity verification"
                 )
             event["event_sha256"] = supplied
             events.append(event)
@@ -846,13 +907,13 @@ class ScientificContextStore:
     ) -> tuple[str, ...]:
         key = _text(dependency_key, "dependency_key")
         project, run, target = self._validate_scope(project_id, project_run_id, target_id)
-        rows = self._db.execute(
-            "SELECT record_id FROM scientific_context_records WHERE " + self._scope_sql()
-            + " ORDER BY rowid",
-            (project, run, target),
-        ).fetchall()
         invalidated: list[str] = []
         with self._transaction():
+            rows = self._db.execute(
+                "SELECT record_id FROM scientific_context_records WHERE " + self._scope_sql()
+                + " ORDER BY rowid",
+                (project, run, target),
+            ).fetchall()
             for row in rows:
                 record = self._load_record(row[0])
                 dependencies = self._effective_dependencies(record)
@@ -889,17 +950,18 @@ class ScientificContextStore:
         return tuple(invalidated)
 
     def revalidate(self, record_id: str, current_dependencies: Mapping[str, Any]) -> ContextRecord:
-        record = self._load_record(_text(record_id, "record_id"))
+        normalized_id = _text(record_id, "record_id")
         current = self._validate_dependencies(current_dependencies)
-        expected = self._effective_dependencies(record)
-        if set(current) != set(expected):
-            raise StaleDependencyError(
-                "revalidation must supply the complete dependency key set"
-            )
-        if record["lifecycle_state"] == "SUPERSEDED":
-            raise ContextValidationError("cannot revalidate a superseded record")
-        if record["lifecycle_state"] == "STALE":
-            with self._transaction():
+        with self._transaction():
+            record = self._load_record(normalized_id)
+            expected = self._effective_dependencies(record)
+            if set(current) != set(expected):
+                raise StaleDependencyError(
+                    "revalidation must supply the complete dependency key set"
+                )
+            if record["lifecycle_state"] == "SUPERSEDED":
+                raise ContextValidationError("cannot revalidate a superseded record")
+            if record["lifecycle_state"] == "STALE":
                 self._append_event(
                     project_id=record["project_id"],
                     project_run_id=record["project_run_id"],
@@ -912,10 +974,11 @@ class ScientificContextStore:
                         "validated_dependency_keys": sorted(current),
                     },
                 )
-        elif any(
-            _canonical(current[key]) != _canonical(expected[key]) for key in expected
-        ):
-            raise StaleDependencyError(
-                "active record dependencies differ; invalidate before revalidation"
-            )
-        return self._load_record(record["record_id"])
+            elif any(
+                _canonical(current[key]) != _canonical(expected[key]) for key in expected
+            ):
+                raise StaleDependencyError(
+                    "active record dependencies differ; invalidate before revalidation"
+                )
+            result_id = record["record_id"]
+        return self._load_record(result_id)

@@ -196,7 +196,10 @@ class ScientificContextStoreTests(unittest.TestCase):
         with self.assertRaises(StaleDependencyError):
             self.context.revalidate(affected["record_id"], {})
         restored = self.context.revalidate(
-            affected["record_id"], {"manifest_sha256": "c" * 64}
+            affected["record_id"], {
+                "manifest_sha256": "c" * 64,
+                "source_sha256:source:manifest": "a" * 64,
+            }
         )
         self.assertEqual(restored["lifecycle_state"], "ACTIVE")
         self.context.invalidate_dependents(

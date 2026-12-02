@@ -30,9 +30,9 @@ get_context returns a versioned machine-readable snapshot with scope, per-field 
 
 Records are append-only. revise_record writes a new record with a supersedes_record_id link and an audit event; it does not overwrite the old value. Duplicate writes with the same exact scope, content, provenance, and dependencies return the existing record. Scope is included in the idempotency key, so identical content in another run/target remains a separate record.
 
-Dependencies are explicit key/value fingerprints. invalidate_dependents requires an explicit exact scope and appends RECORD_INVALIDATED events only for records whose stored dependency value differs from the supplied current value. revalidate verifies every stored dependency before appending RECORD_REVALIDATED. The original record payload is never mutated. Event payloads have their own canonical digest and are independently checked by get_events.
+Dependencies are explicit key/value fingerprints. A supplied source SHA-256 is also bound automatically under source_sha256:<source_ref> (or source_sha256 when no singular source_ref is available). invalidate_dependents requires an explicit exact scope and appends RECORD_INVALIDATED events only for records whose effective dependency value differs from the supplied current value. After the caller has independently rechecked the record, revalidate requires the complete dependency key set and appends RECORD_REVALIDATED with the newly verified fingerprints. The original record payload is never mutated; the new binding is auditable event data. Event payloads have their own canonical digest and are independently checked by get_events.
 
-Record creation and its event are enclosed in one savepoint on the injected connection. Savepoints compose with a caller-owned transaction, so an outer rollback removes both record and event. Separate WorkflowStore connections coordinate through SQLite's transaction locking and busy timeout.
+Record creation and its event are enclosed in one transaction on the injected connection. A top-level write acquires BEGIN IMMEDIATE before reading idempotency/dependency state; nested writes use savepoints on a caller-owned transaction, so an outer rollback removes both record and event. Separate WorkflowStore connections coordinate through SQLite's writer lock and busy timeout.
 
 ## USER_ANSWER adapter for Issue #257
 
