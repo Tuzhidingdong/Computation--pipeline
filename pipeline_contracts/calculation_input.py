@@ -226,7 +226,7 @@ def calculation_input_from_user_supplied_handoff(
             code="USER_SUPPLIED_HANDOFF_PATH_UNSAFE",
         )
     raw_package_root = Path(str(handoff["package_path"])).expanduser()
-    if raw_package_root.is_symlink():
+    if _has_symlink_component(raw_package_root):
         raise CalculationInputError(
             "USER_SUPPLIED package root must not be a symlink",
             code="USER_SUPPLIED_HANDOFF_PATH_UNSAFE",
