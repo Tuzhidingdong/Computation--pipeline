@@ -1050,9 +1050,32 @@ def plan_model_recipe_from_context(
                     evidence_refs_for_value=selected_refs,
                 )
 
+        # Identify the exact required-parameter gaps before admitting answers.
+        # An answer cannot create a new optional parameter or replace a value
+        # that was already resolved by an existing source/authorized decision.
+        baseline_parameters: dict[str, Any] = {}
+        for name in sorted(parameter_fields):
+            subject = f"model_recipe.construction_steps.parameters.{name}"
+            options = parameter_options.get(name, [])
+            approved_value, _ = apply_approval(subject, options)
+            if approved_value is not None:
+                baseline_parameters[name] = deepcopy(approved_value)
+            elif len(options) == 1:
+                baseline_parameters[name] = deepcopy(options[0]["value"])
+        pre_answer_missing = _required_parameter_gaps(
+            model_type or "", baseline_parameters, evidence_refs, route,
+        )
+        required_missing_names = {
+            str(item.get("field_path") or "").rsplit(".", 1)[-1]
+            for item in pre_answer_missing
+            if item.get("code") == "MODEL_CONSTRUCTION_INPUT_MISSING"
+        }
+
         # Ordinary answers are accepted only for the exact Builder-parameter
         # question path. Leaf-name similarity, aliases and adjacent paths do
-        # not authorize applying an answer to another field.
+        # not authorize applying an answer to another field. A previously
+        # resolved field is not changed; an inconsistent answer remains a
+        # provenance-rich conflict rather than becoming a replacement.
         if isinstance(verified_user_answer_context, Mapping):
             parameter_prefix = "model_recipe.construction_steps.parameters."
             for answer in verified_user_answer_context.get("records", []):
@@ -1064,13 +1087,20 @@ def plan_model_recipe_from_context(
                 parameter_path = field_path[len(parameter_prefix):]
                 if not parameter_path or "." in parameter_path or parameter_path not in parameter_fields:
                     continue
+                subject = f"model_recipe.construction_steps.parameters.{parameter_path}"
+                if (
+                    parameter_path not in required_missing_names
+                    and not parameter_options.get(parameter_path)
+                    and subject not in approved_by_subject
+                ):
+                    continue
                 answer_value = (
                     answer.get("normalized_value")
                     if answer.get("normalized_value") is not None
                     else answer.get("value")
                 )
-                # Raw prose is preserved in provenance but never parsed or
-                # guessed into a Builder parameter by the Planner.
+                # Raw prose is preserved in the Context Store; the Planner
+                # never parses or guesses a deterministic value from it.
                 if answer_value is None:
                     continue
                 source_row = {
