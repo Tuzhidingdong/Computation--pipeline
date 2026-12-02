@@ -486,3 +486,50 @@ def test_run_scoped_manifest_claim_is_not_implicitly_inherited_by_a_target(workf
         profile={}, profile_sha256=PROFILE_SHA, target_id="target-1",
     )
     assert len(result["pending_questions"]) == 1
+
+
+def test_compatible_replanner_receives_user_answers_separately_and_suppresses_field():
+    context = FakeScientificContextStore()
+    path = __import__("pathlib").Path(":memory:")
+    store = WorkflowStore(path)
+    try:
+        loop = _loop(store, context)
+        planning_input = _planning_input()
+        planner_result = _missing("model_recipe.construction_steps.parameters.distance")
+        evaluation = loop.evaluate(
+            project_id="project-synthetic", project_run_id="run-synthetic-1",
+            planning_input=planning_input, planner_result=planner_result,
+            profile={}, profile_sha256=PROFILE_SHA, target_id="target-1",
+        )
+        loop.submit_answer(evaluation["pending_questions"][0]["question_id"], "2.5 angstrom")
+        received = {}
+
+        def adapter(
+            *, planning_input, user_answer_context, target_id,
+            suppressed_field_paths, suppressed_question_ids,
+        ):
+            received.update({
+                "planning_input": planning_input,
+                "user_answer_context": user_answer_context,
+                "target_id": target_id,
+                "suppressed_field_paths": suppressed_field_paths,
+                "suppressed_question_ids": suppressed_question_ids,
+            })
+            return {"status": "READY", "evidence_gaps": []}
+
+        result = loop.replan(
+            session_id=evaluation["session_id"],
+            planning_input=planning_input,
+            profile_sha256=PROFILE_SHA,
+            planner_result=planner_result,
+            planner_adapter=adapter,
+        )
+        assert result["status"] == "REPLANNED"
+        assert received["target_id"] == "target-1"
+        assert received["suppressed_field_paths"] == [
+            "model_recipe.construction_steps.parameters.distance"
+        ]
+        assert received["user_answer_context"][0]["source_kind"] == "USER_ANSWER"
+        assert received["planning_input"] == planning_input
+    finally:
+        store.close()
