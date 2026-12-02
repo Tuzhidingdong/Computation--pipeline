@@ -339,6 +339,73 @@ def _evaluate_typed_next_step_policy(
         "step_id": getattr(item, "step_id", None), "field_paths": list(item.field_paths),
         "source_refs": list(item.source_refs),
     } for item in decision.blockers]
+    active_status_rank = {
+        "READY_TO_EXECUTE_NEXT_STEP": 0,
+        "WAITING_FOR_NEXT_STEP_INPUT": 1,
+        "FULL_WORKFLOW_INPUTS_REQUIRED": 1,
+        "BLOCKED_TECHNICAL": 2,
+        "BLOCKED_CAPABILITY": 3,
+    }
+
+    def add_planner_blocker(code, kind, message, rows, *, status_value):
+        nonlocal status
+        field_paths = []
+        for row in rows:
+            if not isinstance(row, Mapping):
+                continue
+            value = row.get("field_path") or row.get("path") or row.get("decision_key") or row.get("subject")
+            if isinstance(value, str) and value and value not in field_paths:
+                field_paths.append(value)
+        blockers.append({
+            "code": code, "kind": kind, "message": message,
+            "step_id": decision.next_step_id, "field_paths": field_paths,
+            "source_refs": [],
+        })
+        if active_status_rank.get(status_value, 0) > active_status_rank.get(status, 0):
+            status = status_value
+
+    owner_requirements = planner_result.get("owner_decision_requirements") or []
+    decision_proposals = planner_result.get("decision_proposals") or []
+    if owner_requirements or decision_proposals:
+        add_planner_blocker(
+            "PLANNER_OWNER_DECISION_REQUIRED", "OWNER_AUTHORIZATION",
+            "The ModelRecipe Planner has a formal Owner decision or unresolved decision proposal. It cannot be converted into an ordinary user clarification.",
+            list(owner_requirements) + list(decision_proposals),
+            status_value=DecisionStatus.BLOCKED_TECHNICAL.value,
+        )
+
+    implementation_gaps = planner_result.get("implementation_gaps") or []
+    if implementation_gaps:
+        add_planner_blocker(
+            "PLANNER_IMPLEMENTATION_GAP", "SOFTWARE_CAPABILITY",
+            "The ModelRecipe Planner reports a software/capability gap. It is not a scientific information question.",
+            list(implementation_gaps),
+            status_value=DecisionStatus.BLOCKED_CAPABILITY.value,
+        )
+
+    current_paths = set(decision.missing_external_field_paths)
+    deferred_paths = set(decision.deferred_field_paths)
+    evidence_rows = planner_result.get("evidence_gaps") or []
+    unmatched_current_rows = []
+    for row in evidence_rows:
+        if not isinstance(row, Mapping):
+            unmatched_current_rows.append(row)
+            continue
+        field_path = row.get("field_path") or row.get("path")
+        code = str(row.get("code") or "").upper()
+        if code in {"MODEL_CONSTRUCTION_INPUT_MISSING", "SCIENTIFIC_INFORMATION_MISSING",
+                    "REQUIRED_FIELD_MISSING", "PLANNING_FIELD_MISSING"}:
+            if field_path in current_paths or field_path in deferred_paths:
+                continue
+        unmatched_current_rows.append(row)
+    if unmatched_current_rows:
+        add_planner_blocker(
+            "PLANNER_EVIDENCE_GAP_NOT_SCOPED", "TECHNICAL_PROVENANCE",
+            "One or more Planner evidence gaps are not identified as current-step missing inputs or explicitly deferred by the #284 workflow. They are retained as blockers rather than turned into questions.",
+            unmatched_current_rows,
+            status_value=DecisionStatus.BLOCKED_TECHNICAL.value,
+        )
+
     scoped_planner_result = None
     scoped_planning_input = None
     scoped_profile = None
@@ -347,19 +414,20 @@ def _evaluate_typed_next_step_policy(
         DecisionStatus.FULL_WORKFLOW_INPUTS_REQUIRED,
     }:
         if not scoped.should_evaluate or not isinstance(scoped.planner_result, Mapping):
-            status = DecisionStatus.BLOCKED_TECHNICAL.value
-            blockers.append({
-                "code": "NEXT_STEP_POLICY_NO_MATCHING_PLANNER_GAPS",
-                "kind": "TECHNICAL_PROVENANCE",
-                "message": "The policy identified required fields but no exact source-neutral Planner gaps matched them.",
-                "step_id": decision.next_step_id,
-                "field_paths": list(decision.missing_external_field_paths),
-                "source_refs": [],
-            })
-        else:
+            add_planner_blocker(
+                "NEXT_STEP_POLICY_NO_MATCHING_PLANNER_GAPS", "TECHNICAL_PROVENANCE",
+                "The policy identified required fields but no exact source-neutral Planner gaps matched them.",
+                [{"field_path": path} for path in decision.missing_external_field_paths],
+                status_value=DecisionStatus.BLOCKED_TECHNICAL.value,
+            )
+        elif status == decision.status.value:
             scoped_planner_result = deepcopy(dict(scoped.planner_result))
             scoped_planning_input = scoped.planning_input
             scoped_profile = deepcopy(dict(scoped.profile)) if isinstance(scoped.profile, Mapping) else {}
+    if status in {DecisionStatus.BLOCKED_CAPABILITY.value, DecisionStatus.BLOCKED_TECHNICAL.value}:
+        scoped_planner_result = None
+        scoped_planning_input = None
+        scoped_profile = None
     return {
         "status": status, "request_mode": mode.value,
         "required_field_paths": list(decision.required_field_paths),
