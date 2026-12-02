@@ -1,0 +1,94 @@
+name: Issue 255 Structure Builder registry dispatch
+
+on:
+  pull_request:
+    branches:
+      - "feat/issue255-registry-builder-dispatch-20261202"
+    paths:
+      - "pipeline_contracts/model_plugins/structure/**"
+      - "pipeline_contracts/scientific_planning/model_recipe_planner.py"
+      - "pipeline_contracts/scientific_planning/structure_generation_adapter.py"
+      - "pipeline_contracts/scientific_planning/structure_builder_runtime.py"
+      - "pipeline_contracts/scientific_planning/model_recipe_dag_dispatch.py"
+      - "tests/scientific_planning/test_model_recipe_planner.py"
+      - "tests/scientific_planning/test_structure_generation_adapter.py"
+      - "tests/scientific_planning/test_structure_builder_runtime.py"
+      - "tests/scientific_planning/test_model_recipe_planner_dag.py"
+      - "tests/model_plugins/structure/test_user_supplied_structure.py"
+      - "tests/fixtures/structure_plugin_capabilities/**"
+      - "docs/architecture/schemas/scientific-planning.schema.json"
+      - ".github/workflows/issue255-structure-builder-dispatch.yml"
+  push:
+    branches:
+      - "feat/issue255-registry-builder-dispatch-20261202"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install focused dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "ase==3.30.0" "jsonschema>=4.18" "pytest>=8.0"
+      - name: Run Planner, registry dispatch, DAG and supplied-structure regressions
+        run: |
+          mkdir -p artifacts
+          python -m pytest -q tests/scientific_planning/test_structure_builder_runtime.py tests/scientific_planning/test_model_recipe_planner.py tests/scientific_planning/test_structure_generation_adapter.py tests/scientific_planning/test_model_recipe_planner_dag.py tests/model_plugins/structure/test_user_supplied_structure.py --junitxml=artifacts/issue255-linux.xml
+      - name: Compile affected modules
+        if: always()
+        run: |
+          python -m compileall -q pipeline_contracts/model_plugins/structure pipeline_contracts/scientific_planning tests/scientific_planning/test_structure_builder_runtime.py
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: issue255-linux
+          path: artifacts/issue255-linux.xml
+          if-no-files-found: ignore
+
+  native-windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install focused dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "ase==3.30.0" "jsonschema>=4.18" "pytest>=8.0"
+      - name: Verify legacy Windows encoding mode
+        shell: pwsh
+        run: |
+          chcp 936
+          python -X utf8=0 -c "import sys; assert sys.flags.utf8_mode == 0, sys.flags; print('utf8_mode=0')"
+      - name: Run Planner, registry dispatch, DAG and supplied-structure regressions
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          python -X utf8=0 -m pytest -q tests/scientific_planning/test_structure_builder_runtime.py tests/scientific_planning/test_model_recipe_planner.py tests/scientific_planning/test_structure_generation_adapter.py tests/scientific_planning/test_model_recipe_planner_dag.py tests/model_plugins/structure/test_user_supplied_structure.py --junitxml=artifacts/issue255-windows.xml
+      - name: Compile affected modules
+        if: always()
+        shell: pwsh
+        run: |
+          python -X utf8=0 -m compileall -q pipeline_contracts/model_plugins/structure pipeline_contracts/scientific_planning tests/scientific_planning/test_structure_builder_runtime.py
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: issue255-windows
+          path: artifacts/issue255-windows.xml
+          if-no-files-found: ignore
