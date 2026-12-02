@@ -2978,6 +2978,30 @@ class ProjectPipeline:
                 available_refs,
             )
             model_type_value, _, _ = _unique_confirmed(confirmed_fields, "model_type")
+            if model_type_value is None:
+                # The Owner may have established the model family through a
+                # prior verified Lifecycle DecisionRecord rather than a Manifest
+                # claim. Re-read the exact Run's immutable records; never infer it.
+                prior_owner_types = []
+                for owner_record in self.lifecycle.owner_scientific_decision_records_for_run(run_id):
+                    prior_decision = owner_record.get("decision_record")
+                    if (
+                        owner_record.get("status") == "APPROVED"
+                        and isinstance(prior_decision, Mapping)
+                        and prior_decision.get("subject") == "model_recipe.model_type"
+                        and str(prior_decision.get("target_id") or "") == str(target_id)
+                    ):
+                        prior_owner_types.append(prior_decision.get("selected_value"))
+                distinct_owner_types = {
+                    canonical_sha256(value): value
+                    for value in prior_owner_types if value is not None
+                }
+                if len(distinct_owner_types) == 1:
+                    model_type_value = next(iter(distinct_owner_types.values()))
+                elif len(distinct_owner_types) > 1:
+                    raise ValueError(
+                        "More than one active Owner model_type decision exists for this exact target and Run"
+                    )
             from .scientific_planning.model_recipe_planner import _normalise_model_type
             model_type = _normalise_model_type(model_type_value)
             if model_type is None:
