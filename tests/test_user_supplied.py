@@ -230,6 +230,9 @@ class UserSuppliedPackageTests(unittest.TestCase):
             self.addCleanup(store.close)
             controller = WorkflowController(store, adapter)
             workflow_run_id = controller.create_user_supplied(plan, tasks)
+            repeated_workflow_run_id = controller.create_user_supplied(plan, tasks)
+            self.assertEqual(repeated_workflow_run_id, workflow_run_id)
+            self.assertEqual(len(store.tasks(workflow_run_id)), 3)
 
             self.assertEqual(controller.run(workflow_run_id, plan), "COMPLETED")
             persisted = store.tasks(workflow_run_id)
