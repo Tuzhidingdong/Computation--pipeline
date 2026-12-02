@@ -862,6 +862,10 @@ def test_full_same_run_clarification_answer_and_resume_uses_official_user_answer
     )
     assert selection_record["candidate"]["candidate_id"] == selected_candidate_id
     assert selection_record["semantic_intent_sha256"] == first["semantic_intent_sha256"]
+    assert set(selection_record["candidate"]) == {
+        "candidate_id", "provider_id", "model_id", "display_name",
+        "capabilities", "credential_profile_ref",
+    }
     assert "api_key" not in json.dumps(selection_record).casefold()
     assert seen["transport_calls"] == 1
     assert len(seen["planner_calls"]) == 1
