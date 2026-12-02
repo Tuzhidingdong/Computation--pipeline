@@ -677,7 +677,6 @@ def test_full_same_run_clarification_answer_and_resume_uses_official_user_answer
             "status": "MISSING",
             "reason": "The requested Builder parameter was not supplied.",
             "required_to_proceed": True,
-            "evidence_ids": [],
         }],
     }
     seen = {"transport_calls": 0, "planner_calls": [], "evaluations": 0, "replan_calls": 0}
@@ -1134,7 +1133,7 @@ def test_default_next_step_splits_model_recipe_inputs_from_builder_parameters(tm
     assert seen["planning_input_type"] == "_DigestPreservingPlanningInput"
     assert [row["field_path"] for row in seen["planner_gaps"]] == ["model_recipe.topology"]
     policy = result["information_gap_policy"]
-    assert policy["next_step_id"] == "model-recipe-definition"
+    assert policy["policy_decision"]["next_step_id"] == "model-recipe-definition"
     assert policy["missing_external_field_paths"] == ["model_recipe.topology"]
     assert policy["deferred_field_paths"] == [
         "model_recipe.construction_steps.parameters.random_seed"
