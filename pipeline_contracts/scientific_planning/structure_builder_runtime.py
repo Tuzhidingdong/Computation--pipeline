@@ -110,6 +110,7 @@ def builder_model_descriptors(registry: Any, model_type: str) -> list[dict[str, 
     return [
         dict(row) for row in registry.descriptors("BUILDER")
         if model_type.upper() in {str(x).upper() for x in row.get("model_types", [])}
+        and row.get("applicability_status") == "VERIFIED_FOR_SCOPE"
         and row.get("execution_status") == "AVAILABLE"
     ]
 
