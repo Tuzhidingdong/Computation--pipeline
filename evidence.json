@@ -1,0 +1,361 @@
+{
+  "issue": "Tuzhidingdong/Computation--pipeline#232",
+  "role": "local Windows tester-only live acceptance: real evidence binding and #206 import attempt",
+  "verdict": "IMPORT_FAIL_CLOSED_FIRST_GATE_NO_OFFICIAL_CANDIDATE_BOUND_SELECTION_ON_BOTH_SIDES",
+  "code": {
+    "combined_graph": [
+      "08f0322 Merge commit '0062f21240a1e4f7c5ee92a42fe9dd670ec6ccd4' into HEAD",
+      "fd686db Merge exact PR #216 Owner DecisionRecords into Cu13 integration",
+      "d4f891d Merge exact PR #215 candidate-bound Selection into #214 Owner Intake integration",
+      "a589407 Record exact #186/#187 + #179/#195 integration graph for Issue #212"
+    ],
+    "combined_head": "08f032266fc91a7c282ed037dc1edda76929c484",
+    "pins": {
+      "integration_base": "3d307cc25afe48454d369dca987c592aac906e4c",
+      "pr224": "8c79aa4938147268561959c8bfc2fe4b2817e252",
+      "pr226": "b32dfc61fbc8a558ecaf098989b65b80cc5404c6",
+      "pr231": "0062f21240a1e4f7c5ee92a42fe9dd670ec6ccd4"
+    },
+    "pr224_ancestor_of_pr231": true,
+    "worktree": "<TEMP>/opencode/cp232_wt",
+    "worktree_status_short": ""
+  },
+  "inputs": {
+    "structure": {
+      "structure_sha256": "e51b5231dd4a2853d78c457c4c036f2bf4b16e86b883a61763daf5d74e4a857c",
+      "structure_size": 6610,
+      "structure_sha_matches": true,
+      "structure_size_matches": true
+    },
+    "receipt_file_sha256": "bf076353a5d43851df5e16d2d46e14bf6d408c6830421a00d000da9360c1cffa",
+    "receipt_file_sha_matches": true,
+    "candidate_set_validation": "PASS (official schema + fingerprint)",
+    "deck_hashes": {
+      "cu13_M2_energy.inp": {
+        "exists": true,
+        "matches": true,
+        "sha256": "161e128bd8c72d5aacc1fe9402684cfca19d1e2bb6dea443379bf84dd9449269"
+      },
+      "cu13_M4_energy.inp": {
+        "exists": true,
+        "matches": true,
+        "sha256": "78fefb93ff14a2fdeb0c6e8916ad21a006875aa5808259758d07d1c9d9a00f19"
+      },
+      "cu13_M6_energy.inp": {
+        "exists": true,
+        "matches": true,
+        "sha256": "ca76c4e8a0bfdd5a5d2b2f6fcb3964676edb83787b27b5dbda99420f49e2ee5b"
+      }
+    },
+    "deck_status": "RUN_TYPE ENERGY, PREVIEW_NOT_FOR_EXECUTION, not executed, not changed to GEO_OPT"
+  },
+  "receipt_content_audit": {
+    "blockers": [],
+    "checks_statuses": [
+      "PASS"
+    ],
+    "embedded_producer_binding": {
+      "inventory": {
+        "inventory_id": "inventory@db903fb265cd4a9c",
+        "project_run_id": "project-df70061a019647ea",
+        "selected_target_id": "target-cluster-321ffd8734",
+        "sha256": "db903fb265cd4a9c07e38fe5e8054321e9f91cd23f99e6610feb4cd5c7bd4198"
+      },
+      "manifest": {
+        "manifest_id": "manifest@5260448de0f09955",
+        "project_run_id": "project-df70061a019647ea",
+        "sha256": "5260448de0f09955e5621bfa15e46c2674ed10f4418db9111f2fd9ebe6598b17"
+      },
+      "project_run_id": "project-df70061a019647ea",
+      "selection": {
+        "project_run_id": "project-df70061a019647ea",
+        "selected_candidate_id": "finite-cluster-acbde1b1ec16076e3221",
+        "selected_target_id": "target-cluster-321ffd8734",
+        "selection_id": "selection@1b41cc69572f0011",
+        "sha256": "1b41cc69572f0011719bf2b08ed672e823ee4f8652de88b946a805493ce5274a"
+      }
+    },
+    "expected_report_id_from_identity": "validation-report-e6a8e7a02beb1903ba618902",
+    "input_ids": {
+      "builder_request_id": null,
+      "candidate_id": "finite-cluster-acbde1b1ec16076e3221",
+      "inventory_id": "inventory@db903fb265cd4a9c",
+      "manifest_id": "manifest@5260448de0f09955",
+      "project_run_id": "project-df70061a019647ea",
+      "selection_id": "selection@1b41cc69572f0011",
+      "source_artifact_ids": []
+    },
+    "input_sha256s_keys": [
+      "candidate_set",
+      "inventory",
+      "manifest",
+      "selection",
+      "source_evidence_0",
+      "source_evidence_1",
+      "source_evidence_2",
+      "source_evidence_3"
+    ],
+    "input_sha256s_match_expected": true,
+    "output_report_sha256": "1c6a82237cc3c6c98b506a7a424fe294b55712f71d5ab7aafc686587f449107f",
+    "output_report_sha256_matches_contents": false,
+    "output_sha256s": {
+      "builder_structure": "e51b5231dd4a2853d78c457c4c036f2bf4b16e86b883a61763daf5d74e4a857c"
+    },
+    "output_sha256s_builder_structure_matches": true,
+    "recomputed_report_digest": "de6c4c22e7d385bbcb4096c7bffb05c2aab62e43a1b1cc4a527442e74930737c",
+    "report_id": "validation-report-06e1ccbcc2769ecf8cc5d758",
+    "report_id_matches_identity_formula": false,
+    "schema_version": "StructureValidationReport/1.0.0",
+    "status": "PASS",
+    "violations": []
+  },
+  "validator_rerun_crosscheck": {},
+  "source_selection_status": {
+    "candidate_selection_status": null,
+    "candidate_set_present": false,
+    "has_candidate_set": false,
+    "inventory_sha256": "db903fb265cd4a9c07e38fe5e8054321e9f91cd23f99e6610feb4cd5c7bd4198",
+    "selected_target_id": null,
+    "selection_sha256": "1b41cc69572f0011719bf2b08ed672e823ee4f8652de88b946a805493ce5274a"
+  },
+  "custody_resolution": {
+    "artifacts": [
+      {
+        "artifact_id": "ART-E438DC49CFF44C83",
+        "label": "secondary DOCX",
+        "registry_record": {
+          "artifact_id": "ART-E438DC49CFF44C83",
+          "custody_class": "original_as_received",
+          "original_name": "CORR_DFT_Computational_Plan_v4.1_Frozen_Rev1.docx",
+          "parse_status": "not_attempted",
+          "quality_status": "not_assessed",
+          "schema_version": "1.0.0",
+          "sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+          "size_bytes": 331499,
+          "source_class": "literature_document",
+          "stored_relative_path": "data/original_received/BATCH-20261201T081724Z-678325ED/CORR_DFT_Computational_Plan_v4.1_Frozen_Rev1.docx",
+          "use_status": "undecided"
+        },
+        "resolved_matches_registry": true,
+        "resolved_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+        "resolved_size": 331499
+      },
+      {
+        "artifact_id": "ART-3B045D7D61BA4FBB",
+        "label": "secondary PDF",
+        "registry_record": {
+          "artifact_id": "ART-3B045D7D61BA4FBB",
+          "custody_class": "original_as_received",
+          "original_name": "chalmers_239149.pdf",
+          "parse_status": "not_attempted",
+          "quality_status": "not_assessed",
+          "schema_version": "1.0.0",
+          "sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
+          "size_bytes": 2435597,
+          "source_class": "literature_document",
+          "stored_relative_path": "data/original_received/BATCH-20261201T081724Z-5DAA93E8/chalmers_239149.pdf",
+          "use_status": "undecided"
+        },
+        "resolved_matches_registry": true,
+        "resolved_sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
+        "resolved_size": 2435597
+      }
+    ],
+    "integration": {
+      "api_commit": "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11",
+      "api_repository": "Tuzhidingdong/Data_analysis",
+      "expected_commit": "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11",
+      "module_origins": {
+        "data_analysis.artifact_store": "<USERPROFILE>\\AppData\\Local\\Temp\\opencode\\da_pinned_wt\\src\\data_analysis\\artifact_store.py",
+        "data_analysis.register": "<USERPROFILE>\\AppData\\Local\\Temp\\opencode\\da_pinned_wt\\src\\data_analysis\\register.py"
+      },
+      "status": "AVAILABLE"
+    }
+  },
+  "consumer_run": {
+    "manifest_file_sha256": "5260448de0f09955e5621bfa15e46c2674ed10f4418db9111f2fd9ebe6598b17",
+    "project_run_id": "project-e648af789c134559",
+    "status": "RUNNING"
+  },
+  "pr226_binding_attempts": [
+    {
+      "error": "secondary binding evidence_id 'docx-art-e438dc49cff44c83-paragraph-17' must resolve to exactly one row in this Run's Manifest",
+      "error_type": "ValueError",
+      "label": "docx_paragraph_17",
+      "status": "BLOCKED"
+    },
+    {
+      "error": "secondary binding evidence_id 'chalmers-2016-cu13-table37' must resolve to exactly one row in this Run's Manifest",
+      "error_type": "ValueError",
+      "label": "pdf_table37",
+      "status": "BLOCKED"
+    }
+  ],
+  "consumer_inventory": {
+    "cluster_target_evidence_ids": [
+      "intake-field-3848c59e4486b4e3599d",
+      "intake-field-8fe8eb58a13847b42ce8",
+      "intake-field-abd424699ba301ddd530",
+      "intake-field-b2edd68ee9a26a857031"
+    ],
+    "cluster_target_ids": [
+      "target-cluster-321ffd8734"
+    ],
+    "inventory_sha256": "0929748a0bd1e75df9d91d0e84a92dad9f271dfc87f40957bcafff2f0dd25502",
+    "status": "INVENTORY_READY",
+    "target_count": 12
+  },
+  "consumer_evidence_review": {
+    "blocker_categories": {
+      "OWNER_CONFIRMATION_REQUIRED": 331,
+      "SCIENTIFIC_DECISION_REQUIRED": 105,
+      "SOURCE_BACKED_FACT": 212,
+      "SOURCE_CONFLICT": 13,
+      "SOURCE_EVIDENCE_MISSING": 412
+    },
+    "blocker_total": 1073,
+    "no_artifact_registered": true,
+    "no_builder_invoked": true,
+    "package_id": "evidence-review-62375ec9dbca82246946",
+    "package_sha256": "4b41cb2788166e784281a2c96ab8092157261201863f7ff3260433c7b6164528",
+    "status": "EVIDENCE_REVIEW_BLOCKED"
+  },
+  "consumer_candidate_bound_selection": {
+    "error": "CandidateSet EvidenceRef is not retained unchanged by selected Inventory target",
+    "error_type": "ValueError",
+    "status": "BLOCKED"
+  },
+  "import_attempt_fresh_db": {
+    "error": "'project-df70061a019647ea'",
+    "error_type": "KeyError",
+    "status": "BLOCKED"
+  },
+  "import_attempt_same_db": {
+    "task": "Computation--pipeline#232 import (same state DB)",
+    "timestamp_utc": "2026-12-02T02:44:33.563225+00:00",
+    "setup": {
+      "method": "disposable copy of the #206 state DB + Run directory; original never opened for writing",
+      "copied_state_db_sha256": "b99b2eded07ccc78212c4a936ccb9a5e3a383300eb7c5cabbc391e0bbd20f883",
+      "copied_run_manifest_sha256": "5260448de0f09955e5621bfa15e46c2674ed10f4418db9111f2fd9ebe6598b17",
+      "source_manifest_sha_matches": true
+    },
+    "consumer_run": {
+      "project_run_id": "project-1d9abd6163dc4a09",
+      "status": "RUNNING",
+      "same_state_db_as_producer": true
+    },
+    "consumer_evidence_review": {
+      "status": "EVIDENCE_REVIEW_BLOCKED",
+      "stage_status": "BLOCKED"
+    },
+    "consumer_target_selection": {
+      "status": "SELECTION_RECORDED",
+      "selection_sha256": "e8b65ca7eadd3142defa62840b847528d9c6bc38498f74d5afeb03778406338d",
+      "candidate_selection_status": "NOT_SELECTED"
+    },
+    "selection_statuses": {
+      "producer": {
+        "run_id": "project-df70061a019647ea",
+        "candidate_selection_status": null,
+        "selected_target_id": null,
+        "selection_sha256": "1b41cc69572f0011719bf2b08ed672e823ee4f8652de88b946a805493ce5274a",
+        "candidate_set_present": false
+      },
+      "consumer": {
+        "run_id": "project-1d9abd6163dc4a09",
+        "candidate_selection_status": "NOT_SELECTED",
+        "selected_target_id": "target-cluster-321ffd8734",
+        "selection_sha256": "e8b65ca7eadd3142defa62840b847528d9c6bc38498f74d5afeb03778406338d",
+        "candidate_set_present": false
+      }
+    },
+    "import_attempt": {
+      "status": "BLOCKED",
+      "error_type": "ValueError",
+      "error": "both producer and consumer must retain an official candidate-bound Selection/CandidateSet"
+    },
+    "status": "COMPLETED"
+  },
+  "planner": {
+    "decision_records": 0,
+    "evidence_gaps": [
+      {
+        "code": "MODEL_SCIENTIFIC_ROLE_MISSING",
+        "field_path": "model_recipe.target_definition.scientific_role"
+      },
+      {
+        "code": "MODEL_FAMILY_UNRESOLVED",
+        "field_path": "model_recipe.model_type"
+      }
+    ],
+    "model_recipe_present": false,
+    "owner_decision_requirements": [
+      {
+        "allowed_values": null,
+        "decision_key": "model_recipe.target_definition.scientific_role",
+        "status": "NEEDS_OWNER_DECISION",
+        "target_id": null
+      },
+      {
+        "allowed_values": [
+          "ADSORPTION",
+          "CONFORMER",
+          "COORDINATION_COMPLEX",
+          "CRYSTAL",
+          "EXPLICIT_SOLVENT",
+          "FINITE_CLUSTER",
+          "IMPLICIT_SOLVATION_CONTEXT",
+          "INTERFACE",
+          "MOLECULE",
+          "SLAB",
+          "SURFACE",
+          "TRANSITION_STATE_PATH"
+        ],
+        "decision_key": "model_recipe.model_type",
+        "status": "NEEDS_OWNER_DECISION",
+        "target_id": null
+      }
+    ],
+    "planner_status": "BLOCKED",
+    "status": "BLOCKED",
+    "workflow_created": false
+  },
+  "first_blocker": {
+    "gate": "PR #224 import_existing_structure_candidate (prepare_prebuilt_candidate_import, source/target candidate-bound Selection check)",
+    "error": "ValueError: both producer and consumer must retain an official candidate-bound Selection/CandidateSet",
+    "producer": {
+      "run_id": "project-df70061a019647ea",
+      "candidate_selection_status": null,
+      "selected_target_id": null,
+      "selection_sha256": "1b41cc69572f0011719bf2b08ed672e823ee4f8652de88b946a805493ce5274a",
+      "candidate_set_present": false
+    },
+    "consumer": {
+      "run_id": "project-1d9abd6163dc4a09",
+      "candidate_selection_status": "NOT_SELECTED",
+      "selected_target_id": "target-cluster-321ffd8734",
+      "selection_sha256": "e8b65ca7eadd3142defa62840b847528d9c6bc38498f74d5afeb03778406338d",
+      "candidate_set_present": false
+    },
+    "why_consumer_cannot_bind": "PR #226 bind_secondary_evidence_sources requires the secondary EvidenceRef IDs to already exist as Manifest evidence rows; the owner-intake Manifest contains TOML field rows only, so the DOCX shape EvidenceRef cannot be bound and the Inventory target cannot retain it.",
+    "why_producer_cannot_bind": "the #206 producer Run has only a target-scope Selection; its candidate binding is a LOCAL_EXECUTION_BINDING_ONLY local receipt, not an official candidate-bound Selection Artifact"
+  },
+  "next_blocker_if_gate_passed": "PR #224 receipt digest gate: #206 receipt output_report_sha256/report_id do not match its own contents (recorded 1c6a8223.../validation-report-06e1ccbc..., recomputed de6c4c22.../validation-report-3d03713b...)",
+  "minimal_next_steps": [
+    "1. #226 contract extension (smallest unlock): allow secondary-evidence binding to ADD custody-verified evidence rows to the Run Manifest with their true locators (DOCX paragraph / TOML field+line / PDF table), or emit them from the owner-intake compiler.",
+    "2. create the official candidate-bound Selection on the consumer Run (PR #215 entry) once the DOCX shape EvidenceRef is retained by the Inventory target.",
+    "3. retry the #224 import once both sides have official candidate-bound Selections (and a legitimate promotion of the producer LOCAL_EXCEPTION binding).",
+    "4. align or regenerate the #206 Validator receipt digest binding (output_report_sha256 / report_id) with the importer contract.",
+    "5. resolve the two NEEDS_OWNER_DECISION keys via the official Owner DecisionRecord path."
+  ],
+  "boundaries": [
+    "no code/test/config/dependency/PR edits",
+    "no push/merge",
+    "no Builder rerun or structure regeneration",
+    "no CP2K/DFT/xTB/MACE execution, relaxation, HPC/SSH/SCP/Slurm, Workflow creation",
+    "no Artifact Approval, model Approval, Freeze, CalculationPlan freeze",
+    "no Owner DecisionRecord submission or permissive authorization verifier",
+    "historical #206/#219 data read-only; the same-DB test used a disposable copy only",
+    "no private TOML/DOCX/PDF bytes, source contents, coordinates, absolute paths or raw logs uploaded"
+  ]
+}
