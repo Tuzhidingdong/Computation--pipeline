@@ -60,7 +60,7 @@ The default `EnvironmentSemanticProviderRegistry` adapts only the existing `PIPE
 
 ## Local file and concurrency contract
 
-The JSON file is strictly versioned and rejects unknown fields. Candidate metadata includes provider/model identity, capabilities, a credential-profile reference, availability, timestamps, default status, and invocation count. It never stores API keys, bearer tokens, endpoint URLs, prompts, scientific text, Project IDs, Run IDs, or other scientific/project data.
+The JSON file is strictly versioned and rejects unknown fields. Candidate metadata includes provider/model identity, supported and required capabilities, a non-secret credential-profile reference, availability, timestamps, default status, and invocation count. It never stores API keys, bearer tokens, endpoint URLs, prompts, scientific text, Project IDs, Run IDs, or other scientific/project data.
 
 Reads and read-modify-write updates use a cross-process lock (`flock` on POSIX and `msvcrt.locking` on Windows). Writes use a same-directory temporary file, flush and fsync the file, then atomically replace the catalogue. The invalid source file is not overwritten; interrupted writes leave it intact. File permissions are restricted where supported.
 
