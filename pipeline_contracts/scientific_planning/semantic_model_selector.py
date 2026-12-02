@@ -202,6 +202,13 @@ def _validate_catalog(payload: Any) -> dict[str, Any]:
         raise ValueError("catalogue candidates must be a list")
     seen: set[str] = set()
     defaults = 0
+    schema_path = Path(__file__).resolve().parents[2] / "schemas" / "semantic_model_candidate_catalog.schema.json"
+    try:
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        if schema.get("$id") != f"pipeline.semantic_model_candidate_catalog/{CATALOG_SCHEMA_VERSION}":
+            raise ValueError("catalogue JSON Schema ID/version does not match the runtime")
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"catalogue JSON Schema cannot be loaded: {type(exc).__name__}") from exc
     for row in rows:
         if not isinstance(row, dict) or set(row) != _CANDIDATE_KEYS:
             raise ValueError("candidate records must match the strict versioned candidate schema")
@@ -212,6 +219,11 @@ def _validate_catalog(payload: Any) -> dict[str, Any]:
             "capabilities": row.get("capabilities"),
             "credential_profile_ref": row.get("credential_profile_ref"),
         })
+        if (
+            not isinstance(row.get("capabilities"), list)
+            or len(row["capabilities"]) != len(set(row["capabilities"]))
+        ):
+            raise ValueError("candidate capabilities must be a unique JSON array")
         if row.get("candidate_id") != normalized["candidate_id"]:
             raise ValueError("candidate_id does not match the candidate provider/model identity")
         if row["candidate_id"] in seen:
@@ -220,6 +232,7 @@ def _validate_catalog(payload: Any) -> dict[str, Any]:
         required_caps = row.get("required_capabilities")
         if (
             not isinstance(required_caps, list)
+            or not required_caps
             or len(required_caps) != len(set(required_caps))
             or any(not isinstance(item, str) or not _CAPABILITY_RE.fullmatch(item) for item in required_caps)
             or not set(required_caps).issubset(normalized["capabilities"])
@@ -245,6 +258,19 @@ def _validate_catalog(payload: Any) -> dict[str, Any]:
         defaults += int(row["is_default"])
     if defaults > 1:
         raise ValueError("catalogue may contain at most one default candidate")
+    try:
+        from jsonschema import Draft202012Validator, FormatChecker
+    except ImportError:
+        # The strict standard-library checks above remain authoritative when the
+        # optional jsonschema package is not installed.
+        pass
+    else:
+        errors = sorted(
+            Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(payload),
+            key=lambda error: list(error.absolute_path),
+        )
+        if errors:
+            raise ValueError(f"catalogue JSON Schema validation failed: {errors[0].message}")
     return deepcopy(payload)
 
 
@@ -521,17 +547,26 @@ def resolve_semantic_model(
     use their configured default; ambiguous or stale selections return choices instead
     of switching to another model. The READY transport persists attempted use metadata.
     """
-    required = tuple(sorted(set(required_capabilities)))
-    if not required or any(not isinstance(item, str) or not _CAPABILITY_RE.fullmatch(item) for item in required):
+    if (
+        not isinstance(required_capabilities, (list, tuple, set, frozenset))
+        or any(not isinstance(item, str) or not _CAPABILITY_RE.fullmatch(item)
+               for item in required_capabilities)
+    ):
         return _blocked(
             "MODEL_SELECTION_REQUIREMENTS_INVALID",
             "required_capabilities must contain safe capability identifiers.",
         )
-    if make_default not in (None, True, False):
+    required = tuple(sorted(set(required_capabilities)))
+    if not required:
+        return _blocked(
+            "MODEL_SELECTION_REQUIREMENTS_INVALID",
+            "required_capabilities must contain safe capability identifiers.",
+        )
+    if make_default is not None and type(make_default) is not bool:
         return _blocked("MODEL_SELECTION_OPTIONS_INVALID", "make_default must be true, false or null.")
 
-    path = _catalog_path(catalog_path)
     try:
+        path = _catalog_path(catalog_path)
         with _catalog_lock(path):
             catalog, catalog_exists = _read_catalog_locked(path)
     except ModelCandidateCatalogError as exc:
@@ -542,7 +577,7 @@ def resolve_semantic_model(
         )
         return _blocked(code, str(exc))
 
-    registry = provider_registry or EnvironmentSemanticProviderRegistry()
+    registry = provider_registry if provider_registry is not None else EnvironmentSemanticProviderRegistry()
     try:
         discovered_raw = registry.list_available_candidates()
         discovered = [_normalize_registry_candidate(item) for item in discovered_raw]
