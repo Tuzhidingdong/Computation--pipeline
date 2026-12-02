@@ -1,0 +1,147 @@
+{
+  "issue": 225,
+  "title": "USER_SUPPLIED revalidation on PR #281 HEAD - target discovery, local acceptance, resource-basis blocker",
+  "round": "Owner comment 7347255549",
+  "implementation": {
+    "pr": 281,
+    "branch": "fix/issue280-source-module-version-detection-20261202",
+    "exact_commit": "47f05fa6b9a28daf11b88e87b646ddef5f6893d1",
+    "commit_subject": "test: cover lazy source version discovery and provenance",
+    "isolated_worktree_clean": true,
+    "required_ci": [
+      {
+        "name": "user-supplied-windows-paths",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "name": "contract-tests",
+        "status": "completed",
+        "conclusion": "success"
+      }
+    ]
+  },
+  "target_discovery_beilong": {
+    "status": "PASS",
+    "module_used": "cp2k/cp2k-2025.2-plumed",
+    "executable": "cp2k.psmp",
+    "executable_resolved_path_basename": "cp2k.psmp",
+    "executable_sha256": "bd84d37d0cd2eb1923cdd519314a5d899f740ac7a788ff1630f5c7668c67438e",
+    "version_string": "CP2K version 2025.2",
+    "version_revision": "git:3158929",
+    "no_71_fallback_used": true,
+    "method": "live read-only probe with the dedicated SSH config, BatchMode, bounded timeouts; the three immutable USER_SUPPLIED decks plus the package's own basis/potential files were staged into an opaque private run directory, CP2K_DATA_DIR pointed at that directory, and only the target CP2K parser-only --check was executed",
+    "parser_only_check": {
+      "cu13_M2_energy.inp": {
+        "exit_code": 0,
+        "marker": "SUCCESS, the input could be parsed correctly."
+      },
+      "cu13_M4_energy.inp": {
+        "exit_code": 0,
+        "marker": "SUCCESS, the input could be parsed correctly."
+      },
+      "cu13_M6_energy.inp": {
+        "exit_code": 0,
+        "marker": "SUCCESS, the input could be parsed correctly."
+      }
+    },
+    "staged_file_sha256_matches_immutable_package": true,
+    "staging_cleanup": "CLEAN_OK",
+    "new_remote_residue": 0,
+    "historical_job_directory_untouched": true
+  },
+  "local_acceptance_pr281": {
+    "status": "PASS",
+    "compileall": {
+      "command": "python -m compileall -q pipeline_contracts",
+      "exit_code": 0
+    },
+    "acceptance_suite": {
+      "command": "python -m pytest -q tests/test_user_supplied.py tests/test_hpc_runtime.py tests/test_calculation_input_backend.py tests/model_plugins/structure/test_user_supplied_structure_generic.py",
+      "exit_code": 0,
+      "result": "41 passed, 4 subtests passed"
+    },
+    "version_discovery_tests": {
+      "command": "python -m pytest -q tests/test_real_adapters.py -k 'version or chem_scitoolkit or toolkit_version or lazy'",
+      "exit_code": 0,
+      "result": "5 passed, 15 deselected"
+    },
+    "unrelated_failures": {
+      "location": "tests/test_real_adapters.py::DataAnalysisRealAdapterTests (6 tests)",
+      "reason": "these Data_analysis-adapter tests require a configured Data_analysis API; they are outside the acceptance list and unrelated to source version discovery",
+      "not_part_of_acceptance": true
+    }
+  },
+  "version_fix_verification": {
+    "status": "PASS",
+    "loaded_module_version": "0.1.0",
+    "resolution": {
+      "version": "0.1.0",
+      "source": "module.__version__"
+    },
+    "adapter_result": {
+      "chem_scitoolkit_version": "0.1.0",
+      "chem_scitoolkit_version_source": "module.__version__"
+    },
+    "tool_version_acceptable": true,
+    "unknown_still_fails_closed": true,
+    "mechanism": "_resolve_package_version('chem-scitoolkit', module_name='my_sci_toolkit') prefers installed distribution metadata, then the already-loaded module's __version__ (source 'module.__version__'), and otherwise returns ('unknown','unavailable'); _declared_module_version rejects non-string, empty and 'unknown' tokens"
+  },
+  "official_validate": {
+    "status": "NOT_RUN",
+    "reason": "no approved/current resource basis exists, so validate_runtime_for_backend could not be satisfied without guessing"
+  },
+  "resource_basis_blocker": {
+    "stage": "official validate / preflight resource-profile gate",
+    "rule": "only a current project config or a verifiable existing approved resource record may be used; smoke-template-derived values are not valid and unknown values must not be guessed",
+    "current_project_config_with_resources": "absent",
+    "existing_job_records": [
+      {
+        "job_id": "12477543",
+        "purpose": "smoke",
+        "status": "FAIL"
+      },
+      {
+        "job_id": "12479862",
+        "purpose": "smoke",
+        "status": "PASS"
+      }
+    ],
+    "existing_resource_evidence_for_decision": {
+      "job_id": "12479862",
+      "module": "cp2k/cp2p-placeholder",
+      "partition": "amd_256",
+      "nodes": 1,
+      "ntasks": 64,
+      "cpus_per_task": 1,
+      "memory_requested": "16G",
+      "time_limit": "00:30:00",
+      "note": "purpose=smoke; presented only so the Owner can authorize a resource basis"
+    },
+    "live_partition_facts": {
+      "amd_256": "up, MaxTime=UNLIMITED, TotalNodes=1362, TotalCPUs=87168, ~256000 MB/node, OverSubscribe=NO"
+    },
+    "account_qos_association": "live-verified for this user (literal values recorded locally only)",
+    "decision_needed_from_owner": "explicitly approve a resource basis (partition, account/QoS, nodes/ntasks/cpus, memory, time) for the Cu13 ENERGY decks, or supply the current project configuration"
+  },
+  "stages_not_executed": [
+    "official validate for the three decks (stopped at the resource-basis blocker)",
+    "user-supplied confirm --confirm-exact-package",
+    "user-supplied run --authorize-submit",
+    "any Slurm submission, Workflow Run, task/job ID",
+    "any CP2K calculation, DFT, geometry relaxation, MACE/xTB",
+    "any Data_analysis Artifact registration or approval",
+    "any Owner DecisionRecord, Model Approval or Freeze"
+  ],
+  "byte_integrity": {
+    "package_digest": "61f7134723e6ec20a30303f2fab89c12376cc65ea94637ce92922ed63dd5ba9f",
+    "package_files_unchanged": true,
+    "original_structure_and_preview_decks_unchanged": true
+  },
+  "scientific_status": "NOT_ASSESSED",
+  "minimal_next_step": [
+    "Owner approves a resource basis (or supplies the current project configuration).",
+    "Update only the local runtime target/module/executable to CP2K 2025.2 / cp2k.psmp and the approved resources, then run the official validate for all three immutable cases.",
+    "Revalidation only: no confirm, no run, no sbatch, no CP2K calculation, even if all cases reach READY_FOR_USER_CONFIRMATION."
+  ]
+}
