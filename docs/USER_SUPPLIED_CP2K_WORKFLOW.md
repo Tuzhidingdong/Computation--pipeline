@@ -73,9 +73,9 @@ try {
         "--imported-by", $CurrentUser
     )
     foreach ($Deck in $Decks) { $ImportArgs += @("--input-file", $Deck) }
-    $ImportJson = & python @ImportArgs
+    $ImportOutput = & python @ImportArgs
     if ($LASTEXITCODE -ne 0) { throw "USER_SUPPLIED import failed." }
-    $Imported = $ImportJson | ConvertFrom-Json
+    $Imported = ($ImportOutput -join [Environment]::NewLine) | ConvertFrom-Json
     $Package = $Imported.package_path
     if (-not $Package) { throw "Import did not return package_path." }
 
@@ -93,10 +93,13 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Validation is BLOCKED; inspect each case/stage/blocker before continuing." }
     $Report = Get-Content -Raw $ReportPath | ConvertFrom-Json
     if ($Report.status -ne "READY_FOR_USER_CONFIRMATION") { throw "Package is not ready for confirmation." }
+    Get-Content -Raw $ReportPath | Write-Host
+    $ReviewDecision = Read-Host "After reviewing every case, digest and target identity, type REVIEWED to confirm this exact package"
+    if ($ReviewDecision -cne "REVIEWED") { throw "Exact-package confirmation was not requested." }
 
-    # 3. Explicitly authorize the exact package/report/runtime after reviewing
-    #    every deck, dependency digest, geometry comparison and target identity.
-    $ConfirmJson = & python -m pipeline_contracts.cli user-supplied confirm `
+    # 3. Explicitly authorize the exact package/report/runtime after the operator
+    #    has reviewed the complete validation report.
+    $ConfirmOutput = & python -m pipeline_contracts.cli user-supplied confirm `
         --package $Package `
         --report $ReportPath `
         --runtime-config $RuntimeConfig `
@@ -105,7 +108,7 @@ try {
         --actor $CurrentUser `
         --confirm-exact-package
     if ($LASTEXITCODE -ne 0) { throw "Exact-package confirmation failed." }
-    $Authorization = ($ConfirmJson | ConvertFrom-Json).authorization
+    $Authorization = (($ConfirmOutput -join [Environment]::NewLine) | ConvertFrom-Json).authorization
     if (-not $Authorization) { throw "Confirmation did not return an authorization path." }
 
     Write-Host "Preparation complete. Package: $Package"
