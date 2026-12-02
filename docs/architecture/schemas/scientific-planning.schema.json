@@ -1184,8 +1184,39 @@
                         "ARTIFACT_METADATA",
                         "STRUCTURE_REFERENCE",
                         "OPERATION_DEFAULT",
-                        "PROJECT_PROFILE"
+                        "PROJECT_PROFILE",
+                        "USER_ANSWER"
                       ]
+                    },
+                    "user_answer_record_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "user_answer_record_sha256": {
+                      "type": "string",
+                      "pattern": "^[a-fA-F0-9]{64}$"
+                    },
+                    "original_answer": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "normalized_value": {},
+                    "unit": {
+                      "type": "string"
+                    },
+                    "responder_trust_level": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "responder_id": {
+                      "type": ["string", "null"]
+                    },
+                    "source_refs": {
+                      "type": "array",
+                      "items": {}
+                    },
+                    "dependencies": {
+                      "type": "object"
                     },
                     "evidence_ids": {
                       "type": "array",
