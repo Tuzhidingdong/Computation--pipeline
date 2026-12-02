@@ -1369,7 +1369,7 @@ def _process_text_run(
                     raise TypeError("#279 build_user_answer_context_for_run did not return a Mapping")
                 answer_status = str(raw_context.get("status") or "INVALID").upper()
                 user_answer_context = {"status": answer_status}
-                if answer_status in {"READY", "CONFLICT"}:
+                if answer_status in {"READY", "EMPTY", "CONFLICT"}:
                     try:
                         from .scientific_planning.user_answer_context import validate_user_answer_context
                         verified_context = validate_user_answer_context(
