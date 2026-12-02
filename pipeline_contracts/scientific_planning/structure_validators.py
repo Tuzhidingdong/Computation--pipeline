@@ -130,6 +130,23 @@ def _report(
 
 
 def _persist(report: dict[str, Any], output_dir: str | Path | None) -> dict[str, Any]:
+    # Normalise through the exact JSON representation that will be persisted.
+    # This prevents tuple / non-string mapping-key coercions during JSON output
+    # from changing the data covered by the published self-digest.
+    normalised = json.loads(canonical_json(report))
+    report.clear()
+    report.update(normalised)
+    # Seal the final, fully enriched report at the single persistence boundary.
+    # Validators add Run / Inventory / Selection and evidence provenance after
+    # the base report has been assembled; this final seal ensures the published
+    # digest always covers exactly the JSON fields that consumers will read.
+    report["report_id"] = "validation-report-" + canonical_sha256({
+        key: value for key, value in report.items()
+        if key not in {"report_id", "output_report_sha256"}
+    })[:24]
+    report["output_report_sha256"] = canonical_sha256({
+        key: value for key, value in report.items() if key != "output_report_sha256"
+    })
     if output_dir is None:
         return report
     root = Path(output_dir)

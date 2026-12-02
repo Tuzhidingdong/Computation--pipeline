@@ -1551,6 +1551,8 @@ class ProjectPipeline:
         stages = self.lifecycle.stages(run_id)
         root = self._run_root(run_id)
         review_path = root / "model_review" / "model_review_package.json"
+        prebuilt_imports = self.lifecycle.prebuilt_candidate_imports(run_id)
+        prebuilt_reviews = self.lifecycle.prebuilt_candidate_reviews(run_id)
         return {
             "project_run_id": run_id, "status": self.lifecycle.run_info(run_id)["status"],
             "compilation_status": manifest.get("compilation_status"),
@@ -1565,6 +1567,14 @@ class ProjectPipeline:
             "profile_reconciliation": manifest.get("profile_reconciliation", []),
             "confirmations": manifest.get("confirmations", []),
             "model_review_package": _load_json(review_path) if review_path.is_file() else None,
+            "prebuilt_candidate_import_status": (
+                "IMPORTED_PENDING_UNAPPROVED" if prebuilt_imports else "NOT_IMPORTED"
+            ),
+            "prebuilt_candidate_review_status": (
+                "AWAITING_USER_REVIEW" if prebuilt_reviews else "NOT_AVAILABLE"
+            ),
+            "prebuilt_candidate_imports": prebuilt_imports,
+            "prebuilt_candidate_reviews": prebuilt_reviews,
             "stages": stages,
         }
 
@@ -3759,6 +3769,224 @@ class ProjectPipeline:
             raise ValueError("latest Structure Selection pointer does not match the newest append-only Selection Record")
         return {"inventory": inventory, "selection": selection, "candidate_set": candidate_set}
 
+
+    def import_existing_structure_candidate(
+        self,
+        run_id: str,
+        *,
+        source_run_id: str,
+        source_structure_path: str | Path,
+        source_validator_receipt_path: str | Path,
+        expected_source_manifest_sha256: str,
+        expected_source_inventory_sha256: str,
+        expected_source_selection_sha256: str,
+        expected_candidate_set_id: str,
+        expected_candidate_set_sha256: str,
+        candidate_id: str,
+        expected_candidate_sha256: str,
+        expected_structure_sha256: str,
+        expected_structure_size_bytes: int,
+        expected_validator_receipt_file_sha256: str,
+        target_id: str,
+    ) -> dict:
+        """Import an existing, validated structure as an immutable cross-Run reference.
+
+        This method never invokes a Builder, registers a Data_analysis Artifact,
+        marks MODEL_GENERATE/MODEL_VALIDATE complete, or grants approval/freeze.
+        The source CandidateSet/Manifest/Inventory/Selection remain Run-scoped.
+        The read-only structure and Validator receipt may be explicit external
+        files, but their embedded report/structure provenance must bind the
+        exact producer Run. Neither source file is ever modified.
+        """
+        from .scientific_planning.prebuilt_candidate_import import (
+            build_prebuilt_candidate_review,
+            prepare_prebuilt_candidate_import,
+        )
+
+        if source_run_id == run_id:
+            raise ValueError("prebuilt candidate import requires a distinct producer and consumer Run")
+        source_info = self.lifecycle.run_info(source_run_id)
+        target_info = self.lifecycle.run_info(run_id)
+        if str(source_info.get("project_id") or "") != str(target_info.get("project_id") or ""):
+            raise ValueError("prebuilt candidate import cannot cross Project identities")
+        target_stages = {item["stage"]: item for item in self.lifecycle.stages(run_id)}
+        for stage_name in (
+            "MODEL_GENERATE", "MODEL_VALIDATE", "MODEL_REVIEW",
+            "MODEL_APPROVAL", "MODEL_ARTIFACT_FREEZE",
+            "CALCULATION_PLAN", "WORKFLOW_EXECUTION",
+        ):
+            stage = target_stages.get(stage_name)
+            if stage is None or stage.get("status") != "PENDING":
+                raise RuntimeError(
+                    "prebuilt import must be attached before consumer model execution/review begins; "
+                    f"{stage_name} is {stage.get('status') if stage else 'missing'}"
+                )
+        if target_stages.get("DOCX_INGEST", {}).get("status") != "COMPLETED":
+            raise RuntimeError("consumer Run must have a completed retained source-ingest record")
+        if target_stages.get("PLAN_COMPILE", {}).get("status") not in {"COMPLETED", "BLOCKED"}:
+            raise RuntimeError("consumer Run must have a persisted Manifest from PLAN_COMPILE")
+        if target_stages.get("EVIDENCE_REVIEW", {}).get("status") not in {"COMPLETED", "BLOCKED"}:
+            raise RuntimeError("consumer Run Evidence Review must have an explicit completed or blocked state")
+
+        source_root = self._run_root(source_run_id).resolve(strict=True)
+        target_root = self._run_root(run_id).resolve(strict=True)
+        source_scope = self.validate_structure_selection(source_run_id)
+        target_scope = self.validate_structure_selection(run_id)
+        source_selection = source_scope["selection"]
+        target_selection = target_scope["selection"]
+        source_candidate_set = source_scope.get("candidate_set")
+        target_candidate_set = target_scope.get("candidate_set")
+        if not isinstance(source_candidate_set, Mapping) or not isinstance(target_candidate_set, Mapping):
+            raise ValueError("both producer and consumer must retain an official candidate-bound Selection/CandidateSet")
+        if target_selection.get("selected_target_id") != target_id:
+            raise ValueError("requested target_id is not the consumer Run's exact official Selection target")
+        source_candidate_set_path = source_root / str(source_selection.get("candidate_set_path") or "")
+        target_candidate_set_path = target_root / str(target_selection.get("candidate_set_path") or "")
+        source_manifest_path = source_root / "manifest.json"
+        target_manifest_path = target_root / "manifest.json"
+
+        import_record, structure_bytes = prepare_prebuilt_candidate_import(
+            project_id=str(target_info["project_id"]),
+            source_run_id=source_run_id,
+            target_run_id=run_id,
+            source_run_root=source_root,
+            target_run_root=target_root,
+            source_manifest_path=source_manifest_path,
+            target_manifest_path=target_manifest_path,
+            source_inventory=source_scope["inventory"],
+            source_selection=source_selection,
+            source_candidate_set=source_candidate_set,
+            target_inventory=target_scope["inventory"],
+            target_selection=target_selection,
+            target_candidate_set=target_candidate_set,
+            source_candidate_set_path=source_candidate_set_path,
+            target_candidate_set_path=target_candidate_set_path,
+            source_structure_path=source_structure_path,
+            source_validator_receipt_path=source_validator_receipt_path,
+            target_id=target_id,
+            expected_source_manifest_sha256=expected_source_manifest_sha256,
+            expected_source_inventory_sha256=expected_source_inventory_sha256,
+            expected_source_selection_sha256=expected_source_selection_sha256,
+            expected_candidate_set_id=expected_candidate_set_id,
+            expected_candidate_set_sha256=expected_candidate_set_sha256,
+            expected_candidate_id=candidate_id,
+            expected_candidate_sha256=expected_candidate_sha256,
+            expected_structure_sha256=expected_structure_sha256,
+            expected_structure_size_bytes=expected_structure_size_bytes,
+            expected_validator_receipt_file_sha256=expected_validator_receipt_file_sha256,
+        )
+
+        def safe_consumer_path(relative_value: str, label: str) -> Path:
+            relative_path = Path(relative_value)
+            if relative_path.is_absolute() or ".." in relative_path.parts:
+                raise ValueError(f"{label} must be a contained Project Run-relative path")
+            current = target_root
+            for part in relative_path.parts:
+                current = current / part
+                if current.is_symlink():
+                    raise ValueError(f"{label} and its parent directories must not be symlinks")
+            resolved = current.resolve()
+            try:
+                resolved.relative_to(target_root)
+            except ValueError as exc:
+                raise ValueError(f"{label} escapes the consumer Project Run") from exc
+            return resolved
+
+        relative_structure = str(import_record["consumer"]["imported_structure_relative_path"])
+        destination = safe_consumer_path(relative_structure, "consumer prebuilt structure")
+        try:
+            destination.relative_to(target_root)
+        except ValueError as exc:
+            raise ValueError("consumer prebuilt structure destination escapes its Project Run") from exc
+        if destination.is_symlink():
+            raise ValueError("consumer prebuilt structure destination must not be a symlink")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if destination.exists():
+            if not destination.is_file() or destination.read_bytes() != structure_bytes:
+                raise FileExistsError("consumer prebuilt structure path already contains different bytes")
+        else:
+            temporary = destination.with_name("." + destination.name + ".importing")
+            if temporary.exists() or temporary.is_symlink():
+                raise FileExistsError("consumer prebuilt structure temporary path already exists")
+            temporary.write_bytes(structure_bytes)
+            if hashlib.sha256(temporary.read_bytes()).hexdigest() != import_record["producer"]["structure"]["sha256"]:
+                temporary.unlink(missing_ok=True)
+                raise ValueError("consumer byte-identical structure copy failed SHA-256 verification")
+            temporary.replace(destination)
+            destination.chmod(0o444)
+
+        record_relative = f"prebuilt_candidate_imports/{candidate_id}/import_record.json"
+        record_path = safe_consumer_path(record_relative, "prebuilt import record")
+        record_path.parent.mkdir(parents=True, exist_ok=True)
+        serialized_record = json.dumps(import_record, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+        if record_path.is_symlink():
+            raise FileExistsError("prebuilt import record path must not be a symlink")
+        if record_path.exists():
+            if record_path.read_text(encoding="utf-8") != serialized_record:
+                raise FileExistsError("consumer import record path already contains different content")
+        else:
+            record_path.write_text(serialized_record, encoding="utf-8")
+            record_path.chmod(0o444)
+        self.lifecycle.record_prebuilt_candidate_import(run_id, candidate_id, import_record)
+
+        review_record = build_prebuilt_candidate_review(import_record)
+        review_relative = f"prebuilt_candidate_reviews/{candidate_id}.json"
+        review_path = safe_consumer_path(review_relative, "prebuilt candidate Review")
+        review_path.parent.mkdir(parents=True, exist_ok=True)
+        serialized_review = json.dumps(review_record, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+        if review_path.is_symlink():
+            raise FileExistsError("prebuilt candidate Review path must not be a symlink")
+        if review_path.exists():
+            if review_path.read_text(encoding="utf-8") != serialized_review:
+                raise FileExistsError("consumer prebuilt Review path already contains different content")
+        else:
+            review_path.write_text(serialized_review, encoding="utf-8")
+            review_path.chmod(0o444)
+        self.lifecycle.record_prebuilt_candidate_review(run_id, candidate_id, review_record)
+
+        self.store.event(run_id, None, "PREBUILT_CANDIDATE_IMPORT_REFERENCE_VERIFIED", {
+            "stage": "PREBUILT_CANDIDATE_IMPORT",
+            "status": "CONSUMER_REFERENCE_VERIFIED",
+            "import_id": import_record["import_id"],
+            "record_sha256": import_record["record_sha256"],
+            "producer_project_run_id": source_run_id,
+            "consumer_project_run_id": run_id,
+            "candidate_id": candidate_id,
+            "structure_sha256": import_record["producer"]["structure"]["sha256"],
+            "source_validator_report_id": import_record["producer"]["validator_receipt_reference"]["report_id"],
+            "model_generate_stage_unchanged": True,
+            "builder_invoked": False,
+        })
+        return {
+            "status": "IMPORTED_PENDING_UNAPPROVED",
+            "project_run_id": run_id,
+            "producer_project_run_id": source_run_id,
+            "consumer_project_run_id": run_id,
+            "import_id": import_record["import_id"],
+            "import_record_sha256": import_record["record_sha256"],
+            "review_id": review_record["review_id"],
+            "review_record_sha256": review_record["review_record_sha256"],
+            "review_status": review_record["review_status"],
+            "candidate_id": candidate_id,
+            "structure_sha256": import_record["producer"]["structure"]["sha256"],
+            "structure_size_bytes": import_record["producer"]["structure"]["size_bytes"],
+            "structure_relative_path": relative_structure,
+            "validator_report_id": import_record["producer"]["validator_receipt_reference"]["report_id"],
+            "producer_validator_status": "PASS_SOURCE_RUN_ONLY",
+            "consumer_run_validation_status": "NOT_PERFORMED",
+            "candidate_status": "PENDING_UNAPPROVED",
+            "builder_invoked": False,
+            "prebuilt_candidate_reference_registered": True,
+            "data_analysis_artifact_registered": False,
+            "artifact_registered": False,
+            "model_generate_completed": False,
+            "artifact_approval": False,
+            "scientific_approval": False,
+            "freeze": False,
+            "calculation_plan_created": False,
+            "workflow_created": False,
+        }
+
     def _single_target_structure_selection_gate(
         self, run_id: str, *, expected_model_family: str | None = None,
     ) -> dict:
@@ -3876,6 +4104,14 @@ class ProjectPipeline:
         compiler/build contract; an explicit model_specs list remains a direct
         compatibility override.
         """
+        imported_candidates = self.lifecycle.prebuilt_candidate_imports(run_id)
+        if imported_candidates:
+            imported_ids = sorted(str(item.get("candidate_id") or "") for item in imported_candidates)
+            raise RuntimeError(
+                "this Run contains pending cross-Run prebuilt candidate(s) "
+                + ", ".join(imported_ids)
+                + "; generate_models would invoke a Builder and is not the import/review route"
+            )
         manifest = self.lifecycle.manifest(run_id)
         blocking = [x for x in manifest.get("diagnostics", []) if x.get("blocks_execution")]
         config = dict(model_config or {})
@@ -5953,6 +6189,11 @@ class ProjectPipeline:
                       approval_record_path: str | Path | None = None) -> dict:
         if approved is not True:
             raise ValueError("only an explicit affirmative approval is supported; no implicit approval")
+        if self.lifecycle.prebuilt_candidate_import(run_id, candidate_id) is not None:
+            raise RuntimeError(
+                "cross-Run prebuilt candidate remains pending/unapproved: its producer Validator receipt "
+                "is a source-Run reference, not consumer-Run MODEL_VALIDATE evidence"
+            )
         stage = self.lifecycle.stage(run_id, "MODEL_APPROVAL")
         if stage["status"] != "AWAITING_APPROVAL":
             raise RuntimeError("project is not awaiting explicit model approval")
@@ -7214,6 +7455,8 @@ class ProjectPipeline:
         stages = self.lifecycle.stages(run_id)
         cp2k_path = self._run_root(run_id) / "cp2k_input_preparation.json"
         cp2k_preparation = _load_json(cp2k_path) if cp2k_path.is_file() else None
+        prebuilt_imports = self.lifecycle.prebuilt_candidate_imports(run_id)
+        prebuilt_reviews = self.lifecycle.prebuilt_candidate_reviews(run_id)
         return {
             "project_run_id": run_id, "project_id": info["project_id"], "status": info["status"],
             "compilation_status": info["manifest"].get("compilation_status"),
@@ -7227,6 +7470,14 @@ class ProjectPipeline:
             "workflow_run_id": next((x["outputs"].get("workflow_run_id") for x in stages
                                      if x["outputs"].get("workflow_run_id")), None),
             "cp2k_input_preparation": cp2k_preparation,
+            "prebuilt_candidate_import_status": (
+                "IMPORTED_PENDING_UNAPPROVED" if prebuilt_imports else "NOT_IMPORTED"
+            ),
+            "prebuilt_candidate_review_status": (
+                "AWAITING_USER_REVIEW" if prebuilt_reviews else "NOT_AVAILABLE"
+            ),
+            "prebuilt_candidate_imports": prebuilt_imports,
+            "prebuilt_candidate_reviews": prebuilt_reviews,
         }
 
     def report(self, run_id: str, *, write: bool = True) -> dict:
