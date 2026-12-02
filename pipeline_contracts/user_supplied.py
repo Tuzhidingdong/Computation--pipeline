@@ -1198,12 +1198,12 @@ def build_real_cp2k_input_linter(
                 raise UserSuppliedPackageError("target CP2K version preflight did not pass")
 
             hpc = remote_identity["hpc"]
-            if supplied_root is None:
+            root_for_files = supplied_root
+            if root_for_files is None:
                 common = Path(os.path.commonpath([str(deck), *(str(x) for x in dependency_paths)]))
-                supplied_root = common if common.is_dir() else common.parent
-                supplied_root = supplied_root.resolve(strict=True)
+                root_for_files = (common if common.is_dir() else common.parent).resolve(strict=True)
             try:
-                deck_relative = deck.relative_to(supplied_root).as_posix()
+                deck_relative = deck.relative_to(root_for_files).as_posix()
                 local_file_items = [{"path": str(deck), "name": deck_relative}]
                 artifact_refs = [ArtifactRef(
                     artifact_id="USER-SUPPLIED-LINT-" + sha256_file(deck)[:20],
@@ -1212,7 +1212,7 @@ def build_real_cp2k_input_linter(
                 seen_dependencies = set()
                 for dependency in dependency_paths:
                     source = Path(dependency).resolve(strict=True)
-                    relative = source.relative_to(supplied_root).as_posix()
+                    relative = source.relative_to(root_for_files).as_posix()
                     if relative == deck_relative or relative in seen_dependencies:
                         continue
                     seen_dependencies.add(relative)
