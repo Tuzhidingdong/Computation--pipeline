@@ -906,6 +906,11 @@ def build_structure_inventory(
                     f"secondary target claim {target_id}:{field_path} does not resolve to its custody-matched EvidenceRef"
                 )
         secondary_bindings_by_target.setdefault(target_id, []).append(dict(raw_binding))
+    supported_claim_keys = {
+        (str(item.get("target_id")), str(item.get("field_path")))
+        for values in secondary_bindings_by_target.values()
+        for item in values if item.get("status") == "SUPPORTED"
+    }
 
     # Attach Task 1 projection records without treating Profile data as DOCX evidence.
     task1_records = []
@@ -971,7 +976,9 @@ def build_structure_inventory(
                     "source_sha256": str(claim_binding["artifact_sha256"]).lower(),
                     "evidence_ids": list(claim_binding["evidence_ids"]),
                 })
-            else:
+            elif (
+                target_id, str(claim_binding.get("field_path") or "")
+            ) not in supported_claim_keys:
                 missing_claims.append(deepcopy(claim_binding))
         if target_claim_bindings:
             target["secondary_document_claim_bindings"] = deepcopy(target_claim_bindings)
