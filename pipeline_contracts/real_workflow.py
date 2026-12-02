@@ -1121,6 +1121,266 @@ class RealCP2KWorkflowAdapter:
             )
 
 
+class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
+    """Execute immutable user-authored decks through the existing guarded CP2K/HPC adapter.
+
+    This adapter intentionally skips only the Pipeline model-builder and input-generator
+    path. It retains the existing runtime configuration validator, Skill Slurm backend,
+    submission lock/intent/job-id recovery, output hash checks and CP2K output validator.
+    """
+
+    def __init__(self, plan: Any, project_root: str | Path,
+                 runtime_config: Mapping[str, Any] | str | Path, **injections: Any):
+        from .user_supplied import canonical_sha256
+
+        original = load_runtime_config(runtime_config) if isinstance(runtime_config, (str, Path)) else dict(runtime_config)
+        if str((getattr(plan, "metadata", {}) or {}).get("source_kind") or "") != "USER_SUPPLIED":
+            raise RealWorkflowUnavailable("USER_SUPPLIED adapter requires an explicitly tagged user package plan")
+        dependencies = list((getattr(plan, "metadata", {}) or {}).get("dependencies") or [])
+        by_role = {str(item.get("role")): item for item in dependencies if isinstance(item, Mapping)}
+        if set(by_role) != {"basis", "potential"}:
+            raise RealWorkflowUnavailable("USER_SUPPLIED plan must bind explicit BASIS and POTENTIAL dependencies")
+        configured = dict(original)
+        input_files = dict(configured.get("input_files") or {})
+        for role in ("basis", "potential"):
+            value = by_role[role]
+            path = Path(str(value.get("path") or "")).expanduser()
+            if path.is_symlink() or not path.is_file() or _sha(path) != str(value.get("sha256") or ""):
+                raise RealWorkflowUnavailable(f"USER_SUPPLIED {role} dependency is unavailable or its SHA-256 changed")
+            input_files[role] = str(path.resolve(strict=True))
+        configured["input_files"] = input_files
+        super().__init__(plan, project_root, configured, **injections)
+        self._user_supplied_runtime = original
+        self._user_supplied_runtime_digest = canonical_sha256(original)
+        self._user_supplied_package = None
+        self._prepared_execution = True
+
+    def _verify_user_supplied_handoff(self, task: Mapping[str, Any], handoff: Mapping[str, Any]) -> dict[str, Any]:
+        import json
+        from .user_supplied import UserSuppliedPackage, canonical_sha256, sha256_file
+        from .models import ArtifactRef
+
+        value = dict(handoff)
+        supplied_digest = value.pop("handoff_digest", None)
+        if supplied_digest != canonical_sha256(value):
+            raise RealWorkflowUnavailable("USER_SUPPLIED handoff digest is invalid")
+        if value.get("schema_version") != "1.0.0" or value.get("source_kind") != "USER_SUPPLIED":
+            raise RealWorkflowUnavailable("USER_SUPPLIED handoff schema/source marker is invalid")
+        package_path = Path(str(value.get("package_path") or "")).expanduser()
+        if package_path.is_symlink():
+            raise RealWorkflowUnavailable("USER_SUPPLIED package root must not be a symlink")
+        package = UserSuppliedPackage(package_path)
+        if package.package_path.name != value.get("package_id") or package.package_digest != value.get("package_digest"):
+            raise RealWorkflowUnavailable("USER_SUPPLIED package identity/digest differs from its workflow handoff")
+        if package.manifest.get("project_id") != value.get("project_id") or package.manifest.get("run_id") != value.get("project_run_id"):
+            raise RealWorkflowUnavailable("USER_SUPPLIED project/Run binding differs from the immutable package manifest")
+        if value.get("runtime_config_sha256") != self._user_supplied_runtime_digest:
+            raise RealWorkflowUnavailable("USER_SUPPLIED execution authorization is stale for the runtime configuration")
+        if value.get("backend_id") != self.backend_id:
+            raise RealWorkflowUnavailable("USER_SUPPLIED execution backend differs from its confirmed authorization")
+        resource_profile = str(self.plan.execution.get("resources", {}).get("profile") or "")
+        if value.get("resource_profile") != resource_profile:
+            raise RealWorkflowUnavailable("USER_SUPPLIED resource profile differs from its confirmed authorization")
+        if value.get("cp2k_version") != str(task.get("tool_version") or ""):
+            raise RealWorkflowUnavailable("USER_SUPPLIED CP2K version differs from the task's declared target")
+        if value.get("case_id") != str(task.get("stage_id") or ""):
+            raise RealWorkflowUnavailable("USER_SUPPLIED case/task identity mismatch")
+        parameters = dict(task.get("parameters") or {})
+        if parameters.get("source_kind") != "USER_SUPPLIED" or parameters.get("package_digest") != package.package_digest:
+            raise RealWorkflowUnavailable("Workflow task does not preserve USER_SUPPLIED package lineage")
+        if parameters.get("deck_sha256") != value.get("deck_sha256"):
+            raise RealWorkflowUnavailable("USER_SUPPLIED deck SHA differs from the persisted Workflow task")
+
+        report_digest = str(value.get("validation_report_digest") or "")
+        if len(report_digest) != 64:
+            raise RealWorkflowUnavailable("USER_SUPPLIED validation report digest is invalid")
+        report_path = package.package_path / "validation_reports" / (report_digest + ".json")
+        authorization_path = package.package_path / "authorizations" / (str(value.get("authorization_id") or "") + ".json")
+        for path, root in ((report_path, package.package_path / "validation_reports"),
+                           (authorization_path, package.package_path / "authorizations")):
+            if path.is_symlink() or not path.is_file():
+                raise RealWorkflowUnavailable("USER_SUPPLIED authorization/report evidence is missing or symlinked")
+            try:
+                path.resolve(strict=True).relative_to(root.resolve(strict=True))
+            except ValueError as exc:
+                raise RealWorkflowUnavailable("USER_SUPPLIED authorization/report evidence escapes its package") from exc
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        authorization = json.loads(authorization_path.read_text(encoding="utf-8"))
+        if report.get("report_digest") != report_digest or report.get("status") != "READY_FOR_USER_CONFIRMATION":
+            raise RealWorkflowUnavailable("USER_SUPPLIED technical validation report is invalid or blocked")
+        if authorization.get("authorization_id") != value.get("authorization_id") or authorization.get("authorization_digest") != value.get("authorization_digest"):
+            raise RealWorkflowUnavailable("USER_SUPPLIED execution authorization record identity/digest mismatch")
+        package.verify_execution_authorization(
+            authorization, runtime_config=self._user_supplied_runtime, report=report,
+        )
+        cases = {str(item.get("case_id")): item for item in report.get("cases", [])}
+        case = cases.get(str(value.get("case_id")))
+        if not case or case.get("deck_sha256") != value.get("deck_sha256"):
+            raise RealWorkflowUnavailable("USER_SUPPLIED case is not present in its confirmed validation report")
+        if case.get("run_type") != parameters.get("run_type"):
+            raise RealWorkflowUnavailable("USER_SUPPLIED RUN_TYPE differs from the confirmed deck")
+        if case.get("status") != "READY_FOR_USER_CONFIRMATION":
+            raise RealWorkflowUnavailable("USER_SUPPLIED case did not reach READY_FOR_USER_CONFIRMATION")
+
+        structure_rel = str(value.get("structure_path") or "")
+        deck_rel = str(value.get("deck_path") or "")
+        if structure_rel != package.manifest.get("structure_path") or deck_rel != case.get("deck_path"):
+            raise RealWorkflowUnavailable("USER_SUPPLIED structure/deck paths differ from the immutable package")
+        structure_path = package.package_path.joinpath(*Path(structure_rel).parts).resolve(strict=True)
+        deck_path = package.package_path.joinpath(*Path(deck_rel).parts).resolve(strict=True)
+        if sha256_file(structure_path) != value.get("structure_sha256") or sha256_file(deck_path) != value.get("deck_sha256"):
+            raise RealWorkflowUnavailable("USER_SUPPLIED structure or deck bytes changed after confirmation")
+
+        structure_id = str(value.get("structure_artifact_id") or "")
+        deck_id = str(value.get("deck_artifact_id") or "")
+        if not structure_id or not deck_id:
+            raise RealWorkflowUnavailable("USER_SUPPLIED structure and deck must have official Data_analysis Artifact IDs")
+        structure_ref = ArtifactRef(artifact_id=structure_id, sha256=value["structure_sha256"], source_system="Data_analysis")
+        deck_ref = ArtifactRef(artifact_id=deck_id, sha256=value["deck_sha256"], format_id="cp2k_input", source_system="Data_analysis")
+        structure_artifact_path = self.da.resolve_artifact_path(structure_ref)
+        deck_artifact_path = self.da.resolve_artifact_path(deck_ref)
+        if _sha(Path(structure_artifact_path)) != value["structure_sha256"] or _sha(Path(deck_artifact_path)) != value["deck_sha256"]:
+            raise RealWorkflowUnavailable("Data_analysis structure/deck Artifact bytes differ from the confirmed user files")
+
+        dependencies = []
+        case_deps = {str(item["path"]): item for item in case.get("dependencies", [])}
+        handoff_deps = list(value.get("dependencies") or [])
+        if {str(x.get("path")) for x in handoff_deps} != set(case_deps):
+            raise RealWorkflowUnavailable("USER_SUPPLIED dependency list differs from the confirmed dependency closure")
+        for dependency in handoff_deps:
+            relative = str(dependency.get("path") or "")
+            observed = case_deps.get(relative)
+            if not observed or observed.get("sha256") != dependency.get("sha256"):
+                raise RealWorkflowUnavailable(f"USER_SUPPLIED dependency SHA differs from technical report: {relative}")
+            artifact_id = str(dependency.get("artifact_id") or "")
+            if not artifact_id:
+                raise RealWorkflowUnavailable(f"USER_SUPPLIED dependency has no official Artifact ID: {relative}")
+            path = package.package_path.joinpath(*Path(relative).parts).resolve(strict=True)
+            if path.is_symlink() or _sha(path) != str(dependency["sha256"]):
+                raise RealWorkflowUnavailable(f"USER_SUPPLIED dependency bytes changed: {relative}")
+            reference = ArtifactRef(artifact_id=artifact_id, sha256=dependency["sha256"], source_system="Data_analysis")
+            registered = Path(self.da.resolve_artifact_path(reference)).resolve(strict=True)
+            if _sha(registered) != dependency["sha256"]:
+                raise RealWorkflowUnavailable(f"Data_analysis dependency Artifact differs from package: {relative}")
+            dependencies.append({"path": relative, "path_object": path, "artifact_id": artifact_id,
+                                 "sha256": dependency["sha256"], "registered_path": registered})
+        self._user_supplied_package = package
+        return {
+            "package": package, "report": report, "authorization": authorization,
+            "structure_path": Path(structure_path), "deck_path": Path(deck_path),
+            "structure_ref": structure_ref, "deck_ref": deck_ref,
+            "structure_artifact_path": Path(structure_artifact_path),
+            "deck_artifact_path": Path(deck_artifact_path), "dependencies": dependencies,
+            "case": case,
+        }
+
+    def preflight_user_supplied(self, task: Mapping[str, Any], handoff: Mapping[str, Any]) -> Mapping[str, Any]:
+        try:
+            self._verify_user_supplied_handoff(task, handoff)
+            self._prepared_execution = True
+            base = self.preflight(task)
+            if not base.get("ready"):
+                return base
+            return {**dict(base), "status": "USER_SUPPLIED_TECHNICAL_PREFLIGHT_PASSED",
+                    "source_kind": "USER_SUPPLIED", "scientific_review": "NOT_ASSESSED",
+                    "scientific_approval": "NOT_CLAIMED"}
+        except Exception as exc:
+            return {"ready": False, "status": "BLOCKED", "reason": f"{type(exc).__name__}: {exc}"}
+
+    def execute_user_supplied(
+        self, task: Mapping[str, Any], handoff: Mapping[str, Any],
+        existing_job_id: str | None = None, *,
+        runtime_state: Mapping[str, Any] | None = None,
+        on_submission_intent: Callable[[Mapping[str, Any]], None] | None = None,
+        on_job_submitted: Callable[[str, Mapping[str, Any]], None] | None = None,
+    ) -> ExecutionResult:
+        state = dict(runtime_state or {})
+        persisted = state.get("user_supplied_input_handoff")
+        if persisted is not None and dict(persisted) != dict(handoff):
+            return ExecutionResult("FAILED_PERMANENT", job_id=existing_job_id,
+                diagnostics=("persisted USER_SUPPLIED handoff differs from the explicit task handoff",),
+                execution_mode="real")
+        state["user_supplied_input_handoff"] = dict(handoff)
+        return self.execute(task, existing_job_id=existing_job_id, runtime_state=state,
+                            on_submission_intent=on_submission_intent, on_job_submitted=on_job_submitted)
+
+    def _prepare_task(self, task: Mapping[str, Any], runtime_state: Mapping[str, Any] | None) -> dict[str, Any]:
+        handoff = dict(runtime_state or {}).get("user_supplied_input_handoff")
+        if handoff is None:
+            return super()._prepare_task(task, runtime_state)
+        verified = self._verify_user_supplied_handoff(task, handoff)
+        case = verified["case"]
+        stage = self._stage_spec(task)
+        input_name = str(handoff["deck_path"])
+        output_files = dict(stage.get("output_files") or {})
+        output_files.setdefault("cp2k_output", "cp2k.out")
+        output_files.setdefault("slurm_stdout", "wcl-JOB_ID.out" if self.backend_id == "beilong" else "slurm-JOB_ID.out")
+        output_files.setdefault("slurm_stderr", "wcl-JOB_ID.err" if self.backend_id == "beilong" else "slurm-JOB_ID.err")
+        if task["operation"] == "cp2k.geo_opt":
+            output_files.setdefault("optimized_structure", "optimized_structure.xyz")
+        local_files = [{"path": str(verified["deck_path"]), "name": input_name}]
+        registered_inputs = [
+            {"artifact_id": verified["structure_ref"].artifact_id, "sha256": verified["structure_ref"].sha256,
+             "uri": verified["structure_ref"].uri, "format_id": None},
+            {"artifact_id": verified["deck_ref"].artifact_id, "sha256": verified["deck_ref"].sha256,
+             "uri": verified["deck_ref"].uri, "format_id": "cp2k_input"},
+        ]
+        for dependency in verified["dependencies"]:
+            local_files.append({"path": str(dependency["path_object"]), "name": dependency["path"]})
+            registered_inputs.append({
+                "artifact_id": dependency["artifact_id"], "sha256": dependency["sha256"],
+                "uri": dependency["registered_path"].as_uri(), "format_id": None,
+            })
+        script_name = "job.slurm"
+        script_path = self.active_project_root / ".pipeline" / "staging" / str(task["task_id"]) / script_name
+        runtime_files = dict(self.runtime.get("input_files") or {})
+        cp2k_data_dir = "__WORKDIR__" if runtime_files.get("basis") else None
+        if self.backend_id == "beilong":
+            profile = self.backend_config
+            header = Path(str(profile["privacy_header_template"])).read_text(encoding="utf-8")
+            script = render_beilong_cp2k_script(
+                header, allowed_workspace_root=str(profile["allowed_workspace_root"]),
+                remote_workdir=str((runtime_state or {}).get("remote_workdir") or self.hpc._new_remote_workdir(str(task["task_id"]))),
+                resources=self.resources, module_init_path=str(profile["module_init_path"]),
+                input_name=input_name, output_name=str(output_files["cp2k_output"]),
+                cp2k_executable=str(profile.get("cp2k_executable", "cp2k.psmp")),
+                cp2k_data_dir=cp2k_data_dir,
+            )
+        else:
+            template = Path(str(self.backend_config["slurm_template"])).read_text(encoding="utf-8")
+            script = render_ucas_cp2k_script(
+                template, resources=self.resources, input_name=input_name,
+                output_name=str(output_files["cp2k_output"]), cp2k_data_dir=cp2k_data_dir,
+            )
+        script_bytes = script.encode("utf-8")
+        script_path.parent.mkdir(parents=True, exist_ok=True)
+        if script_path.is_symlink():
+            raise RealWorkflowUnavailable("refusing a symlink USER_SUPPLIED job script")
+        if script_path.exists():
+            if not script_path.is_file() or _sha(script_path).lower() != hashlib.sha256(script_bytes).hexdigest():
+                raise RealWorkflowUnavailable("existing USER_SUPPLIED job script differs from confirmed runtime")
+        else:
+            _atomic_new_file(script_path, script_bytes)
+        local_files.append({"path": str(script_path.resolve(strict=True)), "name": script_name})
+        data = {
+            "structure_artifact_id": verified["structure_ref"].artifact_id,
+            "structure_sha256": verified["structure_ref"].sha256,
+            "cp2k_input_artifact_id": verified["deck_ref"].artifact_id,
+            "cp2k_input_sha256": verified["deck_ref"].sha256,
+            "registered_input_artifacts": registered_inputs,
+            "local_files": local_files, "output_files": output_files,
+            "input_filename": input_name, "job_script_name": script_name,
+            "job_script_sha256": hashlib.sha256(script_bytes).hexdigest(),
+            "resources": self.resources,
+            "python_executable": self.runtime.get("python_executable") or sys.executable,
+            "run_type": str(case["run_type"]).upper(),
+            "source_kind": "USER_SUPPLIED",
+            "user_supplied_input_handoff": dict(handoff),
+        }
+        self._prepared[str(task["task_id"])] = data
+        return data
+
+
 class UnavailableWorkflowAdapter:
     execution_mode = "real"
 
