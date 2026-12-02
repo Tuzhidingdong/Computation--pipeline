@@ -378,7 +378,7 @@ def test_owner_can_supply_registered_builder_parameter_via_verified_lifecycle_re
             owner_authority="PROJECT_OWNER",
             authorization_ref="SYNTHETIC_TEST_PARAMETER_AUTHORIZATION_REQUEST",
             rationale="SYNTHETIC_TEST explicit Owner-supplied molecular representation.",
-            source_evidence_ids=[evidence["evidence_id"]],
+            source_evidence_ids=[],
             owner_authorizer=_authorized,
         )
 
@@ -396,6 +396,10 @@ def test_owner_can_supply_registered_builder_parameter_via_verified_lifecycle_re
         assert decision["owner_identity"] == "SYNTHETIC_TEST_OWNER"
         assert decision["owner_authority"] == "PROJECT_OWNER"
         assert decision["target_id"] == TARGET
+        assert decision["project_id"] == PROJECT
+        assert decision["project_run_id"] == run_id
+        assert decision["source_evidence_refs"] == []
+        assert decision["approval_ref"]["sha256"] == stored["record_sha256"]
         assert decision["applicable_scope"].find(run_id) >= 0
 
         planning_input = {
@@ -467,6 +471,9 @@ def test_owner_can_supply_registered_builder_parameter_via_verified_lifecycle_re
         assert stored_decision["owner_identity"] == "SYNTHETIC_TEST_OWNER"
         assert stored_decision["owner_authority"] == "PROJECT_OWNER"
         assert stored_decision["target_id"] == TARGET
+        assert stored_decision["project_id"] == PROJECT
+        assert stored_decision["project_run_id"] == run_id
+        assert stored_decision["source_evidence_refs"] == []
     finally:
         pipeline.close()
 
