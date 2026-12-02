@@ -782,6 +782,7 @@ def main(argv=None):
                         "schema_version": "structure_input/1.0.0",
                         "source_type": "USER_SUPPLIED",
                         "source_path": str(structure_source),
+                        "expected_sha256": report["structure"]["sha256"],
                         "original_filename": structure_source.name,
                         "project_id": package.manifest["project_id"],
                         "project_run_id": package.manifest["run_id"],
