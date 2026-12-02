@@ -330,6 +330,7 @@ class ScientificContextStoreTests(unittest.TestCase):
             "trust_level": "OWNER",
             "confirmation_status": "CONFIRMED",
             "dependencies": {"manifest_sha256": "c" * 64},
+            "dependency_summary": "forged dependency summary",
             "generated_by": "trusted-importer",
             "stage": "MANIFEST_INGEST",
         }
