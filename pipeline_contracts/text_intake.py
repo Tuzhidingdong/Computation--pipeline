@@ -409,7 +409,7 @@ def _evaluate_typed_next_step_policy(
     adapter: Callable[..., Any], *, planner_result: Mapping[str, Any],
     planning_input: Mapping[str, Any], profile: Mapping[str, Any] | None,
     project_id: str, project_run_id: str, target_id: str | None,
-    request_mode: str,
+    request_mode: str, profile_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Bridge a Project-owned workflow-plan adapter to the shared #284 policy API."""
     from .scientific_planning.next_step_policy import (
@@ -583,7 +583,9 @@ def _evaluate_typed_next_step_policy(
         "policy_decision": decision.to_dict(),
         "scoped_planner_result": scoped_planner_result,
         "scoped_planning_input": scoped_planning_input,
-        "scoped_profile": scoped_profile, "scope_reason": scoped.reason,
+        "scoped_profile": scoped_profile,
+        "original_profile_sha256": profile_sha256,
+        "scope_reason": scoped.reason,
     }
 
 
@@ -774,13 +776,16 @@ def _profile_digest(profile_result: Mapping[str, Any]) -> str | None:
     return None
 
 
-def _evaluate_information_gap_loop(loop, *, project_id, run_id, planning_input, planner_result, profile_result):
+def _evaluate_information_gap_loop(
+    loop, *, project_id, run_id, planning_input, planner_result, profile_result,
+    profile_sha256_override=None,
+):
     """Use #257 to classify/reconcile current Planner gaps without copying answers."""
     if str(profile_result.get("status") or "").upper() != "FOUND":
         return None, []
     profile = profile_result.get("profile")
-    profile_sha = _profile_digest(profile_result)
-    if not isinstance(profile, Mapping) or profile_sha is None:
+    profile_sha = profile_sha256_override or _profile_digest(profile_result)
+    if not isinstance(profile, Mapping) or not isinstance(profile_sha, str) or not _SHA256_RE.fullmatch(profile_sha):
         return None, [{
             "code": "PROJECT_PROFILE_INVALID",
             "message": "Information-gap evaluation requires the resolver's verified Profile and canonical profile_ref digest.",
@@ -1385,6 +1390,7 @@ def _process_text_run(
                         project_run_id=policy_kwargs["project_run_id"],
                         target_id=policy_kwargs["target_id"],
                         request_mode=request_mode,
+                        profile_sha256=policy_kwargs["profile_sha256"],
                     )
                 if not isinstance(information_gap_policy_result, Mapping):
                     raise TypeError("next-step policy did not return a mapping")
@@ -1407,6 +1413,7 @@ def _process_text_run(
                         resolved_gap_loop, project_id=run["project_id"], run_id=run_id,
                         planning_input=planning_input_for_gap_loop, planner_result=scoped_planner_result,
                         profile_result=scoped_profile_result,
+                        profile_sha256_override=information_gap_policy_result.get("original_profile_sha256"),
                     )
                     blockers.extend(information_gap_blockers)
                 elif policy_status not in {"READY_TO_EXECUTE_NEXT_STEP", "BLOCKED_CAPABILITY", "BLOCKED_TECHNICAL"}:
