@@ -50,5 +50,6 @@
   "applicability_status": "VERIFIED_FOR_SCOPE",
   "execution_status": "AVAILABLE",
   "entrypoint": "pipeline_contracts.model_plugins.structure.testing.synthetic_mixed_builder:build_synthetic_mixed_pair",
-  "description": "Synthetic two-atom Ni-Co pair used only to test composition-neutral Builder resolution and execution; not a scientific model."
+  "description": "Synthetic two-atom Ni-Co pair used only to test composition-neutral Builder resolution and execution; not a scientific model.",
+  "output_format": "extxyz"
 }
