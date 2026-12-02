@@ -550,8 +550,15 @@ def _classify_analysis(result: Any) -> tuple[str, tuple[IntakeBlocker, ...]]:
 class ProjectResultIntakeService:
     """Register/resolve one result and hand it to the existing Data_analysis path."""
 
-    def __init__(self, *, api: Any | None = None, allow_unpinned_api_for_tests: bool = False):
+    def __init__(
+        self,
+        *,
+        api: Any | None = None,
+        workflow_store: Any | None = None,
+        allow_unpinned_api_for_tests: bool = False,
+    ):
         self._injected_api = api
+        self._workflow_store = workflow_store
         self._allow_unpinned_api_for_tests = allow_unpinned_api_for_tests
 
     def _load_api(self) -> Any:
@@ -572,7 +579,7 @@ class ProjectResultIntakeService:
         return api
 
     def _resolve_existing(self, api: Any, root: Path, request: ProjectResultIntakeRequest):
-        return _verify_artifact(
+        artifact, record, read_back = _verify_artifact(
             api, root, str(request.artifact_id),
             expected_sha256=request.expected_sha256,
             expected_format_id=request.format_id,
@@ -580,6 +587,22 @@ class ProjectResultIntakeService:
             expected_project_id=request.project_id,
             expected_project_run_id=request.project_run_id,
         )
+        recorded_marker = record.get("received_from")
+        marker_prefix = f"{RESULT_INTAKE_CONTRACT_ID}/{RESULT_INTAKE_CONTRACT_VERSION};key="
+        if isinstance(recorded_marker, str) and recorded_marker.startswith(marker_prefix):
+            expected_marker = _idempotency_marker(
+                source_sha256=str(artifact.sha256),
+                source_type=request.source_type,
+                format_id=request.format_id,
+                project_id=request.project_id,
+                project_run_id=request.project_run_id,
+            )
+            if recorded_marker != expected_marker:
+                raise _IntakeError(
+                    "input", "ARTIFACT_INTAKE_SCOPE_MISMATCH",
+                    "Artifact was previously imported under a different declared format or Project/Run scope",
+                )
+        return artifact, record, read_back
 
     def _register_local(self, api: Any, root: Path, request: ProjectResultIntakeRequest):
         source, original_sha, original_size = _safe_local_source(str(request.input_path))
@@ -660,27 +683,86 @@ class ProjectResultIntakeService:
         result = PipelineRunner(data_analysis_adapter=adapter).run(manifest)
         return result, candidates, operations
 
-    def _run_job_analysis(self, api: Any, root: Path, request: ProjectResultIntakeRequest, artifact: ArtifactRef, analysis_task_id: str):
+    def _run_job_analysis(
+        self,
+        api: Any,
+        root: Path,
+        request: ProjectResultIntakeRequest,
+        artifact: ArtifactRef,
+        analysis_task_id: str,
+    ):
         context = dict(request.job_context or {})
-        required = ("job_reference", "job_artifacts", "job_artifact_manifest_sha256", "producer_provenance")
-        missing = [key for key in required if key not in context]
-        if missing:
-            raise _IntakeError("input", "JOB_ANALYSIS_CONTEXT_INCOMPLETE", "job-scoped result intake requires the complete #176 context: " + ", ".join(missing))
-        reference = context.get("job_reference")
-        members = context.get("job_artifacts")
-        if not isinstance(reference, Mapping) or not isinstance(members, list):
-            raise _IntakeError("input", "JOB_ANALYSIS_CONTEXT_INVALID", "job_reference must be an object and job_artifacts must be a complete list")
+        job_record_id = context.get("job_record_id")
+        if not isinstance(job_record_id, str) or not job_record_id.strip():
+            raise _IntakeError(
+                "input", "JOB_RECORD_ID_REQUIRED",
+                "job-scoped intake must reference an existing persisted #176 job_record_id",
+            )
+        store = self._workflow_store
+        if store is None or not callable(getattr(store, "get_job_record", None)):
+            raise _IntakeError(
+                "capability", "JOB_RECORD_STORE_UNAVAILABLE",
+                "job-scoped intake requires the existing WorkflowStore.get_job_record() API; a caller-supplied Job manifest is not accepted as proof of a JobRecord",
+            )
+        try:
+            job_record = store.get_job_record(job_record_id)
+        except KeyError as exc:
+            raise _IntakeError("input", "JOB_RECORD_NOT_FOUND", f"persisted JobRecord {job_record_id!r} does not exist") from exc
+        except Exception as exc:
+            raise _IntakeError("environment", "JOB_RECORD_LOOKUP_FAILED", f"WorkflowStore JobRecord lookup failed: {type(exc).__name__}: {exc}") from exc
+        if not isinstance(job_record, Mapping) or job_record.get("job_record_id") != job_record_id:
+            raise _IntakeError("input", "JOB_RECORD_ID_MISMATCH", "WorkflowStore returned a different or malformed JobRecord")
+        if (
+            job_record.get("manifest_frozen") not in (1, True)
+            or job_record.get("manifest_ready") is not True
+            or job_record.get("job_record_ready") is not True
+        ):
+            raise _IntakeError(
+                "input", "JOB_RECORD_NOT_READY",
+                "the existing JobRecord does not have a frozen complete manifest and complete producer provenance",
+            )
+        manifest_record = job_record.get("manifest")
+        members = job_record.get("job_artifacts")
+        provenance = job_record.get("provenance")
+        if (
+            not isinstance(manifest_record, Mapping)
+            or manifest_record.get("schema_version") != "1.0.0"
+            or not isinstance(members, list)
+            or not isinstance(provenance, Mapping)
+        ):
+            raise _IntakeError("input", "JOB_RECORD_MANIFEST_INVALID", "persisted JobRecord does not expose its canonical manifest and producer provenance")
+        reference = manifest_record.get("job_reference")
+        if not isinstance(reference, Mapping):
+            raise _IntakeError("input", "JOB_RECORD_REFERENCE_INVALID", "persisted JobRecord manifest has no canonical job_reference")
+        record_identity = {
+            "job_record_id": job_record.get("job_record_id"),
+            "scheduler_job_id": job_record.get("scheduler_job_id"),
+            "workflow_run_id": job_record.get("workflow_run_id"),
+            "project_run_id": job_record.get("project_run_id"),
+            "task_id": job_record.get("task_id"),
+            "stage_id": job_record.get("stage_id"),
+            "backend_id": job_record.get("backend_id"),
+        }
+        if dict(reference) != record_identity:
+            raise _IntakeError("input", "JOB_RECORD_REFERENCE_MISMATCH", "persisted JobRecord identity differs from its canonical manifest reference")
+        if request.project_run_id is None or reference.get("project_run_id") != request.project_run_id:
+            raise _IntakeError("input", "CROSS_RUN_ANALYSIS_CONTEXT", "persisted JobRecord belongs to a different or unspecified Project Run")
+        if request.task_id is not None and request.task_id != reference.get("task_id"):
+            raise _IntakeError("input", "JOB_CONTEXT_TASK_MISMATCH", "requested Task identity differs from the persisted JobRecord")
+        if manifest_record.get("artifacts") != members:
+            raise _IntakeError("input", "JOB_RECORD_MANIFEST_MEMBERSHIP_MISMATCH", "WorkflowStore JobRecord members differ from its canonical manifest")
         selected_ids = context.get("selected_input_artifact_ids") or [artifact.artifact_id]
         if not isinstance(selected_ids, list) or artifact.artifact_id not in selected_ids:
             raise _IntakeError("input", "JOB_ANALYSIS_SELECTION_INVALID", "the imported result Artifact must be included in selected_input_artifact_ids")
         try:
-            manifest, digest = build_job_artifact_manifest(reference, members, selected_input_artifact_ids=selected_ids)
+            manifest, digest = build_job_artifact_manifest(
+                reference, members, selected_input_artifact_ids=selected_ids,
+            )
         except Exception as exc:
-            raise _IntakeError("input", "JOB_ANALYSIS_MANIFEST_INVALID", f"same-Job Artifact Manifest rejected: {type(exc).__name__}: {exc}") from exc
-        if str(context.get("job_artifact_manifest_sha256") or "").lower() != digest:
-            raise _IntakeError("input", "JOB_ANALYSIS_MANIFEST_SHA_MISMATCH", "supplied Job Artifact Manifest digest is not canonical")
-        if request.project_run_id is not None and manifest["job_reference"]["project_run_id"] != request.project_run_id:
-            raise _IntakeError("input", "CROSS_RUN_ANALYSIS_CONTEXT", "Job Record belongs to a different Project Run")
+            raise _IntakeError("input", "JOB_ANALYSIS_MANIFEST_INVALID", f"persisted same-Job Artifact Manifest rejected: {type(exc).__name__}: {exc}") from exc
+        stored_digest = str(job_record.get("job_artifact_manifest_sha256") or "").lower()
+        if stored_digest != digest or str(manifest_record.get("job_artifact_manifest_sha256") or digest).lower() != digest:
+            raise _IntakeError("input", "JOB_ANALYSIS_MANIFEST_SHA_MISMATCH", "persisted JobRecord Manifest digest is not canonical")
         refs_by_id: dict[str, ArtifactRef] = {}
         member_by_id = {item["artifact_id"]: item for item in manifest["artifacts"]}
         for member in manifest["artifacts"]:
@@ -692,9 +774,9 @@ class ProjectResultIntakeService:
                 manifest_member=member,
             )
             refs_by_id[ref.artifact_id] = ref
-        selected_refs = tuple(refs_by_id[item] for item in selected_ids)
         if artifact.artifact_id not in member_by_id:
             raise _IntakeError("input", "JOB_ANALYSIS_SELECTION_INVALID", "result Artifact is not a member of the complete same-Job manifest")
+        selected_refs = tuple(refs_by_id[item] for item in selected_ids)
         operation = api.get_dft_operation(READ_OPERATION_ID)
         operation_version = operation.get("operation_version") if isinstance(operation, Mapping) else None
         if not isinstance(operation_version, str) or not operation_version.strip():
@@ -713,23 +795,24 @@ class ProjectResultIntakeService:
             "source_type": request.source_type,
         }
         analysis_request = AnalysisRequest(
-            task_id=str(manifest["job_reference"]["task_id"]),
+            task_id=str(reference["task_id"]),
             operation=READ_OPERATION_ID,
             input_artifacts=selected_refs,
             analysis_task={"operation_id": READ_OPERATION_ID, "question": request.question, "workflow": "dft.postprocess.v1"},
             parameters=parameters,
             structure_metadata={"project_id": request.project_id, "project_run_id": request.project_run_id},
             metadata={"result_intake_contract": RESULT_INTAKE_CONTRACT_ID},
-            job_record_id=str(manifest["job_reference"]["job_record_id"]),
+            job_record_id=str(reference["job_record_id"]),
             job_artifacts=tuple(manifest["artifacts"]),
             job_artifact_manifest_sha256=digest,
-            job_reference=dict(manifest["job_reference"]),
-            producer_provenance=dict(context["producer_provenance"]),
+            job_reference=dict(reference),
+            producer_provenance=dict(provenance),
             operation_version=operation_version,
             output_policy=dict(context.get("output_policy") or {}),
         )
         outcome = RealDataAnalysisAdapter(root, api=api).analyze(analysis_request)
         return outcome, [], {READ_OPERATION_ID: dict(operation)}
+
 
     def intake(self, request: ProjectResultIntakeRequest) -> ProjectResultIntakeReceipt:
         if not isinstance(request, ProjectResultIntakeRequest):

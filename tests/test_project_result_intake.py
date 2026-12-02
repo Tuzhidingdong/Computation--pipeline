@@ -255,8 +255,30 @@ class SyntheticDataAnalysisPublicAPI:
         }
 
 
-def _service(root: Path, api: SyntheticDataAnalysisPublicAPI) -> ProjectResultIntakeService:
-    return ProjectResultIntakeService(api=api, allow_unpinned_api_for_tests=True)
+class SyntheticWorkflowStore:
+    """Test double exposing an existing durable #176 JobRecord snapshot."""
+
+    def __init__(self, record: Mapping[str, Any]):
+        self.record = dict(record)
+        self.lookups: list[str] = []
+
+    def get_job_record(self, job_record_id: str) -> dict[str, Any]:
+        self.lookups.append(job_record_id)
+        if job_record_id != self.record.get("job_record_id"):
+            raise KeyError(job_record_id)
+        return dict(self.record)
+
+
+def _service(
+    root: Path,
+    api: SyntheticDataAnalysisPublicAPI,
+    workflow_store: SyntheticWorkflowStore | None = None,
+) -> ProjectResultIntakeService:
+    return ProjectResultIntakeService(
+        api=api,
+        workflow_store=workflow_store,
+        allow_unpinned_api_for_tests=True,
+    )
 
 
 def _source(tmp_path: Path) -> Path:
@@ -456,7 +478,7 @@ def test_changed_source_during_registration_fails_closed(tmp_path):
     assert api.read_calls == []
 
 
-def test_complete_existing_job_context_uses_only_job_scoped_api(tmp_path):
+def test_complete_existing_job_context_uses_only_persisted_job_record_api(tmp_path):
     root = tmp_path / "data-analysis-project"
     root.mkdir()
     source = _source(tmp_path)
@@ -472,7 +494,7 @@ def test_complete_existing_job_context_uses_only_job_scoped_api(tmp_path):
         "stage_id": "CP2K",
         "backend_id": "synthetic-backend",
     }
-    members, digest = build_job_artifact_manifest(job_reference, [{
+    manifest, digest = build_job_artifact_manifest(job_reference, [{
         "artifact_id": artifact_id,
         "sha256": artifact_record["sha256"],
         "format_id": "cp2k_output",
@@ -480,34 +502,47 @@ def test_complete_existing_job_context_uses_only_job_scoped_api(tmp_path):
         "size_bytes": artifact_record["size_bytes"],
         "parent_artifact_ids": [],
         "direction": "output",
-    }], selected_input_artifact_ids=[artifact_id])
-    job_context = {
-        "job_reference": job_reference,
-        "job_artifacts": members["artifacts"],
-        "job_artifact_manifest_sha256": digest,
-        "selected_input_artifact_ids": [artifact_id],
-        "producer_provenance": {
-            "pipeline_repository": "Tuzhidingdong/Computation--pipeline",
-            "pipeline_branch": "synthetic-test-branch",
-            "pipeline_commit": "f" * 40,
-            "job_record_schema_version": "1.0.0",
-            "project_run_id": "project-run-synthetic-001",
-            "manifest_sha256": "a" * 64,
-            "source_document_sha256": "b" * 64,
-            "calculation_plan_id": "plan-synthetic-001",
-            "calculation_plan_sha256": "c" * 64,
-            "model_artifact_id": "ART-MODEL-SYNTHETIC",
-            "model_artifact_sha256": "d" * 64,
-        },
+    }])
+    producer_provenance = {
+        "pipeline_repository": "Tuzhidingdong/Computation--pipeline",
+        "pipeline_branch": "synthetic-test-branch",
+        "pipeline_commit": "f" * 40,
+        "job_record_schema_version": "1.0.0",
+        "project_run_id": "project-run-synthetic-001",
+        "manifest_sha256": "a" * 64,
+        "source_document_sha256": "b" * 64,
+        "calculation_plan_id": "plan-synthetic-001",
+        "calculation_plan_sha256": "c" * 64,
+        "model_artifact_id": "ART-MODEL-SYNTHETIC",
+        "model_artifact_sha256": "d" * 64,
     }
+    job_record = {
+        **job_reference,
+        "manifest_frozen": 1,
+        "manifest_ready": True,
+        "job_record_ready": True,
+        "provenance_complete": True,
+        "job_artifact_manifest_sha256": digest,
+        "job_artifacts": manifest["artifacts"],
+        "manifest": manifest,
+        "provenance": producer_provenance,
+    }
+    store = SyntheticWorkflowStore(job_record)
+    job_context = {
+        "job_record_id": "jobrec-synthetic-001",
+        "selected_input_artifact_ids": [artifact_id],
+    }
+    request = _request(root, artifact_id=artifact_id, job_context=job_context)
 
-    receipt = _service(root, api).intake(_request(root, artifact_id=artifact_id, job_context=job_context))
+    receipt = _service(root, api, store).intake(request)
 
     assert receipt.status == "ANALYSIS_COMPLETED"
     assert receipt.analysis_result["job_context"] == "present"
     assert receipt.analysis_request_id.startswith("pja-request-")
+    assert store.lookups == ["jobrec-synthetic-001"]
     assert len(api.job_analysis_calls) == 1
     assert api.read_calls == []
+
 
 
 def test_incomplete_job_context_is_not_downgraded_to_unscoped_analysis(tmp_path):
@@ -520,6 +555,68 @@ def test_incomplete_job_context_is_not_downgraded_to_unscoped_analysis(tmp_path)
     receipt = _service(root, api).intake(_request(root, artifact_id=artifact_id, job_context={"job_reference": {}}))
 
     assert receipt.status == "BLOCKED_INPUT"
-    assert receipt.blockers[0].code == "JOB_ANALYSIS_CONTEXT_INCOMPLETE"
+    assert receipt.blockers[0].code == "JOB_RECORD_ID_REQUIRED"
     assert api.job_analysis_calls == []
     assert api.read_calls == []
+
+
+
+def test_job_scoped_request_requires_the_existing_workflow_store(tmp_path):
+    root = tmp_path / "data-analysis-project"
+    root.mkdir()
+    source = _source(tmp_path)
+    api = SyntheticDataAnalysisPublicAPI(root)
+    artifact_id = api.add_existing(source)
+
+    receipt = _service(root, api).intake(
+        _request(root, artifact_id=artifact_id, job_context={"job_record_id": "jobrec-not-loaded"})
+    )
+
+    assert receipt.status == "BLOCKED_CAPABILITY"
+    assert receipt.blockers[0].code == "JOB_RECORD_STORE_UNAVAILABLE"
+    assert api.job_analysis_calls == []
+    assert api.read_calls == []
+
+
+def test_unready_persisted_job_record_cannot_enter_job_analysis(tmp_path):
+    root = tmp_path / "data-analysis-project"
+    root.mkdir()
+    source = _source(tmp_path)
+    api = SyntheticDataAnalysisPublicAPI(root)
+    artifact_id = api.add_existing(source)
+    store = SyntheticWorkflowStore({
+        "job_record_id": "jobrec-unready",
+        "manifest_frozen": 0,
+        "manifest_ready": False,
+        "job_record_ready": False,
+    })
+
+    receipt = _service(root, api, store).intake(
+        _request(root, artifact_id=artifact_id, job_context={"job_record_id": "jobrec-unready"})
+    )
+
+    assert receipt.status == "BLOCKED_INPUT"
+    assert receipt.blockers[0].code == "JOB_RECORD_NOT_READY"
+    assert api.job_analysis_calls == []
+    assert api.read_calls == []
+
+
+def test_existing_intake_artifact_cannot_be_reused_under_another_project_run(tmp_path):
+    root = tmp_path / "data-analysis-project"
+    root.mkdir()
+    source = _source(tmp_path)
+    api = SyntheticDataAnalysisPublicAPI(root)
+    first = _service(root, api).intake(_request(root, input_path=source))
+    assert first.artifact is not None
+
+    other_run = ProjectResultIntakeRequest(
+        project_root=root,
+        artifact_id=first.artifact.artifact_id,
+        project_id="project-synthetic-001",
+        project_run_id="project-run-synthetic-002",
+    )
+    second = _service(root, api).intake(other_run)
+
+    assert second.status == "BLOCKED_INPUT"
+    assert second.blockers[0].code == "ARTIFACT_INTAKE_SCOPE_MISMATCH"
+    assert len(api.register_calls) == 1
