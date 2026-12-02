@@ -1,6 +1,6 @@
 """SQLite-backed resumable workflow controller with submission intent and process lock."""
 from __future__ import annotations
-import inspect, json, os, sqlite3, time, uuid
+import hashlib, inspect, json, os, sqlite3, time, uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Protocol
@@ -268,15 +268,22 @@ class WorkflowController:
             raise ValueError("USER_SUPPLIED handoff digest is invalid")
 
         calculation_input = task.get("calculation_input")
-        if calculation_input is not None:
-            if (
-                not isinstance(calculation_input, Mapping)
-                or calculation_input.get("run_id") != handoff.get("project_run_id")
-                or calculation_input.get("target_id") != handoff.get("case_id")
-                or calculation_input.get("file", {}).get("sha256") != handoff.get("deck_sha256")
-                or calculation_input.get("source", {}).get("package_digest") != package_digest
-            ):
-                raise ValueError("CalculationInput identity does not match the authorized USER_SUPPLIED handoff")
+        if not isinstance(calculation_input, Mapping):
+            raise ValueError("USER_SUPPLIED task is missing its provenance-scoped CalculationInput")
+        from .calculation_input import (
+            CalculationInput,
+            calculation_input_from_user_supplied_handoff,
+        )
+        input_record = CalculationInput.from_mapping(calculation_input)
+        input_record.require_valid()
+        expected_input = calculation_input_from_user_supplied_handoff(
+            handoff,
+            input_backend_id=input_record.backend_id,
+            format_id=input_record.format_id,
+            validation_status=input_record.validation_status,
+        )
+        if expected_input.as_dict() != input_record.as_dict():
+            raise ValueError("persisted CalculationInput differs from the authorized deck bytes and provenance scope")
         return handoff
 
     @staticmethod
