@@ -1028,7 +1028,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 self.assertEqual(report["status"],"BLOCKED")
                 blockers=" ".join(report["cases"][0]["blockers"]).lower()
                 self.assertIn("missing",blockers)
-                self.assertIn("dependencies_resolved",report["cases"][0]["stages"])
+                self.assertIn("DEPENDENCIES_RESOLVED",report["cases"][0]["stages"])
                 self.assertEqual(report["cases"][0]["stages"]["DEPENDENCIES_RESOLVED"],"BLOCKED")
 
     def test_missing_and_traversing_include_references_are_blocked(self):
