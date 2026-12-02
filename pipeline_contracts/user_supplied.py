@@ -531,8 +531,15 @@ class UserSuppliedPackage:
     """Import, verify, confirm and compile an immutable set of user-authored CP2K inputs."""
 
     def __init__(self, package_path: str | Path):
-        self.package_path = Path(package_path).expanduser().resolve(strict=True)
+        supplied_path = Path(package_path).expanduser()
+        if supplied_path.is_symlink():
+            raise UserSuppliedPackageError("USER_SUPPLIED package root must not be a symlink")
+        self.package_path = supplied_path.resolve(strict=True)
+        if not self.package_path.is_dir():
+            raise UserSuppliedPackageError("USER_SUPPLIED package root must be a directory")
         self.manifest_path = self.package_path / "package.json"
+        if self.manifest_path.is_symlink() or not self.manifest_path.is_file():
+            raise UserSuppliedPackageError("USER_SUPPLIED package.json must be a regular non-symlink file")
         self.manifest = json.loads(self.manifest_path.read_text(encoding="utf-8"))
         self._validate_manifest()
 
