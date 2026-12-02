@@ -485,6 +485,20 @@ def test_owner_can_supply_registered_builder_parameter_via_verified_lifecycle_re
         assert stored_decision["project_id"] == PROJECT
         assert stored_decision["project_run_id"] == run_id
         assert stored_decision["source_evidence_refs"] == []
+
+        foreign_run_decision = dict(decision)
+        foreign_run_decision["project_run_id"] = "SYNTHETIC_TEST_OTHER_RUN"
+        foreign_run = plan_model_recipe_from_context(
+            planning_input,
+            capability_routes=capability_routes,
+            approved_decisions=[foreign_run_decision],
+            target_id=TARGET,
+        )
+        assert any(
+            item["code"] == "OWNER_DECISION_RUN_BINDING_MISSING"
+            for item in foreign_run["evidence_gaps"]
+        )
+        assert foreign_run["model_recipe"]["construction_steps"] == []
     finally:
         pipeline.close()
 
