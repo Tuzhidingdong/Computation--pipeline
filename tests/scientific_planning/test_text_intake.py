@@ -279,6 +279,7 @@ def test_start_passes_typed_intent_and_scoped_answer_context_to_planner(tmp_path
             "profile": profile,
             "profile_ref": {
                 "project_id": "sample-project",
+                "project_run_id": _kwargs["project_run_id"],
                 "source_uri": "synthetic-profile://sample-project",
                 "schema_version": "1.0.0",
                 "canonical_sha256": _canonical_sha256(profile),
@@ -604,12 +605,14 @@ def test_full_same_run_clarification_answer_and_resume_keeps_answer_out_of_run_j
     profile = {"schema_version": "1.0.0", "project_id": "sample-project"}
     profile_ref = {
         "project_id": "sample-project",
+        "project_run_id": None,
         "canonical_sha256": _canonical_sha256(profile),
         "source_ref": "synthetic-profile://sample-project",
     }
 
     def profile_resolver(**kwargs):
-        return {"status": "FOUND", "profile": profile, "profile_ref": profile_ref}
+        current_ref = {**profile_ref, "project_run_id": kwargs["project_run_id"]}
+        return {"status": "FOUND", "profile": profile, "profile_ref": current_ref}
 
     answer_record = {
         "record_id": "context-user-answer-001",

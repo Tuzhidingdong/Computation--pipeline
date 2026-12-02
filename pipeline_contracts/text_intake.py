@@ -332,10 +332,10 @@ def _resolve_project_profile(
             }])
         for scope_key, expected in (("project_id", project_id), ("project_run_id", run_id)):
             actual = profile_ref.get(scope_key)
-            if actual is not None and str(actual) != expected:
-                return ({"status": "STALE", "profile": None, "profile_ref": None}, [{
-                    "code": "PROJECT_PROFILE_STALE",
-                    "message": f"Project Profile reference {scope_key} does not match this exact Project Run.",
+            if not isinstance(actual, str) or actual != expected:
+                return ({"status": "INVALID", "profile": None, "profile_ref": None}, [{
+                    "code": "PROJECT_PROFILE_INVALID",
+                    "message": f"FOUND Project Profile reference must bind the exact {scope_key}.",
                 }])
         resolved["profile"] = dict(profile)
         resolved["profile_ref"] = dict(profile_ref)
