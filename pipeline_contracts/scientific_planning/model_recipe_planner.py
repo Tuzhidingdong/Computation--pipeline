@@ -245,8 +245,9 @@ def _normalise_model_type(
             if builder_model_descriptors(structure_plugin_registry, token):
                 return token
         except Exception:
-            # The planner reports registry failures through its normal capability-gap path.
-            pass
+            # Preserve the recognized family so the later registry-discovery stage
+            # can surface the concrete registry failure as an implementation gap.
+            return token
 
     try:
         from .plugin_registry import MODEL_PLUGIN_REGISTRY
@@ -970,6 +971,10 @@ def plan_model_recipe_from_context(
     selected_structure_builder_descriptor: dict[str, Any] | None = None
     structure_builder_capability_ref: dict[str, str] | None = None
     structure_geometry_value, structure_geometry_options, _ = _unique_confirmed(fields, "geometry_type")
+    if not structure_geometry_options:
+        # Capability descriptors may name their geometry selector as "geometry";
+        # accept that source-backed spelling without inventing a default.
+        structure_geometry_value, structure_geometry_options, _ = _unique_confirmed(fields, "geometry")
     # Existing specialized DAGs retain their candidate-selection and approval
     # semantics. Other families may use the neutral scoped Builder registry.
     if (
