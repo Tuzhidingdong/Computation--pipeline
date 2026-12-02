@@ -74,7 +74,6 @@ def _project_cli(args) -> int:
                 profile_resolver=load_callable_spec(args.profile_resolver),
                 project_profile_adapter=load_callable_spec(args.project_profile_adapter),
                 project_root=args.project_root,
-                information_gap_policy_adapter=load_callable_spec(args.information_gap_policy_adapter),
                 workflow_plan_adapter=load_callable_spec(args.workflow_plan_adapter),
                 request_mode=args.request_mode,
                 selected_model_candidate_id=args.selected_model_candidate_id,
@@ -86,7 +85,6 @@ def _project_cli(args) -> int:
                 profile_resolver=load_callable_spec(args.profile_resolver),
                 project_profile_adapter=load_callable_spec(args.project_profile_adapter),
                 project_root=args.project_root,
-                information_gap_policy_adapter=load_callable_spec(args.information_gap_policy_adapter),
                 workflow_plan_adapter=load_callable_spec(args.workflow_plan_adapter),
                 request_mode=args.request_mode,
                 selected_model_candidate_id=args.selected_model_candidate_id,
@@ -433,7 +431,6 @@ def _project_cli(args) -> int:
                         "profile_resolver": load_callable_spec(args.profile_resolver),
                         "project_profile_adapter": load_callable_spec(args.project_profile_adapter),
                         "project_root": args.project_root,
-                        "information_gap_policy_adapter": load_callable_spec(args.information_gap_policy_adapter),
                         "workflow_plan_adapter": load_callable_spec(args.workflow_plan_adapter),
                         "request_mode": args.request_mode,
                         "selected_model_candidate_id": selected_id,
@@ -470,7 +467,6 @@ def main(argv=None):
     p.add_argument("--project-root", help="Project-owned root directory passed to the Profile resolver")
     p.add_argument("--profile-resolver", help="optional module:function implementing the #278 public resolver contract")
     p.add_argument("--project-profile-adapter", help="optional module:function for the #278 read-only ProjectAdapter bridge")
-    p.add_argument("--information-gap-policy-adapter", help="legacy module:function returning an already scoped Planner result")
     p.add_argument("--workflow-plan-adapter", help="module:function returning #284 WorkflowPlan and RunStageState for the active Project Run")
     p.add_argument("--request-mode", choices=("NEXT_STEP", "FULL_WORKFLOW"), default="NEXT_STEP")
     p.add_argument("--selected-model-candidate-id", help="resume this Project Run with one of the returned model candidate IDs")
@@ -485,7 +481,6 @@ def main(argv=None):
     p.add_argument("--project-root", help="Project-owned root directory passed to the Profile resolver")
     p.add_argument("--profile-resolver", help="optional module:function implementing the #278 public resolver contract")
     p.add_argument("--project-profile-adapter", help="optional module:function for the #278 read-only ProjectAdapter bridge")
-    p.add_argument("--information-gap-policy-adapter", help="legacy module:function returning an already scoped Planner result")
     p.add_argument("--workflow-plan-adapter", help="module:function returning #284 WorkflowPlan and RunStageState for the active Project Run")
     p.add_argument("--request-mode", choices=("NEXT_STEP", "FULL_WORKFLOW"), default="NEXT_STEP")
     p.add_argument("--selected-model-candidate-id", help="select a SemanticIntent model while resuming this Project Run")

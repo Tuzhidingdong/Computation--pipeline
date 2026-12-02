@@ -407,6 +407,8 @@ def test_start_passes_typed_semantic_context_and_stage_scoped_gaps_to_planner(tm
         selected_model_candidate_id=selected_candidate_id, planner=planner,
     )
     assert result["status"] == "WAITING_FOR_NEXT_STEP_INPUT", result.get("blockers")
+    assert result["model_selection"]["status"] == "READY"
+    assert result["model_selection"]["candidate"]["candidate_id"] == selected_candidate_id
     assert result["information_gap"]["pending_questions"][0]["question_id"] == "q-synthetic"
     assert seen["gap_run_id"] == result["project_run_id"]
     assert type(seen["gap_planning_input"]).__name__ == "_DigestPreservingPlanningInput"
@@ -1337,3 +1339,30 @@ def test_planner_blocked_with_typed_missing_input_still_uses_next_step_scoping()
     assert result["missing_external_field_paths"] == ["model_recipe.topology"]
     assert result["scoped_planner_result"]["evidence_gaps"] == planner_result["evidence_gaps"]
     assert result["blockers"] == []
+
+def test_default_workflow_does_not_turn_missing_builder_plugin_id_into_a_user_question():
+    from pipeline_contracts.text_intake import _default_text_workflow_plan_adapter
+    from pipeline_contracts.scientific_planning.next_step_policy import (
+        DecisionStatus, NextStepExecutionPolicy,
+    )
+
+    context = _default_text_workflow_plan_adapter(
+        project_id="project-a", project_run_id="run-a", target_id=None,
+        request_mode="NEXT_STEP",
+        planner_result={
+            "status": "BLOCKED",
+            "evidence_gaps": [{
+                "code": "SCIENTIFIC_INFORMATION_MISSING",
+                "field_path": "model_recipe.plugin_id",
+            }],
+            "implementation_gaps": [],
+        },
+    )
+    decision = NextStepExecutionPolicy().evaluate(
+        context["workflow_plan"], context["run_stage_state"],
+    )
+    assert decision.status == DecisionStatus.BLOCKED_CAPABILITY
+    assert decision.missing_external_field_paths == ()
+    assert any(item.code == "BUILDER_CAPABILITY_UNRESOLVED" for item in decision.blockers)
+
+

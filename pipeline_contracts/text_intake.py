@@ -343,6 +343,7 @@ def _default_text_workflow_plan_adapter(
     }
     definition_paths: list[str] = []
     builder_paths: list[str] = []
+    capability_rows: list[Mapping[str, Any]] = []
     unmapped_rows: list[Mapping[str, Any]] = []
     gaps = planner_result.get("evidence_gaps") or []
     for row in gaps:
@@ -353,6 +354,8 @@ def _default_text_workflow_plan_adapter(
         code = str(row.get("code") or "").upper()
         if code not in missing_codes or not isinstance(path, str) or not path:
             unmapped_rows.append(row)
+        elif path == "model_recipe.plugin_id":
+            capability_rows.append(row)
         elif path.startswith("model_recipe.construction_steps.parameters."):
             if path not in builder_paths:
                 builder_paths.append(path)
@@ -367,8 +370,17 @@ def _default_text_workflow_plan_adapter(
 
     builder_implementation_gaps = [row for row in implementation_gaps if _is_builder_stage_gap(row)]
     builder_rejected_capabilities = [row for row in rejected_capabilities if _is_builder_stage_gap(row)]
-    builder_available = not bool(builder_implementation_gaps or builder_rejected_capabilities)
+    builder_available = not bool(
+        builder_implementation_gaps or builder_rejected_capabilities or capability_rows
+    )
     blockers = []
+    if capability_rows:
+        blockers.append(ExecutionBlocker(
+            "BUILDER_CAPABILITY_UNRESOLVED",
+            BlockerKind.SOFTWARE_CAPABILITY,
+            "The ModelRecipe requires a Builder capability identity that is not resolved by the configured registry; it is not a user-supplied scientific parameter.",
+            tuple(str(row.get("field_path") or row.get("path") or "model_recipe.plugin_id") for row in capability_rows),
+        ))
     if unmapped_rows:
         blockers.append(ExecutionBlocker(
             "PLANNER_GAP_STAGE_UNMAPPED",
@@ -1106,7 +1118,7 @@ def _call_text_planner(
 def _process_text_run(
     pipeline, run_id: str, *, explicit_profile_path=None, profile_resolver=None,
     project_profile_adapter=None, project_root: str | Path | None = None,
-    information_gap_loop=None, information_gap_policy_adapter=None,
+    information_gap_loop=None,
     request_mode="NEXT_STEP", context_store=None, semantic_transport=None,
     provider_registry=None, selected_model_candidate_id=None, model_catalog_path=None,
     workflow_plan_adapter=None, planner=None,
@@ -1233,6 +1245,14 @@ def _process_text_run(
                     "details": deepcopy(resolution_details or {}),
                 }
             else:
+                candidate_descriptor = resolution.get("candidate")
+                if not isinstance(candidate_descriptor, Mapping):
+                    candidate_descriptor = {}
+                model_selection_result = {
+                    "status": "READY",
+                    "candidate": deepcopy(dict(candidate_descriptor)),
+                    "details": deepcopy(resolution.get("details") or {}),
+                }
                 selected_transport = resolution.get("transport")
                 if not callable(selected_transport):
                     blocker = {
@@ -1418,7 +1438,6 @@ def _process_text_run(
         normalized_request_mode = str(request_mode or "NEXT_STEP").upper()
         if (
             normalized_request_mode == "FULL_WORKFLOW"
-            and information_gap_policy_adapter is None
             and workflow_plan_adapter is None
         ):
             blockers.append({
@@ -1451,23 +1470,20 @@ def _process_text_run(
                     "target_id": (planning_input.get("project") or {}).get("target_id"),
                     "request_mode": request_mode,
                 }
-                if information_gap_policy_adapter is not None:
-                    information_gap_policy_result = _call_with_supported_kwargs(information_gap_policy_adapter, policy_kwargs)
-                else:
-                    selected_workflow_plan_adapter = (
-                        workflow_plan_adapter or _default_text_workflow_plan_adapter
-                    )
-                    information_gap_policy_result = _evaluate_typed_next_step_policy(
-                        selected_workflow_plan_adapter,
-                        planner_result=policy_kwargs["planner_result"],
-                        planning_input=policy_kwargs["planning_input"],
-                        profile=policy_kwargs["profile"],
-                        project_id=policy_kwargs["project_id"],
-                        project_run_id=policy_kwargs["project_run_id"],
-                        target_id=policy_kwargs["target_id"],
-                        request_mode=request_mode,
-                        profile_sha256=policy_kwargs["profile_sha256"],
-                    )
+                selected_workflow_plan_adapter = (
+                    workflow_plan_adapter or _default_text_workflow_plan_adapter
+                )
+                information_gap_policy_result = _evaluate_typed_next_step_policy(
+                    selected_workflow_plan_adapter,
+                    planner_result=policy_kwargs["planner_result"],
+                    planning_input=policy_kwargs["planning_input"],
+                    profile=policy_kwargs["profile"],
+                    project_id=policy_kwargs["project_id"],
+                    project_run_id=policy_kwargs["project_run_id"],
+                    target_id=policy_kwargs["target_id"],
+                    request_mode=request_mode,
+                    profile_sha256=policy_kwargs["profile_sha256"],
+                )
                 if not isinstance(information_gap_policy_result, Mapping):
                     raise TypeError("next-step policy did not return a mapping")
                 policy_status = str(information_gap_policy_result.get("status") or "").upper()
@@ -1575,8 +1591,7 @@ def start_text_project_run(
     pipeline, text: str, *, project_id: str, submitted_by: str | None = None,
     explicit_profile_path=None, profile_resolver=None, project_profile_adapter=None,
     project_root: str | Path | None = None,
-    information_gap_loop=None, information_gap_policy_adapter=None,
-    workflow_plan_adapter=None, request_mode="NEXT_STEP",
+    information_gap_loop=None, workflow_plan_adapter=None, request_mode="NEXT_STEP",
     context_store=None, semantic_transport=None, provider_registry=None,
     selected_model_candidate_id=None, model_catalog_path=None, planner=None,
 ) -> dict[str, Any]:
@@ -1660,7 +1675,6 @@ def start_text_project_run(
             profile_resolver=profile_resolver,
             project_profile_adapter=project_profile_adapter, project_root=project_root,
             information_gap_loop=information_gap_loop,
-            information_gap_policy_adapter=information_gap_policy_adapter,
             request_mode=request_mode, context_store=context_store, semantic_transport=semantic_transport,
             provider_registry=provider_registry, selected_model_candidate_id=selected_model_candidate_id,
             model_catalog_path=model_catalog_path, workflow_plan_adapter=workflow_plan_adapter, planner=planner,
@@ -1685,8 +1699,7 @@ def start_text_project_run(
 def resume_text_project_run(
     pipeline, run_id: str, *, explicit_profile_path=None, profile_resolver=None,
     project_profile_adapter=None, project_root: str | Path | None = None,
-    information_gap_loop=None, information_gap_policy_adapter=None,
-    workflow_plan_adapter=None, request_mode="NEXT_STEP",
+    information_gap_loop=None, workflow_plan_adapter=None, request_mode="NEXT_STEP",
     context_store=None, semantic_transport=None, provider_registry=None,
     selected_model_candidate_id=None, model_catalog_path=None, planner=None,
 ) -> dict[str, Any]:
@@ -1714,7 +1727,6 @@ def resume_text_project_run(
             profile_resolver=profile_resolver,
             project_profile_adapter=project_profile_adapter, project_root=project_root,
             information_gap_loop=information_gap_loop,
-            information_gap_policy_adapter=information_gap_policy_adapter,
             request_mode=request_mode, context_store=context_store, semantic_transport=semantic_transport,
             provider_registry=provider_registry, selected_model_candidate_id=selected_model_candidate_id,
             model_catalog_path=model_catalog_path, workflow_plan_adapter=workflow_plan_adapter, planner=planner,
