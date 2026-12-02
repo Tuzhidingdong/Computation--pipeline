@@ -982,7 +982,13 @@ def test_valid_user_answer_closes_only_the_exact_missing_builder_parameter():
         user_answer_context=user_answer_context,
     )
 
-    assert result["status"] == "READY"
+    assert result["status"] == "READY", {
+        "evidence_gaps": result.get("evidence_gaps"),
+        "implementation_gaps": result.get("implementation_gaps"),
+        "decision_proposals": result.get("decision_proposals"),
+        "user_answer_context": result.get("user_answer_context"),
+        "model_recipe": result.get("model_recipe"),
+    }
     recipe = result["model_recipe"]
     assert recipe["construction_steps"][0]["parameters"] == {
         "smiles": "CCO",
