@@ -13,7 +13,7 @@ from typing import Any, Callable
 from .bundle import canonical_sha256
 
 USER_ANSWER_CONTEXT_SCHEMA = "pipeline.user_answer_context"
-USER_ANSWER_CONTEXT_VERSION = "1.0.0"
+USER_ANSWER_CONTEXT_VERSION = 1
 _PARENT_MANIFEST_KEY = "parent_manifest_sha256"
 _PARENT_PLANNING_KEY = "parent_planning_input_sha256"
 
@@ -144,8 +144,17 @@ def _verify_record(
         raise UserAnswerContextError("USER_ANSWER record must preserve a non-empty original_answer")
     # Trust and actor identity are copied exactly as persisted by the trusted
     # Context Store boundary. They are metadata only and confer no approval.
-    if not isinstance(item.get("trust_level"), str) or not item.get("trust_level"):
-        raise UserAnswerContextError("USER_ANSWER record has no responder trust level")
+    # PR #274 removed caller-asserted actor/trust injection. Until an
+    # authenticated host principal is integrated, ordinary answers are always
+    # UNVERIFIED / UNCONFIRMED with no attributed actor.
+    if (
+        item.get("trust_level") != "UNVERIFIED"
+        or item.get("confirmation_status") != "UNCONFIRMED"
+        or item.get("created_by") is not None
+    ):
+        raise UserAnswerContextError(
+            "ordinary USER_ANSWER record violates the #274 trust boundary"
+        )
     return item
 
 
@@ -394,6 +403,203 @@ def create_user_answer_planner_adapter(
     return planner_adapter
 
 
+
+def build_user_answer_context_for_run(
+    *,
+    project_id: str,
+    project_run_id: str | None = None,
+    run_id: str | None = None,
+    target_id: str | None = None,
+    planning_input: Mapping[str, Any],
+    planning_input_sha256: str,
+    context_store: Any,
+    information_gap_result: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Resolve the validated #267 replan envelope into the #277 Planner handoff.
+
+    This is read-only. Answer values remain exclusively in the shared
+    ScientificContextStore. Every record is bound to one exact Project/Run/
+    target and the exact canonical Planning Input digest.
+    """
+    selected_run = project_run_id or run_id
+
+    def blocked(status: str, code: str, message: str) -> dict[str, Any]:
+        return {
+            "status": status,
+            "schema": USER_ANSWER_CONTEXT_SCHEMA,
+            "schema_version": USER_ANSWER_CONTEXT_VERSION,
+            "project_id": project_id,
+            "run_id": selected_run,
+            "target_id": target_id,
+            "parent_planning_input_digest": planning_input_sha256,
+            "dependency_fingerprints": {},
+            "records": [],
+            "diagnostics": [{"code": code, "message": message}],
+            "blockers": [{"code": code, "message": message}],
+        }
+
+    if not isinstance(selected_run, str) or not selected_run.strip():
+        return blocked("INVALID", "USER_ANSWER_SCOPE_INVALID", "An exact Project Run ID is required.")
+    if project_run_id is not None and run_id is not None and project_run_id != run_id:
+        return blocked("INVALID", "USER_ANSWER_SCOPE_INVALID", "project_run_id and run_id disagree.")
+    if not isinstance(planning_input, Mapping):
+        return blocked("INVALID", "USER_ANSWER_PLANNING_INPUT_INVALID", "planning_input must be a Mapping.")
+    if not _is_sha256(planning_input_sha256):
+        return blocked("INVALID", "USER_ANSWER_PLANNING_DIGEST_INVALID", "planning_input_sha256 must be a SHA-256 digest.")
+    actual_digest = canonical_sha256(planning_input)
+    if actual_digest != planning_input_sha256.lower():
+        return blocked("STALE", "USER_ANSWER_PLANNING_DIGEST_STALE", "The supplied digest does not match the active Planning Input.")
+    try:
+        scope = _input_scope(planning_input, target_id)
+    except UserAnswerContextError as exc:
+        return blocked("INVALID", "USER_ANSWER_SCOPE_INVALID", str(exc))
+    if scope["project_id"] != project_id or scope["run_id"] != selected_run:
+        return blocked("INVALID", "USER_ANSWER_SCOPE_MISMATCH", "The Planning Input is not bound to the supplied Project/Run scope.")
+
+    manifest_digest = scope["parent_manifest_sha256"]
+    base_dependencies = {
+        _PARENT_MANIFEST_KEY: manifest_digest,
+        _PARENT_PLANNING_KEY: actual_digest,
+    }
+
+    def empty() -> dict[str, Any]:
+        return {
+            "status": "EMPTY",
+            "schema": USER_ANSWER_CONTEXT_SCHEMA,
+            "schema_version": USER_ANSWER_CONTEXT_VERSION,
+            "project_id": project_id,
+            "run_id": selected_run,
+            "target_id": target_id,
+            "parent_manifest_sha256": manifest_digest,
+            "parent_planning_input_digest": actual_digest,
+            "dependency_fingerprints": base_dependencies,
+            "records": [],
+            "diagnostics": [],
+            "blockers": [],
+        }
+
+    if information_gap_result is None:
+        return empty()
+    if not isinstance(information_gap_result, Mapping):
+        return blocked("INVALID", "INFORMATION_GAP_REPLAN_INVALID", "information_gap_result must be a Mapping.")
+
+    request_status = str(information_gap_result.get("status") or "").upper()
+    if request_status in {"STALE_INPUT", "STALE_ANSWERS"}:
+        return blocked("STALE", "USER_ANSWER_CONTEXT_STALE", "The #267 replan request reports stale input or answer dependencies.")
+    if request_status == "NO_NEW_ANSWERS":
+        return empty()
+    if (
+        request_status != "READY"
+        or information_gap_result.get("schema_version") != "information-gap-replan/v1"
+        or str(information_gap_result.get("planning_input_sha256") or "").lower() != actual_digest
+        or information_gap_result.get("preserve_manifest_and_evidence_bytes") is not True
+        or information_gap_result.get("user_answers_are_not_evidence") is not True
+        or information_gap_result.get("user_answers_are_not_owner_approval") is not True
+    ):
+        return blocked("INVALID", "INFORMATION_GAP_REPLAN_INVALID", "The #267 request is not READY or does not bind this exact immutable Planning Input.")
+
+    summaries = information_gap_result.get("user_answer_context")
+    if not isinstance(summaries, Sequence) or isinstance(summaries, (str, bytes)):
+        return blocked("INVALID", "INFORMATION_GAP_REPLAN_INVALID", "The #267 request has no USER_ANSWER record sequence.")
+    if not summaries:
+        return empty()
+
+    identifiers: set[str] = set()
+    for summary in summaries:
+        if not isinstance(summary, Mapping):
+            return blocked("INVALID", "USER_ANSWER_SUMMARY_INVALID", "The replan request contains a non-object answer summary.")
+        record_id = str(summary.get("record_id") or "")
+        if (
+            not record_id or record_id in identifiers
+            or summary.get("source_kind") != "USER_ANSWER"
+            or summary.get("target_id") != target_id
+            or not _is_sha256(summary.get("record_sha256"))
+        ):
+            return blocked("INVALID", "USER_ANSWER_SUMMARY_INVALID", "An answer summary has invalid ID, digest, source kind or target scope.")
+        identifiers.add(record_id)
+
+    getter = getattr(context_store, "get_records", None)
+    if not callable(getter):
+        return blocked("UNAVAILABLE", "SCIENTIFIC_CONTEXT_STORE_UNAVAILABLE", "The shared ScientificContextStore.get_records API is unavailable.")
+    try:
+        stored = getter(
+            project_id=project_id,
+            project_run_id=selected_run,
+            target_id=target_id,
+            source_kind="USER_ANSWER",
+            field_paths=None,
+            include_superseded=True,
+        )
+    except Exception as exc:
+        return blocked("UNAVAILABLE", "SCIENTIFIC_CONTEXT_STORE_READ_FAILED", f"Context Store read-back failed: {type(exc).__name__}.")
+    if not isinstance(stored, Sequence) or isinstance(stored, (str, bytes)):
+        return blocked("INVALID", "SCIENTIFIC_CONTEXT_STORE_INVALID", "Context Store returned a non-sequence.")
+
+    by_id = {
+        str(item.get("record_id")): item
+        for item in stored
+        if isinstance(item, Mapping) and item.get("record_id")
+    }
+    active_ids = {
+        record_id for record_id, item in by_id.items()
+        if item.get("lifecycle_state") == "ACTIVE"
+    }
+    if active_ids != identifiers:
+        return blocked("STALE", "USER_ANSWER_ACTIVE_SNAPSHOT_CHANGED", "The active USER_ANSWER Store snapshot changed after the replan request was issued.")
+
+    complete_records: list[Mapping[str, Any]] = []
+    for summary in summaries:
+        record_id = str(summary["record_id"])
+        record = by_id.get(record_id)
+        if not isinstance(record, Mapping):
+            return blocked("STALE", "USER_ANSWER_RECORD_MISSING", f"USER_ANSWER record {record_id} is no longer present.")
+        record_value = record.get("normalized_value")
+        if record_value is None:
+            record_value = record.get("value")
+        summary_value = summary.get("normalized_value")
+        if summary_value is None:
+            summary_value = summary.get("value")
+        if (
+            summary.get("record_sha256") != record.get("record_sha256")
+            or summary.get("field_path") != record.get("field_path")
+            or summary.get("original_answer") != record.get("original_answer")
+            or summary.get("unit") != record.get("unit")
+            or summary.get("target_id") != record.get("target_id")
+            or canonical_sha256(summary_value) != canonical_sha256(record_value)
+            or (
+                "dependencies" in summary
+                and canonical_sha256(summary.get("dependencies")) != canonical_sha256(record.get("dependencies"))
+            )
+        ):
+            return blocked("STALE", "USER_ANSWER_RECORD_MISMATCH", f"Answer summary does not match stored record {record_id}.")
+        complete_records.append(record)
+
+    try:
+        context = build_user_answer_context(
+            planning_input, target_id=target_id, records=complete_records,
+        )
+    except UserAnswerContextError as exc:
+        return blocked("STALE", "USER_ANSWER_CONTEXT_INVALID", str(exc))
+    context.update({"status": "READY", "diagnostics": [], "blockers": []})
+
+    values_by_path: dict[str, set[str]] = {}
+    for record in complete_records:
+        value = record.get("normalized_value")
+        if value is None:
+            value = record.get("value")
+        values_by_path.setdefault(str(record.get("field_path") or ""), set()).add(canonical_sha256(value))
+    conflicts = sorted(path for path, values in values_by_path.items() if len(values) > 1)
+    if conflicts:
+        context["status"] = "CONFLICT"
+        context["diagnostics"] = [{
+            "code": "USER_ANSWER_FIELD_CONFLICT",
+            "field_paths": conflicts,
+            "record_ids": sorted(identifiers),
+        }]
+        context["blockers"] = list(context["diagnostics"])
+    return context
+
+
 __all__ = [
     "USER_ANSWER_CONTEXT_SCHEMA",
     "USER_ANSWER_CONTEXT_VERSION",
@@ -401,4 +607,5 @@ __all__ = [
     "build_user_answer_context",
     "validate_user_answer_context",
     "create_user_answer_planner_adapter",
+    "build_user_answer_context_for_run",
 ]
