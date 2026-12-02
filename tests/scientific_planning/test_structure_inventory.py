@@ -1219,3 +1219,267 @@ def test_secondary_document_claim_bindings_attach_only_to_the_exact_target_and_b
             expected_candidate_set_sha256=forged_sha,
             candidate_set_path="structure_candidate_sets/forged.json",
         )
+
+
+def test_owner_intake_claim_binding_generates_hash_chained_docx_pdf_rows_and_selects_only_supported_target(tmp_path):
+    import fitz
+    from zipfile import ZIP_DEFLATED, ZipFile
+    from pipeline_contracts.integrations.data_analysis import (
+        DataAnalysisArtifactAPI, EXPECTED_DATA_ANALYSIS_COMMIT,
+    )
+
+    pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
+    try:
+        intake_root = tmp_path / "intake"
+        intake_root.mkdir()
+        toml_path = intake_root / "Cu13.toml"
+        toml_bytes = b"[SYNTHETIC_TEST]\nformula = 'Cu13'\n"
+        toml_path.write_bytes(toml_bytes)
+        toml_sha = hashlib.sha256(toml_bytes).hexdigest()
+
+        profile = {"project_id": PROJECT_ID, "systems": {}}
+        external_profile = intake_root / "project_profile.json"
+        external_profile.write_text(json.dumps(profile), encoding="utf-8")
+        profile_sha = hashlib.sha256(external_profile.read_bytes()).hexdigest()
+
+        manifest = {
+            "schema_version": "1.0.0",
+            "project": {"project_id": PROJECT_ID, "source_format": "toml"},
+            "intake_source": {
+                "source_type": "owner_intake", "file_name": toml_path.name,
+                "sha256": toml_sha,
+            },
+            "source_document": {
+                "file_name": toml_path.name, "sha256": toml_sha,
+                "size_bytes": len(toml_bytes),
+            },
+            "profile_overlay": {
+                "source_kind": "profile", "profile_source": "SYNTHETIC_TEST",
+                "profile_version": "SYNTHETIC_TEST/1", "values": profile,
+            },
+            "evidence": [{
+                "evidence_id": "ev-owner-formula",
+                "field_path": "systems.Cu-20.cluster.formula",
+                "source": {"line": 2},
+            }],
+            "systems": [
+                _target("target-cu13", "Cu13 isolated cluster", "Cu", "ev-owner-formula"),
+            ],
+            "claims": [], "diagnostics": [], "confirmations": [],
+        }
+        run_id = pipeline.lifecycle.create(PROJECT_ID, manifest)
+        run_root = pipeline.output_root / run_id
+        retained_source = run_root / "source"
+        retained_source.mkdir(parents=True)
+        retained_toml = retained_source / toml_path.name
+        retained_profile = retained_source / "project_profile.json"
+        retained_toml.write_bytes(toml_bytes)
+        retained_profile.write_bytes(external_profile.read_bytes())
+        manifest_path = _write_json(run_root / "manifest.json", manifest)
+        pipeline.lifecycle.transition(
+            run_id, "DOCX_INGEST", "COMPLETED",
+            outputs={
+                "source_intake": str(retained_toml), "source_sha256": toml_sha,
+                "project_profile_path": str(retained_profile),
+                "project_profile_sha256": profile_sha,
+            },
+        )
+        pipeline.lifecycle.transition(
+            run_id, "PLAN_COMPILE", "COMPLETED",
+            outputs={"manifest_path": str(manifest_path)},
+        )
+
+        # Create local, synthetic parser inputs. Paragraph 17 intentionally does
+        # not support the shape; the genuine supporting sentence is paragraph 18.
+        paragraphs = [""] * 16 + [
+            "Cu13 appears in this paragraph, but no geometry is stated.",
+            "The Cu13 cluster adopts an icosahedral structure.",
+        ]
+        body = "".join(
+            f'<w:p><w:r><w:t xml:space="preserve">{value}</w:t></w:r></w:p>'
+            for value in paragraphs
+        )
+        document_xml = (
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            f"<w:body>{body}<w:sectPr/></w:body></w:document>"
+        )
+        da_root = tmp_path / "data-analysis-project"
+        artifacts_dir = da_root / "registry" / "artifacts"
+        artifacts_dir.mkdir(parents=True)
+        artifact_payloads = []
+
+        for artifact_id, name in (
+            ("ART-E438DC49CFF44C83", "Cu13_plan.docx"),
+            ("ART-3B045D7D61BA4FBB", "Cu13_literature.pdf"),
+            ("ART-AAAAAAAAAAAAAAAA", "Cu13_second_plan.docx"),
+        ):
+            artifact_path = da_root / "data" / "original_received" / "SYNTHETIC_BATCH" / name
+            artifact_path.parent.mkdir(parents=True, exist_ok=True)
+            if name.endswith(".docx"):
+                with ZipFile(artifact_path, "w", ZIP_DEFLATED) as archive:
+                    archive.writestr("word/document.xml", document_xml)
+                    archive.writestr(
+                        "[Content_Types].xml",
+                        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                        '<Default Extension="xml" ContentType="application/xml"/></Types>',
+                    )
+            else:
+                pdf = fitz.open()
+                page = pdf.new_page()
+                page.insert_text(
+                    (72, 72),
+                    "The Cu13 cluster is not icosahedral; this page does not support that shape claim.",
+                )
+                pdf.save(artifact_path)
+                pdf.close()
+            raw = artifact_path.read_bytes()
+            record = {
+                "schema_version": "1.0.0",
+                "artifact_id": artifact_id,
+                "batch_id": "BATCH-SYNTHETIC",
+                "custody_class": "original_as_received",
+                "source_class": "literature_document",
+                "original_name": name,
+                "received_relative_path": name,
+                "stored_relative_path": str(artifact_path.relative_to(da_root)).replace("\\", "/"),
+                "size_bytes": len(raw),
+                "sha256": hashlib.sha256(raw).hexdigest(),
+                "parse_status": "parsed",
+                "quality_status": "not_assessed",
+                "analysis_eligibility": "not_assessed",
+                "use_status": "undecided",
+            }
+            (artifacts_dir / f"{artifact_id}.json").write_text(
+                json.dumps(record), encoding="utf-8",
+            )
+            artifact_payloads.append((artifact_id, artifact_path))
+
+        def _resolve_artifact(project_root, artifact_id):
+            record_path = Path(project_root) / "registry" / "artifacts" / f"{artifact_id}.json"
+            record = json.loads(record_path.read_text(encoding="utf-8"))
+            return Path(project_root) / record["stored_relative_path"]
+
+        api = DataAnalysisArtifactAPI(
+            register_inputs_function=lambda *args, **kwargs: {},
+            register_derived_artifact_function=lambda *args, **kwargs: {},
+            resolve_artifact_path_function=_resolve_artifact,
+            checkout_root=tmp_path,
+            checkout_commit=EXPECTED_DATA_ANALYSIS_COMMIT,
+            module_origins={},
+        )
+
+        # The pre-binding Inventory supplies the exact target ID and the expected
+        # claim value. The caller cannot supply a replacement claim value.
+        initial_inventory = pipeline.build_structure_inventory(run_id)["inventory"]
+        target_id = initial_inventory["targets"][0]["target_id"]
+        binding_args = {
+            "expected_manifest_sha256": hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
+            "data_analysis_api": api,
+            "data_analysis_project_root": da_root,
+        }
+        first = pipeline.bind_secondary_evidence_sources(
+            run_id,
+            [
+                {
+                    "source_id": "secondary-plan-docx",
+                    "source_type": "document",
+                    "artifact_id": "ART-E438DC49CFF44C83",
+                    "claim_bindings": [{
+                        "target_id": target_id,
+                        "field_path": "systems.Cu-20.cluster.shape",
+                    }],
+                },
+                {
+                    "source_id": "secondary-literature-pdf",
+                    "source_type": "document",
+                    "artifact_id": "ART-3B045D7D61BA4FBB",
+                    "claim_bindings": [{
+                        "target_id": target_id,
+                        "field_path": "systems.Cu-20.cluster.shape",
+                    }],
+                },
+            ],
+            **binding_args,
+        )
+        assert first["binding_revision"] == 1
+        assert first["generated_evidence_row_count"] == 1
+        assert first["supported_claim_count"] == 1
+        assert first["missing_claim_count"] == 1
+        first_revision = run_root / first["binding_path"]
+        first_revision_bytes = first_revision.read_bytes()
+        first_record = json.loads(first_revision_bytes)
+        docx_row = first_record["evidence_rows"][0]
+        assert docx_row["source"]["paragraph"] == 18
+        assert docx_row["source_id"] == "secondary-plan-docx"
+        assert not docx_row["evidence_id"].startswith("docx-art-")
+
+        # A second call appends a new revision and preserves revision 1 byte-for-byte.
+        second = pipeline.bind_secondary_evidence_sources(
+            run_id,
+            [{
+                "source_id": "secondary-plan-docx-v2",
+                "source_type": "document",
+                "artifact_id": "ART-AAAAAAAAAAAAAAAA",
+                "claim_bindings": [{
+                    "target_id": target_id,
+                    "field_path": "systems.Cu-20.cluster.shape",
+                }],
+            }],
+            **binding_args,
+        )
+        assert second["binding_revision"] == 2
+        assert first_revision.read_bytes() == first_revision_bytes
+        second_revision = run_root / second["binding_path"]
+        second_record = json.loads(second_revision.read_text(encoding="utf-8"))
+        assert second_record["previous_binding_sha256"] == first["binding_sha256"]
+        assert len(second_record["evidence_rows"]) == 2
+
+        review = pipeline.build_manifest_evidence_review(run_id)
+        assert review["package"] is not None
+        review_refs = {
+            item["evidence_id"] for item in review["package"]["evidence_refs"]
+        }
+        assert "ev-owner-formula" in review_refs
+        assert {row["evidence_id"] for row in second_record["evidence_rows"]}.issubset(review_refs)
+
+        # The retained TOML Manifest bytes are untouched; the binding is an overlay.
+        assert manifest_path.read_bytes() == json.dumps(
+            manifest, ensure_ascii=False, sort_keys=True, indent=2,
+        ).encode("utf-8") + b"\n" or json.loads(manifest_path.read_text(encoding="utf-8")) == manifest
+        assert "evidence_sources" not in json.loads(manifest_path.read_text(encoding="utf-8"))
+
+        inventory = pipeline.build_structure_inventory(run_id)["inventory"]
+        target = inventory["targets"][0]
+        refs = {item["evidence_id"]: item for item in target["source_evidence_refs"]}
+        assert "ev-owner-formula" in refs
+        assert {row["evidence_id"] for row in second_record["evidence_rows"]}.issubset(refs)
+        assert all(refs[row["evidence_id"]]["locator"]["kind"] == "paragraph" for row in second_record["evidence_rows"])
+        assert not any(item["source_id"] == "secondary-literature-pdf" for item in refs.values())
+
+        # CandidateSet contains the exact refs for this Inventory target. The
+        # legacy paragraph-17 alias is not synthesized and cannot satisfy equality.
+        docx_refs = [
+            item for item in target["source_evidence_refs"]
+            if item["source_id"] in {"secondary-plan-docx", "secondary-plan-docx-v2"}
+        ]
+        candidate_set = _candidate_set_for_inventory_target(
+            target,
+            composition_ref=refs["ev-owner-formula"],
+            shape_ref=docx_refs[0],
+            extra_source_refs=docx_refs[1:],
+        )
+        candidate_id = candidate_set["geometry_candidates"][0]["candidate_id"]
+        selection = pipeline.select_structure_targets(
+            run_id, mode="ALL", selected_by="SYNTHETIC_TEST",
+            rationale="The exact same-Run TOML and parser-derived DOCX refs support this target.",
+            expected_inventory_sha256=inventory["inventory_sha256"],
+            selected_target_id=target_id,
+            candidate_set=candidate_set,
+            selected_candidate_id=candidate_id,
+            expected_candidate_set_sha256=candidate_set["candidate_set_sha256"],
+        )
+        assert selection["selection"]["candidate_selection_status"] == "SELECTED"
+        assert selection["builder_invoked"] is False
+        assert selection["artifact_registered"] is False
+    finally:
+        pipeline.close()
