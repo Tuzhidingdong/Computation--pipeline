@@ -2351,6 +2351,16 @@ def plan_model_recipe_from_context(
         "evidence_gaps": evidence_gaps,
         "implementation_gaps": implementation_gaps,
         "user_answer_context": {
+            "status": (
+                "CONFLICT" if user_answer_conflicts
+                else "CONSUMED" if isinstance(verified_user_answer_context, Mapping)
+                and any(
+                    isinstance(row, Mapping) and row.get("source_kind") == "USER_ANSWER"
+                    for rows in parameter_source_rows.values() for row in rows
+                )
+                else "VALIDATED_NOT_APPLIED" if isinstance(verified_user_answer_context, Mapping)
+                else "NOT_PROVIDED"
+            ),
             "schema": (
                 verified_user_answer_context.get("schema")
                 if isinstance(verified_user_answer_context, Mapping) else None
@@ -2364,6 +2374,30 @@ def plan_model_recipe_from_context(
                 for rows in parameter_source_rows.values()
                 for row in rows
                 if isinstance(row, Mapping) and row.get("source_kind") == "USER_ANSWER"
+            ],
+            "record_provenance": [
+                {
+                    "record_id": str(record.get("record_id") or ""),
+                    "record_sha256": str(record.get("record_sha256") or ""),
+                    "source_kind": "USER_ANSWER",
+                    "field_path": str(record.get("field_path") or ""),
+                    "original_answer": deepcopy(record.get("original_answer")),
+                    "normalized_value": deepcopy(
+                        record.get("normalized_value")
+                        if record.get("normalized_value") is not None else record.get("value")
+                    ),
+                    "unit": record.get("unit"),
+                    "responder_trust_level": record.get("trust_level"),
+                    "responder_id": record.get("created_by"),
+                    "source_refs": deepcopy(record.get("source_refs") or []),
+                    "dependencies": deepcopy(dict(record.get("dependencies") or {})),
+                    "lifecycle_state": record.get("lifecycle_state"),
+                }
+                for record in (
+                    verified_user_answer_context.get("records", [])
+                    if isinstance(verified_user_answer_context, Mapping) else []
+                )
+                if isinstance(record, Mapping)
             ],
             "conflicts": deepcopy(user_answer_conflicts),
             "user_answers_are_not_evidence": True,
