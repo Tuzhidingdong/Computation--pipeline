@@ -212,6 +212,65 @@ class UserSuppliedPackageTests(unittest.TestCase):
             self.assertNotIn("ModelRecipe", json.dumps(plan.as_dict()))
             self.assertNotIn("model_approval", json.dumps(plan.as_dict()).lower())
 
+    def test_data_analysis_artifact_registration_keeps_all_user_files_original(self):
+        import hashlib
+        import shutil
+
+        class FakeDataAnalysis:
+            def __init__(self):
+                self.records = {}
+                self.paths = {}
+                self.calls = []
+
+            def register_inputs(self, project_root, input_path, *, source_class, received_from):
+                root = Path(project_root)
+                source = Path(input_path)
+                artifact_id = "ART-" + hashlib.sha256((str(source) + str(len(self.calls))).encode()).hexdigest()[:16].upper()
+                destination = root / "data" / "original_received" / artifact_id / source.name
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, destination)
+                record = {
+                    "artifact_id": artifact_id,
+                    "custody_class": "original_as_received",
+                    "source_class": source_class,
+                    "received_from": received_from,
+                    "sha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
+                    "size_bytes": destination.stat().st_size,
+                }
+                self.records[artifact_id] = record
+                self.paths[artifact_id] = destination
+                self.calls.append((str(source), source_class, received_from))
+                return {"artifact_ids":[artifact_id],"failures":[]}
+
+            def resolve_artifact_path(self, project_root, artifact_id):
+                return self.paths[artifact_id]
+
+            def read_artifact_record(self, project_root, artifact_id):
+                return self.records[artifact_id]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            package = self.import_three_decks(root)
+            workspace = root / "data-analysis"
+            workspace.mkdir()
+            api = FakeDataAnalysis()
+            artifact_ids = package.register_package_artifacts(
+                data_analysis_api=api, data_analysis_project_root=workspace,
+            )
+            expected = {entry["path"] for entry in package.manifest["files"]}
+            self.assertEqual(set(artifact_ids), expected)
+            self.assertEqual(len(api.calls), len(expected))
+            self.assertTrue(all(record["custody_class"] == "original_as_received"
+                                for record in api.records.values()))
+            self.assertTrue(all(package.package_path.name in record["received_from"]
+                                for record in api.records.values()))
+            for relative, artifact_id in artifact_ids.items():
+                expected_sha = next(item["sha256"] for item in package.manifest["files"]
+                                    if item["path"] == relative)
+                self.assertEqual(api.records[artifact_id]["sha256"], expected_sha)
+                self.assertEqual(hashlib.sha256(api.paths[artifact_id].read_bytes()).hexdigest(), expected_sha)
+            self.assertFalse(any("derived" in str(path).lower() for path in api.paths.values()))
+
     def test_workflow_executes_three_decks_without_generated_geo_opt_energy_expansion(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
