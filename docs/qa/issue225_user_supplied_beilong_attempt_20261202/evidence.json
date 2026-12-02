@@ -1,0 +1,233 @@
+{
+  "issue": 225,
+  "title": "USER_SUPPLIED Beilong execution attempt - live probe, local runtime config, official validate",
+  "implementation_pin": {
+    "branch": "fix/issue260-user-supplied-stabilization-20261202",
+    "pr": 265,
+    "exact_commit": "8573af8f05af443c7d513f1ff7819fe39b5bcd2d",
+    "worktree_clean": true,
+    "compileall_exit": 0,
+    "windows_contract_suite": {
+      "passed": 38,
+      "failed": 1,
+      "subtests_passed": 4,
+      "single_failure": "tests/test_user_supplied.py::UserSuppliedPackageTests::test_three_cases_may_keep_independent_basis_and_dependency_closures",
+      "failure_cause": "test fixture KeyError 'case-beta' at tests/test_user_supplied.py:528; resolved one commit later at PR head 163862cc (39 passed)",
+      "pr_head_exit": 0
+    }
+  },
+  "package": {
+    "package_id": "usp-61f7134723e6ec20a303",
+    "package_digest": "61f7134723e6ec20a30303f2fab89c12376cc65ea94637ce92922ed63dd5ba9f",
+    "source_kind": "USER_SUPPLIED",
+    "scientific_review": "NOT_ASSESSED",
+    "structure_sha256": "e51b5231dd4a2853d78c457c4c036f2bf4b16e86b883a61763daf5d74e4a857c",
+    "structure_size": 6610,
+    "decks": {
+      "cu13_M2_energy.inp": {
+        "size": 2237,
+        "sha256": "dc77247e4a2ecbbbb748078ab3bb6e7ee5ff5d09b1917d33f2b828f20c4e7363",
+        "only_change": "# PREVIEW_NOT_FOR_EXECUTION"
+      },
+      "cu13_M4_energy.inp": {
+        "size": 2237,
+        "sha256": "ef682e39f34ee371f3da04bacf55fc667e97533a978d57fc5900839f1cc55248",
+        "only_change": "# PREVIEW_NOT_FOR_EXECUTION"
+      },
+      "cu13_M6_energy.inp": {
+        "size": 2237,
+        "sha256": "c2f88027e8405c8309ada9fa98b7f750297012f281f43b6e0a8a4176a4e29dbe",
+        "only_change": "# PREVIEW_NOT_FOR_EXECUTION"
+      }
+    },
+    "basis": {
+      "sha256": "d41be95f447bc9707cef1827f38aa831d95146363fbf85cac7e98c0fd5656e2d",
+      "size": 126074
+    },
+    "potential": {
+      "sha256": "d9e5f7744eabc4aa05ebb7bf47e5df9d2df2abb3282064ce60b22eae69fbc249",
+      "size": 125802
+    },
+    "original_inputs_untouched": true
+  },
+  "beilong_live_probe": {
+    "status": "SUPPORTED",
+    "method": "Windows OpenSSH dedicated config, alias bscc-a, BatchMode=yes, bounded ConnectTimeout, read-only commands only; SSPNET/TUN/Tailscale/WireGuard processes were recorded but never stopped or modified",
+    "skill_installed": true,
+    "ssh_agent_running": true,
+    "expected_key_loaded": true,
+    "login": {
+      "whoami_ok": true,
+      "login_node_recorded": true,
+      "home_resolved": true,
+      "ssh_exit": 0
+    },
+    "remote_workspace_root_present": true,
+    "module_init_readable_and_sourceable": true,
+    "slurm_tools_present": [
+      "sbatch",
+      "squeue",
+      "sacct",
+      "sinfo"
+    ],
+    "scp_present": true,
+    "slurm_partitions_observed": [
+      "amd_256 (up, MaxTime UNLIMITED, 1362 nodes, 87168 CPUs, per-node memory ~256 GB)",
+      "MS1",
+      "MS2",
+      "amd_test (up, 30:00 limit)"
+    ],
+    "account_association_confirmed_live": true,
+    "cp2k_modules_available_live": [
+      "cp2k/7.1-icc18-lcc -> cp2k.popt, 'CP2K version 7.1' (git:e635599)",
+      "cp2k/7.1-icc18-lcc-new -> cp2k.popt only",
+      "cp2k/2025.1-gcc-openmpi-openblas-plumed -> cp2k.psmp present",
+      "cp2k/cp2k-2025.2-plumed -> cp2k.psmp present"
+    ],
+    "selected_module": "cp2k/7.1-icc18-lcc",
+    "selected_executable": "cp2k.popt",
+    "selection_reason": "the decks are CP2K 7.1 inputs; the 7.1 module on this cluster installs only the cp2k.popt binary (no cp2k.psmp), and its --version prints the pinned version string"
+  },
+  "runtime_config": {
+    "path_token": "<WORKDIR>/.pipeline/runtime.local.json",
+    "local_only_not_committed": true,
+    "beilong": {
+      "alias": "bscc-a",
+      "ssh_executable": "Windows OpenSSH ssh.exe (verified present)",
+      "scp_executable": "Windows OpenSSH scp.exe (verified present)",
+      "ssh_config": "dedicated Skill SSH config (verified present)",
+      "skill_root": "installed private Skill root (verified directory)",
+      "job_record_script": "<skill_root>/scripts/bscc_a_job_record.py (verified file)",
+      "privacy_header_template": "<skill_root>/templates/slurm-privacy-header.sbatch (verified file)",
+      "slurm_template": "<skill_root>/templates/slurm/bscc-a-smoke.slurm (verified file)",
+      "remote_root": "dedicated private workspace root (verified present remotely)",
+      "allowed_workspace_root": "same dedicated private workspace root",
+      "module_init_path": "remote module init file (verified readable and sourceable)",
+      "cp2k_executable": "cp2k.popt",
+      "command_timeout_seconds": 120
+    },
+    "resource_profile_beilong_cpu": {
+      "nodes": 1,
+      "ntasks": 1,
+      "cpus_per_task": 1,
+      "mem": "4000",
+      "time": "00:02:00",
+      "partition": "amd_256",
+      "module": "cp2k/7.1-icc18-lcc",
+      "account_source": "live-verified Slurm association for this user"
+    },
+    "value_sources": {
+      "ssh/scp/ssh_config": "installed workstation OpenSSH + the Skill's dedicated config",
+      "skill_root and templates": "the actually installed private Skill tree",
+      "remote_root/allowed_workspace_root/module_init_path": "live read-only remote verification",
+      "partition/time/ntasks": "live sinfo limits + the Skill's smoke-template request shape",
+      "module/cp2k_executable/cp2k version": "live module avail + cp2k --version",
+      "account": "live Slurm association for this user",
+      "chem_scitoolkit.source_root": "the pinned clean chem-scitoolkit checkout @ 2f5a65d62529ba1477a185dd6d13c9a233fbdf06",
+      "data_analysis roots": "the pinned clean Data_analysis checkout @ 1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11 and the existing registry workspace",
+      "input_files.basis/potential": "local CP2K 7.1 data files (SHA-256 recorded)"
+    },
+    "not_invented": "no user credentials, gateway hostnames, key material or unknown fields were template-filled; anything not directly verified from the installed Skill, the workstation or a live observation was left empty"
+  },
+  "validate_run": {
+    "command_token": "python -m pipeline_contracts.cli user-supplied validate --package <PACKAGE> --runtime-config <WORKDIR>/.pipeline/runtime.local.json --backend beilong --resource-profile beilong-cpu --cp2k-version 'CP2K version 7.1' --structure-target-id target-cluster-321ffd8734 --output <REPORT>",
+    "exit_code": 2,
+    "elapsed_seconds": 78.6,
+    "report_digest": "f6f45cb57fc28cf14934e8b7d9958360c84562e64940fe49809d9f7322579fcc",
+    "status": "BLOCKED",
+    "target_cp2k_version": "CP2K version 7.1",
+    "structure_target_id": "target-cluster-321ffd8734",
+    "scientific_review": "NOT_ASSESSED",
+    "scientific_approval": "NOT_CLAIMED",
+    "cases": [
+      {
+        "case_id": "case-001-1fa767f31f34",
+        "deck": "cu13_M2_energy.inp",
+        "status": "BLOCKED",
+        "stages": {
+          "DEPENDENCIES_RESOLVED": "PASS",
+          "PARSED": "PASS",
+          "STRUCTURE_MATCHED": "PASS",
+          "VERSION_COMPATIBLE": "BLOCKED"
+        },
+        "blockers": [
+          "target CP2K executable --check/parser/version evidence is incomplete or failed"
+        ]
+      },
+      {
+        "case_id": "case-002-a408f73912b3",
+        "deck": "cu13_M4_energy.inp",
+        "status": "BLOCKED",
+        "stages": {
+          "DEPENDENCIES_RESOLVED": "PASS",
+          "PARSED": "PASS",
+          "STRUCTURE_MATCHED": "PASS",
+          "VERSION_COMPATIBLE": "BLOCKED"
+        },
+        "blockers": [
+          "target CP2K executable --check/parser/version evidence is incomplete or failed"
+        ]
+      },
+      {
+        "case_id": "case-003-c3863ceb45c4",
+        "deck": "cu13_M6_energy.inp",
+        "status": "BLOCKED",
+        "stages": {
+          "DEPENDENCIES_RESOLVED": "PASS",
+          "PARSED": "PASS",
+          "STRUCTURE_MATCHED": "PASS",
+          "VERSION_COMPATIBLE": "BLOCKED"
+        },
+        "blockers": [
+          "target CP2K executable --check/parser/version evidence is incomplete or failed"
+        ]
+      }
+    ],
+    "linter_evidence": {
+      "status": "passed",
+      "exit_code": 0,
+      "tool_name": "chem-scitoolkit.cp2k.validate_cp2k_input+target-CP2K---check",
+      "tool_version": "unknown",
+      "local_parser_executable_sha256": "b6aba2d93c8c9c1dceb05998cbbb9be20618af9e83a7d8550cecf8117cf32b5e",
+      "target_cp2k_executable_basename": "cp2k.popt",
+      "target_cp2k_executable_sha256": "2e9c5af4fcf0ae4d662401a61ca713418d9cc10160d48a479f21afab12844568",
+      "remote_version_evidence": "CP2K version 7.1",
+      "cp2k_check_status": "passed",
+      "cp2k_check_marker": true,
+      "dependencies_checked": 2
+    }
+  },
+  "first_real_blocker": {
+    "stage": "official USER_SUPPLIED validate -> per-deck VERSION_COMPATIBLE",
+    "symptom": "all three decks: PARSED / DEPENDENCIES_RESOLVED / STRUCTURE_MATCHED = PASS, VERSION_COMPATIBLE = BLOCKED; single blocker 'target CP2K executable --check/parser/version evidence is incomplete or failed'",
+    "root_cause": "RealCSTAdapter reports tool_version 'unknown' because _package_version('chem-scitoolkit') uses importlib.metadata.version, and the pinned chem-scitoolkit source checkout is consumed from source rather than installed as a distribution in the running venv. The linter's verification requires a tool_version that is neither empty nor 'unknown', so the gate can never pass on this workstation.",
+    "source_locations": [
+      "pipeline_contracts/real_adapters.py: RealCSTAdapter.chem_scitoolkit_version = _package_version('chem-scitoolkit')",
+      "pipeline_contracts/real_adapters.py: _package_version returns 'unknown' on importlib.metadata.PackageNotFoundError",
+      "pipeline_contracts/user_supplied.py: linter_verified requires tool_version not in {'', 'unknown'}"
+    ],
+    "evidence": {
+      "tool_version_observed": "unknown",
+      "declared_version_in_pinned_pyproject": "0.1.0",
+      "distribution_installed": false
+    },
+    "not_done_to_make_it_pass": "no dependency installation, no source/config edit, no fake version string, no weakened gate, no deck or scientific-setting change"
+  },
+  "stages_not_executed": [
+    "user-supplied confirm --confirm-exact-package",
+    "user-supplied run --authorize-submit",
+    "any Slurm submission, Workflow Run, task/job ID",
+    "any CP2K execution, DFT, geometry relaxation, MACE/xTB",
+    "any Data_analysis Artifact registration or approval",
+    "any Owner DecisionRecord, Model Approval or Freeze"
+  ],
+  "remote_hygiene": {
+    "staging_dirs_left_behind": 0,
+    "note": "the validate's per-deck staging directories under the private workspace were removed by the implementation's own cleanup; the only remaining entry is a historical job directory from the earlier Skill record (2026-11-13), which was not touched"
+  },
+  "scientific_status": "NOT_ASSESSED",
+  "minimal_next_step": [
+    "Make the chem-scitoolkit version discoverable for the pinned source checkout (install the distribution metadata, or derive the version from the checkout's pyproject.toml) so the existing linter gate can report a real tool_version.",
+    "Then re-run only the official validate on the same immutable package; if it reaches READY_FOR_USER_CONFIRMATION, present the complete package/report/runtime digest list for an explicit Owner authorization before any confirm/run."
+  ]
+}
