@@ -355,31 +355,52 @@ def test_start_passes_typed_semantic_context_and_stage_scoped_gaps_to_planner(tm
         seen["user_answer_context"] = user_answer_context
         return {
             "status": "WAITING_FOR_USER",
-            "evidence_gaps": [{
-                "code": "SCIENTIFIC_INFORMATION_MISSING",
-                "field_path": "model_recipe.construction_steps.parameters.random_seed",
-            }],
+            "evidence_gaps": [
+                {
+                    "code": "SCIENTIFIC_INFORMATION_MISSING",
+                    "field_path": "model_recipe.construction_steps.parameters.random_seed",
+                },
+                {
+                    "code": "SCIENTIFIC_INFORMATION_MISSING",
+                    "field_path": "calculation.method",
+                },
+            ],
             "implementation_gaps": [],
         }
 
-    def next_step_policy(**kwargs):
-        seen["policy_planner_result"] = kwargs["planner_result"]
+    from pipeline_contracts.scientific_planning.next_step_policy import (
+        CapabilityReadiness, RunStageState, WorkflowPlan, WorkflowStep,
+    )
+
+    def workflow_plan_adapter(**kwargs):
         seen["policy_mode"] = kwargs["request_mode"]
+        seen["policy_run_id"] = kwargs["project_run_id"]
         return {
-            "status": "WAITING_FOR_NEXT_STEP_INPUT",
-            "scoped_planner_result": kwargs["planner_result"],
-            "required_field_paths": ["model_recipe.construction_steps.parameters.random_seed"],
-            "missing_external_field_paths": ["model_recipe.construction_steps.parameters.random_seed"],
-            "generated_by_pipeline_field_paths": [],
-            "deferred_field_paths": [],
-            "blockers": [],
+            "workflow_plan": WorkflowPlan((
+                WorkflowStep(
+                    "model-recipe-planning", 1,
+                    required_external_inputs=("model_recipe.construction_steps.parameters.random_seed",),
+                    capability=CapabilityReadiness("pipeline.model_recipe_planner", "1.0.0"),
+                ),
+                WorkflowStep(
+                    "calculation-preparation", 2,
+                    dependencies=("model-recipe-planning",),
+                    required_external_inputs=("calculation.method",),
+                    capability=CapabilityReadiness("pipeline.calculation_planner", "1.0.0"),
+                ),
+            )),
+            "run_stage_state": RunStageState(
+                project_id=kwargs["project_id"],
+                project_run_id=kwargs["project_run_id"],
+                target_id=kwargs.get("target_id"),
+            ),
         }
 
     result = start_text_project_run(
         pipeline, prompt, project_id="sample-project",
         profile_resolver=profile_resolver,
         information_gap_loop=GapLoop(), context_store=context_store,
-        information_gap_policy_adapter=next_step_policy,
+        workflow_plan_adapter=workflow_plan_adapter,
         provider_registry=registry, model_catalog_path=catalog_path,
         selected_model_candidate_id=selected_candidate_id, planner=planner,
     )
@@ -393,7 +414,14 @@ def test_start_passes_typed_semantic_context_and_stage_scoped_gaps_to_planner(tm
     assert seen["semantic_context"]["source_evidence_refs"][0]["source_sha256"] == source_digest
     assert seen["user_answer_context"] is None
     assert seen["policy_mode"] == "NEXT_STEP"
-    assert seen["scoped_planner_result"] == seen["policy_planner_result"]
+    assert seen["policy_run_id"] == result["project_run_id"]
+    assert [item["field_path"] for item in seen["scoped_planner_result"]["evidence_gaps"]] == [
+        "model_recipe.construction_steps.parameters.random_seed"
+    ]
+    assert result["information_gap_policy"]["policy_decision"]["deferred_field_paths"] == [
+        "calculation.method"
+    ]
+    assert result["information_gap_policy"]["scope_reason"] == "SCOPED_TO_POLICY_ACTIONABLE_FIELDS"
     assert result["no_builder_invoked"] is True
     assert result["no_artifact_registered"] is True
     assert result["no_scientific_approval"] is True
