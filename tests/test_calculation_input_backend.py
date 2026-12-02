@@ -312,8 +312,8 @@ def test_cp2k_generator_uses_pinned_builder_coordinate_and_dispersion_contract()
         def build_finite_system(self, **kwargs):
             captured.update(kwargs)
             return (
-                "&GLOBAL\\n  RUN_TYPE GEO_OPT\\n&END GLOBAL\\n"
-                "&MOTION\\n  &GEO_OPT\\n  &END GEO_OPT\\n&END MOTION\\n"
+                "&GLOBAL\n  RUN_TYPE GEO_OPT\n&END GLOBAL\n"
+                "&MOTION\n  &GEO_OPT\n  &END GEO_OPT\n&END MOTION\n"
             )
 
     generated = backend.generate_input(
@@ -340,7 +340,7 @@ def test_issue245_user_supplied_handoff_projects_into_generic_input_without_copy
     package_root = tmp_path / "package-abc"
     deck_path = package_root / "decks" / "M=4.inp"
     deck_path.parent.mkdir(parents=True)
-    deck_bytes = b"&GLOBAL\\n  RUN_TYPE ENERGY\\n&END GLOBAL\\n"
+    deck_bytes = b"&GLOBAL\n  RUN_TYPE ENERGY\n&END GLOBAL\n"
     deck_path.write_bytes(deck_bytes)
     deck_sha = hashlib.sha256(deck_bytes).hexdigest()
     handoff = {
@@ -679,8 +679,8 @@ def test_owner_supplied_cp2k_deck_needs_no_generation_method_fields(tmp_path):
     plan = _minimal_cp2k_input_plan()
     existing = tmp_path / "owner-written.inp"
     existing.write_text(
-        "&GLOBAL\\n  RUN_TYPE ENERGY\\n&END GLOBAL\\n"
-        "&FORCE_EVAL\\n  METHOD Quickstep\\n&END FORCE_EVAL\\n",
+        "&GLOBAL\n  RUN_TYPE ENERGY\n&END GLOBAL\n"
+        "&FORCE_EVAL\n  METHOD Quickstep\n&END FORCE_EVAL\n",
         encoding="utf-8",
     )
     calls = []
