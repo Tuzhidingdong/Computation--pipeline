@@ -166,9 +166,12 @@ def test_structure_only_creates_project_run_and_canonical_structure_ref(tmp_path
         assert hashlib.sha256(resolved.read_bytes()).hexdigest() == receipt["structure"]["sha256"]
         assert (tmp_path / "project-runs" / receipt["project_run_id"] / "planning_input.json").is_file()
         assert receipt["planning"]["next_step_status"] in {
-            "WAITING_FOR_NEXT_STEP_INPUT", "WAITING_FOR_DECISION",
-            "BLOCKED_CAPABILITY", "BLOCKED_IMPLEMENTATION", "READY_FOR_NEXT_STEP",
+            "READY_TO_EXECUTE_NEXT_STEP", "WAITING_FOR_NEXT_STEP_INPUT",
+            "BLOCKED_CAPABILITY", "BLOCKED_TECHNICAL",
+            "BLOCKED_POLICY_UNAVAILABLE", "BLOCKED_INFORMATION_GAP_LOOP_UNAVAILABLE",
         }
+        assert receipt["planning"]["profile_resolution_status"] in {"UNAVAILABLE", "MISSING", "FOUND"}
+        assert receipt["planning"]["next_step_policy_status"] in {"UNAVAILABLE", "READY_TO_EXECUTE_NEXT_STEP"}
 
 
 def test_exact_repeat_reuses_run_and_artifact_after_independent_readback(tmp_path):
@@ -305,3 +308,216 @@ def test_pinned_data_analysis_project_intake_uses_existing_public_registry(tmp_p
         assert record["sha256"] == ref["sha256"]
         assert hashlib.sha256(resolved.read_bytes()).hexdigest() == ref["sha256"]
         assert integration["data_analysis_integration"]["api_commit"] == "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11"
+
+
+def _canonical_profile_sha(profile: dict) -> str:
+    payload = json.dumps(
+        profile, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _profile_resolver(**kwargs):
+    profile = {"project_profile_fixture": "read-only synthetic profile"}
+    return {
+        "status": "FOUND",
+        "project_id": kwargs["project_id"],
+        "project_run_id": kwargs["project_run_id"],
+        "profile": profile,
+        "profile_ref": {
+            "project_id": kwargs["project_id"],
+            "project_run_id": kwargs["project_run_id"],
+            "source_kind": "SYNTHETIC_FIXTURE",
+            "canonical_sha256": _canonical_profile_sha(profile),
+        },
+        "missing_required_fields": [],
+        "diagnostics": [],
+        "blockers": [],
+    }
+
+
+class FakeInformationGapLoop:
+    def __init__(self, *, replan_payload=None):
+        self.replan_payload = replan_payload or {"status": "NO_NEW_ANSWERS"}
+        self.evaluate_calls = []
+
+    def evaluate(self, **kwargs):
+        self.evaluate_calls.append(kwargs)
+        return {
+            "session_id": "IGSYNTHETIC0001",
+            "pending_questions": [{"field_path": "model_recipe.example.required_field"}],
+            "answered_questions": [],
+            "blocking_software_gaps": [],
+            "replan_status": "QUESTIONS_PENDING",
+        }
+
+    def build_replan_request(self, **kwargs):
+        return dict(self.replan_payload)
+
+
+def _waiting_policy(**kwargs):
+    return {
+        "status": "WAITING_FOR_NEXT_STEP_INPUT",
+        "request_mode": kwargs.get("request_mode", "NEXT_STEP"),
+        "ask_user": True,
+        "required_field_paths": ["model_recipe.example.required_field"],
+        "missing_external_field_paths": ["model_recipe.example.required_field"],
+        "generated_by_pipeline_field_paths": [],
+        "deferred_field_paths": [],
+        "scoped_planner_result": {
+            "status": "BLOCKED",
+            "evidence_gaps": [{
+                "code": "MODEL_CONSTRUCTION_INPUT_MISSING",
+                "field_path": "model_recipe.example.required_field",
+            }],
+            "implementation_gaps": [],
+            "decision_proposals": [],
+        },
+        "blockers": [],
+    }
+
+
+def test_stage_policy_scopes_gaps_before_information_gap_loop_and_resume_reuses_session(tmp_path):
+    source = tmp_path / "profile-bound.extxyz"
+    source.write_text("1\nfixture\nX 0 0 0\n", encoding="utf-8")
+    api, data_root = _data_analysis(tmp_path)
+    loop = FakeInformationGapLoop()
+    intake = ProjectInputIntake(
+        tmp_path / "workflow.sqlite",
+        tmp_path / "project-runs",
+        project_root=tmp_path,
+        project_profile_resolver=_profile_resolver,
+        next_step_policy=_waiting_policy,
+        information_gap_loop=loop,
+    )
+    with intake:
+        first = intake.intake_structure(
+            source, project_id="stage-policy-project",
+            data_analysis_api=api, data_analysis_project_root=data_root,
+        )
+        assert first["planning"]["next_step_status"] == "WAITING_FOR_NEXT_STEP_INPUT"
+        assert first["planning"]["profile_resolution_status"] == "FOUND"
+        assert first["planning"]["information_gap"]["session_id"] == "IGSYNTHETIC0001"
+        assert len(loop.evaluate_calls) == 1
+        evaluated = loop.evaluate_calls[0]
+        assert evaluated["project_run_id"] == first["project_run_id"]
+        assert evaluated["planner_result"]["evidence_gaps"][0]["field_path"] == "model_recipe.example.required_field"
+        assert evaluated["target_id"] == first["target_id"]
+        assert evaluated["allow_run_scoped_sources"] is False
+
+        resumed = intake.resume(
+            first["project_run_id"],
+            data_analysis_api=api,
+            data_analysis_project_root=data_root,
+        )
+        assert resumed["project_run_id"] == first["project_run_id"]
+        assert resumed["planning"]["information_gap"]["session_id"] == "IGSYNTHETIC0001"
+        assert len(loop.evaluate_calls) == 2
+        assert loop.evaluate_calls[1]["project_run_id"] == first["project_run_id"]
+
+
+def test_resume_consumes_verified_user_answer_context_without_writing_answers_into_manifest(tmp_path):
+    source = tmp_path / "answer-resume.extxyz"
+    source.write_text("1\nfixture\nX 0 0 0\n", encoding="utf-8")
+    api, data_root = _data_analysis(tmp_path)
+    record = {
+        "record_id": "ctx-answer-001",
+        "record_sha256": "a" * 64,
+        "source_kind": "USER_ANSWER",
+        "field_path": "model_recipe.example.required_field",
+    }
+    loop = FakeInformationGapLoop(replan_payload={
+        "schema_version": "information-gap-replan/v1",
+        "status": "READY",
+        "planning_input_sha256": "b" * 64,
+        "user_answer_context": [record],
+        "preserve_manifest_and_evidence_bytes": True,
+        "user_answers_are_not_evidence": True,
+        "user_answers_are_not_owner_approval": True,
+    })
+    builder_calls = []
+    validator_calls = []
+    planner_calls = []
+
+    def answer_builder(**kwargs):
+        builder_calls.append(kwargs)
+        return {
+            "status": "READY",
+            "schema": "pipeline.user_answer_context",
+            "schema_version": 1,
+            "project_id": kwargs["project_id"],
+            "run_id": kwargs["project_run_id"],
+            "target_id": kwargs["target_id"],
+            "parent_planning_input_digest": kwargs["planning_input_sha256"],
+            "dependency_fingerprints": {},
+            "records": [record],
+            "diagnostics": [],
+            "blockers": [],
+        }
+
+    def answer_validator(*, user_answer_context, planning_input, target_id=None):
+        validator_calls.append((planning_input["project"]["project_run_id"], target_id))
+        return {
+            "status": user_answer_context["status"],
+            "records": list(user_answer_context["records"]),
+        }
+
+    def planner(planning_input, *, target_id=None, user_answer_context=None):
+        planner_calls.append(user_answer_context)
+        if user_answer_context is None:
+            return {
+                "status": "BLOCKED",
+                "evidence_gaps": [{"code": "MODEL_CONSTRUCTION_INPUT_MISSING"}],
+                "implementation_gaps": [],
+                "decision_proposals": [],
+                "owner_decision_requirements": [],
+                "rejected_capabilities": [],
+            }
+        return {
+            "status": "READY",
+            "evidence_gaps": [],
+            "implementation_gaps": [],
+            "decision_proposals": [],
+            "owner_decision_requirements": [],
+            "rejected_capabilities": [],
+        }
+
+    intake = ProjectInputIntake(
+        tmp_path / "workflow.sqlite",
+        tmp_path / "project-runs",
+        project_root=tmp_path,
+        project_profile_resolver=_profile_resolver,
+        next_step_policy=_waiting_policy,
+        information_gap_loop=loop,
+        context_store=object(),
+        user_answer_context_builder=answer_builder,
+        user_answer_context_validator=answer_validator,
+        planner=planner,
+    )
+    with intake:
+        first = intake.intake_structure(
+            source, project_id="answer-resume-project",
+            data_analysis_api=api, data_analysis_project_root=data_root,
+        )
+        assert first["planning"]["next_step_status"] == "WAITING_FOR_NEXT_STEP_INPUT"
+        manifest_before = (tmp_path / "project-runs" / first["project_run_id"] / "manifest.json").read_bytes()
+        planning_input_sha = first["planning"]["planning_input_sha256"]
+
+        # Bind the synthetic replan request to this exact saved planning input.
+        loop.replan_payload["planning_input_sha256"] = planning_input_sha
+        resumed = intake.resume(
+            first["project_run_id"],
+            data_analysis_api=api,
+            data_analysis_project_root=data_root,
+        )
+        assert resumed["planning"]["next_step_status"] == "READY_TO_EXECUTE_NEXT_STEP"
+        assert resumed["planning"]["user_answer_context_status"] == "READY"
+        assert resumed["planning"]["user_answer_record_ids"] == ["ctx-answer-001"]
+        assert len(builder_calls) == 1
+        assert validator_calls == [(first["project_run_id"], first["target_id"])]
+        assert len(planner_calls) == 2
+        assert planner_calls[1]["records"][0]["record_id"] == "ctx-answer-001"
+        assert (tmp_path / "project-runs" / first["project_run_id"] / "manifest.json").read_bytes() == manifest_before
+        receipt_bytes = (tmp_path / "project-runs" / first["project_run_id"] / "source_intake_receipt.json").read_text(encoding="utf-8")
+        assert "original_answer" not in receipt_bytes
+        assert "normalized_value" not in receipt_bytes
