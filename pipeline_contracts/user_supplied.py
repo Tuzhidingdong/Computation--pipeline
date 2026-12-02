@@ -680,8 +680,13 @@ class UserSuppliedPackage:
             try:
                 parsed_deck, closure, unresolved = _resolve_deck(root, resolved)
                 selected_files.update(closure)
+                candidate_paths = (
+                    _collect_safe_dependency_candidates(root, resolved) if unresolved else set()
+                )
+                selected_files.update(candidate_paths)
                 deck_dependencies[relative] = {
                     "resolved_dependency_paths": sorted(set(closure) - {relative}),
+                    "candidate_dependency_paths": sorted(candidate_paths - set(closure)),
                     "unresolved_references": list(unresolved),
                     "references": {
                         "includes": list(parsed_deck.get("includes") or []),
@@ -705,8 +710,11 @@ class UserSuppliedPackage:
                     }
                 except Exception:
                     reference_snapshot = {}
+                candidate_paths = _collect_safe_dependency_candidates(root, resolved)
+                selected_files.update(candidate_paths)
                 deck_dependencies[relative] = {
                     "resolved_dependency_paths": [],
+                    "candidate_dependency_paths": sorted(candidate_paths),
                     "unresolved_references": [f"{type(exc).__name__}: {exc}"],
                     "references": reference_snapshot,
                 }
@@ -771,6 +779,12 @@ class UserSuppliedPackage:
         deck_dependencies = self.manifest.get("deck_dependencies")
         if not isinstance(deck_dependencies, Mapping) or set(deck_dependencies) != input_decks:
             raise UserSuppliedPackageError("per-deck dependency relationship manifest is incomplete or inconsistent")
+        for deck_relative, relationship in deck_dependencies.items():
+            if not isinstance(relationship, Mapping):
+                raise UserSuppliedPackageError(f"invalid dependency relationship for {deck_relative}")
+            candidates = relationship.get("candidate_dependency_paths") or []
+            if not isinstance(candidates, list) or any(_safe_relative(x) not in paths for x in candidates):
+                raise UserSuppliedPackageError(f"dependency candidate bytes are absent from the immutable package: {deck_relative}")
         expected = input_decks | {self.manifest["structure_path"]}
         if not expected.issubset(paths):
             raise UserSuppliedPackageError("package manifest omits structure or one of its declared input decks")
