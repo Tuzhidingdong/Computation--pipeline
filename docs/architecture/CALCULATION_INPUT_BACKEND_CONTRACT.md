@@ -77,8 +77,8 @@ A registered backend declares:
 `prepare_calculation_input()` implements the shared policy:
 
 1. Validate the complete CalculationPlan and resolve exactly one registered backend.
-2. With an existing input file, parse and validate it. The generator is never called.
-3. Without an existing input file, call the selected backend generator only when the plan is complete and the backend declares generation support; create the output exclusively, never overwriting an existing file.
+2. With an existing input file, validate the generic plan envelope and the backend's supplied-input requirements (for CP2K, its target operation and declared version), then parse/lint the actual deck. Generation-only method fields are not required; the generator is never called.
+3. Without an existing input file, require the complete backend plan (including CP2K method/structure settings), then call the selected backend generator only when the backend declares generation support; create the output exclusively, never overwriting an existing file.
 4. Re-hash the exact bytes and emit the neutral CalculationInput record.
 5. Unknown backend, wrong format, malformed input, unavailable linter, failed lint or incompatible observed runtime version remain blocked/failed. No alternate backend or default is guessed.
 
