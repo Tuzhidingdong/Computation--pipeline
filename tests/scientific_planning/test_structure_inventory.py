@@ -1116,9 +1116,25 @@ def test_secondary_document_claim_bindings_attach_only_to_the_exact_target_and_b
         _target("target-cu", "Cu isolated fragment", "Cu", "ev-cu"),
         _target("target-sn", "Sn isolated fragment", "Sn", "ev-sn"),
     ]
+    # Structure Inventory derives public target IDs from the immutable target
+    # identity; it does not reuse the raw Manifest's source target_id field.
+    prebinding_inventory = build_structure_inventory(
+        manifest, profile, task1,
+        project_id=PROJECT_ID, project_run_id=RUN_ID,
+        manifest_sha256=MANIFEST_SHA,
+        source_document_sha256=MANIFEST_SHA,
+        source_type="owner_intake",
+        profile_sha256=PROFILE_SHA,
+        builder_routes=BUILDER_ROUTES,
+    )
+    prebinding_targets = {
+        item["name"]: item["target_id"] for item in prebinding_inventory["targets"]
+    }
+    cu_target_id = prebinding_targets["Cu isolated fragment"]
+    sn_target_id = prebinding_targets["Sn isolated fragment"]
     task1["provenance"]["secondary_evidence_target_bindings"] = [
         {
-            "target_id": "target-cu", "field_path": "systems.Cu-20.cluster.shape",
+            "target_id": cu_target_id, "field_path": "systems.Cu-20.cluster.shape",
             "expected_value": "icosahedron", "target_composition": "Cu13",
             "source_id": "secondary-docx", "artifact_id": "ART-0123456789ABCDEF",
             "artifact_sha256": DOCX_SHA,
@@ -1126,7 +1142,7 @@ def test_secondary_document_claim_bindings_attach_only_to_the_exact_target_and_b
             "status": "SUPPORTED", "evidence_ids": ["ev-secondary-shape"],
         },
         {
-            "target_id": "target-cu", "field_path": "systems.Cu-20.cluster.atom_count",
+            "target_id": cu_target_id, "field_path": "systems.Cu-20.cluster.atom_count",
             "expected_value": "13", "target_composition": "Cu13",
             "source_id": "secondary-pdf", "artifact_id": "ART-FEDCBA9876543210",
             "artifact_sha256": "d" * 64,
@@ -1134,7 +1150,7 @@ def test_secondary_document_claim_bindings_attach_only_to_the_exact_target_and_b
             "status": "SUPPORTED", "evidence_ids": ["ev-secondary-pdf"],
         },
         {
-            "target_id": "target-sn", "field_path": "systems.Sn-20.cluster.shape",
+            "target_id": sn_target_id, "field_path": "systems.Sn-20.cluster.shape",
             "expected_value": "icosahedron", "target_composition": "Sn13",
             "source_id": "secondary-pdf", "artifact_id": "ART-FEDCBA9876543210",
             "artifact_sha256": "d" * 64,
@@ -1155,8 +1171,8 @@ def test_secondary_document_claim_bindings_attach_only_to_the_exact_target_and_b
         builder_routes=BUILDER_ROUTES,
     )
     by_id = {item["target_id"]: item for item in inventory["targets"]}
-    cu = by_id["target-cu"]
-    sn = by_id["target-sn"]
+    cu = by_id[cu_target_id]
+    sn = by_id[sn_target_id]
     cu_refs = {item["evidence_id"] for item in cu["source_evidence_refs"]}
     sn_refs = {item["evidence_id"] for item in sn["source_evidence_refs"]}
 
@@ -1181,7 +1197,7 @@ def test_secondary_document_claim_bindings_attach_only_to_the_exact_target_and_b
     selected = create_selection_record(
         inventory, mode="SPECIFIED", selected_by="SYNTHETIC_TEST",
         rationale="Select only the target whose shape claim has exact secondary support.",
-        selection_revision=1, selected_target_id="target-cu",
+        selection_revision=1, selected_target_id=cu_target_id,
         candidate_set=candidate_set,
         selected_candidate_id=candidate_set["geometry_candidates"][0]["candidate_id"],
         expected_candidate_set_sha256=candidate_set["candidate_set_sha256"],
@@ -1213,7 +1229,7 @@ def test_secondary_document_claim_bindings_attach_only_to_the_exact_target_and_b
         create_selection_record(
             inventory, mode="SPECIFIED", selected_by="SYNTHETIC_TEST",
             rationale="Must reject a forged legacy alias.",
-            selection_revision=2, selected_target_id="target-cu",
+            selection_revision=2, selected_target_id=cu_target_id,
             candidate_set=forged,
             selected_candidate_id=forged["geometry_candidates"][0]["candidate_id"],
             expected_candidate_set_sha256=forged_sha,
