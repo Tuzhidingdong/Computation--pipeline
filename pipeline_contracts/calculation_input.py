@@ -670,6 +670,15 @@ def prepare_calculation_input(
         input_path = input_path.resolve(strict=True)
         generator_called = True
 
+    try:
+        validation_start_bytes = input_path.read_bytes()
+    except OSError as exc:
+        raise CalculationInputError(
+            f"calculation input cannot be read before validation: {exc}",
+            code="INPUT_FILE_INVALID",
+        ) from exc
+    validation_start_sha = hashlib.sha256(validation_start_bytes).hexdigest()
+
     parsed = backend.parse_input(
         input_path, format_id=selected_format, context=selected_context
     )
@@ -738,8 +747,19 @@ def prepare_calculation_input(
                 ),
             }
 
-    file_bytes = input_path.read_bytes()
+    try:
+        file_bytes = input_path.read_bytes()
+    except OSError as exc:
+        raise CalculationInputError(
+            f"calculation input cannot be read after validation: {exc}",
+            code="INPUT_FILE_INVALID",
+        ) from exc
     digest = hashlib.sha256(file_bytes).hexdigest()
+    if digest != validation_start_sha:
+        raise CalculationInputError(
+            "calculation input bytes changed while parser/linter validation was running",
+            code="INPUT_FILE_CHANGED_DURING_VALIDATION",
+        )
     structure = dict(structure_ref or {})
     input_source = dict(source or {
         "kind": "GENERATED" if generator_called else "EXISTING_INPUT",
@@ -779,6 +799,46 @@ def prepare_calculation_input(
     }
 
 
+
+def validate_user_supplied_handoff(
+    handoff: Mapping[str, Any],
+    plan: Any,
+    *,
+    input_backend_id: str,
+    format_id: str,
+    context: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Verify and validate an existing #245 USER_SUPPLIED deck without custody or auth writes.
+
+    The handoff adapter verifies the package-relative deck and its SHA-256,
+    then the selected backend parses/lints those same bytes. The returned
+    CalculationInput retains the already-registered deck Artifact ID. This
+    helper never copies/registers the file, creates another package, carries
+    authorization IDs/digests forward, or submits work to an execution adapter.
+    """
+    projected = calculation_input_from_user_supplied_handoff(
+        handoff,
+        input_backend_id=input_backend_id,
+        format_id=format_id,
+    )
+    result = prepare_calculation_input(
+        plan,
+        run_id=projected.run_id,
+        target_id=projected.target_id,
+        structure_ref=projected.structure_ref,
+        existing_input_path=str(projected.file["path"]),
+        format_id=projected.format_id,
+        source=projected.source,
+        context=context,
+    )
+    record = dict(result["calculation_input"])
+    file_record = dict(record["file"])
+    file_record["artifact_id"] = projected.file["artifact_id"]
+    record["file"] = file_record
+    result["calculation_input"] = record
+    return result
+
+
 __all__ = [
     "BackendCapability",
     "CalculationInput",
@@ -792,4 +852,5 @@ __all__ = [
     "register_calculation_input_backend",
     "resolve_plan_backend_id",
     "unregister_calculation_input_backend",
+    "validate_user_supplied_handoff",
 ]
