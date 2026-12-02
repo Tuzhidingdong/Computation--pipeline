@@ -93,6 +93,7 @@ class RealCP2KWorkflowAdapter:
         data_analysis_api: Any | None = None,
     ):
         self.plan = plan
+        self._user_supplied_mode = str((getattr(plan, "metadata", {}) or {}).get("source_kind") or "") == "USER_SUPPLIED"
         self.project_root = Path(project_root).expanduser().resolve()
         if isinstance(runtime_config, (str, Path)):
             self.runtime = load_runtime_config(runtime_config)
@@ -155,11 +156,11 @@ class RealCP2KWorkflowAdapter:
             raise RealWorkflowUnavailable("local pseudopotential basename must equal method.potential_file_name")
         if not basis_path.is_file() or not potential_path.is_file():
             raise RealWorkflowUnavailable("configured basis/pseudopotential inputs must be regular files")
-        if basis_path.parent != potential_path.parent:
+        if basis_path.parent != potential_path.parent and not self._user_supplied_mode:
             raise RealWorkflowUnavailable("basis and pseudopotential files must be in the same local directory for cp2klint")
         self.backend_config["resource_profile"] = dict(self.resources)
         self.backend_config["basis_file_name"] = str(method_cfg["basis_file_name"])
-        geo_opt_stage = next(x for x in self.plan.calculations if x.get("operation") == "cp2k.geo_opt")
+        geo_opt_stage = next((x for x in self.plan.calculations if x.get("operation") == "cp2k.geo_opt"), self.plan.calculations[0])
         self.backend_config["required_cp2k_version"] = str(geo_opt_stage["tool_version"])
         self.backend_config["potential_file_name"] = str(method_cfg["potential_file_name"])
         if hpc_backend is not None:
@@ -204,41 +205,45 @@ class RealCP2KWorkflowAdapter:
                 raise RealWorkflowUnavailable(
                     "chem-scitoolkit input validation requires cp2k-input-tools executable 'cp2klint' on local PATH"
                 )
-            for function_name in ("validate_cp2k_input", "validate_cp2k_output"):
+            required_validators = ("validate_cp2k_output",) if self._user_supplied_mode else (
+                "validate_cp2k_input", "validate_cp2k_output",
+            )
+            for function_name in required_validators:
                 if not callable(getattr(workflows, function_name, None)):
                     raise RealWorkflowUnavailable(f"chem-scitoolkit missing callable {function_name}")
-            reader_id = str(self.plan.analysis.get("reader_id") or "cp2k-output-tools")
-            readers = self.da_api.list_dft_readers("cp2k_output")
-            selected_readers = [
-                item for item in readers
-                if item.get("reader_id") == reader_id and item.get("format_id") == "cp2k_output"
-            ]
-            if not selected_readers:
-                raise RealWorkflowUnavailable(
-                    f"Data_analysis has no registered {reader_id!r} reader for cp2k_output"
-                )
-            if not selected_readers[0].get("available"):
-                raise RealWorkflowUnavailable(
-                    "Data_analysis CP2K output reader is unavailable: " +
-                    str(selected_readers[0].get("availability_reason") or reader_id)
-                )
-            required_operations = {"dft.artifact.read", "dft.normalized_result.package"}
-            listed_operations = {
-                str(item.get("operation_id"))
-                for item in self.da_api.list_dft_operations()
-                if isinstance(item, Mapping)
-            }
-            missing_operations = required_operations - listed_operations
-            if missing_operations:
-                raise RealWorkflowUnavailable(
-                    "Data_analysis DFT operation registry is missing: " + ", ".join(sorted(missing_operations))
-                )
-            for operation_id in sorted(required_operations):
-                descriptor = self.da_api.get_dft_operation(operation_id)
-                if not isinstance(descriptor, Mapping) or descriptor.get("status") != "implemented":
+            if not self._user_supplied_mode:
+                reader_id = str(self.plan.analysis.get("reader_id") or "cp2k-output-tools")
+                readers = self.da_api.list_dft_readers("cp2k_output")
+                selected_readers = [
+                    item for item in readers
+                    if item.get("reader_id") == reader_id and item.get("format_id") == "cp2k_output"
+                ]
+                if not selected_readers:
                     raise RealWorkflowUnavailable(
-                        f"Data_analysis DFT operation {operation_id!r} is not implemented"
+                        f"Data_analysis has no registered {reader_id!r} reader for cp2k_output"
                     )
+                if not selected_readers[0].get("available"):
+                    raise RealWorkflowUnavailable(
+                        "Data_analysis CP2K output reader is unavailable: " +
+                        str(selected_readers[0].get("availability_reason") or reader_id)
+                    )
+                required_operations = {"dft.artifact.read", "dft.normalized_result.package"}
+                listed_operations = {
+                    str(item.get("operation_id"))
+                    for item in self.da_api.list_dft_operations()
+                    if isinstance(item, Mapping)
+                }
+                missing_operations = required_operations - listed_operations
+                if missing_operations:
+                    raise RealWorkflowUnavailable(
+                        "Data_analysis DFT operation registry is missing: " + ", ".join(sorted(missing_operations))
+                    )
+                for operation_id in sorted(required_operations):
+                    descriptor = self.da_api.get_dft_operation(operation_id)
+                    if not isinstance(descriptor, Mapping) or descriptor.get("status") != "implemented":
+                        raise RealWorkflowUnavailable(
+                            f"Data_analysis DFT operation {operation_id!r} is not implemented"
+                        )
             if task.get("operation") not in {"cp2k.geo_opt", "cp2k.energy"}:
                 raise RealWorkflowUnavailable(f"no real CP2K executor is registered for {task.get('operation')!r}")
             structure_cfg = dict(self.plan.structure)
