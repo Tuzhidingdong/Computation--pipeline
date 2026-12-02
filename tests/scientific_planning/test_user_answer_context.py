@@ -227,7 +227,7 @@ def test_information_gap_adapter_reloads_exact_store_records_before_planner_call
         "project_run_id": "run-synthetic-001",
         "target_id": "target-1",
         "source_kind": "USER_ANSWER",
-        "field_paths": (record["field_path"],),
+        "field_paths": (),
         "include_superseded": True,
     }]
     assert captured["user_answer_context"]["schema"] == USER_ANSWER_CONTEXT_SCHEMA
