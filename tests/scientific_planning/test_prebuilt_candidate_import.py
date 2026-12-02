@@ -281,6 +281,13 @@ def _source_structure(
         output_dir=validator_dir,
     )
     assert report["status"] == "PASS", report
+    receipt_payload = Path(report["report_path"]).read_bytes()
+    persisted_report = json.loads(receipt_payload.decode("utf-8"))
+    from pipeline_contracts.scientific_planning.structure_validators import canonical_sha256 as validator_canonical_sha256
+    assert validator_canonical_sha256({
+        key: value for key, value in persisted_report.items()
+        if key != "output_report_sha256"
+    }) == persisted_report["output_report_sha256"]
     return Path(built["output_record"]["path"]), Path(report["report_path"]), {
         "candidate_id": candidate["candidate_id"],
         "candidate_sha256": candidate["candidate_sha256"],
@@ -452,7 +459,7 @@ def test_import_rejects_cross_run_validator_binding(tmp_path: Path, monkeypatch)
         kwargs["expected_structure_sha256"] = foreign_sha
         kwargs["expected_structure_size_bytes"] = foreign_structure.stat().st_size
         kwargs["expected_validator_receipt_file_sha256"] = foreign_report["report_file_sha256"]
-        with pytest.raises(ValueError, match="embedded producer Run binding is invalid"):
+        with pytest.raises(ValueError, match="embedded producer Run binding|Validator output_report_sha256"):
             pipeline.import_existing_structure_candidate(target_run_id, **kwargs)
         assert source_structure.is_file() and source_receipt.is_file()
         assert not (target_root / "prebuilt_candidate_imports").exists()
