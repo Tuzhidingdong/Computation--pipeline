@@ -83,9 +83,7 @@ Run the contract suite on a native Windows checkout with the same Python environ
 
 ~~~powershell
 python -m compileall -q pipeline_contracts
-python -m unittest tests.test_user_supplied
-python -m unittest tests.test_hpc_runtime
-python -m pytest tests/test_calculation_input_backend.py tests/test_user_supplied_calculation_input_identity.py
+python -m pytest -q tests/test_user_supplied.py tests/test_hpc_runtime.py tests/test_calculation_input_backend.py
 ~~~
 
 For a manual path acceptance, create a temporary source folder whose path includes Unicode characters and spaces. Place one valid structure file, at least two independent input decks, and each deck's referenced dependency files under that source root. Import using absolute paths to files beneath the source root, then inspect the immutable package manifest and verify each copied size and SHA-256. Repeat with an external file outside the root and a symlinked dependency; both must be blocked without importing the escaped bytes.
