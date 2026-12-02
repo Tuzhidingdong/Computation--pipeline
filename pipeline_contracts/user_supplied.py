@@ -298,11 +298,13 @@ def _resolve_deck(root: Path, deck_path: Path) -> tuple[dict[str, Any], set[str]
         merged_values = {key: list(value) for key, value in (parsed.get("raw_parameters") or {}).items()}
         merged_coordinates = list(parsed.get("coordinates") or [])
         resolved_refs: dict[str, str] = {}
+        include_children: list[dict[str, Any]] = []
         for include_ref in parsed.get("includes") or ():
             try:
                 include_relative = _resolve_reference(root, path, str(include_ref))
                 include_path = _contained_file(root, include_relative)
                 child = visit(include_path)
+                include_children.append(child)
                 merged_kinds.update(child.get("kinds") or {})
                 for key, values in (child.get("raw_parameters") or {}).items():
                     merged_values.setdefault(key, []).extend(values)
@@ -324,11 +326,12 @@ def _resolve_deck(root: Path, deck_path: Path) -> tuple[dict[str, Any], set[str]
         parsed["kinds"] = merged_kinds
         parsed["raw_parameters"] = merged_values
         parsed["coordinates"] = tuple(merged_coordinates)
-        for field in ("coordinate_file", "basis_file", "potential_file"):
-            if parsed.get(field) is None and child.get(field) is not None:
-                parsed[field] = child[field]
-            if parsed.get("resolved_" + field) is None and child.get("resolved_" + field) is not None:
-                parsed["resolved_" + field] = child["resolved_" + field]
+        for child in include_children:
+            for field in ("coordinate_file", "basis_file", "potential_file"):
+                if parsed.get(field) is None and child.get(field) is not None:
+                    parsed[field] = child[field]
+                if parsed.get("resolved_" + field) is None and child.get("resolved_" + field) is not None:
+                    parsed["resolved_" + field] = child["resolved_" + field]
         parsed.update({f"resolved_{key}": value for key, value in resolved_refs.items()})
         parsed["dependency_paths"] = sorted(visited)
         parsed["deck_path"] = rel_deck
