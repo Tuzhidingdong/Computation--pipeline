@@ -97,15 +97,34 @@ def _terms(value: str, *, field_path: str) -> tuple[str, ...]:
 
 
 def _contains(text: str, term: str) -> bool:
-    return bool(re.search(
-        r"(?<![a-z0-9])" + re.escape(term.casefold()) + r"(?![a-z0-9])",
-        text.casefold(),
-    ))
+    alternatives = {
+        "icosahedron": ("icosahedron", "icosahedral"),
+        "icosahedral": ("icosahedron", "icosahedral"),
+        "octahedron": ("octahedron", "octahedral"),
+        "octahedral": ("octahedron", "octahedral"),
+        "tetrahedron": ("tetrahedron", "tetrahedral"),
+        "tetrahedral": ("tetrahedron", "tetrahedral"),
+    }.get(term.casefold(), (term,))
+    pattern = r"(?<![a-z0-9])(?:" + "|".join(
+        re.escape(item.casefold()) for item in alternatives
+    ) + r")(?![a-z0-9])"
+    return bool(re.search(pattern, text.casefold()))
 
 
 def _is_negated(text: str, term: str) -> bool:
     folded = text.casefold()
-    for match in re.finditer(re.escape(term.casefold()), folded):
+    alternatives = {
+        "icosahedron": ("icosahedron", "icosahedral"),
+        "icosahedral": ("icosahedron", "icosahedral"),
+        "octahedron": ("octahedron", "octahedral"),
+        "octahedral": ("octahedron", "octahedral"),
+        "tetrahedron": ("tetrahedron", "tetrahedral"),
+        "tetrahedral": ("tetrahedron", "tetrahedral"),
+    }.get(term.casefold(), (term,))
+    pattern = r"(?<![a-z0-9])(?:" + "|".join(
+        re.escape(item.casefold()) for item in alternatives
+    ) + r")(?![a-z0-9])"
+    for match in re.finditer(pattern, folded):
         prefix = folded[max(0, match.start() - 72):match.start()]
         if re.search(
             r"\b(?:not|never|without|no|isn't|doesn't|does not|is not|lack(?:s|ed|ing)?)\b"
@@ -123,11 +142,20 @@ def _excerpt(text: str, terms: tuple[str, ...], limit: int = 20000) -> str:
     folded = text.casefold()
     windows: list[tuple[int, int]] = []
     for term in terms:
-        for match in re.finditer(re.escape(term.casefold()), folded):
-            windows.append((
-                max(0, match.start() - 700),
-                min(len(text), match.end() + 700),
-            ))
+        alternatives = {
+            "icosahedron": ("icosahedron", "icosahedral"),
+            "icosahedral": ("icosahedron", "icosahedral"),
+            "octahedron": ("octahedron", "octahedral"),
+            "octahedral": ("octahedron", "octahedral"),
+            "tetrahedron": ("tetrahedron", "tetrahedral"),
+            "tetrahedral": ("tetrahedron", "tetrahedral"),
+        }.get(term.casefold(), (term,))
+        for alternative in alternatives:
+            for match in re.finditer(re.escape(alternative.casefold()), folded):
+                windows.append((
+                    max(0, match.start() - 700),
+                    min(len(text), match.end() + 700),
+                ))
     if not windows:
         return text[:limit]
     merged: list[list[int]] = []
