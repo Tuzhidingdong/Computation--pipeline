@@ -1101,7 +1101,7 @@ def build_real_cp2k_input_linter(
         )
     linter_executable_sha = sha256_file(Path(cp2klint_path).resolve(strict=True))
     original_runner = command_runner or SubprocessCommandRunner()
-    preflight_cache: dict[tuple[str, str, str, str, str], tuple[bool, str]] = {}
+    preflight_cache: dict[tuple[str, str, str, str, str], dict[str, Any]] = {}
 
     class RecordingRunner:
         def __init__(self, delegate: Any):
@@ -1164,16 +1164,22 @@ def build_real_cp2k_input_linter(
                     raise UserSuppliedPackageError(
                         "HPC Skill preflight passed without exposing the exact configured CP2K --version output"
                     )
-                preflight_cache[key] = (True, "\n".join(version_lines)[-2000:])
-            ready, remote_version_evidence = preflight_cache[key]
-            if not ready:
+                executable_identity = hpc.cp2k_executable_identity()
+                preflight_cache[key] = {
+                    "ready": True, "remote_version_evidence": "\n".join(version_lines)[-2000:],
+                    **executable_identity,
+                }
+            remote_identity = preflight_cache[key]
+            if not remote_identity.get("ready"):
                 raise UserSuppliedPackageError("target CP2K version preflight did not pass")
             return {
                 "status": "passed", "exit_code": 0, "cp2k_version": str(cp2k_version),
                 "tool_name": "chem-scitoolkit.cp2k.validate_cp2k_input+HPC-Skill-CP2K---version",
                 "tool_version": str(cst.chem_scitoolkit_version or "unknown"),
                 "executable_sha256": linter_executable_sha,
-                "remote_cp2k_version_evidence": remote_version_evidence,
+                "remote_cp2k_version_evidence": remote_identity["remote_version_evidence"],
+                "cp2k_executable_path": remote_identity["cp2k_executable_path"],
+                "cp2k_executable_sha256": remote_identity["cp2k_executable_sha256"],
                 "dependencies_checked": len(tuple(dependency_paths)),
             }
         except Exception as exc:
