@@ -336,7 +336,7 @@ def _resolve_deck(root: Path, deck_path: Path) -> tuple[dict[str, Any], set[str]
                     merged_values.setdefault(key, []).extend(values)
                 if not merged_coordinates and child.get("coordinates"):
                     merged_coordinates = list(child["coordinates"])
-            except FileNotFoundError as exc:
+            except (FileNotFoundError, UserSuppliedPackageError) as exc:
                 missing.append(str(exc))
         for field in ("coordinate_file", "basis_file", "potential_file"):
             reference = parsed.get(field)
@@ -347,7 +347,7 @@ def _resolve_deck(root: Path, deck_path: Path) -> tuple[dict[str, Any], set[str]
                 _contained_file(root, relative_ref)
                 resolved_refs[field] = relative_ref
                 visited.add(relative_ref)
-            except FileNotFoundError as exc:
+            except (FileNotFoundError, UserSuppliedPackageError) as exc:
                 missing.append(str(exc))
         parsed["kinds"] = merged_kinds
         parsed["raw_parameters"] = merged_values
@@ -679,7 +679,11 @@ class UserSuppliedPackage:
             path = _contained_file(self.package_path, relative)
             if path.stat().st_size != int(entry["size_bytes"]) or sha256_file(path) != entry["sha256"]:
                 raise UserSuppliedPackageError(f"package byte/SHA integrity mismatch: {relative}")
-        expected = set(self.manifest.get("input_decks") or []) | {self.manifest["structure_path"]}
+        input_decks = set(self.manifest.get("input_decks") or [])
+        deck_dependencies = self.manifest.get("deck_dependencies")
+        if not isinstance(deck_dependencies, Mapping) or set(deck_dependencies) != input_decks:
+            raise UserSuppliedPackageError("per-deck dependency relationship manifest is incomplete or inconsistent")
+        expected = input_decks | {self.manifest["structure_path"]}
         if not expected.issubset(paths):
             raise UserSuppliedPackageError("package manifest omits structure or one of its declared input decks")
 
