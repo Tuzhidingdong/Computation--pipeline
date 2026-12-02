@@ -78,6 +78,9 @@ class SyntheticDataAnalysisPublicAPI:
             "warnings": [],
         }
         self.records[artifact_id] = record
+        record_path = self.root / "registry" / "artifacts" / f"{artifact_id}.json"
+        record_path.parent.mkdir(parents=True, exist_ok=True)
+        record_path.write_text(json.dumps(record, ensure_ascii=False, sort_keys=True), encoding="utf-8")
         return record
 
     def add_existing(self, source: Path, *, source_class: str = COMPUTATIONAL_OUTPUT_SOURCE_CLASS) -> str:
