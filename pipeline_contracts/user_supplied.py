@@ -80,8 +80,9 @@ def _resolve_reference(root: Path, referring_file: Path, reference: str) -> str:
         raise UserSuppliedPackageError(f"unexpanded CP2K path variable is unsupported: {reference!r}")
     normalized = value.replace("\\", "/")
     path = PurePosixPath(normalized)
-    if path.is_absolute() or re.match(r"^[A-Za-z]:", normalized):
-        raise UserSuppliedPackageError(f"absolute CP2K dependency path is forbidden: {reference!r}")
+    if (path.is_absolute() or re.match(r"^[A-Za-z]:", normalized)
+            or any(":" in part or any(ord(char) < 32 for char in part) for part in path.parts)):
+        raise UserSuppliedPackageError(f"absolute or unsafe CP2K dependency path is forbidden: {reference!r}")
     package_root = root.resolve(strict=True)
     candidates: list[Path] = []
     for base in (referring_file.parent, package_root):
@@ -323,6 +324,11 @@ def _resolve_deck(root: Path, deck_path: Path) -> tuple[dict[str, Any], set[str]
         parsed["kinds"] = merged_kinds
         parsed["raw_parameters"] = merged_values
         parsed["coordinates"] = tuple(merged_coordinates)
+        for field in ("coordinate_file", "basis_file", "potential_file"):
+            if parsed.get(field) is None and child.get(field) is not None:
+                parsed[field] = child[field]
+            if parsed.get("resolved_" + field) is None and child.get("resolved_" + field) is not None:
+                parsed["resolved_" + field] = child["resolved_" + field]
         parsed.update({f"resolved_{key}": value for key, value in resolved_refs.items()})
         parsed["dependency_paths"] = sorted(visited)
         parsed["deck_path"] = rel_deck
@@ -359,6 +365,10 @@ def _deck_coordinates(info: Mapping[str, Any], package_root: Path) -> tuple[list
                 scale = _BOHR_TO_ANGSTROM
             elif unit not in {"ANGSTROM", "ANGSTROEM", "A"}:
                 return None
+        scaled_values = [value for key, values in (info.get("raw_parameters") or {}).items()
+                         if key.endswith("/SCALED") and key.startswith("SUBSYS/COORD/") for value in values]
+        if scaled_values and str(scaled_values[-1]).upper() in {"TRUE", "T", "ON", ".TRUE."}:
+            return None
         positions = [[float(v) * scale for v in row[1:4]] for row in raw]
         return symbols, positions
     coord_file = info.get("resolved_coordinate_file")
@@ -410,8 +420,7 @@ def _basis_potential_check(info: Mapping[str, Any], root: Path) -> list[str]:
             blockers.append(f"CP2K {role.replace('_', ' ')} name is not explicit")
             continue
         try:
-            relative = _resolve_reference(root, root / str(info["deck_path"]), str(value))
-            path = _contained_file(root, relative)
+            path = _contained_file(root, str(value))
             text = path.read_text(encoding="utf-8", errors="strict")
         except Exception as exc:
             blockers.append(f"{role} dependency unavailable: {exc}")
@@ -649,6 +658,11 @@ class UserSuppliedPackage:
                     "basis_file": info.get("basis_file"), "potential_file": info.get("potential_file"),
                     "charge": info.get("charge"), "multiplicity": info.get("multiplicity"), "uks": info.get("uks"),
                     "coordinates_source": "INLINE" if info.get("coordinates") else info.get("coordinate_file"),
+                    "key_parameters": {
+                        "charge": info.get("charge"), "multiplicity": info.get("multiplicity"),
+                        "uks": info.get("uks"), "run_type": info.get("run_type"),
+                        "periodic": info.get("periodic"), "kinds": dict(info.get("kinds") or {}),
+                    },
                     "dependencies": [
                         {"path": x, "size_bytes": file_entries[x]["size_bytes"], "sha256": file_entries[x]["sha256"]}
                         for x in dependencies if x in file_entries
