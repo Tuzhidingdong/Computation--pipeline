@@ -607,63 +607,145 @@ def plugin_routes() -> dict[str, dict[str, Any]]:
     ase_available = importlib.util.find_spec("ase") is not None
     rdkit_available = importlib.util.find_spec("rdkit") is not None
     pymatgen_available = importlib.util.find_spec("pymatgen") is not None
+    structure_import = {
+        "status": "AVAILABLE" if ase_available else "UNAVAILABLE",
+        "operation_id": "load_structure_model",
+        "provider_id": "ase_structure_loader",
+        "identity_contract": "DataAnalysisArtifact ObjectRef + exact source SHA-256",
+    }
     return {
         "finite metal cluster": {
             "status": "SUPPORTED" if ase_available else "UNSUPPORTED",
-            "provider": "ASE native ase.cluster constructors (unary isolated clusters only)",
+            "plugin_id": "ase_finite_metal_cluster",
+            "provider": "ASE native cluster constructors; execution remains limited by operation descriptors",
             "entrypoint": "build_finite_metal_cluster",
+            "builder_operation_id": "build_finite_metal_cluster",
+            "parameter_fields": [
+                "shape", "element", "lattice_constant_angstrom", "vacuum_angstrom",
+                "number_of_shells", "p", "q", "r", "length", "cutoff",
+                "surfaces", "surface_energies_ev_angstrom2", "target_atom_count",
+                "lattice_structure", "rounding",
+            ],
+            "required_parameters": ["shape", "lattice_constant_angstrom", "vacuum_angstrom"],
+            "conditional_required_parameters": {
+                "shape": {
+                    "icosahedron": ["number_of_shells"],
+                    "decahedron": ["p", "q", "r"],
+                    "octahedron": ["length", "cutoff"],
+                    "wulff": ["surfaces", "surface_energies_ev_angstrom2", "target_atom_count", "lattice_structure", "rounding"],
+                },
+            },
+            "structure_import": dict(structure_import),
             "dependencies": ["ase>=3.23"],
             "reason": None if ase_available else "ASE is not installed.",
             "operations": _finite_cluster_operation_descriptors(),
         },
         "molecule/conformer": {
             "status": "SUPPORTED" if rdkit_available and ase_available else "UNSUPPORTED",
+            "plugin_id": "rdkit_conformer",
             "provider": "RDKit ETKDG + ASE I/O",
             "entrypoint": "build_molecule_conformer_from_smiles",
+            "builder_operation_id": "build_molecule_conformer_from_smiles",
+            "parameter_fields": ["smiles", "random_seed", "optimize", "force_field"],
+            "required_parameters": ["smiles", "random_seed"],
+            "structure_import": dict(structure_import),
             "dependencies": ["rdkit", "ase"],
         },
         "crystal/supercell": {
             "status": "SUPPORTED" if pymatgen_available and ase_available else "UNSUPPORTED",
+            "plugin_id": "pymatgen_supercell",
             "provider": "pymatgen Structure.make_supercell + ASE adapter",
             "entrypoint": "build_supercell",
+            "builder_operation_id": "build_supercell",
+            "parameter_fields": ["source_artifact_ref", "supercell_matrix"],
+            "required_parameters": ["source_artifact_ref", "supercell_matrix"],
+            "structure_import": dict(structure_import),
             "dependencies": ["pymatgen", "ase"],
         },
         "slab/surface": {
             "status": "SUPPORTED" if pymatgen_available and ase_available else "UNSUPPORTED",
+            "plugin_id": "pymatgen_slab_generator",
             "provider": "pymatgen SlabGenerator",
             "entrypoint": "generate_slabs",
+            "builder_operation_id": "generate_slabs",
+            "parameter_fields": [
+                "source_artifact_ref", "miller_index", "min_slab_size_angstrom",
+                "min_vacuum_size_angstrom", "center_slab", "primitive", "lll_reduce",
+                "reorient_lattice", "symmetrically_distinct",
+            ],
+            "required_parameters": [
+                "source_artifact_ref", "miller_index", "min_slab_size_angstrom",
+                "min_vacuum_size_angstrom", "center_slab", "primitive", "lll_reduce",
+                "reorient_lattice", "symmetrically_distinct",
+            ],
+            "structure_import": dict(structure_import),
             "dependencies": ["pymatgen", "ase"],
         },
         "adsorption": {
             "status": "SUPPORTED" if pymatgen_available and ase_available else "UNSUPPORTED",
+            "plugin_id": "pymatgen_adsorbate_builder",
             "provider": "pymatgen AdsorbateSiteFinder",
-            "entrypoint": "find_adsorption_sites / build_adsorbate_candidates",
+            "entrypoint": "build_adsorbate_candidates",
+            "builder_operation_id": "build_adsorbate_candidates",
+            "parameter_fields": [
+                "slab_artifact_ref", "adsorbate", "height_angstrom",
+                "distance_angstrom", "positions", "symm_reduce", "near_reduce",
+            ],
+            "required_parameters": [
+                "slab_artifact_ref", "adsorbate", "height_angstrom",
+                "distance_angstrom", "positions", "symm_reduce", "near_reduce",
+            ],
+            "structure_import": dict(structure_import),
             "dependencies": ["pymatgen", "ase"],
         },
         "interface": {
             "status": "UNSUPPORTED",
+            "plugin_id": "interface_builder",
             "provider": None,
             "entrypoint": None,
+            "parameter_fields": [],
+            "required_parameters": [],
+            "structure_import": dict(structure_import),
             "reason": "No interface lattice-matching/strain policy is implemented; an explicit approved mismatch strategy is required.",
             "dependencies": [],
         },
         "implicit solvation": {
             "status": "UNSUPPORTED",
+            "plugin_id": "implicit_solvation_context",
             "provider": None,
             "entrypoint": None,
+            "parameter_fields": [],
+            "required_parameters": [],
+            "structure_import": dict(structure_import),
             "reason": "Implicit-solvation models are engine- and method-specific; this structure layer does not invent a dielectric or cavity model.",
             "dependencies": [],
         },
         "explicit solvation": {
             "status": "SUPPORTED" if ase_available and shutil.which("packmol") else "UNSUPPORTED",
+            "plugin_id": "packmol_explicit_solvent",
             "provider": "Packmol + ASE",
             "entrypoint": "build_explicit_solvent_box",
+            "builder_operation_id": "build_explicit_solvent_box",
+            "parameter_fields": ["solute_artifact_ref", "solvents", "box", "distance_tolerance_angstrom", "random_seed"],
+            "required_parameters": ["solute_artifact_ref", "solvents", "box", "distance_tolerance_angstrom", "random_seed"],
+            "structure_import": dict(structure_import),
             "dependencies": ["packmol==21.2.3", "ase"],
         },
         "transition-state initial path": {
             "status": "SUPPORTED" if ase_available else "UNSUPPORTED",
+            "plugin_id": "ase_neb_idpp",
             "provider": "ASE NEB + IDPP",
             "entrypoint": "build_neb_initial_path",
+            "builder_operation_id": "build_neb_initial_path",
+            "parameter_fields": [
+                "initial_artifact_ref", "final_artifact_ref", "atom_mapping_initial_to_final",
+                "number_of_images", "endpoint_context", "idpp", "validation",
+            ],
+            "required_parameters": [
+                "initial_artifact_ref", "final_artifact_ref", "atom_mapping_initial_to_final",
+                "number_of_images", "endpoint_context", "idpp", "validation",
+            ],
+            "structure_import": dict(structure_import),
             "dependencies": ["ase"],
         },
         "coordination complex / fragment workflow": {
@@ -671,6 +753,9 @@ def plugin_routes() -> dict[str, dict[str, Any]]:
             "plugin_id": "model_recipe_fragment_workflow",
             "provider": "existing ModelRecipe operation DAG contracts",
             "entrypoint": None,
+            "parameter_fields": [],
+            "required_parameters": [],
+            "structure_import": dict(structure_import),
             "dependencies": [],
             "reason": "The existing Registry dispatches the #84/#86 providers and the #88 typed DAG executor; operations remain PLANNABLE_ONLY pending source Artifact custody, independent Validators, and scope/dependency verification.",
             "operations": _fragment_first_operation_descriptors(),
@@ -766,13 +851,29 @@ def structure_operation_descriptors(model_type: str | None = None) -> list[dict[
     return selected
 def get_model_plugin_route(model_type: str) -> dict[str, Any]:
     routes = plugin_routes()
-    if model_type not in routes:
+    token = str(model_type or "").strip()
+    normalized = token.upper().replace("-", "_").replace(" ", "_")
+    aliases = {
+        "MOLECULE": "molecule/conformer", "MOLECULAR": "molecule/conformer",
+        "CONFORMER": "molecule/conformer",
+        "CRYSTAL": "crystal/supercell", "BULK_CRYSTAL": "crystal/supercell",
+        "SURFACE": "slab/surface", "SLAB": "slab/surface", "ADSORPTION": "adsorption",
+        "FINITE_CLUSTER": "finite metal cluster", "FINITE_METAL_CLUSTER": "finite metal cluster",
+        "CLUSTER": "finite metal cluster", "INTERFACE": "interface",
+        "IMPLICIT_SOLVATION_CONTEXT": "implicit solvation",
+        "EXPLICIT_SOLVENT": "explicit solvation",
+        "TRANSITION_STATE_PATH": "transition-state initial path",
+        "COORDINATION_COMPLEX": "coordination complex / fragment workflow",
+        "COORDINATION": "coordination complex / fragment workflow",
+    }
+    route_key = aliases.get(normalized, token)
+    if route_key not in routes:
         return {
-            "model_type": model_type,
+            "model_type": token,
             "status": "UNSUPPORTED",
-            "reason": "No registered structure plugin for this model type",
+            "reason": f"No registered structure capability for model type {token!r}",
         }
-    return {"model_type": model_type, **routes[model_type]}
+    return {"model_type": normalized, **routes[route_key]}
 
 
 def load_structure_model(
