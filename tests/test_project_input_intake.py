@@ -501,9 +501,14 @@ def test_resume_consumes_verified_user_answer_context_without_writing_answers_in
         )
         assert first["planning"]["next_step_status"] == "WAITING_FOR_NEXT_STEP_INPUT"
         manifest_before = (tmp_path / "project-runs" / first["project_run_id"] / "manifest.json").read_bytes()
-        planning_input_sha = first["planning"]["planning_input_sha256"]
+        planning_input_path = tmp_path / "project-runs" / first["project_run_id"] / "planning_input.json"
+        planning_input = json.loads(planning_input_path.read_text(encoding="utf-8"))
+        planning_input_sha = hashlib.sha256(json.dumps(
+            planning_input, ensure_ascii=False, sort_keys=True,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")).hexdigest()
 
-        # Bind the synthetic replan request to this exact saved planning input.
+        # Bind the synthetic replan request to this exact canonical planning input.
         loop.replan_payload["planning_input_sha256"] = planning_input_sha
         resumed = intake.resume(
             first["project_run_id"],
