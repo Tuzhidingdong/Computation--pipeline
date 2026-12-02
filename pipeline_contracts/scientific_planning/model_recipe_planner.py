@@ -880,11 +880,24 @@ def plan_model_recipe_from_context(
             ))
 
     existing_structure_input = model_origin == "SUPPLIED" and bool(input_artifact_refs or source_artifact_refs)
+    structure_artifact_candidates = input_artifact_refs if input_artifact_refs else source_artifact_refs
+    structure_artifact_ref = (
+        structure_artifact_candidates[0]
+        if existing_structure_input and len(structure_artifact_candidates) == 1
+        else None
+    )
     if model_origin == "SUPPLIED" and not existing_structure_input:
         evidence_gaps.append(evidence_gap(
             "MODEL_STRUCTURE_ARTIFACT_REQUIRED", "model_recipe.input_artifact_refs",
             "The model is declared as supplied, but no registered structure Artifact is bound to this Project Run.",
             "Register the exact structure bytes through Data_analysis and pass its DataAnalysisArtifact ObjectRef; do not fall back to a Builder.",
+            evidence_refs,
+        ))
+    elif model_origin == "SUPPLIED" and structure_artifact_ref is None:
+        evidence_gaps.append(evidence_gap(
+            "MODEL_STRUCTURE_ARTIFACT_AMBIGUOUS", "model_recipe.input_artifact_refs",
+            "More than one Artifact was supplied as the structure input; the Planner will not choose the first file.",
+            "Bind exactly one primary structure Artifact in input_artifact_refs (or source_artifact_refs when no input Artifact is supplied).",
             evidence_refs,
         ))
 
@@ -1848,12 +1861,15 @@ def plan_model_recipe_from_context(
             construction_steps = list((dag_plan_result or {}).get("construction_steps") or [])
         elif model_type == "FINITE_CLUSTER" and isinstance(finite_cluster_dag_result, Mapping):
             construction_steps = list(finite_cluster_dag_result.get("construction_steps") or [])
-        elif existing_structure_input and operation and not implementation_gaps and not evidence_gaps:
+        elif existing_structure_input and structure_artifact_ref and operation and not implementation_gaps and not evidence_gaps:
             construction_steps.append({
                 "step_id": "import-existing-structure-001",
                 "operation_id": str(operation),
                 "inputs": ["registered_input_artifact_refs"],
-                "parameters": {"structure_type": model_type},
+                "parameters": {
+                    "structure_type": model_type,
+                    "artifact_id": str(structure_artifact_ref["object_id"]),
+                },
                 "expected_artifacts": ["verified_input_structure", "source_readback_provenance"],
             })
         elif (
