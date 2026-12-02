@@ -1176,7 +1176,7 @@ class ProjectPipeline:
         self, text: str, *, project_id: str, submitted_by: str | None = None,
         profile_path: str | Path | None = None, profile_resolver=None,
         project_profile_adapter=None, project_root: str | Path | None = None,
-        information_gap_loop=None, information_gap_policy_adapter=None,
+        information_gap_loop=None, information_gap_policy_adapter=None, workflow_plan_adapter=None,
         request_mode="NEXT_STEP", context_store=None, semantic_transport=None,
         provider_registry=None, selected_model_candidate_id=None, model_catalog_path=None, planner=None,
     ) -> dict:
@@ -1188,6 +1188,7 @@ class ProjectPipeline:
             project_profile_adapter=project_profile_adapter, project_root=project_root,
             information_gap_loop=information_gap_loop,
             information_gap_policy_adapter=information_gap_policy_adapter,
+            workflow_plan_adapter=workflow_plan_adapter,
             request_mode=request_mode, context_store=context_store, semantic_transport=semantic_transport,
             provider_registry=provider_registry, selected_model_candidate_id=selected_model_candidate_id,
             model_catalog_path=model_catalog_path, planner=planner,
@@ -1197,8 +1198,8 @@ class ProjectPipeline:
         self, run_id: str, *, profile_path: str | Path | None = None,
         profile_resolver=None, project_profile_adapter=None,
         project_root: str | Path | None = None,
-        information_gap_loop=None, information_gap_policy_adapter=None, request_mode="NEXT_STEP",
-        context_store=None, semantic_transport=None, provider_registry=None,
+        information_gap_loop=None, information_gap_policy_adapter=None, workflow_plan_adapter=None,
+        request_mode="NEXT_STEP", context_store=None, semantic_transport=None, provider_registry=None,
         selected_model_candidate_id=None, model_catalog_path=None, planner=None,
     ) -> dict:
         """Resume text-originated planning in the same immutable Project Run."""
@@ -1209,6 +1210,7 @@ class ProjectPipeline:
             project_profile_adapter=project_profile_adapter, project_root=project_root,
             information_gap_loop=information_gap_loop,
             information_gap_policy_adapter=information_gap_policy_adapter,
+            workflow_plan_adapter=workflow_plan_adapter,
             request_mode=request_mode, context_store=context_store, semantic_transport=semantic_transport,
             provider_registry=provider_registry, selected_model_candidate_id=selected_model_candidate_id,
             model_catalog_path=model_catalog_path, planner=planner,
