@@ -364,16 +364,35 @@ class UserSuppliedPackageTests(unittest.TestCase):
                     "target_id":report["structure_target_id"],
                     "sha256":structure_sha,
                     "size_bytes":(package.package_path/package.manifest["structure_path"]).stat().st_size,
+                    "artifact_record_path":"project-fixture/run-fixture/structure_artifact.json",
+                    "record_sha256":"b"*64,
                 },
-                "validation_report":{"artifact_sha256":structure_sha},
-                "binding":{},
+                "validation_report":{
+                    "artifact_sha256":structure_sha,
+                    "validation_report_path":"project-fixture/run-fixture/validation.json",
+                    "report_sha256":"d"*64,
+                },
+                "binding":{
+                    "binding_path":"project-fixture/run-fixture/binding.json",
+                    "binding_sha256":"e"*64,
+                },
             }
+            custody_root = root / "structure-custody"
+            for relative in (
+                "project-fixture/run-fixture/structure_artifact.json",
+                "project-fixture/run-fixture/validation.json",
+                "project-fixture/run-fixture/binding.json",
+            ):
+                path=custody_root/relative
+                path.parent.mkdir(parents=True,exist_ok=True)
+                path.write_text("{}",encoding="utf-8")
             registration = package.register_package_artifacts(
                 data_analysis_api=api,
                 data_analysis_project_root=workspace,
                 structure_registrar=registrar,
                 structure_handoff=handoff,
                 structure_target_id=report["structure_target_id"],
+                structure_custody_root=custody_root,
             )
             expected = {entry["path"] for entry in package.manifest["files"]}
             structure_path = package.manifest["structure_path"]
