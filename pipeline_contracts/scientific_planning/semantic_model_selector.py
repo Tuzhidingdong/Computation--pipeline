@@ -17,7 +17,6 @@ import re
 import tempfile
 import threading
 from typing import Any, Protocol
-import urllib.parse
 
 
 CATALOG_SCHEMA_VERSION = "1.0.0"
@@ -25,7 +24,7 @@ DEFAULT_REQUIRED_CAPABILITIES = ("text", "json_schema")
 _CATALOG_KEYS = frozenset({"schema_version", "updated_at", "candidates"})
 _CANDIDATE_KEYS = frozenset({
     "candidate_id", "provider_id", "model_id", "display_name", "capabilities",
-    "credential_profile_ref", "availability_status", "availability_checked_at",
+    "required_capabilities", "credential_profile_ref", "availability_status", "availability_checked_at",
     "availability_reason", "first_seen_at", "last_selected_at", "last_invoked_at",
     "last_success_at", "use_count", "is_default",
 })
@@ -202,6 +201,13 @@ def _validate_catalog(payload: Any) -> dict[str, Any]:
         raise ValueError("catalogue candidates must be a list")
     seen: set[str] = set()
     defaults = 0
+    schema_path = Path(__file__).resolve().parents[2] / "schemas" / "semantic_model_candidate_catalog.schema.json"
+    try:
+        schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        if schema.get("$id") != f"pipeline.semantic_model_candidate_catalog/{CATALOG_SCHEMA_VERSION}":
+            raise ValueError("catalogue JSON Schema ID/version does not match the runtime")
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"catalogue JSON Schema cannot be loaded: {type(exc).__name__}") from exc
     for row in rows:
         if not isinstance(row, dict) or set(row) != _CANDIDATE_KEYS:
             raise ValueError("candidate records must match the strict versioned candidate schema")
@@ -212,11 +218,25 @@ def _validate_catalog(payload: Any) -> dict[str, Any]:
             "capabilities": row.get("capabilities"),
             "credential_profile_ref": row.get("credential_profile_ref"),
         })
+        if (
+            not isinstance(row.get("capabilities"), list)
+            or len(row["capabilities"]) != len(set(row["capabilities"]))
+        ):
+            raise ValueError("candidate capabilities must be a unique JSON array")
         if row.get("candidate_id") != normalized["candidate_id"]:
             raise ValueError("candidate_id does not match the candidate provider/model identity")
         if row["candidate_id"] in seen:
             raise ValueError("catalogue contains duplicate candidate_id values")
         seen.add(row["candidate_id"])
+        required_caps = row.get("required_capabilities")
+        if (
+            not isinstance(required_caps, list)
+            or not required_caps
+            or len(required_caps) != len(set(required_caps))
+            or any(not isinstance(item, str) or not _CAPABILITY_RE.fullmatch(item) for item in required_caps)
+            or not set(required_caps).issubset(normalized["capabilities"])
+        ):
+            raise ValueError("candidate required_capabilities must be unique and supported by the candidate")
         if row.get("availability_status") not in {"AVAILABLE", "UNAVAILABLE"}:
             raise ValueError("candidate availability_status is invalid")
         if not _valid_timestamp(row.get("availability_checked_at")):
@@ -237,20 +257,49 @@ def _validate_catalog(payload: Any) -> dict[str, Any]:
         defaults += int(row["is_default"])
     if defaults > 1:
         raise ValueError("catalogue may contain at most one default candidate")
+    try:
+        from jsonschema import Draft202012Validator, FormatChecker
+    except ImportError:
+        # The strict standard-library checks above remain authoritative when the
+        # optional jsonschema package is not installed.
+        pass
+    else:
+        errors = sorted(
+            Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(payload),
+            key=lambda error: list(error.absolute_path),
+        )
+        if errors:
+            raise ValueError(f"catalogue JSON Schema validation failed: {errors[0].message}")
     return deepcopy(payload)
 
 
 def _catalog_path(catalog_path: str | os.PathLike[str] | None) -> Path:
     override = catalog_path or os.environ.get("PIPELINE_MODEL_CANDIDATES_FILE")
     if override:
-        return Path(override).expanduser().resolve()
-    if os.name == "nt":
+        raw_path = Path(override).expanduser()
+        if raw_path.is_symlink():
+            raise ModelCandidateCatalogError("MODEL_CANDIDATE_CATALOG_INVALID: catalogue path is a symbolic link")
+        path = raw_path.resolve()
+    elif os.name == "nt":
         root = os.environ.get("LOCALAPPDATA")
         base = Path(root).expanduser() if root else Path.home() / "AppData" / "Local"
-        return (base / "ComputationPipeline" / "model_candidates.json").resolve()
-    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
-    base = Path(xdg).expanduser() if xdg else Path.home() / ".config"
-    return (base / "computation-pipeline" / "model_candidates.json").resolve()
+        path = (base / "ComputationPipeline" / "model_candidates.json").resolve()
+    else:
+        xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+        xdg_path = Path(xdg).expanduser() if xdg else None
+        base = xdg_path if xdg_path is not None and xdg_path.is_absolute() else Path.home() / ".config"
+        path = (base / "computation-pipeline" / "model_candidates.json").resolve()
+
+    repository_root = Path(__file__).resolve().parents[2]
+    try:
+        path.relative_to(repository_root)
+    except ValueError:
+        pass
+    else:
+        raise ModelCandidateCatalogError(
+            "MODEL_CANDIDATE_CATALOG_INVALID: catalogue path must be outside the repository"
+        )
+    return path
 
 
 @contextmanager
@@ -361,6 +410,7 @@ def _public_candidate(
     availability_status: str = "AVAILABLE",
     availability_reason: str | None = None,
     use_count: int = 0,
+    required_capabilities: Sequence[str] = (),
 ) -> dict[str, Any]:
     return {
         "candidate_id": descriptor["candidate_id"],
@@ -368,6 +418,7 @@ def _public_candidate(
         "model_id": descriptor["model_id"],
         "display_name": descriptor["display_name"],
         "capabilities": list(descriptor["capabilities"]),
+        "required_capabilities": list(required_capabilities),
         "credential_profile_ref": descriptor["credential_profile_ref"],
         "availability_status": availability_status,
         "availability_reason": availability_reason,
@@ -384,11 +435,13 @@ class _RecordedSemanticTransport:
         candidate: Mapping[str, Any],
         *,
         make_default: bool | None,
+        required_capabilities: Sequence[str],
     ) -> None:
         self._provider_transport = provider_transport
         self._path = path
         self._candidate = deepcopy(dict(candidate))
         self._make_default = make_default
+        self._required_capabilities = list(required_capabilities)
         self._pending_success = False
         self._state_lock = threading.Lock()
 
@@ -416,6 +469,7 @@ class _RecordedSemanticTransport:
             if row is None:
                 row = {
                     **self._candidate,
+                    "required_capabilities": list(self._required_capabilities),
                     "availability_status": "AVAILABLE",
                     "availability_checked_at": now,
                     "availability_reason": None,
@@ -433,6 +487,7 @@ class _RecordedSemanticTransport:
                     "capabilities", "credential_profile_ref",
                 ):
                     row[field] = deepcopy(self._candidate[field])
+                row["required_capabilities"] = list(self._required_capabilities)
                 row["availability_status"] = "AVAILABLE"
                 row["availability_checked_at"] = now
                 row["availability_reason"] = None
@@ -476,12 +531,16 @@ class _RecordedSemanticTransport:
             self._pending_success = False
 
 
-def _blocked(code: str, message: str, **details: Any) -> dict[str, Any]:
+def _blocked(
+    code: str, message: str, *,
+    unavailable_candidates: Sequence[Mapping[str, Any]] = (),
+    **details: Any,
+) -> dict[str, Any]:
     return {
         "status": "BLOCKED",
         "blocker": {"code": code, "message": message},
         "choices": [],
-        "unavailable_candidates": [],
+        "unavailable_candidates": [deepcopy(dict(row)) for row in unavailable_candidates],
         "details": details,
     }
 
@@ -500,17 +559,26 @@ def resolve_semantic_model(
     use their configured default; ambiguous or stale selections return choices instead
     of switching to another model. The READY transport persists attempted use metadata.
     """
-    required = tuple(sorted(set(required_capabilities)))
-    if not required or any(not isinstance(item, str) or not _CAPABILITY_RE.fullmatch(item) for item in required):
+    if (
+        not isinstance(required_capabilities, (list, tuple, set, frozenset))
+        or any(not isinstance(item, str) or not _CAPABILITY_RE.fullmatch(item)
+               for item in required_capabilities)
+    ):
         return _blocked(
             "MODEL_SELECTION_REQUIREMENTS_INVALID",
             "required_capabilities must contain safe capability identifiers.",
         )
-    if make_default not in (None, True, False):
+    required = tuple(sorted(set(required_capabilities)))
+    if not required:
+        return _blocked(
+            "MODEL_SELECTION_REQUIREMENTS_INVALID",
+            "required_capabilities must contain safe capability identifiers.",
+        )
+    if make_default is not None and type(make_default) is not bool:
         return _blocked("MODEL_SELECTION_OPTIONS_INVALID", "make_default must be true, false or null.")
 
-    path = _catalog_path(catalog_path)
     try:
+        path = _catalog_path(catalog_path)
         with _catalog_lock(path):
             catalog, catalog_exists = _read_catalog_locked(path)
     except ModelCandidateCatalogError as exc:
@@ -521,10 +589,13 @@ def resolve_semantic_model(
         )
         return _blocked(code, str(exc))
 
-    registry = provider_registry or EnvironmentSemanticProviderRegistry()
+    registry = provider_registry if provider_registry is not None else EnvironmentSemanticProviderRegistry()
     try:
         discovered_raw = registry.list_available_candidates()
         discovered = [_normalize_registry_candidate(item) for item in discovered_raw]
+        discovered_ids = [item["candidate_id"] for item in discovered]
+        if len(discovered_ids) != len(set(discovered_ids)):
+            raise ValueError("provider registry returned duplicate provider/model identities")
     except Exception as exc:
         return _blocked(
             "SEMANTIC_PROVIDER_REGISTRY_UNAVAILABLE",
@@ -539,7 +610,7 @@ def resolve_semantic_model(
     }
     insufficient = [
         _public_candidate(item, availability_status="UNAVAILABLE",
-                          availability_reason="INSUFFICIENT_CAPABILITIES")
+                          availability_reason="INSUFFICIENT_CAPABILITIES", required_capabilities=required)
         for item in discovered if item["candidate_id"] not in eligible
     ]
     unavailable = []
@@ -552,6 +623,7 @@ def resolve_semantic_model(
                 availability_status="UNAVAILABLE",
                 availability_reason="PROVIDER_OR_CREDENTIAL_NOT_AVAILABLE",
                 use_count=stored["use_count"],
+                required_capabilities=stored["required_capabilities"],
             ))
         elif stored["candidate_id"] not in eligible:
             unavailable.append(_public_candidate(
@@ -559,6 +631,7 @@ def resolve_semantic_model(
                 availability_status="UNAVAILABLE",
                 availability_reason="INSUFFICIENT_CAPABILITIES",
                 use_count=stored["use_count"],
+                required_capabilities=required,
             ))
 
     for item in insufficient:
@@ -580,6 +653,7 @@ def resolve_semantic_model(
             descriptor,
             is_default=bool(stored_by_id.get(candidate_id, {}).get("is_default", False)),
             use_count=int(stored_by_id.get(candidate_id, {}).get("use_count", 0)),
+            required_capabilities=required,
         )
         for candidate_id, descriptor in sorted(eligible.items())
     ]
@@ -627,7 +701,8 @@ def resolve_semantic_model(
         )
 
     transport = _RecordedSemanticTransport(
-        provider_transport, path, selected_descriptor, make_default=make_default
+        provider_transport, path, selected_descriptor, make_default=make_default,
+        required_capabilities=required,
     )
     return {
         "status": "READY",
@@ -635,6 +710,7 @@ def resolve_semantic_model(
             selected_descriptor,
             is_default=bool(stored_by_id.get(selected_descriptor["candidate_id"], {}).get("is_default", False)),
             use_count=int(stored_by_id.get(selected_descriptor["candidate_id"], {}).get("use_count", 0)),
+            required_capabilities=required,
         ),
         "transport": transport,
         "choices": choices,
