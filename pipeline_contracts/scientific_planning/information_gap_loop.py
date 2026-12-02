@@ -129,6 +129,12 @@ def _flatten_profile(value: Mapping[str, Any], prefix: str = "") -> list[tuple[s
 
 def _target_matches(candidate: Mapping[str, Any], target_id: str | None) -> bool:
     candidate_target = candidate.get("target_id")
+    # The Manifest and Project Profile passed to evaluate() are already pinned
+    # to this exact Project Run. Run-/Project-scoped source records therefore
+    # participate in this planning call. Persisted USER_ANSWER records are
+    # separately filtered by exact target scope in _context_answers().
+    if candidate.get("source_kind") in {"MANIFEST", "PROJECT_PROFILE"} and candidate_target is None:
+        return True
     if candidate_target is None:
         return target_id is None
     return target_id is not None and str(candidate_target) == target_id
@@ -372,7 +378,18 @@ class InformationGapLoop:
         return exact
 
     @staticmethod
-    def _is_supplied_structure(planning_input: Mapping[str, Any], planner_result: Mapping[str, Any]) -> bool:
+    def _is_supplied_structure(
+        planning_input: Mapping[str, Any], planner_result: Mapping[str, Any],
+        bound_artifacts: Sequence[Mapping[str, Any]] = (),
+    ) -> bool:
+        for artifact in bound_artifacts:
+            if not isinstance(artifact, Mapping):
+                continue
+            markers = " ".join(str(artifact.get(key) or "") for key in (
+                "kind", "artifact_type", "role", "structure_type", "object_type",
+            )).casefold()
+            if "structur" in markers and artifact.get("object_id") and _is_sha(artifact.get("sha256")):
+                return True
         recipe = planner_result.get("model_recipe")
         recipe = recipe if isinstance(recipe, Mapping) else {}
         target = recipe.get("target_definition")
@@ -443,6 +460,8 @@ class InformationGapLoop:
             or str(input_project.get("project_run_id") or "") != project_run_id
         ):
             raise InformationGapError("Manifest Planning Input does not bind the supplied Project and Run")
+        if target_id is None and input_project.get("target_id") is not None:
+            target_id = str(input_project.get("target_id"))
         provenance = planning_input.get("provenance") or {}
         manifest_sha = str(provenance.get("manifest_sha256") or input_project.get("manifest_sha256") or "")
         if not _is_sha(manifest_sha):
@@ -481,7 +500,7 @@ class InformationGapLoop:
         candidates = self._field_candidates(
             planning_input, profile_value, target_id, evidence_index, answer_records,
         )
-        supplied_structure = self._is_supplied_structure(planning_input, planner_result)
+        supplied_structure = self._is_supplied_structure(planning_input, planner_result, bound_artifacts)
         owner_requirements = [
             deepcopy(dict(item)) for item in planner_result.get("owner_decision_requirements", [])
             if isinstance(item, Mapping)
@@ -1015,13 +1034,15 @@ class InformationGapLoop:
                 }],
                 "replan_request": request,
             }
-        result = planner_adapter(
-            planning_input=deepcopy(request["planning_input"]),
-            user_answer_context=deepcopy(request["user_answer_context"]),
-            target_id=self._db.execute(
+        kwargs = {
+            "planning_input": deepcopy(request["planning_input"]),
+            "user_answer_context": deepcopy(request["user_answer_context"]),
+        }
+        if accepts_kwargs or "target_id" in params:
+            kwargs["target_id"] = self._db.execute(
                 "SELECT target_id FROM information_gap_sessions WHERE session_id=?", (session_id,),
-            ).fetchone()["target_id"],
-        )
+            ).fetchone()["target_id"]
+        result = planner_adapter(**kwargs)
         return {
             "status": "REPLANNED",
             "replan_status": "REPLANNED",
