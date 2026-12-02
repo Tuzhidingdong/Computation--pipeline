@@ -705,12 +705,14 @@ class UserSuppliedPackage:
                 })
         ready = bool(case_reports) and all(item["status"] == "READY_FOR_USER_CONFIRMATION" for item in case_reports)
         report = {
-            "schema_version": SCHEMA_VERSION, "source_kind": SOURCE_KIND, "package_id": self.manifest.get("package_id") or self.package_path.name,
+            "schema_version": SCHEMA_VERSION, "source_kind": SOURCE_KIND, "package_id": self.package_path.name,
             "package_digest": self.package_digest, "project_id": self.manifest["project_id"], "run_id": self.manifest["run_id"],
             "structure": {"path": self.manifest["structure_path"], "sha256": structure_sha,
                           "fingerprint": structure_fingerprint, "atom_count": len(structure["symbols"]),
                           "elements": sorted(set(structure["symbols"])), "pbc": structure["pbc"]},
-            "target_cp2k_version": cp2k_version, "cases": case_reports,
+            "target_cp2k_version": cp2k_version,
+            "execution_target": dict(({} if not isinstance(getattr(self, "_execution_target", None), Mapping) else self._execution_target)),
+            "cases": case_reports,
             "status": "READY_FOR_USER_CONFIRMATION" if ready else "BLOCKED",
             "scientific_review": "NOT_ASSESSED", "scientific_approval": "NOT_CLAIMED",
         }
@@ -1024,6 +1026,8 @@ def build_real_cp2k_input_linter(
     from .runtime_config import validate_runtime_for_backend
 
     config = dict(runtime_config)
+    from .real_workflow import _add_source_root
+    _add_source_root((config.get("chem_scitoolkit") or {}).get("source_root"))
     execution = dict(config.get("execution") or {})
     backend_id = str(execution.get("backend") or "")
     resources_ref = dict(execution.get("resources") or {})
