@@ -390,6 +390,22 @@ class ScientificContextStoreTests(unittest.TestCase):
                 value={"decision_record_id": "fake", "record_sha256": "0" * 64},
                 source_kind="OWNER_DECISION_RECORD",
             )
+        # Even the private append path cannot turn a claimed trust string into
+        # authority: it must resolve and verify the canonical DecisionRecord
+        # before it writes anything.
+        with self.assertRaises(ContextValidationError):
+            context._add_record(
+                project_id="owner-project", project_run_id=run_id,
+                target_id="owner-target", field_path="owner.fake",
+                value={"decision_record_id": "fake", "record_sha256": "0" * 64},
+                source_kind="OWNER_DECISION_RECORD",
+                source_ref="ProjectLifecycle.OwnerDecisionRecord:fake",
+                source_refs=[{"decision_record_id": "fake", "record_sha256": "0" * 64}],
+                source_sha256="0" * 64,
+                dependencies={"owner_decision_record_sha256": "0" * 64},
+                trust_level="OWNER_DECISION_VERIFIED",
+                confirmation_status="CONFIRMED",
+            )
         reference = context.record_owner_decision_reference(
             project_id="owner-project", project_run_id=run_id,
             target_id="owner-target",
