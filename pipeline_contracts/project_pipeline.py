@@ -1909,6 +1909,10 @@ class ProjectPipeline:
         """
         from .scientific_planning.bundle import canonical_sha256
         from .scientific_planning.manifest_adapter import adapt_manifest_for_scientific_planning
+        from .scientific_planning.secondary_document_evidence import (
+            extract_claim_evidence_rows, validate_generated_evidence_row,
+        )
+        from .scientific_planning.structure_inventory import validate_structure_inventory
 
         if isinstance(sources, (str, bytes)) or not isinstance(sources, Sequence) or not sources:
             raise ValueError("sources must be a non-empty array of typed secondary-source bindings")
@@ -1981,13 +1985,16 @@ class ProjectPipeline:
         for raw in sources:
             if not isinstance(raw, Mapping):
                 raise TypeError("each secondary source binding must be an object")
-            unexpected = set(raw) - {"source_id", "source_type", "artifact_id", "evidence_ids"}
+            unexpected = set(raw) - {
+                "source_id", "source_type", "artifact_id", "evidence_ids", "claim_bindings",
+            }
             if unexpected:
                 raise ValueError("secondary source binding contains unsupported fields: " + ", ".join(sorted(unexpected)))
             source_id = raw.get("source_id")
             source_type_value = raw.get("source_type")
             artifact_id = raw.get("artifact_id")
-            evidence_ids = raw.get("evidence_ids")
+            evidence_ids = raw.get("evidence_ids", [])
+            claim_bindings = raw.get("claim_bindings", [])
             if (
                 not isinstance(source_id, str)
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", source_id)
@@ -1999,18 +2006,68 @@ class ProjectPipeline:
             if not isinstance(artifact_id, str) or not re.fullmatch(r"ART-[A-F0-9]{16}", artifact_id):
                 raise ValueError("secondary source artifact_id must be an official Data_analysis Artifact ID")
             if (
-                not isinstance(evidence_ids, list) or not evidence_ids
+                not isinstance(evidence_ids, list)
                 or any(
                     not isinstance(item, str) or not item.strip() or item != item.strip()
                     for item in evidence_ids
                 )
                 or len(evidence_ids) != len(set(evidence_ids))
             ):
-                raise ValueError("each secondary source requires a non-empty, duplicate-free evidence_ids array")
+                raise ValueError("evidence_ids must be a duplicate-free array of existing Manifest Evidence IDs")
+            if not isinstance(claim_bindings, list):
+                raise ValueError("claim_bindings must be an array of exact Inventory target/field bindings")
+            normalized_claims = []
+            for claim in claim_bindings:
+                if (
+                    not isinstance(claim, Mapping)
+                    or set(claim) != {"target_id", "field_path"}
+                    or not isinstance(claim.get("target_id"), str) or not claim["target_id"].strip()
+                    or not isinstance(claim.get("field_path"), str) or not claim["field_path"].strip()
+                ):
+                    raise ValueError("each claim_binding must contain only non-empty target_id and field_path")
+                normalized_claims.append({
+                    "target_id": claim["target_id"].strip(),
+                    "field_path": claim["field_path"].strip(),
+                })
+            claim_keys = [(item["target_id"], item["field_path"]) for item in normalized_claims]
+            if len(claim_keys) != len(set(claim_keys)):
+                raise ValueError("claim_bindings must not repeat a target_id/field_path pair")
+            if not evidence_ids and not normalized_claims:
+                raise ValueError("each secondary source requires evidence_ids or claim_bindings")
             requested.append({
                 "source_id": source_id, "source_type": source_type_value,
                 "artifact_id": artifact_id, "evidence_ids": list(evidence_ids),
+                "claim_bindings": normalized_claims,
             })
+
+        claim_inventory = None
+        claim_targets: dict[str, dict] = {}
+        if any(item.get("claim_bindings") for item in requested):
+            inventory_path = run_root / "structure_inventory.json"
+            if inventory_path.is_symlink() or not inventory_path.is_file():
+                raise FileNotFoundError(
+                    "claim_bindings require this same Run's pre-binding structure_inventory.json"
+                )
+            claim_inventory = _load_json_mapping(inventory_path, label="pre-binding Structure Inventory")
+            validate_structure_inventory(claim_inventory)
+            inventory_provenance = claim_inventory.get("provenance") or {}
+            if (
+                claim_inventory.get("project_id") != project_id
+                or claim_inventory.get("project_run_id") != run_id
+                or str(inventory_provenance.get("manifest_sha256") or "").lower() != manifest_sha
+            ):
+                raise ValueError("claim_bindings require an Inventory from this exact Project Run and Manifest SHA")
+            claim_targets = {
+                str(item.get("target_id")): dict(item)
+                for item in claim_inventory.get("targets", [])
+                if isinstance(item, Mapping) and isinstance(item.get("target_id"), str)
+            }
+            for source in requested:
+                for claim in source.get("claim_bindings", []):
+                    if claim["target_id"] not in claim_targets:
+                        raise ValueError(
+                            f"claim_binding target_id {claim['target_id']!r} is not present in this Run's Inventory"
+                        )
 
         prior_ids = {str(item.get("source_id")) for item in previous_sources if isinstance(item, Mapping)}
         prior_artifacts = {str(item.get("artifact_id")) for item in previous_sources if isinstance(item, Mapping)}
@@ -2030,7 +2087,8 @@ class ProjectPipeline:
                 "source_id": str(item["source_id"]),
                 "source_type": str(item["source_type"]),
                 "artifact_id": str(item["artifact_id"]),
-                "evidence_ids": list(item["evidence_ids"]),
+                "evidence_ids": list(item.get("evidence_ids") or []),
+                "claim_bindings": list(item.get("claim_bindings") or []),
                 "prior": item in previous_sources,
                 "prior_record": item if item in previous_sources else None,
             }
@@ -2051,13 +2109,23 @@ class ProjectPipeline:
         for item in raw_evidence:
             if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str):
                 evidence_positions.setdefault(str(item["evidence_id"]), []).append(item)
+        previous_rows = list(previous.get("evidence_rows") or []) if previous else []
+        previous_generated_ids = {
+            str(item.get("evidence_id")) for item in previous_rows
+            if isinstance(item, Mapping) and item.get("evidence_id")
+        }
         for evidence_id in all_evidence_ids:
+            if evidence_id in previous_generated_ids:
+                continue
             if len(evidence_positions.get(evidence_id, [])) != 1:
                 raise ValueError(
-                    f"secondary binding evidence_id {evidence_id!r} must resolve to exactly one row in this Run's Manifest"
+                    f"secondary binding evidence_id {evidence_id!r} must resolve to exactly one row in this Run's Manifest "
+                    "or a verified prior secondary Evidence revision"
                 )
 
         source_records: list[dict] = []
+        new_evidence_rows: list[dict] = []
+        new_target_bindings: list[dict] = []
         artifact_ids_seen: set[str] = set()
         for source in all_inputs:
             artifact_id = source["artifact_id"]
@@ -2131,6 +2199,30 @@ class ProjectPipeline:
             ):
                 raise ValueError(f"Data_analysis Artifact {artifact_id} bytes, basename or size do not match its custody record")
 
+            if not source.get("prior"):
+                for claim in source.get("claim_bindings", []):
+                    extracted = extract_claim_evidence_rows(
+                        resolved,
+                        artifact_id=artifact_id,
+                        source_id=str(source["source_id"]),
+                        source_sha256=sha,
+                        source_uri=f"data-analysis://artifact/{artifact_id}",
+                        target=claim_targets[str(claim["target_id"])],
+                        field_path=str(claim["field_path"]),
+                    )
+                    target_binding = dict(extracted["target_binding"])
+                    target_binding["artifact_sha256"] = sha
+                    target_binding["source_uri"] = f"data-analysis://artifact/{artifact_id}"
+                    new_target_bindings.append(target_binding)
+                    for row in extracted["evidence_rows"]:
+                        validate_generated_evidence_row(row, artifact_id)
+                        if any(existing.get("evidence_id") == row["evidence_id"] for existing in new_evidence_rows):
+                            raise ValueError("duplicate generated Evidence ID within one secondary binding revision")
+                        new_evidence_rows.append(dict(row))
+                        source["evidence_ids"].append(str(row["evidence_id"]))
+                if len(source["evidence_ids"]) != len(set(source["evidence_ids"])):
+                    raise ValueError("generated secondary Evidence IDs collide with explicitly supplied Evidence IDs")
+
             # Persist only the Artifact fields required by the existing Manifest adapter.
             artifact_snapshot = {
                 key: artifact[key] for key in (
@@ -2161,8 +2253,13 @@ class ProjectPipeline:
                 "file_name": original_name,
                 "size_bytes": size_bytes,
                 "evidence_ids": list(source["evidence_ids"]),
+                "claim_bindings": list(source.get("claim_bindings") or []),
             })
 
+        generated_evidence_rows = previous_rows + new_evidence_rows
+        target_evidence_bindings = (
+            list(previous.get("target_evidence_bindings") or []) if previous else []
+        ) + new_target_bindings
         overlay = deepcopy(dict(manifest))
         overlay_sources = list(overlay.get("evidence_sources") or [])
         for source in source_records:
@@ -2175,6 +2272,33 @@ class ProjectPipeline:
             })
         overlay["evidence_sources"] = overlay_sources
         overlay_evidence = overlay.get("evidence")
+        if not isinstance(overlay_evidence, list):
+            raise ValueError("Manifest.evidence must be an array before secondary Evidence rows are registered")
+        for row in generated_evidence_rows:
+            evidence_id = str(row.get("evidence_id") or "")
+            if (
+                not evidence_id
+                or evidence_id in evidence_positions
+                or len([item for item in generated_evidence_rows if item.get("evidence_id") == evidence_id]) != 1
+            ):
+                raise ValueError("generated secondary Evidence ID collides with an existing or duplicate Manifest Evidence ID")
+            artifact_id = next(
+                (
+                    str(source["artifact_id"]) for source in source_records
+                    if source.get("source_id") == row.get("source_id")
+                ),
+                "",
+            )
+            if not artifact_id:
+                raise ValueError("generated secondary Evidence row has no source in the immutable binding")
+            validate_generated_evidence_row(row, artifact_id)
+            overlay_evidence.append(dict(row))
+            evidence_positions[evidence_id] = [len(overlay_evidence) - 1]
+        overlay["secondary_evidence_target_bindings"] = target_evidence_bindings
+        overlay["secondary_evidence_unresolved_claims"] = [
+            dict(item) for item in target_evidence_bindings
+            if item.get("status") == "SOURCE_EVIDENCE_MISSING"
+        ]
         for source in source_records:
             for evidence_id in source["evidence_ids"]:
                 rows = [
@@ -2234,6 +2358,8 @@ class ProjectPipeline:
             "revision": revision,
             "previous_binding_sha256": previous_sha,
             "sources": source_records,
+            "evidence_rows": generated_evidence_rows,
+            "target_evidence_bindings": target_evidence_bindings,
             "evidence_refs": sorted(expected_refs, key=lambda item: str(item.get("evidence_id") or "")),
         }
         binding = {**body, "binding_sha256": canonical_sha256(body)}
@@ -2277,6 +2403,9 @@ class ProjectPipeline:
                 for item in source_records
             ],
             "evidence_ref_count": len(expected_refs),
+            "generated_evidence_row_count": len(new_evidence_rows),
+            "supported_claim_count": sum(1 for item in new_target_bindings if item.get("status") == "SUPPORTED"),
+            "missing_claim_count": sum(1 for item in new_target_bindings if item.get("status") == "SOURCE_EVIDENCE_MISSING"),
             "no_builder_invoked": True,
             "no_artifact_registered": True,
         }
