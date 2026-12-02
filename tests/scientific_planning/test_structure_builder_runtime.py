@@ -547,3 +547,62 @@ def test_real_cu13_plugin_is_invoked_only_through_its_exact_registered_scope(tmp
     assert outcome["validation_report"]["status"] == "PASS"
     assert outcome["builder_result"]["provenance"]["project_run_id"] == run_id
     assert outcome["builder_result"]["provenance"]["scientific_approval"] is False
+
+
+def test_typed_dag_operation_runner_uses_the_same_pinned_registry_dispatch(tmp_path):
+    from pipeline_contracts.scientific_planning.model_recipe_dag_dispatch import (
+        _registry_operation_runner,
+    )
+
+    registry = _registry()
+    descriptor = registry.descriptors("BUILDER")[0]
+    recipe = _valid_recipe(descriptor)
+    handoffs = {}
+    operation_runner = _registry_operation_runner(
+        registry=None,
+        model_recipe=recipe,
+        calculator_bindings=None,
+        structure_plugin_registry=registry,
+        handoffs=handoffs,
+    )
+    step = {
+        "step_id": "typed-dag-synthetic-builder",
+        "parameters": {
+            "geometry_type": "synthetic_pair",
+            "bond_distance_angstrom": 2.1,
+        },
+        "builder_capability_ref": recipe["construction_steps"][0]["builder_capability_ref"],
+        "parameter_sources": [],
+        "output_bindings": [{
+            "output_name": "candidate_structure",
+            "data_type": "structure_candidate",
+            "format_id": "extxyz",
+            "schema_version": "1.0.0",
+            "provenance_requirements": [
+                "builder_plugin_id",
+                "builder_capability_id",
+                "builder_capability_version",
+                "builder_implementation_sha256",
+                "builder_parameter_schema_sha256",
+                "builder_structure_sha256",
+                "independent_readback_status",
+            ],
+        }],
+    }
+
+    result = operation_runner(
+        step,
+        resolved_inputs={},
+        attempt_root=tmp_path / "dag-attempt",
+    )
+
+    assert result["status"] == "SUCCEEDED"
+    output = result["outputs"]["candidate_structure"]
+    assert Path(output["path"]).is_file()
+    assert output["format_id"] == "extxyz"
+    assert output["provenance"]["builder_plugin_id"] == "synthetic_mixed_pair_builder"
+    assert output["provenance"]["independent_readback_status"] == "PASS"
+    assert output["provenance"]["builder_structure_sha256"] == hashlib.sha256(
+        Path(output["path"]).read_bytes()
+    ).hexdigest()
+    assert handoffs["typed-dag-synthetic-builder"]["validation_report"]["status"] == "PASS"
