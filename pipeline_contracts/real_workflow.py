@@ -1255,13 +1255,22 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
         read_record = getattr(self.da_api, "read_artifact_record", None)
         if callable(read_record):
             deck_record = read_record(str(self.da_project_root), deck_id)
-            if (deck_record.get("parent_artifact_ids") != [structure_id]
-                    or deck_record.get("format_id") != "cp2k_input"
-                    or deck_record.get("sha256") != value["deck_sha256"]):
-                raise RealWorkflowUnavailable("USER_SUPPLIED deck Artifact ancestry/format/SHA differs from authorized package")
+            if (
+                deck_record.get("custody_class") != "original_as_received"
+                or deck_record.get("source_class") != "author_processed"
+                or deck_record.get("received_from") != f"USER_SUPPLIED package {package.package_path.name}: {deck_rel}"
+                or deck_record.get("format_id") != "cp2k_input"
+                or deck_record.get("sha256") != value["deck_sha256"]
+            ):
+                raise RealWorkflowUnavailable("USER_SUPPLIED deck original-custody/source-class/format/SHA differs from authorized package")
             structure_record = read_record(str(self.da_project_root), structure_id)
-            if structure_record.get("sha256") != value["structure_sha256"]:
-                raise RealWorkflowUnavailable("USER_SUPPLIED structure Artifact SHA differs from authorized package")
+            if (
+                structure_record.get("custody_class") != "original_as_received"
+                or structure_record.get("source_class") != "author_processed"
+                or structure_record.get("received_from") != f"USER_SUPPLIED package {package.package_path.name}: {structure_rel}"
+                or structure_record.get("sha256") != value["structure_sha256"]
+            ):
+                raise RealWorkflowUnavailable("USER_SUPPLIED structure original-custody/SHA differs from authorized package")
         else:
             raise RealWorkflowUnavailable("Data_analysis Artifact record reader is required for USER_SUPPLIED lineage validation")
         if _sha(Path(structure_artifact_path)) != value["structure_sha256"] or _sha(Path(deck_artifact_path)) != value["deck_sha256"]:
@@ -1286,7 +1295,10 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
             reference = ArtifactRef(artifact_id=artifact_id, sha256=dependency["sha256"], source_system="Data_analysis")
             registered = Path(self.da.resolve_artifact_path(reference)).resolve(strict=True)
             dependency_record = read_record(str(self.da_project_root), artifact_id) if callable(read_record) else {}
-            if (dependency_record.get("sha256") != dependency["sha256"]
+            if (dependency_record.get("custody_class") != "original_as_received"
+                    or dependency_record.get("source_class") != "other"
+                    or dependency_record.get("received_from") != f"USER_SUPPLIED package {package.package_path.name}: {relative}"
+                    or dependency_record.get("sha256") != dependency["sha256"]
                     or _sha(registered) != dependency["sha256"]):
                 raise RealWorkflowUnavailable(f"Data_analysis dependency Artifact differs from package: {relative}")
             dependencies.append({"path": relative, "path_object": path, "artifact_id": artifact_id,
