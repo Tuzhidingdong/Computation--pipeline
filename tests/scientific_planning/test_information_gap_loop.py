@@ -441,3 +441,25 @@ def test_no_blockers_does_not_require_context_store(workflow_store):
     )
     assert result["replan_status"] == "NO_CLARIFICATION_NEEDED"
     assert result["blocking_software_gaps"] == []
+
+
+def test_question_identity_changes_when_planner_result_changes(workflow_store):
+    context = FakeScientificContextStore()
+    loop = _loop(workflow_store, context)
+    planning_input = _planning_input()
+    first_planner_result = _missing("model_recipe.construction_steps.parameters.distance")
+    second_planner_result = _missing("model_recipe.construction_steps.parameters.distance")
+    second_planner_result["evidence_gaps"][0]["message"] = "The Planner's requirement text changed."
+
+    first = loop.evaluate(
+        project_id="project-synthetic", project_run_id="run-synthetic-1",
+        planning_input=planning_input, planner_result=first_planner_result,
+        profile={}, profile_sha256=PROFILE_SHA, target_id="target-1",
+    )
+    second = loop.evaluate(
+        project_id="project-synthetic", project_run_id="run-synthetic-1",
+        planning_input=planning_input, planner_result=second_planner_result,
+        profile={}, profile_sha256=PROFILE_SHA, target_id="target-1",
+    )
+    assert first["session_id"] != second["session_id"]
+    assert first["pending_questions"][0]["question_id"] != second["pending_questions"][0]["question_id"]
