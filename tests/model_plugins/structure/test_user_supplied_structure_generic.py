@@ -133,8 +133,8 @@ def test_existing_structure_is_custodied_bound_and_registered_as_original_bytes(
 def test_structure_intake_rejects_digest_mismatch_and_cross_run_binding(tmp_path):
     source = tmp_path / "source.extxyz"
     source.write_bytes(
-        b'1\\nLattice="8 0 0 0 8 0 0 0 8" Properties=species:S:1:pos:R:3 pbc="F F F"\\n'
-        b"X 0 0 0\\n"
+        b'1\nLattice="8 0 0 0 8 0 0 0 8" Properties=species:S:1:pos:R:3 pbc="F F F"\n'
+        b"X 0 0 0\n"
     )
     from pipeline_contracts.model_plugins.structure import StructureInputError
     import pytest
