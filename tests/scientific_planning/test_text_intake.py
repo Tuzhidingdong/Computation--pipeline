@@ -1380,3 +1380,71 @@ def test_default_workflow_does_not_turn_missing_builder_plugin_id_into_a_user_qu
     assert any(item.code == "BUILDER_CAPABILITY_UNRESOLVED" for item in decision.blockers)
 
 
+
+
+def test_selected_model_sidecar_rejects_candidate_run_and_intent_tampering():
+    import pytest
+
+    from pipeline_contracts.text_intake import (
+        _build_model_selection_record,
+        _validate_model_selection_record,
+    )
+    from pipeline_contracts.scientific_planning.semantic_model_selector import (
+        _normalize_registry_candidate,
+    )
+
+    candidate = _normalize_registry_candidate({
+        "provider_id": "synthetic-provider",
+        "model_id": "synthetic-model",
+        "display_name": "Synthetic structured model",
+        "capabilities": ["text", "json_schema"],
+        "credential_profile_ref": "test-synthetic-provider",
+    })
+    semantic_intent = {
+        "intent_id": "synthetic-intent-001",
+        "intent_sha256": "a" * 64,
+    }
+    record = _build_model_selection_record(
+        project_id="project-a",
+        project_run_id="run-a",
+        semantic_intent=semantic_intent,
+        candidate=candidate,
+    )
+
+    reused = _validate_model_selection_record(
+        record,
+        project_id="project-a",
+        project_run_id="run-a",
+        semantic_intent=semantic_intent,
+    )
+    assert reused["status"] == "REUSED"
+    assert reused["candidate"] == candidate
+
+    changed_candidate = dict(record)
+    changed_candidate["candidate"] = {**candidate, "model_id": "different-model"}
+    with pytest.raises(ValueError, match="exact Project Run and SemanticIntent"):
+        _validate_model_selection_record(
+            changed_candidate,
+            project_id="project-a",
+            project_run_id="run-a",
+            semantic_intent=semantic_intent,
+        )
+
+    changed_run = dict(record)
+    changed_run["project_run_id"] = "run-b"
+    with pytest.raises(ValueError, match="exact Project Run and SemanticIntent"):
+        _validate_model_selection_record(
+            changed_run,
+            project_id="project-a",
+            project_run_id="run-a",
+            semantic_intent=semantic_intent,
+        )
+
+    changed_intent = {**semantic_intent, "intent_sha256": "b" * 64}
+    with pytest.raises(ValueError, match="exact Project Run and SemanticIntent"):
+        _validate_model_selection_record(
+            record,
+            project_id="project-a",
+            project_run_id="run-a",
+            semantic_intent=changed_intent,
+        )
