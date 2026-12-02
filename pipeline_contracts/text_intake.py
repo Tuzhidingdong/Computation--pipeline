@@ -94,7 +94,10 @@ def _normalize_model_candidate(candidate: Mapping[str, Any]) -> dict[str, Any]:
         raise TypeError("selected SemanticIntent model candidate must be a mapping")
     # READY selector responses include run-time presentation counters and the
     # required-capability echo. Persist only the strict, stable catalogue identity.
-    allowed = _MODEL_CANDIDATE_KEYS | {"is_default", "use_count", "required_capabilities"}
+    allowed = _MODEL_CANDIDATE_KEYS | {
+        "is_default", "use_count", "required_capabilities",
+        "availability_status", "availability_reason",
+    }
     if set(candidate) - allowed or not _MODEL_CANDIDATE_KEYS.issubset(candidate):
         raise ValueError("selected SemanticIntent model candidate has unknown or missing fields")
     stable = {key: candidate[key] for key in sorted(_MODEL_CANDIDATE_KEYS)}
