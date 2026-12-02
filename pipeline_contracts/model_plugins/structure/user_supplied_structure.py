@@ -342,10 +342,12 @@ def validate_structure_artifact(
     if any(stored.get(key) != value for key, value in expected.items()):
         raise StructureInputError("StructureArtifact belongs to a different Project, Run or target")
     raw = _custody_path(custody_root, stored["custody_path"])
-    if raw.is_symlink() or not raw.is_file() or raw.stat().st_size != stored["size_bytes"]:
+    if raw.is_symlink() or not raw.is_file():
         raise StructureInputError("custodied structure bytes are missing or changed")
     if _file_digest(raw) != stored["sha256"]:
         raise StructureInputError("custodied structure bytes failed SHA-256 verification")
+    if raw.stat().st_size != stored["size_bytes"]:
+        raise StructureInputError("custodied structure byte size differs from the immutable record")
     atoms = _parse_structure(raw, stored["format"])
     facts = _structure_facts(atoms)
     source = {"source_type": "USER_SUPPLIED", "artifact_id": stored["artifact_id"],
