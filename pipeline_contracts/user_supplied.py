@@ -725,8 +725,13 @@ class UserSuppliedPackage:
         item = dict(authorization)
         supplied_digest = item.pop("authorization_digest", None)
         item.pop("authorization_path", None)
+        item.pop("validation_report_path", None)
         if supplied_digest != canonical_sha256(item):
             raise UserSuppliedPackageError("execution authorization record digest is invalid")
+        report_payload = dict(report)
+        report_digest = report_payload.pop("report_digest", None)
+        if report_digest != canonical_sha256(report_payload):
+            raise UserSuppliedPackageError("technical validation report digest is invalid")
         binding = dict(authorization.get("execution_binding") or {})
         if binding.get("package_digest") != self.package_digest or report.get("package_digest") != self.package_digest:
             raise UserSuppliedPackageError("execution authorization is stale for this package")
@@ -740,6 +745,74 @@ class UserSuppliedPackage:
         if binding.get("cases") != current_cases or binding.get("structure_sha256") != report["structure"]["sha256"]:
             raise UserSuppliedPackageError("execution authorization no longer matches the exact structure/deck/dependency bytes")
         self._validate_manifest()
+
+    def register_package_artifacts(
+        self,
+        *,
+        data_analysis_api: Any,
+        data_analysis_project_root: str | Path,
+    ) -> dict[str, str]:
+        """Register exact package bytes through public Data_analysis intake APIs.
+
+        The structure is an original input; every deck is a derived input whose sole
+        parent is that structure; other dependencies are original inputs. No Artifact
+        registration is interpreted as scientific review or approval.
+        """
+        root = Path(data_analysis_project_root).expanduser().resolve(strict=True)
+        register_inputs = getattr(data_analysis_api, "register_inputs", None)
+        register_derived = getattr(data_analysis_api, "register_derived_artifact", None)
+        if not callable(register_inputs) or not callable(register_derived):
+            raise UserSuppliedPackageError("Data_analysis public register_inputs/register_derived_artifact APIs are required")
+
+        def one_input(path: Path, *, source_class: str, received_from: str) -> str:
+            receipt = register_inputs(str(root), str(path), source_class=source_class, received_from=received_from)
+            if not isinstance(receipt, Mapping) or receipt.get("failures") or len(receipt.get("artifact_ids") or []) != 1:
+                raise UserSuppliedPackageError("Data_analysis register_inputs did not return exactly one Artifact ID")
+            return str(receipt["artifact_ids"][0])
+
+        structure_rel = self.manifest["structure_path"]
+        structure_path = _contained_file(self.package_path, structure_rel)
+        structure_id = one_input(
+            structure_path, source_class="author_processed",
+            received_from=f"USER_SUPPLIED package {self.package_path.name}: structure",
+        )
+        resolver = getattr(data_analysis_api, "resolve_artifact_path", None)
+        if not callable(resolver):
+            raise UserSuppliedPackageError("Data_analysis public Artifact resolver is required")
+        from .models import ArtifactRef
+        structure_resolved = Path(resolver(ArtifactRef(artifact_id=structure_id))).resolve(strict=True)
+        if sha256_file(structure_resolved) != sha256_file(structure_path):
+            raise UserSuppliedPackageError("Data_analysis structure Artifact does not preserve the imported bytes")
+        artifact_ids = {structure_rel: structure_id}
+        for deck_rel in self.manifest["input_decks"]:
+            deck_path = _contained_file(self.package_path, deck_rel)
+            receipt = register_derived(
+                str(root), str(deck_path), source_artifact_ids=[structure_id],
+                format_id="cp2k_input",
+                provenance={
+                    "source_kind": SOURCE_KIND, "package_id": self.package_path.name,
+                    "package_digest": self.package_digest, "original_relative_path": deck_rel,
+                    "original_sha256": sha256_file(deck_path),
+                },
+            )
+            if not isinstance(receipt, Mapping) or not receipt.get("artifact_id") or not receipt.get("sha256"):
+                raise UserSuppliedPackageError(f"Data_analysis failed to register user deck {deck_rel}")
+            if str(receipt["sha256"]).lower() != sha256_file(deck_path):
+                raise UserSuppliedPackageError(f"Data_analysis changed user deck bytes: {deck_rel}")
+            resolved = Path(resolver(ArtifactRef(artifact_id=str(receipt["artifact_id"])))).resolve(strict=True)
+            if sha256_file(resolved) != sha256_file(deck_path):
+                raise UserSuppliedPackageError(f"Data_analysis resolver changed user deck bytes: {deck_rel}")
+            artifact_ids[deck_rel] = str(receipt["artifact_id"])
+        for entry in self.manifest["files"]:
+            relative = str(entry["path"])
+            if relative in artifact_ids:
+                continue
+            path = _contained_file(self.package_path, relative)
+            artifact_ids[relative] = one_input(
+                path, source_class="other",
+                received_from=f"USER_SUPPLIED package {self.package_path.name}: dependency {relative}",
+            )
+        return artifact_ids
 
     def build_workflow(
         self,
@@ -793,6 +866,12 @@ class UserSuppliedPackage:
                 "id": case_id, "operation": op, "tool_version": report["target_cp2k_version"],
                 "output_files": outputs,
             })
+            dependency_artifacts = []
+            for dependency in case.get("dependencies", []):
+                dependency_artifact_id = str(artifact_ids.get(dependency["path"]) or "")
+                if not dependency_artifact_id:
+                    raise UserSuppliedPackageError(f"registered dependency Artifact ID is missing: {dependency['path']}")
+                dependency_artifacts.append({**dict(dependency), "artifact_id": dependency_artifact_id})
             handoff = {
                 "schema_version": SCHEMA_VERSION, "source_kind": SOURCE_KIND,
                 "package_id": self.package_path.name, "package_path": str(self.package_path),
@@ -802,7 +881,7 @@ class UserSuppliedPackage:
                 "structure_artifact_id": structure_artifact_id,
                 "deck_path": case["deck_path"], "deck_sha256": case["deck_sha256"],
                 "deck_artifact_id": deck_artifact_id,
-                "dependencies": list(case.get("dependencies", [])),
+                "dependencies": dependency_artifacts,
                 "authorization_id": authorization["authorization_id"],
                 "authorization_digest": authorization["authorization_digest"],
                 "authorization_path": authorization.get("authorization_path"),
@@ -837,8 +916,8 @@ class UserSuppliedPackage:
                       "package_path": str(self.package_path),
                       "authorization_digest": authorization["authorization_digest"],
                       "dependencies": [
-                          {"role": "basis", "path": str(self.package_path / basis["path"]), "sha256": basis["sha256"]},
-                          {"role": "potential", "path": str(self.package_path / potential["path"]), "sha256": potential["sha256"]},
+                          {"role": "basis", "path": str(self.package_path / basis["path"]), "sha256": basis["sha256"], "artifact_id": artifact_ids.get(basis["path"])},
+                          {"role": "potential", "path": str(self.package_path / potential["path"]), "sha256": potential["sha256"], "artifact_id": artifact_ids.get(potential["path"])},
                       ]},
         )
         return plan, tasks
