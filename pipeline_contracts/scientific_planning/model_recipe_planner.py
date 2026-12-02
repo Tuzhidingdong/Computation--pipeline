@@ -501,6 +501,7 @@ def plan_model_recipe_from_context(
     capability_routes: Mapping[str, Any] | None = None,
     approved_decisions: Sequence[Mapping[str, Any]] = (),
     target_id: str | None = None,
+    user_answer_context: Mapping[str, Any] | None = None,
     semantic_context: Mapping[str, Any] | None = None,
     semantic_transport=None,
     fragment_records: Sequence[Mapping[str, Any]] | None = None,
@@ -566,6 +567,37 @@ def plan_model_recipe_from_context(
             "implementation_gaps": [], "required_capabilities": [],
             "provenance": {"planner": "pipeline.model_recipe_planner/1.0.0"},
         }
+
+    verified_user_answer_context = None
+    if user_answer_context is not None:
+        try:
+            from .user_answer_context import validate_user_answer_context
+            verified_user_answer_context = validate_user_answer_context(
+                user_answer_context, planning_input, target_id=target_id,
+            )
+        except (TypeError, ValueError) as exc:
+            return {
+                "status": "BLOCKED",
+                "model_recipe": None,
+                "decision_proposals": [],
+                "evidence_gaps": [evidence_gap(
+                    "USER_ANSWER_CONTEXT_INVALID",
+                    "user_answer_context",
+                    f"The separately supplied USER_ANSWER context failed validation: {exc}",
+                    "Re-read exact active Context Store records for this Project/Run/target and current Manifest/Planning Input; do not copy answers into Manifest Evidence.",
+                    [],
+                )],
+                "implementation_gaps": [],
+                "required_capabilities": [],
+                "provenance": {
+                    "project_id": project_id,
+                    "project_run_id": project_run_id,
+                    "manifest_sha256": manifest_sha256,
+                    "planning_input_sha256": canonical_sha256(planning_input),
+                    "planner": "pipeline.model_recipe_planner/1.0.0",
+                    "user_answer_context_status": "INVALID",
+                },
+            }
 
     try:
         evidence_refs = _safe_refs(planning_input.get("evidence_refs", []), "evidence_refs")
@@ -966,38 +998,211 @@ def plan_model_recipe_from_context(
     parameter_sources: dict[str, list[dict]] = {}
     parameter_source_rows: dict[str, list[dict[str, Any]]] = {}
     parameter_options: dict[str, list[dict[str, Any]]] = {}
+    user_answer_conflicts: list[dict[str, Any]] = []
+
+    def add_parameter_option(
+        name: str,
+        value: Any,
+        *,
+        field_path: str,
+        source_row: Mapping[str, Any],
+        evidence_refs_for_value: Sequence[Mapping[str, Any]] = (),
+    ) -> None:
+        options = parameter_options.setdefault(name, [])
+        option = next((item for item in options if _equivalent(item["value"], value)), None)
+        if option is None:
+            option = {
+                "value": deepcopy(value),
+                "evidence_refs": [],
+                "field_path": field_path,
+                "source_rows": [],
+            }
+            options.append(option)
+        if not any(
+            _equivalent(existing, dict(source_row))
+            for existing in option["source_rows"]
+        ):
+            option["source_rows"].append(deepcopy(dict(source_row)))
+        known_evidence_ids = {
+            str(item.get("evidence_id"))
+            for item in option["evidence_refs"]
+            if isinstance(item, Mapping) and item.get("evidence_id")
+        }
+        for evidence_ref in evidence_refs_for_value:
+            if isinstance(evidence_ref, Mapping):
+                evidence_id = str(evidence_ref.get("evidence_id") or "")
+                if evidence_id and evidence_id not in known_evidence_ids:
+                    option["evidence_refs"].append(deepcopy(dict(evidence_ref)))
+                    known_evidence_ids.add(evidence_id)
+
     if not existing_structure_input:
         for group, record in records:
             for path, value, parent in _flatten_record(record, group):
                 name = _field_token(path)
                 if name not in parameter_fields or value is None or not _confirmed_value(parent, evidence_by_id):
                     continue
-                options = parameter_options.setdefault(name, [])
-                if not any(_equivalent(item["value"], value) for item in options):
-                    options.append({
-                        "value": deepcopy(value),
-                        "evidence_refs": deepcopy(parent.get("evidence_refs") or _matching_refs(parent, evidence_by_id)),
-                        "field_path": _record_path(parent) or path,
-                    })
+                selected_refs = parent.get("evidence_refs") or _matching_refs(parent, evidence_by_id)
+                add_parameter_option(
+                    name,
+                    value,
+                    field_path=_record_path(parent) or path,
+                    source_row=_parameter_source_row(name, value, selected_refs),
+                    evidence_refs_for_value=selected_refs,
+                )
+
+        # Identify the exact required-parameter gaps before admitting answers.
+        # An answer cannot create a new optional parameter or replace a value
+        # that was already resolved by an existing source/authorized decision.
+        baseline_parameters: dict[str, Any] = {}
+        for name in sorted(parameter_fields):
+            subject = f"model_recipe.construction_steps.parameters.{name}"
+            options = parameter_options.get(name, [])
+            approved_value, _ = apply_approval(subject, options)
+            if approved_value is not None:
+                baseline_parameters[name] = deepcopy(approved_value)
+            elif len(options) == 1:
+                baseline_parameters[name] = deepcopy(options[0]["value"])
+        pre_answer_missing = _required_parameter_gaps(
+            model_type or "", baseline_parameters, evidence_refs, route,
+        )
+        required_missing_names = {
+            str(item.get("field_path") or "").rsplit(".", 1)[-1]
+            for item in pre_answer_missing
+            if item.get("code") == "MODEL_CONSTRUCTION_INPUT_MISSING"
+        }
+
+        # Ordinary answers are accepted only for the exact Builder-parameter
+        # question path. Leaf-name similarity, aliases and adjacent paths do
+        # not authorize applying an answer to another field. A previously
+        # resolved field is not changed; an inconsistent answer remains a
+        # provenance-rich conflict rather than becoming a replacement.
+        if isinstance(verified_user_answer_context, Mapping):
+            parameter_prefix = "model_recipe.construction_steps.parameters."
+            for answer in verified_user_answer_context.get("records", []):
+                if not isinstance(answer, Mapping):
+                    continue
+                field_path = str(answer.get("field_path") or "")
+                if not field_path.startswith(parameter_prefix):
+                    continue
+                parameter_path = field_path[len(parameter_prefix):]
+                if not parameter_path or "." in parameter_path or parameter_path not in parameter_fields:
+                    continue
+                subject = f"model_recipe.construction_steps.parameters.{parameter_path}"
+                if (
+                    parameter_path not in required_missing_names
+                    and not parameter_options.get(parameter_path)
+                    and subject not in approved_by_subject
+                ):
+                    continue
+                answer_value = (
+                    answer.get("normalized_value")
+                    if answer.get("normalized_value") is not None
+                    else answer.get("value")
+                )
+                # Raw prose is preserved in the Context Store; the Planner
+                # never parses or guesses a deterministic value from it.
+                if answer_value is None:
+                    continue
+                source_row = {
+                    "parameter_path": parameter_path,
+                    "source_kind": "USER_ANSWER",
+                    "value_sha256": canonical_sha256(answer_value),
+                    "user_answer_record_id": str(answer["record_id"]),
+                    "user_answer_record_sha256": str(answer["record_sha256"]),
+                    "original_answer": deepcopy(answer.get("original_answer")),
+                    "normalized_value": deepcopy(answer_value),
+                    "unit": answer.get("unit"),
+                    "responder_trust_level": str(answer.get("trust_level")),
+                    "responder_id": answer.get("created_by"),
+                    "source_refs": deepcopy(answer.get("source_refs") or []),
+                    "dependencies": deepcopy(dict(answer.get("dependencies") or {})),
+                }
+                add_parameter_option(
+                    parameter_path,
+                    answer_value,
+                    field_path=field_path,
+                    source_row=source_row,
+                )
 
         # Only the established formal approval resolver may supply an Owner value
-        # without EvidenceRefs. Ordinary prose never becomes an approval record.
+        # without EvidenceRefs. USER_ANSWER remains a distinct ordinary source.
         for name in sorted(parameter_fields):
             options = parameter_options.get(name, [])
             subject = f"model_recipe.construction_steps.parameters.{name}"
+            answer_rows = [
+                row for option in options for row in option.get("source_rows", [])
+                if isinstance(row, Mapping) and row.get("source_kind") == "USER_ANSWER"
+            ]
             selected_value, selected_options = apply_approval(subject, options)
             decision = approved_by_subject.get(subject)
+
+            selected_decision_conflict = (
+                bool(answer_rows)
+                and selected_value is not None
+                and any(not _equivalent(option["value"], selected_value) for option in options)
+            )
+            distinct_conflict = bool(answer_rows) and len(options) > 1
+            if distinct_conflict or selected_decision_conflict:
+                conflict_sources = [
+                    deepcopy(dict(row))
+                    for option in options
+                    for row in option.get("source_rows", [])
+                    if isinstance(row, Mapping)
+                ]
+                if selected_decision_conflict and isinstance(decision, Mapping):
+                    conflict_sources.append({
+                        "parameter_path": name,
+                        "source_kind": "APPROVED_DECISION",
+                        "decision_id": str(decision.get("decision_id") or ""),
+                        "value_sha256": canonical_sha256(selected_value),
+                    })
+                conflict = {
+                    "status": "CONFLICT",
+                    "parameter_path": subject,
+                    "values": [
+                        {
+                            "value": deepcopy(option["value"]),
+                            "source_provenance": deepcopy(option.get("source_rows") or []),
+                        }
+                        for option in options
+                    ],
+                    "sources": conflict_sources,
+                }
+                user_answer_conflicts.append(conflict)
+                evidence_gaps.append(evidence_gap(
+                    "USER_ANSWER_PARAMETER_CONFLICT",
+                    subject,
+                    "An ordinary answer conflicts with another active answer, source-backed value, or formal decision for this exact parameter. No source was selected.",
+                    "Reconcile the exact field through the existing source/authorization workflow; the Planner will not choose by timestamp, priority or last write.",
+                    [
+                        ref
+                        for option in options
+                        for ref in option.get("evidence_refs", [])
+                        if isinstance(ref, Mapping)
+                    ],
+                ))
+                continue
+
             if selected_value is not None:
                 selected_refs = selected_options[0].get("evidence_refs", []) if selected_options else []
                 params[name] = deepcopy(selected_value)
                 parameter_sources[name] = deepcopy(selected_refs)
-                parameter_source_rows[name] = [_parameter_source_row(name, selected_value, selected_refs, decision)]
+                if selected_options:
+                    parameter_source_rows[name] = deepcopy(selected_options[0].get("source_rows") or [])
+                if not parameter_source_rows.get(name):
+                    parameter_source_rows[name] = [
+                        _parameter_source_row(name, selected_value, selected_refs, decision)
+                    ]
             elif subject not in approved_by_subject and len(options) == 1:
                 selected_value = options[0]["value"]
                 selected_refs = options[0].get("evidence_refs") or []
                 params[name] = deepcopy(selected_value)
                 parameter_sources[name] = deepcopy(selected_refs)
-                parameter_source_rows[name] = [_parameter_source_row(name, selected_value, selected_refs)]
+                parameter_source_rows[name] = deepcopy(options[0].get("source_rows") or [])
+                if not parameter_source_rows[name]:
+                    parameter_source_rows[name] = [
+                        _parameter_source_row(name, selected_value, selected_refs)
+                    ]
             elif len(options) > 1:
                 decision_record, proposal = _decision_proposal(
                     field_path=subject,
@@ -2145,6 +2350,59 @@ def plan_model_recipe_from_context(
         "decision_proposals": decision_proposals,
         "evidence_gaps": evidence_gaps,
         "implementation_gaps": implementation_gaps,
+        "user_answer_context": {
+            "status": (
+                "CONFLICT" if user_answer_conflicts
+                else "CONSUMED" if isinstance(verified_user_answer_context, Mapping)
+                and any(
+                    isinstance(row, Mapping) and row.get("source_kind") == "USER_ANSWER"
+                    for rows in parameter_source_rows.values() for row in rows
+                )
+                else "VALIDATED_NOT_APPLIED" if isinstance(verified_user_answer_context, Mapping)
+                else "NOT_PROVIDED"
+            ),
+            "schema": (
+                verified_user_answer_context.get("schema")
+                if isinstance(verified_user_answer_context, Mapping) else None
+            ),
+            "schema_version": (
+                verified_user_answer_context.get("schema_version")
+                if isinstance(verified_user_answer_context, Mapping) else None
+            ),
+            "consumed_record_ids": [
+                str(row["user_answer_record_id"])
+                for rows in parameter_source_rows.values()
+                for row in rows
+                if isinstance(row, Mapping) and row.get("source_kind") == "USER_ANSWER"
+            ],
+            "record_provenance": [
+                {
+                    "record_id": str(record.get("record_id") or ""),
+                    "record_sha256": str(record.get("record_sha256") or ""),
+                    "source_kind": "USER_ANSWER",
+                    "field_path": str(record.get("field_path") or ""),
+                    "original_answer": deepcopy(record.get("original_answer")),
+                    "normalized_value": deepcopy(
+                        record.get("normalized_value")
+                        if record.get("normalized_value") is not None else record.get("value")
+                    ),
+                    "unit": record.get("unit"),
+                    "responder_trust_level": record.get("trust_level"),
+                    "responder_id": record.get("created_by"),
+                    "source_refs": deepcopy(record.get("source_refs") or []),
+                    "dependencies": deepcopy(dict(record.get("dependencies") or {})),
+                    "lifecycle_state": record.get("lifecycle_state"),
+                }
+                for record in (
+                    verified_user_answer_context.get("records", [])
+                    if isinstance(verified_user_answer_context, Mapping) else []
+                )
+                if isinstance(record, Mapping)
+            ],
+            "conflicts": deepcopy(user_answer_conflicts),
+            "user_answers_are_not_evidence": True,
+            "user_answers_are_not_owner_approval": True,
+        },
         "required_capabilities": required_capabilities,
         "rejected_capabilities": rejected_capabilities,
         "component_plan_result": deepcopy(semantic_component_plan_result)
