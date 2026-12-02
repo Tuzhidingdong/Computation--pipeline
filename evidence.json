@@ -1,0 +1,61 @@
+{
+  "issue": "Tuzhidingdong/Computation--pipeline#225",
+  "role": "Owner-authorized USER_SUPPLIED execution attempt of the three existing preview decks (tester-only)",
+  "outcome": "PACKAGE_IMPORTED_AND_LOCALLY_VERIFIED; SUBMISSION_BLOCKED_BY_MISSING_RUNTIME_BACKEND_CONFIGURATION",
+  "code": {
+    "worktree": "<TEMP>/opencode/cp265_wt",
+    "pinned_commit": "8573af8f05af443c7d513f1ff7819fe39b5bcd2d",
+    "pr": 265,
+    "branch": "fix/issue260-user-supplied-stabilization-20261202",
+    "pr_head_at_fetch": "163862ccd4992c9c56d67efbf7d0a4a081cd71f0",
+    "pinned_is_ancestor_of_head": true,
+    "interpreter": "CPython 3.12.4 (Windows)"
+  },
+  "local_tests": {
+    "compileall": "exit 0",
+    "contract_suite_at_pinned_commit": "38 passed, 1 failed, 4 subtests passed (exit 1)",
+    "single_failure": "tests/test_user_supplied.py::UserSuppliedPackageTests::test_three_cases_may_keep_independent_basis_and_dependency_closures (fixture assertion vs named deck case IDs; KeyError)",
+    "contract_suite_at_pr_head": "39 passed, 4 subtests passed (exit 0)",
+    "note": "the failing test is a fixture assertion issue addressed by the very next commit on the PR branch; the implementation contracts are identical between the two commits"
+  },
+  "package": {
+    "import_status": "IMPORTED",
+    "source_kind": "USER_SUPPLIED",
+    "cases": 3,
+    "originals_read_only": true,
+    "deck_copy_change": "exactly one line removed per deck copy (the PREVIEW_NOT_FOR_EXECUTION marker line); verified by line-level diff - no other comment, keyword, numeric value, coordinate, structure or dependency content changed",
+    "structure_copy": "byte-identical copy of the original producer-run structure; original bytes re-verified unchanged after the run",
+    "dependencies": "byte-identical copies of the two local CP2K data files referenced by the decks; sizes and digests match the previously published values"
+  },
+  "local_technical_checks": {
+    "deck_linter": "cp2k-input-tools 0.9.3 cp2klint on all three deck copies: exit 0 ('All done! Happy calculating!')",
+    "structure_readback": "13 Cu atoms, PBC false (ASE)",
+    "geometry_consistency": "element order identical; one common rigid translation for all atoms; internal pair distances identical within 2.7e-15 angstrom; finite cubic execution box with PERIODIC NONE preserved",
+    "note": "these are parser-only technical checks; they are not calculations and not scientific approval"
+  },
+  "validate_stage": {
+    "exit_code": 1,
+    "error_type": "RuntimeConfigError",
+    "error": "Real execution configuration not found (no .pipeline/runtime.local.json on this machine)",
+    "environment_facts": [
+      "the USER_SUPPLIED executor supports only the ucas and beilong Slurm/HPC backends over SSH/SCP; there is no local backend",
+      "neither backend is configured (no ssh/scp executables, alias, remote root, skill root, job record script, or Slurm account)",
+      "no CP2K executable exists on this workstation (only the CP2K data directory)"
+    ],
+    "classification": "environment blocker: no target backend/runtime configuration available"
+  },
+  "not_executed": [
+    "user-supplied confirm (no READY_FOR_USER_CONFIRMATION report reached)",
+    "user-supplied run --authorize-submit (nothing submitted; no Workflow Run; no task/job IDs; nothing entered any queue)",
+    "no CP2K/DFT execution, no relaxation, no MACE/xTB, no SSH/SCP/Slurm/HPC interaction",
+    "no Data_analysis Artifact registration, no Approval/Freeze, no Owner DecisionRecord",
+    "no CandidateSet/ModelRecipe fabrication, no gate weakening, no execution-layer lock bypass",
+    "no source/test/config/dependency/BAT edits, no product commits or pushes, PR #265 not merged"
+  ],
+  "scientific_status": "NOT_ASSESSED; this execution attempt (and any future submission it enables) does not constitute scientific approval",
+  "next_steps": [
+    "1. Provide a usable target backend/runtime configuration (enabled backend with ssh/scp, skill root, job record script, Slurm account, and a reachable target CP2K version/executable), then rerun the official validate stage.",
+    "2. After a READY_FOR_USER_CONFIRMATION report, confirm the exact package (package/report/runtime digests) and run --authorize-submit, as authorized by the Owner instruction.",
+    "3. Optionally re-run the same acceptance on the PR head commit 163862cc where the contract suite is fully green on Windows."
+  ]
+}
