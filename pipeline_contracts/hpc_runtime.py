@@ -182,7 +182,7 @@ def render_beilong_cp2k_script(
     workdir = _remote_path(remote_workdir, "BeiLong job directory")
     if not (workdir.startswith(root.rstrip("/") + "/")):
         raise ContractError("BeiLong job directory must remain below the configured wcl workspace")
-    _safe_token(input_name, "input filename")
+    _safe_relative_staging_name(input_name, "input filename")
     _safe_token(output_name, "output filename")
     module_parts = str(resources["module"]).split("/")
     if not module_parts or any(not re.fullmatch(r"[A-Za-z0-9_.+-]{1,64}", part) for part in module_parts):
