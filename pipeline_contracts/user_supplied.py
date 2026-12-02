@@ -400,6 +400,16 @@ def _compare_structure(info: Mapping[str, Any], structure: Mapping[str, Any], pa
     if info.get("cell_vectors") is None:
         return ("UNVERIFIED" if not blockers else "FAIL"), blockers + ["CP2K &CELL vectors are not explicit; cell match cannot be established"]
     vectors = info["cell_vectors"]
+    cell_units = [value for key, values in (info.get("raw_parameters") or {}).items()
+                  if key.endswith("/UNIT") and key.startswith("SUBSYS/CELL/") for value in values]
+    cell_scale = 1.0
+    if cell_units:
+        unit = str(cell_units[-1]).upper()
+        if unit in {"BOHR", "A.U."}:
+            cell_scale = _BOHR_TO_ANGSTROM
+        elif unit not in {"ANGSTROM", "ANGSTROEM", "A"}:
+            return "UNVERIFIED", blockers + [f"unsupported CP2K cell unit {unit!r}"]
+    vectors = tuple(tuple(float(value) * cell_scale for value in row) for row in vectors)
     observed_cell = structure["cell"]
     if len(vectors) != 3 or len(observed_cell) != 3 or any(
         abs(float(vectors[i][j]) - float(observed_cell[i][j])) > 1e-5
@@ -708,6 +718,10 @@ class UserSuppliedPackage:
         if not actor.strip():
             raise UserSuppliedPackageError("execution confirmer must be identified")
         self._validate_manifest()
+        report_payload = dict(report)
+        supplied_report_digest = report_payload.pop("report_digest", None)
+        if supplied_report_digest != canonical_sha256(report_payload):
+            raise UserSuppliedPackageError("technical validation report digest is invalid")
         runtime_digest = canonical_sha256(runtime_config)
         execution_binding = {
             "project_id": self.manifest["project_id"], "run_id": self.manifest["run_id"],
@@ -761,12 +775,19 @@ class UserSuppliedPackage:
         if report_digest != canonical_sha256(report_payload):
             raise UserSuppliedPackageError("technical validation report digest is invalid")
         binding = dict(authorization.get("execution_binding") or {})
+        if authorization.get("binding_digest") != canonical_sha256(binding):
+            raise UserSuppliedPackageError("execution authorization binding digest is invalid")
         if binding.get("package_digest") != self.package_digest or report.get("package_digest") != self.package_digest:
             raise UserSuppliedPackageError("execution authorization is stale for this package")
         if binding.get("validation_report_digest") != report.get("report_digest"):
             raise UserSuppliedPackageError("execution authorization is stale for this validation report")
         if binding.get("runtime_config_sha256") != canonical_sha256(runtime_config):
             raise UserSuppliedPackageError("execution authorization is stale for this runtime/backend/resource configuration")
+        runtime_execution = dict(runtime_config.get("execution") or {})
+        if (binding.get("backend") != runtime_execution.get("backend")
+                or binding.get("resources") != runtime_execution.get("resources")
+                or binding.get("cp2k_version") != report.get("target_cp2k_version")):
+            raise UserSuppliedPackageError("execution authorization backend/resource/CP2K-version binding is inconsistent")
         current_cases = [{"case_id": x["case_id"], "deck_sha256": x["deck_sha256"],
                           "dependency_sha256": sorted(y["sha256"] for y in x.get("dependencies", []))}
                          for x in report.get("cases", [])]
@@ -816,6 +837,16 @@ class UserSuppliedPackage:
             deck_path = _contained_file(self.package_path, deck_rel)
             derived_root = root / "data" / "derived" / "user_supplied" / self.package_path.name
             derived_target = derived_root.joinpath(*PurePosixPath(deck_rel).parts)
+            derived_root.mkdir(parents=True, exist_ok=True)
+            try:
+                derived_root.resolve(strict=True).relative_to(root)
+            except ValueError as exc:
+                raise UserSuppliedPackageError("Data_analysis derived input path escapes its project root") from exc
+            current = root
+            for part in (Path("data/derived/user_supplied") / Path(self.package_path.name) / Path(deck_rel)).parts:
+                current = current / part
+                if current.is_symlink():
+                    raise UserSuppliedPackageError(f"refusing symlink Data_analysis derived path component: {current}")
             derived_target.parent.mkdir(parents=True, exist_ok=True)
             if derived_target.exists() or derived_target.is_symlink():
                 if not derived_target.is_file() or sha256_file(derived_target) != sha256_file(deck_path):
