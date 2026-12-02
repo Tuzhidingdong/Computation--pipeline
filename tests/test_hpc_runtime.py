@@ -125,11 +125,11 @@ umask 077
             remote_workdir="/private/configured/wcl/hpc/jobs/nested",
             resources={"module":"cp2k/2025.2","nodes":1,"ntasks":4,"cpus_per_task":1,
                        "mem":"8G","time":"00:30:00","partition":"cpu","account":"project"},
-            module_init_path="/site/modules/module.sh", input_name="M=4.inp",
+            module_init_path="/site/modules/module.sh", input_name="case-beta.inp",
             output_name="cp2k.out", working_directory="decks",
         )
         self.assertIn('cd "$SLURM_SUBMIT_DIR"/decks', nested_script)
-        self.assertIn("-i M=4.inp -o cp2k.out", nested_script)
+        self.assertIn("-i case-beta.inp -o cp2k.out", nested_script)
         with self.assertRaises(Exception):
             render_beilong_cp2k_script(
                 header, allowed_workspace_root="/private/configured/wcl",
@@ -176,7 +176,7 @@ mpirun -np "${SLURM_NTASKS}" cp2k.psmp -i "$INPUT" -o "$OUTPUT"
             resources={"partition":"fat","account":"research","nodes":1,"ntasks":24,
                        "cpus_per_task":2,"mem":"256G","time":"12:00:00",
                        "module":"cp2k/2025.2-openmpi"},
-            input_name="M=4.inp", output_name="cp2k.out", working_directory="decks",
+            input_name="case-beta.inp", output_name="cp2k.out", working_directory="decks",
         )
         self.assertIn('cd "$SLURM_SUBMIT_DIR"/decks', nested)
         self.assertLess(nested.index('cd "$SLURM_SUBMIT_DIR"/decks'), nested.index("mpirun"))
@@ -236,7 +236,7 @@ class SkillBackendTests(unittest.TestCase):
     def test_nested_user_supplied_inputs_and_outputs_are_confined_to_workdir(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); runner=FakeCommandRunner(); adapter=self._ucas(root,runner)
-            deck=root/"decks"/"M=4.inp"; deck.parent.mkdir()
+            deck=root/"decks"/"case-beta.inp"; deck.parent.mkdir()
             deck.write_text("same",encoding="utf-8")
             basis=root/"basis"/"BASIS_MOLOPT"; basis.parent.mkdir()
             basis.write_text("same",encoding="utf-8")
@@ -245,13 +245,13 @@ class SkillBackendTests(unittest.TestCase):
             script=root/"job.slurm"; script.write_text("same",encoding="utf-8")
             payload={
                 "local_files":[
-                    {"path":str(deck),"name":"decks/M=4.inp"},
+                    {"path":str(deck),"name":"decks/case-beta.inp"},
                     {"path":str(basis),"name":"basis/BASIS_MOLOPT"},
                     {"path":str(include),"name":"includes/kind.inc"},
                     {"path":str(script),"name":"job.slurm"},
                 ],
                 "output_files":{"cp2k_output":"decks/cp2k.out","slurm_stdout":"slurm-JOB_ID.out"},
-                "input_filename":"decks/M=4.inp","job_script_name":"job.slurm",
+                "input_filename":"decks/case-beta.inp","job_script_name":"job.slurm",
                 "resources":{"module":"cp2k/2025.2-openmpi","nodes":1,"ntasks":4,
                     "cpus_per_task":1,"mem":"8G","time":"00:30:00","partition":"node","account":"research"},
                 "python_executable":"python",
@@ -263,7 +263,7 @@ class SkillBackendTests(unittest.TestCase):
             runner.remote_digest=hashlib.sha256(b"same").hexdigest()
             staged=adapter.stage_inputs(manifest)
             scp_calls=[" ".join(args) for args,_ in runner.calls if args[0].endswith("scp.exe")]
-            self.assertTrue(any("decks/M=4.inp" in call for call in scp_calls))
+            self.assertTrue(any("decks/case-beta.inp" in call for call in scp_calls))
             self.assertTrue(any("mkdir -p" in " ".join(args) and "decks" in " ".join(args) and "basis" in " ".join(args)
                                 for args,_ in runner.calls))
             self.assertEqual(len(scp_calls),4)
@@ -334,17 +334,17 @@ class SkillBackendTests(unittest.TestCase):
     def test_remote_cp2k_check_is_parser_only_and_staging_is_cleaned(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); runner=FakeCommandRunner(); adapter=self._ucas(root,runner)
-            deck=root/"M=2.inp"; deck.write_text("&GLOBAL\\nRUN_TYPE ENERGY\\n&END GLOBAL\\n",encoding="utf-8")
+            deck=root/"case-alpha.inp"; deck.write_text("&GLOBAL\\nRUN_TYPE ENERGY\\n&END GLOBAL\\n",encoding="utf-8")
             digest=hashlib.sha256(deck.read_bytes()).hexdigest()
             manifest=HpcTaskManifest(
                 "TASK-CHECK",
                 (ArtifactRef("ART-USER-DECK",sha256=digest,uri=deck.as_uri(),source_system="USER_SUPPLIED"),),
-                payload={"local_files":[{"path":str(deck),"name":"M=2.inp"}]},
+                payload={"local_files":[{"path":str(deck),"name":"case-alpha.inp"}]},
             )
             runner.remote_digest=digest
             staged=adapter.stage_inputs(manifest)
             check=adapter.syntax_check_cp2k_input(
-                staged.stage_reference,"M=2.inp",cp2k_data_dir=staged.stage_reference,
+                staged.stage_reference,"case-alpha.inp",cp2k_data_dir=staged.stage_reference,
             )
             identity=adapter.cp2k_executable_identity()
             self.assertEqual(check["status"],"passed")
