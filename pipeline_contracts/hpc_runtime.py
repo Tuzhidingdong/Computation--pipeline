@@ -332,6 +332,44 @@ class SkillSlurmBackend:
     def _read_only_preflight(self) -> None:
         raise NotImplementedError
 
+    def cp2k_executable_identity(self) -> dict[str, str]:
+        """Return the resolved remote CP2K executable path and its byte-level SHA-256."""
+        resources = dict(self.config.get("resource_profile") or {})
+        module_name = str(resources.get("module") or "")
+        executable = str(self.config.get("cp2k_executable") or "cp2k.psmp")
+        if self.backend_id == "beilong":
+            module_init = str(self.config.get("module_init_path") or "")
+            if not module_init:
+                raise HpcRuntimeError("BeiLong runtime config must supply module_init_path")
+            prefix = (
+                "source " + shlex.quote(module_init) + " >/dev/null 2>&1"
+                + " && module load " + shlex.quote(module_name) + " >/dev/null 2>&1"
+            )
+        elif self.backend_id == "ucas":
+            prefix = (
+                "source /etc/profile.d/modules.sh"
+                " && module use /public/env/modules/apps"
+                " && module use /public/env/modules/tools"
+                " && module load " + shlex.quote(module_name)
+            )
+        else:
+            raise HpcRuntimeError(f"unsupported CP2K executable identity backend: {self.backend_id}")
+        identity_command = (
+            prefix
+            + " && executable=$(command -v " + shlex.quote(executable) + ")"
+            + " && resolved=$(readlink -f -- \"$executable\")"
+            + " && test -n \"$resolved\" && test -f \"$resolved\""
+            + " && printf 'CP2K_EXECUTABLE_PATH=%s\\n' \"$resolved\""
+            + " && sha256sum -- \"$resolved\""
+        )
+        result = self._ssh(["bash", "-lc", identity_command])
+        observed = (str(result.stdout or "") + "\n" + str(result.stderr or "")).splitlines()
+        paths = [line.partition("=")[2].strip() for line in observed if line.startswith("CP2K_EXECUTABLE_PATH=")]
+        hashes = [line.split()[0].lower() for line in observed if line.split() and re.fullmatch(r"[0-9a-fA-F]{64}", line.split()[0])]
+        if len(paths) != 1 or len(hashes) != 1 or not paths[0].startswith("/"):
+            raise HpcRuntimeError("remote CP2K executable path/SHA-256 identity could not be established")
+        return {"cp2k_executable_path": paths[0], "cp2k_executable_sha256": hashes[0]}
+
     def attach_task(self, manifest: HpcTaskManifest, remote_workdir: str) -> None:
         root = _remote_path(remote_workdir, "remote_workdir")
         self._validate_remote_workdir(root)
