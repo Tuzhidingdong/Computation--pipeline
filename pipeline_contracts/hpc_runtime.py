@@ -64,6 +64,21 @@ def _safe_token(value: str, name: str) -> str:
     return str(value)
 
 
+def _safe_relative_staging_name(value: str, name: str) -> str:
+    """Validate a package-relative staged name; spaces/Unicode are allowed, traversal is not."""
+    raw = str(value)
+    normalized = raw.replace("\\", "/")
+    path = PurePosixPath(normalized)
+    if (
+        not normalized or "\x00" in normalized or path.is_absolute()
+        or re.match(r"^[A-Za-z]:", normalized)
+        or any(part in {"", ".", ".."} or ":" in part for part in path.parts)
+        or any(ord(char) < 32 or ord(char) == 127 for char in normalized)
+    ):
+        raise ContractError(f"{name} must be a safe package-relative path")
+    return path.as_posix()
+
+
 def _remote_path(value: str, name: str) -> str:
     if not isinstance(value, str) or not value.startswith("/") or any(c.isspace() for c in value):
         raise ContractError(f"{name} must be an absolute remote path without whitespace")
@@ -99,7 +114,7 @@ def render_ucas_cp2k_script(
     cp2k_data_dir: str | None = None,
 ) -> str:
     """Adapt the installed UCAS CP2K template while keeping its module/launcher body."""
-    _safe_token(input_name, "input filename")
+    _safe_relative_staging_name(input_name, "input filename")
     _safe_token(output_name, "output filename")
     directives = {
         "job-name": "cp2k",
@@ -128,8 +143,9 @@ def render_ucas_cp2k_script(
     for key in missing:
         lines.insert(insertion, f"#SBATCH --{key}={directives[key]}")
         insertion += 1
+    input_assignment = f'"{input_name}"' if re.fullmatch(r"[A-Za-z0-9_.+-]{1,128}", input_name) else shlex.quote(input_name)
     lines = [
-        f'INPUT="{input_name}"' if re.match(r"^INPUT=", line) else
+        f"INPUT={input_assignment}" if re.match(r"^INPUT=", line) else
         f'OUTPUT="{output_name}"' if re.match(r"^OUTPUT=", line) else line
         for line in lines
     ]
@@ -331,6 +347,7 @@ class SkillSlurmBackend:
         remote_workdir = str(task_manifest.payload.get("remote_workdir") or self._new_remote_workdir(task_manifest.task_id))
         self._validate_remote_workdir(remote_workdir)
         local_hashes: dict[str, str] = {}
+        staged_sources: list[tuple[Path, str]] = []
         for item in local_files:
             if not isinstance(item, Mapping) or set(item).difference({"path", "name"}):
                 raise ContractError("local_files entries must contain only path and name")
@@ -340,20 +357,27 @@ class SkillSlurmBackend:
             source = supplied.resolve(strict=True)
             if not source.is_file():
                 raise ContractError(f"staged input is not a regular file: {source}")
-            name = _safe_token(str(item.get("name") or source.name), "staged filename")
-            local_hashes[name] = sha256_file(source)
-        remote_directories = [remote_workdir]
+            name = _safe_relative_staging_name(str(item.get("name") or source.name), "staged filename")
+            digest = sha256_file(source)
+            if name in local_hashes and local_hashes[name] != digest:
+                raise ContractError(f"two different local inputs claim the same staged path: {name}")
+            if name not in local_hashes:
+                local_hashes[name] = digest
+                staged_sources.append((source, name))
+        remote_directories = {remote_workdir}
+        for _source, name in staged_sources:
+            parent = PurePosixPath(name).parent
+            if str(parent) != ".":
+                remote_directories.add(remote_workdir + "/" + parent.as_posix())
         if self.backend_id == "beilong":
             allowed = str(self.config["allowed_workspace_root"]).rstrip("/")
-            remote_directories.append(allowed + "/hpc/logs")
-        mkdir_script = "umask 077 && mkdir -p -- " + " ".join(shlex.quote(x) for x in remote_directories) + " && chmod 700 " + " ".join(shlex.quote(x) for x in remote_directories)
+            remote_directories.add(allowed + "/hpc/logs")
+        mkdir_script = "umask 077 && mkdir -p -- " + " ".join(shlex.quote(x) for x in sorted(remote_directories)) + " && chmod 700 " + " ".join(shlex.quote(x) for x in sorted(remote_directories))
         self._ssh(["bash", "-lc", mkdir_script])
-        for item in local_files:
-            source = str(Path(str(item["path"])).expanduser().resolve(strict=True))
-            name = _safe_token(str(item.get("name") or Path(source).name), "staged filename")
+        for source, name in staged_sources:
             remote_file = remote_workdir + "/" + name
             self._ssh(["test", "!", "-e", remote_file])
-            self._scp(source, f"{self.alias}:{remote_file}")
+            self._scp(str(source), f"{self.alias}:{shlex.quote(remote_file)}")
             remote_hash_output = self._ssh(["sha256sum", "--", remote_file]).stdout.strip()
             remote_hash = remote_hash_output.split()[0].lower() if remote_hash_output else ""
             if remote_hash != local_hashes[name]:
