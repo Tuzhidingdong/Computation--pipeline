@@ -1202,7 +1202,7 @@
                     },
                     "normalized_value": {},
                     "unit": {
-                      "type": "string"
+                      "type": ["string", "null"]
                     },
                     "responder_trust_level": {
                       "type": "string",
