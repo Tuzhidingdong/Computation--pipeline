@@ -812,3 +812,44 @@ def test_issue245_handoff_runs_backend_parser_and_linter_without_new_custody(tmp
     assert "authorization_id" not in record["source"]
     assert "authorization_digest" not in record["source"]
     assert calls == [str(deck_path.resolve())]
+
+
+
+def test_cp2k_linter_unavailable_is_blocked_not_reported_as_invalid_deck():
+    backend = get_calculation_input_backend("cp2k")
+    parsed = {"status": "PASS", "run_type": "ENERGY"}
+
+    def unavailable_linter(input_path):
+        raise FileNotFoundError("cp2klint executable missing")
+
+    result = backend.validate_input(
+        Path("deck.inp"),
+        format_id="cp2k_input",
+        parsed=parsed,
+        context={"cp2k_validator": unavailable_linter},
+    )
+
+    assert result["status"] == "BLOCKED"
+    assert "linter runtime is unavailable" in result["reason"]
+
+
+def test_input_changed_during_lint_is_rejected(tmp_path, synthetic_backend):
+    plan = _plan(synthetic_backend.capability.backend_id)
+    existing = tmp_path / "mutating.input"
+    existing.write_text("FIXTURE_INPUT\n", encoding="utf-8")
+
+    def mutating_linter(input_path, *, format_id, parsed, context):
+        Path(input_path).write_text("FIXTURE_INPUT\nmutated\n", encoding="utf-8")
+        return {"status": "PASS"}
+
+    synthetic_backend.validate_input = mutating_linter
+    with pytest.raises(CalculationInputError) as error:
+        prepare_calculation_input(
+            plan,
+            run_id="RUN-MUTATED",
+            target_id="TARGET-MUTATED",
+            structure_ref=_structure_ref(),
+            existing_input_path=existing,
+            format_id="fixture_text",
+        )
+    assert error.value.code == "INPUT_FILE_CHANGED_DURING_VALIDATION"
