@@ -273,13 +273,15 @@ def test_start_passes_typed_intent_and_scoped_answer_context_to_planner(tmp_path
         return proposal
 
     def profile_resolver(**_kwargs):
+        profile = {"schema_version": "1.0.0", "planning": {}}
         return {
             "status": "FOUND",
-            "profile": {"schema_version": "1.0.0", "planning": {}},
+            "profile": profile,
             "profile_ref": {
+                "project_id": "sample-project",
                 "source_uri": "synthetic-profile://sample-project",
                 "schema_version": "1.0.0",
-                "canonical_sha256": "d" * 64,
+                "canonical_sha256": _canonical_sha256(profile),
             },
         }
 
@@ -457,10 +459,11 @@ def test_information_gap_replan_uses_only_fresh_verified_user_answer_request(tmp
         "information_gap_loop": {"session_id": "ig-session-one"},
         "model_recipe_planner_result": planner_result,
     }), encoding="utf-8")
+    replan_profile = {"schema_version": "1.0.0"}
     profile = {
         "status": "FOUND",
-        "profile": {"schema_version": "1.0.0"},
-        "profile_ref": {"canonical_sha256": "a" * 64},
+        "profile": replan_profile,
+        "profile_ref": {"canonical_sha256": _canonical_sha256(replan_profile)},
     }
     answer = {
         "record_id": "user-answer-record-one",
@@ -601,7 +604,7 @@ def test_full_same_run_clarification_answer_and_resume_keeps_answer_out_of_run_j
     profile = {"schema_version": "1.0.0", "project_id": "sample-project"}
     profile_ref = {
         "project_id": "sample-project",
-        "canonical_sha256": "a" * 64,
+        "canonical_sha256": _canonical_sha256(profile),
         "source_ref": "synthetic-profile://sample-project",
     }
 

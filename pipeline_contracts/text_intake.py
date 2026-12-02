@@ -318,12 +318,18 @@ def _resolve_project_profile(
             }])
         digest_candidates = [
             profile_ref.get(key) for key in
-            ("canonical_sha256", "profile_sha256", "source_sha256", "sha256", "digest")
+            ("canonical_sha256", "profile_sha256", "sha256", "digest")
         ]
-        if not any(isinstance(item, str) and _SHA256_RE.fullmatch(item.lower()) for item in digest_candidates):
+        expected_profile_digest = _canonical_sha256(dict(profile))
+        if not any(
+            isinstance(item, str)
+            and _SHA256_RE.fullmatch(item.lower())
+            and item.lower() == expected_profile_digest
+            for item in digest_candidates
+        ):
             return ({"status": "INVALID", "profile": None, "profile_ref": None}, [{
                 "code": "PROJECT_PROFILE_INVALID",
-                "message": "FOUND Project Profile reference has no verifiable 64-character digest.",
+                "message": "FOUND Project Profile reference canonical digest does not match the resolved Profile content.",
             }])
         for scope_key, expected in (("project_id", project_id), ("project_run_id", run_id)):
             actual = profile_ref.get(scope_key)
@@ -500,9 +506,17 @@ def _profile_digest(profile_result: Mapping[str, Any]) -> str | None:
     profile_ref = profile_result.get("profile_ref")
     if not isinstance(profile_ref, Mapping):
         return None
-    for key in ("canonical_sha256", "profile_sha256", "source_sha256", "sha256", "digest"):
+    profile = profile_result.get("profile")
+    if not isinstance(profile, Mapping):
+        return None
+    expected = _canonical_sha256(dict(profile))
+    for key in ("canonical_sha256", "profile_sha256", "sha256", "digest"):
         value = profile_ref.get(key)
-        if isinstance(value, str) and _SHA256_RE.fullmatch(value.lower()):
+        if (
+            isinstance(value, str)
+            and _SHA256_RE.fullmatch(value.lower())
+            and value.lower() == expected
+        ):
             return value.lower()
     return None
 
