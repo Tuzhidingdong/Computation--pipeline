@@ -5,6 +5,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 from pathlib import Path
 
 from pipeline_contracts.scientific_context import (
@@ -15,6 +17,7 @@ from pipeline_contracts.scientific_context import (
     StaleDependencyError,
 )
 from pipeline_contracts.workflow import WorkflowStore
+from pipeline_contracts.project_lifecycle import ProjectLifecycle
 
 
 class ScientificContextStoreTests(unittest.TestCase):
@@ -40,8 +43,6 @@ class ScientificContextStoreTests(unittest.TestCase):
             source_ref=source,
             source_sha256="a" * 64,
             dependencies=dependencies or {},
-            trust_level="SOURCE_BACKED",
-            confirmation_status="UNCONFIRMED",
         )
 
     def test_uses_same_workflowstore_connection_and_survives_reopen(self):
@@ -215,12 +216,44 @@ class ScientificContextStoreTests(unittest.TestCase):
         )
         self.assertNotEqual(unrelated["record_id"], no_dependency["record_id"])
 
-    def test_user_answer_adapter_preserves_boundary_and_authenticated_actor(self):
-        context = ScientificContextStore(
-            self.workflow,
-            actor_context={"actor_id": "authenticated-session-user", "trust_level": "AUTHENTICATED"},
+    def _create_owner_decision(self, *, expires_at=None):
+        lifecycle = ProjectLifecycle(self.workflow)
+        run_id = lifecycle.create("owner-project", {})
+        decision = lifecycle.create_owner_scientific_decision_record(
+            project_run_id=run_id,
+            target_id="owner-target",
+            decision_key="model_recipe.construction_steps.parameters.smiles",
+            decision_value="CCO",
+            owner_identity="SYNTHETIC_TEST_OWNER",
+            owner_authority="PROJECT_OWNER",
+            rationale="Synthetic test decision only.",
+            source_refs=[],
+            context_refs=[{"kind": "SYNTHETIC_TEST_CONTEXT", "ref": "context-1"}],
+            authorization_ref={
+                "authorization_id": "synthetic-authorization-1",
+                "provider": "synthetic-test-provider",
+                "project_id": "owner-project",
+                "project_run_id": run_id,
+                "target_id": "owner-target",
+                "principal": "SYNTHETIC_TEST_OWNER",
+                "authority": "PROJECT_OWNER",
+                "decision_key": "model_recipe.construction_steps.parameters.smiles",
+                "verified_at": datetime.now(timezone.utc).isoformat(),
+                "request_ref": "synthetic-request-1",
+            },
+            expires_at=expires_at,
         )
-        answer = context.record_user_answer(
+        return lifecycle, run_id, decision
+
+    def test_user_answer_adapter_is_unverified_without_host_principal(self):
+        # Mapping input is no longer an identity or trust capability.
+        with self.assertRaises(TypeError):
+            ScientificContextStore(
+                self.workflow,
+                actor_context={"actor_id": "synthetic-user", "trust_level": "AUTHENTICATED"},
+            )
+
+        answer = self.context.record_user_answer(
             project_id="project-a",
             project_run_id="run-a",
             target_id="target-a",
@@ -237,34 +270,252 @@ class ScientificContextStoreTests(unittest.TestCase):
         self.assertEqual(answer["source_kind"], "USER_ANSWER")
         self.assertEqual(answer["value"], {"value": 42})
         self.assertEqual(answer["original_answer"], "Use the value stated in the project note")
-        self.assertEqual(answer["created_by"], "authenticated-session-user")
-        self.assertEqual(answer["trust_level"], "AUTHENTICATED")
+        self.assertIsNone(answer["created_by"])
+        self.assertEqual(answer["trust_level"], "UNVERIFIED")
         self.assertEqual(answer["confirmation_status"], "UNCONFIRMED")
         self.assertEqual(answer["dependencies"]["parent_manifest_sha256"], "a" * 64)
         self.assertEqual(answer["dependencies"]["parent_planning_input_sha256"], "b" * 64)
         self.assertEqual(answer["source_metadata"]["question_id"], "question-7")
-        stored = context.get_records(
+
+        stored = self.context.get_records(
             project_id="project-a", project_run_id="run-a", target_id="target-a",
             source_kind="USER_ANSWER", field_paths=["owner.provided_setting"],
         )
         self.assertEqual(len(stored), 1)
         self.assertEqual(stored[0]["record_id"], answer["record_id"])
-        self.assertEqual(
-            context.get_records(
-                project_id="project-a", project_run_id="run-a", target_id="target-a",
-                source_kind="OWNER_DECISION_RECORD",
-            ),
-            (),
-        )
+        self.assertEqual(stored[0]["trust_level"], "UNVERIFIED")
 
-        untrusted = ScientificContextStore(self.workflow).record_user_answer(
-            project_id="project-a", project_run_id="run-a", target_id="target-a",
-            field_path="owner.other_answer", original_answer="ordinary answer",
-            normalized_value="ordinary answer",
+    def test_ordinary_add_record_cannot_self_assert_trust_or_owner_authority(self):
+        with self.assertRaises(TypeError):
+            self.context.add_record(
+                project_id="project-a", project_run_id="run-a",
+                field_path="field.trust", value="x",
+                source_kind="MANIFEST_EVIDENCE", trust_level="SOURCE_BACKED",
+            )
+        with self.assertRaises(TypeError):
+            self.context.add_record(
+                project_id="project-a", project_run_id="run-a",
+                field_path="field.confirmation", value="x",
+                source_kind="MANIFEST_EVIDENCE", confirmation_status="CONFIRMED",
+            )
+        with self.assertRaises(ContextValidationError):
+            self.context.add_record(
+                project_id="project-a", project_run_id="run-a",
+                target_id="target-a", field_path="owner.decision", value={"approved": True},
+                source_kind="OWNER_DECISION_RECORD",
+            )
+        record = self.context.add_record(
+            project_id="project-a", project_run_id="run-a",
+            field_path="field.unverified", value="claimed manifest fact",
+            source_kind="MANIFEST_EVIDENCE", source_ref="caller-claimed-manifest",
         )
-        self.assertEqual(untrusted["created_by"], None)
-        self.assertEqual(untrusted["trust_level"], "UNVERIFIED")
-        self.assertEqual(untrusted["confirmation_status"], "UNCONFIRMED")
+        self.assertEqual(record["trust_level"], "UNVERIFIED")
+        self.assertEqual(record["confirmation_status"], "UNCONFIRMED")
+        self.assertIsNone(record["created_by"])
+
+    def test_revision_cannot_relabel_user_answer_or_change_provenance(self):
+        answer = self.context.record_user_answer(
+            project_id="project-a", project_run_id="run-a", target_id="target-a",
+            field_path="owner.setting", original_answer="answer one",
+            normalized_value="answer one",
+            source_refs=[{"kind": "chat_question", "ref": "question-1"}],
+        )
+        protected_changes = {
+            "source_kind": "MANIFEST_EVIDENCE",
+            "source_ref": "manifest://other",
+            "source_refs": [{"kind": "manifest", "ref": "other"}],
+            "source_sha256": "b" * 64,
+            "locator": {"path": "forged"},
+            "source_metadata": {"verified": True},
+            "trust_level": "OWNER",
+            "confirmation_status": "CONFIRMED",
+            "dependencies": {"manifest_sha256": "c" * 64},
+            "dependency_summary": "forged dependency summary",
+            "generated_by": "trusted-importer",
+            "stage": "MANIFEST_INGEST",
+        }
+        for field, value in protected_changes.items():
+            with self.subTest(field=field):
+                with self.assertRaises(ContextValidationError):
+                    self.context.revise_record(answer["record_id"], **{field: value})
+
+        revised = self.context.revise_record(
+            answer["record_id"], original_answer="answer two", value="answer two"
+        )
+        self.assertEqual(revised["source_kind"], "USER_ANSWER")
+        self.assertEqual(revised["source_refs"], answer["source_refs"])
+        self.assertEqual(revised["source_sha256"], answer["source_sha256"])
+        self.assertEqual(revised["trust_level"], "UNVERIFIED")
+        self.assertEqual(revised["confirmation_status"], "UNCONFIRMED")
+
+    def test_add_record_revision_cannot_change_source_identity(self):
+        original = self.add_fact()
+        with self.assertRaises(ContextValidationError):
+            self.context.add_record(
+                project_id=original["project_id"],
+                project_run_id=original["project_run_id"],
+                target_id=original["target_id"],
+                field_path=original["field_path"],
+                value="replacement",
+                source_kind="DOCUMENT_EXTRACTION",
+                source_ref="forged-document",
+                supersedes_record_id=original["record_id"],
+            )
+        current = self.context.get_records(
+            project_id="project-a", project_run_id="run-a", target_id=None,
+        )
+        self.assertEqual(len(current), 1)
+        self.assertEqual(current[0]["record_id"], original["record_id"])
+
+    def test_owner_decision_reference_requires_canonical_project_lifecycle_record(self):
+        lifecycle, run_id, decision = self._create_owner_decision()
+        with self.assertRaises(ContextValidationError):
+            self.context.record_owner_decision_reference(
+                project_id="owner-project", project_run_id=run_id,
+                target_id="owner-target",
+                decision_record_id=decision["decision_record_id"],
+            )
+        with self.assertRaises(TypeError):
+            ScientificContextStore(
+                self.workflow, owner_decision_resolver={"resolve": "not trusted"}
+            )
+
+        context = ScientificContextStore(
+            self.workflow, owner_decision_resolver=lifecycle
+        )
+        with self.assertRaises(ContextValidationError):
+            context.add_record(
+                project_id="owner-project", project_run_id=run_id,
+                target_id="owner-target", field_path="owner.fake",
+                value={"decision_record_id": "fake", "record_sha256": "0" * 64},
+                source_kind="OWNER_DECISION_RECORD",
+            )
+        # Even the private append path cannot turn a claimed trust string into
+        # authority: it must resolve and verify the canonical DecisionRecord
+        # before it writes anything.
+        with self.assertRaises(ContextValidationError):
+            context._add_record(
+                project_id="owner-project", project_run_id=run_id,
+                target_id="owner-target", field_path="owner.fake",
+                value={"decision_record_id": "fake", "record_sha256": "0" * 64},
+                source_kind="OWNER_DECISION_RECORD",
+                source_ref="ProjectLifecycle.OwnerDecisionRecord:fake",
+                source_refs=[{"decision_record_id": "fake", "record_sha256": "0" * 64}],
+                source_sha256="0" * 64,
+                dependencies={"owner_decision_record_sha256": "0" * 64},
+                trust_level="OWNER_DECISION_VERIFIED",
+                confirmation_status="CONFIRMED",
+            )
+        reference = context.record_owner_decision_reference(
+            project_id="owner-project", project_run_id=run_id,
+            target_id="owner-target",
+            decision_record_id=decision["decision_record_id"],
+        )
+        self.assertEqual(reference["source_kind"], "OWNER_DECISION_RECORD")
+        self.assertEqual(reference["trust_level"], "OWNER_DECISION_VERIFIED")
+        self.assertEqual(reference["confirmation_status"], "CONFIRMED")
+        self.assertIsNone(reference["created_by"])
+        self.assertEqual(
+            reference["value"],
+            {
+                "decision_record_id": decision["decision_record_id"],
+                "record_sha256": decision["record_sha256"],
+            },
+        )
+        self.assertNotIn("owner_identity", reference["value"])
+        self.assertNotIn("decision_value", reference["value"])
+        self.assertEqual(reference["source_refs"], [reference["value"]])
+        self.assertEqual(reference["source_sha256"], decision["record_sha256"])
+        read_back = context.get_records(
+            project_id="owner-project", project_run_id=run_id,
+            target_id="owner-target", source_kind="OWNER_DECISION_RECORD",
+        )
+        self.assertEqual([item["record_id"] for item in read_back], [reference["record_id"]])
+
+    def test_owner_decision_reference_rejects_scope_digest_revocation_and_expiry(self):
+        lifecycle, run_id, decision = self._create_owner_decision()
+        context = ScientificContextStore(
+            self.workflow, owner_decision_resolver=lifecycle
+        )
+        for project, run, target in (
+            ("another-project", run_id, "owner-target"),
+            ("owner-project", run_id, "another-target"),
+            ("owner-project", "another-run", "owner-target"),
+        ):
+            with self.subTest(scope=(project, run, target)):
+                with self.assertRaises(ContextValidationError):
+                    context.record_owner_decision_reference(
+                        project_id=project, project_run_id=run, target_id=target,
+                        decision_record_id=decision["decision_record_id"],
+                    )
+
+        lifecycle.db.execute(
+            "UPDATE scientific_decision_records SET record_sha256=? WHERE decision_record_id=?",
+            ("0" * 64, decision["decision_record_id"]),
+        )
+        with self.assertRaises(ContextValidationError):
+            context.record_owner_decision_reference(
+                project_id="owner-project", project_run_id=run_id,
+                target_id="owner-target",
+                decision_record_id=decision["decision_record_id"],
+            )
+
+        revoked_lifecycle, revoked_run, revoked = self._create_owner_decision()
+        revoked_context = ScientificContextStore(
+            self.workflow, owner_decision_resolver=revoked_lifecycle
+        )
+        revoked_reference = revoked_context.record_owner_decision_reference(
+            project_id="owner-project", project_run_id=revoked_run,
+            target_id="owner-target",
+            decision_record_id=revoked["decision_record_id"],
+        )
+        revoked_lifecycle.db.execute(
+            "UPDATE scientific_decision_records SET status='REVOKED' WHERE decision_record_id=?",
+            (revoked["decision_record_id"],),
+        )
+        with self.assertRaises(ContextValidationError):
+            revoked_context.record_owner_decision_reference(
+                project_id="owner-project", project_run_id=revoked_run,
+                target_id="owner-target",
+                decision_record_id=revoked["decision_record_id"],
+            )
+        with self.assertRaises(ContextValidationError):
+            revoked_context.get_records(
+                project_id="owner-project", project_run_id=revoked_run,
+                target_id="owner-target", source_kind="OWNER_DECISION_RECORD",
+            )
+
+        expiry = (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat()
+        expired_lifecycle, expired_run, expired = self._create_owner_decision(
+            expires_at=expiry
+        )
+        expired_context = ScientificContextStore(
+            self.workflow, owner_decision_resolver=expired_lifecycle
+        )
+        expired_context.record_owner_decision_reference(
+            project_id="owner-project", project_run_id=expired_run,
+            target_id="owner-target",
+            decision_record_id=expired["decision_record_id"],
+        )
+        future_now = datetime.now(timezone.utc).timestamp() + 3600
+        with patch("pipeline_contracts.project_lifecycle.time.time", return_value=future_now):
+            with self.assertRaises(ContextValidationError):
+                expired_context.record_owner_decision_reference(
+                    project_id="owner-project", project_run_id=expired_run,
+                    target_id="owner-target",
+                    decision_record_id=expired["decision_record_id"],
+                )
+            with self.assertRaises(ContextValidationError):
+                expired_context.get_records(
+                    project_id="owner-project", project_run_id=expired_run,
+                    target_id="owner-target", source_kind="OWNER_DECISION_RECORD",
+                )
+        self.assertEqual(
+            expired_lifecycle.owner_scientific_decision_record(
+                expired["decision_record_id"]
+            )["status"],
+            "EXPIRED",
+        )
 
     def test_revision_appends_new_version_and_preserves_old_digest(self):
         original = self.add_fact(value={"revision": 1}, source="source:profile")
@@ -324,9 +575,17 @@ class ScientificContextStoreTests(unittest.TestCase):
         self.assertIsNotNone(record["record_id"])
 
     def test_damaged_schema_and_record_fail_closed(self):
+        record = self.add_fact()
+        row = self.workflow._db.execute(
+            "SELECT record_json FROM scientific_context_records WHERE record_id=?",
+            (record["record_id"],),
+        ).fetchone()
+        tampered = json.loads(row["record_json"])
+        tampered["value"] = "tampered without recomputing record digest"
         self.workflow._db.execute(
             "UPDATE scientific_context_records SET record_json=? WHERE record_id=?",
-            ('{"broken":true}', self.add_fact()["record_id"]),
+            (json.dumps(tampered, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+             record["record_id"]),
         )
         with self.assertRaises(CorruptContextRecordError):
             self.context.get_records(

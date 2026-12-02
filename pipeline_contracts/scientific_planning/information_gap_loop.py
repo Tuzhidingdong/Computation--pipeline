@@ -1109,6 +1109,7 @@ class InformationGapLoop:
         question = json.loads(row["question_json"])
         if original_answer is None or (isinstance(original_answer, str) and not original_answer.strip()):
             raise InformationGapError("A non-empty explicit answer is required")
+        expected_unit = unit if unit is not None else question.get("unit")
         recorder = getattr(self.context_store, "record_user_answer", None)
         if not callable(recorder):
             raise ContextStoreUnavailable("Scientific Context Store does not expose record_user_answer")
@@ -1125,7 +1126,7 @@ class InformationGapLoop:
             field_path=str(row["field_path"]),
             original_answer=deepcopy(original_answer),
             normalized_value=deepcopy(normalized_value),
-            unit=unit if unit is not None else question.get("unit"),
+            unit=expected_unit,
             parent_manifest_sha256=str(row["manifest_sha256"]),
             parent_planning_input_sha256=str(row["planning_input_sha256"]),
             source_refs=deepcopy(question.get("source_refs") or []),
@@ -1152,7 +1153,8 @@ class InformationGapLoop:
                 and (expected_normalized is None or _sha(expected_normalized) != _sha(normalized_value))
             )
             or (
-                unit is not None and str(record.get("unit") or "") != str(unit)
+                expected_unit is not None
+                and str(record.get("unit") or "") != str(expected_unit)
             )
             or not _text(record.get("trust_level"))
             or not (record.get("created_at") or record.get("timestamp"))
