@@ -1662,21 +1662,28 @@ class UserSuppliedPackage:
         if backend not in {"ucas", "beilong"} or not resources.get("profile"):
             raise UserSuppliedPackageError("runtime execution.backend and resources.profile are required")
         decks = list(report["cases"])
-        first_dependencies = {x["path"]: x for x in decks[0].get("dependencies", [])}
-        for case in decks[1:]:
-            if {x["path"]: x["sha256"] for x in case.get("dependencies", [])} != {
-                x["path"]: x["sha256"] for x in first_dependencies.values()
-            }:
-                raise UserSuppliedPackageError("one adapter run requires all cases to share an identical dependency closure")
-        basis_path = str(decks[0].get("basis_file_path") or "")
-        potential_path = str(decks[0].get("potential_file_path") or "")
-        basis = first_dependencies.get(basis_path)
-        potential = first_dependencies.get(potential_path)
-        if not basis or not potential:
-            raise UserSuppliedPackageError("the registered Real CP2K adapter currently requires explicit BASIS and POTENTIAL dependencies")
+        case_dependency_roles: dict[str, dict[str, Any]] = {}
+        for case in decks:
+            dependencies = {str(item["path"]): dict(item) for item in case.get("dependencies", [])}
+            basis_path = str(case.get("basis_file_path") or "")
+            potential_path = str(case.get("potential_file_path") or "")
+            basis = dependencies.get(basis_path)
+            potential = dependencies.get(potential_path)
+            if not basis or not potential:
+                raise UserSuppliedPackageError(
+                    f"case {case.get('case_id')} requires its own explicit BASIS and POTENTIAL dependencies"
+                )
+            case_dependency_roles[str(case["case_id"])] = {
+                "basis": basis, "potential": potential,
+            }
+        first_roles = case_dependency_roles[str(decks[0]["case_id"])]
+        # The legacy adapter constructor reads a pair of global file paths only to
+        # configure CP2K_DATA_DIR presence. Actual USER_SUPPLIED deck execution uses
+        # each task's own immutable dependency closure and preserves relative paths.
         method = {
-            "basis_file_name": Path(basis["path"]).name,
-            "potential_file_name": Path(potential["path"]).name,
+            "basis_file_name": Path(first_roles["basis"]["path"]).name,
+            "potential_file_name": Path(first_roles["potential"]["path"]).name,
+            "dependency_scope": "PER_USER_SUPPLIED_CASE",
         }
         calculation_stages = []
         tasks = []
@@ -1765,8 +1772,16 @@ class UserSuppliedPackage:
                       "package_path": str(self.package_path),
                       "authorization_digest": authorization["authorization_digest"],
                       "dependencies": [
-                          {"role": "basis", "path": str(self.package_path / basis["path"]), "sha256": basis["sha256"], "artifact_id": file_artifact_ids.get(basis["path"])},
-                          {"role": "potential", "path": str(self.package_path / potential["path"]), "sha256": potential["sha256"], "artifact_id": file_artifact_ids.get(potential["path"])},
+                          {
+                              "case_id": case_id,
+                              "role": role,
+                              "path": str(self.package_path / item["path"]),
+                              "relative_path": item["path"],
+                              "sha256": item["sha256"],
+                              "artifact_id": file_artifact_ids.get(item["path"]),
+                          }
+                          for case_id, roles in case_dependency_roles.items()
+                          for role, item in roles.items()
                       ]},
         )
         return plan, tasks
