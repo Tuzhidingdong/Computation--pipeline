@@ -890,7 +890,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
             source, structure = self.make_source(root)
             deck = source / "decks" / "case-alpha.inp"
             deck.write_text(
-                "# PREVIEW_NOT_FOR_EXECUTION - local parser preview only\\n"
+                "# PREVIEW_NOT_FOR_EXECUTION - local parser preview only\n"
                                 + deck.read_text(encoding="utf-8"),
                 encoding="utf-8",
             )
