@@ -76,6 +76,10 @@ def _supported_molecule_route() -> dict:
             "plugin_id": "rdkit_conformer",
             "provider": "RDKit ETKDG + ASE I/O",
             "entrypoint": "build_molecule_conformer_from_smiles",
+            "builder_operation_id": "build_molecule_conformer_from_smiles",
+            "parameter_fields": ["smiles", "random_seed"],
+            "required_parameters": ["smiles", "random_seed"],
+            "structure_import": {"status": "AVAILABLE", "operation_id": "load_structure_model"},
         }
     }
 
@@ -484,6 +488,121 @@ def test_accepts_actual_manifest_adapter_record_shape_and_provenance_layout():
     }
     assert recipe["validation_contract"]["unresolved_or_unmapped"] == planning_input["unresolved_or_unmapped"]
 
+def _owner_parameter_decision(subject: str, value, target_id: str = "target-owner-001") -> dict:
+    return {
+        "decision_id": "owner-param-" + subject.rsplit(".", 1)[-1],
+        "subject": subject,
+        "selection_mode": "A_EVIDENCE_OR_APPROVED_FACT",
+        "status": "APPROVED_BY_USER",
+        "selected_value": value,
+        "source_evidence_refs": [],
+        "policy_ref": None,
+        "applicable_scope": "Project Run synthetic-run-001",
+        "target_id": target_id,
+        "owner_identity": "synthetic-project-owner",
+        "owner_authority": "PROJECT_OWNER",
+        "candidates": [],
+        "excluded_candidates": [],
+        "assumptions": [],
+        "uncertainties": [],
+        "requires_user_approval": True,
+        "approval_ref": {
+            "object_type": "LifecycleOwnerDecisionRecord",
+            "object_id": "owner-record-synthetic-001",
+            "schema_version": "1.0.0",
+            "sha256": "5" * 64,
+        },
+        "missing_information": [],
+        "minimum_questions": [],
+    }
+
+
+def test_owner_parameter_uses_formal_decision_without_fabricated_literature():
+    planning_input = _planning_input()
+    planning_input["model_requirements"] = [
+        item for item in planning_input["model_requirements"]
+        if not item["field_path"].endswith("smiles")
+    ]
+    decision = _owner_parameter_decision(
+        "model_recipe.construction_steps.parameters.smiles", "CCO",
+    )
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+        approved_decisions=[decision],
+        target_id="target-owner-001",
+    )
+    assert result["status"] == "READY"
+    step = result["model_recipe"]["construction_steps"][0]
+    assert step["parameters"]["smiles"] == "CCO"
+    row = next(item for item in step["parameter_sources"] if item["parameter_path"] == "smiles")
+    assert row["source_kind"] == "APPROVED_DECISION"
+    assert row["decision_id"] == decision["decision_id"]
+    assert "evidence_ids" not in row
+
+
+def test_supplied_structure_artifact_selects_import_and_skips_builder_inputs():
+    planning_input = _planning_input()
+    planning_input["systems"] = [_claim("systems.model_type", "MOLECULE")]
+    planning_input["model_requirements"] = [_claim("model_requirements.model_origin", "SUPPLIED")]
+    planning_input["input_artifact_refs"] = [{
+        "object_type": "DataAnalysisArtifact",
+        "object_id": "ART-STRUCTURE-SYNTHETIC-001",
+        "schema_version": "1.0.0",
+        "sha256": "6" * 64,
+    }]
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+    )
+    assert result["status"] == "READY"
+    recipe = result["model_recipe"]
+    assert recipe["target_definition"]["model_origin"] == "SUPPLIED"
+    assert [step["operation_id"] for step in recipe["construction_steps"]] == ["load_structure_model"]
+    assert recipe["construction_steps"][0]["inputs"] == ["registered_input_artifact_refs"]
+    assert recipe["construction_steps"][0]["parameters"] == {"structure_type": "MOLECULE"}
+
+
+def test_required_inputs_come_from_selected_capability_and_report_exact_missing_field():
+    planning_input = _planning_input()
+    planning_input["systems"] = [_claim("systems.model_type", "CRYSTAL")]
+    planning_input["model_requirements"] = [
+        _claim("model_requirements.source_artifact_ref", "ART-CRYSTAL-SOURCE"),
+    ]
+    capability = {
+        "CRYSTAL": {
+            "status": "SUPPORTED",
+            "plugin_id": "test_crystal_builder",
+            "entrypoint": "build_supercell",
+            "parameter_fields": ["source_artifact_ref", "supercell_matrix"],
+            "required_parameters": ["source_artifact_ref", "supercell_matrix"],
+        }
+    }
+    result = plan_model_recipe_from_context(planning_input, capability_routes=capability)
+    assert result["status"] == "BLOCKED"
+    assert any(
+        item["code"] == "MODEL_CONSTRUCTION_INPUT_MISSING"
+        and item["field_path"].endswith(".supercell_matrix")
+        for item in result["evidence_gaps"]
+    )
+    assert result["model_recipe"]["construction_steps"] == []
+
+
+def test_unmapped_fields_are_kept_and_consumed_only_by_matching_capability():
+    planning_input = _planning_input()
+    planning_input["systems"] = [_claim("systems.model_type", "MOLECULE")]
+    planning_input["unresolved_or_unmapped"] = [{
+        "raw_value": {"field": "model_requirements.smiles", "value": "CCO", "status": "CONFIRMED"},
+        "evidence_ids": ["ev-model"],
+    }]
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+    )
+    assert result["status"] == "READY"
+    assert result["model_recipe"]["construction_steps"][0]["parameters"]["smiles"] == "CCO"
+
+
 def _finite_cluster_input(composition=None):
     planning_input = _planning_input()
     planning_input["data_classification"] = "SYNTHETIC"
@@ -505,8 +624,18 @@ def _supported_finite_cluster_route():
         "FINITE_CLUSTER": {
             "status": "SUPPORTED",
             "plugin_id": "ase_finite_metal_cluster",
-            "provider": "ASE native ase.cluster constructors (unary isolated clusters only)",
+            "provider": "registered finite-cluster capability",
             "entrypoint": "build_finite_metal_cluster",
+            "builder_operation_id": "build_finite_metal_cluster",
+            "parameter_fields": [
+                "shape", "element", "lattice_constant_angstrom", "vacuum_angstrom",
+                "number_of_shells", "p", "q", "r", "length", "cutoff",
+                "surfaces", "surface_energies_ev_angstrom2", "target_atom_count",
+                "lattice_structure", "rounding",
+            ],
+            "required_parameters": ["shape", "lattice_constant_angstrom", "vacuum_angstrom"],
+            "conditional_required_parameters": {"shape": {"icosahedron": ["number_of_shells"]}},
+            "structure_import": {"status": "AVAILABLE", "operation_id": "load_structure_model"},
         }
     }
 
@@ -625,8 +754,8 @@ def test_finite_cluster_missing_source_backed_shape_parameters_blocks_recipe():
     ]
 
 
-def test_finite_cluster_multielement_composition_is_tool_unavailable_not_guessed():
-    planning_input = _finite_cluster_input({"Cu": 12, "Sn": 1})
+def test_finite_cluster_multielement_composition_is_checked_against_capability_scope():
+    planning_input = _finite_cluster_input({"Ni": 12, "Co": 1})
 
     result = plan_model_recipe_from_context(
         planning_input,
@@ -635,13 +764,13 @@ def test_finite_cluster_multielement_composition_is_tool_unavailable_not_guessed
 
     assert result["status"] == "TOOL_UNAVAILABLE"
     assert any(
-        item["code"] == "FINITE_CLUSTER_ALLOY_ORDERING_UNAVAILABLE"
+        item["code"] == "MODEL_BUILDER_SCOPE_UNAVAILABLE"
         for item in result["implementation_gaps"]
     )
     recipe = result["model_recipe"]
     assert recipe["status"] == "BLOCKED"
     assert recipe["construction_steps"] == []
-    assert recipe["composition"] == {"Cu": 12, "Sn": 1}
+    assert recipe["composition"] == {"Ni": 12, "Co": 1}
     validate_object(recipe, "ModelRecipe")
 
 
