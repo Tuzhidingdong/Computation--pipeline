@@ -26,19 +26,6 @@ TOOL_UNAVAILABLE = "TOOL_UNAVAILABLE"
 IMPLEMENTATION_GAP = "IMPLEMENTATION_GAP"
 FAILED_VALIDATION = "FAILED_VALIDATION"
 
-_MODEL_TYPE_CAPABILITY = {
-    "FINITE_CLUSTER": "finite metal cluster",
-    "FINITE_METAL_CLUSTER": "finite metal cluster",
-    "CLUSTER": "finite metal cluster",
-    "MOLECULE": "molecule/conformer",
-    "CONFORMER": "molecule/conformer",
-    "CRYSTAL": "crystal/supercell",
-    "SURFACE": "slab/surface",
-    "SLAB": "slab/surface",
-    "ADSORPTION": "adsorption",
-    "EXPLICIT_SOLVENT": "explicit solvation",
-    "TRANSITION_STATE_PATH": "transition-state initial path",
-}
 _V41_OPERATION = "build_v41_explicit_atom_graph"
 _BUILDER_ALIASES = {
     "ase_finite_metal_cluster": "build_finite_metal_cluster",
@@ -446,6 +433,7 @@ def _finite_cluster_preflight_error(arguments: Mapping[str, Any], recipe: Mappin
 def _preflight(
     recipe: Mapping[str, Any],
     external_inputs: Mapping[str, Mapping[str, Any]] | None = None,
+    structure_plugin_registry: Any = None,
 ) -> tuple[list[dict[str, Any]], str | None, list[dict[str, str]]]:
     try:
         from pipeline_contracts.model_plugins.structure.operation_policy import validate_operation_descriptor_provenance
@@ -477,13 +465,20 @@ def _preflight(
             "message": "At most 32 construction steps are accepted.",
         }]
 
-    try:
-        registered_operations = _registered_operation_capabilities()
-    except Exception as exc:
-        return [], IMPLEMENTATION_GAP, [{
-            "code": "BUILDER_REGISTRY_UNAVAILABLE",
-            "message": f"Could not read the existing Builder registry: {type(exc).__name__}: {exc}",
-        }]
+    has_legacy_steps = any(
+        isinstance(step, Mapping) and not isinstance(step.get("builder_capability_ref"), Mapping)
+        for step in steps
+    )
+    if has_legacy_steps:
+        try:
+            registered_operations = _registered_operation_capabilities()
+        except Exception as exc:
+            return [], IMPLEMENTATION_GAP, [{
+                "code": "BUILDER_REGISTRY_UNAVAILABLE",
+                "message": f"Could not read the legacy operation registry: {type(exc).__name__}: {exc}",
+            }]
+    else:
+        registered_operations = {}
 
     model_type = _get_model_type(recipe)
     planned: list[dict[str, Any]] = []
@@ -500,7 +495,11 @@ def _preflight(
             continue
         step_ids.add(step_id)
 
-        operation, error = _select_operation(raw_step, registered_operations)
+        builder_capability_ref = raw_step.get("builder_capability_ref")
+        if isinstance(builder_capability_ref, Mapping):
+            operation, error = "invoke_registered_structure_builder", None
+        else:
+            operation, error = _select_operation(raw_step, registered_operations)
         if error:
             diagnostics.append({"code": "BUILDER_NOT_REGISTERED", "message": error})
             continue
@@ -514,6 +513,46 @@ def _preflight(
         if not isinstance(raw_parameters, Mapping):
             diagnostics.append({"code": "BUILDER_ARGUMENTS_MISSING", "message": f"{step_id}: parameters/arguments must be a Mapping."})
             continue
+
+        if isinstance(builder_capability_ref, Mapping):
+            try:
+                from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
+                from .structure_builder_runtime import select_structure_builder
+                registry = structure_plugin_registry or STRUCTURE_PLUGIN_REGISTRY
+                expected_composition = _expected_composition(recipe)
+                geometry = raw_parameters.get("geometry_type", raw_parameters.get("geometry"))
+                descriptor, verified_ref = select_structure_builder(
+                    registry,
+                    model_type=model_type,
+                    composition=expected_composition,
+                    geometry=geometry,
+                    parameters=raw_parameters,
+                    pinned_ref=builder_capability_ref,
+                )
+                planned.append({
+                    "step_id": step_id,
+                    "operation": operation,
+                    "operation_id": operation,
+                    "capability": str(descriptor["capability_id"]),
+                    "builder_id": str(descriptor["plugin_id"]),
+                    "arguments": dict(raw_parameters),
+                    "builder_capability_ref": verified_ref,
+                    "descriptor": descriptor,
+                    "inputs": list(raw_step.get("inputs") or []),
+                    "expected_artifacts": list(raw_step.get("expected_artifacts") or []),
+                    "route": {
+                        "provider": str(descriptor["plugin_id"]),
+                        "entrypoint": "trusted-StructurePluginRegistry",
+                        "status": "SUPPORTED",
+                    },
+                })
+            except Exception as exc:
+                diagnostics.append({
+                    "code": "STRUCTURE_BUILDER_CAPABILITY_REF_INVALID",
+                    "message": f"{step_id}: {type(exc).__name__}: {exc}",
+                })
+            continue
+
         args, mapping_error = _map_builder_arguments(
             operation, raw_parameters, raw_step.get("operation_descriptor_ref")
         )
@@ -590,15 +629,6 @@ def _preflight(
                 diagnostics.append({"code": "CAPABILITY_ROUTE_MISMATCH", "message": f"{step_id}: declared capability does not match registered route {capability!r} for {operation!r}."})
                 continue
 
-        expected_model_capability = _MODEL_TYPE_CAPABILITY.get(model_type.upper())
-        # The shared structure importer is selected by the recipe's model family,
-        # but is not itself a model-family Builder capability.
-        if operation != _V41_OPERATION and operation != "load_structure_model" and expected_model_capability and expected_model_capability != capability:
-            diagnostics.append({"code": "STRUCTURE_ROUTE_MISMATCH", "message": f"{step_id}: model_type {model_type!r} is incompatible with Builder capability {capability!r}."})
-            continue
-        if operation == "generate_slabs" and model_type in {"finite_cluster", "finite cluster", "molecule/cluster"}:
-            diagnostics.append({"code": "STRUCTURE_ROUTE_MISMATCH", "message": "SlabGenerator cannot build a finite-cluster target."})
-            continue
         if operation == "find_adsorption_sites":
             diagnostics.append({"code": "NOT_A_STRUCTURE_BUILDER", "message": "find_adsorption_sites returns site coordinates, not a candidate structure file; use an explicit adsorbate construction step."})
             continue
@@ -988,6 +1018,8 @@ def _execute_model_recipe_dag(
     external_inputs: Mapping[str, Mapping[str, Any]] | None = None,
     calculator_bindings: Mapping[str, Mapping[str, Any]] | None = None,
     retry_failed_steps: Sequence[str] = (),
+    structure_plugin_registry: Any = None,
+    structure_artifact_registrar: Any = None,
 ) -> dict:
     """Route v1.1 through the one public typed DAG dispatcher and Validator API."""
     from .model_recipe_dag_dispatch import execute_model_recipe_v11_dag
@@ -998,6 +1030,8 @@ def _execute_model_recipe_dag(
         external_inputs=external_inputs,
         calculator_bindings=calculator_bindings,
         retry_failed_steps=retry_failed_steps,
+        structure_plugin_registry=structure_plugin_registry,
+        structure_artifact_registrar=structure_artifact_registrar,
     )
 
 def execute_model_recipe(
@@ -1007,6 +1041,8 @@ def execute_model_recipe(
     external_inputs: Mapping[str, Mapping[str, Any]] | None = None,
     calculator_bindings: Mapping[str, Mapping[str, Any]] | None = None,
     retry_failed_steps: Sequence[str] = (),
+    structure_plugin_registry: Any = None,
+    structure_artifact_registrar: Any = None,
 ) -> dict:
     """Execute each explicit ModelRecipe construction step using registered builders.
 
@@ -1021,6 +1057,17 @@ def execute_model_recipe(
     if not isinstance(model_recipe, Mapping):
         return {"status": FAILED_VALIDATION, "candidate_structures": [], "provenance": {},
                 "diagnostics": [{"code": "INVALID_MODEL_RECIPE", "message": "model_recipe must be a Mapping."}]}
+    if structure_plugin_registry is None:
+        try:
+            from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
+            structure_plugin_registry = STRUCTURE_PLUGIN_REGISTRY
+        except Exception as exc:
+            if any(
+                isinstance(step, Mapping) and isinstance(step.get("builder_capability_ref"), Mapping)
+                for step in model_recipe.get("construction_steps", [])
+            ):
+                return {"status": IMPLEMENTATION_GAP, "candidate_structures": [], "provenance": {},
+                        "diagnostics": [{"code": "STRUCTURE_PLUGIN_REGISTRY_UNAVAILABLE", "message": f"{type(exc).__name__}: {exc}"}]}
 
     # A typed v1.1 DAG must never fall through to the v1.0 sequential Builder
     # loop, which cannot resolve STEP_OUTPUT fan-out/fan-in bindings or receipts.
@@ -1031,10 +1078,16 @@ def execute_model_recipe(
             external_inputs=external_inputs,
             calculator_bindings=calculator_bindings,
             retry_failed_steps=retry_failed_steps,
+            structure_plugin_registry=structure_plugin_registry,
+            structure_artifact_registrar=structure_artifact_registrar,
         )
 
     recipe_sha256 = _recipe_sha(model_recipe)
-    plan, blocked_status, diagnostics = _preflight(model_recipe, external_inputs=external_inputs)
+    plan, blocked_status, diagnostics = _preflight(
+        model_recipe,
+        external_inputs=external_inputs,
+        structure_plugin_registry=structure_plugin_registry,
+    )
     if blocked_status:
         return {"status": blocked_status, "candidate_structures": [],
                 "provenance": {
@@ -1061,6 +1114,99 @@ def execute_model_recipe(
         step_dir = root / step["step_id"]
         step_dir.mkdir(parents=True, exist_ok=True)
         operation = step["operation"]
+        if operation == "invoke_registered_structure_builder":
+            try:
+                from .structure_builder_runtime import (
+                    invoke_registered_structure_builder,
+                    register_structure_artifact,
+                )
+                outcome = invoke_registered_structure_builder(
+                    model_recipe,
+                    {
+                        "step_id": step["step_id"],
+                        "parameters": step["arguments"],
+                        "builder_capability_ref": step["builder_capability_ref"],
+                    },
+                    output_dir=step_dir,
+                    registry=structure_plugin_registry,
+                )
+                artifact = outcome["artifact"]
+                validation_report = outcome["validation_report"]
+                source_records = _source_artifacts(
+                    model_recipe.get("input_artifact_refs", []),
+                    model_recipe.get("source_artifact_refs", []),
+                    step["arguments"],
+                )
+                data_analysis_ref = None
+                if structure_artifact_registrar is not None:
+                    data_analysis_ref = register_structure_artifact(
+                        structure_artifact_registrar,
+                        artifact,
+                        validation_report,
+                        {
+                            "project_id": model_recipe.get("project_id"),
+                            "project_run_id": model_recipe.get("project_run_id"),
+                            "target_id": model_recipe.get("target_id"),
+                        },
+                    )
+                candidate = {
+                    "candidate_id": f"{step['step_id']}-candidate-001",
+                    "step_id": step["step_id"],
+                    "inputs": _jsonable(step.get("inputs", [])),
+                    "expected_artifacts": _jsonable(step.get("expected_artifacts", [])),
+                    "recipe_sha256": recipe_sha256,
+                    "path": artifact.path,
+                    "format_id": artifact.format_id,
+                    "sha256": artifact.sha256,
+                    "size_bytes": artifact.size_bytes,
+                    "atom_count": artifact.atom_count,
+                    "composition": dict(artifact.composition),
+                    "builder_id": artifact.plugin_id,
+                    "builder_version": artifact.capability_version,
+                    "implementation_sha256": artifact.implementation_sha256,
+                    "builder_capability_ref": _jsonable(outcome["builder_capability_ref"]),
+                    "parameters": _jsonable(step["arguments"]),
+                    "source_artifacts": source_records,
+                    "validation": {
+                        "status": "PASS",
+                        "readback": "PASS",
+                        "independent_report": _jsonable(validation_report),
+                        "scientific_approval": False,
+                    },
+                    "data_analysis_artifact_ref": _jsonable(data_analysis_ref),
+                }
+                records.append(candidate)
+                executions.append({
+                    "step_id": step["step_id"],
+                    "operation": operation,
+                    "operation_id": operation,
+                    "capability": artifact.capability_id,
+                    "builder_id": artifact.plugin_id,
+                    "builder_version": artifact.capability_version,
+                    "implementation_sha256": artifact.implementation_sha256,
+                    "parameter_schema_sha256": outcome["builder_capability_ref"]["parameter_schema_sha256"],
+                    "candidate_count": 1,
+                    "parameters": _jsonable(step["arguments"]),
+                    "source_artifacts": source_records,
+                    "validation": _jsonable(validation_report),
+                    "artifact_registration": "REGISTERED_BY_ISSUE_256_CALLBACK" if data_analysis_ref else "DEFERRED_TO_ISSUE_256",
+                    "data_analysis_artifact_ref": _jsonable(data_analysis_ref),
+                    "status": "PASS",
+                })
+            except Exception as exc:
+                failures.append({
+                    "code": "STRUCTURE_BUILDER_DISPATCH_FAILED",
+                    "message": f"{step['step_id']}: {type(exc).__name__}: {exc}",
+                })
+                executions.append({
+                    "step_id": step["step_id"],
+                    "operation": operation,
+                    "status": FAILED_VALIDATION,
+                    "candidate_count": 0,
+                })
+                break
+            continue
+
         if operation == _V41_OPERATION:
             step_records, step_failures = _execute_v41(step, root, model_recipe)
             records.extend(step_records)
@@ -1178,7 +1324,11 @@ def execute_model_recipe(
                 model_recipe.get("source_artifact_refs", []),
             ),
             "builder_executions": executions,
-            "artifact_registration": "NOT_PERFORMED; Data_analysis registration belongs to the downstream handoff task",
+            "artifact_registration": (
+                "DEFERRED_TO_ISSUE_256; no DataAnalysisArtifact ObjectRef is fabricated"
+                if structure_artifact_registrar is None
+                else "ISSUE_256_REGISTRAR_CALLBACK_USED_WHEN_A_PINNED_BUILDER_OUTPUT_PASSED_READBACK"
+            ),
             "scientific_boundary": "Builder coordinates and structures are derived data, not DOCX Evidence, scientific decisions, or approval.",
         },
         "diagnostics": failures,
