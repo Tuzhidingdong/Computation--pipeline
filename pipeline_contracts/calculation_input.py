@@ -381,6 +381,13 @@ def register_calculation_input_backend(
         )
     required = ("parse_input", "validate_input", "validate_plan")
     missing = [name for name in required if not callable(getattr(backend, name, None))]
+    required_capabilities = {"parse_input", "validate_input"}
+    undeclared = sorted(required_capabilities - set(capability.capabilities))
+    if undeclared:
+        raise CalculationInputError(
+            "backend capability declaration is missing: " + ", ".join(undeclared),
+            code="BACKEND_CAPABILITY_INCOMPLETE",
+        )
     if missing:
         raise CalculationInputError(
             "backend is missing required method(s): " + ", ".join(missing),
@@ -480,12 +487,36 @@ def _first_generator_stage(plan: Any) -> Mapping[str, Any]:
     )
 
 
-def _target_stage(plan: Any, target_id: str) -> Mapping[str, Any]:
+def _target_stage(
+    plan: Any, target_id: str, requested_stage_id: str | None = None
+) -> Mapping[str, Any]:
     stages = list(getattr(plan, "calculations", ()) or ())
-    for stage in stages:
-        if str(stage.get("id") or "") == str(target_id):
-            return stage
-    return _first_generator_stage(plan)
+    if requested_stage_id:
+        for stage in stages:
+            if str(stage.get("id") or "") == str(requested_stage_id):
+                return stage
+        raise CalculationInputError(
+            f"requested stage_id {requested_stage_id!r} is not declared in CalculationPlan",
+            code="INPUT_STAGE_NOT_FOUND",
+        )
+    target_matches = [
+        stage for stage in stages
+        if str(stage.get("id") or "") == str(target_id)
+    ]
+    if len(target_matches) == 1:
+        return target_matches[0]
+    roots = [
+        stage for stage in stages
+        if not stage.get("depends_on", stage.get("dependencies", []))
+    ]
+    if len(roots) == 1:
+        return roots[0]
+    if len(stages) == 1:
+        return stages[0]
+    raise CalculationInputError(
+        "CalculationPlan has multiple candidate stages; pass context.stage_id explicitly",
+        code="INPUT_STAGE_AMBIGUOUS",
+    )
 
 
 def _normalized_validation_status(value: Mapping[str, Any], *, default: str) -> str:
@@ -553,7 +584,9 @@ def prepare_calculation_input(
     backend = get_calculation_input_backend(backend_id)
     capability = backend.capability
     selected_context = dict(context or {})
-    selected_stage = _target_stage(plan, str(target_id))
+    selected_stage = _target_stage(
+        plan, str(target_id), str(selected_context.get("stage_id") or "") or None
+    )
     plan_operation = str(selected_stage.get("operation") or "")
     supplied_operation = selected_context.get("operation")
     if supplied_operation is not None and str(supplied_operation) != plan_operation:
