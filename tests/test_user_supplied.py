@@ -474,6 +474,126 @@ class UserSuppliedPackageTests(unittest.TestCase):
             self.assertTrue(any("no target-version" in item.lower()
                                 for case in report["cases"] for item in case["blockers"]))
 
+    def test_wrong_target_cp2k_version_is_blocked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            package = self.import_three_decks(root)
+            target = {"backend":"ucas","resources":{"profile":"fixture-small"}}
+
+            def wrong_version(deck_path, dependency_paths, cp2k_version):
+                result = self.fake_linter(deck_path, dependency_paths, cp2k_version)
+                result["cp2k_version"] = "2024.1"
+                return result
+
+            report = package.validate(
+                cp2k_version="2025.2", linter=wrong_version,
+                execution_target=target,
+            )
+            self.assertEqual(report["status"], "BLOCKED")
+            self.assertTrue(all(case["stages"]["VERSION_COMPATIBLE"] == "BLOCKED"
+                                for case in report["cases"]))
+            self.assertTrue(all("parser/version" in " ".join(case["blockers"])
+                                for case in report["cases"]))
+
+    def test_missing_and_traversing_include_references_are_blocked(self):
+        for reference in ("../includes/missing.inc", "../../outside.inc"):
+            with self.subTest(reference=reference), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                source, structure = self.make_source(root)
+                deck = source / "decks" / "M=2.inp"
+                deck.write_text(
+                    deck.read_text(encoding="utf-8").replace(
+                        "@INCLUDE ../includes/kind.inc", f"@INCLUDE {reference}",
+                    ),
+                    encoding="utf-8",
+                )
+                package = UserSuppliedPackage.import_package(
+                    source, structure_file=structure, input_files=[deck],
+                    store_root=root / "packages", project_id="bad-include",
+                    run_id="bad-include-run", imported_by="tester",
+                )
+                report = package.validate(
+                    cp2k_version="2025.2", linter=self.fake_linter,
+                    execution_target={"backend":"ucas","resources":{"profile":"fixture-small"}},
+                )
+                self.assertEqual(report["status"], "BLOCKED")
+                blockers = " ".join(report["cases"][0]["blockers"]).lower()
+                self.assertTrue("missing" in blockers or "escapes" in blockers or "outside" in blockers)
+
+    def test_ambiguous_relative_include_is_blocked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, structure = self.make_source(root)
+            (source / "decks" / "kind.inc").write_text(
+                "&KIND Cu\\n  ELEMENT Cu\\n  BASIS_SET DZVP-MOLOPT-SR-GTH-q11\\n"
+                "  POTENTIAL GTH-PBE-q11\\n&END KIND\\n",
+                encoding="utf-8",
+            )
+            deck = source / "decks" / "M=2.inp"
+            deck.write_text(
+                deck.read_text(encoding="utf-8").replace(
+                    "@INCLUDE ../includes/kind.inc", "@INCLUDE kind.inc",
+                ),
+                encoding="utf-8",
+            )
+            package = UserSuppliedPackage.import_package(
+                source, structure_file=structure, input_files=[deck],
+                store_root=root / "packages", project_id="ambiguous-include",
+                run_id="ambiguous-include-run", imported_by="tester",
+            )
+            report = package.validate(
+                cp2k_version="2025.2", linter=self.fake_linter,
+                execution_target={"backend":"ucas","resources":{"profile":"fixture-small"}},
+            )
+            self.assertEqual(report["status"], "BLOCKED")
+            self.assertTrue(any("ambiguous" in item.lower()
+                                for item in report["cases"][0]["blockers"]))
+
+    def test_unicode_and_spaces_in_windows_style_source_paths_are_preserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "科研 input files with spaces"
+            decks = source / "方案 A"
+            includes = source / "includes"
+            basis = source / "basis"
+            for directory in (decks, includes, basis):
+                directory.mkdir(parents=True)
+            structure = source / "结构 file.extxyz"
+            structure.write_text(
+                '1\\nLattice="10 0 0 0 10 0 0 0 10" Properties=species:S:1:pos:R:3 pbc="F F F"\\n'
+                "Cu 5.0 5.0 5.0\\n", encoding="utf-8",
+            )
+            (includes / "kind definition.inc").write_text(
+                "&KIND Cu\\n ELEMENT Cu\\n BASIS_SET DZVP-MOLOPT-SR-GTH-q11\\n"
+                " POTENTIAL GTH-PBE-q11\\n&END KIND\\n", encoding="utf-8",
+            )
+            (basis / "basis library.dat").write_text("Cu DZVP-MOLOPT-SR-GTH-q11\\n",encoding="utf-8")
+            (basis / "potential library.dat").write_text("Cu GTH-PBE-q11\\n",encoding="utf-8")
+            deck = decks / "Cu13 M=2 input.inp"
+            deck_bytes = CP2K_DECK.format(multiplicity=2).replace(
+                "../basis/BASIS_MOLOPT", "../basis/basis library.dat"
+            ).replace(
+                "../basis/GTH_POTENTIALS", "../basis/potential library.dat"
+            ).replace(
+                "../includes/kind.inc", "../includes/kind definition.inc"
+            ).encode("utf-8")
+            deck.write_bytes(deck_bytes)
+            package = UserSuppliedPackage.import_package(
+                source, structure_file=structure, input_files=[deck],
+                store_root=root / "packages", project_id="unicode-project",
+                run_id="unicode-run", imported_by="tester",
+            )
+            report = package.validate(
+                cp2k_version="2025.2", linter=self.fake_linter,
+                execution_target={"backend":"ucas","resources":{"profile":"fixture-small"}},
+            )
+            self.assertEqual(report["status"], "READY_FOR_USER_CONFIRMATION")
+            stored_deck = package.package_path / "方案 A" / "Cu13 M=2 input.inp"
+            self.assertEqual(stored_deck.read_bytes(), deck_bytes)
+            self.assertTrue(any("科研 input files with spaces" in item["original_filename"] or
+                                "结构 file.extxyz" == item["original_filename"]
+                                for item in package.manifest["files"]))
+
     def test_import_rejects_source_path_escape_and_symlink_dependency(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
