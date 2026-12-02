@@ -986,94 +986,62 @@ class UserSuppliedPackage:
         data_analysis_api: Any,
         data_analysis_project_root: str | Path,
     ) -> dict[str, str]:
-        """Register exact package bytes through public Data_analysis intake APIs.
+        """Register every supplied file as an original Data_analysis input Artifact.
 
-        The structure is an original input; every deck is a derived input whose sole
-        parent is that structure; other dependencies are original inputs. No Artifact
-        registration is interpreted as scientific review or approval.
+        Relationships between structure, decks and dependencies stay explicit in the
+        immutable USER_SUPPLIED manifest, per-case validation report and Workflow
+        handoff. No user-authored file is mislabeled as a Pipeline-derived Artifact.
         """
         root = Path(data_analysis_project_root).expanduser().resolve(strict=True)
         register_inputs = getattr(data_analysis_api, "register_inputs", None)
-        register_derived = getattr(data_analysis_api, "register_derived_artifact", None)
-        if not callable(register_inputs) or not callable(register_derived):
-            raise UserSuppliedPackageError("Data_analysis public register_inputs/register_derived_artifact APIs are required")
-
-        def one_input(path: Path, *, source_class: str, received_from: str) -> str:
-            receipt = register_inputs(str(root), str(path), source_class=source_class, received_from=received_from)
-            if not isinstance(receipt, Mapping) or receipt.get("failures") or len(receipt.get("artifact_ids") or []) != 1:
-                raise UserSuppliedPackageError("Data_analysis register_inputs did not return exactly one Artifact ID")
-            return str(receipt["artifact_ids"][0])
-
-        structure_rel = self.manifest["structure_path"]
-        structure_path = _contained_file(self.package_path, structure_rel)
-        structure_id = one_input(
-            structure_path, source_class="author_processed",
-            received_from=f"USER_SUPPLIED package {self.package_path.name}: structure",
-        )
         resolver = getattr(data_analysis_api, "resolve_artifact_path", None)
         record_reader = getattr(data_analysis_api, "read_artifact_record", None)
-        if not callable(resolver) or not callable(record_reader):
-            raise UserSuppliedPackageError("Data_analysis public Artifact resolver and record reader are required")
-        from .models import ArtifactRef
-        structure_resolved = Path(resolver(str(root), structure_id)).resolve(strict=True)
-        structure_record = record_reader(str(root), structure_id)
-        if (sha256_file(structure_resolved) != sha256_file(structure_path)
-                or structure_record.get("sha256") != sha256_file(structure_path)):
-            raise UserSuppliedPackageError("Data_analysis structure Artifact does not preserve the imported bytes")
-        artifact_ids = {structure_rel: structure_id}
-        for deck_rel in self.manifest["input_decks"]:
-            deck_path = _contained_file(self.package_path, deck_rel)
-            deck_parts = PurePosixPath(deck_rel).parts
-            _ensure_directory_tree(
-                root, ("data", "derived", "user_supplied", self.package_path.name, *deck_parts[:-1]),
+        if not callable(register_inputs) or not callable(resolver) or not callable(record_reader):
+            raise UserSuppliedPackageError(
+                "Data_analysis public register_inputs, Artifact resolver and record reader are required"
             )
-            derived_target = root.joinpath(
-                "data", "derived", "user_supplied", self.package_path.name, *deck_parts,
-            )
-            if derived_target.exists() or derived_target.is_symlink():
-                if not derived_target.is_file() or sha256_file(derived_target) != sha256_file(deck_path):
-                    raise UserSuppliedPackageError(f"existing derived input differs from immutable user deck: {deck_rel}")
-            else:
-                _atomic_write(derived_target, deck_path.read_bytes())
-            receipt = register_derived(
-                str(root), str(derived_target), source_artifact_ids=[structure_id],
-                format_id="cp2k_input", source_class="author_processed",
-                parser_id="computation-pipeline.user-supplied-input-preservation",
-                parser_version=SCHEMA_VERSION,
-                parse_status="not_attempted", parse_assurance="unverified",
-                limitations=["USER_SUPPLIED technical validation is recorded in the package, not as scientific approval"],
-                provenance={
-                    "source_kind": SOURCE_KIND, "package_id": self.package_path.name,
-                    "package_digest": self.package_digest, "original_relative_path": deck_rel,
-                    "original_sha256": sha256_file(deck_path),
-                },
-            )
-            if not isinstance(receipt, Mapping) or not receipt.get("artifact_id") or not receipt.get("sha256"):
-                raise UserSuppliedPackageError(f"Data_analysis failed to register user deck {deck_rel}")
-            if str(receipt["sha256"]).lower() != sha256_file(deck_path):
-                raise UserSuppliedPackageError(f"Data_analysis changed user deck bytes: {deck_rel}")
-            deck_record = record_reader(str(root), str(receipt["artifact_id"]))
-            if (deck_record.get("parent_artifact_ids") != [structure_id]
-                    or deck_record.get("format_id") != "cp2k_input"
-                    or deck_record.get("sha256") != sha256_file(deck_path)):
-                raise UserSuppliedPackageError(f"Data_analysis deck Artifact lineage/format/SHA mismatch: {deck_rel}")
-            resolved = Path(resolver(str(root), str(receipt["artifact_id"]))).resolve(strict=True)
-            if sha256_file(resolved) != sha256_file(deck_path):
-                raise UserSuppliedPackageError(f"Data_analysis resolver changed user deck bytes: {deck_rel}")
-            artifact_ids[deck_rel] = str(receipt["artifact_id"])
+
+        artifact_ids: dict[str, str] = {}
         for entry in self.manifest["files"]:
             relative = str(entry["path"])
-            if relative in artifact_ids:
-                continue
             path = _contained_file(self.package_path, relative)
-            dependency_id = one_input(
-                path, source_class="other",
-                received_from=f"USER_SUPPLIED package {self.package_path.name}: dependency {relative}",
+            source_class = "author_processed" if relative in {
+                self.manifest["structure_path"], *self.manifest["input_decks"],
+            } else "other"
+            receipt = register_inputs(
+                str(root), str(path),
+                source_class=source_class,
+                received_from=f"USER_SUPPLIED package {self.package_path.name}: {relative}",
             )
-            dependency_record = record_reader(str(root), dependency_id)
-            if dependency_record.get("sha256") != sha256_file(path):
-                raise UserSuppliedPackageError(f"Data_analysis dependency Artifact SHA mismatch: {relative}")
-            artifact_ids[relative] = dependency_id
+            if (
+                not isinstance(receipt, Mapping)
+                or receipt.get("failures")
+                or len(receipt.get("artifact_ids") or []) != 1
+            ):
+                raise UserSuppliedPackageError(
+                    f"Data_analysis did not register exactly one original Artifact for {relative}"
+                )
+            artifact_id = str(receipt["artifact_ids"][0])
+            record = record_reader(str(root), artifact_id)
+            registered = Path(resolver(str(root), artifact_id)).resolve(strict=True)
+            expected_sha = str(entry["sha256"]).lower()
+            if (
+                record.get("artifact_id") != artifact_id
+                or record.get("custody_class") != "original_as_received"
+                or record.get("source_class") != source_class
+                or record.get("sha256") != expected_sha
+                or record.get("received_from") != f"USER_SUPPLIED package {self.package_path.name}: {relative}"
+                or sha256_file(registered).lower() != expected_sha
+                or registered.stat().st_size != int(entry["size_bytes"])
+            ):
+                raise UserSuppliedPackageError(
+                    f"Data_analysis original Artifact custody/SHA/size mismatch: {relative}"
+                )
+            artifact_ids[relative] = artifact_id
+
+        expected_paths = {str(item["path"]) for item in self.manifest["files"]}
+        if set(artifact_ids) != expected_paths:
+            raise UserSuppliedPackageError("Data_analysis Artifact registration is incomplete for the immutable package")
         return artifact_ids
 
     def build_workflow(
