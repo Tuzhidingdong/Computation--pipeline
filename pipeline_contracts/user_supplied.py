@@ -84,8 +84,13 @@ def _resolve_reference(root: Path, referring_file: Path, reference: str) -> str:
             or any(":" in part or any(ord(char) < 32 for char in part) for part in path.parts)):
         raise UserSuppliedPackageError(f"absolute or unsafe CP2K dependency path is forbidden: {reference!r}")
     package_root = root.resolve(strict=True)
+    # CP2K's path reference is relative to the containing deck/include first.
+    # For plain basenames, a package-root fallback is useful and unambiguous
+    # only when exactly one candidate exists. A path containing '..' is never
+    # reinterpreted relative to package root.
+    bases = (referring_file.parent,) if ".." in path.parts else (referring_file.parent, package_root)
     candidates: list[Path] = []
-    for base in (referring_file.parent, package_root):
+    for base in bases:
         lexical = base.joinpath(*path.parts)
         if not lexical.exists() and not lexical.is_symlink():
             continue
