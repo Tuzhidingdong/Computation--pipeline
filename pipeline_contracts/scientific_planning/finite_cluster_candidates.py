@@ -344,11 +344,58 @@ def _build_candidate_record(
     }
 
 
+def _pymatgen_class_kind(value: Any) -> str | None:
+    cls = value if isinstance(value, type) else type(value)
+    module = str(getattr(cls, "__module__", ""))
+    name = str(getattr(cls, "__name__", ""))
+    if module.startswith("pymatgen.core") and name in {"Composition", "Element"}:
+        return name
+    return None
+
+
+def _normalise_pymatgen_value(value: Any) -> Any:
+    """Convert Pymatgen domain objects to strict JSON contract values at the boundary."""
+    kind = _pymatgen_class_kind(value)
+    if kind == "Composition":
+        if isinstance(value, type):
+            return "pymatgen.core.Composition"
+        getter = getattr(value, "get_el_amt_dict", None)
+        if not callable(getter):
+            raise ValueError("Pymatgen Composition value must expose get_el_amt_dict()")
+        amounts = getter()
+        if not isinstance(amounts, Mapping):
+            raise ValueError("Pymatgen Composition.get_el_amt_dict() must return a mapping")
+        normalized = {}
+        for symbol, amount in amounts.items():
+            if isinstance(amount, bool):
+                normalized[str(symbol)] = amount
+                continue
+            try:
+                integer = int(amount)
+                normalized[str(symbol)] = integer if integer == amount else amount
+            except (TypeError, ValueError, OverflowError):
+                normalized[str(symbol)] = amount
+        return normalized
+    if kind == "Element":
+        if isinstance(value, type):
+            return "pymatgen.core.Element"
+        symbol = getattr(value, "symbol", None)
+        if not isinstance(symbol, str) or not symbol.strip():
+            raise ValueError("Pymatgen Element value must expose a non-empty symbol")
+        return symbol
+    if isinstance(value, Mapping):
+        return {str(key): _normalise_pymatgen_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_normalise_pymatgen_value(item) for item in value]
+    return value
+
+
 def _candidate_set_result(
     *, status, composition_record, ase_version, shape, shape_evidence, limits,
     candidates, rejected, constructor_calls, truncated, unresolved,
     extra_source_refs=None, wulff_evidence_ids=None,
 ):
+    composition_record = _normalise_pymatgen_value(composition_record)
     source_ref = deepcopy(dict(composition_record["source_evidence_ref"]))
     source_composition = {
         "scope": "cluster", "formula_literal": composition_record["raw_formula"],
