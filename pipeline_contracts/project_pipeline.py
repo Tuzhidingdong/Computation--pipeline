@@ -68,6 +68,74 @@ def _sha256(path: str | Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def _resolve_canonical_structure_object_ref(
+    data_analysis_api,
+    project_root: str | Path,
+    object_ref: Mapping[str, Any],
+    expected_sha256: str,
+    *,
+    candidate_id: str,
+) -> tuple[dict[str, Any], dict[str, Any], Path]:
+    """Resolve and independently read back one exact four-field DataAnalysisArtifact ObjectRef."""
+    required_fields = {"object_type", "object_id", "schema_version", "sha256"}
+    if not isinstance(object_ref, Mapping) or set(object_ref) != required_fields:
+        raise ValueError(
+            f"{candidate_id}: Builder handoff must contain the exact canonical four-field ObjectRef"
+        )
+    ref = dict(object_ref)
+    artifact_id = ref.get("object_id")
+    artifact_sha = str(ref.get("sha256") or "").lower()
+    expected_sha = str(expected_sha256 or "").lower()
+    if (
+        ref.get("object_type") != "DataAnalysisArtifact"
+        or not isinstance(artifact_id, str) or not artifact_id.strip()
+        or not isinstance(ref.get("schema_version"), str) or not ref["schema_version"].strip()
+        or not re.fullmatch(r"[0-9a-f]{64}", artifact_sha)
+        or artifact_sha != expected_sha
+    ):
+        raise ValueError(
+            f"{candidate_id}: canonical ObjectRef identity/schema/SHA does not bind the exact structure bytes"
+        )
+    read_record = getattr(data_analysis_api, "read_artifact_record", None)
+    resolve_path = getattr(data_analysis_api, "resolve_artifact_path", None)
+    if not callable(read_record) or not callable(resolve_path):
+        raise RuntimeError(
+            "Data_analysis read_artifact_record and resolve_artifact_path are required for canonical ObjectRef read-back"
+        )
+    root = Path(project_root).expanduser().resolve(strict=True)
+    record = read_record(str(root), artifact_id)
+    if not isinstance(record, Mapping):
+        raise TypeError(f"{candidate_id}: Data_analysis Artifact read-back is not a mapping")
+    record = dict(record)
+    size_bytes = record.get("size_bytes")
+    if (
+        record.get("artifact_id") != artifact_id
+        or record.get("schema_version") != ref["schema_version"]
+        or str(record.get("sha256") or "").lower() != artifact_sha
+        or isinstance(size_bytes, bool) or not isinstance(size_bytes, int) or size_bytes < 0
+    ):
+        raise ValueError(
+            f"{candidate_id}: Data_analysis registry record differs from the canonical ObjectRef ID/schema/SHA/size"
+        )
+    raw_path = Path(resolve_path(str(root), artifact_id)).expanduser()
+    if raw_path.is_symlink():
+        raise ValueError(f"{candidate_id}: Data_analysis resolver returned a symlink")
+    resolved = raw_path.resolve(strict=True)
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise ValueError(f"{candidate_id}: Data_analysis resolver escaped its project workspace") from exc
+    if (
+        not resolved.is_file()
+        or resolved.stat().st_size != size_bytes
+        or _sha256(resolved).lower() != artifact_sha
+    ):
+        raise ValueError(
+            f"{candidate_id}: independently resolved Data_analysis bytes/size do not match the canonical ObjectRef"
+        )
+    return ref, record, resolved
+
+
 def _retained_manifest_source(
     manifest: Mapping[str, Any], ingest_outputs: Mapping[str, Any],
 ) -> tuple[str, Path, str]:
@@ -4425,15 +4493,16 @@ class ProjectPipeline:
                 **details,
             }
 
-        if data_analysis_api is None or not callable(getattr(data_analysis_api, "register_derived_artifact", None)) or not callable(
-            getattr(data_analysis_api, "resolve_artifact_path", None)
+        if data_analysis_api is None or any(
+            not callable(getattr(data_analysis_api, method, None))
+            for method in ("register_inputs", "read_artifact_record", "resolve_artifact_path")
         ):
             return persist_status(
                 "IMPLEMENTATION_GAP",
                 stage="DATA_ANALYSIS_INTEGRATION",
                 diagnostics=[{
                     "code": "DATA_ANALYSIS_ARTIFACT_API_UNAVAILABLE",
-                    "message": "The existing Data_analysis register_derived_artifact / resolve_artifact_path API is required.",
+                    "message": "The pinned Data_analysis register_inputs / read_artifact_record / resolve_artifact_path API is required by the canonical Structure bridge.",
                 }],
             )
         if data_analysis_project_root is None:
@@ -4657,11 +4726,34 @@ class ProjectPipeline:
                     no_artifact_registered=True,
                 )
             output_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                from .model_plugins.structure import make_structure_artifact_registrar
+                structure_artifact_registrar = make_structure_artifact_registrar(
+                    custody_root=output_dir,
+                    data_analysis_api=data_analysis_api,
+                    data_analysis_project_root=artifact_root,
+                )
+            except Exception as exc:
+                return persist_status(
+                    "IMPLEMENTATION_GAP",
+                    stage="STRUCTURE_ARTIFACT_REGISTRAR",
+                    model_recipe_sha256=recipe_sha,
+                    diagnostics=[{
+                        "code": "CANONICAL_STRUCTURE_REGISTRAR_UNAVAILABLE",
+                        "error_type": type(exc).__name__,
+                        "message": str(exc),
+                    }],
+                    no_builder_invoked=True,
+                    no_artifact_registered=True,
+                    workflow_created=False,
+                    calculation_plan_created=False,
+                )
             builder_result = structure_builder(
                 recipe,
                 output_dir=output_dir,
                 external_inputs=external_inputs,
                 calculator_bindings=calculator_bindings,
+                structure_artifact_registrar=structure_artifact_registrar,
             )
             if not isinstance(builder_result, Mapping):
                 raise TypeError("Task 3 execute_model_recipe must return a Mapping")
@@ -4888,6 +4980,11 @@ class ProjectPipeline:
                 independent_reports = candidate.get("independent_validation_reports") or []
                 if not isinstance(independent_reports, list):
                     raise ValueError(f"{candidate_id}: independent_validation_reports must be an array")
+                data_analysis_artifact_ref = candidate.get("data_analysis_artifact_ref")
+                if data_analysis_artifact_ref is None and isinstance(validation, Mapping):
+                    data_analysis_artifact_ref = validation.get("data_analysis_artifact_ref")
+                if data_analysis_artifact_ref is not None and not isinstance(data_analysis_artifact_ref, Mapping):
+                    raise ValueError(f"{candidate_id}: canonical Data_analysis ObjectRef must be a Mapping")
                 normalized.append({
                     "candidate_id": candidate_id,
                     "source_path": str(source_path),
@@ -4898,6 +4995,10 @@ class ProjectPipeline:
                     "metadata_path": str(metadata_path),
                     "validation_report_path": str(validation_path),
                     "validation_report": report,
+                    "data_analysis_artifact_ref": (
+                        copy.deepcopy(dict(data_analysis_artifact_ref))
+                        if isinstance(data_analysis_artifact_ref, Mapping) else None
+                    ),
                     "independent_validation_reports": copy.deepcopy(independent_reports),
                     "candidate_sha256": candidate.get("candidate_sha256"),
                     "builder_request_id": (candidate.get("builder_request") or {}).get("request_id")
@@ -4935,8 +5036,9 @@ class ProjectPipeline:
                 self.lifecycle.manifest(run_id), ingest_stage.get("outputs") or {},
             )
             for item in normalized:
-                source_path = Path(item["source_path"])
                 candidate_id = item["candidate_id"]
+                # Preserve the existing retained-source lineage Artifact when the
+                # ModelRecipe has no explicit parent. This is not structure registration.
                 if not item["parent_artifact_ids"]:
                     marker_name = (
                         "data_analysis_frozen_docx_artifact.json"
@@ -4947,9 +5049,6 @@ class ProjectPipeline:
                     if source_marker.is_file():
                         source_artifact = _load_json(source_marker)
                     else:
-                        register_inputs = getattr(data_analysis_api, "register_inputs", None)
-                        if not callable(register_inputs):
-                            raise RuntimeError("Data_analysis register_inputs is required to establish a Project source Artifact parent")
                         _write_json(source_marker, {
                             "registration_status": "REGISTERING",
                             "source_system": "Data_analysis",
@@ -4958,17 +5057,21 @@ class ProjectPipeline:
                             "project_run_id": run_id,
                         })
                         source_class = "literature_document" if source_type == "document" else "other"
-                        intake = register_inputs(
+                        intake = data_analysis_api.register_inputs(
                             str(artifact_root), str(retained_source_path),
                             source_class=source_class,
                             received_from=f"Project Run {run_id} retained {source_type} source",
                         )
                         ids = list(intake.get("artifact_ids") or []) if isinstance(intake, Mapping) else []
                         if len(ids) != 1:
-                            raise RuntimeError(f"Data_analysis {source_type} intake did not return exactly one Artifact ID")
+                            raise RuntimeError(
+                                f"Data_analysis {source_type} intake did not return exactly one source Artifact ID"
+                            )
                         source_id = str(ids[0])
-                        source_resolved = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), source_id)).resolve(strict=True)
-                        if _sha256(source_resolved).lower() != expected_source_sha:
+                        source_resolved = Path(
+                            data_analysis_api.resolve_artifact_path(str(artifact_root), source_id)
+                        ).resolve(strict=True)
+                        if not source_resolved.is_file() or _sha256(source_resolved).lower() != expected_source_sha:
                             raise RuntimeError(f"Data_analysis {source_type} resolver SHA-256 mismatch")
                         source_artifact = {
                             "registration_status": "REGISTERED",
@@ -4981,134 +5084,81 @@ class ProjectPipeline:
                             "batch_id": intake.get("batch_id"),
                         }
                         _write_json(source_marker, source_artifact)
-                    if (not isinstance(source_artifact, Mapping)
-                            or source_artifact.get("registration_status") != "REGISTERED"
-                            or source_artifact.get("source_system") != "Data_analysis"
-                            or source_artifact.get("source_type") != source_type
-                            or source_artifact.get("verified") is not True
-                            or str(source_artifact.get("sha256") or "").lower() != expected_source_sha):
+                    if (
+                        not isinstance(source_artifact, Mapping)
+                        or source_artifact.get("registration_status") != "REGISTERED"
+                        or source_artifact.get("source_system") != "Data_analysis"
+                        or source_artifact.get("source_type") != source_type
+                        or source_artifact.get("verified") is not True
+                        or str(source_artifact.get("sha256") or "").lower() != expected_source_sha
+                    ):
                         raise RuntimeError("persisted Project source parent Artifact reference is invalid")
                     source_id = str(source_artifact.get("artifact_id") or "")
-                    source_resolved = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), source_id)).resolve(strict=True)
-                    if _sha256(source_resolved).lower() != expected_source_sha:
+                    source_resolved = Path(
+                        data_analysis_api.resolve_artifact_path(str(artifact_root), source_id)
+                    ).resolve(strict=True)
+                    if not source_resolved.is_file() or _sha256(source_resolved).lower() != expected_source_sha:
                         raise RuntimeError("persisted Project source parent Artifact SHA-256 mismatch")
                     item["parent_artifact_ids"] = [source_id]
                 else:
                     for parent_id in item["parent_artifact_ids"]:
-                        parent_path = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), parent_id)).resolve(strict=True)
+                        parent_value = Path(
+                            data_analysis_api.resolve_artifact_path(str(artifact_root), parent_id)
+                        ).expanduser()
+                        if parent_value.is_symlink():
+                            raise ValueError(f"{candidate_id}: Data_analysis parent Artifact resolved to a symlink")
+                        parent_path = parent_value.resolve(strict=True)
+                        try:
+                            parent_path.relative_to(artifact_root)
+                        except ValueError as exc:
+                            raise ValueError(
+                                f"{candidate_id}: Data_analysis parent Artifact escaped its project workspace"
+                            ) from exc
                         expected_parent_sha = next(
-                            (str(ref.get("sha256") or "").lower()
-                             for ref in recipe_refs if isinstance(ref, Mapping)
-                             and str(ref.get("object_id") or "") == parent_id),
+                            (
+                                str(ref.get("sha256") or "").lower()
+                                for ref in recipe_refs if isinstance(ref, Mapping)
+                                and str(ref.get("object_id") or "") == parent_id
+                            ),
                             None,
                         )
-                        if expected_parent_sha and _sha256(parent_path).lower() != expected_parent_sha:
-                            raise ValueError(f"{candidate_id}: Data_analysis parent Artifact SHA-256 mismatch for {parent_id}")
-                destination = (
-                    artifact_root / "data" / "derived" / "pipeline_model_candidates"
-                    / re.sub(r"[^A-Za-z0-9_.-]", "_", run_id)
-                    / candidate_id / source_path.name
-                )
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                if destination.exists():
-                    if destination.is_symlink() or _sha256(destination) != item["structure_sha256"]:
-                        raise FileExistsError(f"staged Data_analysis candidate differs: {destination}")
-                else:
-                    shutil.copy2(source_path, destination)
-                provenance = {
-                    "project_run_id": run_id,
-                    "manifest_sha256": _sha256(root / "manifest.json"),
-                    "manifest_planning_input_sha256": planning_flow.get("planning_input_sha256"),
-                    "model_recipe_id": recipe.get("recipe_id"),
-                    "model_recipe_sha256": recipe_sha,
-                    "candidate_id": candidate_id,
-                    "builder_id": item["builder_metadata"]["builder_id"],
-                    "builder_version": item["builder_metadata"]["builder_version"],
-                    "builder_parameters": item["builder_metadata"]["parameters"],
-                    "random_seed": item["builder_metadata"]["random_seed"],
-                    "source_artifact_ids": list(item["parent_artifact_ids"]),
-                    "project_source_artifact": source_artifact,
-                    "source_type": source_type,
-                    "source_sha256": expected_source_sha,
-                    "source_artifacts": item["builder_metadata"]["source_artifacts"],
-                    "source_evidence_refs": list((planning_flow.get("planning_input") or {}).get("evidence_refs") or []),
-                    "structure_sha256": item["structure_sha256"],
-                    "validation_report_sha256": _sha256(item["validation_report_path"]),
-                    "generated_by": "pipeline_contracts.scientific_planning.structure_generation_adapter",
-                    "builder_provenance": item["builder_metadata"]["builder_provenance"],
-                    "validation_scope": item["validation_report"]["validation_scope"],
-                    "scientific_validity": "REQUIRES_EXPLICIT_HUMAN_REVIEW",
-                }
-                if source_type == "document":
-                    provenance["frozen_docx_artifact"] = source_artifact
-                handoff_root = root / "model_artifact_handoff" / ("recipe-" + recipe_sha[:16]) / candidate_id
-                handoff_root.mkdir(parents=True, exist_ok=True)
-                handoff_marker = handoff_root / "artifact_registration.json"
-                if handoff_marker.is_file():
-                    handoff_state = _load_json(handoff_marker)
-                    if handoff_state.get("registration_status") == "REGISTERING":
-                        raise RuntimeError(
-                            f"{candidate_id}: a prior Data_analysis registration is in an indeterminate state; "
-                            "refusing to submit a duplicate registration. Reconcile the Artifact registry first."
-                        )
-                    if handoff_state.get("registration_status") != "REGISTERED":
-                        raise ValueError(f"{candidate_id}: invalid persisted Artifact handoff state")
-                    if (handoff_state.get("candidate_id") != candidate_id
-                            or handoff_state.get("model_recipe_sha256") != recipe_sha):
-                        raise ValueError(f"{candidate_id}: persisted Artifact handoff belongs to a different candidate or ModelRecipe")
-                    artifact_ref = dict(handoff_state.get("artifact_ref") or {})
-                    registered = dict(handoff_state.get("registration_record") or {})
-                    artifact_id = str(artifact_ref.get("artifact_id") or "")
-                    if (not artifact_id
-                            or str(artifact_ref.get("sha256") or "").lower() != item["structure_sha256"].lower()
-                            or str(registered.get("sha256") or "").lower() != item["structure_sha256"].lower()):
-                        raise ValueError(f"{candidate_id}: persisted Artifact handoff does not match current structure bytes")
-                else:
-                    _write_json(handoff_marker, {
-                        "registration_status": "REGISTERING",
-                        "candidate_id": candidate_id,
-                        "expected_structure_sha256": item["structure_sha256"],
-                        "source_artifact_ids": list(item["parent_artifact_ids"]),
-                        "model_recipe_sha256": recipe_sha,
-                    })
-                    registered = data_analysis_api.register_derived_artifact(
-                        str(artifact_root), str(destination),
-                        source_artifact_ids=list(item["parent_artifact_ids"]),
-                        format_id=item["format_id"],
-                        provenance=provenance,
+                        if expected_parent_sha and (
+                            not parent_path.is_file() or _sha256(parent_path).lower() != expected_parent_sha
+                        ):
+                            raise ValueError(
+                                f"{candidate_id}: Data_analysis parent Artifact SHA-256 mismatch for {parent_id}"
+                            )
+
+                object_ref = item.get("data_analysis_artifact_ref")
+                if not isinstance(object_ref, Mapping):
+                    raise ValueError(
+                        f"{candidate_id}: Builder result has no canonical DataAnalysisArtifact ObjectRef; "
+                        "legacy post-Builder registration is disabled"
                     )
-                    if not isinstance(registered, Mapping):
-                        raise RuntimeError(f"{candidate_id}: Data_analysis registration returned no object")
-                    registered = dict(registered)
-                    artifact_id = str(registered.get("artifact_id") or "")
-                    registered_sha = str(registered.get("sha256") or "").lower()
-                    if not artifact_id or registered_sha != item["structure_sha256"].lower():
-                        raise RuntimeError(f"{candidate_id}: Data_analysis registration ID/SHA verification failed")
-                    resolved = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), artifact_id)).resolve(strict=True)
-                    if not resolved.is_file() or _sha256(resolved).lower() != item["structure_sha256"].lower():
-                        raise RuntimeError(f"{candidate_id}: Data_analysis resolver returned different candidate bytes")
-                    artifact_ref = {
-                        "artifact_id": artifact_id,
-                        "sha256": item["structure_sha256"],
-                        "artifact_sha256": item["structure_sha256"],
-                        "format_id": item["format_id"],
-                        "source_system": "Data_analysis",
-                        "verified": True,
-                        "uri": resolved.as_uri(),
-                    }
-                    _write_json(handoff_marker, {
-                        "registration_status": "REGISTERED",
-                        "candidate_id": candidate_id,
-                        "artifact_ref": artifact_ref,
-                        "registration_record": registered,
-                        "model_recipe_sha256": recipe_sha,
-                    })
-                resolved = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), artifact_id)).resolve(strict=True)
-                if not resolved.is_file() or _sha256(resolved).lower() != item["structure_sha256"].lower():
-                    raise RuntimeError(f"{candidate_id}: Data_analysis resolver returned different candidate bytes")
+                object_ref, registration_record, resolved = _resolve_canonical_structure_object_ref(
+                    data_analysis_api,
+                    artifact_root,
+                    object_ref,
+                    item["structure_sha256"],
+                    candidate_id=candidate_id,
+                )
+                artifact_id = str(object_ref["object_id"])
+                registered_format = registration_record.get("format_id")
+                if not registered_format and isinstance(registration_record.get("format"), Mapping):
+                    registered_format = registration_record["format"].get("format_id")
+                artifact_ref = {
+                    "artifact_id": artifact_id,
+                    "sha256": item["structure_sha256"],
+                    "artifact_sha256": item["structure_sha256"],
+                    "format_id": str(registered_format or item["format_id"]),
+                    "source_system": "Data_analysis",
+                    "verified": True,
+                    "uri": resolved.as_uri(),
+                }
                 registrations[candidate_id] = {
+                    "object_ref": object_ref,
                     "structure_artifact": artifact_ref,
-                    "registration_record": registered,
+                    "registration_record": registration_record,
                     "resolved_path": str(resolved),
                 }
                 candidate_results.append({
@@ -5117,6 +5167,7 @@ class ProjectPipeline:
                     "generated_structure_path": item["source_path"],
                     "artifact_id": artifact_id,
                     "structure_sha256": item["structure_sha256"],
+                    "object_ref": object_ref,
                     "artifact_ref": artifact_ref,
                     "source_artifact_ids": list(item["parent_artifact_ids"]),
                     "candidate_sha256": item.get("candidate_sha256"),
@@ -5143,8 +5194,11 @@ class ProjectPipeline:
                 builder_result=builder_result,
                 candidate_results=candidate_results,
                 registrations=registrations,
-                diagnostics=[{"code": "DATA_ANALYSIS_ARTIFACT_HANDOFF_FAILED",
-                              "error_type": type(exc).__name__, "message": str(exc)}],
+                diagnostics=[{
+                    "code": "CANONICAL_STRUCTURE_ARTIFACT_HANDOFF_FAILED",
+                    "error_type": type(exc).__name__,
+                    "message": str(exc),
+                }],
                 no_approval_created=True,
                 workflow_created=False,
                 calculation_plan_created=False,
