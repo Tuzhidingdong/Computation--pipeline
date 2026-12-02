@@ -758,7 +758,7 @@ def test_full_same_run_clarification_answer_and_resume_uses_official_user_answer
         information_gap_policy_adapter=next_step_policy,
         semantic_transport=transport, planner=planner,
     )
-    assert first["status"] == "WAITING_FOR_NEXT_STEP_INPUT", first
+    assert first["status"] == "WAITING_FOR_NEXT_STEP_INPUT", first.get("blockers")
     assert first["project_run_created"] is True
     run_id = first["project_run_id"]
 
