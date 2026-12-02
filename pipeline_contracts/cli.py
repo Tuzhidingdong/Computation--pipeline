@@ -720,7 +720,7 @@ def main(argv=None):
         if args.user_action == "validate":
             runtime = selected_runtime()
             project_root = Path(args.data_analysis_project_root).expanduser().resolve() if hasattr(args,"data_analysis_project_root") else Path(runtime["data_analysis"]["project_root"]).expanduser().resolve()
-            linter = build_real_cp2k_input_linter(runtime, project_root)
+            linter = build_real_cp2k_input_linter(runtime, project_root, package_root=package.package_path)
             report = package.validate(
                 cp2k_version=args.cp2k_version, linter=linter,
                 execution_target=runtime["execution"],
