@@ -376,9 +376,8 @@ def test_all_question_state_uses_the_existing_workflowstore_database(workflow_st
         profile={}, profile_sha256=PROFILE_SHA, target_id="target-1",
     )
     databases = workflow_store._db.execute("PRAGMA database_list").fetchall()
-    assert len(databases) == 2  # main DB and SQLite temp database; no additional file.
-    assert databases[1]["file"] == ""
-    assert databases[0]["file"] == str(workflow_store.path)
+    attached_files = [row["file"] for row in databases if row["file"]]
+    assert attached_files == [str(workflow_store.path)]
     assert workflow_store._db.execute(
         "SELECT COUNT(*) FROM information_gap_sessions WHERE session_id=?",
         (result["session_id"],),
