@@ -108,7 +108,7 @@ class CalculationPlan:
         from .calculation_input import resolve_plan_backend_id
         return resolve_plan_backend_id(self)
 
-    def validate(self) -> list[str]:
+    def validate(self, *, include_backend_plan: bool = True) -> list[str]:
         issues: list[str] = []
         for key, value in (
             ("plan_id", self.plan_id),
@@ -210,7 +210,12 @@ class CalculationPlan:
                     f"backend {backend_id!r} does not declare calculation operation(s): "
                     + ", ".join(unsupported)
                 )
-            issues.extend(backend.validate_plan(self))
+            if include_backend_plan:
+                issues.extend(backend.validate_plan(self))
+            else:
+                supplied_input_validator = getattr(backend, "validate_supplied_input_plan", None)
+                if callable(supplied_input_validator):
+                    issues.extend(supplied_input_validator(self))
         except CalculationInputError as exc:
             issues.append(f"{exc.code}: {exc}")
         except Exception as exc:
@@ -219,8 +224,8 @@ class CalculationPlan:
             )
         return issues
 
-    def require_valid(self) -> None:
-        issues = self.validate()
+    def require_valid(self, *, include_backend_plan: bool = True) -> None:
+        issues = self.validate(include_backend_plan=include_backend_plan)
         if issues:
             raise PlanValidationError(issues)
 
