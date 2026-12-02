@@ -249,7 +249,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 calculation_input = task["calculation_input"]
                 handoff = task["user_supplied_input_handoff"]
                 self.assertEqual(calculation_input["run_id"], handoff["project_run_id"])
-                self.assertEqual(calculation_input["target_id"], handoff["case_id"])
+                self.assertEqual(calculation_input["target_id"], handoff["structure_target_id"])
                 self.assertEqual(calculation_input["source"]["project_id"], handoff["project_id"])
                 self.assertEqual(calculation_input["source"]["structure_target_id"], handoff["structure_target_id"])
                 self.assertEqual(calculation_input["file"]["sha256"], handoff["deck_sha256"])
