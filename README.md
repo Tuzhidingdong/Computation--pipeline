@@ -149,6 +149,14 @@ Copy .pipeline/runtime.local.example.json to .pipeline/runtime.local.json inside
 
 The CalculationPlan project_root must match data_analysis.project_root in the runtime config. The example plan contains illustrative settings only; replace them with the user's approved scientific method and resources.
 
+## USER_SUPPLIED structure and CP2K input path
+
+The Pipeline also accepts an original user-authored structure plus one or more CP2K input decks as a first-class USER_SUPPLIED package. This is independent of the generated CalculationPlan / ModelRecipe / Owner Approval / Model Freeze route: the importer preserves the input bytes, validates the dependency closure and target CP2K parser, records a digest-scoped execution authorization, and creates one independent Workflow task per deck. Scientific approval is never inferred from a parser PASS or job completion.
+
+The workflow is intentionally split into import, read-only target validation, explicit package confirmation, and a separate real submission command requiring `--authorize-submit`. Repeating the same authorized run reuses its existing Workflow Run to prevent a duplicate batch.
+
+See [USER_SUPPLIED CP2K workflow and CLI guide](docs/USER_SUPPLIED_CP2K_WORKFLOW.md) for Windows commands, validation stages, authorization semantics and limitations. CI uses synthetic files and a fake executor; it does not submit real HPC jobs.
+
 ## Resume and reporting
 
     python -m pipeline_contracts.cli status WORKFLOW_RUN_ID --state-db STATE_DB_PATH
