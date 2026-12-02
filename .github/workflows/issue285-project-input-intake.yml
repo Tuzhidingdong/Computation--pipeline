@@ -42,6 +42,7 @@ jobs:
           repository: Tuzhidingdong/Data_analysis
           ref: 1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11
           path: external/Data_analysis
+          token: ${{ secrets.DATA_ANALYSIS_ACCESS_TOKEN || github.token }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -92,6 +93,7 @@ jobs:
           repository: Tuzhidingdong/Data_analysis
           ref: 1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11
           path: external/Data_analysis
+          token: ${{ secrets.DATA_ANALYSIS_ACCESS_TOKEN || github.token }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
