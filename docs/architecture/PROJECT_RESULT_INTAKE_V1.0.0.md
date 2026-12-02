@@ -54,3 +54,6 @@ No blocker switches to Mock.
 tests/test_project_result_intake.py uses an explicitly named SyntheticDataAnalysisPublicAPI. These tests prove Pipeline request validation, API boundary call ordering, exact SHA/size checks, idempotency, failure states, and correct handoff routing. They are synthetic contract tests only; they do not claim a real provider invocation.
 
 A live acceptance run must use the exact Data_analysis pin above, a clean checkout and a disposable Data_analysis project workspace. It must exercise the real register_inputs → load_artifact_record / resolve_artifact_path → Reader / Operation / AnalysisRun route, and publish the actual response/blocker. If the pinned private provider is unavailable, report BLOCKED/NOT_RUN; do not substitute this synthetic suite.
+
+
+The opt-in live acceptance is tests/integration/test_project_result_intake_live.py. Set PIPELINE_DATA_ANALYSIS_SOURCE_ROOT to a clean checkout at the pinned commit. It creates its own disposable temporary Data_analysis project workspace and runs a one-row synthetic force-result file through the actual Data_analysis public API. With no checkout configured, pytest reports the test as BLOCKED/NOT_RUN via an explicit skip reason.
