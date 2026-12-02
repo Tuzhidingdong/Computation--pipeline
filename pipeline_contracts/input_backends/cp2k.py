@@ -266,6 +266,17 @@ class CP2KCalculationInputBackend:
                         )
         return issues
 
+    def validate_supplied_input_plan(self, plan: Any) -> list[str]:
+        """Check only the plan fields needed to validate an already-supplied deck."""
+        issues: list[str] = []
+        for stage in tuple(getattr(plan, "calculations", ()) or ()):
+            operation = str(stage.get("operation") or "")
+            if operation in self.capability.operations and not str(stage.get("tool_version") or "").strip():
+                issues.append(
+                    f"{stage.get('id')}: CP2K tool_version is required to validate supplied input"
+                )
+        return issues
+
     def parse_input(
         self, input_path: Path, *, format_id: str, context: Mapping[str, Any]
     ) -> Mapping[str, Any]:
