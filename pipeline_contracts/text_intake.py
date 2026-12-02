@@ -435,6 +435,8 @@ def _resolve_information_gap_components(pipeline, *, information_gap_loop=None, 
             "message": "ProjectLifecycle does not expose its existing WorkflowStore connection.",
         }]
     resolved_context_store = context_store
+    if resolved_context_store is None and information_gap_loop is not None:
+        resolved_context_store = getattr(information_gap_loop, "context_store", None)
     if resolved_context_store is None:
         try:
             from .scientific_context import ScientificContextStore
@@ -448,7 +450,7 @@ def _resolve_information_gap_components(pipeline, *, information_gap_loop=None, 
             }]
     if resolved_context_store is not None:
         context_db = _sqlite_connection(resolved_context_store)
-        if context_db is not None and context_db is not workflow_db:
+        if context_db is not workflow_db:
             return information_gap_loop, None, [{
                 "code": "SCIENTIFIC_CONTEXT_STORE_DATABASE_MISMATCH",
                 "message": "Scientific Context Store is not bound to this Project's existing WorkflowStore database.",
@@ -471,7 +473,7 @@ def _resolve_information_gap_components(pipeline, *, information_gap_loop=None, 
             "message": "The #257 InformationGapLoop implementation is not available on this branch; no parallel question store was created.",
         }]
     loop_db = _sqlite_connection(resolved_loop)
-    if loop_db is not None and loop_db is not workflow_db:
+    if loop_db is not workflow_db:
         return None, resolved_context_store, [{
             "code": "INFORMATION_GAP_LOOP_DATABASE_MISMATCH",
             "message": "InformationGapLoop is not bound to this Project's existing WorkflowStore database.",
