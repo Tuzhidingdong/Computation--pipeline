@@ -55,6 +55,61 @@ class WorkflowStore:
         rid="wf-"+uuid.uuid4().hex[:16]; now=time.time()
         self._db.execute("INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,?,?)",(rid,plan.plan_id,plan.sha256,json.dumps(plan.as_dict(),sort_keys=True,ensure_ascii=False),"PENDING",mode,now,now))
         return rid
+    def create_user_supplied_run(self, plan, tasks, mode):
+        """Atomically create or reuse the exact USER_SUPPLIED authorization run.
+
+        Repeating the same CLI run cannot create a second set of HPC submissions.
+        A new execution authorization changes the plan hash and therefore creates
+        a distinct, explicitly re-confirmed run.
+        """
+        now=time.time()
+        plan_json=json.dumps(plan.as_dict(),sort_keys=True,ensure_ascii=False)
+        task_jsons={str(task["task_id"]):json.dumps(dict(task),sort_keys=True,ensure_ascii=False) for task in tasks}
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            existing=self._db.execute(
+                "SELECT run_id,plan_json FROM workflow_runs WHERE plan_hash=? AND execution_mode=? ORDER BY created_at LIMIT 1",
+                (plan.sha256,mode),
+            ).fetchone()
+            if existing:
+                if existing["plan_json"] != plan_json:
+                    raise ValueError("USER_SUPPLIED plan hash collision with different persisted plan bytes")
+                persisted={
+                    row["task_id"]:row["task_json"]
+                    for row in self._db.execute(
+                        "SELECT task_id,task_json FROM workflow_tasks WHERE run_id=?",
+                        (existing["run_id"],),
+                    )
+                }
+                if persisted != task_jsons:
+                    raise ValueError("existing USER_SUPPLIED Workflow Run has a different task/handoff set")
+                self._db.execute("COMMIT")
+                return str(existing["run_id"]), False
+            rid="wf-"+uuid.uuid4().hex[:16]
+            self._db.execute(
+                "INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,?,?)",
+                (rid,plan.plan_id,plan.sha256,plan_json,"PENDING",mode,now,now),
+            )
+            for task in tasks:
+                self._db.execute(
+                    "INSERT INTO workflow_tasks VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (rid,task["task_id"],task["stage_id"],task["operation"],
+                     json.dumps(task.get("dependencies",[])),task_jsons[str(task["task_id"])],
+                     task.get("status","PENDING"),None,None,None,now),
+                )
+            self._db.execute(
+                "INSERT INTO workflow_events(run_id,task_id,event,payload_json,created_at) VALUES(?,?,?,?,?)",
+                (rid,None,"USER_SUPPLIED_WORKFLOW_CREATED",
+                 json.dumps({"plan_id":plan.plan_id,"plan_sha256":plan.sha256,
+                             "source_kind":"USER_SUPPLIED","task_ids":list(task_jsons),
+                             "scientific_review":"NOT_ASSESSED"},sort_keys=True,ensure_ascii=False),now),
+            )
+            self._db.execute("COMMIT")
+            return rid, True
+        except Exception:
+            self._db.execute("ROLLBACK")
+            raise
+
     def add_task(self,rid,task):
         self._db.execute("INSERT OR IGNORE INTO workflow_tasks VALUES(?,?,?,?,?,?,?,?,?,?,?)",(rid,task["task_id"],task["stage_id"],task["operation"],json.dumps(task.get("dependencies",[])),json.dumps(dict(task),sort_keys=True,ensure_ascii=False),task.get("status","PENDING"),None,None,None,time.time()))
     def task(self,rid,tid):
@@ -142,14 +197,9 @@ class WorkflowController:
         if any(not value for value in identifiers) or len(set(identifiers)) != len(identifiers):
             raise ValueError("USER_SUPPLIED task IDs must be non-empty and unique")
         mode=getattr(self.adapter,"execution_mode","real") if self.adapter else "real"
-        rid=self.store.create_run(plan,mode)
-        for task in tasks:
-            self.store.add_task(rid,task)
-        self.store.event(rid,None,"USER_SUPPLIED_WORKFLOW_CREATED",{
-            "plan_id": plan.plan_id, "plan_sha256": plan.sha256,
-            "source_kind": "USER_SUPPLIED", "task_ids": identifiers,
-            "scientific_review": "NOT_ASSESSED",
-        })
+        rid, created=self.store.create_user_supplied_run(plan,tasks,mode)
+        self.store.event(rid,None,"USER_SUPPLIED_RUN_REUSED" if not created else "USER_SUPPLIED_RUN_CREATED",
+                         {"plan_sha256":plan.sha256,"source_kind":"USER_SUPPLIED","new_run_created":created})
         return rid
 
     def create(self,plan):
