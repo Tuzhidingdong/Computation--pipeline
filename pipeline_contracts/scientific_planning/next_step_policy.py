@@ -401,8 +401,10 @@ class NextStepExecutionPolicy:
         if mode == RequestMode.NEXT_STEP:
             for step in deferred:
                 for path in step.required_external_inputs:
-                    state, _ = path_state(step, path)
-                    if state == "MISSING" and path not in deferred_fields:
+                    state, blocker = path_state(step, path)
+                    if blocker is not None and blocker not in active and blocker not in deferred_blockers:
+                        deferred_blockers.append(blocker)
+                    elif state == "MISSING" and path not in deferred_fields:
                         deferred_fields.append(path)
 
         required = tuple(dict.fromkeys(p for s in scoped for p in s.required_external_inputs))
