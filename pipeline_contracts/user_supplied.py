@@ -628,6 +628,7 @@ class UserSuppliedPackage:
         *,
         cp2k_version: str,
         linter: Callable[[Path, Sequence[Path], str], Mapping[str, Any]] | None = None,
+        execution_target: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         self._validate_manifest()
         if not cp2k_version.strip():
@@ -703,7 +704,13 @@ class UserSuppliedPackage:
                     "deck_sha256": file_entries[deck_relative]["sha256"], "stages": stages,
                     "status": "BLOCKED", "blockers": [f"{type(exc).__name__}: {exc}"],
                 })
-        ready = bool(case_reports) and all(item["status"] == "READY_FOR_USER_CONFIRMATION" for item in case_reports)
+        resolved_target = dict(execution_target or {})
+        ready = (
+            bool(case_reports)
+            and all(item["status"] == "READY_FOR_USER_CONFIRMATION" for item in case_reports)
+            and resolved_target.get("backend") in {"ucas", "beilong"}
+            and bool((resolved_target.get("resources") or {}).get("profile"))
+        )
         report = {
             "schema_version": SCHEMA_VERSION, "source_kind": SOURCE_KIND, "package_id": self.package_path.name,
             "package_digest": self.package_digest, "project_id": self.manifest["project_id"], "run_id": self.manifest["run_id"],
@@ -711,7 +718,7 @@ class UserSuppliedPackage:
                           "fingerprint": structure_fingerprint, "atom_count": len(structure["symbols"]),
                           "elements": sorted(set(structure["symbols"])), "pbc": structure["pbc"]},
             "target_cp2k_version": cp2k_version,
-            "execution_target": dict(({} if not isinstance(getattr(self, "_execution_target", None), Mapping) else self._execution_target)),
+            "execution_target": resolved_target,
             "cases": case_reports,
             "status": "READY_FOR_USER_CONFIRMATION" if ready else "BLOCKED",
             "scientific_review": "NOT_ASSESSED", "scientific_approval": "NOT_CLAIMED",
@@ -731,6 +738,8 @@ class UserSuppliedPackage:
             raise UserSuppliedPackageError("explicit confirmation of the exact USER_SUPPLIED package is required")
         if str(report.get("status")) != "READY_FOR_USER_CONFIRMATION" or report.get("package_digest") != self.package_digest:
             raise UserSuppliedPackageError("only the current, fully validated package may be confirmed")
+        if dict(report.get("execution_target") or {}) != dict(runtime_config.get("execution") or {}):
+            raise UserSuppliedPackageError("validation report execution target differs from the selected runtime/backend/resource profile")
         if not actor.strip():
             raise UserSuppliedPackageError("execution confirmer must be identified")
         self._validate_manifest()
@@ -747,8 +756,8 @@ class UserSuppliedPackage:
                        "dependency_sha256": sorted(y["sha256"] for y in x.get("dependencies", []))}
                       for x in report["cases"]],
             "cp2k_version": report["target_cp2k_version"],
-            "backend": (runtime_config.get("execution") or {}).get("backend"),
-            "resources": (runtime_config.get("execution") or {}).get("resources"),
+            "backend": (report.get("execution_target") or {}).get("backend"),
+            "resources": (report.get("execution_target") or {}).get("resources"),
             "runtime_config_sha256": runtime_digest,
         }
         report_directory = self.package_path / "validation_reports"
@@ -800,7 +809,8 @@ class UserSuppliedPackage:
         if binding.get("runtime_config_sha256") != canonical_sha256(runtime_config):
             raise UserSuppliedPackageError("execution authorization is stale for this runtime/backend/resource configuration")
         runtime_execution = dict(runtime_config.get("execution") or {})
-        if (binding.get("backend") != runtime_execution.get("backend")
+        if (dict(report.get("execution_target") or {}) != runtime_execution
+                or binding.get("backend") != runtime_execution.get("backend")
                 or binding.get("resources") != runtime_execution.get("resources")
                 or binding.get("cp2k_version") != report.get("target_cp2k_version")):
             raise UserSuppliedPackageError("execution authorization backend/resource/CP2K-version binding is inconsistent")
