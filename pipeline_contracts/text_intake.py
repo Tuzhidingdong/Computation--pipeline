@@ -334,7 +334,7 @@ def _evaluate_typed_next_step_policy(
     status = decision.status.value
     blockers = [{
         "code": item.code, "kind": item.kind.value, "message": item.message,
-        "step_id": item.step_id, "field_paths": list(item.field_paths),
+        "step_id": getattr(item, "step_id", None), "field_paths": list(item.field_paths),
         "source_refs": list(item.source_refs),
     } for item in decision.blockers]
     scoped_planner_result = None
