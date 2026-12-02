@@ -502,6 +502,7 @@ def plan_model_recipe_from_context(
     approved_decisions: Sequence[Mapping[str, Any]] = (),
     target_id: str | None = None,
     user_answer_context: Mapping[str, Any] | None = None,
+    semantic_intent: Mapping[str, Any] | None = None,
     semantic_context: Mapping[str, Any] | None = None,
     semantic_transport=None,
     fragment_records: Sequence[Mapping[str, Any]] | None = None,
@@ -556,7 +557,7 @@ def plan_model_recipe_from_context(
     )
     if (not project_id or not project_run_id or not _is_sha256(manifest_sha256)
             or not _is_sha256(source_document_sha256)
-            or source_type not in {"document", "owner_intake"}):
+            or source_type not in {"document", "owner_intake", "user_statement"}):
         return {
             "status": "BLOCKED", "model_recipe": None, "decision_proposals": [],
             "evidence_gaps": [evidence_gap(
@@ -567,6 +568,78 @@ def plan_model_recipe_from_context(
             "implementation_gaps": [], "required_capabilities": [],
             "provenance": {"planner": "pipeline.model_recipe_planner/1.0.0"},
         }
+
+    validated_semantic_intent = None
+    embedded_semantic_intent = planning_input.get("semantic_intent")
+    candidate_semantic_intent = semantic_intent if semantic_intent is not None else embedded_semantic_intent
+    if semantic_intent is not None and isinstance(embedded_semantic_intent, Mapping):
+        if canonical_sha256(semantic_intent) != canonical_sha256(embedded_semantic_intent):
+            return {
+                "status": "BLOCKED",
+                "model_recipe": None,
+                "decision_proposals": [],
+                "evidence_gaps": [evidence_gap(
+                    "SEMANTIC_INTENT_PROVENANCE_MISMATCH",
+                    "semantic_intent",
+                    "The supplied SemanticIntent keyword differs from the exact sidecar attached to this Planning Input.",
+                    "Pass the validated SemanticIntent that is bound to this exact Project Run Planning Input; do not substitute a second interpretation.",
+                    [],
+                )],
+                "implementation_gaps": [],
+                "required_capabilities": [],
+                "provenance": {
+                    "project_id": project_id,
+                    "project_run_id": project_run_id,
+                    "manifest_sha256": manifest_sha256,
+                    "source_type": source_type,
+                    "planning_input_sha256": canonical_sha256(planning_input),
+                    "planner": "pipeline.model_recipe_planner/1.0.0",
+                },
+            }
+    if candidate_semantic_intent is not None:
+        try:
+            if not isinstance(candidate_semantic_intent, Mapping):
+                raise ValueError("SemanticIntent sidecar must be a Mapping")
+            from .semantic_intent_frontend import validate_semantic_intent
+            validate_semantic_intent(candidate_semantic_intent)
+            available_evidence = {
+                str(item.get("evidence_id")): item
+                for item in planning_input.get("evidence_refs", [])
+                if isinstance(item, Mapping) and item.get("evidence_id")
+            }
+            for source_ref in candidate_semantic_intent.get("source_evidence_refs", []):
+                if not isinstance(source_ref, Mapping):
+                    raise ValueError("SemanticIntent contains a malformed source EvidenceRef")
+                evidence_id = str(source_ref.get("evidence_id") or "")
+                if (
+                    evidence_id not in available_evidence
+                    or canonical_sha256(available_evidence[evidence_id]) != canonical_sha256(dict(source_ref))
+                ):
+                    raise ValueError("SemanticIntent source EvidenceRef is not bound unchanged to this Planning Input")
+            validated_semantic_intent = deepcopy(dict(candidate_semantic_intent))
+        except (TypeError, ValueError) as exc:
+            return {
+                "status": "BLOCKED",
+                "model_recipe": None,
+                "decision_proposals": [],
+                "evidence_gaps": [evidence_gap(
+                    "SEMANTIC_INTENT_INVALID",
+                    "semantic_intent",
+                    f"The typed SemanticIntent failed schema or source binding validation: {exc}",
+                    "Recompile or reload the SemanticIntent bound to the exact source EvidenceRefs for this Run.",
+                    [],
+                )],
+                "implementation_gaps": [],
+                "required_capabilities": [],
+                "provenance": {
+                    "project_id": project_id,
+                    "project_run_id": project_run_id,
+                    "manifest_sha256": manifest_sha256,
+                    "source_type": source_type,
+                    "planning_input_sha256": canonical_sha256(planning_input),
+                    "planner": "pipeline.model_recipe_planner/1.0.0",
+                },
+            }
 
     verified_user_answer_context = None
     if user_answer_context is not None:
@@ -2282,7 +2355,11 @@ def plan_model_recipe_from_context(
             source_evidence_refs=evidence_refs,
             upstream_sha256s={
                 "manifest": manifest_sha256,
-                "frozen_docx" if source_type == "document" else "owner_intake": source_document_sha256,
+                (
+                    "frozen_docx" if source_type == "document"
+                    else "owner_intake" if source_type == "owner_intake"
+                    else "user_statement"
+                ): source_document_sha256,
             },
             selection_records=decision_records,
             missing_items=evidence_gaps + implementation_gaps,
@@ -2426,6 +2503,14 @@ def plan_model_recipe_from_context(
         ),
         "semantic_provider": deepcopy(semantic_component_plan_result.get("provider"))
         if isinstance(semantic_component_plan_result, Mapping) else {"status": "NOT_REQUESTED"},
+        "semantic_intent": (
+            {
+                "intent_id": validated_semantic_intent.get("intent_id"),
+                "intent_sha256": validated_semantic_intent.get("intent_sha256"),
+                "status": validated_semantic_intent.get("status"),
+            }
+            if isinstance(validated_semantic_intent, Mapping) else None
+        ),
         "provenance": {
             "project_id": project_id,
             "project_run_id": project_run_id,
@@ -2433,6 +2518,11 @@ def plan_model_recipe_from_context(
             "frozen_docx_sha256": frozen_docx_sha256 or None,
             "source_document_sha256": source_document_sha256,
             "source_type": source_type,
+            **({
+                "semantic_intent_id": validated_semantic_intent.get("intent_id"),
+                "semantic_intent_sha256": validated_semantic_intent.get("intent_sha256"),
+                "semantic_intent_status": validated_semantic_intent.get("status"),
+            } if isinstance(validated_semantic_intent, Mapping) else {}),
             "source_evidence_refs": evidence_refs,
             "pipeline_decision_ids": [item["decision_id"] for item in decision_records],
             "builder_derived_data": "NONE; no builder is invoked by this planner",
