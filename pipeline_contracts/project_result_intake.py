@@ -539,13 +539,19 @@ def _classify_analysis(result: Any) -> tuple[str, tuple[IntakeBlocker, ...]]:
     diagnostics = summary.get("diagnostics") or []
     codes = {str(item.get("code", "")).upper() for item in diagnostics if isinstance(item, Mapping)}
     message = str(summary.get("error") or getattr(result, "error", None) or "Data_analysis did not complete")
+    environment_codes = {
+        "DATA_ANALYSIS_UNAVAILABLE",
+        "DATA_ANALYSIS_DEPENDENCY_UNAVAILABLE",
+        "OPTIONAL_DEPENDENCY_UNAVAILABLE",
+        "DEPENDENCY_UNAVAILABLE",
+    }
+    if any(code in environment_codes or code.endswith("_DEPENDENCY_UNAVAILABLE") for code in codes):
+        return "BLOCKED_ENVIRONMENT", (
+            IntakeBlocker("DATA_ANALYSIS_ENVIRONMENT_UNAVAILABLE", message, "Restore the pinned Data_analysis runtime and retry."),
+        )
     if any("UNAVAILABLE" in code or "CAPABILITY" in code for code in codes):
         return "BLOCKED_CAPABILITY", (
             IntakeBlocker("ANALYSIS_CAPABILITY_UNAVAILABLE", message, "Install or expose the registered Data_analysis Reader/Operation and retry."),
-        )
-    if "DATA_ANALYSIS_UNAVAILABLE" in codes or "DEPENDENCY_UNAVAILABLE" in codes:
-        return "BLOCKED_ENVIRONMENT", (
-            IntakeBlocker("DATA_ANALYSIS_ENVIRONMENT_UNAVAILABLE", message, "Restore the pinned Data_analysis runtime and retry."),
         )
     return "ANALYSIS_FAILED", (
         IntakeBlocker("DATA_ANALYSIS_ANALYSIS_FAILED", message, "Inspect the Data_analysis reader diagnostics; correct the source only when the evidence identifies a source defect."),

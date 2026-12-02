@@ -5,9 +5,12 @@ import hashlib
 import json
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Mapping
 
 from pipeline_contracts.job_records import build_job_artifact_manifest
+from pipeline_contracts.models import Diagnostic, TaskStatus
+from pipeline_contracts.project_result_intake import _classify_analysis
 from pipeline_contracts.project_result_intake import (
     COMPUTATIONAL_OUTPUT_SOURCE_CLASS,
     ProjectResultIntakeRequest,
@@ -638,3 +641,34 @@ def test_missing_public_analysis_operation_api_is_a_capability_blocker(tmp_path)
     assert receipt.status == "BLOCKED_CAPABILITY"
     assert receipt.blockers[0].code == "DATA_ANALYSIS_CAPABILITY_API_MISSING"
     assert api.read_calls == []
+
+
+def test_analysis_environment_and_capability_blockers_remain_distinct():
+    def envelope(code: str):
+        diagnostic = Diagnostic(code, "SYNTHETIC_TEST_ONLY blocker")
+        outcome = SimpleNamespace(
+            task_id="synthetic-task",
+            status=TaskStatus.FAILED,
+            result={},
+            analysis_run_id=None,
+            output_artifacts=(),
+            evidence_refs=(),
+            qc_status="blocked",
+            qc={"scientific_qc": "not_assessed"},
+            warnings=(),
+            error="SYNTHETIC_TEST_ONLY blocker",
+            diagnostics=(diagnostic,),
+        )
+        return SimpleNamespace(
+            analysis_outcome=outcome,
+            status=TaskStatus.FAILED,
+            error="SYNTHETIC_TEST_ONLY blocker",
+        )
+
+    environment_status, _ = _classify_analysis(envelope("DATA_ANALYSIS_UNAVAILABLE"))
+    dependency_status, _ = _classify_analysis(envelope("OPTIONAL_DEPENDENCY_UNAVAILABLE"))
+    capability_status, _ = _classify_analysis(envelope("DFT_READER_UNAVAILABLE"))
+
+    assert environment_status == "BLOCKED_ENVIRONMENT"
+    assert dependency_status == "BLOCKED_ENVIRONMENT"
+    assert capability_status == "BLOCKED_CAPABILITY"
