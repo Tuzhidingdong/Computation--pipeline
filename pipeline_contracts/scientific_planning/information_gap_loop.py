@@ -388,7 +388,12 @@ class InformationGapLoop:
             markers = " ".join(str(artifact.get(key) or "") for key in (
                 "kind", "artifact_type", "role", "structure_type", "object_type",
             )).casefold()
-            if "structur" in markers and artifact.get("object_id") and _is_sha(artifact.get("sha256")):
+            is_supplied = (
+                str(artifact.get("model_origin") or "").upper() == "SUPPLIED"
+                or str(artifact.get("role") or "").casefold() in {"supplied_structure", "final_structure"}
+                or artifact.get("is_supplied_structure") is True
+            )
+            if is_supplied and "structur" in markers and artifact.get("object_id") and _is_sha(artifact.get("sha256")):
                 return True
         recipe = planner_result.get("model_recipe")
         recipe = recipe if isinstance(recipe, Mapping) else {}
@@ -397,14 +402,6 @@ class InformationGapLoop:
         origin = str(target.get("model_origin") or recipe.get("model_origin") or "").upper()
         if origin == "SUPPLIED":
             return True
-        refs = recipe.get("input_artifact_refs") or planning_input.get("input_artifact_refs") or []
-        if isinstance(refs, Sequence) and not isinstance(refs, (str, bytes)) and refs:
-            return any(
-                isinstance(ref, Mapping)
-                and str(ref.get("object_type") or "").casefold().endswith("artifact")
-                and ref.get("object_id") and _is_sha(ref.get("sha256"))
-                for ref in refs
-            )
         return False
 
     @staticmethod
@@ -414,7 +411,7 @@ class InformationGapLoop:
         return (
             leaf in _GEOMETRY_FIELDS
             or "coordinates" in path or ".geometry" in path
-            or ".builder." in path or ".construction_steps." in path
+            or "atom_graph" in path
         )
 
     @staticmethod
@@ -664,6 +661,15 @@ class InformationGapLoop:
             )
             q["status"] = "OWNER_AUTHORIZATION_REQUIRED"
             owner_questions.append(q)
+
+        # A missing Builder/parser/capability is a software blocker, not a reason
+        # to ask the user for parameters that cannot currently be consumed.
+        if software:
+            for item in classified:
+                if item.get("user_question"):
+                    item["kind"] = "SUPPRESSED_PENDING_SOFTWARE_CAPABILITY"
+                    item["user_question"] = False
+            questions = []
 
         session_material = {
             "project_id": project_id, "project_run_id": project_run_id,
