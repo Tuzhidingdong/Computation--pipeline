@@ -7,6 +7,7 @@ from pathlib import Path
 
 from pipeline_contracts.model_plugins.structure import (
     STRUCTURE_PLUGIN_REGISTRY,
+    bind_user_supplied_structure,
     intake_validate_and_bind_structure,
     make_structure_artifact_registrar,
 )
@@ -123,16 +124,33 @@ def test_existing_structure_is_custodied_bound_and_registered_as_original_bytes(
     assert bridge["provenance"]["project_id"] == PROJECT
     assert bridge["provenance"]["project_run_id"] == RUN
     assert bridge["provenance"]["target_id"] == TARGET
+    repeated = registrar.register_with_provenance(artifact, report, binding)
+    assert repeated["registration_status"] == "REUSED"
+    assert repeated["object_ref"] == bridge["object_ref"]
+    assert api.register_calls == 1
 
 
-def test_structure_intake_rejects_wrong_digest_and_cross_run_binding(tmp_path):
+def test_structure_intake_rejects_digest_mismatch_and_cross_run_binding(tmp_path):
     source = tmp_path / "source.extxyz"
     source.write_bytes(
-        b'1\nLattice="8 0 0 0 8 0 0 0 8" Properties=species:S:1:pos:R:3 pbc="F F F"\n'
-        b"X 0 0 0\n"
+        b'1\\nLattice="8 0 0 0 8 0 0 0 8" Properties=species:S:1:pos:R:3 pbc="F F F"\\n'
+        b"X 0 0 0\\n"
     )
-    bad_digest = {**_structure_input(source), "expected_sha256": "0" * 64}
     from pipeline_contracts.model_plugins.structure import StructureInputError
     import pytest
+
+    bad_digest = {**_structure_input(source), "expected_sha256": "0" * 64}
     with pytest.raises(StructureInputError):
-        intake_validate_and_bind_structure(bad_digest, custody_root=tmp_path / "custody")
+        intake_validate_and_bind_structure(bad_digest, custody_root=tmp_path / "bad-custody")
+
+    custody = tmp_path / "valid-custody"
+    intake = intake_validate_and_bind_structure(_structure_input(source), custody_root=custody)
+    with pytest.raises(StructureInputError):
+        bind_user_supplied_structure(
+            intake["artifact"],
+            intake["validation_report"],
+            custody_root=custody,
+            project_id=PROJECT,
+            project_run_id="different-run",
+            target_id=TARGET,
+        )
