@@ -455,6 +455,7 @@ class InformationGapLoop:
     def _is_supplied_structure(
         planning_input: Mapping[str, Any], planner_result: Mapping[str, Any],
         bound_artifacts: Sequence[Mapping[str, Any]] = (),
+        evidence_index: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> bool:
         for artifact in bound_artifacts:
             if not isinstance(artifact, Mapping):
@@ -467,16 +468,40 @@ class InformationGapLoop:
                 or str(artifact.get("role") or "").casefold() in {"supplied_structure", "final_structure"}
                 or artifact.get("is_supplied_structure") is True
             )
-            if is_supplied and "structur" in markers and artifact.get("object_id") and _is_sha(artifact.get("sha256")):
+            if (
+                is_supplied and "structur" in markers
+                and _text(artifact.get("object_id"))
+                and _is_sha(artifact.get("sha256"))
+            ):
                 return True
         recipe = planner_result.get("model_recipe")
         recipe = recipe if isinstance(recipe, Mapping) else {}
         target = recipe.get("target_definition")
         target = target if isinstance(target, Mapping) else {}
         origin = str(target.get("model_origin") or recipe.get("model_origin") or "").upper()
+        if not origin and evidence_index is not None:
+            for group in (
+                "scientific_goals", "systems", "task_intents", "model_requirements",
+                "scientific_constraints", "method_requirements",
+            ):
+                for record in _mapping_rows(planning_input.get(group)):
+                    if not _manifest_record_is_confirmed(record, evidence_index):
+                        continue
+                    extracted = _record_field_value(record)
+                    if extracted and _field_leaf(extracted[0]) == "model_origin":
+                        candidate = str(extracted[1] or "").upper()
+                        if candidate == "SUPPLIED":
+                            origin = candidate
+                            break
+                if origin:
+                    break
         if origin != "SUPPLIED":
             return False
-        refs = recipe.get("input_artifact_refs") or recipe.get("source_artifact_refs") or []
+        refs = (
+            recipe.get("input_artifact_refs") or recipe.get("source_artifact_refs")
+            or planning_input.get("input_artifact_refs")
+            or planning_input.get("source_artifact_refs") or []
+        )
         if not isinstance(refs, Sequence) or isinstance(refs, (str, bytes)):
             return False
         valid_refs = [
@@ -610,7 +635,9 @@ class InformationGapLoop:
             evidence_index, answer_records,
             allow_run_scoped_sources=allow_run_scoped_sources,
         )
-        supplied_structure = self._is_supplied_structure(planning_input, planner_result, bound_artifacts)
+        supplied_structure = self._is_supplied_structure(
+            planning_input, planner_result, bound_artifacts, evidence_index,
+        )
         owner_paths = {
             str(item.get("decision_key") or item.get("field_path") or "")
             for item in owner_requirements
