@@ -1102,6 +1102,59 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
             self.assertEqual(api.intake_ids, [])
             pipeline.close()
 
+    def test_model_recipe_scope_mismatch_blocks_before_builder_or_registration(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline, run_id, _ = self._make_run(root)
+            _confirm_synthetic_scope_selection(pipeline, run_id)
+            da_root = root / "data-analysis"
+            da_root.mkdir()
+            api = _FakeDataAnalysis(da_root)
+            recipe = {
+                "schema_version": "1.0.0",
+                "recipe_id": "SYNTHETIC_TEST-wrong-run",
+                "project_id": "synthetic-project",
+                "project_run_id": "SYNTHETIC_TEST-foreign-run",
+                "target_id": "SYNTHETIC_TEST-scope-target",
+                "model_type": "MOLECULE",
+                "composition": {"Cu": 1, "O": 1},
+            }
+            planning = {
+                "status": "READY",
+                "planning": {
+                    "bundle_id": "SYNTHETIC_TEST-bundle",
+                    "bundle_sha256": "c" * 64,
+                    "files": {"planning_bundle.json": "SYNTHETIC_TEST"},
+                },
+                "model_recipe": recipe,
+                "model_recipe_sha256": "b" * 64,
+                "planning_input": {"evidence_refs": []},
+                "planning_input_sha256": "d" * 64,
+            }
+            with patch(
+                "pipeline_contracts.scientific_planning.planning_orchestrator.prepare_manifest_model_planning",
+                return_value=planning,
+            ), patch(
+                "pipeline_contracts.scientific_planning.planning_orchestrator._load_required_model_flow_function"
+            ) as builder_loader:
+                result = pipeline.generate_models(
+                    run_id, None, data_analysis_api=api,
+                    preview_renderer=None, data_analysis_project_root=da_root,
+                )
+                builder_loader.assert_not_called()
+            self.assertEqual(result["status"], "BLOCKED")
+            self.assertEqual(result["stage"], "MODEL_RECIPE_SCOPE")
+            mismatch = result["diagnostics"][0]["mismatches"]["project_run_id"]
+            self.assertEqual(mismatch["expected"], run_id)
+            self.assertEqual(mismatch["actual"], "SYNTHETIC_TEST-foreign-run")
+            self.assertTrue(result["no_builder_invoked"])
+            self.assertTrue(result["no_artifact_registered"])
+            self.assertFalse(result["workflow_created"])
+            self.assertFalse(result["calculation_plan_created"])
+            self.assertEqual(api.intake_ids, [])
+            self.assertEqual(api.registrations, [])
+            pipeline.close()
+
     def test_generate_models_blocks_cross_run_approval_before_adapters_builder_or_artifacts(self):
         from pipeline_contracts.scientific_planning.bundle import canonical_sha256
 
@@ -1462,7 +1515,14 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
             da_root = root / "data-analysis"
             da_root.mkdir()
             api = _FakeDataAnalysis(da_root)
-            recipe = {"schema_version": "1.0.0", "recipe_id": "SYNTHETIC_TEST-blocked", "model_type": "MOLECULE"}
+            recipe = {
+                "schema_version": "1.0.0",
+                "recipe_id": "SYNTHETIC_TEST-blocked",
+                "project_id": "synthetic-project",
+                "project_run_id": run_id,
+                "target_id": "SYNTHETIC_TEST-scope-target",
+                "model_type": "MOLECULE",
+            }
             planning = {
                 "status": "READY",
                 "planning": {"bundle_id": "SYNTHETIC_TEST-bundle", "bundle_sha256": "c" * 64, "files": {}},
