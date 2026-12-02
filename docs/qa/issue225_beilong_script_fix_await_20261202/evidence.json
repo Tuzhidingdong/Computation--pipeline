@@ -1,0 +1,79 @@
+{
+  "issue": 225,
+  "title": "BeiLong script renderer correction: awaiting the committed implementation fix",
+  "instruction": "Owner comment 7350230835",
+  "role": "tester/acceptance only (the Owner explicitly did not ask the local agent to implement)",
+  "referenced_assets_verified": {
+    "repository": "Tuzhidingdong/BeiLong_HPC",
+    "main_commit": "f6581eae1a03f763ec620c83ef9cdc6f120d891c",
+    "full_cp2k_2025_2_smoke_script": {
+      "path": "tests/smoke/cp2k-2025.2-h2/cp2k-2025.2-amd_test.slurm",
+      "first_line": "#!/usr/bin/env bash"
+    },
+    "full_cp2k_2025_2_batch_script": {
+      "path": "tests/batch/software-batch-v2/cp2k-2025.2/sub.sh",
+      "first_line": "#!/bin/bash",
+      "module_init_pattern": "'# Do not enable nounset: BSCC Modules init references optional PAMENV.' + 'set +u' + 'source <MODULE_INIT>   # site module init resolved by the Skill mount mapping (exact path kept local)' + 'module purge' + 'module load cp2k/cp2k-2025.2-plumed' + 'set -eo pipefail'",
+      "historical_identifiers_not_to_copy": [
+        "-J bsm-cp252",
+        "--chdir=.../.hpc/software-batch-v2/..."
+      ]
+    },
+    "generic_smoke_template": {
+      "path": ".agents/skills/bscc-a-hpc-workflow/templates/slurm/bscc-a-smoke.slurm",
+      "first_line": "#!/usr/bin/env bash",
+      "resource_directives": "intentionally unset (partition/account/mem filled after live discovery)"
+    },
+    "privacy_header_fragment": {
+      "path": ".agents/skills/bscc-a-hpc-workflow/templates/slurm-privacy-header.sbatch",
+      "nature": "comments + #SBATCH privacy directives + umask 077 only; not a complete script; no shebang"
+    }
+  },
+  "current_defect_confirmed": {
+    "component": "pipeline_contracts/hpc_runtime.py::render_beilong_cp2k_script at 47f05fa",
+    "behavior": "returns privacy header + generated #SBATCH directives + bash body with no interpreter line, so Slurm rejects every generated BeiLong script",
+    "reproduction_non_submitting": "sbatch --test-only on the staged script -> 'The first line must start with #!'"
+  },
+  "fix_pr_status": {
+    "search": "Computation--pipeline open PRs (sorted by update)",
+    "fix_pr_present": false,
+    "note": "no PR in the repository currently fixes the BeiLong script renderer; the newest PRs are unrelated features. The tester/acceptance phase therefore cannot start."
+  },
+  "acceptance_criteria_for_the_fix": [
+    "line 1 of the rendered BeiLong script is an interpreter declaration, before the privacy header",
+    "privacy policy preserved: #SBATCH --job-name=wcl, generic Slurm logs under the private workspace hpc/logs/, opaque remote work directory, umask 077",
+    "the first #SBATCH directive follows the shebang (no directive may appear on line 1)",
+    "module initialization executes without nounset (set +u / no -u before sourcing the site module.sh), matching the Skill's documented PAMENV rule",
+    "the rendered script passes bash -n",
+    "resource directives come only from the approved profile (partition amd_256, 1/64/1, 16G, 00:30:00, module cp2k/cp2k-2025.2-plumed, cp2k.psmp launch, CP2K_DATA_DIR)",
+    "no legacy smoke job names, paths or partitions are copied",
+    "regression tests cover the first line, directive order, bash -n and nounset-free module init"
+  ],
+  "local_state_unchanged": {
+    "workflow_run_id": "wf-13ecc4d731b54a0f",
+    "package_id": "usp-ee598f2fbcf4b47cb917",
+    "package_digest": "ee598f2fbcf4b47cb917d3f003fc2381b69c8082a912fb1ad3798c21f20042e0",
+    "authorization_id": "usa-b1aa86a7a3d04073834942c6558a7364",
+    "validation_status": "READY_FOR_USER_CONFIRMATION",
+    "task1": "SUBMISSION_UNKNOWN (do not resubmit)",
+    "task2": "PENDING",
+    "task3": "PENDING"
+  },
+  "live_scheduler_verification": {
+    "status": "NO_JOB_SUBMITTED",
+    "squeue_user": "empty",
+    "squeue_partition": "empty",
+    "sacct": "no job records"
+  },
+  "not_executed_this_round": [
+    "no manual/standalone batch script",
+    "no extra smoke job",
+    "no submission or resubmission (no new package, no new run)",
+    "no source/config change of my own"
+  ],
+  "recovery_plan_after_the_fix": [
+    "use the documented user-supplied resume path on the already-authorized package only; do not create a new package or run",
+    "re-check scheduler and accounting evidence; require three distinct real Slurm Job IDs before reporting submission"
+  ],
+  "scientific_status": "NOT_ASSESSED"
+}
