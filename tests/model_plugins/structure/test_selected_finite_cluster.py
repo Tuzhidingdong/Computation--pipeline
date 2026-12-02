@@ -345,3 +345,35 @@ def test_readback_validator_detects_wrong_atom_count_and_composition(tmp_path):
     )
     assert report["status"] == "FAIL", report
     assert any(row["check_id"] == "exact_atom_count_and_composition" and row["status"] == "FAIL" for row in report["checks"])
+
+
+def test_selected_builder_unicode_path_and_metadata_survive_utf8_round_trip(tmp_path):
+    request = _request("Cu", "icosahedron")
+    scale_ref = request["parameter_candidate"]["scale_parameter"]["evidence_ref"]
+    scale_ref["locator"]["value"] = "铜13 最近邻距离证据：原始资料第十三行"
+    output_dir = tmp_path / "铜13-候选结构输出"
+
+    built = MODEL_PLUGIN_REGISTRY.invoke(
+        "build_selected_finite_cluster_candidate",
+        {"build_request": request},
+        output_dir=output_dir,
+    )
+    assert built["status"] == "STRUCTURE_BUILT_FOR_REVIEW", built
+    output_path = Path(built["output_record"]["path"])
+    assert output_path.parent == output_dir.resolve()
+    assert output_path.is_file()
+
+    report = MODEL_PLUGIN_REGISTRY.invoke(
+        VALIDATOR_OPERATION_ID,
+        {"build_request": request, "output_record": built["output_record"]},
+        output_dir=tmp_path / "铜13-独立回读报告",
+    )
+    assert report["status"] == "PASS", report
+
+    from json import loads
+    atoms = read(str(output_path), format="extxyz")
+    embedded = loads(atoms.info["pipeline_finite_cluster_build"])
+    assert embedded["scale_parameter"]["evidence_ref"]["locator"]["value"] == (
+        "铜13 最近邻距离证据：原始资料第十三行"
+    )
+    assert report["output_sha256"] == built["output_record"]["sha256"]
