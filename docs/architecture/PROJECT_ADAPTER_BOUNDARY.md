@@ -11,6 +11,8 @@ Project-owned implementations expose a versioned `ProjectAdapter` through the ne
 | Capability | Adapter method | Purpose |
 |---|---|---|
 | `document_compiler` | `compile_document` | Compile a source document into the common CompilationResult |
+| `owner_intake_compiler` | `compile_owner_intake` | Compile a project-owned TOML Owner Intake into the common CompilationResult |
+| `manifest_resolution_confirmation` | `confirm_manifest_resolutions` | Apply explicit, project-owned Manifest resolution decisions |
 | `resolved_profile_validation` | `validate_resolved_profile` | Validate a project's own Profile overlay and project decisions |
 | `model_spec_validation` | `validate_model_spec` | Parse/validate the project's ModelSpec |
 | `model_generation_review` | `generate_validate_review` | Run the project's model generation and validation pipeline, stopping at review |

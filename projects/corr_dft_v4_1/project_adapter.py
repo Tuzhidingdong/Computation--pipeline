@@ -12,6 +12,8 @@ class CorrDftV41ProjectAdapter:
     api_version = "1.0.0"
     capabilities = {
         "document_compiler": "1.0.0",
+        "owner_intake_compiler": "1.0.0",
+        "manifest_resolution_confirmation": "1.0.0",
         "resolved_profile_validation": "1.0.0",
         "model_spec_validation": "1.0.0",
         "model_generation_review": "1.0.0",
@@ -25,6 +27,14 @@ class CorrDftV41ProjectAdapter:
     def compile_document(self, source_path: str | Path, *, plan_version: str | None = None):
         from .plan_compiler import compile_v41_docx
         return compile_v41_docx(source_path, plan_version=plan_version)
+
+    def compile_owner_intake(self, source_path: str | Path, *, plan_version: str | None = None):
+        from .intake_compiler import compile_v41_intake
+        return compile_v41_intake(source_path, plan_version=plan_version)
+
+    def confirm_manifest_resolutions(self, *args, **kwargs):
+        from .plan_rules import confirm_v41_resolutions
+        return confirm_v41_resolutions(*args, **kwargs)
 
     def validate_resolved_profile(
         self, parent: Mapping[str, Any], resolved: Mapping[str, Any], profile: Mapping[str, Any],

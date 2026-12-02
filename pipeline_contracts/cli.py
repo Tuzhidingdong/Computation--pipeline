@@ -667,20 +667,24 @@ def main(argv=None):
                     "diagnostics":list(result.diagnostics)})
         return 2 if any(item.get("blocks_execution") for item in result.diagnostics) else 0
     if args.command == "compile-v41-docx":
-        from projects.corr_dft_v4_1.plan_compiler import compile_v41_docx
-        result = compile_v41_docx(args.docx_file, plan_version=args.plan_version)
+        from .project_adapters import get_project_adapter
+        adapter = get_project_adapter(
+            "corr_dft_v4_1", required_capabilities=("document_compiler",),
+        )
+        result = adapter.compile_document(args.docx_file, plan_version=args.plan_version)
         write_manifest(result, args.output)
         _emit_json({"manifest":str(Path(args.output).resolve()),
                     "compilation_status":result.manifest["compilation_status"],
                     "diagnostics":list(result.diagnostics)})
         return 2 if any(item.get("blocks_execution") for item in result.diagnostics) else 0
     if args.command == "compile-v41-intake":
-        from projects.corr_dft_v4_1.intake_compiler import (
-            V41IntakeCompilationError, compile_v41_intake,
+        from .project_adapters import get_project_adapter
+        adapter = get_project_adapter(
+            "corr_dft_v4_1", required_capabilities=("owner_intake_compiler",),
         )
         try:
-            result = compile_v41_intake(args.intake_file, plan_version=args.plan_version)
-        except (V41IntakeCompilationError, OSError) as exc:
+            result = adapter.compile_owner_intake(args.intake_file, plan_version=args.plan_version)
+        except (ValueError, OSError) as exc:
             _emit_json({"valid":False,"error":str(exc)})
             return 2
         write_manifest(result, args.output)
@@ -712,9 +716,12 @@ def main(argv=None):
                     "remaining_unresolved":len(confirmed.get("unresolved_definitions", []))})
         return 0
     if args.command == "resolve-v41-planning":
-        from projects.corr_dft_v4_1.plan_rules import confirm_v41_resolutions
+        from .project_adapters import get_project_adapter
+        adapter = get_project_adapter(
+            "corr_dft_v4_1", required_capabilities=("manifest_resolution_confirmation",),
+        )
         manifest = json.loads(Path(args.manifest_file).read_text(encoding="utf-8"))
-        resolved = confirm_v41_resolutions(
+        resolved = adapter.confirm_manifest_resolutions(
             manifest, orientation_scope=args.orientation_scope,
             fragment_spin_resolution=args.fragment_spin_resolution,
             selected_fragment_spin_candidates=args.fragment_spin_candidate,

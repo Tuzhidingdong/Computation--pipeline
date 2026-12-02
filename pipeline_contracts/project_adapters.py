@@ -29,6 +29,8 @@ _DEFAULT_CATALOG = Path(__file__).resolve().parents[1] / "projects" / "project_a
 
 _CAPABILITY_METHODS = {
     "document_compiler": "compile_document",
+    "owner_intake_compiler": "compile_owner_intake",
+    "manifest_resolution_confirmation": "confirm_manifest_resolutions",
     "resolved_profile_validation": "validate_resolved_profile",
     "model_spec_validation": "validate_model_spec",
     "model_generation_review": "generate_validate_review",

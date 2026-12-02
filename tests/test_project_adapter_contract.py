@@ -117,7 +117,10 @@ def test_core_project_pipeline_has_no_corr_specific_dependencies():
 def test_v41_adapter_is_loaded_from_the_versioned_catalog():
     adapter = get_project_adapter(
         "corr_dft_v4_1",
-        required_capabilities=("document_compiler", "approval_record_integrity"),
+        required_capabilities=(
+            "document_compiler", "owner_intake_compiler",
+            "manifest_resolution_confirmation", "approval_record_integrity",
+        ),
         expected_version="4.1.0",
     )
     assert isinstance(adapter, ProjectAdapter)
@@ -156,3 +159,46 @@ def test_run_rejects_missing_adapter_api_version_even_when_implementation_is_pin
             pipeline._project_adapter_for_run(run_id, required_capabilities=("model_spec_validation",))
     finally:
         pipeline.close()
+
+
+def test_compiler_label_is_not_project_adapter_identity(tmp_path):
+    adapter = SyntheticProjectAdapter()
+    source = tmp_path / "synthetic-owner-intake.toml"
+    source.write_text("SYNTHETIC_TEST only\\n", encoding="utf-8")
+    register_project_adapter(adapter)
+    pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
+    try:
+        compilation = CompilationResult(
+            manifest={
+                "schema_version": "1.0.0",
+                "project": {"project_id": "SYNTHETIC_TEST_PROJECT"},
+                "profile_overlay": {
+                    "source_kind": "profile",
+                    "values": {
+                        "project_adapter": {
+                            "id": SYNTHETIC_ID,
+                            "version": "0.1.0",
+                            "api_version": "1.0.0",
+                        },
+                    },
+                },
+                "diagnostics": [],
+                "compilation_status": "NEEDS_REVIEW",
+            },
+            calculation_plan=None,
+            diagnostics=(),
+        )
+        result = pipeline.start_from_compilation(
+            source,
+            project_id="SYNTHETIC_TEST_PROJECT",
+            compilation=compilation,
+            compiler="synthetic_owner_intake_compiler",
+        )
+        run_id = result["project_run_id"]
+        manifest = pipeline.lifecycle.manifest(run_id)
+        assert manifest["source_document"]["compiler"] == "synthetic_owner_intake_compiler"
+        assert manifest["project"]["project_adapter_id"] == SYNTHETIC_ID
+        assert pipeline._project_adapter_reference(run_id) == (SYNTHETIC_ID, "0.1.0")
+    finally:
+        pipeline.close()
+        DEFAULT_PROJECT_ADAPTER_REGISTRY.unregister(SYNTHETIC_ID)

@@ -1165,7 +1165,6 @@ class ProjectPipeline:
                 project.get("project_adapter_id"),
                 project_adapter.get("id"),
                 profile_adapter.get("id"),
-                source.get("compiler"),
             )
             if isinstance(value, str) and value.strip() and value.strip().lower() != "generic"
         ]
@@ -1267,9 +1266,63 @@ class ProjectPipeline:
             "file_name": source.name, "size_bytes": source.stat().st_size,
             "sha256": source_hash, "compiler": compiler,
         })
+        # Compiler/source labels (for example, a TOML Owner Intake compiler)
+        # are not ProjectAdapter identities. Prefer the adapter declared by the
+        # Manifest/Profile, and use the compiler argument only as a legacy
+        # explicit adapter selector when no project declaration exists.
+        project = manifest.get("project") if isinstance(manifest.get("project"), Mapping) else {}
+        project_adapter = project.get("project_adapter") if isinstance(project.get("project_adapter"), Mapping) else {}
+        overlay = manifest.get("profile_overlay") if isinstance(manifest.get("profile_overlay"), Mapping) else {}
+        profile_values = overlay.get("values") if isinstance(overlay.get("values"), Mapping) else {}
+        profile_adapter = profile_values.get("project_adapter") if isinstance(profile_values.get("project_adapter"), Mapping) else {}
+
+        declared_adapter_ids = [
+            value for value in (
+                project.get("project_adapter_id"),
+                project_adapter.get("id"),
+                profile_adapter.get("id"),
+            )
+            if isinstance(value, str) and value.strip()
+        ]
+        if len(set(declared_adapter_ids)) > 1:
+            raise ValueError(
+                f"compilation Manifest contains conflicting ProjectAdapter IDs: {sorted(set(declared_adapter_ids))}"
+            )
+        adapter_id = declared_adapter_ids[0] if declared_adapter_ids else (
+            compiler if compiler != "generic" else ""
+        )
+        declared_versions = [
+            value for value in (
+                project.get("project_adapter_version"),
+                project_adapter.get("version"),
+                profile_adapter.get("version"),
+            )
+            if isinstance(value, str) and value.strip()
+        ]
+        if len(set(declared_versions)) > 1:
+            raise ValueError(
+                f"compilation Manifest contains conflicting ProjectAdapter versions: {sorted(set(declared_versions))}"
+            )
+        expected_adapter_version = declared_versions[0] if declared_versions else None
+        declared_api_versions = [
+            value for value in (
+                project_adapter.get("api_version"),
+                profile_adapter.get("api_version"),
+            )
+            if isinstance(value, str) and value.strip()
+        ]
+        if any(value != PROJECT_ADAPTER_API_VERSION for value in declared_api_versions):
+            raise ValueError(
+                f"compilation Manifest declares an incompatible ProjectAdapter API version: {declared_api_versions}"
+            )
+
         adapter_ref = None
-        if compiler != "generic":
-            adapter = get_project_adapter(compiler)
+        if adapter_id:
+            adapter = get_project_adapter(adapter_id, expected_version=expected_adapter_version)
+            if declared_api_versions and adapter.api_version not in declared_api_versions:
+                raise ValueError(
+                    f"ProjectAdapter {adapter_id!r} API version does not match compilation Manifest metadata"
+                )
             adapter_ref = {
                 "id": adapter.adapter_id,
                 "version": adapter.version,
