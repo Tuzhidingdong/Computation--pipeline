@@ -149,20 +149,74 @@ def _target_matches(candidate: Mapping[str, Any], target_id: str | None) -> bool
 def _source_refs_for_record(
     record: Mapping[str, Any], evidence_index: Mapping[str, Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
-    ids = record.get("evidence_ids")
-    if not isinstance(ids, Sequence) or isinstance(ids, (str, bytes)):
-        ids = [record.get("evidence_id")] if record.get("evidence_id") else []
-    result = []
-    for evidence_id in ids:
-        ref = evidence_index.get(str(evidence_id))
-        if isinstance(ref, Mapping):
-            result.append(deepcopy(dict(ref)))
-    explicit = record.get("source_refs")
-    if isinstance(explicit, Sequence) and not isinstance(explicit, (str, bytes)):
-        for ref in explicit:
-            if isinstance(ref, Mapping) and dict(ref) not in result:
-                result.append(deepcopy(dict(ref)))
-    return result
+    identifiers = record.get("evidence_ids")
+    direct = record.get("evidence_refs")
+    if not isinstance(identifiers, list):
+        one = record.get("evidence_id")
+        if one:
+            identifiers = [one]
+        elif isinstance(direct, list):
+            identifiers = [
+                item.get("evidence_id") for item in direct
+                if isinstance(item, Mapping) and item.get("evidence_id")
+            ]
+        else:
+            identifiers = []
+    if isinstance(direct, list):
+        direct_ids = [
+            str(item.get("evidence_id")) for item in direct
+            if isinstance(item, Mapping) and item.get("evidence_id")
+        ]
+        if not isinstance(record.get("evidence_ids"), list):
+            identifiers = direct_ids
+        else:
+            identifiers = [item for item in identifiers if str(item) in direct_ids]
+    return [
+        deepcopy(dict(evidence_index[str(item)]))
+        for item in identifiers
+        if isinstance(item, str) and str(item) in evidence_index
+    ]
+
+
+def _manifest_record_is_confirmed(
+    record: Mapping[str, Any], evidence_index: Mapping[str, Mapping[str, Any]],
+) -> bool:
+    """Mirror the Planner's source-backed confirmation gate for duplicate suppression."""
+    if _record_status(record) not in _CONFIRMED:
+        return False
+    raw_ids = record.get("evidence_ids")
+    direct = record.get("evidence_refs")
+    if not isinstance(raw_ids, list):
+        one = record.get("evidence_id")
+        if one:
+            raw_ids = [one]
+        elif isinstance(direct, list):
+            raw_ids = [
+                item.get("evidence_id") for item in direct
+                if isinstance(item, Mapping)
+            ]
+        else:
+            raw_ids = []
+    if not raw_ids or any(
+        not isinstance(item, str) or item not in evidence_index for item in raw_ids
+    ):
+        return False
+    if isinstance(direct, list):
+        direct_ids = [
+            item.get("evidence_id") for item in direct if isinstance(item, Mapping)
+        ]
+        if set(direct_ids) != set(raw_ids):
+            return False
+    refs = _source_refs_for_record(record, evidence_index)
+    if len({item["evidence_id"] for item in refs}) != len(set(raw_ids)):
+        return False
+    return bool(refs) and all(
+        isinstance(ref.get("source_sha256"), str)
+        and len(ref["source_sha256"]) == 64
+        and isinstance(ref.get("locator"), Mapping)
+        and bool(ref["locator"].get("kind") and ref["locator"].get("value"))
+        for ref in refs
+    )
 
 
 def _value_from_context_record(record: Mapping[str, Any]) -> Any:
@@ -342,7 +396,7 @@ class InformationGapLoop:
             if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
                 continue
             for record in raw:
-                if not isinstance(record, Mapping) or _record_status(record) not in _CONFIRMED:
+                if not isinstance(record, Mapping) or not _manifest_record_is_confirmed(record, evidence_index):
                     continue
                 extracted = _record_field_value(record)
                 if extracted is None:
