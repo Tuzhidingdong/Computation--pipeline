@@ -78,6 +78,21 @@ jobs:
         run: |
           chcp 936
           python -X utf8=0 -c "import sys; assert sys.flags.utf8_mode == 0, sys.flags; print('utf8_mode=0')"
+      - name: Install focused Project intake test dependencies
+        shell: pwsh
+        run: |
+          python -m pip install pytest jsonschema
+      - name: Run Project intake, model-selector and Next-Step policy on native Windows
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          python -X utf8=0 -m pytest -q \
+            tests/scientific_planning/test_text_intake.py \
+            tests/scientific_planning/test_semantic_model_selector.py \
+            tests/scientific_planning/test_next_step_policy.py \
+            tests/scientific_planning/test_user_answer_context.py \
+            tests/test_project_profile_resolution.py \
+            --junitxml=artifacts/issue277-native-windows-junit.xml
       - name: Execute same-Run binding, Lifecycle Review and Inventory rebuild
         shell: pwsh
         run: |
