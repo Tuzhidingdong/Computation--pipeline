@@ -1260,7 +1260,7 @@ def plan_model_recipe_from_context(def plan_model_recipe_from_context(
         implementation_gaps.extend(dag_plan_result.get("implementation_gaps") or [])
         route_status = "PLANNABLE_ONLY"
 
-    if model_type == "FINITE_CLUSTER":
+    if model_type == "FINITE_CLUSTER" and not existing_structure_input:
         # FINITE_CLUSTER uses the same registry facade as the other structure
         # operations. Missing descriptors remain an explicit integration gap.
         try:
@@ -1355,7 +1355,7 @@ def plan_model_recipe_from_context(def plan_model_recipe_from_context(
         compiled_plan = semantic_component_plan_result.get("component_plan")
         if isinstance(compiled_plan, Mapping):
             if (
-                model_type == "FINITE_CLUSTER"
+                model_type == "FINITE_CLUSTER" and not existing_structure_input
                 and str((semantic_component_plan_result.get("provider") or {}).get("status") or "").upper()
                 == "UNAVAILABLE"
             ):
@@ -1430,7 +1430,7 @@ def plan_model_recipe_from_context(def plan_model_recipe_from_context(
                     "scientific_approval": False,
                     "artifact_registration": "NOT_PERFORMED",
                 }
-            elif model_type == "FINITE_CLUSTER":
+            elif model_type == "FINITE_CLUSTER" and not existing_structure_input:
                 try:
                     from .finite_cluster_planning import (
                         apply_finite_cluster_component_plan_handoff,
@@ -1538,7 +1538,7 @@ def plan_model_recipe_from_context(def plan_model_recipe_from_context(
             }
 
 
-    if model_type == "FINITE_CLUSTER" and isinstance(candidate_pipeline_result, Mapping):
+    if model_type == "FINITE_CLUSTER" and not existing_structure_input and isinstance(candidate_pipeline_result, Mapping):
         composition_record = candidate_pipeline_result.get("composition_record")
         if isinstance(composition_record, Mapping) and composition_record.get("status") == "PARSED":
             parsed_composition = deepcopy(dict(composition_record.get("normalized_composition") or {}))
@@ -1661,6 +1661,10 @@ def plan_model_recipe_from_context(def plan_model_recipe_from_context(
             from pipeline_contracts.model_plugins.structure.operation_policy import materialize_operation_parameters
             source_rows_by_parameter: dict[str, list[dict[str, Any]]] = {}
             for name, value in params.items():
+                declared_rows = parameter_source_rows.get(name) or []
+                if declared_rows:
+                    source_rows_by_parameter[name] = deepcopy(declared_rows)
+                    continue
                 refs = parameter_sources.get(name) or []
                 valid_refs = [
                     item for item in refs
@@ -1804,7 +1808,7 @@ def plan_model_recipe_from_context(def plan_model_recipe_from_context(
     # Issue #201 integration: keep the semantic and deterministic stages as a
     # separately hashed sidecar. A missing SemanticIntent provider must not
     # suppress the Python-only parameter engine; Builder remains gated.
-    if model_type == "FINITE_CLUSTER" and isinstance(compiled_plan, Mapping):
+    if model_type == "FINITE_CLUSTER" and not existing_structure_input and isinstance(compiled_plan, Mapping):
         try:
             from .model_recipe_finite_cluster_integration import (
                 run_finite_cluster_parameter_pipeline,
@@ -1924,7 +1928,7 @@ def plan_model_recipe_from_context(def plan_model_recipe_from_context(
                 "execution_status": "NOT_EXECUTED",
                 "composition_evidence_status": (
                     "EXPLICIT_SOURCE_LITERAL_UNCONFIRMED"
-                    if model_type == "FINITE_CLUSTER" and any(
+                    if model_type == "FINITE_CLUSTER" and not existing_structure_input and any(
                         item.get("source_type") == "owner_intake"
                         for item in (composition_refs or []) if isinstance(item, Mapping)
                     )
@@ -1934,7 +1938,7 @@ def plan_model_recipe_from_context(def plan_model_recipe_from_context(
                 "topology_evidence_status": "CONFIRMED" if topology is not None and topology_refs else "NOT_ESTABLISHED",
                 "geometry_status": (
                     "CANDIDATES_READY_SHAPE_UNRESOLVED"
-                    if model_type == "FINITE_CLUSTER" and isinstance(candidate_pipeline_result, Mapping)
+                    if model_type == "FINITE_CLUSTER" and not existing_structure_input and isinstance(candidate_pipeline_result, Mapping)
                     and isinstance(candidate_pipeline_result.get("candidate_set"), Mapping)
                     else "NOT_GENERATED"
                 ),
@@ -1976,7 +1980,7 @@ def plan_model_recipe_from_context(def plan_model_recipe_from_context(
                     "support_assembly_status": "NOT_PROVIDED_BY_FINITE_CLUSTER_BUILDER",
                     "topology_status": "NOT_EVALUATED_BY_FINITE_CLUSTER_BUILDER",
                     "builder_parameter_evidence_refs": deepcopy(parameter_sources),
-                } if model_type == "FINITE_CLUSTER" else {})),
+                } if model_type == "FINITE_CLUSTER" and not existing_structure_input else {})),
                 **({
                     "workflow_profile": "FRAGMENT_FIRST_COORDINATION_COMPLEX",
                     "energy_evaluation_status": (dag_plan_result or {}).get("energy_evaluation_status", "NOT_SCHEDULED"),
