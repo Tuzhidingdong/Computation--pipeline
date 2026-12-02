@@ -39,7 +39,7 @@ CP2K_DECK = """&GLOBAL
     @INCLUDE ../includes/kind.inc
     &COORD
       UNIT ANGSTROM
-      X 1.0 2.0 3.0
+      X 5.0 5.0 5.0
     &END COORD
   &END SUBSYS
 &END FORCE_EVAL
