@@ -1158,6 +1158,14 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
                 raise RealWorkflowUnavailable(f"USER_SUPPLIED {role} dependency is unavailable or its SHA-256 changed")
             input_files[role] = str(path.resolve(strict=True))
         configured["input_files"] = input_files
+        if "cst_adapter" not in injections:
+            # User-authored inputs are validated and executed directly. Keep the
+            # existing CP2K input/output workflow functions, but never import the
+            # finite-system Builder or visualization style modules for this route.
+            workflows = importlib.import_module("my_sci_toolkit.simulation.cp2k.dft_workflows")
+            injections["cst_adapter"] = RealCSTAdapter(
+                builder_cls=object, workflows=workflows, style=object(),
+            )
         super().__init__(plan, project_root, configured, **injections)
         self._user_supplied_runtime = original
         self._user_supplied_runtime_digest = canonical_sha256(original)
