@@ -961,7 +961,13 @@ def _process_text_run(
                     raise ValueError("USER_ANSWER replan request is not READY")
                 if resolved_context_store is None:
                     raise ValueError("verified USER_ANSWER resume requires the shared ScientificContextStore")
-                from .scientific_planning.user_answer_context import build_user_answer_context_for_run
+                try:
+                    from .scientific_planning.user_answer_context import build_user_answer_context_for_run
+                except (ImportError, AttributeError) as exc:
+                    raise _TextIntakeBlocker({
+                        "code": "CLARIFICATION_ADAPTER_UNAVAILABLE",
+                        "message": f"{type(exc).__name__}: the official #279 USER_ANSWER context adapter is unavailable; same-Run resume is blocked.",
+                    }) from exc
                 raw_context = _call_with_supported_kwargs(build_user_answer_context_for_run, {
                     "project_id": run["project_id"],
                     "project_run_id": run_id,
@@ -992,7 +998,7 @@ def _process_text_run(
                         "code": {
                             "STALE": "USER_ANSWER_CONTEXT_STALE",
                             "INVALID": "USER_ANSWER_CONTEXT_INVALID",
-                            "UNAVAILABLE": "USER_ANSWER_CONTEXT_UNAVAILABLE",
+                            "UNAVAILABLE": "CLARIFICATION_ADAPTER_UNAVAILABLE",
                             "MISSING": "USER_ANSWER_CONTEXT_MISSING",
                         }.get(answer_status, "USER_ANSWER_CONTEXT_BLOCKED"),
                         "message": "The #289 USER_ANSWER context builder could not provide a safe record for this exact planning pass.",
@@ -1023,6 +1029,8 @@ def _process_text_run(
                     "message": "The active Planner does not yet accept the primary user_statement source type; refusing to relabel the prompt as a document.",
                 })
             _write_atomic(text_dir / "model_recipe_planning_result.latest.json", planner_result)
+        except _TextIntakeBlocker as exc:
+            blockers.append(exc.blocker)
         except Exception as exc:
             blockers.append({
                 "code": "MODEL_RECIPE_PLANNER_FAILED",
@@ -1103,6 +1111,7 @@ def _process_text_run(
         "semantic_intent_id": semantic_intent.get("intent_id") if isinstance(semantic_intent, Mapping) else None,
         "semantic_intent_sha256": semantic_intent.get("intent_sha256") if isinstance(semantic_intent, Mapping) else None,
         "provider": deepcopy((semantic_result or {}).get("provider") or {}) if isinstance(semantic_result, Mapping) else {},
+        "model_selection": deepcopy(model_selection_result),
         "project_profile_resolution": {
             "status": profile_result.get("status"),
             "profile_ref": deepcopy(profile_result.get("profile_ref")),
@@ -1126,6 +1135,8 @@ def _process_text_run(
     }
     _persist_attempt(run_root, attempt)
     status = "BLOCKED" if blockers else str(attempt["model_recipe_planner_status"] or "PLANNABLE_ONLY")
+    if not blockers and isinstance(model_selection_result, Mapping):
+        status = "MODEL_SELECTION_REQUIRED"
     if not blockers and isinstance(information_gap_policy_result, Mapping):
         status = str(information_gap_policy_result.get("status") or status)
     elif not blockers and isinstance(information_gap_result, Mapping):
@@ -1140,6 +1151,7 @@ def _process_text_run(
         "semantic_intent_status": attempt["semantic_intent_status"],
         "semantic_intent_id": attempt["semantic_intent_id"],
         "semantic_intent_sha256": attempt["semantic_intent_sha256"],
+        "model_selection": deepcopy(model_selection_result),
         "project_profile_status": profile_result.get("status"),
         "project_profile_clarification_request": deepcopy(profile_result.get("clarification_request")),
         "user_answer_context_status": user_answer_context.get("status"),
