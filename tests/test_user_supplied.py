@@ -843,6 +843,71 @@ class UserSuppliedPackageTests(unittest.TestCase):
             self.assertTrue(all("parser/version" in " ".join(case["blockers"])
                                 for case in report["cases"]))
 
+    def test_invalid_cp2k_keyword_is_blocked_by_target_parser(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            package = self.import_three_decks(root)
+            target = {"backend":"ucas","resources":{"profile":"fixture-small"}}
+
+            def parser_rejects_invalid_keyword(deck_path, dependency_paths, cp2k_version):
+                result = self.fake_linter(deck_path, dependency_paths, cp2k_version)
+                result.update({
+                    "status":"failed",
+                    "exit_code":1,
+                    "cp2k_check_status":"failed",
+                    "cp2k_check_output":"Unknown keyword INVALID_CP2K_KEYWORD at line 12",
+                })
+                return result
+
+            report = package.validate(
+                cp2k_version="2025.2",
+                linter=parser_rejects_invalid_keyword,
+                execution_target=target,
+                structure_target_id="invalid-keyword-target",
+            )
+            self.assertEqual(report["status"],"BLOCKED")
+            self.assertTrue(all(case["stages"]["VERSION_COMPATIBLE"]=="BLOCKED"
+                                for case in report["cases"]))
+            self.assertTrue(all("parser/version" in " ".join(case["blockers"])
+                                for case in report["cases"]))
+            with self.assertRaises(UserSuppliedPackageError):
+                package.confirm_execution(
+                    report,
+                    runtime_config={"execution":target},
+                    actor="test-owner",
+                    confirm_exact_package=True,
+                )
+
+    def test_missing_basis_and_potential_are_blocked_individually(self):
+        for reference in ("../basis/MISSING_BASIS", "../basis/MISSING_POTENTIAL"):
+            with self.subTest(reference=reference), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                source, structure = self.make_source(root)
+                deck = source / "decks" / "M=2.inp"
+                original = deck.read_text(encoding="utf-8")
+                field = "BASIS_SET_FILE_NAME" if "BASIS" in reference else "POTENTIAL_FILE_NAME"
+                original_lines = original.splitlines()
+                replaced = [
+                    line.split()[0] + " " + reference if line.strip().startswith(field) else line
+                    for line in original_lines
+                ]
+                deck.write_text("\n".join(replaced) + "\n",encoding="utf-8")
+                package = UserSuppliedPackage.import_package(
+                    source,structure_file=structure,input_files=[deck],
+                    store_root=root/"packages",project_id="missing-cp2k-data",
+                    run_id="missing-cp2k-data-run",imported_by="tester",
+                )
+                report = package.validate(
+                    cp2k_version="2025.2",linter=self.fake_linter,
+                    execution_target={"backend":"ucas","resources":{"profile":"fixture-small"}},
+                    structure_target_id="missing-data-target",
+                )
+                self.assertEqual(report["status"],"BLOCKED")
+                blockers=" ".join(report["cases"][0]["blockers"]).lower()
+                self.assertIn("missing",blockers)
+                self.assertIn("dependencies_resolved",report["cases"][0]["stages"])
+                self.assertEqual(report["cases"][0]["stages"]["DEPENDENCIES_RESOLVED"],"BLOCKED")
+
     def test_missing_and_traversing_include_references_are_blocked(self):
         for reference in ("../includes/missing.inc", "../../outside.inc"):
             with self.subTest(reference=reference), tempfile.TemporaryDirectory() as tmp:
