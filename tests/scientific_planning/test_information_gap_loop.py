@@ -1,0 +1,411 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+
+import pytest
+
+from pipeline_contracts.workflow import WorkflowStore
+from pipeline_contracts.scientific_planning.information_gap_loop import (
+    ContextStoreUnavailable,
+    InformationGapError,
+    InformationGapLoop,
+)
+
+
+MANIFEST_SHA = "1" * 64
+PROFILE_SHA = "2" * 64
+SOURCE_A_SHA = "3" * 64
+SOURCE_B_SHA = "4" * 64
+
+
+class FakeScientificContextStore:
+    """Synthetic implementation of the shared #261 API; never a second database."""
+
+    def __init__(self):
+        self.records = []
+        self.calls = []
+
+    def get_records(
+        self, *, project_id, project_run_id, target_id,
+        source_kind, field_paths=None,
+    ):
+        self.calls.append(("get_records", project_id, project_run_id, target_id, source_kind))
+        selected = [
+            dict(item) for item in self.records
+            if item["project_id"] == project_id
+            and item["project_run_id"] == project_run_id
+            and item.get("target_id") == target_id
+            and item["source_kind"] == source_kind
+        ]
+        if field_paths is not None:
+            wanted = set(field_paths)
+            selected = [item for item in selected if item["field_path"] in wanted]
+        return selected
+
+    def record_user_answer(
+        self, *, project_id, project_run_id, target_id, field_path,
+        original_answer, normalized_value, unit, parent_manifest_sha256,
+        parent_planning_input_sha256, source_refs, dependencies, question_id,
+    ):
+        # The identity below belongs to this test provider. The loop does not
+        # accept or forward a caller-provided username/authority claim.
+        payload = {
+            "record_id": f"ctx-{len(self.records) + 1}",
+            "project_id": project_id,
+            "project_run_id": project_run_id,
+            "target_id": target_id,
+            "field_path": field_path,
+            "source_kind": "USER_ANSWER",
+            "original_answer": original_answer,
+            "normalized_value": normalized_value,
+            "value": normalized_value if normalized_value is not None else original_answer,
+            "unit": unit,
+            "source_refs": list(source_refs),
+            "dependencies": dict(dependencies),
+            "parent_manifest_sha256": parent_manifest_sha256,
+            "parent_planning_input_sha256": parent_planning_input_sha256,
+            "question_id": question_id,
+            "trust_level": "USER_SUPPLIED",
+            "responder": "synthetic-test-provider-principal",
+            "status": "VALID",
+        }
+        payload["record_sha256"] = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+        ).hexdigest()
+        self.records.append(payload)
+        return dict(payload)
+
+
+@pytest.fixture
+def workflow_store(tmp_path):
+    store = WorkflowStore(tmp_path / "state.sqlite")
+    yield store
+    store.close()
+
+
+def _ref(evidence_id, sha):
+    return {
+        "evidence_id": evidence_id,
+        "source_type": "document",
+        "source_uri": f"synthetic://{evidence_id}",
+        "source_sha256": sha,
+        "locator": {"kind": "fixture", "value": evidence_id},
+        "scope": "SYNTHETIC TEST ONLY",
+        "notes": "Synthetic provenance fixture.",
+    }
+
+
+def _claim(field_path, value, evidence_id="source-a", *, target_id=None):
+    result = {
+        "field_path": field_path,
+        "value": value,
+        "claim_status": "CONFIRMED",
+        "claim_id": f"claim-{field_path}",
+        "evidence_ids": [evidence_id],
+    }
+    if target_id is not None:
+        result["target_id"] = target_id
+    return result
+
+
+def _planning_input(*claims, manifest_sha=MANIFEST_SHA, target_id="target-1"):
+    project = {
+        "project_id": "project-synthetic",
+        "project_run_id": "run-synthetic-1",
+        "manifest_sha256": manifest_sha,
+    }
+    if target_id is not None:
+        project["target_id"] = target_id
+    refs = {
+        "source-a": _ref("source-a", SOURCE_A_SHA),
+        "source-b": _ref("source-b", SOURCE_B_SHA),
+    }
+    return {
+        "schema_version": "manifest-planning-input/v1",
+        "project": project,
+        "provenance": {"manifest_sha256": manifest_sha},
+        "scientific_goals": [],
+        "systems": [],
+        "task_intents": [],
+        "model_requirements": list(claims),
+        "scientific_constraints": [],
+        "method_requirements": [],
+        "evidence_refs": list(refs.values()),
+        "unresolved_or_unmapped": [],
+    }
+
+
+def _missing(field_path):
+    return {
+        "status": "BLOCKED",
+        "evidence_gaps": [{
+            "code": "MODEL_CONSTRUCTION_INPUT_MISSING",
+            "field_path": field_path,
+            "message": f"The selected registered capability requires {field_path}.",
+            "recommended_action": f"Provide the explicit value for {field_path}.",
+            "value_contract": "One explicit scalar value; preserve the declared source unit.",
+            "unit": "angstrom",
+        }],
+        "implementation_gaps": [],
+        "owner_decision_requirements": [],
+        "decision_proposals": [],
+        "model_recipe": None,
+    }
+
+
+def _loop(workflow_store, context_store):
+    return InformationGapLoop(workflow_store, context_store=context_store)
+
+
+def test_only_missing_field_is_asked_and_manifest_values_are_not_repeated(workflow_store):
+    context = FakeScientificContextStore()
+    planning_input = _planning_input(
+        _claim("model_requirements.parameter_a", 10),
+        _claim("model_requirements.parameter_b", 20),
+    )
+    result = _loop(workflow_store, context).evaluate(
+        project_id="project-synthetic",
+        project_run_id="run-synthetic-1",
+        planning_input=planning_input,
+        planner_result=_missing("model_recipe.construction_steps.parameters.parameter_c"),
+        profile={},
+        profile_sha256=PROFILE_SHA,
+        target_id="target-1",
+    )
+
+    assert [item["field_path"] for item in result["pending_questions"]] == [
+        "model_recipe.construction_steps.parameters.parameter_c"
+    ]
+    assert result["pending_questions"][0]["accepted_value_shape"].startswith("One explicit")
+    assert result["pending_questions"][0]["unit"] == "angstrom"
+    assert result["replan_status"] == "WAITING_FOR_USER"
+
+
+def test_existing_supplied_structure_bypasses_builder_geometry_questions(workflow_store):
+    context = FakeScientificContextStore()
+    planning_input = _planning_input()
+    planner_result = _missing("model_recipe.construction_steps.parameters.shape")
+    planner_result["model_recipe"] = {
+        "target_definition": {"model_origin": "SUPPLIED"},
+        "input_artifact_refs": [{
+            "object_type": "DataAnalysisArtifact",
+            "object_id": "synthetic-structure",
+            "sha256": SOURCE_A_SHA,
+        }],
+    }
+
+    result = _loop(workflow_store, context).evaluate(
+        project_id="project-synthetic",
+        project_run_id="run-synthetic-1",
+        planning_input=planning_input,
+        planner_result=planner_result,
+        profile={},
+        profile_sha256=PROFILE_SHA,
+        target_id="target-1",
+    )
+
+    assert result["pending_questions"] == []
+    assert any(
+        item["kind"] == "IRRELEVANT_BUILDER_INPUT_BYPASSED_BY_SUPPLIED_STRUCTURE"
+        for item in result["classified_blockers"]
+    )
+
+
+def test_conflicting_manifest_and_profile_values_keep_both_provenances(workflow_store):
+    context = FakeScientificContextStore()
+    planning_input = _planning_input(_claim("model_requirements.charge", 1))
+    result = _loop(workflow_store, context).evaluate(
+        project_id="project-synthetic",
+        project_run_id="run-synthetic-1",
+        planning_input=planning_input,
+        planner_result=_missing("model_requirements.charge"),
+        profile={"charge": 2},
+        profile_sha256=PROFILE_SHA,
+        target_id="target-1",
+    )
+
+    question = result["pending_questions"][0]
+    assert question["blocker_kind"] == "SOURCE_CONFLICT"
+    assert {item["source_kind"] for item in question["conflicting_options"]} == {
+        "MANIFEST", "PROJECT_PROFILE"
+    }
+    assert len(question["source_refs"]) == 2
+    assert all(item["source_refs"] for item in question["conflicting_options"])
+
+
+def test_missing_builder_suppresses_all_user_questions(workflow_store):
+    context = FakeScientificContextStore()
+    planner_result = _missing("model_recipe.construction_steps.parameters.shape")
+    planner_result["implementation_gaps"] = [{
+        "code": "MODEL_BUILDER_UNAVAILABLE",
+        "message": "The registered Builder plugin is not installed.",
+    }]
+
+    result = _loop(workflow_store, context).evaluate(
+        project_id="project-synthetic",
+        project_run_id="run-synthetic-1",
+        planning_input=_planning_input(),
+        planner_result=planner_result,
+        profile={},
+        profile_sha256=PROFILE_SHA,
+        target_id="target-1",
+    )
+
+    assert result["pending_questions"] == []
+    assert result["blocking_software_gaps"]
+    assert result["replan_status"] == "BLOCKED_SOFTWARE"
+
+
+def test_missing_context_store_does_not_expose_non_persistable_questions(workflow_store):
+    result = InformationGapLoop(workflow_store).evaluate(
+        project_id="project-synthetic",
+        project_run_id="run-synthetic-1",
+        planning_input=_planning_input(),
+        planner_result=_missing("model_recipe.construction_steps.parameters.parameter_c"),
+        profile={},
+        profile_sha256=PROFILE_SHA,
+        target_id="target-1",
+    )
+    assert result["pending_questions"] == []
+    assert result["replan_status"] == "BLOCKED_CONTEXT_STORE_UNAVAILABLE"
+    assert any(
+        item["code"] == "SCIENTIFIC_CONTEXT_STORE_UNAVAILABLE"
+        for item in result["blocking_software_gaps"]
+    )
+
+
+def test_ordinary_answer_is_user_answer_only_and_suppresses_duplicate_question(workflow_store):
+    context = FakeScientificContextStore()
+    loop = _loop(workflow_store, context)
+    planning_input = _planning_input()
+    planner_result = _missing("model_recipe.construction_steps.parameters.distance")
+    first = loop.evaluate(
+        project_id="project-synthetic",
+        project_run_id="run-synthetic-1",
+        planning_input=planning_input,
+        planner_result=planner_result,
+        profile={},
+        profile_sha256=PROFILE_SHA,
+        target_id="target-1",
+    )
+    question = first["pending_questions"][0]
+    recorded = loop.submit_answer(question["question_id"], "2.5 angstrom")
+
+    assert recorded["status"] == "ANSWER_RECORDED"
+    assert recorded["source_kind"] == "USER_ANSWER"
+    assert recorded["literature_evidence_created"] is False
+    assert recorded["owner_decision_record_created"] is False
+    assert recorded["owner_approval_granted"] is False
+    assert context.records[0]["original_answer"] == "2.5 angstrom"
+    assert context.records[0]["trust_level"] == "USER_SUPPLIED"
+
+    second = loop.evaluate(
+        project_id="project-synthetic",
+        project_run_id="run-synthetic-1",
+        planning_input=planning_input,
+        planner_result=planner_result,
+        profile={},
+        profile_sha256=PROFILE_SHA,
+        target_id="target-1",
+    )
+    assert second["pending_questions"] == []
+    assert any(item["field_path"].endswith("distance") for item in second["answered_questions"])
+    request = loop.build_replan_request(
+        session_id=first["session_id"],
+        planning_input=planning_input,
+        profile_sha256=PROFILE_SHA,
+        planner_result=planner_result,
+    )
+    assert request["status"] == "READY"
+    assert request["user_answers_are_not_evidence"] is True
+    assert request["user_answers_are_not_owner_approval"] is True
+    assert request["user_answer_context"][0]["original_answer"] == "2.5 angstrom"
+
+
+def test_changed_manifest_invalidates_same_run_answer_context(workflow_store):
+    context = FakeScientificContextStore()
+    loop = _loop(workflow_store, context)
+    original_input = _planning_input()
+    planner_result = _missing("model_recipe.construction_steps.parameters.distance")
+    first = loop.evaluate(
+        project_id="project-synthetic", project_run_id="run-synthetic-1",
+        planning_input=original_input, planner_result=planner_result,
+        profile={}, profile_sha256=PROFILE_SHA, target_id="target-1",
+    )
+    loop.submit_answer(first["pending_questions"][0]["question_id"], "2.5 angstrom")
+
+    changed_input = _planning_input(manifest_sha="5" * 64)
+    second = loop.evaluate(
+        project_id="project-synthetic", project_run_id="run-synthetic-1",
+        planning_input=changed_input, planner_result=planner_result,
+        profile={}, profile_sha256=PROFILE_SHA, target_id="target-1",
+    )
+    assert second["stale_answer_records"]
+    assert second["session_id"] != first["session_id"]
+    assert second["pending_questions"]
+
+
+def test_formal_owner_decision_cannot_be_answered_as_chat_text(workflow_store):
+    context = FakeScientificContextStore()
+    planner_result = _missing("model_recipe.target_definition.scientific_role")
+    planner_result["owner_decision_requirements"] = [{
+        "decision_key": "model_recipe.target_definition.scientific_role",
+        "question": "Which role should this model represent?",
+        "value_contract": "Explicit scientific role plus trusted authorization.",
+    }]
+    result = _loop(workflow_store, context).evaluate(
+        project_id="project-synthetic", project_run_id="run-synthetic-1",
+        planning_input=_planning_input(), planner_result=planner_result,
+        profile={}, profile_sha256=PROFILE_SHA, target_id="target-1",
+    )
+    assert result["pending_questions"] == []
+    owner_question = result["owner_decision_requirements"][0]
+    assert owner_question["response_mode"] == "TRUSTED_OWNER_AUTHORIZATION"
+    with pytest.raises(InformationGapError):
+        _loop(workflow_store, context).submit_answer(owner_question["question_id"], "approved")
+
+
+def test_all_question_state_uses_the_existing_workflowstore_database(workflow_store):
+    loop = _loop(workflow_store, FakeScientificContextStore())
+    result = loop.evaluate(
+        project_id="project-synthetic", project_run_id="run-synthetic-1",
+        planning_input=_planning_input(),
+        planner_result=_missing("model_recipe.construction_steps.parameters.distance"),
+        profile={}, profile_sha256=PROFILE_SHA, target_id="target-1",
+    )
+    databases = workflow_store._db.execute("PRAGMA database_list").fetchall()
+    assert len(databases) == 2  # main DB and SQLite temp database; no additional file.
+    assert databases[1]["file"] == ""
+    assert databases[0]["file"] == str(workflow_store.path)
+    assert workflow_store._db.execute(
+        "SELECT COUNT(*) FROM information_gap_sessions WHERE session_id=?",
+        (result["session_id"],),
+    ).fetchone()[0] == 1
+
+
+def test_replan_requires_a_separate_user_answer_source_adapter(workflow_store):
+    context = FakeScientificContextStore()
+    loop = _loop(workflow_store, context)
+    planning_input = _planning_input()
+    planner_result = _missing("model_recipe.construction_steps.parameters.distance")
+    result = loop.evaluate(
+        project_id="project-synthetic", project_run_id="run-synthetic-1",
+        planning_input=planning_input, planner_result=planner_result,
+        profile={}, profile_sha256=PROFILE_SHA, target_id="target-1",
+    )
+    loop.submit_answer(result["pending_questions"][0]["question_id"], "2.5 angstrom")
+    blocked = loop.replan(
+        session_id=result["session_id"], planning_input=planning_input,
+        profile_sha256=PROFILE_SHA, planner_result=planner_result,
+        planner_adapter=lambda planning_input: {"status": "READY"},
+    )
+    assert blocked["status"] == "BLOCKED_SOFTWARE"
+    assert blocked["replan_status"] == "REPLAN_ADAPTER_UNSUPPORTED"
+
+
+def test_context_store_is_required_for_answer_submission(workflow_store):
+    loop = InformationGapLoop(workflow_store)
+    with pytest.raises(ContextStoreUnavailable):
+        loop.submit_answer("unknown-question", "answer")
