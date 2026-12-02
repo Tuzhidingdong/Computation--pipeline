@@ -1,0 +1,34 @@
+{
+  "schema_version":"structure_plugin_capability/1.0.0",
+  "plugin_id":"cu13_icosahedron_cartesian_seed",
+  "plugin_type":"BUILDER",
+  "capability_id":"structure.builder.cu13_icosahedron_cartesian_seed",
+  "capability_version":"1.0.0",
+  "model_type_scope":"MODEL_SCOPED",
+  "model_types":["FINITE_CLUSTER"],
+  "supported_elements":["Cu"],
+  "supported_compositions":[{"Cu":13}],
+  "geometry_types":["icosahedron"],
+  "supported_formats":[],
+  "parameter_schema":{
+    "type":"object",
+    "required":["geometry","element","coordinate_unit","number_of_shells","center_shell_distance_angstrom","shell_nearest_neighbor_distance_angstrom","distance_tolerance_angstrom","vacuum_padding_per_side_angstrom","distance_evidence_refs"],
+    "properties":{
+      "geometry":{"const":"icosahedron"},
+      "element":{"const":"Cu"},
+      "coordinate_unit":{"const":"angstrom"},
+      "number_of_shells":{"const":2},
+      "center_shell_distance_angstrom":{"type":"number","exclusiveMinimum":0},
+      "shell_nearest_neighbor_distance_angstrom":{"type":"number","exclusiveMinimum":0},
+      "distance_tolerance_angstrom":{"type":"number","exclusiveMinimum":0},
+      "vacuum_padding_per_side_angstrom":{"type":"number","minimum":0},
+      "distance_evidence_refs":{"type":"object","required":["center_shell_distance","shell_nearest_neighbor_distance"],"additionalProperties":{"type":"object"}}
+    },
+    "additionalProperties":false
+  },
+  "platforms":["linux","win32"],
+  "applicability_status":"VERIFIED_FOR_SCOPE",
+  "execution_status":"AVAILABLE",
+  "entrypoint":"pipeline_contracts.model_plugins.structure.finite_cluster_cartesian_seed:build_source_backed_cu13_icosahedron",
+  "description":"Dedicated Cu13 icosahedral Cartesian seed Builder; it is not a generic FINITE_CLUSTER contract."
+}
