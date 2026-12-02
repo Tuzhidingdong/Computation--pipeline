@@ -3,7 +3,7 @@ name: Issue 255 Structure Builder registry dispatch
 on:
   pull_request:
     branches:
-      - "feat/issue255-registry-builder-dispatch-20261202"
+      - "fix/issue243-windows-lifecycle-platform-20261202"
     paths:
       - "pipeline_contracts/model_plugins/structure/**"
       - "pipeline_contracts/scientific_planning/model_recipe_planner.py"
