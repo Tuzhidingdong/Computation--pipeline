@@ -811,6 +811,7 @@ def test_full_same_run_clarification_answer_and_resume_uses_official_user_answer
         semantic_transport=transport, planner=planner,
     )
     assert resumed["status"] == "READY_TO_EXECUTE_NEXT_STEP"
+    assert resumed["user_answer_context_status"] == "READY"
     assert resumed["resumed_same_project_run"] is True
     assert resumed["project_run_created"] is False
     assert resumed["project_run_id"] == run_id

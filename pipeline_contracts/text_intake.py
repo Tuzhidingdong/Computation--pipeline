@@ -362,68 +362,6 @@ def _resolve_project_profile(
     }]
 
 
-def _resolve_user_answer_context(
-    adapter, *, project_id: str, run_id: str, planning_input: Mapping[str, Any],
-    planning_input_sha256: str, context_store=None, information_gap_result=None,
-) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    if adapter is None:
-        return ({"status": "UNAVAILABLE"}, [{
-            "code": "CLARIFICATION_ADAPTER_UNAVAILABLE",
-            "message": "The #279 USER_ANSWER context adapter is not installed or injected; no duplicate question was generated.",
-        }])
-    try:
-        raw = _call_with_supported_kwargs(adapter, {
-            "project_id": project_id,
-            "project_run_id": run_id,
-            "run_id": run_id,
-            "target_id": None,
-            "planning_input": deepcopy(dict(planning_input)),
-            "planning_input_sha256": planning_input_sha256,
-            "context_store": context_store,
-            "information_gap_result": deepcopy(information_gap_result),
-        })
-    except Exception as exc:
-        return ({"status": "FAILED"}, [{
-            "code": "CLARIFICATION_ADAPTER_FAILED",
-            "message": f"{type(exc).__name__}: the USER_ANSWER context adapter failed.",
-        }])
-    if not isinstance(raw, Mapping):
-        return ({"status": "INVALID"}, [{
-            "code": "USER_ANSWER_CONTEXT_INVALID",
-            "message": "USER_ANSWER context adapter did not return a mapping.",
-        }])
-    context = deepcopy(dict(raw))
-    status = str(context.get("status") or "INVALID").upper()
-    context["status"] = status
-    if status in {"READY", "AVAILABLE", "FOUND", "EMPTY", "NO_ACTIVE_ANSWERS"}:
-        if (
-            context.get("schema") != "pipeline.user_answer_context"
-            or context.get("schema_version") != 1
-            or str(context.get("project_id") or "") != project_id
-            or str(context.get("run_id") or "") != run_id
-            or str(context.get("parent_planning_input_digest") or "").lower() != planning_input_sha256.lower()
-            or not isinstance(context.get("dependency_fingerprints"), Mapping)
-            or not isinstance(context.get("records"), list)
-        ):
-            return ({"status": "INVALID"}, [{
-                "code": "USER_ANSWER_CONTEXT_INVALID",
-                "message": "USER_ANSWER context scope, schema, parent digest or records do not match this exact Project Run planning input.",
-            }])
-        return context, []
-    return context, [{
-        "code": {
-            "MISSING": "USER_ANSWER_CONTEXT_MISSING",
-            "CONFLICT": "USER_ANSWER_CONTEXT_CONFLICT",
-            "STALE": "USER_ANSWER_CONTEXT_STALE",
-            "INVALID": "USER_ANSWER_CONTEXT_INVALID",
-            "UNAVAILABLE": "CLARIFICATION_ADAPTER_UNAVAILABLE",
-        }.get(status, "CLARIFICATION_CONTEXT_BLOCKED"),
-        "message": "The clarification context is not safely usable for this planning pass; no answer was promoted or selected.",
-        "diagnostics": deepcopy(context.get("diagnostics") or []),
-        "blockers": deepcopy(context.get("blockers") or []),
-    }]
-
-
 
 def _sqlite_connection(value: Any):
     connection = getattr(value, "connection", None)
@@ -930,13 +868,18 @@ def _process_text_run(
                 if not isinstance(raw_context, Mapping):
                     raise TypeError("#279 build_user_answer_context_for_run did not return a Mapping")
                 answer_status = str(raw_context.get("status") or "INVALID").upper()
+                user_answer_context = {"status": answer_status}
                 if answer_status in {"READY", "CONFLICT"}:
-                    from .scientific_planning.user_answer_context import validate_user_answer_context
-                    verified_context = validate_user_answer_context(
-                        raw_context, planning_input, target_id=target_id,
-                    )
-                    if verified_context is None:
-                        raise ValueError("#279 returned no scoped USER_ANSWER context")
+                    try:
+                        from .scientific_planning.user_answer_context import validate_user_answer_context
+                        verified_context = validate_user_answer_context(
+                            raw_context, planning_input, target_id=target_id,
+                        )
+                        if verified_context is None:
+                            raise ValueError("#289 returned no scoped USER_ANSWER context")
+                    except Exception:
+                        user_answer_context = {"status": "INVALID"}
+                        raise
                 else:
                     blockers.append({
                         "code": {
