@@ -759,8 +759,8 @@ def plan_model_recipe_from_context(
             "required_fields": ["decision_value", "owner_identity", "owner_authority",
                                 "authorization_ref", "rationale", "source_evidence_ids"],
             "question": "Which registered model family should represent this exact target?",
-            "value_contract": "one explicit registered ModelRecipe model_type; no inferred default",
-            "allowed_values": sorted(_MODEL_TYPES),
+            "value_contract": "one explicit non-empty model family identifier present in the registered capability registry; no inferred default",
+            "allowed_values_source": "registered ModelPluginRegistry and caller-supplied capability_routes",
         })
 
     composition, composition_options, _ = _unique_confirmed(fields, "composition")
