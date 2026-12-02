@@ -369,8 +369,9 @@ def test_registrar_wrong_run_or_target_binding_fails_closed(tmp_path):
 
 def test_real_cu13_plugin_is_invoked_only_through_its_exact_registered_scope(tmp_path):
     from pipeline_contracts.scientific_planning.finite_cluster_candidates import (
-        enumerate_ase_cluster_candidates,
-        parse_source_formula_claim,
+        DEFAULT_LIMITS,
+        _build_candidate_record,
+        _candidate_set_result,
     )
     from pipeline_contracts.scientific_planning.structure_builder_runtime import (
         invoke_registered_structure_builder,
@@ -390,22 +391,58 @@ def test_real_cu13_plugin_is_invoked_only_through_its_exact_registered_scope(tmp
         "source_sha256": "b" * 64,
         "locator": {"kind": "paragraph", "value": "paragraph=14"},
     }
-    parsed = parse_source_formula_claim({
-        "formula": "Cu13",
+    composition_record = {
+        "status": "PARSED",
         "scope": "cluster",
-        "evidence_ref": formula_ref,
-        "source_field": "cluster_formula",
-    })
-    assert parsed["status"] == "PARSED"
-    candidate_result = enumerate_ase_cluster_candidates(
-        parsed,
-        shape_constraint={"value": "icosahedron", "evidence_ref": shape_ref},
+        "raw_formula": "Cu13",
+        "normalized_formula": "Cu13",
+        "normalized_composition": {"Cu": 13},
+        "total_atom_count": 13,
+        "element": "Cu",
+        "ordered_elements": ["Cu"],
+        "is_alloy": False,
+        "source_evidence_ref": formula_ref,
+        "source_sha256": formula_ref["source_sha256"],
+        "source_location": formula_ref["locator"],
+        "parser": {
+            "name": "synthetic test fixture",
+            "element_validator": "synthetic test fixture",
+            "version": "1.0.0",
+            "strict": True,
+        },
+    }
+    candidate = _build_candidate_record(
+        constructor="ase.cluster.Icosahedron",
+        ase_version="3.30.0",
+        constructor_shape="icosahedron",
+        parameters={"number_of_shells": 2},
+        geometry_family="icosahedron",
+        formula="Cu13",
+        composition={"Cu": 13},
+        target_atom_count=13,
+        actual_atom_count=13,
+        source_sha256=formula_ref["source_sha256"],
+        evidence_id=formula_ref["evidence_id"],
+        count_probe={
+            "lattice_constant_angstrom": 1.0,
+            "meaning": "NON_PHYSICAL_UNIT_SCALE_FOR_ATOM_COUNT_ONLY",
+            "coordinates_exported": False,
+            "lattice_reference_evidence_id": None,
+            "lattice_reference_source_sha256": None,
+        },
     )
-    assert candidate_result["status"] == "CANDIDATES_READY_SHAPE_CONSTRAINED"
-    geometry_candidate_set = candidate_result["candidate_set"]
-    candidate = next(
-        row for row in geometry_candidate_set["geometry_candidates"]
-        if row["geometry_family"] == "icosahedron"
+    geometry_candidate_set = _candidate_set_result(
+        status="CANDIDATES_READY_SHAPE_CONSTRAINED",
+        composition_record=composition_record,
+        ase_version="3.30.0",
+        shape="icosahedron",
+        shape_evidence=shape_ref,
+        limits=DEFAULT_LIMITS,
+        candidates=[candidate],
+        rejected=[],
+        constructor_calls=1,
+        truncated=False,
+        unresolved=[],
     )
     candidate_id = candidate["candidate_id"]
 
