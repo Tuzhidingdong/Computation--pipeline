@@ -338,9 +338,12 @@ def invoke_registered_structure_builder(
     declared_hashes = [value.lower() for value in declared_hashes if isinstance(value, str)]
     if not declared_hashes or any(value != actual_sha for value in declared_hashes):
         raise ValueError("Builder output SHA-256 is missing or does not match the exact output bytes")
-    returned_format = str(output_record.get("format_id") or format_id)
-    if returned_format != format_id:
-        raise ValueError("Builder output format does not match the registered output_format declaration")
+    returned_format = output_record.get("format_id")
+    if not isinstance(returned_format, str) or returned_format != format_id:
+        raise ValueError("Builder output_record must declare the exact registered output_format")
+    declared_size = output_record.get("size_bytes")
+    if isinstance(declared_size, bool) or not isinstance(declared_size, int) or declared_size != actual_path.stat().st_size:
+        raise ValueError("Builder output_record.size_bytes does not match the exact output bytes")
     validation = _readback(actual_path, composition)
     plugin_validation = result.get("validation")
     if isinstance(plugin_validation, Mapping) and str(plugin_validation.get("status") or "").upper() in {"FAIL", "FAILED", "ERROR"}:
