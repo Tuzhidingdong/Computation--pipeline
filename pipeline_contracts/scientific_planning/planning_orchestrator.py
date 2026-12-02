@@ -2978,7 +2978,7 @@ def prepare_manifest_model_planning(
             # to be inherited by this one selected target.
             allow_run_scoped_sources=True,
         )
-    except (AttributeError, KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
+    except Exception as exc:
         # Keep the original Planner result intact while reporting the exact
         # technical integration blocker. Do not turn service failures into questions.
         information_gap_result = {
