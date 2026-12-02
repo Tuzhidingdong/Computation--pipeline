@@ -397,6 +397,14 @@ def main(argv=None):
     p.add_argument("--input-file",action="append",required=True)
     p.add_argument("--store-root",required=True); p.add_argument("--project-id",required=True)
     p.add_argument("--run-id",required=True); p.add_argument("--imported-by",required=True)
+    p=user_sub.add_parser("preflight", help="read-only diagnostics for local prerequisites and the selected remote CP2K runtime")
+    p.add_argument("--runtime-config",required=True)
+    p.add_argument("--backend",choices=["ucas","beilong"],required=True)
+    p.add_argument("--resource-profile",required=True)
+    p.add_argument("--cp2k-version",required=True)
+    p.add_argument("--data-analysis-source-root")
+    p.add_argument("--data-analysis-project-root")
+    p.add_argument("--output")
     p=user_sub.add_parser("validate", help="parse and validate all decks against the actual selected CP2K/HPC runtime")
     p.add_argument("--package",required=True); p.add_argument("--runtime-config",required=True)
     p.add_argument("--backend",choices=["ucas","beilong"],required=True)
@@ -707,6 +715,26 @@ def main(argv=None):
                 "resources": {"profile": args.resource_profile},
             }
             return runtime
+
+        if args.user_action == "preflight":
+            from .user_supplied_preflight import diagnose_user_supplied_runtime
+            report = diagnose_user_supplied_runtime(
+                args.runtime_config,
+                backend_id=args.backend,
+                resource_profile=args.resource_profile,
+                cp2k_version=args.cp2k_version,
+                data_analysis_source_root=args.data_analysis_source_root,
+                data_analysis_project_root=args.data_analysis_project_root,
+            )
+            if args.output:
+                output = Path(args.output).expanduser().resolve()
+                output.parent.mkdir(parents=True, exist_ok=True)
+                output.write_text(
+                    json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2) + "\\n",
+                    encoding="utf-8",
+                )
+            _emit_json(report)
+            return 0 if report["status"] == "READY_FOR_VALIDATE" else 2
 
         if args.user_action == "import":
             package = UserSuppliedPackage.import_package(

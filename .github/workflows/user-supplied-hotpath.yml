@@ -1,0 +1,75 @@
+name: USER_SUPPLIED hot-path acceptance
+
+on:
+  pull_request:
+    paths:
+      - "pipeline_contracts/**"
+      - "tests/test_user_supplied.py"
+      - "tests/test_user_supplied_preflight.py"
+      - "tests/test_hpc_runtime.py"
+      - "tests/test_calculation_input_backend.py"
+      - "tests/model_plugins/structure/test_user_supplied_structure_generic.py"
+      - "requirements-finite-cluster-modelrecipe.txt"
+      - ".github/workflows/user-supplied-hotpath.yml"
+  push:
+    branches:
+      - "agent-b/**"
+    paths:
+      - "pipeline_contracts/**"
+      - "tests/test_user_supplied.py"
+      - "tests/test_user_supplied_preflight.py"
+      - "tests/test_hpc_runtime.py"
+      - "tests/test_calculation_input_backend.py"
+      - "tests/model_plugins/structure/test_user_supplied_structure_generic.py"
+      - "requirements-finite-cluster-modelrecipe.txt"
+      - ".github/workflows/user-supplied-hotpath.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  linux-focused:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install focused test dependencies
+        run: python -m pip install pytest -r requirements-finite-cluster-modelrecipe.txt
+      - name: Run USER_SUPPLIED hot-path contract tests
+        run: >-
+          python -m pytest -q
+          tests/test_user_supplied.py
+          tests/test_user_supplied_preflight.py
+          tests/test_hpc_runtime.py
+          tests/test_calculation_input_backend.py
+          tests/model_plugins/structure/test_user_supplied_structure_generic.py
+      - name: Report private Data_analysis API acceptance separately
+        env:
+          PIPELINE_DATA_ANALYSIS_SOURCE_ROOT: ""
+        run: |
+          echo "::notice::The real Data_analysis Artifact API test requires the clean private checkout at the pinned PR #11 revision. Hosted CI does not receive that private checkout; a skip here is explicit and is not replaced by a mock PASS."
+          python -m pytest -q tests/integration/test_data_analysis_pr11_artifact_chain.py
+      - name: Compile focused modules and tests
+        run: python -m compileall -q pipeline_contracts tests
+
+  windows-focused:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install focused test dependencies
+        run: python -m pip install pytest -r requirements-finite-cluster-modelrecipe.txt
+      - name: Run native Windows USER_SUPPLIED hot-path regressions
+        run: >-
+          python -m pytest -q
+          tests/test_user_supplied.py
+          tests/test_user_supplied_preflight.py
+          tests/test_hpc_runtime.py
+          tests/test_calculation_input_backend.py
+          tests/model_plugins/structure/test_user_supplied_structure_generic.py
+      - name: Compile focused modules and tests
+        run: python -m compileall -q pipeline_contracts tests

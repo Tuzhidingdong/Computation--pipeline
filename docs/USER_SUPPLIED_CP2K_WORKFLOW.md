@@ -1,111 +1,199 @@
 # USER_SUPPLIED structure and CP2K input workflow
 
-## Scope
+## Scope and trust boundaries
 
-This route is parallel to the Pipeline-generated CalculationPlan route. It accepts a user-authored structure, one or more original CP2K .inp files, and their referenced dependencies. It does not synthesize CandidateSets, ModelRecipes, Owner DecisionRecords, Model Approvals or Model Freezes.
+This route accepts one existing structure, one or more user-authored CP2K `.inp` decks, and their referenced dependencies. It uses the existing Calculation/Workflow/CP2K-HPC executor; it does not require generated Builder/Planner/ProjectPipeline work first.
 
-The package has three distinct states of trust:
+The package has three separate states:
 
-1. **Technical provenance and validation**: original bytes, source/project/run metadata, SHA-256, parsed parameters, dependency closure, structure comparison, local parser diagnostics and the exact target CP2K executable identity. This is not scientific review.
-2. **User execution authorization**: an explicit confirmation over the package digest, per-case deck and dependency digests, structure digest, target CP2K version and executable path/SHA, backend and resource profile, and the runtime configuration digest. The local process principal is recorded as unverified environment identity, not a cryptographically authenticated owner.
-3. **Scientific review**: remains NOT_ASSESSED / NOT_CLAIMED. A syntax check or successful scheduler execution is not scientific approval.
+1. **Technical provenance and validation**: original bytes, package/deck/dependency SHA-256, CP2K syntax, dependency closure, geometry consistency and exact target executable evidence. This is not scientific review.
+2. **Execution authorization**: an explicit confirmation bound to the exact package, report, structure, every deck/dependency, same-Run target, backend/resource profile and runtime configuration.
+3. **Scientific review**: remains `NOT_ASSESSED` / `NOT_CLAIMED`. Parser success and scheduler execution are not scientific approval.
 
-The bytes of every imported file are copied unchanged. Revisions must be imported as a new package and confirmed again. A package is ready only when every included deck is technically ready.
+Import copies the source bytes unchanged. To change a structure, deck or dependency, create a new package and confirm it again. Each input deck remains a separate calculation case and Workflow task.
 
-## CLI sequence
+## Windows quick start
 
-Run from the Pipeline checkout with the project's Python environment. Use your real structure and input paths; the examples below are placeholders.
+Run these commands in PowerShell from a clean Pipeline checkout with its project Python environment activated. Every value in angle brackets is an operator-supplied placeholder; do not infer a Project ID, Run ID, target ID, CP2K version, backend or resource profile.
 
-### 1. Import the package
+```powershell
+$ErrorActionPreference = "Stop"
 
-~~~powershell
-python -m pipeline_contracts.cli user-supplied import --source-root "$env:USER_SOURCE_ROOT" --structure-file "$env:USER_STRUCTURE_FILE" --input-file "$env:USER_INPUT_DECK_ALPHA" --input-file "$env:USER_INPUT_DECK_BETA" --input-file "$env:USER_INPUT_DECK_GAMMA" --store-root "$env:USER_PACKAGE_STORE" --project-id "$env:PROJECT_ID" --run-id "$env:PROJECT_RUN_ID" --imported-by "$env:CURRENT_USER"
-~~~
+# Pipeline checkout and local-only paths
+$PipelineRoot = "<PATH_TO_Computation--pipeline_CHECKOUT>"
+$RuntimeConfig = "<PATH_TO_EXISTING_DATA_ANALYSIS_PROJECT>\\.pipeline\\runtime.local.json"
+$PackageStore = "<LOCAL_USER_SUPPLIED_PACKAGE_STORE>"
+$StructureCustodyRoot = "<LOCAL_IMMUTABLE_STRUCTURE_CUSTODY_ROOT>"
+$WorkflowStateDb = "<LOCAL_WORKFLOW_STATE_DB>"
 
-The import output returns the immutable package_path and package_digest. The --input-file option is repeatable; each selected deck becomes its own independent calculation case. The import does not submit work.
+# Source package: all paths below are relative to this directory
+$SourceRoot = "<DIRECTORY_CONTAINING_STRUCTURE_AND_DECKS>"
+$StructureRelativePath = "<RELATIVE_STRUCTURE_PATH>"
+$Decks = @(
+    "<RELATIVE_PATH_TO_ONE_USER_AUTHORED_DECK.inp>"
+    # For multiple independent calculations, add more deck paths:
+    # "<RELATIVE_PATH_TO_SECOND_USER_AUTHORED_DECK.inp>"
+)
 
-### 2. Validate against the actual target backend
+# Exact identifiers from the existing Data_analysis Project Run/Manifest
+$ProjectId = "<PROJECT_ID_FROM_RUN_MANIFEST>"
+$ProjectRunId = "<EXACT_EXISTING_PROJECT_RUN_ID>"
+$StructureTargetId = "<EXACT_STRUCTURE_TARGET_ID_IN_THE_SAME_RUN>"
 
-~~~powershell
-python -m pipeline_contracts.cli user-supplied validate --package "$env:USER_SUPPLIED_PACKAGE_DIR" --runtime-config "$env:RUNTIME_CONFIG" --backend "$env:BACKEND_ID" --resource-profile "$env:RESOURCE_PROFILE" --cp2k-version "$env:TARGET_CP2K_VERSION" --structure-target-id "$env:STRUCTURE_TARGET_ID" --output "$env:USER_SUPPLIED_REPORT"
-~~~
+# Exact runtime choices already configured in runtime.local.json
+$Backend = "<ucas_OR_beilong>"
+$ResourceProfile = "<EXISTING_RESOURCE_PROFILE_NAME>"
+$TargetCp2kVersion = "<EXACT_CP2K_VERSION_ON_THE_SELECTED_REMOTE_MODULE>"
+$DataAnalysisSourceRoot = "<CLEAN_PINNED_Data_analysis_CHECKOUT>"
+$DataAnalysisProjectRoot = "<EXISTING_Data_analysis_PROJECT_WORKSPACE>"
+$CurrentUser = if ($env:USERDOMAIN) { "$env:USERDOMAIN\\$env:USERNAME" } else { $env:USERNAME }
 
-The runtime config must provide the selected backend and resource profile, a chem-scitoolkit checkout containing the existing CP2K input/output validators, the pinned Data_analysis project workspace, and the backend's existing Skill/SSH configuration. The structure target ID is the exact target in the same Project Run; it is included in the technical report and later user authorization, not guessed from a deck filename.
+Push-Location $PipelineRoot
+try {
+    # 0. Read-only environment check. It may use SSH to inspect the selected
+    #    module/CP2K version, but it never stages inputs or submits a job.
+    python -m pipeline_contracts.cli user-supplied preflight `
+        --runtime-config $RuntimeConfig `
+        --backend $Backend `
+        --resource-profile $ResourceProfile `
+        --cp2k-version $TargetCp2kVersion `
+        --data-analysis-source-root $DataAnalysisSourceRoot `
+        --data-analysis-project-root $DataAnalysisProjectRoot `
+        --output "<LOCAL_PREFLIGHT_REPORT.json>"
+    if ($LASTEXITCODE -ne 0) { throw "USER_SUPPLIED preflight is blocked; read its JSON report." }
 
-For each deck, validation checks:
+    # 1. Import exact source bytes. Repeating --input-file creates separate cases.
+    $ImportArgs = @(
+        "-m", "pipeline_contracts.cli", "user-supplied", "import",
+        "--source-root", $SourceRoot,
+        "--structure-file", $StructureRelativePath,
+        "--store-root", $PackageStore,
+        "--project-id", $ProjectId,
+        "--run-id", $ProjectRunId,
+        "--imported-by", $CurrentUser
+    )
+    foreach ($Deck in $Decks) { $ImportArgs += @("--input-file", $Deck) }
+    $ImportJson = & python @ImportArgs
+    if ($LASTEXITCODE -ne 0) { throw "USER_SUPPLIED import failed." }
+    $Imported = $ImportJson | ConvertFrom-Json
+    $Package = $Imported.package_path
+    if (-not $Package) { throw "Import did not return package_path." }
 
-- CP2K section syntax and required RUN_TYPE;
-- include, external-coordinate, basis and potential references, with traversal/symlink/ambiguity rejection and a SHA-bound dependency closure;
-- imported structure readability and a same-Run geometry comparison: element/order must match; periodic inputs require exact source coordinates and cell; non-periodic inputs may use one pure rigid translation of all coordinates and a different finite execution box only when every deck coordinate is inside that box. The translation vector and cell relation are written into the report and preserved in each Workflow handoff; internal coordinate changes, rotation, scaling, reordering, PBC changes and cell escape are blocked;
-- required BASIS/POTENTIAL element and method tokens;
-- local chem-scitoolkit/cp2klint input diagnostics;
-- the actual selected target CP2K module and binary version, binary path/SHA-256, and the target executable's parser-only CP2K --check -i deck result.
+    # 2. Validate the complete package against the actual target runtime.
+    #    This is a parser/preflight step, not a calculation submission.
+    $ReportPath = "<LOCAL_VALIDATION_REPORT.json>"
+    python -m pipeline_contracts.cli user-supplied validate `
+        --package $Package `
+        --runtime-config $RuntimeConfig `
+        --backend $Backend `
+        --resource-profile $ResourceProfile `
+        --cp2k-version $TargetCp2kVersion `
+        --structure-target-id $StructureTargetId `
+        --output $ReportPath
+    if ($LASTEXITCODE -ne 0) { throw "Validation is BLOCKED; inspect each case/stage/blocker before continuing." }
+    $Report = Get-Content -Raw $ReportPath | ConvertFrom-Json
+    if ($Report.status -ne "READY_FOR_USER_CONFIRMATION") { throw "Package is not ready for confirmation." }
 
-The target parser check uploads only the immutable input package to a temporary directory under the configured remote workspace, executes CP2K's syntax-check mode (not --run, sbatch or DFT), then removes that temporary directory. It is an SSH/SCP interaction with the target machine, but it does not submit a calculation job. An input deck containing the comment marker PREVIEW_NOT_FOR_EXECUTION is explicitly blocked from execution authorization even when cp2klint and CP2K --check pass; create a separately reviewed new input package rather than deleting that marker from the old preview file.
+    # 3. Explicitly authorize the exact package/report/runtime after reviewing
+    #    every deck, dependency digest, geometry comparison and target identity.
+    $ConfirmJson = & python -m pipeline_contracts.cli user-supplied confirm `
+        --package $Package `
+        --report $ReportPath `
+        --runtime-config $RuntimeConfig `
+        --backend $Backend `
+        --resource-profile $ResourceProfile `
+        --actor $CurrentUser `
+        --confirm-exact-package
+    if ($LASTEXITCODE -ne 0) { throw "Exact-package confirmation failed." }
+    $Authorization = ($ConfirmJson | ConvertFrom-Json).authorization
+    if (-not $Authorization) { throw "Confirmation did not return an authorization path." }
 
-A parser PASS means only that the target executable parsed the input. CP2K explicitly states that this does not guarantee that the input is meaningful or will run successfully. A technical blocker prevents authorization and submission; it is not silently downgraded.
+    # 4. REAL SUBMISSION: run this final command only after reviewing the exact
+    #    report and choosing to start the real CP2K/HPC jobs.
+    python -m pipeline_contracts.cli user-supplied run `
+        --package $Package `
+        --report $ReportPath `
+        --authorization $Authorization `
+        --runtime-config $RuntimeConfig `
+        --backend $Backend `
+        --resource-profile $ResourceProfile `
+        --data-analysis-source-root $DataAnalysisSourceRoot `
+        --data-analysis-project-root $DataAnalysisProjectRoot `
+        --structure-custody-root $StructureCustodyRoot `
+        --state-db $WorkflowStateDb `
+        --authorize-submit
+    if ($LASTEXITCODE -ne 0) { throw "Workflow did not reach a successful submission/recovery state; inspect its Workflow Run." }
+}
+finally {
+    Pop-Location
+}
+```
 
-### 3. Confirm the exact package
+For a one-deck first run, leave exactly one entry in `$Decks`. For a multi-deck run, add every user-authored `.inp` file to the array. The CLI creates one independent Calculation/Workflow task per deck; it does not select, merge or infer a preferred deck.
 
-Review the complete JSON report, every case's key_parameters, dependency list and SHA-256 values, structure fingerprint, target executable identity, and blockers. If the report is READY_FOR_USER_CONFIRMATION, confirm it:
+## What each step proves
 
-~~~powershell
-python -m pipeline_contracts.cli user-supplied confirm --package "$env:USER_SUPPLIED_PACKAGE_DIR" --report "$env:USER_SUPPLIED_REPORT" --runtime-config "$env:RUNTIME_CONFIG" --backend "$env:BACKEND_ID" --resource-profile "$env:RESOURCE_PROFILE" --actor "$env:CURRENT_USER" --confirm-exact-package
-~~~
+### 0. `user-supplied preflight`
 
-This records an execution authorization scoped to the report and runtime. It is not an Owner DecisionRecord, Model Approval or scientific Freeze. Editing the structure, a deck, an include/basis/potential dependency, the target CP2K executable, backend/resource selection or runtime configuration invalidates the authorization.
+The command emits a JSON diagnostic report with checks categorized as `LOCAL_PREREQUISITE`. It checks:
 
-### 4. Explicitly submit the authorized cases
+- runtime config exists, parses and has the expected schema;
+- ASE and the existing chem-scitoolkit CP2K input/output validators are available;
+- local `cp2klint` is on PATH;
+- the pinned Data_analysis checkout and Artifact API are available, clean and at the required revision;
+- the configured Data_analysis project workspace and local BASIS/POTENTIAL files exist;
+- the selected backend/resource profile, SSH/SCP executables, Skill paths and local project root are usable;
+- the selected remote host can load the configured CP2K module, find scheduler commands and the target CP2K executable, and report the requested exact version.
 
-Submission is a separate command and requires the affirmative --authorize-submit flag:
+The remote check is read-only. It does not transfer a package, register Artifacts, create a Workflow or submit a scheduler job. `READY_FOR_VALIDATE` means environment prerequisites passed; it does not mean the user's scientific input is valid.
 
-~~~powershell
-python -m pipeline_contracts.cli user-supplied run --package "$env:USER_SUPPLIED_PACKAGE_DIR" --report "$env:USER_SUPPLIED_REPORT" --authorization "$env:USER_SUPPLIED_AUTHORIZATION" --runtime-config "$env:RUNTIME_CONFIG" --backend "$env:BACKEND_ID" --resource-profile "$env:RESOURCE_PROFILE" --data-analysis-source-root "$env:DATA_ANALYSIS_SOURCE_ROOT" --data-analysis-project-root "$env:DATA_ANALYSIS_PROJECT_ROOT" --structure-custody-root "$env:STRUCTURE_CUSTODY_ROOT" --authorize-submit
-~~~
+### 1. `user-supplied import`
 
-The command passes the package structure through PR #250's StructureInput → immutable StructureArtifact → validation report → exact Run/target binding path, then calls PR #258's StructureDataAnalysisArtifactRegistrar. That canonical bridge registers the original structure bytes through the existing Data_analysis API, verifies the independent read-back, and returns the four-field DataAnalysisArtifact ObjectRef. The #245 package code does not create a second structure Artifact or bridge. CP2K decks and their dependencies are separately registered as original Data_analysis inputs with explicit package/case relationships. The Workflow tasks carry the canonical ObjectRef plus the source StructureArtifact ID and bridge provenance, and use the existing real CP2K/HPC adapter. Repeating the same package and authorization reuses the same Workflow Run; it does not create a second batch of submissions. A newly confirmed authorization has a different digest and can create a new run.
+`--input-file` is repeatable. Import preserves the exact original bytes and SHA-256 values for the structure, every deck and all files discovered in the dependency closure. Import does not submit work.
 
-For each deck, the workflow preserves the source marker, package/case/deck/dependency digests, Artifact IDs, target CP2K version, backend and resource profile. Existing Workflow locking, durable submission intent, Job ID recovery, selective output retrieval, SHA checks, output validation and infrastructure failure states remain active.
+### 2. `user-supplied validate`
 
-### 5. Resume an existing Workflow Run
+The validation JSON reports per-deck stages and blockers. It checks CP2K section syntax and required RUN_TYPE; recursive include, coordinate, BASIS and POTENTIAL dependencies; symlink/traversal/ambiguity and missing references; original-byte digests; explicit KIND definitions; structure/deck element order, coordinates, periodicity and cell consistency; the local chem-scitoolkit validator; the selected remote CP2K version and parser-only `CP2K --check -i` result.
 
-~~~powershell
-python -m pipeline_contracts.cli user-supplied resume "$env:WORKFLOW_RUN_ID" --runtime-config "$env:RUNTIME_CONFIG" --backend "$env:BACKEND_ID" --resource-profile "$env:RESOURCE_PROFILE" --data-analysis-source-root "$env:DATA_ANALYSIS_SOURCE_ROOT" --data-analysis-project-root "$env:DATA_ANALYSIS_PROJECT_ROOT" --state-db "$env:WORKFLOW_STATE_DB" --authorize-submit
-~~~
+A missing/ambiguous include, mismatched geometry/cell, `PREVIEW_NOT_FOR_EXECUTION`, unsupported RUN_TYPE or changed package byte is an input/package blocker. Missing modules, validators, SSH/backend setup, Data_analysis API or runtime files are environment prerequisites; resolve those from the preflight report rather than editing scientific input to work around them.
 
-Resume revalidates the persisted package, authorization, report, exact Artifact bytes, runtime configuration and target CP2K executable identity. It queries/reuses a known Job ID and does not blindly resubmit an unresolved submission intent.
+A parser PASS is technical evidence only. The historical preview decks remain blocked and must not have the preview marker removed.
 
+### 3. `user-supplied confirm`
 
+Confirmation is a separate affirmative action over the exact validation report and runtime configuration. Any changed structure, deck, dependency, target executable/version, Run/target, backend/resource selection or runtime config invalidates the confirmation.
 
-## Windows acceptance handoff (synthetic-only)
+### 4. `user-supplied run --authorize-submit`
 
-Run the contract suite on a native Windows checkout with the same Python environment used by the Pipeline. The CI fixtures use synthetic structure labels, neutral deck names and temporary directories; they do not represent a scientific system.
+This is the only command in the sequence that can create/continue the real Workflow and submit the authorized cases. It rechecks the package and authorization, uses the canonical StructureArtifact/Data_analysis bridge, creates one stable task per deck and calls the existing CP2K/HPC adapter. CI uses synthetic fixtures and fake executors only.
 
-~~~powershell
-python -m compileall -q pipeline_contracts
-python -m pytest -q tests/test_user_supplied.py tests/test_hpc_runtime.py tests/test_calculation_input_backend.py tests/model_plugins/structure/test_user_supplied_structure_generic.py
-~~~
+### 5. Resume
 
-For a manual path acceptance, create a temporary source folder whose path includes Unicode characters and spaces. Place one valid structure file, at least two independent input decks, and each deck's referenced dependency files under that source root. Import using absolute paths to files beneath the source root, then inspect the immutable package manifest and verify each copied size and SHA-256. Repeat with an external file outside the root and a symlinked dependency; both must be blocked without importing the escaped bytes.
+Use the Workflow Run ID returned by the real run:
 
-The importer accepts a caller's own supported structure and input files. Do not copy CI fixture values into a real Project Run. Use the exact Project ID, Project Run ID, target ID and runtime selected by the user; the technical validator must not infer missing scientific facts.
+```powershell
+python -m pipeline_contracts.cli user-supplied resume "<WORKFLOW_RUN_ID>" `
+    --runtime-config $RuntimeConfig `
+    --backend $Backend `
+    --resource-profile $ResourceProfile `
+    --data-analysis-source-root $DataAnalysisSourceRoot `
+    --data-analysis-project-root $DataAnalysisProjectRoot `
+    --state-db $WorkflowStateDb `
+    --authorize-submit
+```
 
-## Integration boundaries and remaining runtime requirements
+Resume verifies the persisted package, authorization, target and runtime, reuses known scheduler Job IDs and refuses to blindly duplicate an unresolved submission.
 
-The canonical Structure intake preserves the original source bytes in immutable StructureArtifact custody and binds the validation report to one Project/Run/target. The Data_analysis bridge registers those original bytes through the existing Data_analysis API and verifies the independent read-back before returning a DataAnalysisArtifact ObjectRef. Decks and their dependency closures continue to be registered as original Data_analysis inputs; CalculationInput is a neutral, read-only projection of the already-registered deck Artifact, not a second custody system.
+## Safety and integration boundaries
 
-The ProjectAdapter, ModelRecipe planner/clarification loop and Builder registry remain separate contracts. USER_SUPPLIED execution does not require a Builder or scientific Owner approval; PIPELINE_GENERATED execution must continue through its existing plan, validation, review and analysis gates. The USER_SUPPLIED direct-execution marker on a task is never sufficient by itself: the persisted plan, package digest, authorization digest and handoff digest must agree.
+- Technical validation, explicit user execution authorization and scientific approval remain separate.
+- No CandidateSet, Builder, ModelRecipe, Owner DecisionRecord, Model Approval or Freeze is fabricated or required for a valid USER_SUPPLIED package.
+- No automatic structure generation or unrelated Planner/ProjectPipeline work is a prerequisite for this path.
+- No scientific parameters are inferred, rewritten, rescaled or translated in the user's files.
+- No real DFT/CP2K/HPC job is run in GitHub Actions.
+- The canonical Structure intake and Data_analysis Artifact API are reused; no parallel Artifact registry is introduced.
+- If the private Data_analysis checkout is unavailable in hosted CI, its real-API acceptance remains explicitly skipped/opt-in. Synthetic contract tests do not claim the private API passed.
 
-No real scheduler submission is performed by the contract tests. A real run still requires an explicitly selected backend/resource profile, a locally available Data_analysis integration, valid Structure custody paths, actual target CP2K executable/version evidence, a valid unexpired authorization and the explicit --authorize-submit flag.
+## Focused acceptance
 
-## Supported execution operations and deliberate blockers
-
-The first adapter mapping remains explicit: RUN_TYPE GEO_OPT maps to the existing cp2k.geo_opt executor and RUN_TYPE ENERGY maps to cp2k.energy. Other CP2K run types are parsed and reported but remain blocked until an existing execution adapter is deliberately registered. The package importer does not rewrite unsupported input to a different operation.
-
-Each deck retains its own exact dependency closure, including include, coordinate, BASIS and POTENTIAL files. Different cases may use different dependency paths and file hashes; each Workflow task stages and verifies only that case's confirmed dependency closure while sharing the canonical structure ObjectRef. No deck is ranked, selected or discarded automatically.
-
-## Tests and limitations
-
-The suite uses synthetic files and an injected sandbox executor; it does not invoke CP2K, Data_analysis's private workspace or a real HPC job. Live validation is target-specific and performs a read-only CP2K parser check. The live run command is the only stage that submits a calculation, and its explicit --authorize-submit flag is required.
-
-A successful CP2K parser check is not a guarantee of SCF convergence, geometry convergence, physical meaningfulness, reproducibility or scientific approval.
+The dedicated USER_SUPPLIED hot-path workflow runs the focused USER_SUPPLIED, CalculationInput, Structure intake and Workflow/HPC tests on Linux and native Windows, then compiles `pipeline_contracts` and `tests`. Unrelated repository-wide pytest failures are reported separately and do not replace this focused acceptance.
