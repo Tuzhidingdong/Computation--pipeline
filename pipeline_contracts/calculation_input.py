@@ -306,7 +306,7 @@ def calculation_input_from_user_supplied_handoff(
             },
         ),
         run_id=str(handoff["project_run_id"]),
-        target_id=str(handoff["case_id"]),
+        target_id=str(handoff["structure_target_id"]),
         backend_id=str(input_backend_id),
         format_id=str(format_id),
         source=source,
