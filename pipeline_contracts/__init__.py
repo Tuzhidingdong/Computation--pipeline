@@ -15,6 +15,10 @@ from .project_lifecycle import ProjectLifecycle
 from .real_adapters import RealCSTAdapter, RealDataAnalysisAdapter, load_data_analysis_api
 from .runner import CSTValidationSpec, PipelineRunner, PipelineStageResult, PipelineTaskManifest, PipelineTaskResult
 from .workflow import ExecutionResult, MockCP2KWorkflowAdapter, WorkflowController, WorkflowStore
+from .project_result_intake import (
+    RESULT_INTAKE_CONTRACT_ID, RESULT_INTAKE_CONTRACT_VERSION,
+    ProjectResultIntakeRequest, ProjectResultIntakeReceipt, ProjectResultIntakeService,
+)
 
 __all__ = [
     "CSTAdapter", "DataAnalysisAdapter", "HpcAdapter",
@@ -30,4 +34,6 @@ __all__ = [
     "compile_docx", "write_manifest",
     "JOB_ANALYSIS_CONTRACT_ID", "JOB_ANALYSIS_CONTRACT_VERSION",
     "build_job_analysis_request", "validate_job_analysis_response",
+    "RESULT_INTAKE_CONTRACT_ID", "RESULT_INTAKE_CONTRACT_VERSION",
+    "ProjectResultIntakeRequest", "ProjectResultIntakeReceipt", "ProjectResultIntakeService",
 ]
