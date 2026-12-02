@@ -792,7 +792,8 @@ def build_selected_finite_cluster_candidate(
                 dtype=str,
             ),
         )
-        write(str(metadata_tmp), atoms, format="extxyz")
+        with metadata_tmp.open("w", encoding="utf-8", newline="\n") as stream:
+            write(stream, atoms, format="extxyz")
         metadata_tmp.replace(target)
     except Exception as exc:
         target.unlink(missing_ok=True)
