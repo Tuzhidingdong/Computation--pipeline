@@ -331,7 +331,11 @@ class WorkflowController:
                         self.store.attempt_finish(rid,tid,aid,"FAILED_PERMANENT",result.job_id,result.diagnostics)
                         self.store.set_run_status(rid,"FAILED"); return "FAILED"
                     self.store.update_task(rid,tid,"POSTPROCESSING",job_id=result.job_id,result=payload,merge_result=True)
-                    if task.get("execution_input_mode") == "USER_SUPPLIED":
+                    if (
+                        task.get("execution_input_mode") == "USER_SUPPLIED"
+                        and user_handoff is not None
+                        and getattr(plan, "metadata", {}).get("source_kind") == "USER_SUPPLIED"
+                    ):
                         # Each user-authored deck is a standalone calculation case.
                         # Do not expand a GEO_OPT -> ENERGY DAG or create Data_analysis
                         # scientific Evidence merely because the executable completed.
