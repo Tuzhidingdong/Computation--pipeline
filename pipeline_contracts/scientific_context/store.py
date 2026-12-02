@@ -577,6 +577,7 @@ class ScientificContextStore:
                 "trust_level": trust,
                 "confirmation_status": confirmation,
                 "dependencies": deps,
+                "dependency_summary": dependency_summary,
                 "created_by": actor_id,
                 "generated_by": generated_by,
                 "stage": stage,
