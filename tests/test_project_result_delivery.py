@@ -270,7 +270,7 @@ def test_identical_retry_reuses_only_after_registry_and_byte_readback(tmp_path):
 
 def test_tampered_analysis_artifact_bytes_fail_closed(tmp_path):
     root, api, request = _case(tmp_path)
-    (root / "data" / "original_received" / "SOURCE-001.dat").write_bytes(b"tampered\n")
+    (root / "data" / "original_received" / "SOURCE-001.dat").write_bytes(b"x" * len(b"synthetic source bytes\n"))
 
     result = deliver_project_result(request, data_analysis_api=api, project_root=root)
 
