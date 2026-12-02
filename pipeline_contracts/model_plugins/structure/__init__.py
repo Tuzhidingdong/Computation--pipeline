@@ -30,6 +30,10 @@ from .user_supplied_structure import (
     bind_user_supplied_structure, import_user_supplied_structure,
     intake_validate_and_bind_structure, validate_structure_artifact,
 )
+from .data_analysis_artifact_bridge import (
+    StructureArtifactBridgeError, StructureDataAnalysisArtifactRegistrar,
+    make_structure_artifact_registrar,
+)
 
 __all__ = [
     "OperationDescriptorNotFound", "list_operation_descriptors", "load_operation_descriptor",
@@ -37,6 +41,7 @@ __all__ = [
     "build_selected_finite_cluster_candidate", "validate_selected_finite_cluster_candidate_readback",
     "CoordinationComplexBuildResult", "CoordinationComplexInputError", "CoordinationComplexRecipe",
     "StructureArtifact", "StructureInput", "StructureInputError",
+    "StructureArtifactBridgeError", "StructureDataAnalysisArtifactRegistrar", "make_structure_artifact_registrar",
     "StructurePluginRegistry", "STRUCTURE_PLUGIN_REGISTRY",
     "bind_user_supplied_structure", "import_user_supplied_structure",
     "intake_validate_and_bind_structure", "validate_structure_artifact",

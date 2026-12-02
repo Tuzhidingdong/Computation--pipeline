@@ -1,0 +1,95 @@
+name: Issue 256 Structure to Data_analysis Artifact bridge
+
+on:
+  pull_request:
+    paths:
+      - "pipeline_contracts/model_plugins/structure/data_analysis_artifact_bridge.py"
+      - "pipeline_contracts/model_plugins/structure/__init__.py"
+      - "tests/model_plugins/structure/test_data_analysis_artifact_bridge.py"
+      - "docs/architecture/STRUCTURE_TO_DATA_ANALYSIS_ARTIFACT_BRIDGE_1_0.md"
+      - ".github/workflows/issue256-structure-data-analysis-bridge.yml"
+  push:
+    branches:
+      - "feat/issue256-structure-data-analysis-bridge-20261202"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout pinned Data_analysis API
+        uses: actions/checkout@v4
+        with:
+          repository: Tuzhidingdong/Data_analysis
+          ref: 1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11
+          path: external/Data_analysis
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install focused dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "ase==3.30.0" "pytest>=8.0"
+      - name: Run bridge tests against the real Data_analysis API
+        env:
+          PIPELINE_DATA_ANALYSIS_SOURCE_ROOT: ${{ github.workspace }}/external/Data_analysis
+        run: |
+          mkdir -p artifacts
+          python -m pytest -q tests/model_plugins/structure/test_data_analysis_artifact_bridge.py --junitxml=artifacts/issue256-linux.xml
+      - name: Compile affected modules
+        if: always()
+        run: |
+          python -m compileall -q pipeline_contracts/model_plugins/structure tests/model_plugins/structure/test_data_analysis_artifact_bridge.py
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: issue256-linux
+          path: artifacts/issue256-linux.xml
+          if-no-files-found: ignore
+
+  native-windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout pinned Data_analysis API
+        uses: actions/checkout@v4
+        with:
+          repository: Tuzhidingdong/Data_analysis
+          ref: 1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11
+          path: external/Data_analysis
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install focused dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "ase==3.30.0" "pytest>=8.0"
+      - name: Run bridge tests against the real Data_analysis API
+        shell: pwsh
+        env:
+          PIPELINE_DATA_ANALYSIS_SOURCE_ROOT: ${{ github.workspace }}/external/Data_analysis
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          python -X utf8=0 -m pytest -q tests/model_plugins/structure/test_data_analysis_artifact_bridge.py --junitxml=artifacts/issue256-windows.xml
+      - name: Compile affected modules
+        if: always()
+        shell: pwsh
+        run: |
+          python -X utf8=0 -m compileall -q pipeline_contracts/model_plugins/structure tests/model_plugins/structure/test_data_analysis_artifact_bridge.py
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: issue256-windows
+          path: artifacts/issue256-windows.xml
+          if-no-files-found: ignore
