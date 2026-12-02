@@ -208,6 +208,32 @@ class _MemoryPipeline:
         return self.output_root / run_id
 
 
+class _SyntheticSemanticRegistry:
+    def __init__(self, transport):
+        self.transport = transport
+
+    def list_available_candidates(self):
+        return [{
+            "provider_id": "synthetic-provider",
+            "model_id": "synthetic-structured-model",
+            "display_name": "Synthetic structured model",
+            "capabilities": ["text", "json_schema"],
+            "credential_profile_ref": "test:synthetic-provider",
+        }]
+
+    def create_transport(self, candidate):
+        return self.transport
+
+
+def _select_synthetic_model(registry, catalog_path):
+    from pipeline_contracts.scientific_planning.semantic_model_selector import resolve_semantic_model
+
+    selection = resolve_semantic_model(provider_registry=registry, catalog_path=catalog_path)
+    assert selection["status"] == "MODEL_SELECTION_REQUIRED", selection
+    assert len(selection["choices"]) == 1
+    return selection["choices"][0]["candidate_id"]
+
+
 def test_start_and_resume_keep_one_run_and_report_independent_missing_gates(tmp_path, monkeypatch):
     for key in (
         "PIPELINE_SEMANTIC_LLM_ENDPOINT",
@@ -272,6 +298,10 @@ def test_start_passes_typed_semantic_context_and_stage_scoped_gaps_to_planner(tm
     def transport(_request):
         seen["transport_calls"] = seen.get("transport_calls", 0) + 1
         return proposal
+
+    registry = _SyntheticSemanticRegistry(transport)
+    catalog_path = tmp_path / "model_candidates.json"
+    selected_candidate_id = _select_synthetic_model(registry, catalog_path)
 
     def profile_resolver(**kwargs):
         profile = {"schema_version": "1.0.0", "planning": {}}
@@ -350,7 +380,8 @@ def test_start_passes_typed_semantic_context_and_stage_scoped_gaps_to_planner(tm
         profile_resolver=profile_resolver,
         information_gap_loop=GapLoop(), context_store=context_store,
         information_gap_policy_adapter=next_step_policy,
-        semantic_transport=transport, planner=planner,
+        provider_registry=registry, model_catalog_path=catalog_path,
+        selected_model_candidate_id=selected_candidate_id, planner=planner,
     )
     assert result["status"] == "WAITING_FOR_NEXT_STEP_INPUT"
     assert result["information_gap"]["pending_questions"][0]["question_id"] == "q-synthetic"
@@ -622,6 +653,10 @@ def test_full_same_run_clarification_answer_and_resume_uses_official_user_answer
         seen["transport_calls"] += 1
         return proposal
 
+    registry = _SyntheticSemanticRegistry(transport)
+    catalog_path = tmp_path / "model_candidates.json"
+    selected_candidate_id = _select_synthetic_model(registry, catalog_path)
+
     profile = {"schema_version": "1.0.0", "project_id": "sample-project"}
     profile_sha = canonical_sha256(profile)
     profile_ref = {
@@ -751,16 +786,35 @@ def test_full_same_run_clarification_answer_and_resume_uses_official_user_answer
             "blockers": [],
         }
 
-    first = start_text_project_run(
+    selection_result = start_text_project_run(
         pipeline, prompt, project_id="sample-project",
         profile_resolver=profile_resolver,
         information_gap_loop=gap_loop, context_store=context_store,
         information_gap_policy_adapter=next_step_policy,
-        semantic_transport=transport, planner=planner,
+        provider_registry=registry, model_catalog_path=catalog_path,
+        planner=planner,
+    )
+    assert selection_result["status"] == "MODEL_SELECTION_REQUIRED", selection_result
+    assert selection_result["project_run_created"] is True
+    assert selection_result["model_selection"]["choices"][0]["candidate_id"] == selected_candidate_id
+    assert seen["transport_calls"] == 0
+    assert seen["planner_calls"] == []
+    run_id = selection_result["project_run_id"]
+
+    first = resume_text_project_run(
+        pipeline, run_id,
+        profile_resolver=profile_resolver,
+        information_gap_loop=gap_loop, context_store=context_store,
+        information_gap_policy_adapter=next_step_policy,
+        provider_registry=registry, model_catalog_path=catalog_path,
+        selected_model_candidate_id=selected_candidate_id, planner=planner,
     )
     assert first["status"] == "WAITING_FOR_NEXT_STEP_INPUT", first.get("blockers")
-    assert first["project_run_created"] is True
-    run_id = first["project_run_id"]
+    assert first["project_run_created"] is False
+    assert first["resumed_same_project_run"] is True
+    assert first["project_run_id"] == run_id
+    assert seen["transport_calls"] == 1
+    assert len(seen["planner_calls"]) == 1
 
     # Simulate #267 submit_answer() writing one immutable #261 USER_ANSWER record.
     planning_input = json.loads(
@@ -816,7 +870,7 @@ def test_full_same_run_clarification_answer_and_resume_uses_official_user_answer
         pipeline, run_id,
         profile_resolver=profile_resolver,
         information_gap_loop=gap_loop, context_store=context_store,
-        semantic_transport=transport, planner=planner,
+        provider_registry=registry, model_catalog_path=catalog_path, planner=planner,
     )
     assert resumed["status"] == "READY_TO_EXECUTE_NEXT_STEP"
     assert resumed["user_answer_context_status"] == "READY"
@@ -880,6 +934,10 @@ def test_planner_decision_required_without_gap_rows_never_becomes_ready_or_asks_
 
     context_store = ContextStore(pipeline.lifecycle.store._db)
 
+    registry = _SyntheticSemanticRegistry(lambda _request: proposal)
+    catalog_path = tmp_path / "model_candidates.json"
+    selected_candidate_id = _select_synthetic_model(registry, catalog_path)
+
     class GapLoop:
         def __init__(self):
             self._db = pipeline.lifecycle.store._db
@@ -897,7 +955,8 @@ def test_planner_decision_required_without_gap_rows_never_becomes_ready_or_asks_
         pipeline, prompt, project_id="sample-project",
         profile_resolver=profile_resolver,
         information_gap_loop=loop, context_store=context_store,
-        semantic_transport=lambda _request: proposal,
+        provider_registry=registry, model_catalog_path=catalog_path,
+        selected_model_candidate_id=selected_candidate_id,
         planner=lambda planning_input, **_kwargs: {
             "status": "DECISION_REQUIRED",
             "evidence_gaps": [],
