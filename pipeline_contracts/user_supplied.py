@@ -693,6 +693,11 @@ class UserSuppliedPackage:
             "resources": (runtime_config.get("execution") or {}).get("resources"),
             "runtime_config_sha256": runtime_digest,
         }
+        report_directory = self.package_path / "validation_reports"
+        report_directory.mkdir(exist_ok=True)
+        report_path = report_directory / (str(report["report_digest"]) + ".json")
+        if not report_path.exists():
+            _atomic_write(report_path, (json.dumps(dict(report), ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8"))
         authorization = {
             "schema_version": SCHEMA_VERSION, "authorization_id": "usa-" + uuid.uuid4().hex,
             "source_kind": SOURCE_KIND, "actor": actor,
@@ -707,6 +712,7 @@ class UserSuppliedPackage:
         path = self.package_path / "authorizations" / (authorization["authorization_id"] + ".json")
         _atomic_write(path, (json.dumps(authorization, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8"))
         authorization["authorization_path"] = str(path)
+        authorization["validation_report_path"] = str(report_path)
         return authorization
 
     def verify_execution_authorization(
@@ -801,6 +807,7 @@ class UserSuppliedPackage:
                 "authorization_digest": authorization["authorization_digest"],
                 "authorization_path": authorization.get("authorization_path"),
                 "validation_report_digest": report["report_digest"],
+                "validation_report_path": authorization.get("validation_report_path"),
                 "runtime_config_sha256": canonical_sha256(runtime_config),
                 "cp2k_version": report["target_cp2k_version"],
                 "backend_id": backend, "resource_profile": resources["profile"],
@@ -827,7 +834,12 @@ class UserSuppliedPackage:
             analysis={"reader_id": "cp2k-output-tools"},
             scientific_question="User-supplied CP2K calculations; scientific interpretation is not assessed by import or execution authorization.",
             metadata={"source_kind": SOURCE_KIND, "package_digest": self.package_digest,
-                      "authorization_digest": authorization["authorization_digest"]},
+                      "package_path": str(self.package_path),
+                      "authorization_digest": authorization["authorization_digest"],
+                      "dependencies": [
+                          {"role": "basis", "path": str(self.package_path / basis["path"]), "sha256": basis["sha256"]},
+                          {"role": "potential", "path": str(self.package_path / potential["path"]), "sha256": potential["sha256"]},
+                      ]},
         )
         return plan, tasks
 
