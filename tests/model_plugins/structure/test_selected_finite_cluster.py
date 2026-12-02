@@ -370,8 +370,9 @@ def test_selected_builder_unicode_path_and_metadata_survive_utf8_round_trip(tmp_
     )
     assert report["status"] == "PASS", report
 
+    from io import StringIO
     from json import loads
-    atoms = read(str(output_path), format="extxyz")
+    atoms = read(StringIO(output_path.read_bytes().decode("utf-8")), format="extxyz")
     embedded = loads(atoms.info["pipeline_finite_cluster_build"])
     assert embedded["scale_parameter"]["evidence_ref"]["locator"]["value"] == (
         "铜13 最近邻距离证据：原始资料第十三行"
