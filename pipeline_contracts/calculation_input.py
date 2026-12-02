@@ -548,7 +548,7 @@ def prepare_calculation_input(
     """
     if not callable(getattr(plan, "require_valid", None)):
         raise CalculationInputError("plan must expose require_valid()")
-    plan.require_valid()
+    plan.require_valid(include_backend_plan=existing_input_path is None)
     backend_id = resolve_plan_backend_id(plan)
     backend = get_calculation_input_backend(backend_id)
     capability = backend.capability
