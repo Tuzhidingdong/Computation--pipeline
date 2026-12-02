@@ -16,10 +16,11 @@ import re
 import shutil
 import socket
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterator, Mapping, Sequence
 
 
 SCHEMA_VERSION = "1.0.0"
@@ -44,6 +45,53 @@ def sha256_file(path: str | Path) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+@contextmanager
+def _user_supplied_registration_lock(project_root: str | Path, package_digest: str) -> Iterator[None]:
+    """Serialize the canonical Structure/Data_analysis registration per package across processes."""
+    if not _SHA256.fullmatch(str(package_digest).lower()):
+        raise UserSuppliedPackageError("USER_SUPPLIED package digest is invalid for registration locking")
+    supplied_root = Path(project_root).expanduser()
+    if supplied_root.is_symlink():
+        raise UserSuppliedPackageError("Data_analysis project root must not be a symlink")
+    root = supplied_root.resolve(strict=True)
+    if not root.is_dir():
+        raise UserSuppliedPackageError("Data_analysis project root must be a directory")
+    pipeline_root = root / ".pipeline"
+    lock_root = pipeline_root / "locks"
+    for directory in (pipeline_root, lock_root):
+        if directory.is_symlink():
+            raise UserSuppliedPackageError("USER_SUPPLIED registration lock directories must not be symlinks")
+        directory.mkdir(parents=True, exist_ok=True)
+    lock_path = lock_root / ("user-supplied-registration-" + package_digest.lower() + ".lock")
+    if lock_path.is_symlink():
+        raise UserSuppliedPackageError("USER_SUPPLIED registration lock file must not be a symlink")
+    with lock_path.open("a+b") as stream:
+        locked = False
+        try:
+            if os.name == "nt":
+                import msvcrt
+                stream.seek(0, os.SEEK_END)
+                if stream.tell() == 0:
+                    stream.write(b"\\0")
+                    stream.flush()
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+            locked = True
+            yield
+        finally:
+            if locked:
+                if os.name == "nt":
+                    import msvcrt
+                    stream.seek(0)
+                    msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
 
 
 def _local_identity_snapshot() -> dict[str, Any]:
@@ -1358,6 +1406,27 @@ class UserSuppliedPackage:
         self._validate_manifest()
 
     def register_package_artifacts(
+        self,
+        *,
+        data_analysis_api: Any,
+        data_analysis_project_root: str | Path,
+        structure_registrar: Any,
+        structure_handoff: Mapping[str, Any],
+        structure_target_id: str,
+        structure_custody_root: str | Path,
+    ) -> UserSuppliedArtifactRegistration:
+        """Serialize StructureArtifact + package file registration for this exact package."""
+        with _user_supplied_registration_lock(data_analysis_project_root, self.package_digest):
+            return self._register_package_artifacts_unlocked(
+                data_analysis_api=data_analysis_api,
+                data_analysis_project_root=data_analysis_project_root,
+                structure_registrar=structure_registrar,
+                structure_handoff=structure_handoff,
+                structure_target_id=structure_target_id,
+                structure_custody_root=structure_custody_root,
+            )
+
+    def _register_package_artifacts_unlocked(
         self,
         *,
         data_analysis_api: Any,
