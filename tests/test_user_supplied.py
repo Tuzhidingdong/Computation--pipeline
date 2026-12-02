@@ -453,6 +453,76 @@ class UserSuppliedPackageTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256(api.paths[structure_id].read_bytes()).hexdigest(),structure_sha)
             self.assertFalse(any("derived" in str(path).lower() for path in api.paths.values()))
 
+    def test_three_cases_may_keep_independent_basis_and_dependency_closures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, structure = self.make_source(root)
+            alternate_basis = source / "basis" / "BASIS_ALTERNATE"
+            alternate_basis.write_text(
+                "Cu DZVP-MOLOPT-SR-GTH-q11\n",encoding="utf-8",
+            )
+            middle = source / "decks" / "M=4.inp"
+            middle.write_text(
+                middle.read_text(encoding="utf-8").replace(
+                    "../basis/BASIS_MOLOPT", "../basis/BASIS_ALTERNATE",
+                ),
+                encoding="utf-8",
+            )
+            package = UserSuppliedPackage.import_package(
+                source,structure_file=structure,
+                input_files=sorted((source/"decks").glob("*.inp")),
+                store_root=root/"packages",project_id="per-case-dependencies",
+                run_id="per-case-run",imported_by="tester",
+            )
+            target={"backend":"ucas","resources":{"profile":"fixture-small"}}
+            runtime={
+                "execution":target,
+                "hpc_backends":{"ucas":{"enabled":True}},
+                "resource_profiles":{"fixture-small":{"nodes":1}},
+            }
+            report=package.validate(
+                cp2k_version="2025.2",linter=self.fake_linter,
+                execution_target=target,structure_target_id="per-case-target",
+            )
+            self.assertEqual(report["status"],"READY_FOR_USER_CONFIRMATION")
+            by_multiplicity={case["multiplicity"]:case for case in report["cases"]}
+            self.assertIn("basis/BASIS_ALTERNATE",{
+                item["path"] for item in by_multiplicity[4]["dependencies"]
+            })
+            self.assertNotIn("basis/BASIS_ALTERNATE",{
+                item["path"] for item in by_multiplicity[2]["dependencies"]
+            })
+            authorization=package.confirm_execution(
+                report,runtime_config=runtime,actor="tester",
+                confirm_exact_package=True,
+            )
+            artifact_ids={package.manifest["structure_path"]:"ART-STRUCTURE"}
+            for index,case in enumerate(report["cases"],start=1):
+                artifact_ids[case["deck_path"]]=f"ART-DECK-{index}"
+                for dependency in case["dependencies"]:
+                    artifact_ids[dependency["path"]]="ART-DEP-"+dependency["sha256"][:12]
+            registration=self.fake_artifact_registration(package,report,artifact_ids)
+            plan,tasks=package.build_workflow(
+                report,authorization,runtime_config=runtime,
+                project_root=root,artifact_registration=registration,
+            )
+            self.assertEqual(len(tasks),3)
+            self.assertEqual(len({task["task_id"] for task in tasks}),3)
+            handoffs={task["stage_id"]:task["user_supplied_input_handoff"]
+                      for task in tasks}
+            self.assertIn("basis/BASIS_ALTERNATE",{
+                item["path"] for item in handoffs["case-002"]["dependencies"]
+            })
+            self.assertNotIn("basis/BASIS_ALTERNATE",{
+                item["path"] for item in handoffs["case-001"]["dependencies"]
+            })
+            case_dependencies=plan.metadata["case_dependencies"]
+            self.assertTrue(any(
+                item["case_id"]=="case-002" and item["role"]=="basis"
+                and item["relative_path"]=="basis/BASIS_ALTERNATE"
+                for item in case_dependencies
+            ))
+
     def test_workflow_executes_three_decks_without_generated_geo_opt_energy_expansion(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
