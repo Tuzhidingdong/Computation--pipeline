@@ -2100,6 +2100,7 @@ def build_real_cp2k_input_linter(
                 "status": "failed", "exit_code": 1, "cp2k_version": "",
                 "tool_name": "chem-scitoolkit.cp2k.validate_cp2k_input+HPC-Skill-CP2K---version",
                 "tool_version": str(cst.chem_scitoolkit_version or "unknown"),
+                "tool_version_source": str(cst.chem_scitoolkit_version_source or "unavailable"),
                 "executable_sha256": linter_executable_sha,
                 "diagnostics": [f"{type(exc).__name__}: {exc}"],
             }

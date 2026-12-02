@@ -1,5 +1,6 @@
 import hashlib
 import json
+import sys
 import tempfile
 import unittest
 from importlib.metadata import PackageNotFoundError
@@ -472,6 +473,7 @@ class CSTRealAdapterTests(unittest.TestCase):
 
     def test_missing_or_invalid_source_module_version_remains_unknown(self):
         for source_module in (
+            None,
             SimpleNamespace(),
             SimpleNamespace(__version__=""),
             SimpleNamespace(__version__="not a version"),
@@ -492,6 +494,39 @@ class CSTRealAdapterTests(unittest.TestCase):
                 self.assertEqual(adapter.chem_scitoolkit_version, "unknown")
                 self.assertEqual(adapter.chem_scitoolkit_version_source, "unavailable")
 
+    def test_source_module_version_is_refreshed_after_lazy_upstream_component_loading(self):
+        def load_component(module_name):
+            if module_name == "my_sci_toolkit.simulation.cp2k.builder":
+                # Importing a real upstream submodule initializes this root package.
+                sys.modules["my_sci_toolkit"] = SimpleNamespace(__version__="2025.4")
+                return SimpleNamespace(CP2KInputBuilder=self.FakeBuilder)
+            return SimpleNamespace()
+
+        with (
+            patch(
+                "pipeline_contracts.real_adapters.importlib.metadata.version",
+                side_effect=PackageNotFoundError("chem-scitoolkit"),
+            ),
+            patch.dict("sys.modules", {"my_sci_toolkit": None}),
+        ):
+            adapter = RealCSTAdapter()
+            with patch(
+                "pipeline_contracts.real_adapters.importlib.import_module",
+                side_effect=load_component,
+            ) as import_component:
+                adapter._load_components()
+
+        self.assertEqual(adapter.chem_scitoolkit_version, "2025.4")
+        self.assertEqual(adapter.chem_scitoolkit_version_source, "module.__version__")
+        self.assertEqual(
+            [call.args[0] for call in import_component.call_args_list],
+            [
+                "my_sci_toolkit.simulation.cp2k.builder",
+                "my_sci_toolkit.simulation.cp2k.dft_workflows",
+                "my_sci_toolkit.viz.style",
+            ],
+        )
+
     def test_explicit_chem_scitoolkit_version_override_is_preserved(self):
         adapter = RealCSTAdapter(
             builder_cls=self.FakeBuilder,
@@ -499,6 +534,10 @@ class CSTRealAdapterTests(unittest.TestCase):
             style=SimpleNamespace(),
             chem_scitoolkit_version="synthetic-test-double",
         )
+        self.assertEqual(adapter.chem_scitoolkit_version, "synthetic-test-double")
+        self.assertEqual(adapter.chem_scitoolkit_version_source, "explicit_override")
+        with patch.dict("sys.modules", {"my_sci_toolkit": SimpleNamespace(__version__="99.0.0")}):
+            adapter._refresh_chem_scitoolkit_version()
         self.assertEqual(adapter.chem_scitoolkit_version, "synthetic-test-double")
         self.assertEqual(adapter.chem_scitoolkit_version_source, "explicit_override")
 
@@ -522,6 +561,7 @@ class CSTRealAdapterTests(unittest.TestCase):
             },
         ))
         self.assertEqual(outcome.status, TaskStatus.SUCCEEDED)
+        self.assertEqual(outcome.provenance.software["chem_scitoolkit_version_source"], "explicit_override")
         self.assertIn("RUN_TYPE ENERGY", outcome.structured_result["input_text"])
         self.assertEqual(outcome.structured_result["result_kind"], "cp2k_input_text")
         self.assertFalse(outcome.structured_result["artifact_registered"])

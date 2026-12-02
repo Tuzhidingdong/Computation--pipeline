@@ -896,7 +896,11 @@ class RealCSTAdapter:
                 input_artifacts=request.input_artifacts,
                 upstream_job_reference=request.upstream_job_reference,
                 parameters=request.parameters,
-                software={"pipeline_adapter": "real-chem-scitoolkit-v1"},
+                software={
+                    "pipeline_adapter": "real-chem-scitoolkit-v1",
+                    "chem_scitoolkit": self.chem_scitoolkit_version,
+                    "chem_scitoolkit_version_source": self.chem_scitoolkit_version_source,
+                },
             ),
             error=message,
             execution_mode="real",
@@ -986,7 +990,10 @@ class RealCSTAdapter:
                 output_artifacts=(),
                 upstream_job_reference=request.upstream_job_reference,
                 parameters={**dict(request.parameters), **dict(request.task_config.get("arguments", {}))},
-                software={"chem_scitoolkit": component_version},
+                software={
+                    "chem_scitoolkit": component_version,
+                    "chem_scitoolkit_version_source": self.chem_scitoolkit_version_source,
+                },
                 warnings=tuple(item.message for item in diagnostics),
             )
             return AdapterOutcome(
