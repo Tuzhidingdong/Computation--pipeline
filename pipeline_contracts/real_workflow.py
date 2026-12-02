@@ -1235,10 +1235,22 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
         deck_id = str(value.get("deck_artifact_id") or "")
         if not structure_id or not deck_id:
             raise RealWorkflowUnavailable("USER_SUPPLIED structure and deck must have official Data_analysis Artifact IDs")
-        structure_ref = ArtifactRef(artifact_id=structure_id, sha256=value["structure_sha256"], source_system="Data_analysis")
-        deck_ref = ArtifactRef(artifact_id=deck_id, sha256=value["deck_sha256"], format_id="cp2k_input", source_system="Data_analysis")
-        structure_artifact_path = self.da.resolve_artifact_path(structure_ref)
-        deck_artifact_path = self.da.resolve_artifact_path(deck_ref)
+        structure_artifact_path = Path(self.da.resolve_artifact_path(ArtifactRef(artifact_id=structure_id, sha256=value["structure_sha256"], source_system="Data_analysis"))).resolve(strict=True)
+        deck_artifact_path = Path(self.da.resolve_artifact_path(ArtifactRef(artifact_id=deck_id, sha256=value["deck_sha256"], format_id="cp2k_input", source_system="Data_analysis"))).resolve(strict=True)
+        structure_ref = ArtifactRef(artifact_id=structure_id, sha256=value["structure_sha256"], uri=structure_artifact_path.as_uri(), source_system="Data_analysis")
+        deck_ref = ArtifactRef(artifact_id=deck_id, sha256=value["deck_sha256"], format_id="cp2k_input", uri=deck_artifact_path.as_uri(), source_system="Data_analysis")
+        read_record = getattr(self.da_api, "read_artifact_record", None)
+        if callable(read_record):
+            deck_record = read_record(str(self.da_project_root), deck_id)
+            if (deck_record.get("parent_artifact_ids") != [structure_id]
+                    or deck_record.get("format_id") != "cp2k_input"
+                    or deck_record.get("sha256") != value["deck_sha256"]):
+                raise RealWorkflowUnavailable("USER_SUPPLIED deck Artifact ancestry/format/SHA differs from authorized package")
+            structure_record = read_record(str(self.da_project_root), structure_id)
+            if structure_record.get("sha256") != value["structure_sha256"]:
+                raise RealWorkflowUnavailable("USER_SUPPLIED structure Artifact SHA differs from authorized package")
+        else:
+            raise RealWorkflowUnavailable("Data_analysis Artifact record reader is required for USER_SUPPLIED lineage validation")
         if _sha(Path(structure_artifact_path)) != value["structure_sha256"] or _sha(Path(deck_artifact_path)) != value["deck_sha256"]:
             raise RealWorkflowUnavailable("Data_analysis structure/deck Artifact bytes differ from the confirmed user files")
 
@@ -1260,7 +1272,9 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
                 raise RealWorkflowUnavailable(f"USER_SUPPLIED dependency bytes changed: {relative}")
             reference = ArtifactRef(artifact_id=artifact_id, sha256=dependency["sha256"], source_system="Data_analysis")
             registered = Path(self.da.resolve_artifact_path(reference)).resolve(strict=True)
-            if _sha(registered) != dependency["sha256"]:
+            dependency_record = read_record(str(self.da_project_root), artifact_id) if callable(read_record) else {}
+            if (dependency_record.get("sha256") != dependency["sha256"]
+                    or _sha(registered) != dependency["sha256"]):
                 raise RealWorkflowUnavailable(f"Data_analysis dependency Artifact differs from package: {relative}")
             dependencies.append({"path": relative, "path_object": path, "artifact_id": artifact_id,
                                  "sha256": dependency["sha256"], "registered_path": registered})
@@ -1311,14 +1325,18 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
         verified = self._verify_user_supplied_handoff(task, handoff)
         case = verified["case"]
         stage = self._stage_spec(task)
-        input_name = str(handoff["deck_path"])
+        deck_relative = str(handoff["deck_path"])
+        deck_path = PurePosixPath(deck_relative)
+        working_directory = "" if str(deck_path.parent) == "." else deck_path.parent.as_posix()
+        input_name = deck_path.name
+        output_dir = working_directory
         output_files = dict(stage.get("output_files") or {})
-        output_files.setdefault("cp2k_output", "cp2k.out")
-        output_files.setdefault("slurm_stdout", "wcl-JOB_ID.out" if self.backend_id == "beilong" else "slurm-JOB_ID.out")
-        output_files.setdefault("slurm_stderr", "wcl-JOB_ID.err" if self.backend_id == "beilong" else "slurm-JOB_ID.err")
+        output_files["cp2k_output"] = (output_dir + "/" if output_dir else "") + "cp2k.out"
+        output_files["slurm_stdout"] = "wcl-JOB_ID.out" if self.backend_id == "beilong" else "slurm-JOB_ID.out"
+        output_files["slurm_stderr"] = "wcl-JOB_ID.err" if self.backend_id == "beilong" else "slurm-JOB_ID.err"
         if task["operation"] == "cp2k.geo_opt":
-            output_files.setdefault("optimized_structure", "optimized_structure.xyz")
-        local_files = [{"path": str(verified["deck_path"]), "name": input_name}]
+            output_files["optimized_structure"] = (output_dir + "/" if output_dir else "") + "optimized_structure.xyz"
+        local_files = [{"path": str(verified["deck_path"]), "name": deck_relative}]
         registered_inputs = [
             {"artifact_id": verified["structure_ref"].artifact_id, "sha256": verified["structure_ref"].sha256,
              "uri": verified["structure_ref"].uri, "format_id": None},
@@ -1342,15 +1360,16 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
                 header, allowed_workspace_root=str(profile["allowed_workspace_root"]),
                 remote_workdir=str((runtime_state or {}).get("remote_workdir") or self.hpc._new_remote_workdir(str(task["task_id"]))),
                 resources=self.resources, module_init_path=str(profile["module_init_path"]),
-                input_name=input_name, output_name=str(output_files["cp2k_output"]),
+                input_name=input_name, output_name="cp2k.out",
                 cp2k_executable=str(profile.get("cp2k_executable", "cp2k.psmp")),
-                cp2k_data_dir=cp2k_data_dir,
+                cp2k_data_dir=cp2k_data_dir, working_directory=working_directory or None,
             )
         else:
             template = Path(str(self.backend_config["slurm_template"])).read_text(encoding="utf-8")
             script = render_ucas_cp2k_script(
                 template, resources=self.resources, input_name=input_name,
-                output_name=str(output_files["cp2k_output"]), cp2k_data_dir=cp2k_data_dir,
+                output_name="cp2k.out", cp2k_data_dir=cp2k_data_dir,
+                working_directory=working_directory or None,
             )
         script_bytes = script.encode("utf-8")
         script_path.parent.mkdir(parents=True, exist_ok=True)
