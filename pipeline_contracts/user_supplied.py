@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import getpass
 import json
 import math
 import os
 import re
 import shutil
+import socket
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -42,6 +44,22 @@ def sha256_file(path: str | Path) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _local_identity_snapshot() -> dict[str, Any]:
+    """Capture the local process identity without claiming cryptographic authentication."""
+    user = getpass.getuser()
+    domain = os.environ.get("USERDOMAIN") or os.environ.get("DOMAIN")
+    if os.name == "nt" and domain:
+        principal = domain + "\\" + user
+    else:
+        principal = user
+    return {
+        "local_process_principal": principal,
+        "host_name": socket.gethostname(),
+        "identity_source": "local_process_environment",
+        "identity_trust": "unverified_local_process_identity",
+    }
 
 
 def _safe_relative(value: str | Path) -> str:
@@ -600,7 +618,8 @@ class UserSuppliedPackage:
         payload = {
             "schema_version": SCHEMA_VERSION, "source_kind": SOURCE_KIND,
             "project_id": project_id, "run_id": run_id, "imported_by": imported_by,
-            "imported_by_trust": "declared_local_interactive_identity",
+            "imported_by_trust": "declared_local_interactive_identity_not_cryptographically_verified",
+            **_local_identity_snapshot(),
             "imported_at": datetime.now(timezone.utc).isoformat(),
             "structure_path": structure_rel, "input_decks": sorted(deck_relatives),
             "files": entries,
@@ -740,12 +759,30 @@ class UserSuppliedPackage:
                     "deck_path": deck_relative, "deck_sha256": file_entries[deck_relative]["sha256"],
                     "run_type": run_type, "workflow_operation": operation,
                     "basis_file": info.get("basis_file"), "potential_file": info.get("potential_file"),
+                    "basis_file_path": info.get("resolved_basis_file"),
+                    "potential_file_path": info.get("resolved_potential_file"),
                     "charge": info.get("charge"), "multiplicity": info.get("multiplicity"), "uks": info.get("uks"),
                     "coordinates_source": "INLINE" if info.get("coordinates") else info.get("coordinate_file"),
                     "key_parameters": {
                         "charge": info.get("charge"), "multiplicity": info.get("multiplicity"),
                         "uks": info.get("uks"), "run_type": info.get("run_type"),
                         "periodic": info.get("periodic"), "kinds": dict(info.get("kinds") or {}),
+                        "scf": {
+                            key.rsplit("/", 1)[-1].lower(): list(values)
+                            for key, values in (info.get("raw_parameters") or {}).items()
+                            if "/DFT/SCF/" in key and key.rsplit("/", 1)[-1] in {
+                                "METHOD", "EPS_SCF", "MAX_SCF", "ADDED_MOS", "OT", "OUTER_SCF",
+                                "SCF_GUESS", "LEVEL_SHIFT", "MIXING", "SMEAR",
+                            }
+                        },
+                        "dft": {
+                            key.rsplit("/", 1)[-1].lower(): list(values)
+                            for key, values in (info.get("raw_parameters") or {}).items()
+                            if "/DFT/" in key and "/DFT/SCF/" not in key and key.rsplit("/", 1)[-1] in {
+                                "CHARGE", "MULTIPLICITY", "UKS", "CUTOFF", "REL_CUTOFF",
+                                "BASIS_SET_FILE_NAME", "POTENTIAL_FILE_NAME",
+                            }
+                        },
                         "dft_method": next((values[-1] for key, values in info.get("raw_parameters", {}).items()
                                             if key.endswith("/METHOD") and "/DFT/" in key and values), None),
                         "scf_method": next((values[-1] for key, values in info.get("raw_parameters", {}).items()
@@ -859,6 +896,7 @@ class UserSuppliedPackage:
             "actor_trust": "declared_local_interactive_identity_not_cryptographically_verified",
             "confirmed_action": "AUTHORIZE_EXECUTION_OF_EXACT_USER_SUPPLIED_PACKAGE",
             "confirmed_at": datetime.now(timezone.utc).isoformat(),
+            **_local_identity_snapshot(),
             "execution_binding": execution_binding,
             "binding_digest": canonical_sha256(execution_binding),
             "scientific_review": "NOT_ASSESSED", "model_approval": "NOT_CREATED",
@@ -1042,10 +1080,10 @@ class UserSuppliedPackage:
                 x["path"]: x["sha256"] for x in first_dependencies.values()
             }:
                 raise UserSuppliedPackageError("one adapter run requires all cases to share an identical dependency closure")
-        basis_name = str(decks[0].get("basis_file") or "")
-        potential_name = str(decks[0].get("potential_file") or "")
-        basis = next((x for x in first_dependencies.values() if Path(x["path"]).name == Path(basis_name).name), None)
-        potential = next((x for x in first_dependencies.values() if Path(x["path"]).name == Path(potential_name).name), None)
+        basis_path = str(decks[0].get("basis_file_path") or "")
+        potential_path = str(decks[0].get("potential_file_path") or "")
+        basis = first_dependencies.get(basis_path)
+        potential = first_dependencies.get(potential_path)
         if not basis or not potential:
             raise UserSuppliedPackageError("the registered Real CP2K adapter currently requires explicit BASIS and POTENTIAL dependencies")
         method = {
