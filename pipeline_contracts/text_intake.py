@@ -1231,6 +1231,7 @@ def _process_text_run(
 
     planning_input, manifest_sha = _base_planning_input(run)
     semantic_path = text_dir / "semantic_intent.json"
+    model_selection_path = text_dir / "semantic_model_selection.json"
     semantic_result = None
     semantic_intent = None
     model_selection_result = None
@@ -1244,17 +1245,53 @@ def _process_text_run(
             )
             if expected_ref not in semantic_intent.get("source_evidence_refs", []):
                 raise ValueError("saved SemanticIntent does not bind this Run's exact user statement EvidenceRef")
+
+            if model_selection_path.is_file():
+                selection_record = json.loads(model_selection_path.read_text(encoding="utf-8"))
+            else:
+                # Migrate a just-created Run whose latest attempt already retained
+                # the selected descriptor but predates the dedicated immutable sidecar.
+                previous_result_path = text_dir / "latest_result.json"
+                previous_result = (
+                    json.loads(previous_result_path.read_text(encoding="utf-8"))
+                    if previous_result_path.is_file() else {}
+                )
+                previous_selection = previous_result.get("model_selection") if isinstance(previous_result, Mapping) else None
+                previous_candidate = previous_selection.get("candidate") if isinstance(previous_selection, Mapping) else None
+                if (
+                    not isinstance(previous_result, Mapping)
+                    or previous_result.get("project_id") != run["project_id"]
+                    or previous_result.get("project_run_id") != run_id
+                    or previous_result.get("semantic_intent_sha256") != semantic_intent.get("intent_sha256")
+                    or not isinstance(previous_selection, Mapping)
+                    or str(previous_selection.get("status") or "").upper() not in {"READY", "REUSED"}
+                    or not isinstance(previous_candidate, Mapping)
+                ):
+                    raise ValueError("saved SemanticIntent has no exact-Run selected-model provenance record")
+                selection_record = _save_model_selection_record(
+                    run_root, project_id=run["project_id"], project_run_id=run_id,
+                    semantic_intent=semantic_intent, candidate=previous_candidate,
+                )
+            model_selection_result = _validate_model_selection_record(
+                selection_record, project_id=run["project_id"],
+                project_run_id=run_id, semantic_intent=semantic_intent,
+            )
             semantic_result = {
                 "status": semantic_intent.get("status"), "intent": semantic_intent,
                 "blockers": [], "provider": semantic_intent.get("provider") or {},
                 "details": {"reused_saved_semantic_intent": True},
             }
         except Exception as exc:
+            semantic_intent = None
+            semantic_result = None
             blockers.append({
-                "code": "SEMANTIC_INTENT_PROVENANCE_INVALID",
-                "message": f"{type(exc).__name__}: saved SemanticIntent failed validation against this exact Project Run.",
+                "code": "SEMANTIC_MODEL_SELECTION_PROVENANCE_INVALID",
+                "message": f"{type(exc).__name__}: saved SemanticIntent/model selection could not be verified for this exact Project Run.",
             })
-    if semantic_result is None and not any(item["code"] == "SEMANTIC_INTENT_PROVENANCE_INVALID" for item in blockers):
+    if semantic_result is None and not any(
+        item["code"] in {"SEMANTIC_INTENT_PROVENANCE_INVALID", "SEMANTIC_MODEL_SELECTION_PROVENANCE_INVALID"}
+        for item in blockers
+    ):
         user_ref = next(
             (ref for ref in planning_input.get("evidence_refs", [])
              if ref.get("evidence_id") == f"user-statement-{run['source_sha256'][:20]}"),
@@ -1331,15 +1368,26 @@ def _process_text_run(
                 }
             else:
                 candidate_descriptor = resolution.get("candidate")
-                if not isinstance(candidate_descriptor, Mapping):
-                    candidate_descriptor = {}
-                model_selection_result = {
-                    "status": "READY",
-                    "candidate": deepcopy(dict(candidate_descriptor)),
-                    "details": deepcopy(resolution.get("details") or {}),
-                }
+                try:
+                    candidate_descriptor = _normalize_model_candidate(candidate_descriptor)
+                except Exception as exc:
+                    candidate_descriptor = None
+                    blocker = {
+                        "code": "SEMANTIC_MODEL_CANDIDATE_INVALID",
+                        "message": f"{type(exc).__name__}: the selected model candidate descriptor failed validation.",
+                    }
+                    blockers.append(blocker)
+                    semantic_result = {"status": "BLOCKED", "intent": None, "blockers": [blocker]}
+                if isinstance(candidate_descriptor, Mapping):
+                    model_selection_result = {
+                        "status": "SELECTED",
+                        "candidate": deepcopy(dict(candidate_descriptor)),
+                        "details": deepcopy(resolution.get("details") or {}),
+                    }
                 selected_transport = resolution.get("transport")
-                if not callable(selected_transport):
+                if not isinstance(candidate_descriptor, Mapping):
+                    pass
+                elif not callable(selected_transport):
                     blocker = {
                         "code": "SEMANTIC_PROVIDER_TRANSPORT_UNAVAILABLE",
                         "message": "The selected SemanticIntent model did not provide a callable secure transport.",
@@ -1367,12 +1415,37 @@ def _process_text_run(
                                 record_semantic_model_success(resolution)
                             except Exception as exc:
                                 semantic_intent = None
+                                model_selection_result = {"status": "BLOCKED", "candidate": deepcopy(dict(candidate_descriptor))}
                                 blockers.append({
                                     "code": "MODEL_CANDIDATE_CATALOG_WRITE_FAILED",
                                     "message": f"{type(exc).__name__}: validated model use could not be recorded in the local catalogue.",
                                 })
                             else:
-                                _write_atomic(semantic_path, dict(semantic_intent), immutable=True)
+                                try:
+                                    selection_record = _save_model_selection_record(
+                                        run_root, project_id=run["project_id"], project_run_id=run_id,
+                                        semantic_intent=semantic_intent, candidate=candidate_descriptor,
+                                    )
+                                    _write_atomic(semantic_path, dict(semantic_intent), immutable=True)
+                                except Exception as exc:
+                                    semantic_intent = None
+                                    model_selection_result = {
+                                        "status": "BLOCKED",
+                                        "candidate": deepcopy(dict(candidate_descriptor)),
+                                    }
+                                    blockers.append({
+                                        "code": "SEMANTIC_MODEL_SELECTION_PROVENANCE_WRITE_FAILED",
+                                        "message": f"{type(exc).__name__}: selected model identity could not be retained immutably in this Project Run.",
+                                    })
+                                else:
+                                    model_selection_result = {
+                                        "status": "READY",
+                                        "candidate": deepcopy(dict(candidate_descriptor)),
+                                        "details": {
+                                            **deepcopy(resolution.get("details") or {}),
+                                            "selection_sha256": selection_record["selection_sha256"],
+                                        },
+                                    }
 
     if isinstance(semantic_intent, Mapping):
         try:
