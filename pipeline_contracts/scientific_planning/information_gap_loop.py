@@ -1199,6 +1199,10 @@ class InformationGapLoop:
             kwargs["target_id"] = self._db.execute(
                 "SELECT target_id FROM information_gap_sessions WHERE session_id=?", (session_id,),
             ).fetchone()["target_id"]
+        if accepts_kwargs or "suppressed_field_paths" in params:
+            kwargs["suppressed_field_paths"] = list(request["suppressed_field_paths"])
+        if accepts_kwargs or "suppressed_question_ids" in params:
+            kwargs["suppressed_question_ids"] = list(request["suppressed_question_ids"])
         result = planner_adapter(**kwargs)
         return {
             "status": "REPLANNED",
