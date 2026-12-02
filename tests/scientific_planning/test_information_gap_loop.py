@@ -202,6 +202,7 @@ def test_existing_supplied_structure_bypasses_builder_geometry_questions(workflo
         "input_artifact_refs": [{
             "object_type": "DataAnalysisArtifact",
             "object_id": "synthetic-structure",
+            "schema_version": "1.0.0",
             "sha256": SOURCE_A_SHA,
         }],
     }
@@ -575,3 +576,22 @@ def test_user_answer_is_never_reused_across_targets_in_same_run(workflow_store):
     assert second["pending_questions"]
     assert second["pending_questions"][0]["target_id"] == "target-2"
     assert second["answered_questions"] == []
+
+
+def test_declared_supplied_structure_without_digest_pinned_artifact_does_not_bypass(workflow_store):
+    context = FakeScientificContextStore()
+    planner_result = _missing("model_recipe.construction_steps.parameters.shape")
+    planner_result["model_recipe"] = {
+        "target_definition": {"model_origin": "SUPPLIED"},
+        "input_artifact_refs": [],
+    }
+    result = _loop(workflow_store, context).evaluate(
+        project_id="project-synthetic", project_run_id="run-synthetic-1",
+        planning_input=_planning_input(), planner_result=planner_result,
+        profile={}, profile_sha256=PROFILE_SHA, target_id="target-1",
+    )
+    assert len(result["pending_questions"]) == 1
+    assert not any(
+        item["kind"] == "IRRELEVANT_BUILDER_INPUT_BYPASSED_BY_SUPPLIED_STRUCTURE"
+        for item in result["classified_blockers"]
+    )
