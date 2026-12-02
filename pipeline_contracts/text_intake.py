@@ -1008,7 +1008,21 @@ def _process_text_run(
 
     information_gap_policy_result = None
     if isinstance(planning_input, Mapping) and isinstance(planner_result, Mapping):
-        if information_gap_policy_adapter is None:
+        planner_has_gaps = bool(
+            planner_result.get("evidence_gaps") or planner_result.get("implementation_gaps")
+        )
+        if not planner_has_gaps:
+            information_gap_policy_result = {
+                "status": "READY_TO_EXECUTE_NEXT_STEP",
+                "request_mode": request_mode,
+                "required_field_paths": [],
+                "missing_external_field_paths": [],
+                "generated_by_pipeline_field_paths": [],
+                "deferred_field_paths": [],
+                "blockers": [],
+                "policy": "NO_GAPS_REPORTED_BY_PLANNER",
+            }
+        elif information_gap_policy_adapter is None:
             blockers.append({
                 "code": "NEXT_STEP_POLICY_UNAVAILABLE",
                 "message": "The stage-aware #284 policy is not installed or injected; the Planner result is retained, but no future-stage questions are generated.",
@@ -1083,7 +1097,9 @@ def _process_text_run(
     }
     _persist_attempt(run_root, attempt)
     status = "BLOCKED" if blockers else str(attempt["model_recipe_planner_status"] or "PLANNABLE_ONLY")
-    if not blockers and isinstance(information_gap_result, Mapping):
+    if not blockers and isinstance(information_gap_policy_result, Mapping):
+        status = str(information_gap_policy_result.get("status") or status)
+    elif not blockers and isinstance(information_gap_result, Mapping):
         status = str(information_gap_result.get("replan_status") or status)
     return {
         "status": status,
