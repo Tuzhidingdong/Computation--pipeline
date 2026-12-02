@@ -1177,8 +1177,8 @@ class ProjectPipeline:
         profile_path: str | Path | None = None, profile_resolver=None,
         project_profile_adapter=None, project_root: str | Path | None = None,
         user_answer_context_adapter=None,
-        information_gap_loop=None, context_store=None, semantic_transport=None,
-        planner=None,
+        information_gap_loop=None, information_gap_policy_adapter=None,
+        request_mode="NEXT_STEP", context_store=None, semantic_transport=None, planner=None,
     ) -> dict:
         """Create one persistent Project Run from exact user-supplied UTF-8 text."""
         from .text_intake import start_text_project_run
@@ -1188,7 +1188,8 @@ class ProjectPipeline:
             project_profile_adapter=project_profile_adapter, project_root=project_root,
             user_answer_context_adapter=user_answer_context_adapter,
             information_gap_loop=information_gap_loop,
-            context_store=context_store, semantic_transport=semantic_transport,
+            information_gap_policy_adapter=information_gap_policy_adapter,
+            request_mode=request_mode, context_store=context_store, semantic_transport=semantic_transport,
             planner=planner,
         )
 
@@ -1197,6 +1198,7 @@ class ProjectPipeline:
         profile_resolver=None, project_profile_adapter=None,
         project_root: str | Path | None = None,
         user_answer_context_adapter=None, information_gap_loop=None,
+        information_gap_policy_adapter=None, request_mode="NEXT_STEP",
         context_store=None, semantic_transport=None, planner=None,
     ) -> dict:
         """Resume text-originated planning in the same immutable Project Run."""
@@ -1207,7 +1209,8 @@ class ProjectPipeline:
             project_profile_adapter=project_profile_adapter, project_root=project_root,
             user_answer_context_adapter=user_answer_context_adapter,
             information_gap_loop=information_gap_loop,
-            context_store=context_store, semantic_transport=semantic_transport,
+            information_gap_policy_adapter=information_gap_policy_adapter,
+            request_mode=request_mode, context_store=context_store, semantic_transport=semantic_transport,
             planner=planner,
         )
 
