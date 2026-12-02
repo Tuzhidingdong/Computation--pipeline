@@ -221,6 +221,7 @@ def _confirmed_value(record: Mapping[str, Any], evidence_by_id: Mapping[str, dic
 
 def _normalise_model_type(
     value: Any, capability_routes: Mapping[str, Any] | None = None,
+    structure_plugin_registry: Any = None,
 ) -> str | None:
     """Accept only model families backed by a registered capability route."""
     token = str(value or "").strip().upper().replace("-", "_").replace(" ", "_")
@@ -237,6 +238,15 @@ def _normalise_model_type(
             injected = capability_routes.get(token.casefold().replace("_", " "))
     if isinstance(injected, Mapping) or (isinstance(injected, str) and injected.strip()):
         return token
+
+    if structure_plugin_registry is not None:
+        try:
+            from .structure_builder_runtime import builder_model_descriptors
+            if builder_model_descriptors(structure_plugin_registry, token):
+                return token
+        except Exception:
+            # The planner reports registry failures through its normal capability-gap path.
+            pass
 
     try:
         from .plugin_registry import MODEL_PLUGIN_REGISTRY
@@ -586,6 +596,7 @@ def plan_model_recipe_from_context(
     resolver_policy: Mapping[str, Any] | None = None,
     ranking_provider=None,
     builder_output_dir: str | None = None,
+    structure_plugin_registry: Any = None,
 ) -> dict:
     """Create a schema-valid ModelRecipe plan from normalized high-level context.
 
@@ -595,6 +606,12 @@ def plan_model_recipe_from_context(
     """
     if not isinstance(planning_input, Mapping):
         raise TypeError("planning_input must be a Mapping")
+    if structure_plugin_registry is None:
+        try:
+            from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
+            structure_plugin_registry = STRUCTURE_PLUGIN_REGISTRY
+        except Exception:
+            structure_plugin_registry = None
 
     schema_token = planning_input.get("schema_version") or planning_input.get("schema")
     if schema_token != _INPUT_SCHEMA:
@@ -892,7 +909,7 @@ def plan_model_recipe_from_context(
     approved_model_type, model_type_options = apply_approval("model_recipe.model_type", model_type_options)
     if approved_model_type is not None:
         model_type_value = approved_model_type
-    model_type = _normalise_model_type(model_type_value, capability_routes)
+    model_type = _normalise_model_type(model_type_value, capability_routes, structure_plugin_registry)
     if (
         (approved_by_subject.get("model_recipe.model_type", {}).get("approval_ref") or {}).get("object_type")
         == "LifecycleOwnerDecisionRecord"
@@ -1136,8 +1153,71 @@ def plan_model_recipe_from_context(
             evidence_refs,
         ))
 
+    structure_builder_model_descriptors: list[dict[str, Any]] = []
+    structure_builder_scope_descriptors: list[dict[str, Any]] = []
+    selected_structure_builder_descriptor: dict[str, Any] | None = None
+    structure_builder_capability_ref: dict[str, str] | None = None
+    structure_geometry_value, structure_geometry_options, _ = _unique_confirmed(fields, "geometry_type")
+    # Existing specialized DAGs retain their candidate-selection and approval
+    # semantics. Other families may use the neutral scoped Builder registry.
+    if (
+        not existing_structure_input
+        and model_type not in {"FINITE_CLUSTER", "COORDINATION_COMPLEX"}
+        and structure_plugin_registry is not None
+    ):
+        try:
+            from .structure_builder_runtime import builder_model_descriptors, builder_scope_candidates
+            structure_builder_model_descriptors = builder_model_descriptors(
+                structure_plugin_registry, model_type or "",
+            )
+            if structure_builder_model_descriptors:
+                route = {
+                    "status": "SUPPORTED",
+                    "plugin_id": "structure_plugin_registry",
+                    "provider": "StructurePluginRegistry",
+                    "capability_id": "structure.builder.registry_dispatch",
+                    "entrypoint": "invoke_registered_structure_builder",
+                    "required_parameters": [],
+                }
+                route_status = "SUPPORTED"
+                plugin_id = (
+                    structure_builder_model_descriptors[0]["plugin_id"]
+                    if len(structure_builder_model_descriptors) == 1 else "unresolved"
+                )
+                operation = "invoke_registered_structure_builder"
+                if (
+                    isinstance(composition, Mapping)
+                    and len(structure_geometry_options) == 1
+                    and isinstance(structure_geometry_value, str)
+                ):
+                    structure_builder_scope_descriptors = builder_scope_candidates(
+                        structure_plugin_registry,
+                        model_type or "",
+                        composition,
+                        structure_geometry_value,
+                        platform=str(planning_input.get("execution_platform") or planning_input.get("platform") or "") or None,
+                    )
+        except Exception as exc:
+            implementation_gaps.append(evidence_gap(
+                "STRUCTURE_PLUGIN_REGISTRY_UNAVAILABLE",
+                "model_recipe.plugin_id",
+                f"The versioned StructurePluginRegistry could not be queried: {type(exc).__name__}: {exc}",
+                "Restore the trusted Structure plugin catalogue; do not add a Manifest-supplied import path or fallback Builder.",
+                evidence_refs,
+            ))
+
     raw_parameter_fields = route.get("parameter_fields") or []
-    if isinstance(raw_parameter_fields, Mapping):
+    if structure_builder_model_descriptors:
+        parameter_names: set[str] = set()
+        descriptors_for_fields = structure_builder_scope_descriptors or structure_builder_model_descriptors
+        for descriptor in descriptors_for_fields:
+            schema = descriptor.get("parameter_schema")
+            if isinstance(schema, Mapping) and isinstance(schema.get("properties"), Mapping):
+                parameter_names.update(
+                    name for name in schema["properties"] if isinstance(name, str) and name.strip()
+                )
+        raw_parameter_fields = sorted(parameter_names)
+    elif isinstance(raw_parameter_fields, Mapping):
         parameter_schema = route.get("parameter_schema")
         raw_parameter_fields = list(
             (parameter_schema.get("properties") or {}).keys()
@@ -1382,7 +1462,7 @@ def plan_model_recipe_from_context(
                 decision_records.append(decision_record)
                 decision_proposals.append(proposal)
 
-    missing_parameters = [] if existing_structure_input else _required_parameter_gaps(
+    missing_parameters = [] if (existing_structure_input or structure_builder_model_descriptors) else _required_parameter_gaps(
         model_type or "", params, evidence_refs, route,
     )
     evidence_gaps.extend(missing_parameters)
@@ -1428,6 +1508,90 @@ def plan_model_recipe_from_context(
                 parameter_source_rows["element"] = [_parameter_source_row(
                     "element", composition_element, composition_source_refs,
                 )]
+
+    if structure_builder_model_descriptors and not existing_structure_input:
+        composition_is_normalized = (
+            isinstance(composition, Mapping) and bool(composition)
+            and all(
+                isinstance(symbol, str) and symbol.strip()
+                and isinstance(count, int) and not isinstance(count, bool) and count > 0
+                for symbol, count in composition.items()
+            )
+        )
+        if not composition_is_normalized:
+            evidence_gaps.append(evidence_gap(
+                "MODEL_BUILDER_COMPOSITION_REQUIRED",
+                "model_recipe.composition",
+                "The registered Structure Builder requires an exact source-backed element -> positive atom-count mapping.",
+                "Provide the target model composition from accepted source evidence; a descriptive formula is not a normalized atom inventory.",
+                composition_refs or evidence_refs,
+            ))
+        elif len(structure_geometry_options) != 1 or not isinstance(structure_geometry_value, str) or not structure_geometry_value.strip():
+            evidence_gaps.append(evidence_gap(
+                "MODEL_BUILDER_GEOMETRY_REQUIRED",
+                "model_recipe.geometry_type",
+                "No single confirmed geometry matches the registered Structure Builder scope.",
+                "Specify the intended geometry from accepted source evidence or an Owner DecisionRecord; the Planner will not choose a default.",
+                evidence_refs,
+            ))
+        else:
+            from .structure_builder_runtime import builder_scope_candidates, select_structure_builder
+            structure_builder_scope_descriptors = builder_scope_candidates(
+                structure_plugin_registry,
+                model_type or "",
+                composition,
+                structure_geometry_value,
+                platform=str(planning_input.get("execution_platform") or planning_input.get("platform") or "") or None,
+            )
+            if not structure_builder_scope_descriptors:
+                implementation_gaps.append(evidence_gap(
+                    "MODEL_BUILDER_SCOPE_UNAVAILABLE",
+                    "model_recipe.plugin_id",
+                    "No available, verified registered Builder covers the exact model family, composition, geometry and execution platform.",
+                    "Register or select a Builder whose declared scope covers this exact target; do not change its composition or geometry to force a match.",
+                    evidence_refs,
+                ))
+            else:
+                try:
+                    selected_structure_builder_descriptor, structure_builder_capability_ref = select_structure_builder(
+                        structure_plugin_registry,
+                        model_type=model_type or "",
+                        composition=composition,
+                        geometry=structure_geometry_value,
+                        parameters=params,
+                        platform=str(planning_input.get("execution_platform") or planning_input.get("platform") or "") or None,
+                    )
+                    properties = selected_structure_builder_descriptor["parameter_schema"].get("properties") or {}
+                    params = {key: deepcopy(value) for key, value in params.items() if key in properties}
+                    parameter_sources = {key: deepcopy(value) for key, value in parameter_sources.items() if key in properties}
+                    parameter_source_rows = {key: deepcopy(value) for key, value in parameter_source_rows.items() if key in properties}
+                    plugin_id = str(selected_structure_builder_descriptor["plugin_id"])
+                    route = {
+                        "status": "SUPPORTED",
+                        "plugin_id": plugin_id,
+                        "provider": "StructurePluginRegistry",
+                        "capability_id": str(selected_structure_builder_descriptor["capability_id"]),
+                        "entrypoint": "invoke_registered_structure_builder",
+                        "required_parameters": [],
+                    }
+                    route_status = "SUPPORTED"
+                    operation = "invoke_registered_structure_builder"
+                except ValueError as exc:
+                    evidence_gaps.append(evidence_gap(
+                        "MODEL_BUILDER_PARAMETERS_INCOMPLETE",
+                        "model_recipe.construction_steps.parameters",
+                        str(exc),
+                        "Supply the missing or corrected values required by the selected capability's JSON Schema from accepted evidence or an explicit Owner DecisionRecord.",
+                        evidence_refs,
+                    ))
+                except LookupError as exc:
+                    implementation_gaps.append(evidence_gap(
+                        "MODEL_BUILDER_CAPABILITY_AMBIGUOUS",
+                        "model_recipe.plugin_id",
+                        str(exc),
+                        "Resolve the plugin catalogue ambiguity; the Planner will not choose a Builder by file order or name similarity.",
+                        evidence_refs,
+                    ))
 
     required_capabilities: list[dict] = []
     rejected_capabilities: list[dict] = []
@@ -1486,6 +1650,12 @@ def plan_model_recipe_from_context(
                 "entrypoint": operation,
                 "route_status": route_status,
                 "reason": route.get("reason"),
+                **({
+                    "plugin_id": str(selected_structure_builder_descriptor["plugin_id"]),
+                    "capability_version": str(selected_structure_builder_descriptor["capability_version"]),
+                    "implementation_sha256": structure_builder_capability_ref["implementation_sha256"],
+                    "parameter_schema_sha256": structure_builder_capability_ref["parameter_schema_sha256"],
+                } if selected_structure_builder_descriptor and structure_builder_capability_ref else {}),
             })
             if not existing_structure_input and route_status in {"UNSUPPORTED", "NOT_SUPPORTED", "TOOL_UNAVAILABLE", "MISSING"}:
                 unavailable_code = "FINITE_CLUSTER_BUILDER_UNAVAILABLE" if model_type == "FINITE_CLUSTER" else "MODEL_BUILDER_UNAVAILABLE"
@@ -2382,6 +2552,20 @@ def plan_model_recipe_from_context(
                 },
                 "expected_artifacts": ["verified_input_structure", "source_readback_provenance"],
             })
+        elif structure_builder_capability_ref is not None and not existing_structure_input:
+            construction_steps.append({
+                "step_id": "construct-model-001",
+                "operation_id": "invoke_registered_structure_builder",
+                "inputs": ["confirmed_high_level_requirements", "source_artifacts_when_required"],
+                "parameters": deepcopy(params),
+                "parameter_sources": [
+                    deepcopy(row)
+                    for name in sorted(parameter_source_rows)
+                    for row in parameter_source_rows[name]
+                ],
+                "builder_capability_ref": deepcopy(structure_builder_capability_ref),
+                "expected_artifacts": ["candidate_structure", "builder_provenance", "readback_validation"],
+            })
         elif (
             operation and not existing_structure_input and not implementation_gaps
             and not non_parameter_evidence_gaps and not decision_proposals
@@ -2420,12 +2604,18 @@ def plan_model_recipe_from_context(
             recipe_status = "READY_FOR_REVIEW"
 
         body = {
+            "project_id": project_id,
             "project_run_id": project_run_id,
+            "target_id": target_id,
             "schema_version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" or (model_type == "FINITE_CLUSTER" and isinstance(finite_cluster_dag_result, Mapping) and finite_cluster_dag_result.get("construction_steps")) else PLANNING_SCHEMA_VERSION,
             "recipe_id": "",
             "model_type": model_type,
             "plugin_id": plugin_id,
-            "plugin_version": MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" or (model_type == "FINITE_CLUSTER" and isinstance(finite_cluster_dag_result, Mapping) and finite_cluster_dag_result.get("construction_steps")) else "1.0.0",
+            "plugin_version": (
+                str(selected_structure_builder_descriptor["capability_version"])
+                if selected_structure_builder_descriptor is not None
+                else MODEL_RECIPE_DAG_VERSION if model_type == "COORDINATION_COMPLEX" or (model_type == "FINITE_CLUSTER" and isinstance(finite_cluster_dag_result, Mapping) and finite_cluster_dag_result.get("construction_steps")) else "1.0.0"
+            ),
             "input_artifact_refs": input_artifact_refs,
             "source_artifact_refs": source_artifact_refs,
             "target_definition": {
