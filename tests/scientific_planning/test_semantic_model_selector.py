@@ -196,7 +196,7 @@ def test_text_only_provider_does_not_satisfy_structured_output_requirement(tmp_p
     result = resolve_semantic_model(provider_registry=registry, catalog_path=tmp_path / "catalog.json")
     assert result["status"] == "BLOCKED"
     assert result["blocker"]["code"] == "MODEL_NO_ELIGIBLE_PROVIDER"
-    assert result["details"]["unavailable_candidates"][0]["availability_reason"] == "INSUFFICIENT_CAPABILITIES"
+    assert result["unavailable_candidates"][0]["availability_reason"] == "INSUFFICIENT_CAPABILITIES"
     assert registry.calls == []
 
 
