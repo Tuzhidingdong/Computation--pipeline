@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -165,6 +166,8 @@ class _MemoryLifecycle:
         self.manifests = {}
         self.stage_rows = {}
         self.create_count = 0
+        self.store = type("WorkflowStore", (), {})()
+        self.store._db = sqlite3.connect(":memory:")
 
     def create(self, project_id, manifest):
         self.create_count += 1
@@ -294,6 +297,35 @@ def test_start_passes_typed_intent_and_scoped_answer_context_to_planner(tmp_path
             "records": [],
         }
 
+    class _FakeContextStore:
+        def __init__(self, connection):
+            self.connection = connection
+
+    context_store = _FakeContextStore(pipeline.lifecycle.store._db)
+
+    class _GapLoop:
+        def __init__(self, connection, context_store):
+            self._db = connection
+            self.context_store = context_store
+
+        def evaluate(self, **kwargs):
+            seen["gap_run_id"] = kwargs["project_run_id"]
+            seen["gap_planning_input"] = kwargs["planning_input"]
+            return {
+                "schema_version": "scientific-information-gap-loop/v1",
+                "status": "WAITING_FOR_USER",
+                "session_id": "ig-synthetic-session",
+                "pending_questions": [{
+                    "question_id": "q-synthetic",
+                    "field_path": "structure.intent",
+                    "blocker_kind": "SCIENTIFIC_INFORMATION_MISSING",
+                }],
+                "answered_questions": [],
+                "blocking_software_gaps": [],
+                "blocking_technical_failures": [],
+                "replan_status": "WAITING_FOR_USER",
+            }
+
     def planner(planning_input, *, semantic_intent=None, user_answer_context=None):
         seen["planning_input"] = planning_input
         seen["semantic_intent"] = semantic_intent
@@ -304,10 +336,15 @@ def test_start_passes_typed_intent_and_scoped_answer_context_to_planner(tmp_path
         pipeline, prompt, project_id="sample-project",
         profile_resolver=profile_resolver,
         user_answer_context_adapter=answer_adapter,
+        information_gap_loop=_GapLoop(pipeline.lifecycle.store._db, context_store),
+        context_store=context_store,
         semantic_transport=transport,
         planner=planner,
     )
-    assert result["status"] == "PLANNABLE_ONLY"
+    assert result["status"] == "WAITING_FOR_USER"
+    assert result["information_gap"]["pending_questions"][0]["question_id"] == "q-synthetic"
+    assert seen["gap_run_id"] == result["project_run_id"]
+    assert seen["gap_planning_input"]["semantic_intent"] == seen["semantic_intent"]
     assert seen["transport_calls"] == 1
     assert seen["planning_input"]["provenance"]["source_type"] == "user_statement"
     assert seen["planning_input"]["semantic_intent"] == seen["semantic_intent"]
