@@ -18,6 +18,7 @@ from .object_adapters import method_plan_object, build_qc_gates, build_resource_
 from .plugin_registry import engine_planning, MODEL_PLUGIN_REGISTRY, plugin_capability_status
 from .research_planner import build_research_plan
 from .execution_modes import agent_a_execution_mode, planning_mode_fields
+from .information_gap_loop import ScientificInformationGapLoop
 from .dft_config_library import (
     infer_system_family,
     resolve_dft_configuration,
@@ -2818,6 +2819,61 @@ def prepare_manifest_model_planning(
     if not isinstance(planner_result, Mapping):
         raise TypeError("Task 2 ModelRecipe planner must return a Mapping")
     planner_result = dict(planner_result)
+
+    # Evaluate all current source context and same-Run clarifications before
+    # exposing questions. Re-running this entry point invokes a fresh Planner;
+    # the loop applies only still-valid answers to their exact field paths.
+    gap_profile = dict(semantic_context.get("project_profile") or {})
+    gap_profile_sha = str(semantic_context.get("profile_sha256") or "")
+    manifest_profile_overlay = manifest.get("profile_overlay")
+    manifest_profile_overlay = manifest_profile_overlay if isinstance(manifest_profile_overlay, Mapping) else {}
+    overlay_values = manifest_profile_overlay.get("values")
+    if not gap_profile_sha and isinstance(overlay_values, Mapping):
+        gap_profile = dict(overlay_values)
+        gap_profile_sha = canonical_sha256(gap_profile)
+    elif not gap_profile_sha:
+        try:
+            gap_profile, _, gap_profile_sha = _load_profile(project_id, run_root, profile_path)
+        except (OSError, TypeError, ValueError, RuntimeError):
+            gap_profile = {}
+            gap_profile_sha = canonical_sha256(gap_profile)
+
+    bound_gap_artifacts = []
+    for source in (manifest, planning_input, planner_result):
+        for key in ("bound_artifacts", "artifacts", "artifact_refs", "input_artifact_refs", "source_artifact_refs"):
+            raw = source.get(key) if isinstance(source, Mapping) else None
+            if isinstance(raw, list):
+                bound_gap_artifacts.extend(deepcopy(item) for item in raw if isinstance(item, Mapping))
+    recipe_for_gap_loop = planner_result.get("model_recipe")
+    if isinstance(recipe_for_gap_loop, Mapping):
+        for key in ("input_artifact_refs", "source_artifact_refs"):
+            bound_gap_artifacts.extend(
+                deepcopy(item) for item in recipe_for_gap_loop.get(key, [])
+                if isinstance(item, Mapping)
+            )
+    for key in ("structure_inventory", "structure_selection"):
+        value = semantic_context.get(key)
+        if isinstance(value, Mapping):
+            bound_gap_artifacts.append(deepcopy(dict(value)))
+    unique_gap_artifacts = {
+        canonical_sha256(item): item for item in bound_gap_artifacts
+    }
+    clarification_loop = ScientificInformationGapLoop(
+        run_root, project_id=project_id, project_run_id=run_id,
+    )
+    clarification_result = clarification_loop.replan(
+        lambda: planner_result,
+        manifest=manifest,
+        planning_input=planning_input,
+        profile=gap_profile,
+        profile_sha256=gap_profile_sha or None,
+        bound_artifacts=list(unique_gap_artifacts.values()),
+        target_id=selected_target_id,
+    )
+    planner_result = clarification_result["planner_result"]
+    information_gap_state = clarification_result["state"]
+    information_gap_state_ref = clarification_result["state_ref"]
+
     candidate_pipeline_result, candidate_set_sidecar_ref = _persist_finite_cluster_candidate_set(
         run_root,
         planner_result.get("candidate_pipeline_result"),
@@ -2981,4 +3037,15 @@ def prepare_manifest_model_planning(
         "semantic_provider": deepcopy(
             component_plan_result.get("provider") or {"status": "NOT_REQUESTED"}
         ) if isinstance(component_plan_result, Mapping) else {"status": "NOT_REQUESTED"},
+        "pending_questions": deepcopy(information_gap_state.get("pending_questions") or []),
+        "answered_questions": deepcopy(information_gap_state.get("answered_questions") or []),
+        "blocking_software_gaps": deepcopy(information_gap_state.get("blocking_software_gaps") or []),
+        "technical_blockers": deepcopy(information_gap_state.get("technical_blockers") or []),
+        "authorization_requirements": deepcopy(information_gap_state.get("authorization_requirements") or []),
+        "suppressed_questions": deepcopy(information_gap_state.get("suppressed_questions") or []),
+        "invalidated_clarifications": deepcopy(information_gap_state.get("invalidated_clarifications") or []),
+        "replan_status": str(information_gap_state.get("replan_status") or "UNKNOWN"),
+        "information_gap_state_path": information_gap_state_ref.get("path"),
+        "information_gap_state_sha256": information_gap_state_ref.get("sha256"),
+        "applied_clarifications": deepcopy(clarification_result.get("applied_clarifications") or []),
     }
