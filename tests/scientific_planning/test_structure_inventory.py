@@ -58,6 +58,7 @@ def _target(target_id: str, name: str, element: str, evidence_id: str) -> dict:
 
 def _candidate_set_for_inventory_target(
     target: dict, *, composition_ref: dict | None = None, shape_ref: dict | None = None,
+    extra_source_refs: list[dict] | None = None,
 ) -> dict:
     """Build a valid synthetic CandidateSet from EvidenceRefs retained by one target."""
     from pipeline_contracts.scientific_planning.finite_cluster_candidates import (
@@ -108,7 +109,7 @@ def _candidate_set_for_inventory_target(
         composition_record=composition_record, ase_version="3.30.0",
         shape="icosahedron", shape_evidence=shape_evidence, limits=DEFAULT_LIMITS,
         candidates=[candidate], rejected=[], constructor_calls=1,
-        truncated=False, unresolved=[],
+        truncated=False, unresolved=[], extra_source_refs=extra_source_refs,
     )
 
 
@@ -1093,6 +1094,12 @@ def test_secondary_document_claim_bindings_attach_only_to_the_exact_target_and_b
             "source_uri": "data-analysis://artifact/ART-0123456789ABCDEF",
             "locator": {"kind": "paragraph", "value": "word/document.xml#paragraph=18"},
         },
+        {
+            "evidence_id": "ev-secondary-pdf", "source_id": "secondary-pdf",
+            "source_type": "document", "source_sha256": "d" * 64,
+            "source_uri": "data-analysis://artifact/ART-FEDCBA9876543210",
+            "locator": {"kind": "page", "value": "6"},
+        },
     ]
     task1["systems"] = [
         {"source_manifest_path": "systems[0]", "evidence_ids": ["ev-cu"]},
@@ -1117,6 +1124,14 @@ def test_secondary_document_claim_bindings_attach_only_to_the_exact_target_and_b
             "artifact_sha256": DOCX_SHA,
             "source_uri": "data-analysis://artifact/ART-0123456789ABCDEF",
             "status": "SUPPORTED", "evidence_ids": ["ev-secondary-shape"],
+        },
+        {
+            "target_id": "target-cu", "field_path": "systems.Cu-20.cluster.atom_count",
+            "expected_value": "13", "target_composition": "Cu13",
+            "source_id": "secondary-pdf", "artifact_id": "ART-FEDCBA9876543210",
+            "artifact_sha256": "d" * 64,
+            "source_uri": "data-analysis://artifact/ART-FEDCBA9876543210",
+            "status": "SUPPORTED", "evidence_ids": ["ev-secondary-pdf"],
         },
         {
             "target_id": "target-sn", "field_path": "systems.Sn-20.cluster.shape",
@@ -1145,7 +1160,7 @@ def test_secondary_document_claim_bindings_attach_only_to_the_exact_target_and_b
     cu_refs = {item["evidence_id"] for item in cu["source_evidence_refs"]}
     sn_refs = {item["evidence_id"] for item in sn["source_evidence_refs"]}
 
-    assert cu_refs == {"ev-cu", "ev-secondary-shape"}
+    assert cu_refs == {"ev-cu", "ev-secondary-shape", "ev-secondary-pdf"}
     assert sn_refs == {"ev-sn"}
     assert "ev-secondary-shape" not in sn_refs
     assert cu["status"] == "READY"
@@ -1159,6 +1174,9 @@ def test_secondary_document_claim_bindings_attach_only_to_the_exact_target_and_b
         cu,
         composition_ref=next(ref for ref in cu["source_evidence_refs"] if ref["evidence_id"] == "ev-cu"),
         shape_ref=next(ref for ref in cu["source_evidence_refs"] if ref["evidence_id"] == "ev-secondary-shape"),
+        extra_source_refs=[
+            next(ref for ref in cu["source_evidence_refs"] if ref["evidence_id"] == "ev-secondary-pdf")
+        ],
     )
     selected = create_selection_record(
         inventory, mode="SPECIFIED", selected_by="SYNTHETIC_TEST",
@@ -1172,21 +1190,32 @@ def test_secondary_document_claim_bindings_attach_only_to_the_exact_target_and_b
     assert selected["candidate_selection_status"] == "SELECTED"
 
     forged = copy.deepcopy(candidate_set)
+    alias_ref = {
+        **next(item for item in forged["source_evidence_refs"] if item["evidence_id"] == "ev-secondary-shape"),
+        "evidence_id": "docx-art-e438dc49cff44c83-paragraph-17",
+    }
     forged["source_evidence_refs"] = [
-        {
-            **dict(item),
-            "evidence_id": "docx-art-e438dc49cff44c83-paragraph-17",
-        } if item["evidence_id"] == "ev-secondary-shape" else dict(item)
+        alias_ref if item["evidence_id"] == "ev-secondary-shape" else dict(item)
         for item in forged["source_evidence_refs"]
     ]
-    # Any altered/legacy alias is rejected by the unchanged exact-ref gate.
-    with pytest.raises(ValueError):
+    forged["shape_resolution"]["evidence_ref"] = copy.deepcopy(alias_ref)
+    from pipeline_contracts.scientific_planning.finite_cluster_candidates import _sha256
+    body = {
+        key: value for key, value in forged.items()
+        if key not in {"candidate_set_id", "candidate_set_sha256"}
+    }
+    forged_sha = _sha256(body)
+    forged["candidate_set_sha256"] = forged_sha
+    forged["candidate_set_id"] = f"finite-cluster-set-{forged_sha[:20]}"
+    # A self-consistent CandidateSet with a fabricated historical alias still
+    # fails the unchanged exact Inventory EvidenceRef equality gate.
+    with pytest.raises(ValueError, match="EvidenceRef|evidence"):
         create_selection_record(
             inventory, mode="SPECIFIED", selected_by="SYNTHETIC_TEST",
             rationale="Must reject a forged legacy alias.",
             selection_revision=2, selected_target_id="target-cu",
             candidate_set=forged,
             selected_candidate_id=forged["geometry_candidates"][0]["candidate_id"],
-            expected_candidate_set_sha256="0" * 64,
+            expected_candidate_set_sha256=forged_sha,
             candidate_set_path="structure_candidate_sets/forged.json",
         )
