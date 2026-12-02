@@ -545,8 +545,14 @@ class InformationGapLoop:
             or str(input_project.get("project_run_id") or "") != project_run_id
         ):
             raise InformationGapError("Manifest Planning Input does not bind the supplied Project and Run")
-        if target_id is None and input_project.get("target_id") is not None:
-            target_id = str(input_project.get("target_id"))
+        manifest_target = input_project.get("target_id")
+        if manifest_target is not None:
+            if target_id is None:
+                target_id = str(manifest_target)
+            elif str(manifest_target) != str(target_id):
+                raise InformationGapError(
+                    "Manifest Planning Input target does not match the explicitly selected target"
+                )
         provenance = planning_input.get("provenance") or {}
         manifest_sha = str(provenance.get("manifest_sha256") or input_project.get("manifest_sha256") or "")
         if not _is_sha(manifest_sha):
