@@ -16,6 +16,7 @@ from pipeline_contracts.scientific_planning.semantic_intent_frontend import (
     compile_semantic_intent,
 )
 from pipeline_contracts.text_intake import (
+    _canonical_sha256,
     attach_semantic_intent_to_planning_input,
     build_user_request_manifest,
     resume_text_project_run,
