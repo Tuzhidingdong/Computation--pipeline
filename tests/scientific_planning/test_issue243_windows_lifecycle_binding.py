@@ -37,7 +37,7 @@ _W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 def _write_docx(path: Path) -> None:
     document = (
         f'<w:document xmlns:w="{_W}"><w:body>'
-        '<w:p><w:r><w:t>The Cu13 cluster adopts an icosahedral geometry.</w:t></w:r></w:p>'
+        '<w:p><w:r><w:t xml:space="preserve">The Cu13 cluster adopts an icosahedral geometry.</w:t></w:r></w:p>'
         '<w:sectPr/></w:body></w:document>'
     )
     with ZipFile(path, "w", ZIP_DEFLATED) as archive:
