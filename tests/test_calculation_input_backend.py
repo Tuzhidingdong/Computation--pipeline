@@ -10,6 +10,7 @@ from pipeline_contracts.calculation_input import (
     CalculationInput,
     CalculationInputError,
     calculation_input_from_user_supplied_handoff,
+    validate_user_supplied_handoff,
     get_calculation_input_backend,
     prepare_calculation_input,
     register_calculation_input_backend,
@@ -755,3 +756,59 @@ def test_multiple_initial_stages_require_explicit_stage_selection(tmp_path, synt
         context={"stage_id": "right"},
     )
     assert result["technical_validation_status"] == "PASS"
+
+
+
+def test_issue245_handoff_runs_backend_parser_and_linter_without_new_custody(tmp_path):
+    plan = _minimal_cp2k_input_plan()
+    package_root = tmp_path / "package-integration"
+    deck_path = package_root / "decks" / "M=4.inp"
+    deck_path.parent.mkdir(parents=True)
+    deck_bytes = (
+        b"&GLOBAL\n  RUN_TYPE ENERGY\n&END GLOBAL\n"
+        b"&FORCE_EVAL\n  METHOD Quickstep\n&END FORCE_EVAL\n"
+    )
+    deck_path.write_bytes(deck_bytes)
+    deck_sha = hashlib.sha256(deck_bytes).hexdigest()
+    handoff = {
+        "source_kind": "USER_SUPPLIED",
+        "package_id": "package-integration",
+        "package_path": str(package_root),
+        "package_digest": "c" * 64,
+        "project_run_id": "RUN-245-INTEGRATION",
+        "case_id": "M=4",
+        "deck_path": "decks/M=4.inp",
+        "deck_sha256": deck_sha,
+        "deck_artifact_id": "ART-245-DECK",
+        "structure_artifact_id": "ART-245-STRUCTURE",
+        "structure_sha256": "a" * 64,
+        "validation_report_digest": "f" * 64,
+        "authorization_id": "AUTH-245-DO-NOT-COPY",
+        "authorization_digest": "e" * 64,
+        "backend_id": "ucas",
+    }
+    calls = []
+
+    def linter(input_path):
+        calls.append(str(input_path))
+        return {"status": "passed", "cp2k_version": "2025.2"}
+
+    result = validate_user_supplied_handoff(
+        handoff,
+        plan,
+        input_backend_id="cp2k",
+        format_id="cp2k_input",
+        context={"cp2k_validator": linter},
+    )
+
+    record = result["calculation_input"]
+    assert result["generator_called"] is False
+    assert result["technical_validation_status"] == "PASS"
+    assert record["file"]["artifact_id"] == "ART-245-DECK"
+    assert record["file"]["sha256"] == deck_sha
+    assert record["source"]["validation_report_digest"] == "f" * 64
+    assert record["backend_id"] == "cp2k"
+    assert handoff["backend_id"] == "ucas"
+    assert "authorization_id" not in record["source"]
+    assert "authorization_digest" not in record["source"]
+    assert calls == [str(deck_path.resolve())]
