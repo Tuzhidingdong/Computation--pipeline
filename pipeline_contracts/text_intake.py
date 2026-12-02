@@ -92,9 +92,15 @@ def _normalize_model_candidate(candidate: Mapping[str, Any]) -> dict[str, Any]:
 
     if not isinstance(candidate, Mapping):
         raise TypeError("selected SemanticIntent model candidate must be a mapping")
-    normalized = _normalize_registry_candidate(candidate)
-    if dict(candidate) != normalized:
-        raise ValueError("selected SemanticIntent model candidate is not canonical")
+    # READY selector responses include run-time presentation counters and the
+    # required-capability echo. Persist only the strict, stable catalogue identity.
+    allowed = _MODEL_CANDIDATE_KEYS | {"is_default", "use_count", "required_capabilities"}
+    if set(candidate) - allowed or not _MODEL_CANDIDATE_KEYS.issubset(candidate):
+        raise ValueError("selected SemanticIntent model candidate has unknown or missing fields")
+    stable = {key: candidate[key] for key in sorted(_MODEL_CANDIDATE_KEYS)}
+    normalized = _normalize_registry_candidate(stable)
+    if stable != normalized:
+        raise ValueError("selected SemanticIntent model candidate identity is not canonical")
     return normalized
 
 
