@@ -19,17 +19,14 @@ from pipeline_contracts.workflow import (
 
 
 CP2K_DECK = """&GLOBAL
-  PROJECT M={multiplicity}
+  PROJECT case-{case_name}
   RUN_TYPE ENERGY
 &END GLOBAL
 &FORCE_EVAL
   METHOD QS
   &DFT
-    CHARGE 0
-    MULTIPLICITY {multiplicity}
-    UKS TRUE
-    BASIS_SET_FILE_NAME ../basis/BASIS_MOLOPT
-    POTENTIAL_FILE_NAME ../basis/GTH_POTENTIALS
+    BASIS_SET_FILE_NAME ../basis/BASIS_LIBRARY
+    POTENTIAL_FILE_NAME ../basis/POTENTIAL_LIBRARY
   &END DFT
   &SUBSYS
     &CELL
@@ -42,7 +39,7 @@ CP2K_DECK = """&GLOBAL
     @INCLUDE ../includes/kind.inc
     &COORD
       UNIT ANGSTROM
-      Cu 5.0 5.0 5.0
+      X 1.0 2.0 3.0
     &END COORD
   &END SUBSYS
 &END FORCE_EVAL
@@ -88,27 +85,27 @@ class UserSuppliedPackageTests(unittest.TestCase):
         structure = source / "structure.extxyz"
         structure.write_text(
             '1\nLattice="10 0 0 0 10 0 0 0 10" Properties=species:S:1:pos:R:3 pbc="F F F"\n'
-            "Cu 5.0 5.0 5.0\n",
+            "X 5.0 5.0 5.0\n",
             encoding="utf-8",
         )
         (source / "includes" / "kind.inc").write_text(
-            "&KIND Cu\n"
-            "  ELEMENT Cu\n"
-            "  BASIS_SET DZVP-MOLOPT-SR-GTH-q11\n"
-            "  POTENTIAL GTH-PBE-q11\n"
+            "&KIND X\n"
+            "  ELEMENT X\n"
+            "  BASIS_SET SYNTHETIC-BASIS\n"
+            "  POTENTIAL SYNTHETIC-POTENTIAL\n"
             "&END KIND\n",
             encoding="utf-8",
         )
-        (source / "basis" / "BASIS_MOLOPT").write_text(
-            "Cu DZVP-MOLOPT-SR-GTH-q11\n", encoding="utf-8"
+        (source / "basis" / "BASIS_LIBRARY").write_text(
+            "X SYNTHETIC-BASIS\n", encoding="utf-8"
         )
-        (source / "basis" / "GTH_POTENTIALS").write_text(
-            "Cu GTH-PBE-q11\n", encoding="utf-8"
+        (source / "basis" / "POTENTIAL_LIBRARY").write_text(
+            "X SYNTHETIC-POTENTIAL\n", encoding="utf-8"
         )
         decks = []
-        for multiplicity in (2, 4, 6):
-            deck = source / "decks" / f"M={multiplicity}.inp"
-            deck.write_text(CP2K_DECK.format(multiplicity=multiplicity), encoding="utf-8")
+        for case_name in ("alpha", "beta", "gamma"):
+            deck = source / "decks" / f"case-{case_name}.inp"
+            deck.write_text(CP2K_DECK.format(case_name=case_name), encoding="utf-8")
             decks.append(deck)
         return source, structure
 
@@ -220,8 +217,8 @@ class UserSuppliedPackageTests(unittest.TestCase):
             self.assertEqual(package.manifest["source_kind"], "USER_SUPPLIED")
             self.assertEqual(len(report["cases"]), 3)
             self.assertEqual(
-                {case["key_parameters"]["multiplicity"] for case in report["cases"]},
-                {2, 4, 6},
+                {case["deck_path"] for case in report["cases"]},
+                {"decks/case-alpha.inp", "decks/case-beta.inp", "decks/case-gamma.inp"},
             )
             manifest_entries = {item["path"]: item for item in package.manifest["files"]}
             for relative, entry in manifest_entries.items():
@@ -255,8 +252,8 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 self.assertEqual(handoff["structure_artifact_record_sha256"], "b"*64)
             self.assertTrue(all(task["dependencies"] == [] for task in tasks))
             self.assertEqual(
-                {task["parameters"]["multiplicity"] for task in tasks},
-                {2, 4, 6},
+                {task["user_supplied_input_handoff"]["deck_path"] for task in tasks},
+                {"decks/case-alpha.inp", "decks/case-beta.inp", "decks/case-gamma.inp"},
             )
             self.assertEqual(plan.metadata["source_kind"], "USER_SUPPLIED")
             self.assertNotIn("ModelRecipe", json.dumps(plan.as_dict()))
@@ -459,12 +456,12 @@ class UserSuppliedPackageTests(unittest.TestCase):
             source, structure = self.make_source(root)
             alternate_basis = source / "basis" / "BASIS_ALTERNATE"
             alternate_basis.write_text(
-                "Cu DZVP-MOLOPT-SR-GTH-q11\n",encoding="utf-8",
+                "X SYNTHETIC-BASIS\n",encoding="utf-8",
             )
-            middle = source / "decks" / "M=4.inp"
+            middle = source / "decks" / "case-beta.inp"
             middle.write_text(
                 middle.read_text(encoding="utf-8").replace(
-                    "../basis/BASIS_MOLOPT", "../basis/BASIS_ALTERNATE",
+                    "../basis/BASIS_LIBRARY", "../basis/BASIS_ALTERNATE",
                 ),
                 encoding="utf-8",
             )
@@ -485,12 +482,12 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 execution_target=target,structure_target_id="per-case-target",
             )
             self.assertEqual(report["status"],"READY_FOR_USER_CONFIRMATION")
-            by_multiplicity={case["multiplicity"]:case for case in report["cases"]}
+            by_deck={case["deck_path"]:case for case in report["cases"]}
             self.assertIn("basis/BASIS_ALTERNATE",{
-                item["path"] for item in by_multiplicity[4]["dependencies"]
+                item["path"] for item in by_deck["decks/case-beta.inp"]["dependencies"]
             })
             self.assertNotIn("basis/BASIS_ALTERNATE",{
-                item["path"] for item in by_multiplicity[2]["dependencies"]
+                item["path"] for item in by_deck["decks/case-alpha.inp"]["dependencies"]
             })
             authorization=package.confirm_execution(
                 report,runtime_config=runtime,actor="tester",
@@ -539,7 +536,6 @@ class UserSuppliedPackageTests(unittest.TestCase):
             )
             adapter = FakeUserSuppliedAdapter()
             store = WorkflowStore(root / "workflow.sqlite")
-            self.addCleanup(store.close)
             controller = WorkflowController(store, adapter)
             workflow_run_id = controller.create_user_supplied(plan, tasks)
             repeated_workflow_run_id = controller.create_user_supplied(plan, tasks)
@@ -562,12 +558,30 @@ class UserSuppliedPackageTests(unittest.TestCase):
             events = [row["event"] for row in store.events(workflow_run_id)]
             self.assertEqual(events.count("USER_SUPPLIED_CASE_COMPLETED"), 3)
             self.assertNotIn("DYNAMIC_TASK_ADDED", events)
+            store.close()
 
     def test_user_mode_marker_alone_cannot_bypass_generated_energy_analysis(self):
         class GeneratedModeAdapter(FakeUserSuppliedAdapter):
             def __init__(self):
                 super().__init__()
                 self.analysis_calls = 0
+
+            def preflight(self, task):
+                return {"ready": True, "status": "MOCK_GENERATED_PREFLIGHT"}
+
+            def execute(self, task, existing_job_id=None, **kwargs):
+                return ExecutionResult(
+                    status="COMPLETED",
+                    job_id=existing_job_id or "generated-" + task["task_id"],
+                    scheduler_state="COMPLETED",
+                    application_exit_code=0,
+                    output_artifacts=({
+                        "artifact_id": "generated-output-" + task["task_id"],
+                        "sha256": "d" * 64,
+                        "kind": "cp2k_output",
+                    },),
+                    execution_mode="mock",
+                )
 
             def analyze(self, task, artifacts):
                 self.analysis_calls += 1
@@ -620,6 +634,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
             self.assertEqual(adapter.analysis_calls, 1)
             events = [item["event"] for item in store.events(run_id)]
             self.assertNotIn("USER_SUPPLIED_CASE_COMPLETED", events)
+            store.close()
 
     def test_execution_authorization_is_invalidated_by_runtime_or_package_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -633,7 +648,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                     authorization, runtime_config=changed_runtime, report=report,
                 )
 
-            basis = package.package_path / "basis" / "BASIS_MOLOPT"
+            basis = package.package_path / "basis" / "BASIS_LIBRARY"
             basis.write_text("modified after user confirmation\n", encoding="utf-8")
             with self.assertRaises(UserSuppliedPackageError):
                 package.verify_execution_authorization(
@@ -644,7 +659,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source, structure = self.make_source(root)
-            deck = source / "decks" / "M=2.inp"
+            deck = source / "decks" / "case-alpha.inp"
             package = UserSuppliedPackage.import_package(
                 source, structure_file=structure, input_files=[deck],
                 store_root=root / "packages", project_id="single-project",
@@ -691,15 +706,15 @@ class UserSuppliedPackageTests(unittest.TestCase):
             source, structure = self.make_source(root)
             (source / "coords").mkdir()
             (source / "coords" / "positions.xyz").write_text(
-                "1\nexternal coordinate fixture\nCu 5.0 5.0 5.0\n",
+                "1\nexternal coordinate fixture\nX 5.0 5.0 5.0\n",
                 encoding="utf-8",
             )
-            deck = source / "decks" / "M=2.inp"
+            deck = source / "decks" / "case-alpha.inp"
             original = deck.read_text(encoding="utf-8")
             inline = (
                 "    &COORD\n"
                 "      UNIT ANGSTROM\n"
-                "      Cu 5.0 5.0 5.0\n"
+                "      X 5.0 5.0 5.0\n"
                 "    &END COORD"
             )
             external = (
@@ -725,7 +740,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
             self.assertEqual(deck.read_text(encoding="utf-8").count("COORD_FILE_NAME ../coords/positions.xyz"), 1)
             self.assertIn("coords/positions.xyz", [item["path"] for item in case["dependencies"]])
             self.assertEqual(
-                package.manifest["deck_dependencies"]["decks/M=2.inp"]["resolved_dependency_paths"],
+                package.manifest["deck_dependencies"]["decks/case-alpha.inp"]["resolved_dependency_paths"],
                 sorted(item["path"] for item in case["dependencies"]),
             )
 
@@ -733,9 +748,9 @@ class UserSuppliedPackageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source, structure = self.make_source(root)
-            deck = source / "decks" / "M=2.inp"
+            deck = source / "decks" / "case-alpha.inp"
             original = deck.read_text(encoding="utf-8")
-            bad_element = original.replace("      Cu 5.0 5.0 5.0", "      C 5.0 5.0 5.0")
+            bad_element = original.replace("      X 5.0 5.0 5.0", "      C 5.0 5.0 5.0")
             bad_periodic = bad_element.replace("PERIODIC NONE", "PERIODIC XYZ")
             deck.write_text(bad_periodic, encoding="utf-8")
             package = UserSuppliedPackage.import_package(
@@ -768,7 +783,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 structure_target_id="forged-report-target",
             )
             forged = json.loads(json.dumps(report))
-            forged["cases"][0]["multiplicity"] = 99
+            forged["cases"][0]["run_type"] = "INVALID"
             forged.pop("report_digest")
             from pipeline_contracts.user_supplied import canonical_sha256
             forged["report_digest"] = canonical_sha256(forged)
@@ -807,7 +822,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
             source, structure = self.make_source(root)
             structure.write_text(
                 '1\nLattice="10 0 0 0 10 0 0 0 10" Properties=species:S:1:pos:R:3 pbc="F F F"\n'
-                "Cu 5.5 5.0 5.0\n",
+                "X 5.5 5.0 5.0\n",
                 encoding="utf-8",
             )
             package = UserSuppliedPackage.import_package(
@@ -825,12 +840,12 @@ class UserSuppliedPackageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source, structure = self.make_source(root)
-            deck = source / "decks" / "M=2.inp"
+            deck = source / "decks" / "case-alpha.inp"
             text = deck.read_text(encoding="utf-8")
             text = text.replace("A 10.0 0.0 0.0", "A 30.0 0.0 0.0")
             text = text.replace("B 0.0 10.0 0.0", "B 0.0 30.0 0.0")
             text = text.replace("C 0.0 0.0 10.0", "C 0.0 0.0 30.0")
-            text = text.replace("Cu 5.0 5.0 5.0", "Cu 15.0 15.0 15.0")
+            text = text.replace("X 5.0 5.0 5.0", "X 15.0 15.0 15.0")
             deck.write_text(text, encoding="utf-8")
             package = UserSuppliedPackage.import_package(
                 source, structure_file=structure, input_files=[deck],
@@ -863,7 +878,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source, structure = self.make_source(root)
-            deck = source / "decks" / "M=2.inp"
+            deck = source / "decks" / "case-alpha.inp"
             deck.write_text(
                 "# PREVIEW_NOT_FOR_EXECUTION - local parser preview only\\n"
                 "# IDEALIZED_UNRELAXED_NOT_APPROVED\\n"
@@ -953,7 +968,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
             with self.subTest(reference=reference), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 source, structure = self.make_source(root)
-                deck = source / "decks" / "M=2.inp"
+                deck = source / "decks" / "case-alpha.inp"
                 original = deck.read_text(encoding="utf-8")
                 field = "BASIS_SET_FILE_NAME" if "BASIS" in reference else "POTENTIAL_FILE_NAME"
                 original_lines = original.splitlines()
@@ -983,7 +998,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
             with self.subTest(reference=reference), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 source, structure = self.make_source(root)
-                deck = source / "decks" / "M=2.inp"
+                deck = source / "decks" / "case-alpha.inp"
                 deck.write_text(
                     deck.read_text(encoding="utf-8").replace(
                         "@INCLUDE ../includes/kind.inc", f"@INCLUDE {reference}",
@@ -1009,11 +1024,11 @@ class UserSuppliedPackageTests(unittest.TestCase):
             source, structure = self.make_source(root)
             for kind_path in (source / "decks" / "kind.inc", source / "kind.inc"):
                 kind_path.write_text(
-                    "&KIND Cu\n  ELEMENT Cu\n  BASIS_SET DZVP-MOLOPT-SR-GTH-q11\n"
-                    "  POTENTIAL GTH-PBE-q11\n&END KIND\n",
+                    "&KIND X\n  ELEMENT X\n  BASIS_SET SYNTHETIC-BASIS\n"
+                    "  POTENTIAL SYNTHETIC-POTENTIAL\n&END KIND\n",
                     encoding="utf-8",
                 )
-            deck = source / "decks" / "M=2.inp"
+            deck = source / "decks" / "case-alpha.inp"
             deck.write_text(
                 deck.read_text(encoding="utf-8").replace(
                     "@INCLUDE ../includes/kind.inc", "@INCLUDE kind.inc",
@@ -1032,7 +1047,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
             self.assertEqual(report["status"], "BLOCKED")
             self.assertTrue(any("ambiguous" in item.lower()
                                 for item in report["cases"][0]["blockers"]))
-            relationship = package.manifest["deck_dependencies"]["decks/M=2.inp"]
+            relationship = package.manifest["deck_dependencies"]["decks/case-alpha.inp"]
             self.assertEqual(
                 set(relationship["candidate_dependency_paths"]),
                 {"decks/kind.inc", "kind.inc"},
@@ -1052,19 +1067,19 @@ class UserSuppliedPackageTests(unittest.TestCase):
             structure = source / "结构 file.extxyz"
             structure.write_text(
                 '1\nLattice="10 0 0 0 10 0 0 0 10" Properties=species:S:1:pos:R:3 pbc="F F F"\n'
-                "Cu 5.0 5.0 5.0\n", encoding="utf-8",
+                "X 5.0 5.0 5.0\n", encoding="utf-8",
             )
             (includes / "kind definition.inc").write_text(
-                "&KIND Cu\n ELEMENT Cu\n BASIS_SET DZVP-MOLOPT-SR-GTH-q11\n"
-                " POTENTIAL GTH-PBE-q11\n&END KIND\n", encoding="utf-8",
+                "&KIND X\n ELEMENT X\n BASIS_SET SYNTHETIC-BASIS\n"
+                " POTENTIAL SYNTHETIC-POTENTIAL\n&END KIND\n", encoding="utf-8",
             )
-            (basis / "basis library.dat").write_text("Cu DZVP-MOLOPT-SR-GTH-q11\n",encoding="utf-8")
-            (basis / "potential library.dat").write_text("Cu GTH-PBE-q11\n",encoding="utf-8")
-            deck = decks / "Cu13 M=2 input.inp"
-            deck_bytes = CP2K_DECK.format(multiplicity=2).replace(
-                "../basis/BASIS_MOLOPT", "\"../basis/basis library.dat\""
+            (basis / "basis library.dat").write_text("X SYNTHETIC-BASIS\n",encoding="utf-8")
+            (basis / "potential library.dat").write_text("X SYNTHETIC-POTENTIAL\n",encoding="utf-8")
+            deck = decks / "synthetic case-alpha input.inp"
+            deck_bytes = CP2K_DECK.format(case_name="alpha").replace(
+                "../basis/BASIS_LIBRARY", "\"../basis/basis library.dat\""
             ).replace(
-                "../basis/GTH_POTENTIALS", "\"../basis/potential library.dat\""
+                "../basis/POTENTIAL_LIBRARY", "\"../basis/potential library.dat\""
             ).replace(
                 "../includes/kind.inc", "\"../includes/kind definition.inc\""
             ).encode("utf-8")
@@ -1080,7 +1095,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 structure_target_id="unicode-target",
             )
             self.assertEqual(report["status"], "READY_FOR_USER_CONFIRMATION")
-            stored_deck = package.package_path / "方案 A" / "Cu13 M=2 input.inp"
+            stored_deck = package.package_path / "方案 A" / "synthetic case-alpha input.inp"
             self.assertEqual(stored_deck.read_bytes(), deck_bytes)
             self.assertTrue(any("科研 input files with spaces" in item["original_filename"] or
                                 "结构 file.extxyz" == item["original_filename"]
@@ -1100,12 +1115,12 @@ class UserSuppliedPackageTests(unittest.TestCase):
 
             link = source / "basis" / "LINK_BASIS"
             try:
-                link.symlink_to(source / "basis" / "BASIS_MOLOPT")
+                link.symlink_to(source / "basis" / "BASIS_LIBRARY")
             except (OSError, NotImplementedError):
                 self.skipTest("symlink creation is unavailable in this environment")
-            deck = source / "decks" / "M=2.inp"
-            deck.write_text(CP2K_DECK.format(multiplicity=2).replace(
-                "BASIS_MOLOPT", "LINK_BASIS"
+            deck = source / "decks" / "case-alpha.inp"
+            deck.write_text(CP2K_DECK.format(case_name="alpha").replace(
+                "BASIS_LIBRARY", "LINK_BASIS"
             ), encoding="utf-8")
             package = UserSuppliedPackage.import_package(
                 source, structure_file=structure, input_files=[deck],
