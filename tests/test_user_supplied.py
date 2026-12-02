@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from pipeline_contracts.user_supplied import (
+    UserSuppliedArtifactRegistration,
     UserSuppliedPackage,
     UserSuppliedPackageError,
     UserSuppliedWorkflowPlan,
@@ -139,6 +140,37 @@ class UserSuppliedPackageTests(unittest.TestCase):
             imported_by="test-owner",
         )
 
+    def fake_artifact_registration(self, package, report, artifact_ids):
+        structure_path = package.manifest["structure_path"]
+        file_ids = {key: value for key, value in artifact_ids.items() if key != structure_path}
+        structure_sha = report["structure"]["sha256"]
+        return UserSuppliedArtifactRegistration(
+            file_artifact_ids=file_ids,
+            structure_object_ref={
+                "object_type": "DataAnalysisArtifact",
+                "object_id": "ART-STRUCTURE",
+                "schema_version": "1.0.0",
+                "sha256": structure_sha,
+            },
+            structure_locator={
+                "source_system": "Data_analysis",
+                "data_analysis_project_root": str(package.package_path.parent),
+                "resolved_path": str(package.package_path / structure_path),
+            },
+            structure_provenance={
+                "project_id": package.manifest["project_id"],
+                "project_run_id": package.manifest["run_id"],
+                "target_id": report["structure_target_id"],
+                "source_type": "USER_SUPPLIED",
+                "structure_artifact_id": "STR-STRUCTURE",
+                "source_sha256": structure_sha,
+                "validation_report_sha256": "d" * 64,
+                "binding_sha256": "e" * 64,
+                "derived_structure_sha256": "f" * 64,
+                "structure_fingerprint_sha256": report["structure"]["fingerprint"],
+            },
+        )
+
     def validated_authorized_package(self, root: Path):
         package = self.import_three_decks(root)
         target = {"backend": "ucas", "resources": {"profile": "fixture-small"}}
@@ -151,6 +183,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
             cp2k_version="2025.2",
             linter=self.fake_linter,
             execution_target=target,
+            structure_target_id="target-fixture",
         )
         self.assertEqual(report["status"], "READY_FOR_USER_CONFIRMATION")
         self.assertEqual(
@@ -198,9 +231,10 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 artifact_ids[case["deck_path"]] = f"ART-DECK-{index}"
                 for dependency in case["dependencies"]:
                     artifact_ids[dependency["path"]] = "ART-DEP-" + dependency["sha256"][:12]
+            registration = self.fake_artifact_registration(package, report, artifact_ids)
             plan, tasks = package.build_workflow(
                 report, authorization, runtime_config=runtime,
-                project_root=root, artifact_ids=artifact_ids,
+                project_root=root, artifact_registration=registration,
             )
             self.assertEqual(len(tasks), 3)
             self.assertEqual(len({task["task_id"] for task in tasks}), 3)
@@ -213,7 +247,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
             self.assertNotIn("ModelRecipe", json.dumps(plan.as_dict()))
             self.assertNotIn("model_approval", json.dumps(plan.as_dict()).lower())
 
-    def test_data_analysis_artifact_registration_keeps_all_user_files_original(self):
+    def test_data_analysis_registration_uses_canonical_structure_object_ref_and_original_inputs(self):
         import hashlib
         import shutil
 
@@ -231,17 +265,19 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, destination)
                 record = {
+                    "schema_version": "1.0.0",
                     "artifact_id": artifact_id,
                     "custody_class": "original_as_received",
                     "source_class": source_class,
                     "received_from": received_from,
                     "sha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
                     "size_bytes": destination.stat().st_size,
+                    "format_id": "cp2k_input" if source.suffix == ".inp" else None,
                 }
                 self.records[artifact_id] = record
                 self.paths[artifact_id] = destination
                 self.calls.append((str(source), source_class, received_from))
-                return {"artifact_ids":[artifact_id],"failures":[]}
+                return {"registered_count":1,"artifact_ids":[artifact_id],"failures":[]}
 
             def resolve_artifact_path(self, project_root, artifact_id):
                 return self.paths[artifact_id]
@@ -249,27 +285,117 @@ class UserSuppliedPackageTests(unittest.TestCase):
             def read_artifact_record(self, project_root, artifact_id):
                 return self.records[artifact_id]
 
+        class FakeStructureRegistrar:
+            def __init__(self, api, package, target_id):
+                self.api = api
+                self.package = package
+                self.target_id = target_id
+
+            def register_with_provenance(self, artifact, report, binding):
+                expected_sha = next(
+                    item["sha256"] for item in self.package.manifest["files"]
+                    if item["path"] == self.package.manifest["structure_path"]
+                )
+                scope = {
+                    "project_id": self.package.manifest["project_id"],
+                    "project_run_id": self.package.manifest["run_id"],
+                    "target_id": self.target_id,
+                }
+                provenance = {
+                    **scope,
+                    "source_type":"USER_SUPPLIED",
+                    "structure_artifact_id":artifact["artifact_id"],
+                    "source_sha256":expected_sha,
+                    "validation_report_id":"SVR-TEST",
+                    "validation_report_sha256":"d"*64,
+                    "binding_id":"STB-TEST",
+                    "binding_sha256":"e"*64,
+                    "derived_structure_sha256":"f"*64,
+                    "structure_fingerprint_sha256":"a"*64,
+                }
+                marker_payload = {
+                    **scope,
+                    "source_type":"USER_SUPPLIED",
+                    "source_sha256":expected_sha,
+                    "derived_structure_sha256":provenance["derived_structure_sha256"],
+                    "structure_fingerprint_sha256":provenance["structure_fingerprint_sha256"],
+                }
+                marker = "pipeline-structure-artifact-bridge/1:" + json.dumps(
+                    marker_payload,ensure_ascii=False,sort_keys=True,separators=(",",":")
+                )
+                source_path = self.package.package_path / self.package.manifest["structure_path"]
+                receipt = self.api.register_inputs(
+                    str(workspace), str(source_path),
+                    source_class="other", received_from=marker,
+                )
+                artifact_id = receipt["artifact_ids"][0]
+                resolved = self.api.resolve_artifact_path(str(workspace),artifact_id)
+                record = self.api.read_artifact_record(str(workspace),artifact_id)
+                return {
+                    "registration_status":"REGISTERED",
+                    "object_ref":{
+                        "object_type":"DataAnalysisArtifact",
+                        "object_id":artifact_id,
+                        "schema_version":record["schema_version"],
+                        "sha256":expected_sha,
+                    },
+                    "locator":{
+                        "source_system":"Data_analysis",
+                        "data_analysis_project_root":str(workspace),
+                        "resolved_path":str(resolved),
+                    },
+                    "provenance":provenance,
+                }
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            package = self.import_three_decks(root)
+            package, runtime, report, _ = self.validated_authorized_package(root)
             workspace = root / "data-analysis"
             workspace.mkdir()
             api = FakeDataAnalysis()
-            artifact_ids = package.register_package_artifacts(
-                data_analysis_api=api, data_analysis_project_root=workspace,
+            registrar = FakeStructureRegistrar(api,package,report["structure_target_id"])
+            structure_sha = report["structure"]["sha256"]
+            handoff = {
+                "artifact":{
+                    "artifact_id":"STR-TEST",
+                    "source_type":"USER_SUPPLIED",
+                    "project_id":package.manifest["project_id"],
+                    "project_run_id":package.manifest["run_id"],
+                    "target_id":report["structure_target_id"],
+                    "sha256":structure_sha,
+                    "size_bytes":(package.package_path/package.manifest["structure_path"]).stat().st_size,
+                },
+                "validation_report":{"artifact_sha256":structure_sha},
+                "binding":{},
+            }
+            registration = package.register_package_artifacts(
+                data_analysis_api=api,
+                data_analysis_project_root=workspace,
+                structure_registrar=registrar,
+                structure_handoff=handoff,
+                structure_target_id=report["structure_target_id"],
             )
             expected = {entry["path"] for entry in package.manifest["files"]}
-            self.assertEqual(set(artifact_ids), expected)
-            self.assertEqual(len(api.calls), len(expected))
-            self.assertTrue(all(record["custody_class"] == "original_as_received"
+            structure_path = package.manifest["structure_path"]
+            self.assertNotIn(structure_path,registration.file_artifact_ids)
+            self.assertEqual(set(registration.file_artifact_ids),expected-{structure_path})
+            self.assertEqual(registration.structure_object_ref["object_type"],"DataAnalysisArtifact")
+            self.assertEqual(registration.structure_object_ref["sha256"],structure_sha)
+            self.assertEqual(registration.structure_provenance["structure_artifact_id"],"STR-TEST")
+            self.assertEqual(len(api.calls),len(expected))
+            self.assertTrue(all(record["custody_class"]=="original_as_received"
                                 for record in api.records.values()))
-            self.assertTrue(all(package.package_path.name in record["received_from"]
-                                for record in api.records.values()))
-            for relative, artifact_id in artifact_ids.items():
+            for relative, artifact_id in registration.file_artifact_ids.items():
                 expected_sha = next(item["sha256"] for item in package.manifest["files"]
-                                    if item["path"] == relative)
-                self.assertEqual(api.records[artifact_id]["sha256"], expected_sha)
-                self.assertEqual(hashlib.sha256(api.paths[artifact_id].read_bytes()).hexdigest(), expected_sha)
+                                    if item["path"]==relative)
+                self.assertEqual(api.records[artifact_id]["sha256"],expected_sha)
+                self.assertEqual(hashlib.sha256(api.paths[artifact_id].read_bytes()).hexdigest(),expected_sha)
+            structure_id=registration.structure_object_ref["object_id"]
+            self.assertEqual(api.records[structure_id]["source_class"],"other")
+            self.assertTrue(api.records[structure_id]["received_from"].startswith(
+                "pipeline-structure-artifact-bridge/1:"
+            ))
+            self.assertEqual(hashlib.sha256(api.paths[structure_id].read_bytes()).hexdigest(),structure_sha)
             self.assertFalse(any("derived" in str(path).lower() for path in api.paths.values()))
 
     def test_workflow_executes_three_decks_without_generated_geo_opt_energy_expansion(self):
@@ -281,9 +407,10 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 artifact_ids[case["deck_path"]] = f"ART-DECK-{index}"
                 for dependency in case["dependencies"]:
                     artifact_ids[dependency["path"]] = "ART-DEP-" + dependency["sha256"][:12]
+            registration = self.fake_artifact_registration(package, report, artifact_ids)
             plan, tasks = package.build_workflow(
                 report, authorization, runtime_config=runtime,
-                project_root=root, artifact_ids=artifact_ids,
+                project_root=root, artifact_registration=registration,
             )
             adapter = FakeUserSuppliedAdapter()
             store = WorkflowStore(root / "workflow.sqlite")
@@ -407,6 +534,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
             report = package.validate(
                 cp2k_version="2025.2", linter=self.fake_linter,
                 execution_target=target,
+                structure_target_id="single-target",
             )
             self.assertEqual(report["status"], "READY_FOR_USER_CONFIRMATION")
             self.assertEqual(len(report["cases"]), 1)
@@ -418,9 +546,10 @@ class UserSuppliedPackageTests(unittest.TestCase):
                             deck.relative_to(source).as_posix():"ART-DECK"}
             for dependency in report["cases"][0]["dependencies"]:
                 artifact_ids[dependency["path"]] = "ART-" + dependency["sha256"][:16]
+            registration = self.fake_artifact_registration(package, report, artifact_ids)
             plan, tasks = package.build_workflow(
                 report, authorization, runtime_config=runtime,
-                project_root=root, artifact_ids=artifact_ids,
+                project_root=root, artifact_registration=registration,
             )
             self.assertEqual(len(tasks), 1)
             self.assertEqual(tasks[0]["execution_input_mode"], "USER_SUPPLIED")
