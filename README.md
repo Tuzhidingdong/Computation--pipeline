@@ -151,11 +151,11 @@ The CalculationPlan project_root must match data_analysis.project_root in the ru
 
 ## USER_SUPPLIED structure and CP2K input path
 
-The Pipeline also accepts an original user-authored structure plus one or more CP2K input decks as a first-class USER_SUPPLIED package. This is independent of the generated CalculationPlan / ModelRecipe / Owner Approval / Model Freeze route: the importer preserves the input bytes as original Data_analysis artifacts, validates the dependency closure and target CP2K parser, records a digest-scoped execution authorization, and creates one independent Workflow task per deck. Scientific approval is never inferred from a parser PASS or job completion.
+The Pipeline also accepts an original user-authored structure plus one or more CP2K input decks as a first-class USER_SUPPLIED package. This is independent of the generated CalculationPlan / ModelRecipe / Owner Approval / Model Freeze route: the importer preserves the input bytes in a USER_SUPPLIED package, validates the dependency closure and target CP2K parser, and records a digest-scoped execution authorization. At execution, the structure is passed through the canonical StructureArtifact intake (#250) and DataAnalysisArtifact ObjectRef bridge (#256); decks and dependencies remain separately registered original inputs. One independent Workflow task is created per deck. Scientific approval is never inferred from a parser PASS or job completion.
 
 The workflow is intentionally split into import, read-only target validation, explicit package confirmation, and a separate real submission command requiring `--authorize-submit`. Repeating the same authorized run reuses its existing Workflow Run to prevent a duplicate batch.
 
-See [USER_SUPPLIED CP2K workflow and CLI guide](docs/USER_SUPPLIED_CP2K_WORKFLOW.md) for Windows commands, validation stages, authorization semantics and limitations. CI uses synthetic files and a fake executor; it does not submit real HPC jobs.
+See [USER_SUPPLIED CP2K workflow and CLI guide](docs/USER_SUPPLIED_CP2K_WORKFLOW.md) for Windows commands, validation stages, canonical StructureArtifact/ObjectRef handoff, authorization semantics and integration dependencies. PR #254 stays Draft until the stacked #250/#258 interfaces are available in the integration checkout. CI uses synthetic files and a fake executor; it does not submit real HPC jobs.
 
 ## Resume and reporting
 
