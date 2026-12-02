@@ -84,26 +84,28 @@ def _resolve_reference(root: Path, referring_file: Path, reference: str) -> str:
             or any(":" in part or any(ord(char) < 32 for char in part) for part in path.parts)):
         raise UserSuppliedPackageError(f"absolute or unsafe CP2K dependency path is forbidden: {reference!r}")
     package_root = root.resolve(strict=True)
-    # CP2K's path reference is relative to the containing deck/include first.
-    # For plain basenames, a package-root fallback is useful and unambiguous
-    # only when exactly one candidate exists. A path containing '..' is never
-    # reinterpreted relative to package root.
+    # CP2K resolves dependencies relative to the containing deck/include first.
+    # A package-root fallback is permitted for simple relative names only.
     bases = (referring_file.parent,) if ".." in path.parts else (referring_file.parent, package_root)
     candidates: list[Path] = []
     for base in bases:
-        lexical = base.joinpath(*path.parts)
-        if not lexical.exists() and not lexical.is_symlink():
-            continue
-        resolved = lexical.resolve(strict=True)
+        lexical = Path(os.path.abspath(base.joinpath(*path.parts)))
         try:
-            relative = resolved.relative_to(package_root)
+            relative_lexical = lexical.relative_to(package_root)
         except ValueError as exc:
             raise UserSuppliedPackageError(f"CP2K dependency escapes package root: {reference!r}") from exc
         current = package_root
-        for part in relative.parts:
+        for part in relative_lexical.parts:
             current = current / part
             if current.is_symlink():
                 raise UserSuppliedPackageError(f"CP2K dependency traverses a symlink: {reference!r}")
+        if not lexical.exists():
+            continue
+        resolved = lexical.resolve(strict=True)
+        try:
+            resolved.relative_to(package_root)
+        except ValueError as exc:
+            raise UserSuppliedPackageError(f"CP2K dependency resolves outside package root: {reference!r}") from exc
         if not resolved.is_file():
             raise UserSuppliedPackageError(f"CP2K dependency is not a regular file: {reference!r}")
         if resolved not in candidates:
