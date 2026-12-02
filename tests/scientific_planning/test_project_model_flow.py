@@ -38,56 +38,6 @@ def _write_json(path: Path, value: dict) -> Path:
 
 
 
-def _canonical_synthetic_record_sha(value: dict, field: str) -> str:
-    canonical = json.dumps(
-        {key: item for key, item in value.items() if key != field},
-        ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
-    ).encode("utf-8")
-    return hashlib.sha256(canonical).hexdigest()
-
-
-def _pretty_synthetic_json(value: dict) -> bytes:
-    return (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n").encode("utf-8")
-
-
-def _convert_handoff_to_pipeline_generated(custody: Path, handoff: dict) -> None:
-    """Mark the synthetic imported bytes as generated and re-sign each immutable envelope."""
-    artifact = handoff["artifact"]
-    artifact["source_type"] = "PIPELINE_GENERATED"
-    artifact["record_sha256"] = _canonical_synthetic_record_sha(artifact, "record_sha256")
-    (custody / artifact["artifact_record_path"]).write_bytes(_pretty_synthetic_json(artifact))
-
-    report = handoff["validation_report"]
-    mapping = dict(report["structure_mapping"])
-    mapping_source = dict(mapping["source"])
-    mapping_source["source_type"] = "PIPELINE_GENERATED"
-    mapping["source"] = mapping_source
-    mapping_path = custody / report["derived_structure_path"]
-    mapping_path.write_bytes(_pretty_synthetic_json(mapping))
-    report["structure_mapping"] = mapping
-    report["derived_structure_sha256"] = hashlib.sha256(mapping_path.read_bytes()).hexdigest()
-    report["report_sha256"] = _canonical_synthetic_record_sha(report, "report_sha256")
-    (custody / report["validation_report_path"]).write_bytes(_pretty_synthetic_json(report))
-
-    binding = handoff["binding"]
-    binding["source_type"] = "PIPELINE_GENERATED"
-    binding["validation_report_sha256"] = report["report_sha256"]
-    binding["derived_structure_sha256"] = report["derived_structure_sha256"]
-    scope = {key: binding[key] for key in ("project_id", "project_run_id", "target_id")}
-    binding["binding_id"] = "STB-" + hashlib.sha256(json.dumps({
-        **scope,
-        "artifact_id": artifact["artifact_id"],
-        "sha": artifact["sha256"],
-        "report_sha": report["report_sha256"],
-    }, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()[:24]
-    old_path = Path(binding["binding_path"])
-    binding["binding_path"] = (old_path.parent / (binding["binding_id"] + ".json")).as_posix()
-    binding["binding_sha256"] = _canonical_synthetic_record_sha(binding, "binding_sha256")
-    binding_path = custody / binding["binding_path"]
-    binding_path.parent.mkdir(parents=True, exist_ok=True)
-    binding_path.write_bytes(_pretty_synthetic_json(binding))
-
-
 def _confirm_synthetic_scope_selection(pipeline: ProjectPipeline, run_id: str):
     """Create a fully synthetic, source-pinned one-target Inventory and explicit Selection."""
     manifest = pipeline.lifecycle.manifest(run_id)
@@ -1296,21 +1246,29 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
                 write(str(structure_path), atoms, format="extxyz")
                 topology_path = candidate_dir / "topology.json"
                 _write_json(topology_path, topology)
-                from pipeline_contracts.model_plugins.structure import intake_validate_and_bind_structure
+                from pipeline_contracts.scientific_planning.structure_builder_handoff import (
+                    write_pipeline_generated_structure_handoff,
+                )
                 registrar = kwargs.get("structure_artifact_registrar")
                 self.assertTrue(callable(registrar))
-                handoff = intake_validate_and_bind_structure(
-                    {
-                        "schema_version": "structure_input/1.0.0",
-                        "source_type": "USER_SUPPLIED",
-                        "source_path": str(structure_path),
-                        "project_id": recipe_input["project_id"],
-                        "project_run_id": recipe_input["project_run_id"],
-                        "target_id": recipe_input["target_id"],
-                    },
+                handoff = write_pipeline_generated_structure_handoff(
+                    structure_path,
                     custody_root=Path(output_dir),
+                    project_id=recipe_input["project_id"],
+                    project_run_id=recipe_input["project_run_id"],
+                    target_id=recipe_input["target_id"],
+                    format_id="extxyz",
+                    expected_composition=recipe_input["composition"],
+                    recipe_id=recipe_input["recipe_id"],
+                    step_id="SYNTHETIC_TEST-builder-step",
+                    builder_provenance={
+                        "plugin_id": "SYNTHETIC_TEST-builder",
+                        "capability_id": "SYNTHETIC_TEST-structure-builder",
+                        "capability_version": "1.0.0",
+                        "implementation_sha256": "a" * 64,
+                        "parameter_schema_sha256": "b" * 64,
+                    },
                 )
-                _convert_handoff_to_pipeline_generated(Path(output_dir), handoff)
                 object_ref = registrar(
                     handoff["artifact"], handoff["validation_report"], handoff["binding"],
                 )
