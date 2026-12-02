@@ -1179,7 +1179,7 @@ class UserSuppliedPackage:
                     f"validation report structure relation differs from independently recomputed input geometry: {deck_relative}"
                 )
             if re.search(
-                r"(?im)^\\s*[!#]\\s*PREVIEW_NOT_FOR_EXECUTION\\b",
+                r"(?im)^\s*[!#]\s*PREVIEW_NOT_FOR_EXECUTION\b",
                 deck_path.read_text(encoding="utf-8", errors="strict"),
             ):
                 raise UserSuppliedPackageError(
