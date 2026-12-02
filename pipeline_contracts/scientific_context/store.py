@@ -19,9 +19,6 @@ from .contracts import (
 )
 
 _MISSING = object()
-# Internal capability: issued only after the canonical ProjectLifecycle resolver verifies
-# an Owner DecisionRecord in the same WorkflowStore database.
-_OWNER_DECISION_WRITE_CAPABILITY = object()
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _TOKEN_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _REQUIRED_TABLES = {
@@ -491,27 +488,22 @@ class ScientificContextStore:
         dependencies: Mapping[str, Any] | None = None,
         dependency_summary: str | None = None,
         supersedes_record_id: str | None = None,
-        _capability: Any = None,
     ) -> ContextRecord:
         project, run, target = self._validate_scope(project_id, project_run_id, target_id)
         path = self._validate_field_path(field_path)
         kind = _token(source_kind, "source_kind")
-        if _capability is _OWNER_DECISION_WRITE_CAPABILITY:
+        if kind == "OWNER_DECISION_RECORD":
             if (
-                kind != "OWNER_DECISION_RECORD"
-                or trust_level != "OWNER_DECISION_VERIFIED"
+                trust_level != "OWNER_DECISION_VERIFIED"
                 or confirmation_status != "CONFIRMED"
             ):
-                raise ContextValidationError("invalid internal Owner DecisionRecord write capability")
-        else:
-            if kind == "OWNER_DECISION_RECORD":
                 raise ContextValidationError(
-                    "OWNER_DECISION_RECORD can only be registered from a verified canonical reference"
+                    "OWNER_DECISION_RECORD trust can only follow canonical ProjectLifecycle verification"
                 )
-            if trust_level != "UNVERIFIED" or confirmation_status != "UNCONFIRMED":
-                raise ContextValidationError(
-                    "ordinary writes cannot assert trust_level or confirmation_status"
-                )
+        elif trust_level != "UNVERIFIED" or confirmation_status != "UNCONFIRMED":
+            raise ContextValidationError(
+                "ordinary writes cannot assert trust_level or confirmation_status"
+            )
         if value is not _MISSING and normalized_value is not _MISSING:
             if _canonical(value) != _canonical(normalized_value):
                 raise ContextValidationError("value and normalized_value disagree")
@@ -553,6 +545,24 @@ class ScientificContextStore:
             stage = _text(stage, "stage")
         if dependency_summary is not None:
             dependency_summary = _text(dependency_summary, "dependency_summary")
+        if kind == "OWNER_DECISION_RECORD":
+            # Validate the exact canonical reference before opening a write
+            # transaction; the post-write read repeats this check.
+            self._verify_record_trust_contract({
+                "source_kind": kind,
+                "value": json.loads(value_json),
+                "project_id": project,
+                "project_run_id": run,
+                "target_id": target,
+                "field_path": path,
+                "source_ref": source,
+                "source_refs": refs,
+                "source_sha256": digest,
+                "trust_level": trust,
+                "confirmation_status": confirmation,
+                "created_by": actor_id,
+                "dependencies": deps,
+            })
 
         old_record = None
         if supersedes_record_id is not None:
@@ -753,7 +763,6 @@ class ScientificContextStore:
             dependencies={"owner_decision_record_sha256": digest},
             trust_level="OWNER_DECISION_VERIFIED",
             confirmation_status="CONFIRMED",
-            _capability=_OWNER_DECISION_WRITE_CAPABILITY,
         )
 
     def record_user_answer(
