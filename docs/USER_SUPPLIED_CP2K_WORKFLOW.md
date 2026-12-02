@@ -27,7 +27,7 @@ The import output returns the immutable package_path and package_digest. The --i
 ### 2. Validate against the actual target backend
 
 ~~~powershell
-python -m pipeline_contracts.cli user-supplied validate --package "D:\pipeline-data\user-supplied-packages\usp-<digest>" --runtime-config "D:\data-analysis\project\.pipeline\runtime.local.json" --backend "<configured-backend-id>" --resource-profile "<configured-resource-profile>" --cp2k-version "2025.2" --structure-target-id "target-id-from-this-project-run" --output "D:\pipeline-data\validation-report.json"
+python -m pipeline_contracts.cli user-supplied validate --package "D:\pipeline-data\user-supplied-packages\usp-<digest>" --runtime-config "D:\data-analysis\project\.pipeline\runtime.local.json" --backend "<configured-backend-id>" --resource-profile "<configured-resource-profile>" --cp2k-version "<target-cp2k-version>" --structure-target-id "target-id-from-this-project-run" --output "D:\pipeline-data\validation-report.json"
 ~~~
 
 The runtime config must provide the selected backend and resource profile, a chem-scitoolkit checkout containing the existing CP2K input/output validators, the pinned Data_analysis project workspace, and the backend's existing Skill/SSH configuration. The structure target ID is the exact target in the same Project Run; it is included in the technical report and later user authorization, not guessed from a deck filename.
