@@ -374,10 +374,11 @@ class SkillSlurmBackend:
             + " && cd -- " + shlex.quote(working_root)
             + " && export CP2K_DATA_DIR=" + shlex.quote(data_dir)
             + " && test -f " + shlex.quote(input_path.name)
-            + " && output=$(" + shlex.quote(executable) + " --check -i "
-            + shlex.quote(input_path.name) + " 2>&1)"
-            + " && printf '%s\\n' \"$output\""
-            + " && printf '%s\\n' \"$output\" | grep -Fq 'SUCCESS, the input could be parsed correctly.'"
+            + " && { set +e; output=$(" + shlex.quote(executable) + " --check -i "
+            + shlex.quote(input_path.name) + " 2>&1); status=$?; set -e;"
+            + " printf '%s\\n' \"$output\";"
+            + " if [ \"$status\" -ne 0 ]; then exit \"$status\"; fi;"
+            + " printf '%s\\n' \"$output\" | grep -Fq 'SUCCESS, the input could be parsed correctly.'; }"
         )
         result = self._ssh(["bash", "-lc", command])
         output = (str(result.stdout or "") + "\n" + str(result.stderr or "")).strip()
