@@ -669,13 +669,18 @@ class InformationGapLoop:
         for candidate in candidates:
             if candidate.get("source_kind") == "USER_ANSWER":
                 continue
-            conflict_groups.setdefault(_field_leaf(str(candidate.get("field_path") or "")), []).append(candidate)
+            # The unblocked scan is exact-path only to avoid conflating unrelated
+            # nested fields that happen to share a leaf (for example two charges).
+            normalized_path = _text(candidate.get("field_path")).casefold()
+            if normalized_path:
+                conflict_groups.setdefault(normalized_path, []).append(candidate)
         known_questions = {item["field_path"] for item in questions}
-        for field_leaf, options in conflict_groups.items():
+        for normalized_path, options in conflict_groups.items():
             distinct_values = {_sha(item.get("value")) for item in options}
             if len(distinct_values) <= 1:
                 continue
-            field_path = str(options[0].get("field_path") or field_leaf)
+            field_path = str(options[0].get("field_path") or normalized_path)
+            field_leaf = _field_leaf(field_path)
             if field_path in known_questions:
                 continue
             if any(path and _field_leaf(path) == field_leaf for path in owner_paths):
