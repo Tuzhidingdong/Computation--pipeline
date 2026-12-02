@@ -305,8 +305,11 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 self.api = api
                 self.package = package
                 self.target_id = target_id
+                self.cached_result = None
 
             def register_with_provenance(self, artifact, report, binding):
+                if self.cached_result is not None:
+                    return self.cached_result
                 expected_sha = next(
                     item["sha256"] for item in self.package.manifest["files"]
                     if item["path"] == self.package.manifest["structure_path"]
@@ -346,7 +349,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 artifact_id = receipt["artifact_ids"][0]
                 resolved = self.api.resolve_artifact_path(str(workspace),artifact_id)
                 record = self.api.read_artifact_record(str(workspace),artifact_id)
-                return {
+                self.cached_result = {
                     "registration_status":"REGISTERED",
                     "object_ref":{
                         "object_type":"DataAnalysisArtifact",
@@ -361,6 +364,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                     },
                     "provenance":provenance,
                 }
+                return self.cached_result
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -411,6 +415,18 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 structure_target_id=report["structure_target_id"],
                 structure_custody_root=custody_root,
             )
+            first_call_count=len(api.calls)
+            repeated_registration = package.register_package_artifacts(
+                data_analysis_api=api,
+                data_analysis_project_root=workspace,
+                structure_registrar=registrar,
+                structure_handoff=handoff,
+                structure_target_id=report["structure_target_id"],
+                structure_custody_root=custody_root,
+            )
+            self.assertEqual(repeated_registration.file_artifact_ids,registration.file_artifact_ids)
+            self.assertEqual(repeated_registration.structure_object_ref,registration.structure_object_ref)
+            self.assertEqual(len(api.calls),first_call_count)
             expected = {entry["path"] for entry in package.manifest["files"]}
             structure_path = package.manifest["structure_path"]
             self.assertNotIn(structure_path,registration.file_artifact_ids)
