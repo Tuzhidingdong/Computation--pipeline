@@ -421,6 +421,13 @@ def test_new_validator_report_checks_persisted_digest_and_exact_structure():
     )
     assert summary["status"] == "PASS"
     report["output_sha256s"]["builder_structure"] = "0" * 64
+    report["report_id"] = "validation-report-" + canonical_sha256({
+        key: value for key, value in report.items()
+        if key not in {"report_id", "output_report_sha256"}
+    })[:24]
+    report["output_report_sha256"] = canonical_sha256({
+        key: value for key, value in report.items() if key != "output_report_sha256"
+    })
     tampered = canonical_json(report).encode("utf-8")
     with pytest.raises(ValueError, match="output SHA"):
         verify_validator_report_bytes(
@@ -490,15 +497,23 @@ def test_expired_or_missing_trust_store_fails_closed(tmp_path):
             target_id=TARGET_ID,
             attestation_id="SYNTHETIC_TEST_EXPIRED",
         )
+    fresh_claim = dict(claim)
+    fresh_claim["attestation_id"] = "SYNTHETIC_TEST_MISSING_TRUST"
+    fresh_claim["issued_at"] = now.isoformat()
+    fresh_claim["expires_at"] = (now + timedelta(days=1)).isoformat()
+    fresh_envelope = {
+        **fresh_claim,
+        "signature_ed25519_base64": _sign_claim(private_key, fresh_claim),
+    }
     with pytest.raises(PermissionError, match="TRUST_STORE_UNAVAILABLE"):
         verify_authorization_envelope(
-            envelope,
+            fresh_envelope,
             trust_store_path=tmp_path / "missing-trust.json",
             expected_payload_sha256="c" * 64,
             project_id=PROJECT_ID,
             producer_project_run_id=RUN_ID,
             target_id=TARGET_ID,
-            attestation_id="SYNTHETIC_TEST_EXPIRED",
+            attestation_id="SYNTHETIC_TEST_MISSING_TRUST",
         )
 
 

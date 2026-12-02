@@ -36,6 +36,10 @@ def sha256_bytes(payload: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def _mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
 def _digest(value: Any, label: str) -> str:
     if not isinstance(value, str) or len(value) != 64:
         raise ValueError(f"{label} must be a 64-character SHA-256")
@@ -556,7 +560,10 @@ def persist_attestation_append_only(producer_run_root: str | Path, attestation: 
         if path.is_symlink() or path.name != f"attestation_revision_{expected_index:04d}.json":
             raise ValueError("legacy attestation ledger revisions are not a contiguous append-only sequence")
         prior = _read_json_bytes(path.read_bytes(), "prior LegacyProducerAttestation")
-        supplied = _digest(prior.get("attestation_sha256"), "prior attestation SHA")
+        try:
+            supplied = _digest(prior.get("attestation_sha256"), "prior attestation SHA")
+        except ValueError as exc:
+            raise ValueError("prior LegacyProducerAttestation ledger entry was modified or is unverifiable") from exc
         body = {key: value for key, value in prior.items() if key != "attestation_sha256"}
         if canonical_sha256(body) != supplied:
             raise ValueError("prior LegacyProducerAttestation ledger entry has been modified")
