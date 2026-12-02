@@ -1,0 +1,800 @@
+{
+  "issue": "Tuzhidingdong/Computation--pipeline#227",
+  "retry_on": "Tuzhidingdong/Computation--pipeline#244 (fix/issue243-windows-lifecycle-platform-20261202)",
+  "role": "local Windows tester-only live acceptance of the parser-backed claim_bindings path on real inputs",
+  "verdict": "FULL_LINKAGE_TO_OWNER_GATE; BINDING_ANCHOR_ROUNDTRIPS_ON_WINDOWS; SHAPE_CLAIM_SOURCE_EVIDENCE_MISSING_PRESERVED; SELECTION_REACHED_SELECTED",
+  "code": {
+    "actual_head": "1243b8cd78e6212155e88337fa564c97d742ca5e",
+    "head": "1243b8cd78e6212155e88337fa564c97d742ca5e",
+    "head_matches_exact": true,
+    "interpreter": "3.12.4 | packaged by Anaconda, Inc. | (main, Jun 18 2024, 15:03:56) [MSC v.1929 64 bit (AMD64)]",
+    "status_short": "",
+    "worktree": "<TEMP>/opencode/cp244_wt"
+  },
+  "inputs": {
+    "custody": {
+      "artifacts": [
+        {
+          "artifact_id": "ART-E438DC49CFF44C83",
+          "expected_matches_bytes": true,
+          "label": "secondary DOCX",
+          "registry_matches_bytes": true,
+          "registry_record": {
+            "analysis_eligibility": "not_assessed",
+            "artifact_id": "ART-E438DC49CFF44C83",
+            "custody_class": "original_as_received",
+            "original_name": "<REDACTED_CUSTODY_LOCATOR>",
+            "parse_status": "not_attempted",
+            "quality_status": "not_assessed",
+            "schema_version": "1.0.0",
+            "sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+            "size_bytes": 331499,
+            "source_class": "literature_document",
+            "stored_relative_path": "<REDACTED_CUSTODY_LOCATOR>",
+            "use_status": "undecided"
+          },
+          "resolved_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+          "resolved_size": 331499,
+          "resolver_inside_workspace": true
+        },
+        {
+          "artifact_id": "ART-3B045D7D61BA4FBB",
+          "expected_matches_bytes": true,
+          "label": "secondary PDF",
+          "registry_matches_bytes": true,
+          "registry_record": {
+            "analysis_eligibility": "not_assessed",
+            "artifact_id": "ART-3B045D7D61BA4FBB",
+            "custody_class": "original_as_received",
+            "original_name": "<REDACTED_CUSTODY_LOCATOR>",
+            "parse_status": "not_attempted",
+            "quality_status": "not_assessed",
+            "schema_version": "1.0.0",
+            "sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
+            "size_bytes": 2435597,
+            "source_class": "literature_document",
+            "stored_relative_path": "<REDACTED_CUSTODY_LOCATOR>",
+            "use_status": "undecided"
+          },
+          "resolved_sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
+          "resolved_size": 2435597,
+          "resolver_inside_workspace": true
+        }
+      ],
+      "integration": {
+        "api_commit": "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11",
+        "api_repository": "Tuzhidingdong/Data_analysis",
+        "expected_commit": "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11",
+        "module_origins": {
+          "data_analysis.artifact_store": "<USERPROFILE>\\AppData\\Local\\Temp\\opencode\\da_pinned_wt\\src\\data_analysis\\artifact_store.py",
+          "data_analysis.register": "<USERPROFILE>\\AppData\\Local\\Temp\\opencode\\da_pinned_wt\\src\\data_analysis\\register.py"
+        },
+        "status": "AVAILABLE"
+      }
+    },
+    "toml": {
+      "sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+      "sha_matches": true,
+      "size": 66650,
+      "size_matches": true
+    }
+  },
+  "fresh_run": {
+    "cu_target_id": "target-cluster-321ffd8734",
+    "manifest_file_sha256": "5260448de0f09955e5621bfa15e46c2674ed10f4418db9111f2fd9ebe6598b17",
+    "manifest_size": 466082,
+    "project_run_id": "project-4732a6fd01114f09",
+    "stages_after_start": {
+      "DOCX_INGEST": "COMPLETED",
+      "EVIDENCE_REVIEW": "RUNNING",
+      "PLAN_COMPILE": "COMPLETED",
+      "STRUCTURE_INVENTORY": "UNAVAILABLE KeyError"
+    },
+    "status": "RUNNING",
+    "toml_copied_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48"
+  },
+  "pre_binding": {
+    "cluster_targets": [
+      {
+        "composition": {
+          "Cu": 13
+        },
+        "parameters": {},
+        "status": "MISSING_PARAMETERS",
+        "target_id": "target-cluster-321ffd8734"
+      }
+    ],
+    "inventory_exit": 0,
+    "inventory_stderr": "",
+    "target_count": 12
+  },
+  "bind": {
+    "binding_revision": 1,
+    "exit_code": 0,
+    "manifest_unchanged": true,
+    "result": {
+      "binding_path": "secondary_evidence_bindings/binding_revision_0001.json",
+      "binding_revision": 1,
+      "binding_sha256": "80b17a7ab7f6735ec2065f2fbbbe6f9a2f8123b4ce6d1da781b3bdfb4f7b8d78",
+      "bound_sources": [
+        {
+          "artifact_id": "ART-E438DC49CFF44C83",
+          "evidence_ids": [
+            "secondary-e438dc49cff44c83-08fb6409a484a31d5693",
+            "secondary-e438dc49cff44c83-0627c1318b67eb374777",
+            "secondary-e438dc49cff44c83-831f0e2fd61cccc1605b",
+            "secondary-e438dc49cff44c83-f68ed402748b47f010f9",
+            "secondary-e438dc49cff44c83-558c210cf50909bb05c5",
+            "secondary-e438dc49cff44c83-dee17fdc319919622b27",
+            "secondary-e438dc49cff44c83-6834117fa1f10a6052bb",
+            "secondary-e438dc49cff44c83-33a10ecec854aeec102a",
+            "secondary-e438dc49cff44c83-533e96d71b4d4cfbcff8",
+            "secondary-e438dc49cff44c83-299c1690c6e4ced218f1",
+            "secondary-e438dc49cff44c83-78b014fec1397ac57196",
+            "secondary-e438dc49cff44c83-d9cffde56ecc3271d34f",
+            "secondary-e438dc49cff44c83-0f9d54879acedd90159f",
+            "secondary-e438dc49cff44c83-05795671fc21f54ca40c",
+            "secondary-e438dc49cff44c83-4b79053f02360b6ae4f1",
+            "secondary-e438dc49cff44c83-55efa667ee0da75edbe6",
+            "secondary-e438dc49cff44c83-5a717a656814002408a4",
+            "secondary-e438dc49cff44c83-bca1ee6dde58acdcdbd9",
+            "secondary-e438dc49cff44c83-05811ab85f118ad7b248",
+            "secondary-e438dc49cff44c83-ba8aee6aa921de025101",
+            "secondary-e438dc49cff44c83-12fa5ba83426785b57f7",
+            "secondary-e438dc49cff44c83-39baa9ade7caa40f25b5",
+            "secondary-e438dc49cff44c83-886183c0bc0010340b02",
+            "secondary-e438dc49cff44c83-533644e99220dfc6221e",
+            "secondary-e438dc49cff44c83-79ea95f140e294b21e35"
+          ],
+          "file_name": "<REDACTED_CUSTODY_LOCATOR>",
+          "sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+          "size_bytes": 331499,
+          "source_id": "issue244-plan-docx",
+          "source_type": "document"
+        },
+        {
+          "artifact_id": "ART-3B045D7D61BA4FBB",
+          "evidence_ids": [
+            "secondary-3b045d7d61ba4fbb-29ba19171c0a4ad9d0c2",
+            "secondary-3b045d7d61ba4fbb-8bc98ed3a8fe45873462",
+            "secondary-3b045d7d61ba4fbb-7902e47406f28ec0fa94",
+            "secondary-3b045d7d61ba4fbb-df8e9adaed544833c5a5",
+            "secondary-3b045d7d61ba4fbb-e5e26db809b36d6b7fe4",
+            "secondary-3b045d7d61ba4fbb-d8b35ee3450b355d100b",
+            "secondary-3b045d7d61ba4fbb-ec9c5b05d112ea49176e"
+          ],
+          "file_name": "<REDACTED_CUSTODY_LOCATOR>",
+          "sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
+          "size_bytes": 2435597,
+          "source_id": "issue244-literature-pdf",
+          "source_type": "document"
+        }
+      ],
+      "evidence_ref_count": 32,
+      "generated_evidence_row_count": 32,
+      "manifest_sha256": "5260448de0f09955e5621bfa15e46c2674ed10f4418db9111f2fd9ebe6598b17",
+      "missing_claim_count": 2,
+      "no_artifact_registered": true,
+      "no_builder_invoked": true,
+      "project_id": "corr_dft_v4_1",
+      "project_run_id": "project-4732a6fd01114f09",
+      "status": "SECONDARY_EVIDENCE_BOUND",
+      "supported_claim_count": 2
+    },
+    "stderr_tail": "<WORKSPACE>\\outputs\\cp_issue227retry2_20261202\\venv\\Lib\\site-packages\\fitz\\__init__.py:17: FutureWarning: The `fitz` API is deprecated and will be removed in future. Use `import pymupdf` instead.\n  warnings.warn(\n",
+    "toml_unchanged": true
+  },
+  "evidence_review_cli": {
+    "exit_code": 2,
+    "stderr_tail": ""
+  },
+  "inventory_rebuild_cli": {
+    "exit_code": 0,
+    "stderr_tail": ""
+  },
+  "post_binding_target": {
+    "blocking_reasons": [
+      "REQUIRED_BUILDER_PARAMETERS_MISSING",
+      "SOURCE_EVIDENCE_MISSING"
+    ],
+    "evidence_status": "NOT_VERIFIED",
+    "inventory_sha256": "dfcad8ef3a944b78528c064f8b22925bd389e5a47c558b597e0b38aca30982e5",
+    "secondary_document_claim_bindings": [
+      {
+        "artifact_id": "ART-E438DC49CFF44C83",
+        "artifact_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+        "evidence_ids": [
+          "secondary-e438dc49cff44c83-08fb6409a484a31d5693",
+          "secondary-e438dc49cff44c83-0627c1318b67eb374777",
+          "secondary-e438dc49cff44c83-831f0e2fd61cccc1605b",
+          "secondary-e438dc49cff44c83-f68ed402748b47f010f9",
+          "secondary-e438dc49cff44c83-558c210cf50909bb05c5",
+          "secondary-e438dc49cff44c83-dee17fdc319919622b27",
+          "secondary-e438dc49cff44c83-6834117fa1f10a6052bb",
+          "secondary-e438dc49cff44c83-33a10ecec854aeec102a",
+          "secondary-e438dc49cff44c83-533e96d71b4d4cfbcff8",
+          "secondary-e438dc49cff44c83-299c1690c6e4ced218f1",
+          "secondary-e438dc49cff44c83-78b014fec1397ac57196",
+          "secondary-e438dc49cff44c83-d9cffde56ecc3271d34f",
+          "secondary-e438dc49cff44c83-0f9d54879acedd90159f",
+          "secondary-e438dc49cff44c83-05795671fc21f54ca40c",
+          "secondary-e438dc49cff44c83-4b79053f02360b6ae4f1",
+          "secondary-e438dc49cff44c83-55efa667ee0da75edbe6",
+          "secondary-e438dc49cff44c83-5a717a656814002408a4",
+          "secondary-e438dc49cff44c83-bca1ee6dde58acdcdbd9",
+          "secondary-e438dc49cff44c83-05811ab85f118ad7b248",
+          "secondary-e438dc49cff44c83-ba8aee6aa921de025101",
+          "secondary-e438dc49cff44c83-12fa5ba83426785b57f7",
+          "secondary-e438dc49cff44c83-39baa9ade7caa40f25b5",
+          "secondary-e438dc49cff44c83-886183c0bc0010340b02",
+          "secondary-e438dc49cff44c83-533644e99220dfc6221e",
+          "secondary-e438dc49cff44c83-79ea95f140e294b21e35"
+        ],
+        "expected_value": "Cu13",
+        "field_path": "systems.Cu-20.cluster.formula",
+        "reason": "Exact claim value and target composition were found in parser-derived locators.",
+        "source_id": "issue244-plan-docx",
+        "source_uri": "data-analysi<ABS_PATH>",
+        "status": "SUPPORTED",
+        "target_composition": "Cu13",
+        "target_id": "target-cluster-321ffd8734"
+      },
+      {
+        "artifact_id": "ART-E438DC49CFF44C83",
+        "artifact_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+        "evidence_ids": [],
+        "expected_value": null,
+        "field_path": "systems.Cu-20.cluster.shape",
+        "reason": "TARGET_CLAIM_VALUE_UNAVAILABLE",
+        "source_id": "issue244-plan-docx",
+        "source_uri": "data-analysi<ABS_PATH>",
+        "status": "SOURCE_EVIDENCE_MISSING",
+        "target_composition": "Cu13",
+        "target_id": "target-cluster-321ffd8734"
+      },
+      {
+        "artifact_id": "ART-3B045D7D61BA4FBB",
+        "artifact_sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
+        "evidence_ids": [
+          "secondary-3b045d7d61ba4fbb-29ba19171c0a4ad9d0c2",
+          "secondary-3b045d7d61ba4fbb-8bc98ed3a8fe45873462",
+          "secondary-3b045d7d61ba4fbb-7902e47406f28ec0fa94",
+          "secondary-3b045d7d61ba4fbb-df8e9adaed544833c5a5",
+          "secondary-3b045d7d61ba4fbb-e5e26db809b36d6b7fe4",
+          "secondary-3b045d7d61ba4fbb-d8b35ee3450b355d100b",
+          "secondary-3b045d7d61ba4fbb-ec9c5b05d112ea49176e"
+        ],
+        "expected_value": "Cu13",
+        "field_path": "systems.Cu-20.cluster.formula",
+        "reason": "Exact claim value and target composition were found in parser-derived locators.",
+        "source_id": "issue244-literature-pdf",
+        "source_uri": "data-analysi<ABS_PATH>",
+        "status": "SUPPORTED",
+        "target_composition": "Cu13",
+        "target_id": "target-cluster-321ffd8734"
+      },
+      {
+        "artifact_id": "ART-3B045D7D61BA4FBB",
+        "artifact_sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
+        "evidence_ids": [],
+        "expected_value": null,
+        "field_path": "systems.Cu-20.cluster.shape",
+        "reason": "TARGET_CLAIM_VALUE_UNAVAILABLE",
+        "source_id": "issue244-literature-pdf",
+        "source_uri": "data-analysi<ABS_PATH>",
+        "status": "SOURCE_EVIDENCE_MISSING",
+        "target_composition": "Cu13",
+        "target_id": "target-cluster-321ffd8734"
+      }
+    ],
+    "source_evidence_ids": [
+      "intake-field-3848c59e4486b4e3599d",
+      "intake-field-8fe8eb58a13847b42ce8",
+      "intake-field-abd424699ba301ddd530",
+      "intake-field-b2edd68ee9a26a857031",
+      "secondary-3b045d7d61ba4fbb-29ba19171c0a4ad9d0c2",
+      "secondary-3b045d7d61ba4fbb-7902e47406f28ec0fa94",
+      "secondary-3b045d7d61ba4fbb-8bc98ed3a8fe45873462",
+      "secondary-3b045d7d61ba4fbb-d8b35ee3450b355d100b",
+      "secondary-3b045d7d61ba4fbb-df8e9adaed544833c5a5",
+      "secondary-3b045d7d61ba4fbb-e5e26db809b36d6b7fe4",
+      "secondary-3b045d7d61ba4fbb-ec9c5b05d112ea49176e",
+      "secondary-e438dc49cff44c83-05795671fc21f54ca40c",
+      "secondary-e438dc49cff44c83-05811ab85f118ad7b248",
+      "secondary-e438dc49cff44c83-0627c1318b67eb374777",
+      "secondary-e438dc49cff44c83-08fb6409a484a31d5693",
+      "secondary-e438dc49cff44c83-0f9d54879acedd90159f",
+      "secondary-e438dc49cff44c83-12fa5ba83426785b57f7",
+      "secondary-e438dc49cff44c83-299c1690c6e4ced218f1",
+      "secondary-e438dc49cff44c83-33a10ecec854aeec102a",
+      "secondary-e438dc49cff44c83-39baa9ade7caa40f25b5",
+      "secondary-e438dc49cff44c83-4b79053f02360b6ae4f1",
+      "secondary-e438dc49cff44c83-533644e99220dfc6221e",
+      "secondary-e438dc49cff44c83-533e96d71b4d4cfbcff8",
+      "secondary-e438dc49cff44c83-558c210cf50909bb05c5",
+      "secondary-e438dc49cff44c83-55efa667ee0da75edbe6",
+      "secondary-e438dc49cff44c83-5a717a656814002408a4",
+      "secondary-e438dc49cff44c83-6834117fa1f10a6052bb",
+      "secondary-e438dc49cff44c83-78b014fec1397ac57196",
+      "secondary-e438dc49cff44c83-79ea95f140e294b21e35",
+      "secondary-e438dc49cff44c83-831f0e2fd61cccc1605b",
+      "secondary-e438dc49cff44c83-886183c0bc0010340b02",
+      "secondary-e438dc49cff44c83-ba8aee6aa921de025101",
+      "secondary-e438dc49cff44c83-bca1ee6dde58acdcdbd9",
+      "secondary-e438dc49cff44c83-d9cffde56ecc3271d34f",
+      "secondary-e438dc49cff44c83-dee17fdc319919622b27",
+      "secondary-e438dc49cff44c83-f68ed402748b47f010f9"
+    ],
+    "source_evidence_missing_claims": [
+      {
+        "artifact_id": "ART-E438DC49CFF44C83",
+        "artifact_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+        "evidence_ids": [],
+        "expected_value": null,
+        "field_path": "systems.Cu-20.cluster.shape",
+        "reason": "TARGET_CLAIM_VALUE_UNAVAILABLE",
+        "source_id": "issue244-plan-docx",
+        "source_uri": "data-analysi<ABS_PATH>",
+        "status": "SOURCE_EVIDENCE_MISSING",
+        "target_composition": "Cu13",
+        "target_id": "target-cluster-321ffd8734"
+      },
+      {
+        "artifact_id": "ART-3B045D7D61BA4FBB",
+        "artifact_sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
+        "evidence_ids": [],
+        "expected_value": null,
+        "field_path": "systems.Cu-20.cluster.shape",
+        "reason": "TARGET_CLAIM_VALUE_UNAVAILABLE",
+        "source_id": "issue244-literature-pdf",
+        "source_uri": "data-analysi<ABS_PATH>",
+        "status": "SOURCE_EVIDENCE_MISSING",
+        "target_composition": "Cu13",
+        "target_id": "target-cluster-321ffd8734"
+      }
+    ],
+    "source_records": [
+      {
+        "evidence_ids": [],
+        "source_path": "project_profile.systems.Cu-20.cluster",
+        "source_sha256": "d9409e346305b663cd369b3f0f844e9c80b2d75035a4157102caf1aa47fd5659",
+        "source_type": "project_profile"
+      },
+      {
+        "evidence_ids": [
+          "intake-field-8fe8eb58a13847b42ce8"
+        ],
+        "source_path": "model_requirements:claims[26]",
+        "source_sha256": "82bf55886f307c9976de7bdf9b38bb734751efe9e05ed97aad8b3b9f10b94cd3",
+        "source_type": "task1_planning_input"
+      },
+      {
+        "evidence_ids": [
+          "intake-field-abd424699ba301ddd530"
+        ],
+        "source_path": "model_requirements:claims[27]",
+        "source_sha256": "fc4b255d0eae1bdb352984272cd63380a20bc40b713d769c52349c46b7f506a9",
+        "source_type": "task1_planning_input"
+      },
+      {
+        "evidence_ids": [
+          "intake-field-3848c59e4486b4e3599d"
+        ],
+        "source_path": "model_requirements:claims[28]",
+        "source_sha256": "5baa7275137c66af030b09f7e4f76289251c5cd1fcea95562e95149c8570c784",
+        "source_type": "task1_planning_input"
+      },
+      {
+        "evidence_ids": [
+          "intake-field-b2edd68ee9a26a857031"
+        ],
+        "source_path": "model_requirements:claims[29]",
+        "source_sha256": "54cb4f92b2ae99f0daa10c945b3b199be88ee8e8ecb7697055a10dbe0bce2bcc",
+        "source_type": "task1_planning_input"
+      },
+      {
+        "evidence_ids": [
+          "secondary-e438dc49cff44c83-08fb6409a484a31d5693",
+          "secondary-e438dc49cff44c83-0627c1318b67eb374777",
+          "secondary-e438dc49cff44c83-831f0e2fd61cccc1605b",
+          "secondary-e438dc49cff44c83-f68ed402748b47f010f9",
+          "secondary-e438dc49cff44c83-558c210cf50909bb05c5",
+          "secondary-e438dc49cff44c83-dee17fdc319919622b27",
+          "secondary-e438dc49cff44c83-6834117fa1f10a6052bb",
+          "secondary-e438dc49cff44c83-33a10ecec854aeec102a",
+          "secondary-e438dc49cff44c83-533e96d71b4d4cfbcff8",
+          "secondary-e438dc49cff44c83-299c1690c6e4ced218f1",
+          "secondary-e438dc49cff44c83-78b014fec1397ac57196",
+          "secondary-e438dc49cff44c83-d9cffde56ecc3271d34f",
+          "secondary-e438dc49cff44c83-0f9d54879acedd90159f",
+          "secondary-e438dc49cff44c83-05795671fc21f54ca40c",
+          "secondary-e438dc49cff44c83-4b79053f02360b6ae4f1",
+          "secondary-e438dc49cff44c83-55efa667ee0da75edbe6",
+          "secondary-e438dc49cff44c83-5a717a656814002408a4",
+          "secondary-e438dc49cff44c83-bca1ee6dde58acdcdbd9",
+          "secondary-e438dc49cff44c83-05811ab85f118ad7b248",
+          "secondary-e438dc49cff44c83-ba8aee6aa921de025101",
+          "secondary-e438dc49cff44c83-12fa5ba83426785b57f7",
+          "secondary-e438dc49cff44c83-39baa9ade7caa40f25b5",
+          "secondary-e438dc49cff44c83-886183c0bc0010340b02",
+          "secondary-e438dc49cff44c83-533644e99220dfc6221e",
+          "secondary-e438dc49cff44c83-79ea95f140e294b21e35"
+        ],
+        "source_path": "issue244-plan-docx:systems.Cu-20.cluster.formula",
+        "source_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+        "source_type": "secondary_document_claim"
+      },
+      {
+        "evidence_ids": [
+          "secondary-3b045d7d61ba4fbb-29ba19171c0a4ad9d0c2",
+          "secondary-3b045d7d61ba4fbb-8bc98ed3a8fe45873462",
+          "secondary-3b045d7d61ba4fbb-7902e47406f28ec0fa94",
+          "secondary-3b045d7d61ba4fbb-df8e9adaed544833c5a5",
+          "secondary-3b045d7d61ba4fbb-e5e26db809b36d6b7fe4",
+          "secondary-3b045d7d61ba4fbb-d8b35ee3450b355d100b",
+          "secondary-3b045d7d61ba4fbb-ec9c5b05d112ea49176e"
+        ],
+        "source_path": "issue244-literature-pdf:systems.Cu-20.cluster.formula",
+        "source_sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
+        "source_type": "secondary_document_claim"
+      }
+    ],
+    "status": "MISSING_SOURCE_EVIDENCE",
+    "target_id": "target-cluster-321ffd8734"
+  },
+  "binding_revisions": [
+    {
+      "binding_sha256": "80b17a7ab7f6735ec2065f2fbbbe6f9a2f8123b4ce6d1da781b3bdfb4f7b8d78",
+      "file": "binding_revision_0001.json",
+      "generated_evidence_row_count": 32,
+      "previous_binding_sha256": null,
+      "revision": 1,
+      "sources": [
+        {
+          "artifact_id": "ART-E438DC49CFF44C83",
+          "claim_bindings": [
+            {
+              "field_path": "systems.Cu-20.cluster.formula",
+              "target_id": "target-cluster-321ffd8734"
+            },
+            {
+              "field_path": "systems.Cu-20.cluster.shape",
+              "target_id": "target-cluster-321ffd8734"
+            }
+          ],
+          "evidence_ids": [
+            "secondary-e438dc49cff44c83-08fb6409a484a31d5693",
+            "secondary-e438dc49cff44c83-0627c1318b67eb374777",
+            "secondary-e438dc49cff44c83-831f0e2fd61cccc1605b",
+            "secondary-e438dc49cff44c83-f68ed402748b47f010f9",
+            "secondary-e438dc49cff44c83-558c210cf50909bb05c5",
+            "secondary-e438dc49cff44c83-dee17fdc319919622b27",
+            "secondary-e438dc49cff44c83-6834117fa1f10a6052bb",
+            "secondary-e438dc49cff44c83-33a10ecec854aeec102a",
+            "secondary-e438dc49cff44c83-533e96d71b4d4cfbcff8",
+            "secondary-e438dc49cff44c83-299c1690c6e4ced218f1",
+            "secondary-e438dc49cff44c83-78b014fec1397ac57196",
+            "secondary-e438dc49cff44c83-d9cffde56ecc3271d34f",
+            "secondary-e438dc49cff44c83-0f9d54879acedd90159f",
+            "secondary-e438dc49cff44c83-05795671fc21f54ca40c",
+            "secondary-e438dc49cff44c83-4b79053f02360b6ae4f1",
+            "secondary-e438dc49cff44c83-55efa667ee0da75edbe6",
+            "secondary-e438dc49cff44c83-5a717a656814002408a4",
+            "secondary-e438dc49cff44c83-bca1ee6dde58acdcdbd9",
+            "secondary-e438dc49cff44c83-05811ab85f118ad7b248",
+            "secondary-e438dc49cff44c83-ba8aee6aa921de025101",
+            "secondary-e438dc49cff44c83-12fa5ba83426785b57f7",
+            "secondary-e438dc49cff44c83-39baa9ade7caa40f25b5",
+            "secondary-e438dc49cff44c83-886183c0bc0010340b02",
+            "secondary-e438dc49cff44c83-533644e99220dfc6221e",
+            "secondary-e438dc49cff44c83-79ea95f140e294b21e35"
+          ],
+          "source_id": "issue244-plan-docx",
+          "source_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315"
+        },
+        {
+          "artifact_id": "ART-3B045D7D61BA4FBB",
+          "claim_bindings": [
+            {
+              "field_path": "systems.Cu-20.cluster.formula",
+              "target_id": "target-cluster-321ffd8734"
+            },
+            {
+              "field_path": "systems.Cu-20.cluster.shape",
+              "target_id": "target-cluster-321ffd8734"
+            }
+          ],
+          "evidence_ids": [
+            "secondary-3b045d7d61ba4fbb-29ba19171c0a4ad9d0c2",
+            "secondary-3b045d7d61ba4fbb-8bc98ed3a8fe45873462",
+            "secondary-3b045d7d61ba4fbb-7902e47406f28ec0fa94",
+            "secondary-3b045d7d61ba4fbb-df8e9adaed544833c5a5",
+            "secondary-3b045d7d61ba4fbb-e5e26db809b36d6b7fe4",
+            "secondary-3b045d7d61ba4fbb-d8b35ee3450b355d100b",
+            "secondary-3b045d7d61ba4fbb-ec9c5b05d112ea49176e"
+          ],
+          "source_id": "issue244-literature-pdf",
+          "source_sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e"
+        }
+      ],
+      "target_evidence_bindings": [
+        {
+          "artifact_id": "ART-E438DC49CFF44C83",
+          "evidence_ids": [
+            "secondary-e438dc49cff44c83-08fb6409a484a31d5693",
+            "secondary-e438dc49cff44c83-0627c1318b67eb374777",
+            "secondary-e438dc49cff44c83-831f0e2fd61cccc1605b",
+            "secondary-e438dc49cff44c83-f68ed402748b47f010f9",
+            "secondary-e438dc49cff44c83-558c210cf50909bb05c5",
+            "secondary-e438dc49cff44c83-dee17fdc319919622b27",
+            "secondary-e438dc49cff44c83-6834117fa1f10a6052bb",
+            "secondary-e438dc49cff44c83-33a10ecec854aeec102a",
+            "secondary-e438dc49cff44c83-533e96d71b4d4cfbcff8",
+            "secondary-e438dc49cff44c83-299c1690c6e4ced218f1",
+            "secondary-e438dc49cff44c83-78b014fec1397ac57196",
+            "secondary-e438dc49cff44c83-d9cffde56ecc3271d34f",
+            "secondary-e438dc49cff44c83-0f9d54879acedd90159f",
+            "secondary-e438dc49cff44c83-05795671fc21f54ca40c",
+            "secondary-e438dc49cff44c83-4b79053f02360b6ae4f1",
+            "secondary-e438dc49cff44c83-55efa667ee0da75edbe6",
+            "secondary-e438dc49cff44c83-5a717a656814002408a4",
+            "secondary-e438dc49cff44c83-bca1ee6dde58acdcdbd9",
+            "secondary-e438dc49cff44c83-05811ab85f118ad7b248",
+            "secondary-e438dc49cff44c83-ba8aee6aa921de025101",
+            "secondary-e438dc49cff44c83-12fa5ba83426785b57f7",
+            "secondary-e438dc49cff44c83-39baa9ade7caa40f25b5",
+            "secondary-e438dc49cff44c83-886183c0bc0010340b02",
+            "secondary-e438dc49cff44c83-533644e99220dfc6221e",
+            "secondary-e438dc49cff44c83-79ea95f140e294b21e35"
+          ],
+          "expected_value": "Cu13",
+          "field_path": "systems.Cu-20.cluster.formula",
+          "reason": "Exact claim value and target composition were found in parser-derived locators.",
+          "source_id": "issue244-plan-docx",
+          "status": "SUPPORTED",
+          "target_composition": "Cu13",
+          "target_id": "target-cluster-321ffd8734"
+        },
+        {
+          "artifact_id": "ART-E438DC49CFF44C83",
+          "evidence_ids": [],
+          "expected_value": null,
+          "field_path": "systems.Cu-20.cluster.shape",
+          "reason": "TARGET_CLAIM_VALUE_UNAVAILABLE",
+          "source_id": "issue244-plan-docx",
+          "status": "SOURCE_EVIDENCE_MISSING",
+          "target_composition": "Cu13",
+          "target_id": "target-cluster-321ffd8734"
+        },
+        {
+          "artifact_id": "ART-3B045D7D61BA4FBB",
+          "evidence_ids": [
+            "secondary-3b045d7d61ba4fbb-29ba19171c0a4ad9d0c2",
+            "secondary-3b045d7d61ba4fbb-8bc98ed3a8fe45873462",
+            "secondary-3b045d7d61ba4fbb-7902e47406f28ec0fa94",
+            "secondary-3b045d7d61ba4fbb-df8e9adaed544833c5a5",
+            "secondary-3b045d7d61ba4fbb-e5e26db809b36d6b7fe4",
+            "secondary-3b045d7d61ba4fbb-d8b35ee3450b355d100b",
+            "secondary-3b045d7d61ba4fbb-ec9c5b05d112ea49176e"
+          ],
+          "expected_value": "Cu13",
+          "field_path": "systems.Cu-20.cluster.formula",
+          "reason": "Exact claim value and target composition were found in parser-derived locators.",
+          "source_id": "issue244-literature-pdf",
+          "status": "SUPPORTED",
+          "target_composition": "Cu13",
+          "target_id": "target-cluster-321ffd8734"
+        },
+        {
+          "artifact_id": "ART-3B045D7D61BA4FBB",
+          "evidence_ids": [],
+          "expected_value": null,
+          "field_path": "systems.Cu-20.cluster.shape",
+          "reason": "TARGET_CLAIM_VALUE_UNAVAILABLE",
+          "source_id": "issue244-literature-pdf",
+          "status": "SOURCE_EVIDENCE_MISSING",
+          "target_composition": "Cu13",
+          "target_id": "target-cluster-321ffd8734"
+        }
+      ]
+    }
+  ],
+  "legacy_shape_id_present": false,
+  "selection": {
+    "attempted": true,
+    "candidate_set": {
+      "candidate_count": 3,
+      "candidate_set_id": "finite-cluster-set-514bcb72f2257a96a1cc",
+      "candidate_set_sha256": "514bcb72f2257a96a1cc599e3e6c20803135b58bede91778255cafe51acece39",
+      "candidates": [
+        {
+          "actual_atom_count": 13,
+          "candidate_id": "finite-cluster-acbde1b1ec16076e3221",
+          "constructor_shape": "icosahedron",
+          "geometry_family": "icosahedron"
+        },
+        {
+          "actual_atom_count": 13,
+          "candidate_id": "finite-cluster-34040f13db8832619253",
+          "constructor_shape": "decahedron",
+          "geometry_family": "decahedron"
+        },
+        {
+          "actual_atom_count": 13,
+          "candidate_id": "finite-cluster-480df56eff477faff4c5",
+          "constructor_shape": "octahedron",
+          "geometry_family": "cuboctahedron"
+        }
+      ],
+      "shape_resolution": {
+        "evidence_ref": null,
+        "explicit_shape": null,
+        "selected_candidate_ids": [],
+        "selection_status": "NOT_SELECTED",
+        "status": "UNRESOLVED"
+      },
+      "source_evidence_refs": [
+        {
+          "evidence_id": "intake-field-3848c59e4486b4e3599d",
+          "locator": {
+            "kind": "field",
+            "value": "systems.Cu-20.cluster.formula@line=281"
+          },
+          "source_type": "owner_intake"
+        }
+      ],
+      "status": "CANDIDATES_READY_SHAPE_UNRESOLVED"
+    },
+    "cli": {
+      "exit_code": 0,
+      "stderr_tail": "",
+      "stdout_json": {
+        "artifact_registered": false,
+        "builder_invoked": false,
+        "candidate_set_path": "<WORKSPACE>\\outputs\\cp_issue227retry2_20261202\\runs\\project_runs\\project-4732a6fd01114f09\\structure_candidate_sets\\finite-cluster-set-514bcb72f2257a96a1cc.json",
+        "project_run_id": "project-4732a6fd01114f09",
+        "revision_path": "<WORKSPACE>\\outputs\\cp_issue227retry2_20261202\\runs\\project_runs\\project-4732a6fd01114f09\\structure_selections\\selection_revision_0001.json",
+        "selected_targets": [
+          {
+            "atom_count": 13,
+            "blocking_reasons": [
+              "REQUIRED_BUILDER_PARAMETERS_MISSING",
+              "SOURCE_EVIDENCE_MISSING"
+            ],
+            "composition": {
+              "Cu": 13
+            },
+            "model_family": "FINITE_CLUSTER",
+            "name": "cluster",
+            "role": "isolated_fragment",
+            "status": "MISSING_SOURCE_EVIDENCE",
+            "target_id": "target-cluster-321ffd8734"
+          }
+        ],
+        "selection": {
+          "candidate_selection_status": "SELECTED",
+          "candidate_set_id": "finite-cluster-set-514bcb72f2257a96a1cc",
+          "candidate_set_path": "structure_candidate_sets/finite-cluster-set-514bcb72f2257a96a1cc.json",
+          "candidate_set_sha256": "514bcb72f2257a96a1cc599e3e6c20803135b58bede91778255cafe51acece39",
+          "created_at": "2026-12-02T07:32:53.637837+00:00",
+          "excluded_target_ids": [
+            "target-cu-20-8211c47d69",
+            "target-cu-20-84d2537503",
+            "target-cu-20-support-c84861766f",
+            "target-gas-reference-h2-9dab75a389",
+            "target-gas-reference-h2cco-4a62af8b10",
+            "target-h2cco-885f83b487",
+            "target-hcco-dca30a7b62",
+            "target-hccoh-53c9110fe1",
+            "target-sncu-20-0b1e2faede",
+            "target-sncu-20-94c6146e3a",
+            "target-sncu-20-support-cd594adc29"
+          ],
+          "inventory_sha256": "dfcad8ef3a944b78528c064f8b22925bd389e5a47c558b597e0b38aca30982e5",
+          "manifest_sha256": "5260448de0f09955e5621bfa15e46c2674ed10f4418db9111f2fd9ebe6598b17",
+          "mode": "SPECIFIED",
+          "project_id": "corr_dft_v4_1",
+          "project_run_id": "project-4732a6fd01114f09",
+          "rationale": "QA candidate-bound Selection of the official candidate set on this fresh disposable Run (Issue #227 retry on PR #244); scope binding only, scientific approval ungranted",
+          "schema_version": "structure-selection/v1",
+          "scientific_approval": "NOT_GRANTED_BY_SCOPE_SELECTION",
+          "selected_by": "local-qa-tester-issue227-retry2",
+          "selected_candidate_id": "finite-cluster-acbde1b1ec16076e3221",
+          "selected_candidate_sha256": "acbde1b1ec16076e32215599afe86ae201649f32ef3b810385db4c58206c8e23",
+          "selected_target_id": "target-cluster-321ffd8734",
+          "selected_target_ids": [
+            "target-cluster-321ffd8734"
+          ],
+          "selection_revision": 1,
+          "selection_sha256": "3b043d30d3122d93e2e101b1c76267c6216c75cc8cb3e2bfc0d78d03cc8f05a4",
+          "status": "CONFIRMED"
+        },
+        "selection_path": "<WORKSPACE>\\outputs\\cp_issue227retry2_20261202\\runs\\project_runs\\project-4732a6fd01114f09\\structure_selection.json",
+        "status": "SELECTION_RECORDED"
+      }
+    },
+    "composition_record": {
+      "code": "SOURCE_FORMULA_PARSED",
+      "element": "Cu",
+      "normalized_composition": {
+        "Cu": 13
+      },
+      "normalized_formula": "Cu13",
+      "scope": "cluster",
+      "status": "PARSED",
+      "total_atom_count": 13
+    },
+    "result": {
+      "candidate_selection_status": "SELECTED",
+      "candidate_set_id": "finite-cluster-set-514bcb72f2257a96a1cc",
+      "selected_candidate_id": "finite-cluster-acbde1b1ec16076e3221",
+      "selected_target_id": "target-cluster-321ffd8734",
+      "selection_sha256": "3b043d30d3122d93e2e101b1c76267c6216c75cc8cb3e2bfc0d78d03cc8f05a4",
+      "status": "SELECTION_RECORDED"
+    }
+  },
+  "planner": {
+    "decision_records": 0,
+    "evidence_gaps": [
+      {
+        "code": "MODEL_SCIENTIFIC_ROLE_MISSING",
+        "evidence_ids": null,
+        "field_path": "model_recipe.target_definition.scientific_role"
+      },
+      {
+        "code": "MODEL_FAMILY_UNRESOLVED",
+        "evidence_ids": null,
+        "field_path": "model_recipe.model_type"
+      }
+    ],
+    "model_recipe_present": false,
+    "owner_decision_requirements": [
+      {
+        "allowed_values": null,
+        "decision_key": "model_recipe.target_definition.scientific_role",
+        "status": "NEEDS_OWNER_DECISION"
+      },
+      {
+        "allowed_values": [
+          "ADSORPTION",
+          "CONFORMER",
+          "COORDINATION_COMPLEX",
+          "CRYSTAL",
+          "EXPLICIT_SOLVENT",
+          "FINITE_CLUSTER",
+          "IMPLICIT_SOLVATION_CONTEXT",
+          "INTERFACE",
+          "MOLECULE",
+          "SLAB",
+          "SURFACE",
+          "TRANSITION_STATE_PATH"
+        ],
+        "decision_key": "model_recipe.model_type",
+        "status": "NEEDS_OWNER_DECISION"
+      }
+    ],
+    "planner_status": "BLOCKED",
+    "status": "BLOCKED",
+    "workflow_created": false
+  },
+  "shape_boundary": {
+    "rule": "Issue #243 forbids manufacturing or aliasing shape Evidence; shape support comes only from the real parser",
+    "docx_contains_icosahedron": false,
+    "shape_claim_result": "SOURCE_EVIDENCE_MISSING / TARGET_CLAIM_VALUE_UNAVAILABLE",
+    "legacy_shape_id_synthesized_or_aliased": false,
+    "note": "Formula/composition support (Cu13) does not imply icosahedral shape; the old docx-art-e438dc49cff44c83-paragraph-17 ID was not promoted."
+  },
+  "prohibited_side_effects_not_triggered": [
+    "no Owner DecisionRecord submission (model_type and scientific_role left pending)",
+    "no Builder invocation; no production structure generated",
+    "no Artifact registration / scientific-model approval / Freeze",
+    "no CP2K/DFT/xTB/MACE execution, relaxation, HPC/Slurm or Workflow creation",
+    "no edits to source/tests/config/dependencies/BAT; no product commits or pushes",
+    "previous #206/#219/#227 Runs and PR #240/#244 source branches unaltered"
+  ],
+  "minimal_next_steps_online": [
+    "1. Submit the two Owner decisions (model_type=FINITE_CLUSTER; scientific_role as stated by the Owner) through the official Owner DecisionRecord path; this unblocks the Planner for Issue #229.",
+    "2. After Owner decisions, the same fresh Run project-4732a6fd01114f09 can proceed to the Builder/Validator leg (typed Cu13 icosahedron path) per the Issue #239 integration contract.",
+    "3. If a source-backed shape value is later supplied into the Run Inventory (custody-verified), re-run shape support; until then keep SOURCE_EVIDENCE_MISSING."
+  ]
+}
