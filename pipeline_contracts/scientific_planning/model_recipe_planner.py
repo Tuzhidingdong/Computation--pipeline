@@ -1186,6 +1186,7 @@ def plan_model_recipe_from_context(
                     "normalized_value": deepcopy(answer_value),
                     "unit": answer.get("unit"),
                     "responder_trust_level": str(answer.get("trust_level")),
+                    "confirmation_status": str(answer.get("confirmation_status")),
                     "responder_id": answer.get("created_by"),
                     "source_refs": deepcopy(answer.get("source_refs") or []),
                     "dependencies": deepcopy(dict(answer.get("dependencies") or {})),
