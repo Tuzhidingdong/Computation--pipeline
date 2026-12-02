@@ -1217,3 +1217,29 @@ def test_full_workflow_requires_explicit_complete_workflow_adapter(tmp_path):
     assert any(item["code"] == "FULL_WORKFLOW_PLAN_ADAPTER_REQUIRED" for item in result["blockers"])
     assert result["information_gap"] is None
     assert loop.evaluate_calls == 0
+
+
+    # A gap-free Planner result is not proof that an explicitly requested full
+    # workflow has a complete DAG. The same fail-closed rule still applies.
+    ready_result = start_text_project_run(
+        pipeline, prompt, project_id="sample-project",
+        profile_resolver=profile_resolver,
+        information_gap_loop=loop, context_store=context_store,
+        request_mode="FULL_WORKFLOW",
+        provider_registry=registry, model_catalog_path=catalog_path,
+        selected_model_candidate_id=selected_candidate_id,
+        planner=lambda _planning_input, **_kwargs: {
+            "status": "PLANNABLE_ONLY",
+            "evidence_gaps": [],
+            "implementation_gaps": [],
+            "owner_decision_requirements": [],
+            "decision_proposals": [],
+        },
+    )
+    assert ready_result["status"] == "BLOCKED"
+    assert any(
+        item["code"] == "FULL_WORKFLOW_PLAN_ADAPTER_REQUIRED"
+        for item in ready_result["blockers"]
+    )
+    assert ready_result["information_gap"] is None
+    assert loop.evaluate_calls == 0
