@@ -1110,7 +1110,7 @@ def test_default_next_step_splits_model_recipe_inputs_from_builder_parameters(tm
         provider_registry=registry, model_catalog_path=catalog_path,
         selected_model_candidate_id=selected_candidate_id,
         planner=lambda _planning_input, **_kwargs: {
-            "status": "BLOCKED",
+            "status": "TOOL_UNAVAILABLE",
             "evidence_gaps": [
                 {
                     "code": "SCIENTIFIC_INFORMATION_MISSING",
@@ -1299,3 +1299,41 @@ def test_rejected_builder_capability_blocks_when_builder_stage_is_current():
         and item["kind"] == "SOFTWARE_CAPABILITY"
         for item in result["blockers"]
     )
+
+
+def test_planner_blocked_with_typed_missing_input_still_uses_next_step_scoping():
+    from pipeline_contracts.text_intake import (
+        _default_text_workflow_plan_adapter,
+        _evaluate_typed_next_step_policy,
+    )
+
+    project_id = "sample-project"
+    run_id = "sample-run"
+    planning_input = {
+        "project": {"project_id": project_id, "project_run_id": run_id, "target_id": None},
+        "provenance": {},
+    }
+    planner_result = {
+        "status": "BLOCKED",
+        "evidence_gaps": [{
+            "code": "SCIENTIFIC_INFORMATION_MISSING",
+            "field_path": "model_recipe.topology",
+        }],
+        "implementation_gaps": [],
+        "owner_decision_requirements": [],
+        "decision_proposals": [],
+    }
+    result = _evaluate_typed_next_step_policy(
+        _default_text_workflow_plan_adapter,
+        planner_result=planner_result,
+        planning_input=planning_input,
+        profile=None,
+        project_id=project_id,
+        project_run_id=run_id,
+        target_id=None,
+        request_mode="NEXT_STEP",
+    )
+    assert result["status"] == "WAITING_FOR_NEXT_STEP_INPUT"
+    assert result["missing_external_field_paths"] == ["model_recipe.topology"]
+    assert result["scoped_planner_result"]["evidence_gaps"] == planner_result["evidence_gaps"]
+    assert result["blockers"] == []
