@@ -791,15 +791,25 @@ class UserSuppliedPackage:
         if not callable(resolver):
             raise UserSuppliedPackageError("Data_analysis public Artifact resolver is required")
         from .models import ArtifactRef
-        structure_resolved = Path(resolver(ArtifactRef(artifact_id=structure_id))).resolve(strict=True)
+        structure_resolved = Path(resolver(str(root), structure_id)).resolve(strict=True)
         if sha256_file(structure_resolved) != sha256_file(structure_path):
             raise UserSuppliedPackageError("Data_analysis structure Artifact does not preserve the imported bytes")
         artifact_ids = {structure_rel: structure_id}
         for deck_rel in self.manifest["input_decks"]:
             deck_path = _contained_file(self.package_path, deck_rel)
+            derived_root = root / "data" / "derived" / "user_supplied" / self.package_path.name
+            derived_target = derived_root.joinpath(*PurePosixPath(deck_rel).parts)
+            derived_target.parent.mkdir(parents=True, exist_ok=True)
+            if derived_target.exists() or derived_target.is_symlink():
+                if not derived_target.is_file() or sha256_file(derived_target) != sha256_file(deck_path):
+                    raise UserSuppliedPackageError(f"existing derived input differs from immutable user deck: {deck_rel}")
+            else:
+                _atomic_write(derived_target, deck_path.read_bytes())
             receipt = register_derived(
-                str(root), str(deck_path), source_artifact_ids=[structure_id],
-                format_id="cp2k_input",
+                str(root), str(derived_target), source_artifact_ids=[structure_id],
+                format_id="cp2k_input", source_class="author_processed",
+                parse_status="not_attempted", parse_assurance="unverified",
+                limitations=["USER_SUPPLIED technical validation is recorded in the package, not as scientific approval"],
                 provenance={
                     "source_kind": SOURCE_KIND, "package_id": self.package_path.name,
                     "package_digest": self.package_digest, "original_relative_path": deck_rel,
@@ -810,7 +820,7 @@ class UserSuppliedPackage:
                 raise UserSuppliedPackageError(f"Data_analysis failed to register user deck {deck_rel}")
             if str(receipt["sha256"]).lower() != sha256_file(deck_path):
                 raise UserSuppliedPackageError(f"Data_analysis changed user deck bytes: {deck_rel}")
-            resolved = Path(resolver(ArtifactRef(artifact_id=str(receipt["artifact_id"])))).resolve(strict=True)
+            resolved = Path(resolver(str(root), str(receipt["artifact_id"]))).resolve(strict=True)
             if sha256_file(resolved) != sha256_file(deck_path):
                 raise UserSuppliedPackageError(f"Data_analysis resolver changed user deck bytes: {deck_rel}")
             artifact_ids[deck_rel] = str(receipt["artifact_id"])
