@@ -86,13 +86,8 @@ def evidence_id_for(
 
 def _terms(value: str, *, field_path: str) -> tuple[str, ...]:
     normalized = value.strip()
-    if field_path.rsplit(".", 1)[-1].casefold() == "shape":
-        aliases = {
-            "icosahedron": ("icosahedron", "icosahedral"),
-            "octahedron": ("octahedron", "octahedral"),
-            "tetrahedron": ("tetrahedron", "tetrahedral"),
-        }
-        return aliases.get(normalized.casefold(), (normalized,))
+    # _contains() applies accepted grammatical variants as alternatives.
+    # Keep one canonical term so the parser does not require both variants.
     return (normalized,)
 
 
