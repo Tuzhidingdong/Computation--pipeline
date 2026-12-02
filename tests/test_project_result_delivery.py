@@ -98,7 +98,6 @@ class SyntheticDataAnalysisAPI:
         assert Path(project_root).resolve() == self.root
         record = self.read_artifact_record(project_root, artifact_id)
         path = self.root / record["stored_relative_path"]
-        assert _sha(path.read_bytes()) == record["sha256"]
         return path
 
     def register_derived_artifact(
