@@ -108,29 +108,41 @@ def _is_negated(text: str, term: str) -> bool:
     return False
 
 
-def _excerpt(text: str, terms: tuple[str, ...], limit: int = 6000) -> str:
+def _excerpt(text: str, terms: tuple[str, ...], limit: int = 20000) -> str:
+    """Retain deterministic windows around every required support term."""
     if len(text) <= limit:
         return text
     folded = text.casefold()
     windows: list[tuple[int, int]] = []
     for term in terms:
-        index = folded.find(term.casefold())
-        if index >= 0:
-            windows.append((max(0, index - 900), min(len(text), index + 1100)))
+        for match in re.finditer(re.escape(term.casefold()), folded):
+            windows.append((
+                max(0, match.start() - 700),
+                min(len(text), match.end() + 700),
+            ))
     if not windows:
         return text[:limit]
-    chunks: list[str] = []
-    used = 0
+    merged: list[list[int]] = []
     for start, end in sorted(windows):
-        if chunks and start <= windows[0][1]:
-            continue
-        piece = text[start:end]
-        remaining = limit - used
+        if merged and start <= merged[-1][1] + 120:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    chunks: list[str] = []
+    remaining = limit
+    for start, end in merged:
         if remaining <= 0:
             break
-        chunks.append(piece[:remaining])
-        used += min(len(piece), remaining)
-    return "\n[… omitted parsed block text …]\n".join(chunks)
+        piece = text[start:end]
+        if len(piece) > remaining:
+            # A single dense text window is clipped only after preserving its start.
+            piece = piece[:remaining]
+        chunks.append(piece)
+        remaining -= len(piece)
+    excerpt = "\n[… omitted parsed block text …]\n".join(chunks)
+    if not all(_contains(excerpt, term) for term in terms):
+        raise ValueError("could not retain every required claim term in the bounded Evidence excerpt")
+    return excerpt
 
 
 def _parsed_blocks(path: Path) -> tuple[list[dict], str, str]:
