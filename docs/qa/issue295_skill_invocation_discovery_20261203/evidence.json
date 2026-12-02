@@ -1,0 +1,111 @@
+{
+  "issue": 295,
+  "title": "Read-only discovery: how the installed BeiLong_HPC Agent Skill can be invoked locally",
+  "mode": "tester/operator discovery only; no implementation, no cluster access",
+  "agent_runtime": {
+    "name": "OpenCode",
+    "version": "v2.2.6",
+    "cli_path_class": "npm global CLI (user profile)",
+    "surfaces_verified": [
+      "opencode run [flags] [<message...>]  (--format json|default, --session, --agent, --model, --file, --auto)",
+      "opencode acp  (Agent Client Protocol server)",
+      "opencode api <method> <path> | <operation>  (HTTP API against the background service)",
+      "opencode session list|export|import  (session persistence)",
+      "TUI/desktop app (interactive)"
+    ],
+    "skill_permission_model": "permissions[].action='skill' with resource=skill id; allow/ask/deny"
+  },
+  "installed_skill": {
+    "id": "bscc-a-hpc-workflow",
+    "source_scope": "project compatibility directory '.agents/skills' (documented OpenCode discovery source)",
+    "installed_path_class": "<workspace>/.agents/skills/bscc-a-hpc-workflow (directory with SKILL.md)",
+    "frontmatter": {
+      "name": "bscc-a-hpc-workflow",
+      "description_present": true,
+      "autoinvoke_disabled": false
+    },
+    "is_git_repo": false,
+    "file_count": 17
+  },
+  "second_installed_skill": {
+    "id": "hpc-remote-workflow",
+    "source_scope": "project compatibility directory '.agents/skills'",
+    "note": "UCAS_hpc Skill, separate; keeps its own native rules"
+  },
+  "bei_long_hpc_repo": {
+    "path_class": "<workspace>/BeiLong_HPC (git repository, branch main)",
+    "local_head": "f6581eae1a03f763ec620c83ef9cdc6f120d891c",
+    "tracked_origin_ref": "f6581eae1a03f763ec620c83ef9cdc6f120d891c",
+    "local_vs_tracked_origin": "identical (0 ahead, 0 behind)",
+    "live_remote_verification": {
+      "attempted": "git fetch origin main",
+      "result": "transport failure (connection reset) - remote comparison could not be refreshed in this session"
+    }
+  },
+  "staleness_comparison": {
+    "method": "SHA-256 comparison of every file in the installed Skill subtree against the BeiLong_HPC main checkout",
+    "repo_files_compared": 16,
+    "identical": 16,
+    "different": 0,
+    "only_in_installed": [
+      ".hpc/job-records/<one local job record> (gitignored operational data, not Skill content)"
+    ],
+    "conclusion": "installed Skill content is byte-identical to BeiLong_HPC main @ f6581eae; not stale on available evidence. A live remote re-check was blocked by a transport failure, so 'newer than f6581eae upstream' cannot be excluded."
+  },
+  "native_invocation_mechanism": {
+    "verified_from": [
+      "installed OpenCode documentation (Skills page)",
+      "opencode CLI --help",
+      "in-session use of the skill tool"
+    ],
+    "mechanism": "OpenCode loads a Skill only through the agent: the model calls the `skill` tool with the exact id, or the user mentions `@skill-id` in a prompt. Loading appends the SKILL.md body (without frontmatter) to the conversation and exposes the Skill base directory plus up to ten supporting file paths.",
+    "skill_tool_input_shape": {
+      "id": "bscc-a-hpc-workflow"
+    },
+    "no_direct_python_api": "The Skill is not a Python module and exposes no submit()/call() API; its scripts are executed by the agent through its shell tools while following SKILL.md."
+  },
+  "external_process_invocation": {
+    "supported": "agent-mediated only",
+    "routes": [
+      {
+        "route": "opencode run \"<prompt mentioning @bscc-a-hpc-workflow>\" --format json",
+        "shape": "one-shot headless agent run; JSON output available",
+        "notes": "suitable for a thin handoff; the prompt carries the task manifest"
+      },
+      {
+        "route": "opencode acp",
+        "shape": "Agent Client Protocol server for a programmatic client"
+      },
+      {
+        "route": "opencode api / HTTP API (+ @opencode/client SDK, in-process SDK)",
+        "shape": "session/message control against the background service"
+      }
+    ],
+    "request_handoff_format": "the message/prompt (optionally with attached files via --file); a structured task manifest must therefore be carried in the prompt text or an attached file",
+    "results_returned_as": "the agent's message output (JSON with --format json) plus persisted session state (opencode session export)",
+    "partial_native_script_surface": "scripts/bscc_a_job_record.py has subcommands create/update/list/sync/show and scripts/bscc_a_resource_advisor.py gives conservative resource advice. These are operational helpers only (local ledgers/advice); they are not a staging/submission/retrieval API and must not be treated as a Skill invocation boundary."
+  },
+  "capability_assessment": {
+    "opaque_job_reference": "yes, persisted by the Skill itself: bscc_a_job_record.py create writes .hpc/job-records/<job-id>.json with partition/nodes/ntasks/mem/time/module/remote directory/script and input hashes/scheduler state/application markers/result hashes",
+    "status_polling": "read-only squeue/sinfo/sacct/scontrol plus bscc_a_job_record.py sync/update/show",
+    "preflight_vs_submission": "explicitly separated by the Skill: read-only preflight (scripts/bscc_a_probe.sh and bounded read-only SSH identity/queue/module checks) versus an authorized sbatch submission",
+    "authorization_gate": "instruction-level gate in SKILL.md ('submit only when the user has authorized execution'; no scheduler-visible workload identity; umask 077). It is enforced by the agent, not by a programmatic interface",
+    "streaming": "not available; bounded command output, then selective SCP retrieval with SHA-256 verification"
+  },
+  "timeout_and_recovery": {
+    "skill_rule": "on a lost/interrupted response, reconcile instead of resubmitting: never issue a second sbatch; use squeue (by working directory), sacct and the local job record; a job disappearing from squeue is not proof of success; bscc_a_job_record.py sync/update refreshes scheduler and application state",
+    "agent_level_note": "if the invoking agent run times out, the same read-only reconciliation can be re-issued in a new session; the Skill's job record and scheduler state are the durable references",
+    "evidence": "this exact pattern was used in Issue #225: a lost sbatch response was reconciled to 'no job exists' using squeue/sacct and the workflow stopped in SUBMISSION_UNKNOWN without a duplicate submission"
+  },
+  "blockers": [
+    "No native programmatic Skill invocation surface exists (no unified submit() API), so a thin entry point inside BeiLong_HPC that delegates to the existing Skill sequence/helpers is the minimum required change.",
+    "Live remote staleness re-check was blocked by a git transport failure in this session."
+  ],
+  "minimum_next_change": "add a small documented callable entry point inside BeiLong_HPC that delegates to the existing Skill sequence/helpers (invocation boundary only); Pipeline then invokes it and translates the returned opaque job reference/status into Pipeline workflow state, failing closed with SKILL_INVOCATION_UNAVAILABLE instead of any Pipeline-owned renderer/submission path",
+  "not_done": [
+    "no edit to Pipeline, BeiLong_HPC, SSH files, credentials, Skill files or job records",
+    "no BSCC-A connection, no staging, no sbatch, no submission or resume",
+    "no change to the Issue #225 authorized GEO_OPT package/run or its SUBMISSION_UNKNOWN state",
+    "no ENERGY work"
+  ]
+}
