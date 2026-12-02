@@ -1228,6 +1228,8 @@ def _process_text_run(
     run_root = run["run_root"]
     text_dir = run_root / "text_intake"
     text_dir.mkdir(parents=True, exist_ok=True)
+    if text_dir.is_symlink():
+        raise ValueError("text-intake Run directory must not be a symlink")
     blockers: list[dict[str, Any]] = []
     resolved_gap_loop, resolved_context_store, gap_components_blockers = _resolve_information_gap_components(
         pipeline, information_gap_loop=information_gap_loop,
