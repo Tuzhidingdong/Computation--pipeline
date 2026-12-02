@@ -2107,8 +2107,13 @@ def _lifecycle_decision_to_task2_record(pipeline, run_id: str, row: Mapping[str,
         "selected_value": row["selected_value"],
         "source_evidence_refs": selected_refs,
         "applicable_scope": (
-            f"Project {child['project_id']}; parent Run {parent_run_id}; "
-            f"child revision {run_id}; Dossier {row['dossier_id']}@{dossier_sha}"
+            str(decision.get("applicable_scope"))
+            if subject == "finite_cluster_candidate_selection"
+            and str(decision.get("applicable_scope") or "").startswith("CandidateSet ")
+            else (
+                f"Project {child['project_id']}; parent Run {parent_run_id}; "
+                f"child revision {run_id}; Dossier {row['dossier_id']}@{dossier_sha}"
+            )
         ),
         "candidates": candidates,
         "excluded_candidates": [],
@@ -2132,6 +2137,27 @@ def _approved_decision_consumption_error(planner_result: Mapping[str, Any],
         subject = str(decision.get("subject") or "")
         if any(isinstance(item, Mapping) and str(item.get("subject") or "") == subject for item in proposals):
             return f"Task 2 proposed the already-approved subject again: {subject}"
+        if subject == "finite_cluster_candidate_selection":
+            parameter_pipeline = planner_result.get("finite_cluster_parameter_pipeline_result")
+            parameter_pipeline = parameter_pipeline if isinstance(parameter_pipeline, Mapping) else {}
+            candidate_set = parameter_pipeline.get("parameter_candidate_set")
+            resolution = parameter_pipeline.get("candidate_resolution")
+            if not isinstance(candidate_set, Mapping) or not isinstance(resolution, Mapping):
+                return "Task 2 did not return a parameter candidate set and Resolver result for the approved candidate selection"
+            if (
+                not str(decision.get("applicable_scope") or "").startswith("CandidateSet ")
+                or resolution.get("selected_candidate_ids") != [decision.get("selected_value")]
+                or resolution.get("requires_decision") is not False
+                or resolution.get("decision_status") != "NO_DECISION_REQUIRED"
+                or decision.get("decision_id") not in (resolution.get("provenance") or {}).get("approved_decision_ids", [])
+                or not isinstance(candidate_set.get("geometry_candidates"), list)
+                or decision.get("selected_value") not in {
+                    item.get("candidate_id") for item in candidate_set.get("geometry_candidates", [])
+                    if isinstance(item, Mapping)
+                }
+            ):
+                return "Task 2 did not consume the exact approved finite-cluster candidate selection through the Resolver"
+            continue
         if not isinstance(recipe, Mapping):
             return f"Task 2 returned no ModelRecipe after receiving attached approval for {subject}"
         retained = [
@@ -2305,6 +2331,163 @@ def _persist_finite_cluster_candidate_set(
     return result, sidecar_ref
 
 
+def _register_validated_parameter_candidate_artifact(
+    planner_result: dict[str, Any],
+    *,
+    run_root: str | Path,
+    data_analysis_api=None,
+    data_analysis_project_root: str | Path | None = None,
+) -> dict[str, Any] | None:
+    """Register the exact independently validated finite-cluster bytes in Data_analysis.
+
+    Registration is optional only when the Data_analysis API is not configured.
+    When configured, any identity/SHA/read-back error is fail-closed and updates
+    the immutable planner handoff before it is persisted.
+    """
+    parameter_pipeline = planner_result.get("finite_cluster_parameter_pipeline_result")
+    if not isinstance(parameter_pipeline, Mapping):
+        return None
+    parameter_pipeline = deepcopy(dict(parameter_pipeline))
+    handoff = parameter_pipeline.get("builder_handoff")
+    if not isinstance(handoff, Mapping) or handoff.get("status") != "VALIDATED_UNAPPROVED_STRUCTURE_CANDIDATE":
+        return None
+    handoff = deepcopy(dict(handoff))
+    output_record = handoff.get("output_record")
+    if not isinstance(output_record, Mapping):
+        raise ValueError("validated finite-cluster handoff has no Builder output_record")
+    output_record = deepcopy(dict(output_record))
+    source_path_value = output_record.get("path")
+    declared_sha = str(output_record.get("sha256") or "").lower()
+    if not isinstance(source_path_value, str) or not source_path_value.strip():
+        raise ValueError("validated finite-cluster output_record.path is missing")
+    if len(declared_sha) != 64 or any(char not in "0123456789abcdef" for char in declared_sha):
+        raise ValueError("validated finite-cluster output_record.sha256 is invalid")
+
+    root = Path(run_root).expanduser().resolve(strict=True)
+    output_root = (root / "structure_candidates" / "finite_cluster_parameter").resolve()
+    source_path = Path(source_path_value).expanduser().resolve(strict=True)
+    if not source_path.is_relative_to(output_root):
+        raise ValueError("finite-cluster Builder output escaped the current Project Run output directory")
+    if source_path.suffix.lower() != ".extxyz" or _sha(source_path) != declared_sha:
+        raise ValueError("finite-cluster Builder output bytes/format do not match the validated output record")
+    if output_record.get("format") != "extxyz" or output_record.get("size_bytes") != source_path.stat().st_size:
+        raise ValueError("finite-cluster Builder output format or byte size changed after read-back validation")
+
+    if data_analysis_api is None:
+        handoff["artifact_registration_status"] = "DATA_ANALYSIS_API_NOT_CONFIGURED"
+        parameter_pipeline["artifact_registration"] = "NOT_PERFORMED"
+        parameter_pipeline["execution"] = deepcopy(dict(parameter_pipeline.get("execution") or {}))
+        parameter_pipeline["execution"]["artifact_registration"] = "NOT_PERFORMED"
+        parameter_pipeline["builder_handoff"] = handoff
+        planner_result["finite_cluster_parameter_pipeline_result"] = parameter_pipeline
+        candidate_pipeline = planner_result.get("candidate_pipeline_result")
+        if isinstance(candidate_pipeline, Mapping):
+            candidate_pipeline = deepcopy(dict(candidate_pipeline))
+            candidate_pipeline["parameter_candidate_pipeline"] = deepcopy(parameter_pipeline)
+            planner_result["candidate_pipeline_result"] = candidate_pipeline
+        return None
+
+    registry_root = str(
+        data_analysis_project_root
+        or (root / "model_candidates")
+    )
+    component_plan = planner_result.get("component_plan")
+    component_plan = component_plan if isinstance(component_plan, Mapping) else {}
+    refs = component_plan.get("source_evidence_refs")
+    source_artifact_ids = sorted({
+        str(ref[key])
+        for ref in (refs if isinstance(refs, list) else [])
+        if isinstance(ref, Mapping)
+        for key in ("artifact_id", "source_artifact_id")
+        if isinstance(ref.get(key), str) and ref.get(key).strip()
+    })
+    try:
+        registered = data_analysis_api.register_derived_artifact(
+            registry_root,
+            str(source_path),
+            source_artifact_ids=source_artifact_ids,
+            format_id="extxyz",
+            provenance={
+                "plugin": "build_selected_finite_cluster_candidate",
+                "builder_operation_id": "build_selected_finite_cluster_candidate",
+                "validator_operation_id": "validate_selected_finite_cluster_candidate_readback",
+                "candidate_set_id": handoff.get("output_record", {}).get("candidate_set_id")
+                or (parameter_pipeline.get("parameter_candidate_set") or {}).get("candidate_set_id"),
+                "candidate_set_sha256": handoff.get("output_record", {}).get("candidate_set_sha256")
+                or (parameter_pipeline.get("parameter_candidate_set") or {}).get("candidate_set_sha256"),
+                "output_sha256": declared_sha,
+                "validation_report_sha256": handoff.get("validation_report_sha256"),
+                "scientific_approval": False,
+                "artifact_approval": "NOT_APPROVED",
+                "freeze_status": "NOT_FROZEN",
+                "lifecycle_status": "PENDING_REVIEW",
+            },
+        )
+        artifact_id = str(registered.get("artifact_id") or "") if isinstance(registered, Mapping) else ""
+        registered_sha = str(registered.get("sha256") or "").lower() if isinstance(registered, Mapping) else ""
+        if not artifact_id or registered_sha != declared_sha:
+            raise ValueError("Data_analysis registration did not preserve the validated extxyz Artifact SHA")
+        resolved_value = data_analysis_api.resolve_artifact_path(registry_root, artifact_id)
+        if not resolved_value:
+            raise ValueError("Data_analysis could not resolve the registered finite-cluster Artifact")
+        resolved_path = Path(resolved_value).expanduser().resolve(strict=True)
+        if not resolved_path.is_file() or _sha(resolved_path) != declared_sha:
+            raise ValueError("registered finite-cluster Artifact bytes failed exact SHA-256 read-back")
+        artifact_ref = {
+            "artifact_id": artifact_id,
+            "sha256": declared_sha,
+            "artifact_sha256": declared_sha,
+            "source_system": "Data_analysis",
+            "verified": True,
+            "uri": resolved_path.as_uri(),
+        }
+        output_record["registered_path"] = str(resolved_path)
+        output_record["artifact_ref"] = artifact_ref
+        handoff["output_record"] = output_record
+        handoff["artifact_ref"] = artifact_ref
+        handoff["registered_output_path"] = str(resolved_path)
+        handoff["artifact_registration_status"] = "REGISTERED_VERIFIED"
+        parameter_pipeline["artifact_ref"] = artifact_ref
+        parameter_pipeline["artifact_registration"] = "REGISTERED_VERIFIED"
+        parameter_pipeline["builder_handoff"] = handoff
+        parameter_pipeline["execution"] = deepcopy(dict(parameter_pipeline.get("execution") or {}))
+        parameter_pipeline["execution"]["artifact_registration"] = "REGISTERED_VERIFIED"
+        planner_result["finite_cluster_parameter_pipeline_result"] = parameter_pipeline
+        candidate_pipeline = planner_result.get("candidate_pipeline_result")
+        if isinstance(candidate_pipeline, Mapping):
+            candidate_pipeline = deepcopy(dict(candidate_pipeline))
+            candidate_pipeline["parameter_candidate_pipeline"] = deepcopy(parameter_pipeline)
+            planner_result["candidate_pipeline_result"] = candidate_pipeline
+        return artifact_ref
+    except Exception as exc:
+        handoff["artifact_registration_status"] = "FAILED"
+        handoff["artifact_registration_error"] = f"{type(exc).__name__}: {exc}"
+        handoff["status"] = "ARTIFACT_REGISTRATION_FAILED"
+        handoff["reason"] = (
+            str(handoff.get("reason") or "")
+            + f" Data_analysis Artifact registration failed: {type(exc).__name__}: {exc}"
+        ).strip()
+        parameter_pipeline["artifact_registration"] = "FAILED"
+        parameter_pipeline["status"] = "ARTIFACT_REGISTRATION_FAILED"
+        parameter_pipeline["builder_handoff"] = handoff
+        parameter_pipeline["execution"] = deepcopy(dict(parameter_pipeline.get("execution") or {}))
+        parameter_pipeline["execution"]["artifact_registration"] = "FAILED"
+        planner_result["finite_cluster_parameter_pipeline_result"] = parameter_pipeline
+        candidate_pipeline = planner_result.get("candidate_pipeline_result")
+        if isinstance(candidate_pipeline, Mapping):
+            candidate_pipeline = deepcopy(dict(candidate_pipeline))
+            candidate_pipeline["parameter_candidate_pipeline"] = deepcopy(parameter_pipeline)
+            planner_result["candidate_pipeline_result"] = candidate_pipeline
+        planner_result["artifact_registration_diagnostics"] = [{
+            "code": "FINITE_CLUSTER_ARTIFACT_REGISTRATION_FAILED",
+            "message": handoff["artifact_registration_error"],
+            "output_sha256": declared_sha,
+        }]
+        return None
+
+
+
+
 def prepare_manifest_model_planning(
     pipeline, run_id: str, *, profile_path: str | Path | None = None,
     data_analysis_api=None, data_analysis_project_root: str | Path | None = None,
@@ -2342,7 +2525,10 @@ def prepare_manifest_model_planning(
         # decision_overrides boundary so they remain in ResearchPlan/MethodPlan.
         approved_decisions = [
             item for item in canonical_approvals
-            if str(item.get("subject") or "").startswith("model_recipe.")
+            if (
+                str(item.get("subject") or "").startswith("model_recipe.")
+                or str(item.get("subject") or "") == "finite_cluster_candidate_selection"
+            )
         ]
         planning_decision_overrides = []
         canonical_by_id = {
@@ -2623,6 +2809,7 @@ def prepare_manifest_model_planning(
         "builder_context": builder_context,
         "resolver_policy": resolver_policy,
         "ranking_provider": ranking_provider,
+        "builder_output_dir": str(run_root / "structure_candidates" / "finite_cluster_parameter"),
     }
     for name, value in optional_candidate_inputs.items():
         if value is not None and (name in planner_parameters or accepts_extra_kwargs):
@@ -2646,17 +2833,6 @@ def prepare_manifest_model_planning(
         component_plan_result = dict(component_plan_result)
     else:
         component_plan_result = None
-    # The original PlanningBundle and ModelRecipe result are immutable. Keep
-    # the semantic ComponentPlan as a separate, SHA-addressed handoff so a
-    # post-selection compile can never rewrite a previously frozen Task 2 file.
-    core_planner_result = {
-        key: deepcopy(value)
-        for key, value in planner_result.items()
-        if key not in {
-            "component_plan_result", "component_plan", "component_plan_status",
-            "component_plan_sha256", "semantic_provider",
-        }
-    }
     if approved_decisions:
         application_error = _approved_decision_consumption_error(planner_result, approved_decisions)
         if application_error:
@@ -2699,6 +2875,26 @@ def prepare_manifest_model_planning(
         if recipe.get("evidence_gaps") or planner_result.get("implementation_gaps"):
             raise ValueError("Task 2 READY status cannot carry unresolved evidence or implementation gaps")
 
+    # Only register after Lifecycle approvals have been validated and the
+    # planner's approved-decision consumption has passed. Persist the updated
+    # handoff in the core planner result after this single registration call.
+    parameter_artifact_ref = _register_validated_parameter_candidate_artifact(
+        planner_result,
+        run_root=run_root,
+        data_analysis_api=data_analysis_api,
+        data_analysis_project_root=data_analysis_project_root,
+    )
+    # The original PlanningBundle and ModelRecipe result are immutable. Keep
+    # the semantic ComponentPlan as a separate, SHA-addressed handoff so a
+    # post-selection compile can never rewrite a previously frozen Task 2 file.
+    core_planner_result = {
+        key: deepcopy(value)
+        for key, value in planner_result.items()
+        if key not in {
+            "component_plan_result", "component_plan", "component_plan_status",
+            "component_plan_sha256", "semantic_provider",
+        }
+    }
     planning_result = plan_project_run(
         pipeline, run_id, profile_path=profile_path,
         data_analysis_api=data_analysis_api,
@@ -2768,6 +2964,15 @@ def prepare_manifest_model_planning(
         "component_plan_sha256": (
             str(component_plan.get("plan_sha256"))
             if isinstance(component_plan, Mapping) else None
+        ),
+        "parameter_candidate_artifact_ref": parameter_artifact_ref,
+        "parameter_candidate_artifact_registration": (
+            (planner_result.get("finite_cluster_parameter_pipeline_result") or {}).get("artifact_registration")
+            if isinstance(planner_result.get("finite_cluster_parameter_pipeline_result"), Mapping)
+            else "NOT_APPLICABLE"
+        ),
+        "artifact_registration_diagnostics": deepcopy(
+            planner_result.get("artifact_registration_diagnostics") or []
         ),
         "candidate_set_sidecar_ref": candidate_set_sidecar_ref,
         "candidate_set_sidecar_path": (

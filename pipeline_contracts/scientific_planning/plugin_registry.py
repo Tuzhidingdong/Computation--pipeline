@@ -36,6 +36,8 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
         assemble_source_backed_fragments,
         generate_rigid_body_placement_seeds,
         run_constrained_minima_hopping,
+        build_selected_finite_cluster_candidate,
+        validate_selected_finite_cluster_candidate_readback,
     )
     args = dict(arguments)
     validator_operations = {
@@ -108,6 +110,15 @@ def run_structure_plugin(operation: str, arguments: Mapping[str, Any],
             calculator=args["calculator"],
             calculator_provenance=args["calculator_provenance"],
         )
+    if operation == "build_selected_finite_cluster_candidate":
+        if output_dir is None:
+            raise ValueError("selected finite-cluster generation requires an explicit output directory")
+        request = args.get("build_request") if isinstance(args.get("build_request"), Mapping) else args
+        return build_selected_finite_cluster_candidate(request, output_dir=output_dir)
+    if operation == "validate_selected_finite_cluster_candidate_readback":
+        if output_dir is None:
+            raise ValueError("selected finite-cluster read-back validation requires an explicit output directory")
+        return validate_selected_finite_cluster_candidate_readback(args, output_dir=output_dir)
     if operation == "build_finite_metal_cluster":
         if output_dir is None:
             raise ValueError("finite metal cluster generation requires an explicit output directory")
@@ -213,6 +224,21 @@ class ModelPluginRegistry:
             platforms = descriptor.get("platforms") or []
             if platform and (platforms == ["NOT_ASSESSED"] or platform not in platforms):
                 reasons.append(f"platform applicability for {platform!r} is not verified")
+            verified_scopes = descriptor.get("verified_scopes")
+            if verified_scopes is not None:
+                scope_matches = [
+                    scope for scope in verified_scopes
+                    if isinstance(scope, Mapping)
+                    and scope.get("geometry") == geometry
+                    and isinstance(composition, Mapping)
+                    and dict(scope.get("composition") or {}) == dict(composition)
+                    and isinstance(elements, list)
+                    and elements == [scope.get("element")]
+                ]
+                if len(scope_matches) != 1:
+                    reasons.append("exact element/composition/geometry scope is not verified")
+                if descriptor.get("integration_status") != "VERIFIED_FOR_SCOPE" or descriptor.get("execution_status") != "AVAILABLE":
+                    reasons.append("verified implementation scope is not available for execution")
             if reasons:
                 rejected.append({
                     "operation_id": descriptor.get("operation_id"),

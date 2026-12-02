@@ -221,7 +221,7 @@ def _readiness_gate(recipe: Mapping[str, Any]) -> None:
         if not isinstance(record, Mapping):
             raise ConstructionStepError("DECISION_REQUIRED", "A DecisionRecord is malformed.", status="BLOCKED")
         state = str(record.get("status") or record.get("decision_status") or "").upper()
-        if state not in {"APPROVED", "USER_APPROVED", "RESOLVED", "ACCEPTED"}:
+        if state not in {"APPROVED", "APPROVED_BY_USER", "USER_APPROVED", "RESOLVED", "ACCEPTED"}:
             pending.append(str(record.get("decision_id") or record.get("subject") or "unspecified"))
     if pending:
         raise ConstructionStepError(
@@ -271,6 +271,30 @@ def _positive_limit(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value)) and value > 0
 
 
+def _descriptor_verified_scope_matches(descriptor: Mapping[str, Any], recipe: Mapping[str, Any]) -> bool:
+    """Accept VERIFIED_FOR_SCOPE only when the request exactly matches a published scope row."""
+    scopes = descriptor.get("verified_scopes")
+    target = recipe.get("target_definition")
+    composition = recipe.get("composition")
+    if not isinstance(scopes, list) or not isinstance(target, Mapping) or not isinstance(composition, Mapping):
+        return False
+    geometry = target.get("geometry_type")
+    constructor = target.get("constructor")
+    if not isinstance(geometry, str) or not isinstance(constructor, str):
+        return False
+    for scope in scopes:
+        if not isinstance(scope, Mapping):
+            continue
+        if (
+            scope.get("composition") == dict(composition)
+            and scope.get("geometry") == geometry
+            and scope.get("constructor") == constructor
+            and set(composition) == {str(scope.get("element") or "")}
+        ):
+            return True
+    return False
+
+
 def _descriptor_blockers(
     descriptor: Mapping[str, Any],
     step: Mapping[str, Any],
@@ -279,16 +303,30 @@ def _descriptor_blockers(
     platform: str,
 ) -> list[str]:
     blockers: list[str] = []
-    if descriptor.get("integration_status") not in {"INTEGRATED", "VERIFIED"}:
-        blockers.append("provider integration is not verified")
-    if descriptor.get("execution_status") != "VERIFIED":
-        blockers.append("provider execution status is not VERIFIED")
-    if descriptor.get("applicability_status") != "VERIFIED":
-        blockers.append("scientific/model-family applicability is not verified")
+    verified_scope = _descriptor_verified_scope_matches(descriptor, recipe)
+    integration_status = descriptor.get("integration_status")
+    if integration_status not in {"INTEGRATED", "VERIFIED"} and not (
+        integration_status == "VERIFIED_FOR_SCOPE" and verified_scope
+    ):
+        blockers.append("provider integration is not verified for the exact requested scope")
+    execution_status = descriptor.get("execution_status")
+    if execution_status != "VERIFIED" and not (
+        execution_status == "AVAILABLE" and verified_scope
+    ):
+        blockers.append("provider execution status is not VERIFIED for the exact requested scope")
+    applicability_status = descriptor.get("applicability_status")
+    if applicability_status != "VERIFIED" and not (
+        applicability_status == "VERIFIED_FOR_SCOPE" and verified_scope
+    ):
+        blockers.append("scientific/model-family applicability is not verified for the exact requested scope")
     if descriptor.get("license_status") != "VERIFIED":
         blockers.append("provider license is not verified")
-    if descriptor.get("source_evidence_status") not in {"VERIFIED", "PINNED"}:
-        blockers.append("provider/API source evidence is not pinned")
+    source_evidence_status = descriptor.get("source_evidence_status")
+    if source_evidence_status not in {"VERIFIED", "PINNED"} and not (
+        source_evidence_status == "RUNTIME_TYPED_EVIDENCE_REFS_REQUIRED"
+        and _valid_evidence_refs(recipe)
+    ):
+        blockers.append("provider source evidence is not pinned or supplied as validated runtime EvidenceRefs")
     if descriptor.get("platform_applicability_status") != "VERIFIED":
         blockers.append("platform applicability is not verified")
     platforms = descriptor.get("platforms")
