@@ -121,6 +121,22 @@ Pipeline defines one internal `HpcAdapter` Protocol with the following expected 
 
 The adapter is responsible only for translation and orchestration. `BeiLong_HPC` and `UCAS_hpc` remain authoritative for their own authentication, path, Slurm, transfer and job-ledger behavior. Their exact command lines, hosts, accounts, paths and connection settings do not belong in this public repository.
 
+### Mandatory job-script ownership and preparation contract
+
+The rule above is normative, not just an ownership preference: **the selected HPC Skill owns the complete, executable batch-script definition and all backend-specific execution conventions.** Pipeline owns task orchestration and typed input binding; it is not a second Slurm-script author.
+
+For every real HPC backend, the Skill integration must expose a documented, versioned preparation contract that returns either (a) a complete Skill-owned script template with a strict allow-list/schema of replaceable fields, or (b) a Skill-owned renderer/prepare operation that produces the complete script. A fragment such as a privacy header is not a complete script and must never be used as the sole template for a Pipeline-generated shell body.
+
+Pipeline may bind only explicitly declared task values (for example, the task's staged input/output filenames, approved resources, opaque work directory and selected software profile) to the Skill contract. It must not invent a shebang, shell body, module initialization sequence, environment setup, launcher, scheduler directives, privacy paths, umask policy or job-record behavior. It must not reorder Skill-owned initialization. Backend-specific differences remain inside their respective Skills/adapters; one backend's conventions must not be copied into another.
+
+If the installed Skill has no complete script-preparation contract, preflight must fail closed with a typed capability blocker. It must not fall back to an internally reconstructed Pipeline script or proceed to staging/submission. A successful preparation must retain the Skill's interpreter/shell semantics, scheduler privacy rules, job-name/log/work-directory policies, module-loading behavior and submission/recording conventions.
+
+Before any remote staging or submission, validate the final prepared script against the Skill's declared contract: UTF-8 without BOM, LF-only text, valid interpreter declaration on line one, no unresolved placeholders, required privacy/scheduler directives present, and shell syntax accepted by the declared checker where supported. Respect the Skill's own module-initialization rules (including whether strict nounset mode is safe before sourcing its initializer). Record Skill identity/revision, renderer/template identity/version and the final script digest in local execution provenance. Never publish private connection/configuration values.
+
+A partial template, malformed script or failed contract check blocks submission. Tests must prove that a failed preparation cannot reach the backend submit call. Mock HPC remains network-free and must not claim to validate a real Skill script.
+
+**Current implementation note (2026-12-02):** the BeiLong path has not yet fully met this normative contract: the current adapter consumes a privacy-header fragment and assembles the rest itself. Issue #295 tracks the generic implementation and regression coverage. Do not describe the current path as compliant until that implementation and native Windows acceptance pass.
+
 ### Completion rule
 
 A scheduler state of `COMPLETED` is mapped to `awaiting_validation`, not `succeeded`. The Pipeline may mark the HPC task successful only after the backend job record confirms application-level success and the selected output integrity checks pass. Application failure or hash failure blocks success. A lost/unknown status stays `unknown` or `awaiting_validation`; it must not be promoted by inference.
