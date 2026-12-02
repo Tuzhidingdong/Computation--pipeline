@@ -1175,7 +1175,8 @@ class ProjectPipeline:
     def start_text(
         self, text: str, *, project_id: str, submitted_by: str | None = None,
         profile_path: str | Path | None = None, profile_resolver=None,
-        user_answer_context_adapter=None, context_store=None, semantic_transport=None,
+        project_profile_adapter=None, user_answer_context_adapter=None,
+        information_gap_loop=None, context_store=None, semantic_transport=None,
         planner=None,
     ) -> dict:
         """Create one persistent Project Run from exact user-supplied UTF-8 text."""
@@ -1183,14 +1184,17 @@ class ProjectPipeline:
         return start_text_project_run(
             self, text, project_id=project_id, submitted_by=submitted_by,
             explicit_profile_path=profile_path, profile_resolver=profile_resolver,
+            project_profile_adapter=project_profile_adapter,
             user_answer_context_adapter=user_answer_context_adapter,
+            information_gap_loop=information_gap_loop,
             context_store=context_store, semantic_transport=semantic_transport,
             planner=planner,
         )
 
     def resume_text(
         self, run_id: str, *, profile_path: str | Path | None = None,
-        profile_resolver=None, user_answer_context_adapter=None,
+        profile_resolver=None, project_profile_adapter=None,
+        user_answer_context_adapter=None, information_gap_loop=None,
         context_store=None, semantic_transport=None, planner=None,
     ) -> dict:
         """Resume text-originated planning in the same immutable Project Run."""
@@ -1198,7 +1202,9 @@ class ProjectPipeline:
         return resume_text_project_run(
             self, run_id, explicit_profile_path=profile_path,
             profile_resolver=profile_resolver,
+            project_profile_adapter=project_profile_adapter,
             user_answer_context_adapter=user_answer_context_adapter,
+            information_gap_loop=information_gap_loop,
             context_store=context_store, semantic_transport=semantic_transport,
             planner=planner,
         )
