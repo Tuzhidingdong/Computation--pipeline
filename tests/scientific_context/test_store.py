@@ -444,18 +444,28 @@ class ScientificContextStoreTests(unittest.TestCase):
             )
 
         revoked_lifecycle, revoked_run, revoked = self._create_owner_decision()
+        revoked_context = ScientificContextStore(
+            self.workflow, owner_decision_resolver=revoked_lifecycle
+        )
+        revoked_reference = revoked_context.record_owner_decision_reference(
+            project_id="owner-project", project_run_id=revoked_run,
+            target_id="owner-target",
+            decision_record_id=revoked["decision_record_id"],
+        )
         revoked_lifecycle.db.execute(
             "UPDATE scientific_decision_records SET status='REVOKED' WHERE decision_record_id=?",
             (revoked["decision_record_id"],),
-        )
-        revoked_context = ScientificContextStore(
-            self.workflow, owner_decision_resolver=revoked_lifecycle
         )
         with self.assertRaises(ContextValidationError):
             revoked_context.record_owner_decision_reference(
                 project_id="owner-project", project_run_id=revoked_run,
                 target_id="owner-target",
                 decision_record_id=revoked["decision_record_id"],
+            )
+        with self.assertRaises(ContextValidationError):
+            revoked_context.get_records(
+                project_id="owner-project", project_run_id=revoked_run,
+                target_id="owner-target", source_kind="OWNER_DECISION_RECORD",
             )
 
         expiry = (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat()
@@ -465,6 +475,11 @@ class ScientificContextStoreTests(unittest.TestCase):
         expired_context = ScientificContextStore(
             self.workflow, owner_decision_resolver=expired_lifecycle
         )
+        expired_context.record_owner_decision_reference(
+            project_id="owner-project", project_run_id=expired_run,
+            target_id="owner-target",
+            decision_record_id=expired["decision_record_id"],
+        )
         future_now = datetime.now(timezone.utc).timestamp() + 3600
         with patch("pipeline_contracts.project_lifecycle.time.time", return_value=future_now):
             with self.assertRaises(ContextValidationError):
@@ -472,6 +487,11 @@ class ScientificContextStoreTests(unittest.TestCase):
                     project_id="owner-project", project_run_id=expired_run,
                     target_id="owner-target",
                     decision_record_id=expired["decision_record_id"],
+                )
+            with self.assertRaises(ContextValidationError):
+                expired_context.get_records(
+                    project_id="owner-project", project_run_id=expired_run,
+                    target_id="owner-target", source_kind="OWNER_DECISION_RECORD",
                 )
         self.assertEqual(
             expired_lifecycle.owner_scientific_decision_record(
