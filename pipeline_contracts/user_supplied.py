@@ -1086,6 +1086,7 @@ def build_real_cp2k_input_linter(
     runtime_config: Mapping[str, Any],
     project_root: str | Path,
     *,
+    package_root: str | Path | None = None,
     command_runner: Any | None = None,
 ) -> Callable[[Path, Sequence[Path], str], Mapping[str, Any]]:
     """Build the existing CST parser + existing HPC Skill read-only target-version gate.
@@ -1095,7 +1096,7 @@ def build_real_cp2k_input_linter(
     which executes the selected remote CP2K binary's --version under its actual module.
     """
     from .hpc_runtime import BeiLongHPCAdapter, UCASHPCAdapter, SubprocessCommandRunner
-    from .models import ArtifactRef, CSTTaskRequest, TaskStatus
+    from .models import ArtifactRef, CSTTaskRequest, HpcTaskManifest, TaskStatus
     from .real_adapters import RealCSTAdapter
     from .runtime_config import validate_runtime_for_backend
 
@@ -1123,6 +1124,7 @@ def build_real_cp2k_input_linter(
     linter_executable_sha = sha256_file(Path(cp2klint_path).resolve(strict=True))
     original_runner = command_runner or SubprocessCommandRunner()
     preflight_cache: dict[tuple[str, str, str, str, str], dict[str, Any]] = {}
+    supplied_root = Path(package_root).expanduser().resolve(strict=True) if package_root is not None else None
 
     class RecordingRunner:
         def __init__(self, delegate: Any):
@@ -1169,8 +1171,8 @@ def build_real_cp2k_input_linter(
                 backend_config["basis_file_name"] = Path(str(info["basis_file"])).name
                 backend_config["potential_file_name"] = Path(str(info["potential_file"])).name
                 backend_config["required_cp2k_version"] = str(cp2k_version)
-                # USER_SUPPLIED dependencies are staged into each job workdir;
-                # do not require duplicate files in a separate cluster-wide CP2K_DATA_DIR.
+                # The exact user package is staged into a private temporary directory
+                # for target CP2K --check. Do not rely on a separate cluster data directory.
                 backend_config.pop("remote_cp2k_data_dir", None)
                 runner = RecordingRunner(original_runner)
                 backend_cls = BeiLongHPCAdapter if backend_id == "beilong" else UCASHPCAdapter
@@ -1187,20 +1189,64 @@ def build_real_cp2k_input_linter(
                     )
                 executable_identity = hpc.cp2k_executable_identity()
                 preflight_cache[key] = {
-                    "ready": True, "remote_version_evidence": "\n".join(version_lines)[-2000:],
+                    "ready": True, "hpc": hpc,
+                    "remote_version_evidence": "\n".join(version_lines)[-2000:],
                     **executable_identity,
                 }
             remote_identity = preflight_cache[key]
             if not remote_identity.get("ready"):
                 raise UserSuppliedPackageError("target CP2K version preflight did not pass")
+
+            hpc = remote_identity["hpc"]
+            if supplied_root is None:
+                common = Path(os.path.commonpath([str(deck), *(str(x) for x in dependency_paths)]))
+                supplied_root = common if common.is_dir() else common.parent
+                supplied_root = supplied_root.resolve(strict=True)
+            try:
+                deck_relative = deck.relative_to(supplied_root).as_posix()
+                local_file_items = [{"path": str(deck), "name": deck_relative}]
+                artifact_refs = [ArtifactRef(
+                    artifact_id="USER-SUPPLIED-LINT-" + sha256_file(deck)[:20],
+                    sha256=sha256_file(deck), uri=deck.as_uri(), source_system="USER_SUPPLIED",
+                )]
+                seen_dependencies = set()
+                for dependency in dependency_paths:
+                    source = Path(dependency).resolve(strict=True)
+                    relative = source.relative_to(supplied_root).as_posix()
+                    if relative == deck_relative or relative in seen_dependencies:
+                        continue
+                    seen_dependencies.add(relative)
+                    digest = sha256_file(source)
+                    local_file_items.append({"path": str(source), "name": relative})
+                    artifact_refs.append(ArtifactRef(
+                        artifact_id="USER-SUPPLIED-DEP-" + canonical_sha256({"path": relative, "sha256": digest})[:20],
+                        sha256=digest, uri=source.as_uri(), source_system="USER_SUPPLIED",
+                    ))
+            except ValueError as exc:
+                raise UserSuppliedPackageError("CP2K deck/dependency is outside the immutable package root") from exc
+            validation_task_id = "user-supplied-lint-" + sha256_file(deck)[:20]
+            remote_workdir = hpc._new_remote_workdir(validation_task_id)
+            manifest = HpcTaskManifest(
+                validation_task_id, tuple(artifact_refs),
+                payload={"remote_workdir": remote_workdir, "local_files": local_file_items},
+            )
+            try:
+                staged = hpc.stage_inputs(manifest)
+                cp2k_check = hpc.syntax_check_cp2k_input(
+                    staged.stage_reference, deck_relative, cp2k_data_dir=staged.stage_reference,
+                )
+            finally:
+                hpc.cleanup_staging_directory(remote_workdir)
             return {
                 "status": "passed", "exit_code": 0, "cp2k_version": str(cp2k_version),
-                "tool_name": "chem-scitoolkit.cp2k.validate_cp2k_input+HPC-Skill-CP2K---version",
+                "tool_name": "chem-scitoolkit.cp2k.validate_cp2k_input+target-CP2K---check",
                 "tool_version": str(cst.chem_scitoolkit_version or "unknown"),
                 "executable_sha256": linter_executable_sha,
                 "remote_cp2k_version_evidence": remote_identity["remote_version_evidence"],
                 "cp2k_executable_path": remote_identity["cp2k_executable_path"],
                 "cp2k_executable_sha256": remote_identity["cp2k_executable_sha256"],
+                "cp2k_check_status": cp2k_check["status"],
+                "cp2k_check_output": cp2k_check["output"],
                 "dependencies_checked": len(tuple(dependency_paths)),
             }
         except Exception as exc:
