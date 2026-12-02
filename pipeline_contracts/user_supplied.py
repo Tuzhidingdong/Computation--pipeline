@@ -360,7 +360,7 @@ def _deck_coordinates(info: Mapping[str, Any], package_root: Path) -> tuple[list
         # Only recognized Angstrom/Bohr units are accepted for coordinate equality.
         unit_values = [
             value for key, values in (info.get("raw_parameters") or {}).items()
-            if key.endswith("/UNIT") and key.startswith("SUBSYS/COORD/") for value in values
+            if key.endswith("/UNIT") and "/SUBSYS/COORD/" in key for value in values
         ]
         if unit_values:
             unit = str(unit_values[-1]).upper()
@@ -369,7 +369,7 @@ def _deck_coordinates(info: Mapping[str, Any], package_root: Path) -> tuple[list
             elif unit not in {"ANGSTROM", "ANGSTROEM", "A"}:
                 return None
         scaled_values = [value for key, values in (info.get("raw_parameters") or {}).items()
-                         if key.endswith("/SCALED") and key.startswith("SUBSYS/COORD/") for value in values]
+                         if key.endswith("/SCALED") and "/SUBSYS/COORD/" in key for value in values]
         if scaled_values and str(scaled_values[-1]).upper() in {"TRUE", "T", "ON", ".TRUE."}:
             return None
         positions = [[float(v) * scale for v in row[1:4]] for row in raw]
@@ -401,7 +401,7 @@ def _compare_structure(info: Mapping[str, Any], structure: Mapping[str, Any], pa
         return ("UNVERIFIED" if not blockers else "FAIL"), blockers + ["CP2K &CELL vectors are not explicit; cell match cannot be established"]
     vectors = info["cell_vectors"]
     cell_units = [value for key, values in (info.get("raw_parameters") or {}).items()
-                  if key.endswith("/UNIT") and key.startswith("SUBSYS/CELL/") for value in values]
+                  if key.endswith("/UNIT") and "/SUBSYS/CELL/" in key for value in values]
     cell_scale = 1.0
     if cell_units:
         unit = str(cell_units[-1]).upper()
@@ -510,31 +510,27 @@ class UserSuppliedPackage:
         root = Path(source_root).expanduser().resolve(strict=True)
         if not root.is_dir() or not project_id.strip() or not run_id.strip() or not imported_by.strip():
             raise UserSuppliedPackageError("source_root, project_id, run_id and imported_by are required")
-        structure_source = Path(structure_file)
-        if not structure_source.is_absolute():
-            structure_source = root / structure_source
-        structure_resolved = structure_source.resolve(strict=True)
-        if structure_source.is_symlink() or not structure_resolved.is_file():
-            raise UserSuppliedPackageError("structure must be a regular non-symlink file")
+        structure_source = Path(structure_file).expanduser()
+        structure_lexical = structure_source if structure_source.is_absolute() else root / structure_source
         try:
-            structure_rel = structure_resolved.relative_to(root).as_posix()
+            structure_rel = structure_lexical.absolute().relative_to(root).as_posix()
         except ValueError as exc:
             raise UserSuppliedPackageError("structure file must be inside source_root") from exc
+        structure_resolved = _contained_file(root, structure_rel)
         if not input_files:
             raise UserSuppliedPackageError("at least one CP2K .inp file is required")
         deck_relatives = []
         selected_files = {structure_rel}
         for item in input_files:
-            path = Path(item)
-            if not path.is_absolute():
-                path = root / path
-            resolved = path.resolve(strict=True)
-            if path.is_symlink() or not resolved.is_file() or resolved.suffix.lower() != ".inp":
-                raise UserSuppliedPackageError(f"input deck must be a regular .inp file: {item}")
+            path = Path(item).expanduser()
+            lexical = path if path.is_absolute() else root / path
             try:
-                relative = resolved.relative_to(root).as_posix()
+                relative = lexical.absolute().relative_to(root).as_posix()
             except ValueError as exc:
                 raise UserSuppliedPackageError(f"input deck must be inside source_root: {item}") from exc
+            resolved = _contained_file(root, relative)
+            if resolved.suffix.lower() != ".inp":
+                raise UserSuppliedPackageError(f"input deck must be a .inp file: {item}")
             if relative in deck_relatives:
                 raise UserSuppliedPackageError(f"duplicate CP2K deck: {relative}")
             deck_relatives.append(relative)
