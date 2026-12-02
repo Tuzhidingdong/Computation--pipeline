@@ -1398,36 +1398,85 @@ class UserSuppliedPackage:
         if Path(str(locator.get("resolved_path") or "")).resolve(strict=True) != structure_registered:
             raise UserSuppliedPackageError("StructureArtifact bridge locator differs from Data_analysis resolver read-back")
 
+        registry_root = root / "registry"
+        artifact_directory = registry_root / "artifacts"
+        if registry_root.is_symlink() or artifact_directory.is_symlink():
+            raise UserSuppliedPackageError("Data_analysis Artifact registry roots must not be symlinks")
+        if artifact_directory.exists() and not artifact_directory.is_dir():
+            raise UserSuppliedPackageError("Data_analysis Artifact registry path is not a directory")
+
+        def resolve_existing_input(received_from: str, expected_sha: str, expected_size: int, relative: str):
+            if not artifact_directory.exists():
+                return None
+            matches = []
+            for record_path in sorted(artifact_directory.glob("*.json")):
+                if record_path.is_symlink() or not record_path.is_file():
+                    raise UserSuppliedPackageError("Data_analysis Artifact registry contains a symlink or non-regular record")
+                try:
+                    preliminary = json.loads(record_path.read_text(encoding="utf-8"))
+                except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+                    raise UserSuppliedPackageError(f"cannot read Data_analysis Artifact registry record {record_path.name}") from exc
+                if not isinstance(preliminary, Mapping) or preliminary.get("received_from") != received_from:
+                    continue
+                artifact_id = record_path.stem
+                record = record_reader(str(root), artifact_id)
+                registered = Path(resolver(str(root), artifact_id)).resolve(strict=True)
+                if (
+                    record.get("artifact_id") != artifact_id
+                    or record.get("custody_class") != "original_as_received"
+                    or record.get("source_class") != "other"
+                    or record.get("received_from") != received_from
+                    or record.get("sha256") != expected_sha
+                    or int(record.get("size_bytes", -1)) != expected_size
+                    or not registered.is_file()
+                    or registered.stat().st_size != expected_size
+                    or sha256_file(registered).lower() != expected_sha
+                ):
+                    raise UserSuppliedPackageError(
+                        f"existing Data_analysis Artifact conflicts with the immutable USER_SUPPLIED package file: {relative}"
+                    )
+                matches.append(artifact_id)
+            if len(matches) > 1:
+                raise UserSuppliedPackageError(
+                    f"multiple Data_analysis Artifacts claim the same immutable USER_SUPPLIED source: {relative}"
+                )
+            return matches[0] if matches else None
+
         file_artifact_ids: dict[str, str] = {}
         for entry in self.manifest["files"]:
             relative = str(entry["path"])
             if relative == expected_structure_path:
                 continue
             path = _contained_file(self.package_path, relative)
-            receipt = register_inputs(
-                str(root), str(path),
-                source_class="other",
-                received_from=f"USER_SUPPLIED package {self.package_path.name}: {relative}",
+            file_sha = str(entry["sha256"]).lower()
+            received_from = f"USER_SUPPLIED package {self.package_path.name}: {relative}"
+            artifact_id = resolve_existing_input(
+                received_from, file_sha, int(entry["size_bytes"]), relative,
             )
-            if (
-                not isinstance(receipt, Mapping)
-                or receipt.get("failures")
-                or len(receipt.get("artifact_ids") or []) != 1
-                or int(receipt.get("registered_count", 0)) != 1
-            ):
-                raise UserSuppliedPackageError(
-                    f"Data_analysis did not register exactly one original Artifact for {relative}"
+            if artifact_id is None:
+                receipt = register_inputs(
+                    str(root), str(path),
+                    source_class="other",
+                    received_from=received_from,
                 )
-            artifact_id = str(receipt["artifact_ids"][0])
+                if (
+                    not isinstance(receipt, Mapping)
+                    or receipt.get("failures")
+                    or len(receipt.get("artifact_ids") or []) != 1
+                    or int(receipt.get("registered_count", 0)) != 1
+                ):
+                    raise UserSuppliedPackageError(
+                        f"Data_analysis did not register exactly one original Artifact for {relative}"
+                    )
+                artifact_id = str(receipt["artifact_ids"][0])
             record = record_reader(str(root), artifact_id)
             registered = Path(resolver(str(root), artifact_id)).resolve(strict=True)
-            file_sha = str(entry["sha256"]).lower()
             if (
                 record.get("artifact_id") != artifact_id
                 or record.get("custody_class") != "original_as_received"
                 or record.get("source_class") != "other"
                 or record.get("sha256") != file_sha
-                or record.get("received_from") != f"USER_SUPPLIED package {self.package_path.name}: {relative}"
+                or record.get("received_from") != received_from
                 or sha256_file(registered).lower() != file_sha
                 or registered.stat().st_size != int(entry["size_bytes"])
             ):
