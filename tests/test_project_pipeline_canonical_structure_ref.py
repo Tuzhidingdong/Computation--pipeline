@@ -25,7 +25,8 @@ class _FakeArtifactAPI:
 
     def read_artifact_record(self, project_root, artifact_id):
         assert Path(project_root).resolve() == self.root
-        assert artifact_id == self.record["artifact_id"]
+        # Return the registry payload as stored, even when the requested ID is
+        # wrong; the consumer must compare the returned record ID to the ObjectRef.
         return dict(self.record)
 
     def resolve_artifact_path(self, project_root, artifact_id):
