@@ -54,7 +54,6 @@ _CONTAINER_VALUE_FIELDS = {
     "initial_artifact_ref", "final_artifact_ref", "adsorbate", "solvents",
 }
 _SCIENTIFIC_FIELD_ALIASES = {
-_SCIENTIFIC_FIELD_ALIASES = {
     "model_type": {"model_type", "model_family", "model_class", "structure_type", "structure"},
     "scientific_role": {
         "scientific_role", "model_role", "target_role", "purpose",
@@ -135,9 +134,6 @@ def _all_records(planning_input: Mapping[str, Any]) -> list[tuple[str, Mapping[s
                 "source_id": item.get("source_id") or raw_claim.get("source_id"),
             }))
     return result
-
-
-def _flatten_record    return result
 
 
 def _flatten_record(record: Mapping[str, Any], group: str) -> list[tuple[str, Any, Mapping[str, Any]]]:
