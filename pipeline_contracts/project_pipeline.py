@@ -1334,7 +1334,7 @@ class ProjectPipeline:
         pipeline_git_commit: str | None = None,
         project_adapter_id: str | None = None,
     ) -> dict:
-        """Create a new immutable Project Run from a verified WP1-resolved Manifest.
+        """Create a new immutable Project Run from a project-resolved Manifest validated by its adapter.
 
         This path does not compile a DOCX, approve a model, create a CalculationPlan,
         or start a workflow. The resolved Manifest is retained byte-for-byte as the
