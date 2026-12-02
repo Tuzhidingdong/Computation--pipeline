@@ -437,6 +437,37 @@ class UserSuppliedPackageTests(unittest.TestCase):
             self.assertIn("element/order differs", blockers)
             self.assertIn("periodicity differs", blockers)
 
+    def test_confirmation_rejects_forged_or_unpersisted_validation_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            package = self.import_three_decks(root)
+            target = {"backend":"ucas","resources":{"profile":"fixture-small"}}
+            runtime = {
+                "execution": target,
+                "hpc_backends": {"ucas":{"enabled":True}},
+                "resource_profiles": {"fixture-small":{"nodes":1}},
+            }
+            report = package.validate(
+                cp2k_version="2025.2", linter=self.fake_linter,
+                execution_target=target,
+            )
+            forged = json.loads(json.dumps(report))
+            forged["cases"][0]["multiplicity"] = 99
+            forged.pop("report_digest")
+            from pipeline_contracts.user_supplied import canonical_sha256
+            forged["report_digest"] = canonical_sha256(forged)
+            with self.assertRaises(UserSuppliedPackageError):
+                package.confirm_execution(
+                    forged, runtime_config=runtime, actor="test-owner",
+                    confirm_exact_package=True,
+                )
+            with self.assertRaises(UserSuppliedPackageError):
+                package.confirm_execution(
+                    {**report, "scientific_approval":"APPROVED"},
+                    runtime_config=runtime, actor="test-owner",
+                    confirm_exact_package=True,
+                )
+
     def test_user_confirmation_must_be_explicit(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
