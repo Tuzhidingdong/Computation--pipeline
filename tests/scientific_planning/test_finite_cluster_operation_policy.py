@@ -184,8 +184,9 @@ def test_user_answer_is_accepted_as_distinct_non_evidence_operation_parameter_so
         "original_answer": "Use the explicitly requested shape",
         "normalized_value": value,
         "unit": None,
-        "responder_trust_level": "AUTHENTICATED",
-        "responder_id": "synthetic-actor",
+        "responder_trust_level": "UNVERIFIED",
+        "confirmation_status": "UNCONFIRMED",
+        "responder_id": None,
         "source_refs": [{"kind": "clarification_question", "ref": "question-synthetic"}],
         "dependencies": {
             "parent_manifest_sha256": "1" * 64,
