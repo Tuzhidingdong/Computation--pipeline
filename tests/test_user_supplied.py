@@ -296,9 +296,16 @@ class UserSuppliedPackageTests(unittest.TestCase):
                     "sha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
                     "size_bytes": destination.stat().st_size,
                     "format_id": "cp2k_input" if source.suffix == ".inp" else None,
+                    "received_from": received_from,
                 }
                 self.records[artifact_id] = record
                 self.paths[artifact_id] = destination
+                registry = root / "registry" / "artifacts"
+                registry.mkdir(parents=True, exist_ok=True)
+                (registry / f"{artifact_id}.json").write_text(
+                    json.dumps(record, sort_keys=True, ensure_ascii=False, indent=2) + "\\n",
+                    encoding="utf-8",
+                )
                 self.calls.append((str(source), source_class, received_from))
                 return {"registered_count":1,"artifact_ids":[artifact_id],"failures":[]}
 
