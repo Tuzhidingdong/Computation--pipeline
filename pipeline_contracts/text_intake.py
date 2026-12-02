@@ -1,4 +1,4 @@
-"""Provenance-preserving natural-language Project intake.
+"""Provenance-preserving natural-language Project intake.""Provenance-preserving natural-language Project intake.
 
 The service owns intake and orchestration only. Semantic extraction is delegated to
 the existing SemanticIntent frontend; profile and USER_ANSWER resolution are injected
@@ -317,8 +317,7 @@ def _resolve_project_profile(
                 "message": "FOUND Project Profile result must contain both a profile mapping and its verified profile_ref.",
             }])
         digest_candidates = [
-            profile_ref.get(key) for key in
-            ("canonical_sha256", "profile_sha256", "sha256", "digest")
+            profile_ref.get(key) for key in ("canonical_sha256",)
         ]
         expected_profile_digest = _canonical_sha256(dict(profile))
         if not any(
@@ -510,7 +509,7 @@ def _profile_digest(profile_result: Mapping[str, Any]) -> str | None:
     if not isinstance(profile, Mapping):
         return None
     expected = _canonical_sha256(dict(profile))
-    for key in ("canonical_sha256", "profile_sha256", "sha256", "digest"):
+    for key in ("canonical_sha256",):
         value = profile_ref.get(key)
         if (
             isinstance(value, str)
@@ -742,10 +741,7 @@ def _persist_attempt(run_root: Path, attempt: Mapping[str, Any]) -> None:
     attempts = run_root / "text_intake" / "attempts"
     attempt_id = str(attempt["attempt_id"])
     _write_atomic(attempts / f"{attempt_id}.json", dict(attempt), immutable=True)
-    _write_atomic(run_root / "text_intake" / "latest_result.json", dict(attempt))
-
-
-def _process_text_run(
+    _write_atomic(run_root /def _process_text_run(
     pipeline, run_id: str, *, explicit_profile_path=None, profile_resolver=None,
     project_profile_adapter=None, user_answer_context_adapter=None,
     information_gap_loop=None, context_store=None, semantic_transport=None,
@@ -760,10 +756,14 @@ def _process_text_run(
     text_dir = run_root / "text_intake"
     text_dir.mkdir(parents=True, exist_ok=True)
     blockers: list[dict[str, Any]] = []
+    resolved_gap_loop, resolved_context_store, gap_components_blockers = _resolve_information_gap_components(
+        pipeline, information_gap_loop=information_gap_loop,
+        context_store=context_store,
+    )
     profile_result, profile_blockers = _resolve_project_profile(
         pipeline, run_id, run["project_id"], run_root,
         explicit_profile_path=explicit_profile_path,
-        resolver=profile_resolver, context_store=context_store,
+        resolver=profile_resolver, context_store=resolved_context_store,
         project_profile_adapter=project_profile_adapter,
     )
     blockers.extend(profile_blockers)
@@ -835,14 +835,6 @@ def _process_text_run(
         # Keep the source-only planning input for diagnostics; no Planner call occurs without a typed intent.
         _write_atomic(text_dir / "manifest_planning_input.source_only.json", planning_input, immutable=True)
 
-    resolved_gap_loop = information_gap_loop
-    resolved_context_store = context_store
-    gap_components_blockers: list[dict[str, Any]] = []
-    if isinstance(planning_input, Mapping) and isinstance(semantic_intent, Mapping):
-        resolved_gap_loop, resolved_context_store, gap_components_blockers = _resolve_information_gap_components(
-            pipeline, information_gap_loop=information_gap_loop,
-            context_store=context_store,
-        )
     information_gap_replan_request = None
     information_gap_replan_blockers: list[dict[str, Any]] = []
     if (
@@ -991,6 +983,9 @@ def _process_text_run(
         "no_builder_invoked": True,
         "no_artifact_registered": True,
         "no_scientific_approval": True,
+        "attempt_id": attempt["attempt_id"],
+    }
+rue,
         "attempt_id": attempt["attempt_id"],
     }
 
