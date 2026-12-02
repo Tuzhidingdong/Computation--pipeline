@@ -408,3 +408,36 @@ def test_context_store_is_required_for_answer_submission(workflow_store):
     loop = InformationGapLoop(workflow_store)
     with pytest.raises(ContextStoreUnavailable):
         loop.submit_answer("unknown-question", "answer")
+
+
+def test_unlinked_confirmed_manifest_claim_does_not_suppress_a_question(workflow_store):
+    context = FakeScientificContextStore()
+    planning_input = _planning_input(
+        _claim("model_requirements.distance", 9, evidence_id="not-registered")
+    )
+    result = _loop(workflow_store, context).evaluate(
+        project_id="project-synthetic", project_run_id="run-synthetic-1",
+        planning_input=planning_input,
+        planner_result=_missing("model_recipe.construction_steps.parameters.distance"),
+        profile={}, profile_sha256=PROFILE_SHA, target_id="target-1",
+    )
+    assert len(result["pending_questions"]) == 1
+    assert result["pending_questions"][0]["field_path"].endswith("distance")
+
+
+def test_no_blockers_does_not_require_context_store(workflow_store):
+    result = InformationGapLoop(workflow_store).evaluate(
+        project_id="project-synthetic", project_run_id="run-synthetic-1",
+        planning_input=_planning_input(),
+        planner_result={
+            "status": "READY",
+            "evidence_gaps": [],
+            "implementation_gaps": [],
+            "owner_decision_requirements": [],
+            "decision_proposals": [],
+            "model_recipe": {"status": "READY_FOR_REVIEW"},
+        },
+        profile={}, profile_sha256=PROFILE_SHA, target_id="target-1",
+    )
+    assert result["replan_status"] == "NO_CLARIFICATION_NEEDED"
+    assert result["blocking_software_gaps"] == []
