@@ -4,7 +4,8 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any, Mapping
 
-from ...calculation_plan import CalculationPlan, REQUIRED_METHOD
+from ...calculation_plan import CalculationPlan
+from ...input_backends.cp2k import CP2K_REQUIRED_METHOD
 
 
 _DIRECT_MAP = {
@@ -48,7 +49,7 @@ def _required_value(fields: Mapping[str, Any], name: str, blockers: list[str],
         blockers.append(f"{name}: field is missing, unresolved, or has no source_ref/provenance.")
         return None
     if record.get("status") == "NOT_APPLICABLE":
-        blockers.append(f"{name}: NOT_APPLICABLE cannot satisfy CalculationPlan.REQUIRED_METHOD.")
+        blockers.append(f"{name}: NOT_APPLICABLE cannot satisfy CP2K backend method contract.")
         return None
     provenance[name] = {
         "source_field": name, "source_ref": record.get("source_ref"),
@@ -164,12 +165,12 @@ def to_cp2k_calculation_plan_method(method_plan: Mapping[str, Any]) -> dict[str,
     }
     preserved = {key: deepcopy(value) for key, value in fields.items() if key not in consumed}
 
-    missing_targets = sorted(set(REQUIRED_METHOD) - set(projected))
-    extra_targets = sorted(set(projected) - set(REQUIRED_METHOD))
+    missing_targets = sorted(set(CP2K_REQUIRED_METHOD) - set(projected))
+    extra_targets = sorted(set(projected) - set(CP2K_REQUIRED_METHOD))
     if missing_targets:
-        blockers.append("Projection omitted CalculationPlan.REQUIRED_METHOD keys: " + ", ".join(missing_targets))
+        blockers.append("Projection omitted CP2K backend method keys: " + ", ".join(missing_targets))
     if extra_targets:
-        blockers.append("Projection contains keys outside CalculationPlan.REQUIRED_METHOD: " + ", ".join(extra_targets))
+        blockers.append("Projection contains keys outside the CP2K backend method contract: " + ", ".join(extra_targets))
 
     context = method_plan.get("calculation_plan_context")
     validation_issues: list[str] = []

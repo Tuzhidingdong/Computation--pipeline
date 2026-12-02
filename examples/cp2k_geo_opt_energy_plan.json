@@ -35,7 +35,7 @@
     {"id": "single-point", "operation": "cp2k.energy", "tool_version": "2025.2",
      "output_files": {"cp2k_output": "cp2k.out"}}
   ],
-  "execution": {"backend": "ucas", "resources": {"profile": "ucas-cpu"}},
+  "execution": {"backend": "ucas", "input_backend_id": "cp2k", "resources": {"profile": "ucas-cpu"}},
   "analysis": {"operation": "dft.artifact.read", "reader_id": "cp2k-output-tools"},
   "quality_gates": {"geo_opt_converged": {"source": "cst.cp2k.validate_output", "required": true}},
   "retry_policy": {"infrastructure_retries": 0, "scientific_parameter_changes": false},
