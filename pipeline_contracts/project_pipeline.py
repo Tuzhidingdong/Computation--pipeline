@@ -1998,10 +1998,15 @@ class ProjectPipeline:
         expected_manifest_sha256: str, data_analysis_api: Any,
         data_analysis_project_root: str | Path,
     ) -> dict:
-        """Bind existing Data_analysis DOCX/PDF Artifacts to evidence rows in one Owner Intake Run.
+        """Register custody-backed DOCX/PDF Evidence rows in one Owner Intake Run.
 
-        This creates an immutable revision under the Project Run. It neither copies
-        source-document contents nor edits the retained Manifest or Data_analysis registry.
+        Existing Manifest Evidence IDs remain supported. A claim_bindings request
+        instead supplies exact same-Run Inventory target/field pairs; the official
+        parser derives the claim value, true locator and bounded excerpt from the
+        reverified Artifact bytes. Generated rows are stored in an append-only,
+        hash-chained Run-local registry and replayed into an in-memory Manifest
+        overlay. Source-document bytes, the retained TOML/Manifest and the
+        Data_analysis registry are never copied or modified.
         """
         from .scientific_planning.bundle import canonical_sha256
         from .scientific_planning.manifest_adapter import adapt_manifest_for_scientific_planning
