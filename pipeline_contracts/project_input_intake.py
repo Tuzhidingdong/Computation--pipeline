@@ -6,6 +6,8 @@ from copy import deepcopy
 from pathlib import Path, PurePosixPath
 from typing import Any
 import hashlib
+import importlib
+import inspect
 import json
 import os
 import re
@@ -156,6 +158,17 @@ class ProjectInputIntake:
         *,
         structure_custody_root: str | Path | None = None,
         package_store_root: str | Path | None = None,
+        project_root: str | Path | None = None,
+        project_profile_resolver=None,
+        project_profile_adapter=None,
+        context_store=None,
+        next_step_policy=None,
+        information_gap_loop=None,
+        user_answer_context_builder=None,
+        user_answer_context_validator=None,
+        planner=None,
+        request_mode: str = "NEXT_STEP",
+        workflow_request: Mapping[str, Any] | None = None,
     ):
         self.store = WorkflowStore(state_db)
         self.lifecycle = ProjectLifecycle(self.store)
@@ -163,6 +176,19 @@ class ProjectInputIntake:
         self.output_root.mkdir(parents=True, exist_ok=True)
         self.structure_custody_root = Path(structure_custody_root).expanduser().resolve() if structure_custody_root else None
         self.package_store_root = Path(package_store_root).expanduser().resolve() if package_store_root else None
+        self.project_root = Path(project_root).expanduser().resolve() if project_root is not None else None
+        self.project_profile_resolver = project_profile_resolver
+        self.project_profile_adapter = project_profile_adapter
+        self.context_store = context_store
+        self.next_step_policy = next_step_policy
+        self.information_gap_loop = information_gap_loop
+        self.user_answer_context_builder = user_answer_context_builder
+        self.user_answer_context_validator = user_answer_context_validator
+        self.planner = planner
+        self.request_mode = str(request_mode or "NEXT_STEP").strip().upper()
+        if self.request_mode not in {"NEXT_STEP", "FULL_WORKFLOW"}:
+            raise ValueError("request_mode must be NEXT_STEP or FULL_WORKFLOW")
+        self.workflow_request = dict(workflow_request or {})
 
     def close(self) -> None:
         self.store.close()
@@ -172,6 +198,421 @@ class ProjectInputIntake:
 
     def __exit__(self, exc_type, exc, traceback) -> None:
         self.close()
+
+    @staticmethod
+    def _call_with_supported_kwargs(callback, values: Mapping[str, Any]):
+        signature = inspect.signature(callback)
+        if any(parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in signature.parameters.values()):
+            return callback(**dict(values))
+        accepted = {key: value for key, value in values.items() if key in signature.parameters}
+        required = [
+            name for name, parameter in signature.parameters.items()
+            if parameter.default is inspect.Parameter.empty
+            and parameter.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+            and name not in accepted
+        ]
+        if required:
+            raise TypeError("adapter requires unsupported arguments: " + ", ".join(required))
+        return callback(**accepted)
+
+    @staticmethod
+    def _load_optional_callable(explicit, module_name: str, attribute: str):
+        if callable(explicit):
+            return explicit
+        try:
+            module = importlib.import_module(module_name)
+        except (ImportError, ModuleNotFoundError):
+            return None
+        value = getattr(module, attribute, None)
+        return value if callable(value) else None
+
+    def _resolve_project_profile(self, *, project_id: str, run_id: str, run_root: Path):
+        unavailable = {
+            "status": "UNAVAILABLE", "project_id": project_id,
+            "project_run_id": run_id, "profile": None, "profile_ref": None,
+            "missing_required_fields": [], "diagnostics": [],
+            "blockers": [{
+                "code": "PROJECT_PROFILE_RESOLVER_UNAVAILABLE",
+                "message": "The optional #282 Project Profile resolver or Project root is not configured.",
+            }],
+        }
+        if self.project_root is None:
+            return unavailable, {}, _sha_bytes(_json_bytes({}))
+        callback = self._load_optional_callable(
+            self.project_profile_resolver,
+            "pipeline_contracts.project_profile_resolution",
+            "resolve_project_profile_for_run",
+        )
+        if callback is None:
+            return unavailable, {}, _sha_bytes(_json_bytes({}))
+        try:
+            raw = self._call_with_supported_kwargs(callback, {
+                "project_id": project_id,
+                "project_run_id": run_id,
+                "project_root": str(self.project_root),
+                "run_root": str(run_root),
+                "explicit_profile_path": None,
+                "supplied_profile": None,
+                "context_store": self.context_store,
+                # Capability-scoped requirements are selected by #284 after the
+                # current Planner result is available; never send universal fields.
+                "required_fields": (),
+                "project_profile_adapter": self.project_profile_adapter,
+            })
+        except Exception as exc:
+            return {
+                **unavailable, "status": "INVALID",
+                "blockers": [{
+                    "code": "PROJECT_PROFILE_RESOLUTION_FAILED",
+                    "message": f"{type(exc).__name__}: the #282 resolver failed closed.",
+                }],
+            }, {}, _sha_bytes(_json_bytes({}))
+        if not isinstance(raw, Mapping):
+            return {
+                **unavailable, "status": "INVALID",
+                "blockers": [{
+                    "code": "PROJECT_PROFILE_RESOLVER_INVALID_OUTPUT",
+                    "message": "The #282 resolver did not return a Mapping.",
+                }],
+            }, {}, _sha_bytes(_json_bytes({}))
+        result = deepcopy(dict(raw))
+        status = str(result.get("status") or "INVALID").upper()
+        result["status"] = status
+        profile = result.get("profile")
+        profile_ref = result.get("profile_ref")
+        if status != "FOUND":
+            return result, {}, _sha_bytes(_json_bytes({}))
+        if not isinstance(profile, Mapping) or not isinstance(profile_ref, Mapping):
+            result["status"] = "INVALID"
+            result.setdefault("blockers", []).append({
+                "code": "PROJECT_PROFILE_INVALID",
+                "message": "FOUND Project Profile must contain a profile and its verified profile_ref.",
+            })
+            return result, {}, _sha_bytes(_json_bytes({}))
+        digest = _sha_bytes(_json_bytes(dict(profile)))
+        if (
+            profile_ref.get("project_id") != project_id
+            or profile_ref.get("project_run_id") != run_id
+            or str(profile_ref.get("canonical_sha256") or "").lower() != digest
+        ):
+            result["status"] = "INVALID"
+            result.setdefault("blockers", []).append({
+                "code": "PROJECT_PROFILE_SCOPE_OR_DIGEST_INVALID",
+                "message": "Project Profile reference does not match this Project Run and canonical profile digest.",
+            })
+            return result, {}, _sha_bytes(_json_bytes({}))
+        return result, dict(profile), digest
+
+    @staticmethod
+    def _profile_summary(result: Mapping[str, Any]) -> dict[str, Any]:
+        safe = deepcopy(dict(result))
+        safe.pop("profile", None)
+        return safe
+
+    def _get_information_gap_loop(self):
+        if self.information_gap_loop is not None:
+            loop = self.information_gap_loop
+        elif self.context_store is not None:
+            try:
+                module = importlib.import_module("pipeline_contracts.scientific_planning.information_gap_loop")
+                cls = getattr(module, "InformationGapLoop")
+                loop = cls(self.store, context_store=self.context_store)
+            except (ImportError, AttributeError, TypeError):
+                return None
+        else:
+            return None
+        loop_db = getattr(loop, "_db", None)
+        if loop_db is not None and loop_db is not self.store._db:
+            raise ProjectInputIntakeError(
+                "INFORMATION_GAP_STORE_MISMATCH",
+                "InformationGapLoop must use the same WorkflowStore SQLite connection as ProjectInputIntake.",
+            )
+        return loop
+
+    def _resolve_next_step_policy(self):
+        return self._load_optional_callable(
+            self.next_step_policy,
+            "pipeline_contracts.scientific_planning.next_step_policy",
+            "scope_information_gaps_for_next_step",
+        )
+
+    def _resolve_user_answer_builder(self):
+        return self._load_optional_callable(
+            self.user_answer_context_builder,
+            "pipeline_contracts.scientific_planning.user_answer_context",
+            "build_user_answer_context_for_run",
+        )
+
+    def _resolve_user_answer_validator(self):
+        return self._load_optional_callable(
+            self.user_answer_context_validator,
+            "pipeline_contracts.scientific_planning.user_answer_context",
+            "validate_user_answer_context",
+        )
+
+    @staticmethod
+    def _planner_ready_without_gaps(planner_result: Mapping[str, Any]) -> bool:
+        status = str(planner_result.get("status") or "").upper()
+        return (
+            status in {"READY", "PLANNABLE_ONLY"}
+            and not planner_result.get("evidence_gaps")
+            and not planner_result.get("implementation_gaps")
+            and not planner_result.get("owner_decision_requirements")
+            and not planner_result.get("decision_proposals")
+            and not planner_result.get("rejected_capabilities")
+        )
+
+    def _advance_planning_frontier(
+        self, *, planning_input: Mapping[str, Any], project_id: str, run_id: str,
+        target_id: str, run_root: Path, previous_planner_result: Mapping[str, Any] | None = None,
+        previous_information_gap_result: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        profile_result, profile, profile_sha = self._resolve_project_profile(
+            project_id=project_id, run_id=run_id, run_root=run_root,
+        )
+        planner_callback = self.planner
+        if planner_callback is None:
+            from .scientific_planning.model_recipe_planner import plan_model_recipe_from_context
+            planner_callback = plan_model_recipe_from_context
+
+        user_answer_status = "NOT_APPLICABLE"
+        user_answer_context = None
+        replan_request = None
+        planner_blockers: list[dict[str, Any]] = []
+        existing_session = (
+            previous_information_gap_result.get("session_id")
+            if isinstance(previous_information_gap_result, Mapping) else None
+        )
+        if existing_session:
+            loop = self._get_information_gap_loop()
+            if loop is None:
+                user_answer_status = "UNAVAILABLE"
+                planner_blockers.append({
+                    "code": "INFORMATION_GAP_LOOP_UNAVAILABLE",
+                    "message": "The existing Run has a clarification session but #267 is not configured for resume.",
+                })
+            else:
+                try:
+                    replan_request = loop.build_replan_request(
+                        session_id=str(existing_session),
+                        planning_input=deepcopy(dict(planning_input)),
+                        profile_sha256=profile_sha,
+                        planner_result=deepcopy(dict(previous_planner_result or {})),
+                    )
+                except Exception as exc:
+                    user_answer_status = "INVALID"
+                    planner_blockers.append({
+                        "code": "INFORMATION_GAP_REPLAN_FAILED",
+                        "message": f"{type(exc).__name__}: #267 could not build the exact-Run replan request.",
+                    })
+                if isinstance(replan_request, Mapping):
+                    replan_status = str(replan_request.get("status") or "").upper()
+                    if replan_status == "READY":
+                        builder = self._resolve_user_answer_builder()
+                        validator = self._resolve_user_answer_validator()
+                        if builder is None or validator is None or self.context_store is None:
+                            user_answer_status = "UNAVAILABLE"
+                            planner_blockers.append({
+                                "code": "USER_ANSWER_CONTEXT_UNAVAILABLE",
+                                "message": "A verified #279 USER_ANSWER builder/validator and the shared Context Store are required to resume answered questions.",
+                            })
+                        else:
+                            raw_context = self._call_with_supported_kwargs(builder, {
+                                "project_id": project_id,
+                                "project_run_id": run_id,
+                                "run_id": run_id,
+                                "target_id": target_id,
+                                "planning_input": deepcopy(dict(planning_input)),
+                                "planning_input_sha256": _sha_bytes(_json_bytes(dict(planning_input))),
+                                "context_store": self.context_store,
+                                "information_gap_result": deepcopy(dict(replan_request)),
+                            })
+                            if not isinstance(raw_context, Mapping):
+                                user_answer_status = "INVALID"
+                                planner_blockers.append({
+                                    "code": "USER_ANSWER_CONTEXT_INVALID",
+                                    "message": "#279 did not return a Mapping.",
+                                })
+                            else:
+                                user_answer_status = str(raw_context.get("status") or "INVALID").upper()
+                                if user_answer_status in {"READY", "CONFLICT"}:
+                                    user_answer_context = self._call_with_supported_kwargs(
+                                        validator,
+                                        {"value": raw_context, "context": raw_context,
+                                         "planning_input": planning_input, "target_id": target_id},
+                                    )
+                                    if not isinstance(user_answer_context, Mapping):
+                                        user_answer_status = "INVALID"
+                                        user_answer_context = None
+                                        planner_blockers.append({
+                                            "code": "USER_ANSWER_CONTEXT_INVALID",
+                                            "message": "#279 validator did not return a Mapping.",
+                                        })
+                                elif user_answer_status != "EMPTY":
+                                    planner_blockers.append({
+                                        "code": {
+                                            "STALE": "USER_ANSWER_CONTEXT_STALE",
+                                            "INVALID": "USER_ANSWER_CONTEXT_INVALID",
+                                            "UNAVAILABLE": "USER_ANSWER_CONTEXT_UNAVAILABLE",
+                                            "MISSING": "USER_ANSWER_CONTEXT_MISSING",
+                                        }.get(user_answer_status, "USER_ANSWER_CONTEXT_BLOCKED"),
+                                        "message": "#279 could not provide a safe USER_ANSWER context for this exact planning pass.",
+                                        "details": deepcopy(raw_context.get("blockers") or raw_context.get("diagnostics") or []),
+                                    })
+                    elif replan_status == "NO_NEW_ANSWERS":
+                        user_answer_status = "EMPTY"
+                    else:
+                        user_answer_status = replan_status or "INVALID"
+                        planner_blockers.append({
+                            "code": "USER_ANSWER_REPLAN_STALE",
+                            "message": "#267 reports stale input or answer dependencies; re-evaluate the current Run before replanning.",
+                            "details": deepcopy(replan_request),
+                        })
+
+        if user_answer_context is not None:
+            try:
+                signature = inspect.signature(planner_callback)
+                accepts_context = (
+                    "user_answer_context" in signature.parameters
+                    or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in signature.parameters.values())
+                )
+            except (TypeError, ValueError):
+                accepts_context = False
+            if not accepts_context:
+                planner_blockers.append({
+                    "code": "PLANNER_USER_ANSWER_CONTEXT_UNAVAILABLE",
+                    "message": "The active source-neutral Planner does not expose the optional #279 user_answer_context input.",
+                })
+                planner_result = deepcopy(dict(previous_planner_result or {}))
+            else:
+                planner_result = planner_callback(
+                    planning_input, target_id=target_id,
+                    user_answer_context=dict(user_answer_context),
+                )
+        elif existing_session and user_answer_status in {"UNAVAILABLE", "INVALID", "STALE", "STALE_INPUT", "STALE_ANSWERS", "MISSING"}:
+            planner_result = deepcopy(dict(previous_planner_result or {}))
+        elif existing_session and user_answer_status == "EMPTY":
+            planner_result = deepcopy(dict(previous_planner_result or {}))
+        else:
+            planner_result = planner_callback(planning_input, target_id=target_id)
+        if not isinstance(planner_result, Mapping):
+            raise ProjectInputIntakeError("MODEL_RECIPE_PLANNER_INVALID", "ModelRecipe Planner did not return a Mapping")
+        planner_result = deepcopy(dict(planner_result))
+
+        policy = self._resolve_next_step_policy()
+        information_gap_result = None
+        policy_blockers: list[dict[str, Any]] = []
+        if self._planner_ready_without_gaps(planner_result):
+            policy_result = {
+                "status": "READY_TO_EXECUTE_NEXT_STEP",
+                "schema_version": "pipeline.next_step_policy/1",
+                "request_mode": self.request_mode,
+                "required_field_paths": [], "missing_external_field_paths": [],
+                "generated_by_pipeline_field_paths": [], "deferred_field_paths": [],
+                "blockers": [],
+                "policy": "PLANNER_READY_WITH_NO_PENDING_GAPS_OR_DECISIONS",
+            }
+        elif policy is None:
+            policy_result = {
+                "status": "BLOCKED_CAPABILITY",
+                "schema_version": "pipeline.next_step_policy/1",
+                "request_mode": self.request_mode,
+                "required_field_paths": [], "missing_external_field_paths": [],
+                "generated_by_pipeline_field_paths": [], "deferred_field_paths": [],
+                "blockers": [{
+                    "code": "NEXT_STEP_POLICY_UNAVAILABLE",
+                    "message": "The #284 stage-aware policy is not installed or injected; no future-stage questions are generated.",
+                }],
+            }
+            policy_blockers.extend(policy_result["blockers"])
+        else:
+            try:
+                raw_policy = self._call_with_supported_kwargs(policy, {
+                    "planning_input": deepcopy(dict(planning_input)),
+                    "planner_result": deepcopy(dict(planner_result)),
+                    "profile": deepcopy(profile) if profile else None,
+                    "profile_sha256": profile_sha,
+                    "project_id": project_id, "project_run_id": run_id,
+                    "target_id": target_id,
+                    "request_mode": self.request_mode,
+                    "workflow_request": deepcopy(self.workflow_request),
+                })
+                if not isinstance(raw_policy, Mapping):
+                    raise TypeError("#284 next-step policy did not return a Mapping")
+                policy_result = deepcopy(dict(raw_policy))
+                policy_status = str(policy_result.get("status") or "").upper()
+                allowed = {
+                    "READY_TO_EXECUTE_NEXT_STEP", "WAITING_FOR_NEXT_STEP_INPUT",
+                    "BLOCKED_CAPABILITY", "BLOCKED_TECHNICAL",
+                    "FULL_WORKFLOW_INPUTS_REQUIRED",
+                }
+                if policy_status not in allowed:
+                    raise ValueError(f"unsupported #284 policy status: {policy_status!r}")
+                if policy_status in {"WAITING_FOR_NEXT_STEP_INPUT", "FULL_WORKFLOW_INPUTS_REQUIRED"}:
+                    scoped = policy_result.get("scoped_planner_result")
+                    ask_user = policy_result.get("ask_user")
+                    if isinstance(scoped, Mapping) and ask_user is not False:
+                        loop = self._get_information_gap_loop()
+                        if loop is None:
+                            policy_blockers.append({
+                                "code": "INFORMATION_GAP_LOOP_UNAVAILABLE",
+                                "message": "The #284 policy found current-step inputs, but the #267 InformationGapLoop/Context Store is unavailable; no questions were fabricated.",
+                            })
+                        else:
+                            information_gap_result = loop.evaluate(
+                                project_id=project_id,
+                                project_run_id=run_id,
+                                planning_input=deepcopy(dict(planning_input)),
+                                planner_result=deepcopy(dict(scoped)),
+                                profile=deepcopy(profile),
+                                profile_sha256=profile_sha,
+                                target_id=target_id,
+                                bound_artifacts=[{
+                                    "artifact_ref": deepcopy(dict(
+                                        (planning_input.get("input_artifact_refs") or [{}])[0]
+                                    )),
+                                }],
+                                allow_run_scoped_sources=False,
+                            )
+                    elif ask_user is not False:
+                        raise ValueError("#284 policy must provide scoped_planner_result before #267 question evaluation")
+                if policy_status in {"BLOCKED_CAPABILITY", "BLOCKED_TECHNICAL"}:
+                    policy_blockers.extend(deepcopy(policy_result.get("blockers") or []))
+            except Exception as exc:
+                policy_result = {
+                    "status": "BLOCKED_TECHNICAL",
+                    "schema_version": "pipeline.next_step_policy/1",
+                    "request_mode": self.request_mode,
+                    "blockers": [{
+                        "code": "NEXT_STEP_POLICY_INVALID",
+                        "message": f"{type(exc).__name__}: stage-aware information scoping failed closed.",
+                    }],
+                }
+                policy_blockers.extend(policy_result["blockers"])
+
+        policy_status = str(policy_result.get("status") or "").upper()
+        next_step_status = policy_status
+        if policy_blockers:
+            next_step_status = (
+                "BLOCKED_INFORMATION_GAP_LOOP_UNAVAILABLE"
+                if any(item.get("code") == "INFORMATION_GAP_LOOP_UNAVAILABLE" for item in policy_blockers)
+                else policy_status
+            )
+        return {
+            "planner_result": planner_result,
+            "profile_result": self._profile_summary(profile_result),
+            "profile_sha256": profile_sha,
+            "next_step_policy_result": policy_result,
+            "information_gap_result": dict(information_gap_result) if isinstance(information_gap_result, Mapping) else None,
+            "next_step_status": next_step_status,
+            "policy_blockers": policy_blockers,
+            "planner_blockers": planner_blockers,
+            "user_answer_context_status": user_answer_status,
+            "user_answer_record_ids": [
+                str(item.get("record_id")) for item in (user_answer_context or {}).get("records", [])
+                if isinstance(item, Mapping) and item.get("record_id")
+            ] if isinstance(user_answer_context, Mapping) else [],
+        }
 
     @staticmethod
     def _target_id(value: str | None, structure_sha256: str) -> str:
