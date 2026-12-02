@@ -118,7 +118,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
             "tool_name": "synthetic-cp2k-input-linter",
             "tool_version": "test-1",
             "executable_sha256": "b" * 64,
-            "cp2k_executable_path": "/opt/cp2k/2025.2/bin/cp2k.psmp",
+            "cp2k_executable_path": "/opt/cp2k/test-version/bin/cp2k.psmp",
             "cp2k_executable_sha256": "c" * 64,
             "cp2k_check_status": "passed",
             "cp2k_check_output": "SUCCESS, the input could be parsed correctly.",
@@ -184,7 +184,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
             "resource_profiles": {"fixture-small": {"nodes": 1}},
         }
         report = package.validate(
-            cp2k_version="2025.2",
+            cp2k_version="test-version",
             linter=self.fake_linter,
             execution_target=target,
             structure_target_id="target-fixture",
@@ -489,7 +489,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 "resource_profiles":{"fixture-small":{"nodes":1}},
             }
             report=package.validate(
-                cp2k_version="2025.2",linter=self.fake_linter,
+                cp2k_version="test-version",linter=self.fake_linter,
                 execution_target=target,structure_target_id="per-case-target",
             )
             self.assertEqual(report["status"],"READY_FOR_USER_CONFIRMATION")
@@ -571,6 +571,35 @@ class UserSuppliedPackageTests(unittest.TestCase):
             self.assertNotIn("DYNAMIC_TASK_ADDED", events)
             store.close()
 
+    def test_modified_calculation_input_blocks_before_user_adapter_preflight(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            package, runtime, report, authorization = self.validated_authorized_package(root)
+            artifact_ids = {package.manifest["structure_path"]: "ART-STRUCTURE"}
+            for index, case in enumerate(report["cases"], start=1):
+                artifact_ids[case["deck_path"]] = f"ART-DECK-{index}"
+                for dependency in case["dependencies"]:
+                    artifact_ids[dependency["path"]] = "ART-DEP-" + dependency["sha256"][:12]
+            registration = self.fake_artifact_registration(package, report, artifact_ids)
+            plan, tasks = package.build_workflow(
+                report, authorization, runtime_config=runtime,
+                project_root=root, artifact_registration=registration,
+            )
+            tasks[0]["calculation_input"]["file"]["path"] += ".tampered"
+            adapter = FakeUserSuppliedAdapter()
+            store = WorkflowStore(root / "tampered-calculation-input.sqlite")
+            controller = WorkflowController(store, adapter)
+            run_id = controller.create_user_supplied(plan, tasks)
+
+            self.assertEqual(controller.run(run_id, plan), "BLOCKED")
+            self.assertEqual(adapter.preflights, [])
+            self.assertEqual(adapter.executions, [])
+            persisted = store.tasks(run_id)
+            self.assertEqual(persisted[0]["status"], "BLOCKED")
+            events = [item["event"] for item in store.events(run_id)]
+            self.assertIn("USER_SUPPLIED_HANDOFF_INVALID", events)
+            store.close()
+
     def test_user_mode_marker_alone_cannot_bypass_generated_energy_analysis(self):
         class GeneratedModeAdapter(FakeUserSuppliedAdapter):
             def __init__(self):
@@ -610,7 +639,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 project_root=str(root),
                 structure={"artifact_id":"ART-STRUCTURE"},
                 method={},
-                calculations=({"id":"energy-case","operation":"cp2k.energy","tool_version":"2025.2",
+                calculations=({"id":"energy-case","operation":"cp2k.energy","tool_version":"test-version",
                                "output_files":{"cp2k_output":"cp2k.out"}},),
                 execution={"backend":"ucas","resources":{"profile":"fixture-small"}},
                 analysis={"operation":"dft.artifact.read"},
@@ -627,7 +656,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                               "deck_sha256":"b"*64,"run_type":"ENERGY"},
                 "parameter_hash":"c"*64,
                 "input_hash":"a"*64,
-                "tool_version":"2025.2",
+                "tool_version":"test-version",
                 "backend":"ucas",
                 "resources":{"profile":"fixture-small"},
                 "expected_outputs":["cp2k_output"],
@@ -682,7 +711,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 "resource_profiles": {"fixture-small":{"nodes":1}},
             }
             report = package.validate(
-                cp2k_version="2025.2", linter=self.fake_linter,
+                cp2k_version="test-version", linter=self.fake_linter,
                 execution_target=target,
                 structure_target_id="single-target",
             )
@@ -740,7 +769,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 run_id="external-coord-run", imported_by="tester",
             )
             report = package.validate(
-                cp2k_version="2025.2", linter=self.fake_linter,
+                cp2k_version="test-version", linter=self.fake_linter,
                 execution_target={"backend":"ucas","resources":{"profile":"fixture-small"}},
                 structure_target_id="external-coordinate-target",
             )
@@ -769,7 +798,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 run_id="mismatch-run", imported_by="tester",
             )
             report = package.validate(
-                cp2k_version="2025.2", linter=self.fake_linter,
+                cp2k_version="test-version", linter=self.fake_linter,
                 execution_target={"backend":"ucas","resources":{"profile":"fixture-small"}},
             )
             self.assertEqual(report["status"], "BLOCKED")
@@ -788,7 +817,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 "resource_profiles": {"fixture-small":{"nodes":1}},
             }
             report = package.validate(
-                cp2k_version="2025.2", linter=self.fake_linter,
+                cp2k_version="test-version", linter=self.fake_linter,
                 execution_target=target,
                 structure_target_id="forged-report-target",
             )
@@ -815,7 +844,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
             package = self.import_three_decks(root)
             target = {"backend":"ucas","resources":{"profile":"fixture-small"}}
             report = package.validate(
-                cp2k_version="2025.2", linter=self.fake_linter,
+                cp2k_version="test-version", linter=self.fake_linter,
                 execution_target=target,
             )
             with self.assertRaises(UserSuppliedPackageError):
@@ -840,7 +869,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 store_root=root / "packages", project_id="p", run_id="r", imported_by="owner",
             )
             target = {"backend": "ucas", "resources": {"profile": "fixture-small"}}
-            report = package.validate(cp2k_version="2025.2", execution_target=target)
+            report = package.validate(cp2k_version="test-version", execution_target=target)
             self.assertEqual(report["status"], "BLOCKED")
             self.assertTrue(all(case["status"] == "BLOCKED" for case in report["cases"]))
             self.assertTrue(any("no target-version" in item.lower()
@@ -863,7 +892,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 run_id="translation-run", imported_by="tester",
             )
             report = package.validate(
-                cp2k_version="2025.2", linter=self.fake_linter,
+                cp2k_version="test-version", linter=self.fake_linter,
                 execution_target={"backend":"ucas","resources":{"profile":"fixture-small"}},
                 structure_target_id="translated-target",
             )
@@ -901,7 +930,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
             )
             target = {"backend":"ucas","resources":{"profile":"fixture-small"}}
             report = package.validate(
-                cp2k_version="2025.2", linter=self.fake_linter,
+                cp2k_version="test-version", linter=self.fake_linter,
                 execution_target=target, structure_target_id="preview-target",
             )
             self.assertEqual(report["status"], "BLOCKED")
@@ -928,7 +957,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 return result
 
             report = package.validate(
-                cp2k_version="2025.2", linter=wrong_version,
+                cp2k_version="test-version", linter=wrong_version,
                 execution_target=target,
             )
             self.assertEqual(report["status"], "BLOCKED")
@@ -954,7 +983,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 return result
 
             report = package.validate(
-                cp2k_version="2025.2",
+                cp2k_version="test-version",
                 linter=parser_rejects_invalid_keyword,
                 execution_target=target,
                 structure_target_id="invalid-keyword-target",
@@ -992,7 +1021,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                     run_id="missing-cp2k-data-run",imported_by="tester",
                 )
                 report = package.validate(
-                    cp2k_version="2025.2",linter=self.fake_linter,
+                    cp2k_version="test-version",linter=self.fake_linter,
                     execution_target={"backend":"ucas","resources":{"profile":"fixture-small"}},
                     structure_target_id="missing-data-target",
                 )
@@ -1020,7 +1049,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                     run_id="bad-include-run", imported_by="tester",
                 )
                 report = package.validate(
-                    cp2k_version="2025.2", linter=self.fake_linter,
+                    cp2k_version="test-version", linter=self.fake_linter,
                     execution_target={"backend":"ucas","resources":{"profile":"fixture-small"}},
                 )
                 self.assertEqual(report["status"], "BLOCKED")
@@ -1050,7 +1079,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 run_id="ambiguous-include-run", imported_by="tester",
             )
             report = package.validate(
-                cp2k_version="2025.2", linter=self.fake_linter,
+                cp2k_version="test-version", linter=self.fake_linter,
                 execution_target={"backend":"ucas","resources":{"profile":"fixture-small"}},
             )
             self.assertEqual(report["status"], "BLOCKED")
@@ -1099,7 +1128,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 run_id="unicode-run", imported_by="tester",
             )
             report = package.validate(
-                cp2k_version="2025.2", linter=self.fake_linter,
+                cp2k_version="test-version", linter=self.fake_linter,
                 execution_target={"backend":"ucas","resources":{"profile":"fixture-small"}},
                 structure_target_id="unicode-target",
             )
@@ -1136,7 +1165,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 store_root=root / "packages", project_id="p", run_id="r", imported_by="owner",
             )
             report = package.validate(
-                cp2k_version="2025.2", linter=self.fake_linter,
+                cp2k_version="test-version", linter=self.fake_linter,
                 execution_target={"backend":"ucas","resources":{"profile":"fixture-small"}},
             )
             self.assertEqual(report["status"], "BLOCKED")
