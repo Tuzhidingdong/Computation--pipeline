@@ -355,8 +355,8 @@ class ScientificContextStore:
         if (
             digest != reference.get("record_sha256")
             or canonical.get("decision_record_id") != decision_id
-            or canonical.get("project_id") != payload.get("project_id")
-            or canonical.get("project_run_id") != payload.get("project_run_id")
+            or canonical["record"].get("project_id") != payload.get("project_id")
+            or canonical["record"].get("project_run_id") != payload.get("project_run_id")
             or canonical.get("target_id") != payload.get("target_id")
             or canonical.get("field_path") != payload.get("field_path")
             or payload.get("source_ref")
@@ -726,8 +726,8 @@ class ScientificContextStore:
         )
         if (
             canonical.get("decision_record_id") != normalized_id
-            or canonical.get("project_id") != project
-            or canonical.get("project_run_id") != run
+            or canonical["record"].get("project_id") != project
+            or canonical["record"].get("project_run_id") != run
             or canonical.get("target_id") != target
             or not isinstance(canonical.get("record"), Mapping)
             or canonical["record"].get("record_sha256") != digest
