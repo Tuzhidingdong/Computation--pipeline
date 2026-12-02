@@ -572,7 +572,9 @@ def _evaluate_information_gap_loop(loop, *, project_id, run_id, planning_input, 
     try:
         evaluated = loop.evaluate(
             project_id=project_id, project_run_id=run_id,
-            planning_input=deepcopy(dict(planning_input)),
+            # Preserve the #284 digest-preserving Planning Input view: its overridden
+            # .get() limits candidate rows before #267 can derive or persist questions.
+            planning_input=planning_input,
             planner_result=deepcopy(dict(planner_result)),
             profile=deepcopy(dict(profile)), profile_sha256=profile_sha,
             target_id=None, bound_artifacts=(), allow_run_scoped_sources=False,
