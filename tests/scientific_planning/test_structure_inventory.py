@@ -1222,7 +1222,7 @@ def test_secondary_document_claim_bindings_attach_only_to_the_exact_target_and_b
 
 
 def test_owner_intake_claim_binding_generates_hash_chained_docx_pdf_rows_and_selects_only_supported_target(tmp_path):
-    import fitz
+    fitz = pytest.importorskip("fitz")
     from zipfile import ZIP_DEFLATED, ZipFile
     from pipeline_contracts.integrations.data_analysis import (
         DataAnalysisArtifactAPI, EXPECTED_DATA_ANALYSIS_COMMIT,
