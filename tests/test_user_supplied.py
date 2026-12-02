@@ -525,14 +525,14 @@ class UserSuppliedPackageTests(unittest.TestCase):
             handoffs={task["stage_id"]:task["user_supplied_input_handoff"]
                       for task in tasks}
             self.assertIn("basis/BASIS_ALTERNATE",{
-                item["path"] for item in handoffs["case-002"]["dependencies"]
+                item["path"] for item in handoffs["case-beta"]["dependencies"]
             })
             self.assertNotIn("basis/BASIS_ALTERNATE",{
-                item["path"] for item in handoffs["case-001"]["dependencies"]
+                item["path"] for item in handoffs["case-alpha"]["dependencies"]
             })
             case_dependencies=plan.metadata["case_dependencies"]
             self.assertTrue(any(
-                item["case_id"]=="case-002" and item["role"]=="basis"
+                item["case_id"]=="case-beta" and item["role"]=="basis"
                 and item["relative_path"]=="basis/BASIS_ALTERNATE"
                 for item in case_dependencies
             ))
