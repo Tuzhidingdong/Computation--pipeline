@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - "pipeline_contracts/project_pipeline.py"
+      - "pipeline_contracts/text_intake.py"
+      - "pipeline_contracts/cli.py"
       - "pipeline_contracts/model_plugins/structure/adapters.py"
       - "pipeline_contracts/scientific_planning/**"
       - "tests/scientific_planning/test_issue243_windows_lifecycle_binding.py"
@@ -86,13 +88,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
-          python -X utf8=0 -m pytest -q \
-            tests/scientific_planning/test_text_intake.py \
-            tests/scientific_planning/test_semantic_model_selector.py \
-            tests/scientific_planning/test_next_step_policy.py \
-            tests/scientific_planning/test_user_answer_context.py \
-            tests/test_project_profile_resolution.py \
-            --junitxml=artifacts/issue277-native-windows-junit.xml
+          python -X utf8=0 -m pytest -q tests/scientific_planning/test_text_intake.py tests/scientific_planning/test_semantic_model_selector.py tests/scientific_planning/test_next_step_policy.py tests/scientific_planning/test_user_answer_context.py tests/test_project_profile_resolution.py --junitxml=artifacts/issue277-native-windows-junit.xml
       - name: Execute same-Run binding, Lifecycle Review and Inventory rebuild
         shell: pwsh
         run: |
@@ -106,7 +102,7 @@ jobs:
         if: always()
         shell: pwsh
         run: |
-          python -X utf8=0 -m compileall -q pipeline_contracts/project_pipeline.py pipeline_contracts/model_plugins/structure pipeline_contracts/scientific_planning tests/scientific_planning/test_issue243_windows_lifecycle_binding.py tests/scientific_planning/test_modelrecipe_finite_cluster_integration.py tests/model_plugins/structure/test_selected_finite_cluster.py
+          python -X utf8=0 -m compileall -q pipeline_contracts/project_pipeline.py pipeline_contracts/text_intake.py pipeline_contracts/cli.py pipeline_contracts/model_plugins/structure pipeline_contracts/scientific_planning tests/scientific_planning/test_text_intake.py tests/scientific_planning/test_semantic_model_selector.py tests/scientific_planning/test_next_step_policy.py tests/scientific_planning/test_user_answer_context.py tests/test_project_profile_resolution.py tests/scientific_planning/test_issue243_windows_lifecycle_binding.py tests/scientific_planning/test_modelrecipe_finite_cluster_integration.py tests/model_plugins/structure/test_selected_finite_cluster.py
       - name: Publish native Windows acceptance diagnostics
         if: always()
         uses: actions/upload-artifact@v4
