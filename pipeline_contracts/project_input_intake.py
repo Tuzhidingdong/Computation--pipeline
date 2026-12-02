@@ -438,7 +438,7 @@ class ProjectInputIntake:
                                 if user_answer_status in {"READY", "CONFLICT"}:
                                     user_answer_context = self._call_with_supported_kwargs(
                                         validator,
-                                        {"value": raw_context, "context": raw_context,
+                                        {"user_answer_context": raw_context,
                                          "planning_input": planning_input, "target_id": target_id},
                                     )
                                     if not isinstance(user_answer_context, Mapping):
@@ -552,28 +552,39 @@ class ProjectInputIntake:
                     scoped = policy_result.get("scoped_planner_result")
                     ask_user = policy_result.get("ask_user")
                     if isinstance(scoped, Mapping) and ask_user is not False:
-                        loop = self._get_information_gap_loop()
-                        if loop is None:
+                        if str(profile_result.get("status") or "").upper() != "FOUND" or not profile:
                             policy_blockers.append({
-                                "code": "INFORMATION_GAP_LOOP_UNAVAILABLE",
-                                "message": "The #284 policy found current-step inputs, but the #267 InformationGapLoop/Context Store is unavailable; no questions were fabricated.",
+                                "code": "PROJECT_PROFILE_UNAVAILABLE_FOR_INFORMATION_GAP",
+                                "message": "The #267 clarification loop requires a verified #282 Project Profile; no questions are created from an unresolved profile.",
                             })
                         else:
-                            information_gap_result = loop.evaluate(
-                                project_id=project_id,
-                                project_run_id=run_id,
-                                planning_input=deepcopy(dict(planning_input)),
-                                planner_result=deepcopy(dict(scoped)),
-                                profile=deepcopy(profile),
-                                profile_sha256=profile_sha,
-                                target_id=target_id,
-                                bound_artifacts=[{
-                                    "artifact_ref": deepcopy(dict(
-                                        (planning_input.get("input_artifact_refs") or [{}])[0]
-                                    )),
-                                }],
-                                allow_run_scoped_sources=False,
-                            )
+                            loop = self._get_information_gap_loop()
+                            if loop is None:
+                                policy_blockers.append({
+                                    "code": "INFORMATION_GAP_LOOP_UNAVAILABLE",
+                                    "message": "The #284 policy found current-step inputs, but the #267 InformationGapLoop/Context Store is unavailable; no questions were fabricated.",
+                                })
+                            else:
+                                information_gap_result = loop.evaluate(
+                                    project_id=project_id,
+                                    project_run_id=run_id,
+                                    planning_input=deepcopy(dict(planning_input)),
+                                    planner_result=deepcopy(dict(scoped)),
+                                    profile=deepcopy(profile),
+                                    profile_sha256=profile_sha,
+                                    target_id=target_id,
+                                    bound_artifacts=(),
+                                    allow_run_scoped_sources=False,
+                                )
+                                required_result_keys = (
+                                    "session_id", "pending_questions", "answered_questions",
+                                    "blocking_software_gaps", "replan_status",
+                                )
+                                if (
+                                    not isinstance(information_gap_result, Mapping)
+                                    or any(key not in information_gap_result for key in required_result_keys)
+                                ):
+                                    raise ValueError("#267 InformationGapLoop returned an incomplete result mapping")
                     elif ask_user is not False:
                         raise ValueError("#284 policy must provide scoped_planner_result before #267 question evaluation")
                 if policy_status in {"BLOCKED_CAPABILITY", "BLOCKED_TECHNICAL"}:
