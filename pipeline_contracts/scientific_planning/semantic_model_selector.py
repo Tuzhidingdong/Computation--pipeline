@@ -279,14 +279,27 @@ def _catalog_path(catalog_path: str | os.PathLike[str] | None) -> Path:
         raw_path = Path(override).expanduser()
         if raw_path.is_symlink():
             raise ModelCandidateCatalogError("MODEL_CANDIDATE_CATALOG_INVALID: catalogue path is a symbolic link")
-        return raw_path.resolve()
-    if os.name == "nt":
+        path = raw_path.resolve()
+    elif os.name == "nt":
         root = os.environ.get("LOCALAPPDATA")
         base = Path(root).expanduser() if root else Path.home() / "AppData" / "Local"
-        return (base / "ComputationPipeline" / "model_candidates.json").resolve()
-    xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
-    base = Path(xdg).expanduser() if xdg else Path.home() / ".config"
-    return (base / "computation-pipeline" / "model_candidates.json").resolve()
+        path = (base / "ComputationPipeline" / "model_candidates.json").resolve()
+    else:
+        xdg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+        xdg_path = Path(xdg).expanduser() if xdg else None
+        base = xdg_path if xdg_path is not None and xdg_path.is_absolute() else Path.home() / ".config"
+        path = (base / "computation-pipeline" / "model_candidates.json").resolve()
+
+    repository_root = Path(__file__).resolve().parents[2]
+    try:
+        path.relative_to(repository_root)
+    except ValueError:
+        pass
+    else:
+        raise ModelCandidateCatalogError(
+            "MODEL_CANDIDATE_CATALOG_INVALID: catalogue path must be outside the repository"
+        )
+    return path
 
 
 @contextmanager
