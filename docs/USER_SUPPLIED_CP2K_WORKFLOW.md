@@ -76,6 +76,100 @@ python -m pipeline_contracts.cli user-supplied resume WORKFLOW_RUN_ID --runtime-
 Resume revalidates the persisted package, authorization, report, exact Artifact bytes, runtime configuration and target CP2K executable identity. It queries/reuses a known Job ID and does not blindly resubmit an unresolved submission intent.
 
 
+
+## Exact Windows handoff for Issue #225's Cu13 M=2/4/6 inputs
+
+Issue #225's QA output supplies a reproducible input bundle, but it remains **preview-only**. This example stages those exact bytes for USER_SUPPLIED import and technical validation; its current decks are expected to stop at the explicit PREVIEW_NOT_FOR_EXECUTION blocker. It does not authorize a calculation.
+
+Known source identity from #225:
+
+- Source Project Run ID: project-df70061a019647ea
+- Original structure relative path: outputs/cp_issue206_20261201/builder/ase_finite_metal_cluster.extxyz
+- Original structure: 6,610 bytes; SHA-256 e51b5231dd4a2853d78c457c4c036f2bf4b16e86b883a61763daf5d74e4a857c
+- Same-Run target ID: target-cluster-321ffd8734
+- Structure: 13 Cu atoms, PBC false, idealized and unapproved
+- Exact preview-deck source commit: 8ea385e14ffcfb699308eecb73ff1606dcab633a
+- Preview deck SHA-256 values:
+  - cu13_M2_energy.inp: 161e128bd8c72d5aacc1fe9402684cfca19d1e2bb6dea443379bf84dd9449269
+  - cu13_M4_energy.inp: 78fefb93ff14a2fdeb0c6e8916ad21a006875aa5808259758d07d1c9d9a00f19
+  - cu13_M6_energy.inp: ca76c4e8a0bfdd5a5d2b2f6fcb3964676edb83787b27b5dbda99420f49e2ee5b
+- Exact referenced data files recorded by #225:
+  - BASIS_MOLOPT: 126,074 bytes; SHA-256 d41be95f447bc9707cef1827f38aa831d95146363fbf85cac7e98c0fd5656e2d
+  - GTH_POTENTIALS: 125,802 bytes; SHA-256 d9e5f7744eabc4aa05ebb7bf47e5df9d2df2abb3282064ce60b22eae69fbc249
+
+Run this in PowerShell from the Windows checkout with its existing Pipeline Python environment. Set $ProjectRunRoot to the actual local directory for the retained Project Run; set $ProjectId to the exact project_id in that Run's retained Manifest. #225 gives the Project Run ID, not a separate Project ID, so do not substitute the Run ID for $ProjectId.
+
+~~~powershell
+$Bundle = "D:\pipeline-inputs\cu13-user-supplied"
+$ProjectRunRoot = "D:\data-analysis\project\runs\project-df70061a019647ea" # set to the actual retained Run directory
+$ProjectId = "<project_id from this Run's retained Manifest>"
+$ProjectRunId = "project-df70061a019647ea"
+$TargetId = "target-cluster-321ffd8734"
+$Cp2kData = "<CP2K_DATA_ROOT>\cp2k\cp2k-7.1\data" # exact local data directory used by #225
+
+New-Item -ItemType Directory -Force -Path $Bundle | Out-Null
+Copy-Item (Join-Path $ProjectRunRoot "outputs\cp_issue206_20261201\builder\ase_finite_metal_cluster.extxyz") (Join-Path $Bundle "ase_finite_metal_cluster.extxyz")
+
+$DeckCommit = "8ea385e14ffcfb699308eecb73ff1606dcab633a"
+$DeckNames = @("cu13_M2_energy.inp", "cu13_M4_energy.inp", "cu13_M6_energy.inp")
+foreach ($Deck in $DeckNames) {
+  $Uri = "https://raw.githubusercontent.com/Tuzhidingdong/Computation--pipeline/$DeckCommit/$Deck"
+  Invoke-WebRequest -Uri $Uri -OutFile (Join-Path $Bundle $Deck)
+}
+
+Copy-Item (Join-Path $Cp2kData "BASIS_MOLOPT") (Join-Path $Bundle "BASIS_MOLOPT")
+Copy-Item (Join-Path $Cp2kData "GTH_POTENTIALS") (Join-Path $Bundle "GTH_POTENTIALS")
+
+$Expected = @{
+  "ase_finite_metal_cluster.extxyz" = "e51b5231dd4a2853d78c457c4c036f2bf4b16e86b883a61763daf5d74e4a857c"
+  "cu13_M2_energy.inp" = "161e128bd8c72d5aacc1fe9402684cfca19d1e2bb6dea443379bf84dd9449269"
+  "cu13_M4_energy.inp" = "78fefb93ff14a2fdeb0c6e8916ad21a006875aa5808259758d07d1c9d9a00f19"
+  "cu13_M6_energy.inp" = "ca76c4e8a0bfdd5a5d2b2f6fcb3964676edb83787b27b5dbda99420f49e2ee5b"
+  "BASIS_MOLOPT" = "d41be95f447bc9707cef1827f38aa831d95146363fbf85cac7e98c0fd5656e2d"
+  "GTH_POTENTIALS" = "d9e5f7744eabc4aa05ebb7bf47e5df9d2df2abb3282064ce60b22eae69fbc249"
+}
+foreach ($Name in $Expected.Keys) {
+  $Actual = (Get-FileHash (Join-Path $Bundle $Name) -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($Actual -ne $Expected[$Name]) { throw "SHA256 mismatch: $Name ($Actual)" }
+}
+Get-ChildItem $Bundle | Select-Object Name,Length
+~~~
+
+Import all three decks as three independent cases:
+
+~~~powershell
+$ImportArgs = @(
+  "-m", "pipeline_contracts.cli", "user-supplied", "import",
+  "--source-root", $Bundle,
+  "--structure-file", "ase_finite_metal_cluster.extxyz",
+  "--input-file", "cu13_M2_energy.inp",
+  "--input-file", "cu13_M4_energy.inp",
+  "--input-file", "cu13_M6_energy.inp",
+  "--store-root", "D:\pipeline-data\user-supplied-packages",
+  "--project-id", $ProjectId, "--run-id", $ProjectRunId,
+  "--imported-by", "$env:USERDOMAIN\$env:USERNAME"
+)
+python @ImportArgs
+~~~
+
+Then validate against the actual selected backend. Set $TargetCp2kVersion from the selected target CP2K executable/version; it is not inferred from the local CP2K 7.1 basis-data directory.
+
+~~~powershell
+$TargetCp2kVersion = "<exact CP2K version on the selected target backend>"
+$ValidateArgs = @(
+  "-m", "pipeline_contracts.cli", "user-supplied", "validate",
+  "--package", "D:\pipeline-data\user-supplied-packages\<package-id-from-import>",
+  "--runtime-config", "D:\data-analysis\project\.pipeline\runtime.local.json",
+  "--backend", "ucas", "--resource-profile", "<existing resource profile>",
+  "--cp2k-version", $TargetCp2kVersion,
+  "--structure-target-id", $TargetId,
+  "--output", "D:\pipeline-data\cu13-user-supplied-validation.json"
+)
+python @ValidateArgs
+~~~
+
+For this exact #225 bundle, validation must report all three cases BLOCKED because every original deck contains PREVIEW_NOT_FOR_EXECUTION. The linter PASS in #225 only establishes input syntax, not permission to submit. The deck also carries provisional CHARGE 0 and IDEALIZED_UNRELAXED_NOT_APPROVED; these remain scientific-review matters. Do not delete preview comments or relabel the old bytes. A separately reviewed, newly authored input deck must be imported as a new package, validated against the exact same Run/target and target CP2K binary, then explicitly confirmed. The imported source StructureArtifact still binds to the original 13-Cu bytes; the validator records the deck's pure translation and its distinct non-periodic execution box without treating that as a geometry change.
+
 ## Required Structure integration dependencies
 
 This #245 branch deliberately consumes, but does not copy, the following public interfaces:
