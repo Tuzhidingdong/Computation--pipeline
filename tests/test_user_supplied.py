@@ -301,10 +301,11 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 return self.records[artifact_id]
 
         class FakeStructureRegistrar:
-            def __init__(self, api, package, target_id):
+            def __init__(self, api, package, target_id, workspace):
                 self.api = api
                 self.package = package
                 self.target_id = target_id
+                self.workspace = workspace
                 self.cached_result = None
 
             def register_with_provenance(self, artifact, report, binding):
@@ -343,12 +344,12 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 )
                 source_path = self.package.package_path / self.package.manifest["structure_path"]
                 receipt = self.api.register_inputs(
-                    str(workspace), str(source_path),
+                    str(self.workspace), str(source_path),
                     source_class="other", received_from=marker,
                 )
                 artifact_id = receipt["artifact_ids"][0]
-                resolved = self.api.resolve_artifact_path(str(workspace),artifact_id)
-                record = self.api.read_artifact_record(str(workspace),artifact_id)
+                resolved = self.api.resolve_artifact_path(str(self.workspace),artifact_id)
+                record = self.api.read_artifact_record(str(self.workspace),artifact_id)
                 self.cached_result = {
                     "registration_status":"REGISTERED",
                     "object_ref":{
@@ -359,7 +360,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
                     },
                     "locator":{
                         "source_system":"Data_analysis",
-                        "data_analysis_project_root":str(workspace),
+                        "data_analysis_project_root":str(self.workspace),
                         "resolved_path":str(resolved),
                     },
                     "provenance":provenance,
@@ -372,7 +373,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
             workspace = root / "data-analysis"
             workspace.mkdir()
             api = FakeDataAnalysis()
-            registrar = FakeStructureRegistrar(api,package,report["structure_target_id"])
+            registrar = FakeStructureRegistrar(api,package,report["structure_target_id"],workspace)
             structure_sha = report["structure"]["sha256"]
             handoff = {
                 "artifact":{
