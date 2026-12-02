@@ -27,9 +27,9 @@ class FakeCommandRunner:
         self.calls.append((args, timeout))
         joined = " ".join(args)
         if "--version" in joined:
-            return CommandOutput(0, "CP2K version 2025.2 (Development Version)\n", "")
+            return CommandOutput(0, "CP2K version test-version (Development Version)\n", "")
         if "CP2K_EXECUTABLE_PATH=" in joined:
-            return CommandOutput(0, "CP2K_EXECUTABLE_PATH=/opt/cp2k/2025.2/bin/cp2k.psmp\n" + "d"*64 + "  /opt/cp2k/2025.2/bin/cp2k.psmp\n", "")
+            return CommandOutput(0, "CP2K_EXECUTABLE_PATH=/opt/cp2k/test-version/bin/cp2k.psmp\n" + "d"*64 + "  /opt/cp2k/test-version/bin/cp2k.psmp\n", "")
         if "--check -i" in joined:
             return CommandOutput(0, "SUCCESS, the input could be parsed correctly.\n", "")
         if "sbatch --parsable" in joined:
@@ -79,7 +79,7 @@ def make_manifest(root: Path, remote_workdir=None):
         "input_filename": "input.inp",
         "job_script_name": "job.slurm",
         "resources": {
-            "module": "cp2k/2025.2-openmpi", "nodes": 1, "ntasks": 4,
+            "module": "cp2k/test-version-openmpi", "nodes": 1, "ntasks": 4,
             "cpus_per_task": 1, "mem": "8G", "time": "00:30:00",
             "partition": "node", "account": "research",
         },
@@ -107,7 +107,7 @@ umask 077
             allowed_workspace_root="/private/configured/wcl",
             remote_workdir="/private/configured/wcl/hpc/jobs/opaque123",
             resources={
-                "module": "cp2k/2025.2", "nodes": 1, "ntasks": 8,
+                "module": "cp2k/test-version", "nodes": 1, "ntasks": 8,
                 "cpus_per_task": 1, "mem": "32G", "time": "01:00:00",
                 "partition": "cpu", "account": "project",
             },
@@ -123,7 +123,7 @@ umask 077
         nested_script = render_beilong_cp2k_script(
             header, allowed_workspace_root="/private/configured/wcl",
             remote_workdir="/private/configured/wcl/hpc/jobs/nested",
-            resources={"module":"cp2k/2025.2","nodes":1,"ntasks":4,"cpus_per_task":1,
+            resources={"module":"cp2k/test-version","nodes":1,"ntasks":4,"cpus_per_task":1,
                        "mem":"8G","time":"00:30:00","partition":"cpu","account":"project"},
             module_init_path="/site/modules/module.sh", input_name="case-beta.inp",
             output_name="cp2k.out", working_directory="decks",
@@ -154,7 +154,7 @@ umask 077
 source /etc/profile.d/modules.sh
 module use /public/env/modules/apps
 module use /public/env/modules/tools
-module load cp2k/2025.2-openmpi
+module load cp2k/test-version-openmpi
 INPUT="${1:-cp2k.inp}"
 OUTPUT="${2:-cp2k.out}"
 mpirun -np "${SLURM_NTASKS}" cp2k.psmp -i "$INPUT" -o "$OUTPUT"
@@ -163,19 +163,19 @@ mpirun -np "${SLURM_NTASKS}" cp2k.psmp -i "$INPUT" -o "$OUTPUT"
             template,
             resources={"partition":"fat","account":"research","nodes":1,"ntasks":24,
                        "cpus_per_task":2,"mem":"256G","time":"12:00:00",
-                       "module":"cp2k/2025.2-openmpi"},
+                       "module":"cp2k/test-version-openmpi"},
             input_name="task.inp", output_name="task.out",
         )
         for expected in ("--partition=fat", "--ntasks=24", "--cpus-per-task=2",
                          "--mem=256G", "--time=12:00:00", 'INPUT="task.inp"',
-                         'OUTPUT="task.out"', "module load cp2k/2025.2-openmpi"):
+                         'OUTPUT="task.out"', "module load cp2k/test-version-openmpi"):
             self.assertIn(expected, rendered)
 
         nested = render_ucas_cp2k_script(
             template,
             resources={"partition":"fat","account":"research","nodes":1,"ntasks":24,
                        "cpus_per_task":2,"mem":"256G","time":"12:00:00",
-                       "module":"cp2k/2025.2-openmpi"},
+                       "module":"cp2k/test-version-openmpi"},
             input_name="case-beta.inp", output_name="cp2k.out", working_directory="decks",
         )
         self.assertIn('cd "$SLURM_SUBMIT_DIR"/decks', nested)
@@ -188,9 +188,9 @@ class SkillBackendTests(unittest.TestCase):
         profile = {
             "alias":"bscc-a", "ssh_executable":str(ssh), "scp_executable":str(scp),
             "ssh_config":str(config), "job_record_script":str(record),
-            "remote_root":"/configured/wcl", "allowed_workspace_root":"/configured/wcl", "required_cp2k_version":"2025.2",
+            "remote_root":"/configured/wcl", "allowed_workspace_root":"/configured/wcl", "required_cp2k_version":"test-version",
             "module_init_path":"/site/modules/module.sh",
-            "resource_profile":{"module":"cp2k/2025.2","nodes":1,"ntasks":4,
+            "resource_profile":{"module":"cp2k/test-version","nodes":1,"ntasks":4,
                "cpus_per_task":1,"mem":"8G","time":"00:30:00","partition":"cpu","account":"account"},
         }
         return BeiLongHPCAdapter(profile, local_project_root=root, command_runner=runner)
@@ -199,8 +199,8 @@ class SkillBackendTests(unittest.TestCase):
         ssh, scp, record, config = make_files(root)
         profile = {
             "alias":"hpc", "ssh_executable":str(ssh), "scp_executable":str(scp),
-            "job_record_script":str(record), "remote_root":"/gpfs/project", "required_cp2k_version":"2025.2",
-            "resource_profile":{"module":"cp2k/2025.2-openmpi","nodes":1,"ntasks":4,
+            "job_record_script":str(record), "remote_root":"/gpfs/project", "required_cp2k_version":"test-version",
+            "resource_profile":{"module":"cp2k/test-version-openmpi","nodes":1,"ntasks":4,
                "cpus_per_task":1,"mem":"8G","time":"00:30:00","partition":"node","account":"research"},
         }
         return UCASHPCAdapter(profile, local_project_root=root, command_runner=runner)
@@ -215,7 +215,7 @@ class SkillBackendTests(unittest.TestCase):
             calls=[call[0] for call in runner.calls]
             expected_config = str((root / "ssh_config.conf").resolve())
             self.assertTrue(any(x[0].endswith("ssh.exe") and "-F" in x and expected_config in x for x in calls))
-            self.assertTrue(any(x[0].endswith("scp.exe") and "-F" in x and str(root/"config_bscc_a") in x for x in calls))
+            self.assertTrue(any(x[0].endswith("scp.exe") and "-F" in x and expected_config in x for x in calls))
             for argv in calls:
                 if argv[0].endswith(("ssh.exe","scp.exe")):
                     self.assertIn(str(root/"config_bscc_a"),argv)
@@ -252,7 +252,7 @@ class SkillBackendTests(unittest.TestCase):
                 ],
                 "output_files":{"cp2k_output":"decks/cp2k.out","slurm_stdout":"slurm-JOB_ID.out"},
                 "input_filename":"decks/case-beta.inp","job_script_name":"job.slurm",
-                "resources":{"module":"cp2k/2025.2-openmpi","nodes":1,"ntasks":4,
+                "resources":{"module":"cp2k/test-version-openmpi","nodes":1,"ntasks":4,
                     "cpus_per_task":1,"mem":"8G","time":"00:30:00","partition":"node","account":"research"},
                 "python_executable":"python",
             }
@@ -348,7 +348,7 @@ class SkillBackendTests(unittest.TestCase):
             )
             identity=adapter.cp2k_executable_identity()
             self.assertEqual(check["status"],"passed")
-            self.assertEqual(identity["cp2k_executable_path"],"/opt/cp2k/2025.2/bin/cp2k.psmp")
+            self.assertEqual(identity["cp2k_executable_path"],"/opt/cp2k/test-version/bin/cp2k.psmp")
             calls=[" ".join(args) for args,_ in runner.calls]
             syntax_call=next(call for call in calls if "--check -i" in call)
             self.assertIn("--check",syntax_call)
