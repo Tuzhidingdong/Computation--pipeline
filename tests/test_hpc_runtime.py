@@ -232,11 +232,11 @@ class SkillBackendTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); runner=FakeCommandRunner(); adapter=self._ucas(root,runner)
             deck=root/"decks"/"M=4.inp"; deck.parent.mkdir()
-            deck.write_text("&GLOBAL\\nRUN_TYPE ENERGY\\n&END GLOBAL\\n",encoding="utf-8")
+            deck.write_text("same",encoding="utf-8")
             basis=root/"basis"/"BASIS_MOLOPT"; basis.parent.mkdir()
             basis.write_text("same",encoding="utf-8")
             include=root/"includes"/"kind.inc"; include.parent.mkdir()
-            include.write_text("&KIND Cu\\n&END KIND\\n",encoding="utf-8")
+            include.write_text("same",encoding="utf-8")
             script=root/"job.slurm"; script.write_text("same",encoding="utf-8")
             payload={
                 "local_files":[
