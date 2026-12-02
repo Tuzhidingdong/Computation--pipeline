@@ -30,7 +30,7 @@ A Project Run records its adapter ID/version in Manifest metadata and the DOCX_I
 
 Later stages resolve the adapter only from that Run-bound identity. The Run must pin the adapter implementation version and core API version; older unpinned Runs are not silently upgraded. Conflicting IDs/versions, missing adapters, missing capabilities, catalog errors, entry-point failures and API/version mismatches stop the requested project stage. There is no implicit fallback to CORR v4.1.
 
-Generic document compilation remains available without a project adapter. A later project-owned stage such as ModelSpec validation or approval requires an adapter that explicitly declares the relevant capability. A generic parse, validator PASS, report request or mock run is not an Owner decision and does not create scientific approval.
+Generic document compilation remains available without a project adapter. The `project start --project-adapter-id` option binds a project capability provider independently of `--compiler`, so a generic DOCX compiler can still feed explicitly selected project-owned lifecycle capabilities. A later stage such as ModelSpec validation or approval requires that bound adapter to declare the relevant capability. A generic parse, validator PASS, report request or mock run is not an Owner decision and does not create scientific approval.
 
 ## CORR DFT v4.1 migration
 

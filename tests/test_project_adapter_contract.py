@@ -161,6 +161,38 @@ def test_run_rejects_missing_adapter_api_version_even_when_implementation_is_pin
         pipeline.close()
 
 
+def test_generic_compiler_can_use_an_explicit_project_adapter(tmp_path):
+    adapter = SyntheticProjectAdapter()
+    source = tmp_path / "generic-compiler-input.docx"
+    source.write_bytes(b"SYNTHETIC_TEST source bytes")
+    register_project_adapter(adapter)
+    pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
+    try:
+        compilation = CompilationResult(
+            manifest={
+                "schema_version": "1.0.0",
+                "project": {"project_id": "SYNTHETIC_TEST_PROJECT"},
+                "diagnostics": [],
+                "compilation_status": "NEEDS_REVIEW",
+            },
+            calculation_plan=None,
+            diagnostics=(),
+        )
+        result = pipeline.start_from_compilation(
+            source,
+            project_id="SYNTHETIC_TEST_PROJECT",
+            compilation=compilation,
+            compiler="generic",
+            project_adapter_id=SYNTHETIC_ID,
+        )
+        run_id = result["project_run_id"]
+        assert pipeline.lifecycle.manifest(run_id)["project"]["project_adapter_id"] == SYNTHETIC_ID
+        assert pipeline._project_adapter_reference(run_id) == (SYNTHETIC_ID, "0.1.0")
+    finally:
+        pipeline.close()
+        DEFAULT_PROJECT_ADAPTER_REGISTRY.unregister(SYNTHETIC_ID)
+
+
 def test_compiler_label_is_not_project_adapter_identity(tmp_path):
     adapter = SyntheticProjectAdapter()
     source = tmp_path / "synthetic-owner-intake.toml"

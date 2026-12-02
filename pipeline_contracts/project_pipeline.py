@@ -1153,7 +1153,6 @@ class ProjectPipeline:
         run_info = self.lifecycle.run_info(run_id)
         ingest = self.lifecycle.stage(run_id, "DOCX_INGEST").get("outputs") or {}
         project = manifest.get("project") if isinstance(manifest.get("project"), Mapping) else {}
-        source = manifest.get("source_document") if isinstance(manifest.get("source_document"), Mapping) else {}
         overlay = manifest.get("profile_overlay") if isinstance(manifest.get("profile_overlay"), Mapping) else {}
         profile_values = overlay.get("values") if isinstance(overlay.get("values"), Mapping) else {}
         profile_adapter = profile_values.get("project_adapter") if isinstance(profile_values.get("project_adapter"), Mapping) else {}
@@ -1223,8 +1222,15 @@ class ProjectPipeline:
             expected_version=expected_version,
         )
 
-    def start_docx(self, docx_path: str | Path, *, project_id: str,
-                   compiler: str = "generic", plan_version: str | None = None) -> dict:
+    def start_docx(
+        self,
+        docx_path: str | Path,
+        *,
+        project_id: str,
+        compiler: str = "generic",
+        plan_version: str | None = None,
+        project_adapter_id: str | None = None,
+    ) -> dict:
         source = Path(docx_path).expanduser().resolve(strict=True)
         if compiler == "generic":
             from .plan_compiler.compiler import compile_docx
@@ -1234,11 +1240,23 @@ class ProjectPipeline:
                 compiler, required_capabilities=("document_compiler",),
             )
             compilation = adapter.compile_document(source, plan_version=plan_version)
-        return self.start_from_compilation(source, project_id=project_id,
-                                           compilation=compilation, compiler=compiler)
+        return self.start_from_compilation(
+            source,
+            project_id=project_id,
+            compilation=compilation,
+            compiler=compiler,
+            project_adapter_id=project_adapter_id,
+        )
 
-    def start_from_compilation(self, source_path: str | Path, *, project_id: str,
-                               compilation: CompilationResult, compiler: str) -> dict:
+    def start_from_compilation(
+        self,
+        source_path: str | Path,
+        *,
+        project_id: str,
+        compilation: CompilationResult,
+        compiler: str,
+        project_adapter_id: str | None = None,
+    ) -> dict:
         """Persist a compilation result; also used by the extracted-block E2E fixture."""
         source = Path(source_path).expanduser().resolve(strict=True)
         source_hash = _sha256(source)
@@ -1284,11 +1302,18 @@ class ProjectPipeline:
             )
             if isinstance(value, str) and value.strip()
         ]
-        if len(set(declared_adapter_ids)) > 1:
+        unique_declared_adapter_ids = set(declared_adapter_ids)
+        if len(unique_declared_adapter_ids) > 1:
             raise ValueError(
-                f"compilation Manifest contains conflicting ProjectAdapter IDs: {sorted(set(declared_adapter_ids))}"
+                f"compilation Manifest contains conflicting ProjectAdapter IDs: {sorted(unique_declared_adapter_ids)}"
             )
-        adapter_id = declared_adapter_ids[0] if declared_adapter_ids else (
+        declared_adapter_id = next(iter(unique_declared_adapter_ids), "")
+        explicit_adapter_id = str(project_adapter_id or "").strip()
+        if explicit_adapter_id and declared_adapter_id and explicit_adapter_id != declared_adapter_id:
+            raise ValueError(
+                "explicit ProjectAdapter ID differs from the adapter declared by the compilation Manifest/Profile"
+            )
+        adapter_id = explicit_adapter_id or declared_adapter_id or (
             compiler if compiler != "generic" else ""
         )
         declared_versions = [

@@ -264,7 +264,8 @@ def _setup_project(tmp_path: Path, *, omit_multiplicity=False,
     source_docx = _write_docx(root / "planning-e2e.docx")
     started, _ = _run_cli([
         "project", "start", str(source_docx), "--project-id", "synthetic-planning-e2e",
-        "--compiler", "generic", "--state-db", str(state_db), "--output-root", str(output_root),
+        "--compiler", "generic", "--project-adapter-id", "corr_dft_v4_1",
+        "--state-db", str(state_db), "--output-root", str(output_root),
     ])
     run_id = started["project_run_id"]
     reviewed, _ = _run_cli([

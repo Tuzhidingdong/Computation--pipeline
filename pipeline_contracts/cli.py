@@ -60,8 +60,13 @@ def _project_cli(args) -> int:
     pipeline = ProjectPipeline(args.state_db, args.output_root)
     try:
         if args.project_action == "start":
-            result = pipeline.start_docx(args.docx_file, project_id=args.project_id,
-                                         compiler=args.compiler, plan_version=args.plan_version)
+            result = pipeline.start_docx(
+                args.docx_file,
+                project_id=args.project_id,
+                compiler=args.compiler,
+                plan_version=args.plan_version,
+                project_adapter_id=args.project_adapter_id,
+            )
         elif args.project_action == "start-resolved":
             result = pipeline.start_from_resolved_manifest(
                 args.resolved_manifest_file,
@@ -394,7 +399,11 @@ def main(argv=None):
     p.add_argument("docx_file"); p.add_argument("--project-id",required=True)
     p.add_argument(
         "--compiler", default="generic",
-        help="generic compiler or a registered ProjectAdapter ID; no project-specific default is assumed",
+        help="source compiler to use; defaults to the generic document compiler",
+    )
+    p.add_argument(
+        "--project-adapter-id",
+        help="explicit project capability provider, independent of the source compiler",
     )
     p.add_argument("--plan-version"); p.add_argument("--state-db",required=True)
     p.add_argument("--output-root",required=True)
