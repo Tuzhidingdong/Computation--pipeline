@@ -296,8 +296,9 @@ def invoke_registered_structure_builder(
     builder = getattr(module, function_name, None)
     if not callable(builder):
         raise TypeError("registered Builder entrypoint does not resolve to a callable")
-    supported_formats = list(descriptor.get("supported_formats") or [])
-    format_id = "extxyz" if "extxyz" in supported_formats else (supported_formats[0] if supported_formats else "")
+    format_id = descriptor.get("output_format")
+    if not isinstance(format_id, str) or not format_id:
+        raise ValueError("registered Builder descriptor must declare output_format")
     extension = _format_extension(format_id)
     if not extension:
         raise ValueError(f"no safe filename extension is registered for Builder format {format_id!r}")
