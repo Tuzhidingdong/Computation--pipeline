@@ -28,6 +28,7 @@ from .user_answer_context import (
     USER_ANSWER_CONTEXT_VERSION,
     UserAnswerContextError,
     build_user_answer_context,
+    build_user_answer_context_for_run,
     create_user_answer_planner_adapter,
     validate_user_answer_context,
 )
@@ -52,6 +53,7 @@ __all__ = [
     "USER_ANSWER_CONTEXT_VERSION",
     "UserAnswerContextError",
     "build_user_answer_context",
+    "build_user_answer_context_for_run",
     "create_user_answer_planner_adapter",
     "validate_user_answer_context",
 ]
