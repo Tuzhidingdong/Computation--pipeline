@@ -28,6 +28,10 @@ class FakeCommandRunner:
         joined = " ".join(args)
         if "--version" in joined:
             return CommandOutput(0, "CP2K version 2025.2 (Development Version)\\n", "")
+        if "CP2K_EXECUTABLE_PATH=" in joined:
+            return CommandOutput(0, "CP2K_EXECUTABLE_PATH=/opt/cp2k/2025.2/bin/cp2k.psmp\\n" + "d"*64 + "  /opt/cp2k/2025.2/bin/cp2k.psmp\\n", "")
+        if "--check -i" in joined:
+            return CommandOutput(0, "SUCCESS, the input could be parsed correctly.\\n", "")
         if "sbatch --parsable" in joined:
             if self.sbatch_mode == "lost":
                 return CommandOutput(255, "", "connection lost after dispatch")
@@ -325,6 +329,33 @@ class SkillBackendTests(unittest.TestCase):
             result=adapter.preflight()
             self.assertFalse(result.ready)
             self.assertTrue(result.diagnostics)
+
+    def test_remote_cp2k_check_is_parser_only_and_staging_is_cleaned(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); runner=FakeCommandRunner(); adapter=self._ucas(root,runner)
+            deck=root/"M=2.inp"; deck.write_text("&GLOBAL\\nRUN_TYPE ENERGY\\n&END GLOBAL\\n",encoding="utf-8")
+            digest=hashlib.sha256(deck.read_bytes()).hexdigest()
+            manifest=HpcTaskManifest(
+                "TASK-CHECK",
+                (ArtifactRef("ART-USER-DECK",sha256=digest,uri=deck.as_uri(),source_system="USER_SUPPLIED"),),
+                payload={"local_files":[{"path":str(deck),"name":"M=2.inp"}]},
+            )
+            runner.remote_digest=digest
+            staged=adapter.stage_inputs(manifest)
+            check=adapter.syntax_check_cp2k_input(
+                staged.stage_reference,"M=2.inp",cp2k_data_dir=staged.stage_reference,
+            )
+            identity=adapter.cp2k_executable_identity()
+            self.assertEqual(check["status"],"passed")
+            self.assertEqual(identity["cp2k_executable_path"],"/opt/cp2k/2025.2/bin/cp2k.psmp")
+            calls=[" ".join(args) for args,_ in runner.calls]
+            syntax_call=next(call for call in calls if "--check -i" in call)
+            self.assertIn("--check",syntax_call)
+            self.assertNotIn("--run",syntax_call)
+            self.assertFalse(any("sbatch --parsable" in call for call in calls))
+            adapter.cleanup_staging_directory(staged.stage_reference)
+            self.assertTrue(any("rm -rf" in call and staged.stage_reference in call for call in
+                                [" ".join(args) for args,_ in runner.calls]))
 
     def test_scheduler_status_is_not_scientific_success(self):
         with tempfile.TemporaryDirectory() as tmp:
