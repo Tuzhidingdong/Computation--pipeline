@@ -17,6 +17,12 @@ from .semantic_component_plan import (
     compile_component_plan,
     validate_component_plan,
 )
+from .information_gap_loop import (
+    ContextStoreUnavailable,
+    InformationGapError,
+    InformationGapLoop,
+    ScientificContextStorePort,
+)
 
 __all__ = [
     "CandidateResolverContractError",
@@ -30,4 +36,8 @@ __all__ = [
     "ComponentPlan",
     "compile_component_plan",
     "validate_component_plan",
+    "ContextStoreUnavailable",
+    "InformationGapError",
+    "InformationGapLoop",
+    "ScientificContextStorePort",
 ]
