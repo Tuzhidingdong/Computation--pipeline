@@ -437,3 +437,137 @@ def test_missing_parallel_context_dependencies_return_blocker_without_creating_s
     assert context_store is None
     assert blockers[0]["code"] == "INFORMATION_GAP_LOOP_UNAVAILABLE"
 
+def test_information_gap_replan_uses_only_fresh_verified_user_answer_request(tmp_path):
+    import json
+    from pipeline_contracts.text_intake import (
+        _build_information_gap_replan_request,
+        _canonical_sha256,
+    )
+
+    run_root = tmp_path / "run"
+    intake = run_root / "text_intake"
+    intake.mkdir(parents=True)
+    planning_input = {
+        "schema_version": "manifest-planning-input/v1",
+        "project": {"project_id": "sample-project", "project_run_id": "run-one"},
+        "evidence_refs": [],
+    }
+    planner_result = {"status": "WAITING_FOR_USER", "evidence_gaps": []}
+    (intake / "latest_result.json").write_text(json.dumps({
+        "information_gap_loop": {"session_id": "ig-session-one"},
+        "model_recipe_planner_result": planner_result,
+    }), encoding="utf-8")
+    profile = {
+        "status": "FOUND",
+        "profile": {"schema_version": "1.0.0"},
+        "profile_ref": {"canonical_sha256": "a" * 64},
+    }
+    answer = {
+        "record_id": "user-answer-record-one",
+        "record_sha256": "b" * 64,
+        "source_kind": "USER_ANSWER",
+        "field_path": "planning.scope",
+        "original_answer": "A bounded synthetic answer",
+        "normalized_value": "A bounded synthetic answer",
+        "dependencies": {
+            "parent_manifest_sha256": "c" * 64,
+            "parent_planning_input_sha256": _canonical_sha256(planning_input),
+            "profile_sha256": "a" * 64,
+            "target_id": None,
+        },
+    }
+    class FreshLoop:
+        def build_replan_request(self, **kwargs):
+            assert kwargs["session_id"] == "ig-session-one"
+            assert kwargs["planning_input"] == planning_input
+            assert kwargs["profile_sha256"] == "a" * 64
+            assert kwargs["planner_result"] == planner_result
+            return {
+                "schema_version": "information-gap-replan/v1",
+                "status": "READY",
+                "replan_status": "READY_FOR_REPLAN",
+                "planning_input": planning_input,
+                "planning_input_sha256": _canonical_sha256(planning_input),
+                "user_answer_context": [answer],
+                "suppressed_field_paths": ["planning.scope"],
+                "suppressed_question_ids": ["question-one"],
+                "preserve_manifest_and_evidence_bytes": True,
+                "user_answers_are_not_evidence": True,
+                "user_answers_are_not_owner_approval": True,
+            }
+
+    request, blockers = _build_information_gap_replan_request(
+        FreshLoop(), run_root=run_root, planning_input=planning_input,
+        profile_result=profile,
+    )
+    assert blockers == []
+    assert request["status"] == "READY"
+    assert request["user_answer_context"][0]["source_kind"] == "USER_ANSWER"
+    assert request["preserve_manifest_and_evidence_bytes"] is True
+
+    class StaleLoop:
+        def build_replan_request(self, **_kwargs):
+            return {
+                "status": "STALE_INPUT",
+                "replan_status": "REPLAN_REQUIRES_REEVALUATION",
+                "reason": "The parent Planning Input changed.",
+            }
+
+    stale_request, stale_blockers = _build_information_gap_replan_request(
+        StaleLoop(), run_root=run_root, planning_input=planning_input,
+        profile_result=profile,
+    )
+    assert stale_request is None
+    assert stale_blockers[0]["code"] == "INFORMATION_GAP_REPLAN_STALE_INPUT"
+
+
+def test_information_gap_binding_reuses_loop_context_store_and_requires_exact_connection(tmp_path):
+    import sqlite3
+    from pipeline_contracts.text_intake import _resolve_information_gap_components
+
+    pipeline = _MemoryPipeline(tmp_path)
+    connection = pipeline.lifecycle.store._db
+
+    class ContextStore:
+        def __init__(self, conn):
+            self.connection = conn
+
+    store = ContextStore(connection)
+
+    class Loop:
+        def __init__(self, conn, context_store):
+            self._db = conn
+            self.context_store = context_store
+        def evaluate(self, **_kwargs):
+            return {}
+        def build_replan_request(self, **_kwargs):
+            return {}
+
+    loop = Loop(connection, store)
+    resolved_loop, resolved_store, blockers = _resolve_information_gap_components(
+        pipeline, information_gap_loop=loop,
+    )
+    assert resolved_loop is loop
+    assert resolved_store is store
+    assert blockers == []
+
+    missing_connection_loop = type("MissingConnectionLoop", (), {
+        "context_store": store,
+        "evaluate": lambda self, **_kwargs: {},
+        "build_replan_request": lambda self, **_kwargs: {},
+    })()
+    resolved_loop, resolved_store, blockers = _resolve_information_gap_components(
+        pipeline, information_gap_loop=missing_connection_loop, context_store=store,
+    )
+    assert resolved_loop is None
+    assert blockers[0]["code"] == "INFORMATION_GAP_LOOP_DATABASE_MISMATCH"
+
+    other_db = sqlite3.connect(":memory:")
+    wrong_store = ContextStore(other_db)
+    resolved_loop, resolved_store, blockers = _resolve_information_gap_components(
+        pipeline, information_gap_loop=loop, context_store=wrong_store,
+    )
+    assert resolved_loop is loop
+    assert resolved_store is None
+    assert blockers[0]["code"] == "SCIENTIFIC_CONTEXT_STORE_DATABASE_MISMATCH"
+
