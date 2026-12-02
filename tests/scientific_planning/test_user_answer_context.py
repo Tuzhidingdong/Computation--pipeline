@@ -163,7 +163,7 @@ def test_user_answer_cannot_cross_project_run_or_target_scope():
     )
     wrong_target = deepcopy(context)
     wrong_target["target_id"] = "target-2"
-    with pytest.raises(UserAnswerContextError, match="scope or parent digest"):
+    with pytest.raises(UserAnswerContextError, match="Project/Run/target scope mismatch"):
         validate_user_answer_context(wrong_target, planning_input, target_id="target-2")
 
     wrong_run = deepcopy(planning_input)
