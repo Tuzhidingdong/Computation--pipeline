@@ -3,14 +3,14 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+import pytest
+
 from pipeline_contracts.calculation_input import (
     CalculationInputError,
     calculation_input_from_user_supplied_handoff,
     get_calculation_input_backend,
     validate_user_supplied_handoff,
 )
-
-import pytest
 
 
 def _handoff(root: Path, *, project="project-a", run="run-a", target="target-a",
