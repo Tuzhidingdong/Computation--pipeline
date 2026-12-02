@@ -453,6 +453,9 @@ def _compare_structure(info: Mapping[str, Any], structure: Mapping[str, Any], pa
 
 def _basis_potential_check(info: Mapping[str, Any], root: Path) -> list[str]:
     blockers: list[str] = []
+    kinds = info.get("kinds") or {}
+    if not kinds:
+        blockers.append("CP2K deck has no explicit &KIND definitions; required basis/potential element mapping cannot be verified")
     for role in ("basis_file", "potential_file"):
         value = info.get("resolved_" + role)
         if not value:
@@ -464,7 +467,7 @@ def _basis_potential_check(info: Mapping[str, Any], root: Path) -> list[str]:
         except Exception as exc:
             blockers.append(f"{role} dependency unavailable: {exc}")
             continue
-        for label, definition in (info.get("kinds") or {}).items():
+        for label, definition in kinds.items():
             element = _kind_element(label, info.get("kinds") or {})
             token_key = "BASIS_SET" if role == "basis_file" else "POTENTIAL"
             expected = str(definition.get(token_key) or "")
@@ -1013,16 +1016,18 @@ class UserSuppliedPackage:
             "resources": (report.get("execution_target") or {}).get("resources"),
             "runtime_config_sha256": runtime_digest,
         }
-        report_directory = _ensure_directory_tree(self.package_path, ("validation_reports",))
-        _ensure_directory_tree(self.package_path, ("authorizations",))
+        report_directory = self.package_path / "validation_reports"
+        authorization_directory = self.package_path / "authorizations"
+        for directory in (report_directory, authorization_directory):
+            if directory.is_symlink() or not directory.is_dir():
+                raise UserSuppliedPackageError("validation_reports and authorizations must already be immutable package directories")
         report_path = report_directory / (str(report["report_digest"]) + ".json")
         report_bytes = (json.dumps(dict(report), ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8")
-        if report_path.is_symlink():
-            raise UserSuppliedPackageError("validation report path must not be a symlink")
-        if not report_path.exists():
-            _atomic_write(report_path, report_bytes)
-        elif report_path.read_bytes() != report_bytes:
-            raise UserSuppliedPackageError("existing validation report differs from the exact validation digest")
+        if report_path.is_symlink() or not report_path.is_file():
+            raise UserSuppliedPackageError("confirmation requires the original persisted validation report from validate")
+        if report_path.read_bytes() != report_bytes:
+            raise UserSuppliedPackageError("confirmation report bytes differ from the persisted immutable validation report")
+        self._verify_technical_report(report)
         authorization = {
             "schema_version": SCHEMA_VERSION, "authorization_id": "usa-" + uuid.uuid4().hex,
             "source_kind": SOURCE_KIND, "actor": actor,
