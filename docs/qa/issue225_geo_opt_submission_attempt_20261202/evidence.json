@@ -1,0 +1,241 @@
+{
+  "issue": 225,
+  "title": "Owner-authorized three GEO_OPT submissions: validated, authorized, submission blocked",
+  "instruction": "Owner comment 7348413565 (supersedes the two-track instruction; ENERGY track cancelled)",
+  "implementation": {
+    "pr": 281,
+    "branch": "fix/issue280-source-module-version-detection-20261202",
+    "exact_commit": "47f05fa6b9a28daf11b88e87b646ddef5f6893d1",
+    "isolated_worktree_clean": true,
+    "compileall_exit": 0,
+    "acceptance_suite": "41 passed, 4 subtests passed",
+    "version_discovery_tests": "5 passed"
+  },
+  "geo_opt_decks": {
+    "status": "BUILT",
+    "source": "copies of the immutable ENERGY decks in the private source root",
+    "only_scientific_change": "RUN_TYPE ENERGY -> RUN_TYPE GEO_OPT",
+    "motion_block_source": "chem-scitoolkit build_from_structure @ 2f5a65d6: &MOTION/&GEO_OPT/OPTIMIZER BFGS, no other optimizer control",
+    "trajectory_print_source": "pipeline_contracts/real_workflow.py GEO_OPT output request (optimized_structure.xyz, EACH GEO_OPT 1)",
+    "not_added": [
+      "convergence thresholds",
+      "MAX_ITER",
+      "constraints",
+      "cell changes",
+      "SCF or method changes"
+    ],
+    "decks": {
+      "cu13_M2_geo_opt.inp": {
+        "size": 2467,
+        "sha256": "3d62696cc34bcd87916a2fc6c3fae3767c70dfd599cfac63664cbf428db1efb2",
+        "multiplicity": 2
+      },
+      "cu13_M4_geo_opt.inp": {
+        "size": 2467,
+        "sha256": "72cc52cb3caeb519173ff0bef370d8beda66f1b1e4f47a7726ade241964d3312",
+        "multiplicity": 4
+      },
+      "cu13_M6_geo_opt.inp": {
+        "size": 2467,
+        "sha256": "1944e036b244dfb68ce0c2652641240ebdb52f2cf30a3b1a02c782f2af2872d5",
+        "multiplicity": 6
+      }
+    },
+    "original_energy_decks_unchanged": true
+  },
+  "runtime_target": {
+    "module": "cp2k/cp2k-2025.2-plumed",
+    "executable": "cp2k.psmp",
+    "version_string": "CP2K version 2025.2",
+    "executable_sha256": "bd84d37d0cd2eb1923cdd519314a5d899f740ac7a788ff1630f5c7668c67438e",
+    "no_71_fallback": true,
+    "resources": {
+      "partition": "amd_256",
+      "nodes": 1,
+      "ntasks": 64,
+      "cpus_per_task": 1,
+      "mem": "16G",
+      "time": "00:30:00",
+      "account_qos": "live-verified for this user (literal values kept local)"
+    }
+  },
+  "import": {
+    "exit_code": 0,
+    "package_id": "usp-ee598f2fbcf4b47cb917",
+    "package_digest": "ee598f2fbcf4b47cb917d3f003fc2381b69c8082a912fb1ad3798c21f20042e0",
+    "input_decks": [
+      "cu13_M2_geo_opt.inp",
+      "cu13_M4_geo_opt.inp",
+      "cu13_M6_geo_opt.inp"
+    ],
+    "scientific_review": "NOT_ASSESSED",
+    "energy_package_untouched": {
+      "package_id": "usp-61f7134723e6ec20a303",
+      "authorizations_present": false
+    }
+  },
+  "validate": {
+    "exit_code": 0,
+    "status": "READY_FOR_USER_CONFIRMATION",
+    "report_digest": "fddbe8f0b31a98b129634075a35453e609c8dc4be0e3b8eb0186e2c1df3ee01a",
+    "target_cp2k_version": "CP2K version 2025.2",
+    "structure_target_id": "target-cluster-321ffd8734",
+    "cases": [
+      {
+        "case_id": "case-001-253a072e1a5d",
+        "deck": "cu13_M2_geo_opt.inp",
+        "status": "READY_FOR_USER_CONFIRMATION",
+        "stages": {
+          "DEPENDENCIES_RESOLVED": "PASS",
+          "PARSED": "PASS",
+          "STRUCTURE_MATCHED": "PASS",
+          "VERSION_COMPATIBLE": "PASS"
+        },
+        "blockers": [],
+        "run_type": "GEO_OPT",
+        "operation": "cp2k.geo_opt",
+        "multiplicity": 2
+      },
+      {
+        "case_id": "case-002-cba688e84744",
+        "deck": "cu13_M4_geo_opt.inp",
+        "status": "READY_FOR_USER_CONFIRMATION",
+        "stages": {
+          "DEPENDENCIES_RESOLVED": "PASS",
+          "PARSED": "PASS",
+          "STRUCTURE_MATCHED": "PASS",
+          "VERSION_COMPATIBLE": "PASS"
+        },
+        "blockers": [],
+        "run_type": "GEO_OPT",
+        "operation": "cp2k.geo_opt",
+        "multiplicity": 4
+      },
+      {
+        "case_id": "case-003-c65e16af1ead",
+        "deck": "cu13_M6_geo_opt.inp",
+        "status": "READY_FOR_USER_CONFIRMATION",
+        "stages": {
+          "DEPENDENCIES_RESOLVED": "PASS",
+          "PARSED": "PASS",
+          "STRUCTURE_MATCHED": "PASS",
+          "VERSION_COMPATIBLE": "PASS"
+        },
+        "blockers": [],
+        "run_type": "GEO_OPT",
+        "operation": "cp2k.geo_opt",
+        "multiplicity": 6
+      }
+    ],
+    "linter_evidence": {
+      "status": "passed",
+      "exit_code": 0,
+      "tool_version": "0.1.0",
+      "tool_version_source": "module.__version__",
+      "cp2k_executable_sha256": "bd84d37d0cd2eb1923cdd519314a5d899f740ac7a788ff1630f5c7668c67438e",
+      "cp2k_check_status": "passed",
+      "parser_marker": "SUCCESS, the input could be parsed correctly."
+    },
+    "structure_comparison": {
+      "cell_relation": "DIFFERENT_NONPERIODIC_EXECUTION_BOX",
+      "coordinate_relation": "RIGID_TRANSLATION",
+      "maximum_translation_residual_angstrom": 1.7763568394002505e-15,
+      "periodicity": "NONE",
+      "translation_angstrom": [
+        -1.9752111768999985,
+        -1.9752111768999985,
+        -1.9752111768999985
+      ]
+    }
+  },
+  "confirm": {
+    "exit_code": 0,
+    "status": "AUTHORIZED_FOR_EXECUTION",
+    "authorization_id": "usa-b1aa86a7a3d04073834942c6558a7364",
+    "authorization_digest": "5f6dd614a8a562f0e0982ddae9079905fbc91103379e82a9363355bc75517869",
+    "scientific_approval": "NOT_CLAIMED"
+  },
+  "run": {
+    "exit_code": 1,
+    "status": "SUBMISSION_UNKNOWN",
+    "workflow_run_id": "wf-13ecc4d731b54a0f",
+    "independent_tasks": 3,
+    "structure_object_ref": {
+      "object_type": "DataAnalysisArtifact",
+      "object_id": "ART-75256545461843A5",
+      "schema_version": "1.0.0",
+      "sha256": "e51b5231dd4a2853d78c457c4c036f2bf4b16e86b883a61763daf5d74e4a857c"
+    },
+    "task_outcomes": [
+      {
+        "task_id": "case-001-253a072e1a5d-c845ec223916",
+        "operation": "cp2k.geo_opt",
+        "status": "SUBMISSION_UNKNOWN",
+        "job_id": null,
+        "error": "The sbatch response was lost and no matching job could be reconciled by its unique working directory. The workflow is SUBMISSION_UNKNOWN; do not resubmit."
+      },
+      {
+        "task_id": "case-002-cba688e84744-d9d86a0b26da",
+        "operation": "cp2k.geo_opt",
+        "status": "PENDING",
+        "job_id": null,
+        "error": null
+      },
+      {
+        "task_id": "case-003-c65e16af1ead-f565b5b6f268",
+        "operation": "cp2k.geo_opt",
+        "status": "PENDING",
+        "job_id": null,
+        "error": null
+      }
+    ]
+  },
+  "live_submission_verification": {
+    "status": "NO_JOB_SUBMITTED",
+    "squeue_user": "empty (header only)",
+    "squeue_partition": "empty",
+    "sacct": "no job records",
+    "slurm_logs": "no new Slurm stdout/stderr in the private logs directory",
+    "staged_remote_dir": "deck + BASIS/POTENTIAL + rendered job.slurm present; no cp2k output",
+    "sbatch_test_only": {
+      "command": "sbatch --test-only job.slurm (dry run, no submission)",
+      "result": "sbatch: error: This does not look like a batch script. The first line must start with #! followed by the path to an interpreter."
+    }
+  },
+  "first_real_blocker": {
+    "stage": "USER_SUPPLIED run -> Skill submit -> sbatch",
+    "category": "IMPLEMENTATION_DEFECT_SCRIPT_INTERPRETER_LINE",
+    "root_cause": "render_beilong_cp2k_script (pipeline_contracts/hpc_runtime.py at commit 47f05fa) returns privacy-header + #SBATCH directives + body with no interpreter line, so Slurm rejects every generated BeiLong batch script with 'The first line must start with #!'.",
+    "consequence": "sbatch exits non-zero, no Job ID is printed, and the implementation's reconciliation cannot find a job -> SUBMISSION_UNKNOWN, 'do not resubmit'.",
+    "live_evidence": {
+      "status": "NO_JOB_SUBMITTED",
+      "squeue_user": "empty (header only)",
+      "squeue_partition": "empty",
+      "sacct": "no job records",
+      "slurm_logs": "no new Slurm stdout/stderr in the private logs directory",
+      "staged_remote_dir": "deck + BASIS/POTENTIAL + rendered job.slurm present; no cp2k output",
+      "sbatch_test_only": {
+        "command": "sbatch --test-only job.slurm (dry run, no submission)",
+        "result": "sbatch: error: This does not look like a batch script. The first line must start with #! followed by the path to an interpreter."
+      }
+    },
+    "not_done": [
+      "no source/config edit",
+      "no hand-authored batch script",
+      "no resubmission",
+      "no ENERGY task",
+      "no extra smoke job"
+    ]
+  },
+  "stages_not_executed": [
+    "any successful Slurm submission (no job ID exists)",
+    "any CP2K calculation, DFT, geometry relaxation, MACE/xTB",
+    "tasks 2 and 3 were never attempted after task 1 reached SUBMISSION_UNKNOWN"
+  ],
+  "scientific_status": "NOT_ASSESSED",
+  "minimal_next_step": [
+    "Add the interpreter line (e.g. '#!/bin/sh') as the first line of the rendered BeiLong script in render_beilong_cp2k_script, keeping the privacy header and all directives.",
+    "Then recover with 'user-supplied resume' on the already-authorized package (never a fresh run) so the SUBMISSION_UNKNOWN task reconciles without duplicate submissions.",
+    "Re-verify live queue/accounting records before reporting any task as submitted."
+  ]
+}
