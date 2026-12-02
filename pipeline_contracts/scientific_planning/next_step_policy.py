@@ -412,7 +412,7 @@ class NextStepExecutionPolicy:
         else:
             status = DecisionStatus.READY_TO_EXECUTE_NEXT_STEP
         workflow_complete = len(complete) == len(index)
-        if workflow_complete:
+        if workflow_complete and not active:
             status = DecisionStatus.READY_TO_EXECUTE_NEXT_STEP
 
         fingerprints = {str(k): str(v) for k, v in run_state.dependency_fingerprints.items()}
