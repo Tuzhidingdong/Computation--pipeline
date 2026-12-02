@@ -777,6 +777,16 @@ class UserSuppliedPackage:
         supplied_report_digest = report_payload.pop("report_digest", None)
         if supplied_report_digest != canonical_sha256(report_payload):
             raise UserSuppliedPackageError("technical validation report digest is invalid")
+        executable_identities = {
+            (str(case.get("linter", {}).get("cp2k_executable_path") or ""),
+             str(case.get("linter", {}).get("cp2k_executable_sha256") or "").lower())
+            for case in report.get("cases", [])
+        }
+        if len(executable_identities) != 1:
+            raise UserSuppliedPackageError("all cases must bind one verified target CP2K executable identity")
+        executable_path, executable_sha = next(iter(executable_identities))
+        if not executable_path.startswith("/") or not _SHA256.fullmatch(executable_sha):
+            raise UserSuppliedPackageError("target CP2K executable path/SHA-256 identity is incomplete")
         runtime_digest = canonical_sha256(runtime_config)
         execution_binding = {
             "project_id": self.manifest["project_id"], "run_id": self.manifest["run_id"],
@@ -786,6 +796,7 @@ class UserSuppliedPackage:
                        "dependency_sha256": sorted(y["sha256"] for y in x.get("dependencies", []))}
                       for x in report["cases"]],
             "cp2k_version": report["target_cp2k_version"],
+            "cp2k_executable": {"path": executable_path, "sha256": executable_sha},
             "backend": (report.get("execution_target") or {}).get("backend"),
             "resources": (report.get("execution_target") or {}).get("resources"),
             "runtime_config_sha256": runtime_digest,
@@ -849,6 +860,16 @@ class UserSuppliedPackage:
                 or binding.get("resources") != runtime_execution.get("resources")
                 or binding.get("cp2k_version") != report.get("target_cp2k_version")):
             raise UserSuppliedPackageError("execution authorization backend/resource/CP2K-version binding is inconsistent")
+        executable_identities = {
+            (str(case.get("linter", {}).get("cp2k_executable_path") or ""),
+             str(case.get("linter", {}).get("cp2k_executable_sha256") or "").lower())
+            for case in report.get("cases", [])
+        }
+        expected_executable = next(iter(executable_identities)) if len(executable_identities) == 1 else None
+        if binding.get("cp2k_executable") != (
+            {"path": expected_executable[0], "sha256": expected_executable[1]} if expected_executable else None
+        ):
+            raise UserSuppliedPackageError("execution authorization CP2K executable identity is inconsistent")
         current_cases = [{"case_id": x["case_id"], "deck_sha256": x["deck_sha256"],
                           "dependency_sha256": sorted(y["sha256"] for y in x.get("dependencies", []))}
                          for x in report.get("cases", [])]
