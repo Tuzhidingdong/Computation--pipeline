@@ -2898,7 +2898,18 @@ class ProjectPipeline:
             "model_recipe.model_type",
             "model_recipe.target_definition.scientific_role",
         }
-        if decision_key not in allowed_keys:
+        parameter_prefix = "model_recipe.construction_steps.parameters."
+        parameter_name = (
+            decision_key[len(parameter_prefix):]
+            if isinstance(decision_key, str) and decision_key.startswith(parameter_prefix)
+            else None
+        )
+        if decision_key not in allowed_keys and not (
+            isinstance(parameter_name, str)
+            and parameter_name
+            and "." not in parameter_name
+            and parameter_name.replace("_", "a").isalnum()
+        ):
             raise ValueError(f"unsupported Owner decision key: {decision_key!r}")
         if not str(owner_identity or "").strip() or owner_authority not in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}:
             raise ValueError("owner_identity and a registered PROJECT_OWNER/AUTHORIZED_DELEGATE authority are required")
@@ -2910,17 +2921,20 @@ class ProjectPipeline:
             raise PermissionError("OWNER_AUTHORIZATION_PROVIDER_UNAVAILABLE; no DecisionRecord was written")
 
         if decision_key == "model_recipe.model_type":
-            from .scientific_planning.model_recipe_planner import _MODEL_TYPES
-            if not isinstance(decision_value, str) or decision_value.strip().upper() not in _MODEL_TYPES:
+            from .scientific_planning.model_recipe_planner import _normalise_model_type
+            normalized_model_type = _normalise_model_type(decision_value)
+            if normalized_model_type is None:
                 raise ValueError(
-                    "model_recipe.model_type must be one explicit registered ModelRecipe family; "
+                    "model_recipe.model_type must resolve to a registered ModelRecipe capability; "
                     "no family is inferred or defaulted"
                 )
-            decision_value = decision_value.strip().upper()
-        elif not isinstance(decision_value, str) or not decision_value.strip():
-            raise ValueError("model_recipe.target_definition.scientific_role must be explicit non-empty text")
-        else:
+            decision_value = normalized_model_type
+        elif decision_key == "model_recipe.target_definition.scientific_role":
+            if not isinstance(decision_value, str) or not decision_value.strip():
+                raise ValueError("model_recipe.target_definition.scientific_role must be explicit non-empty text")
             decision_value = decision_value.strip()
+        elif decision_value is None:
+            raise ValueError("Owner model parameters must be explicit and non-null")
 
         run = self.lifecycle.run_info(run_id)
         project_id = str(run["project_id"])
@@ -2955,6 +2969,51 @@ class ProjectPipeline:
             for item in planning_input.get("evidence_refs", [])
             if isinstance(item, Mapping) and item.get("evidence_id")
         }
+        if parameter_name is not None:
+            from .scientific_planning.model_recipe_planner import (
+                _all_records, _collect_fields, _unique_confirmed, _route_for,
+            )
+            confirmed_fields = _collect_fields(
+                _all_records(planning_input),
+                available_refs,
+            )
+            model_type_value, _, _ = _unique_confirmed(confirmed_fields, "model_type")
+            from .scientific_planning.model_recipe_planner import _normalise_model_type
+            model_type = _normalise_model_type(model_type_value)
+            if model_type is None:
+                raise ValueError(
+                    "Owner Builder-parameter decisions require one confirmed model_type "
+                    "from the same Project Run Manifest"
+                )
+            route = _route_for(model_type, None)
+            parameter_fields = route.get("parameter_fields") or []
+            if isinstance(parameter_fields, Mapping):
+                parameter_schema = route.get("parameter_schema")
+                parameter_fields = list(
+                    (parameter_schema.get("properties") or {}).keys()
+                    if isinstance(parameter_schema, Mapping) else parameter_fields.keys()
+                )
+            if not isinstance(parameter_fields, Sequence) or isinstance(parameter_fields, (str, bytes)):
+                parameter_fields = []
+            registered_fields = {str(item) for item in parameter_fields if isinstance(item, str)}
+            if parameter_name not in registered_fields:
+                raise ValueError(
+                    f"Owner parameter {parameter_name!r} is not declared by registered capability "
+                    f"{route.get('plugin_id') or model_type!r}"
+                )
+            parameter_schema = route.get("parameter_schema")
+            if isinstance(parameter_schema, Mapping):
+                property_schema = (parameter_schema.get("properties") or {}).get(parameter_name)
+                if isinstance(property_schema, Mapping):
+                    try:
+                        import jsonschema
+                        jsonschema.validate(instance=decision_value, schema=property_schema)
+                    except ImportError:
+                        pass
+                    except jsonschema.ValidationError as exc:
+                        raise ValueError(
+                            f"Owner parameter {parameter_name!r} violates the registered capability schema: {exc.message}"
+                        ) from exc
         requested_ids = sorted(set(str(item) for item in source_evidence_ids))
         if not requested_ids or any(not item for item in requested_ids):
             raise ValueError("Owner DecisionRecord must cite at least one exact same-Run source EvidenceRef")
