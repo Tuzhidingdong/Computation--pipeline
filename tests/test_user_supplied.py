@@ -8,6 +8,7 @@ from pathlib import Path
 from pipeline_contracts.user_supplied import (
     UserSuppliedPackage,
     UserSuppliedPackageError,
+    UserSuppliedWorkflowPlan,
 )
 from pipeline_contracts.workflow import (
     ExecutionResult,
@@ -309,6 +310,64 @@ class UserSuppliedPackageTests(unittest.TestCase):
             events = [row["event"] for row in store.events(workflow_run_id)]
             self.assertEqual(events.count("USER_SUPPLIED_CASE_COMPLETED"), 3)
             self.assertNotIn("DYNAMIC_TASK_ADDED", events)
+
+    def test_user_mode_marker_alone_cannot_bypass_generated_energy_analysis(self):
+        class GeneratedModeAdapter(FakeUserSuppliedAdapter):
+            def __init__(self):
+                super().__init__()
+                self.analysis_calls = 0
+
+            def analyze(self, task, artifacts):
+                self.analysis_calls += 1
+                return ExecutionResult(
+                    status="COMPLETED",
+                    analysis_run_id="analysis-existing-route",
+                    evidence_package_id="evidence-existing-route",
+                    execution_mode="mock",
+                )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plan = UserSuppliedWorkflowPlan(
+                plan_id="generated-route-regression",
+                project_root=str(root),
+                structure={"artifact_id":"ART-STRUCTURE"},
+                method={},
+                calculations=({"id":"energy-case","operation":"cp2k.energy","tool_version":"2025.2",
+                               "output_files":{"cp2k_output":"cp2k.out"}},),
+                execution={"backend":"ucas","resources":{"profile":"fixture-small"}},
+                analysis={"operation":"dft.artifact.read"},
+                scientific_question="Generated route regression fixture",
+                metadata={},
+            )
+            task = {
+                "task_id":"generated-energy-regression",
+                "stage_id":"energy-case",
+                "operation":"cp2k.energy",
+                "dependencies":[],
+                "input":{"artifact_id":"ART-STRUCTURE","sha256":"a"*64},
+                "parameters":{"source_kind":"USER_SUPPLIED","package_digest":"synthetic",
+                              "deck_sha256":"b"*64,"run_type":"ENERGY"},
+                "parameter_hash":"c"*64,
+                "input_hash":"a"*64,
+                "tool_version":"2025.2",
+                "backend":"ucas",
+                "resources":{"profile":"fixture-small"},
+                "expected_outputs":["cp2k_output"],
+                "execution_input_mode":"USER_SUPPLIED",
+                "user_supplied_input_handoff":{"source_kind":"USER_SUPPLIED","case_id":"energy-case"},
+                "status":"PENDING",
+            }
+            adapter = GeneratedModeAdapter()
+            store = WorkflowStore(root / "generated-route.sqlite")
+            self.addCleanup(store.close)
+            run_id = store.create_run(plan, adapter.execution_mode)
+            store.add_task(run_id, task)
+            controller = WorkflowController(store, adapter)
+            self.assertEqual(controller.run(run_id, plan), "COMPLETED")
+            self.assertEqual(adapter.analysis_calls, 1)
+            events = [item["event"] for item in store.events(run_id)]
+            self.assertNotIn("USER_SUPPLIED_CASE_COMPLETED", events)
 
     def test_execution_authorization_is_invalidated_by_runtime_or_package_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
