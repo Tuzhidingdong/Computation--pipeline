@@ -119,6 +119,10 @@ class UserSuppliedPackageTests(unittest.TestCase):
             "tool_name": "synthetic-cp2k-input-linter",
             "tool_version": "test-1",
             "executable_sha256": "b" * 64,
+            "cp2k_executable_path": "/opt/cp2k/2025.2/bin/cp2k.psmp",
+            "cp2k_executable_sha256": "c" * 64,
+            "cp2k_check_status": "passed",
+            "cp2k_check_output": "SUCCESS, the input could be parsed correctly.",
             "dependency_count": len(tuple(dependency_paths)),
         }
 
