@@ -680,7 +680,6 @@ def _preflight(
                     "code": "STRUCTURE_IMPORT_UNAVAILABLE",
                     "message": f"{step_id}: the selected model route has no available ASE SHA-pinned structure importer.",
                 }]
-            capability = str(route.get("model_type") or model_type)
             route["entrypoint"] = operation
             route["provider"] = str(import_route.get("provider_id") or "ase_structure_loader")
             route["status"] = "SUPPORTED"
