@@ -123,6 +123,29 @@ def _safe_relative(value: str | Path) -> str:
     return path.as_posix()
 
 
+def _relative_source_path(root: Path, candidate: Path, label: str) -> str:
+    """Return a safe root-relative path using the host platform's path semantics.
+
+    On Windows, Path.relative_to() is case-sensitive and the resolved root may
+    use a different spelling (for example short versus long user-profile paths)
+    from a caller-supplied absolute child path. os.path.relpath/commonpath use
+    the native Windows comparison rules without weakening the later symlink and
+    resolved-containment checks in _contained_file().
+    """
+    root_abs = Path(os.path.abspath(root))
+    candidate_abs = Path(os.path.abspath(candidate))
+    try:
+        common = os.path.commonpath((str(root_abs), str(candidate_abs)))
+    except ValueError as exc:
+        raise UserSuppliedPackageError(f"{label} must be inside source_root") from exc
+    if os.path.normcase(common) != os.path.normcase(str(root_abs)):
+        raise UserSuppliedPackageError(f"{label} must be inside source_root")
+    relative = os.path.relpath(str(candidate_abs), str(root_abs))
+    if relative in {"", "."}:
+        raise UserSuppliedPackageError(f"{label} must identify a file below source_root")
+    return _safe_relative(relative)
+
+
 def _contained_file(root: Path, relative: str) -> Path:
     safe = _safe_relative(relative)
     candidate = root.joinpath(*PurePosixPath(safe).parts)
@@ -802,15 +825,15 @@ class UserSuppliedPackage:
         run_id: str,
         imported_by: str,
     ) -> "UserSuppliedPackage":
-        root = Path(source_root).expanduser().resolve(strict=True)
+        source_root_lexical = Path(source_root).expanduser().absolute()
+        if source_root_lexical.is_symlink():
+            raise UserSuppliedPackageError("source_root must not be a symlink")
+        root = source_root_lexical.resolve(strict=True)
         if not root.is_dir() or not project_id.strip() or not run_id.strip() or not imported_by.strip():
             raise UserSuppliedPackageError("source_root, project_id, run_id and imported_by are required")
         structure_source = Path(structure_file).expanduser()
-        structure_lexical = structure_source if structure_source.is_absolute() else root / structure_source
-        try:
-            structure_rel = structure_lexical.absolute().relative_to(root).as_posix()
-        except ValueError as exc:
-            raise UserSuppliedPackageError("structure file must be inside source_root") from exc
+        structure_lexical = structure_source if structure_source.is_absolute() else source_root_lexical / structure_source
+        structure_rel = _relative_source_path(source_root_lexical, structure_lexical, "structure file")
         structure_resolved = _contained_file(root, structure_rel)
         if not input_files:
             raise UserSuppliedPackageError("at least one CP2K .inp file is required")
@@ -819,11 +842,8 @@ class UserSuppliedPackage:
         deck_dependencies: dict[str, Any] = {}
         for item in input_files:
             path = Path(item).expanduser()
-            lexical = path if path.is_absolute() else root / path
-            try:
-                relative = lexical.absolute().relative_to(root).as_posix()
-            except ValueError as exc:
-                raise UserSuppliedPackageError(f"input deck must be inside source_root: {item}") from exc
+            lexical = path if path.is_absolute() else source_root_lexical / path
+            relative = _relative_source_path(source_root_lexical, lexical, f"input deck {item!r}")
             resolved = _contained_file(root, relative)
             if resolved.suffix.lower() != ".inp":
                 raise UserSuppliedPackageError(f"input deck must be a .inp file: {item}")
@@ -986,6 +1006,13 @@ class UserSuppliedPackage:
                         "import a separately reviewed non-preview deck before execution authorization"
                     )
                 dependency_entry = dict((self.manifest.get("deck_dependencies") or {}).get(deck_relative) or {})
+                # Keep unresolved import-time references visible in the report. In
+                # particular, a symlink/traversal candidate must not disappear
+                # merely because the current resolver returns an empty closure.
+                for unresolved_reference in dependency_entry.get("unresolved_references", []):
+                    message = str(unresolved_reference)
+                    if message and message not in blockers:
+                        blockers.append(message)
                 observed_closure = sorted(set(closure) - {deck_relative})
                 if dependency_entry and dependency_entry.get("resolved_dependency_paths") != observed_closure:
                     blockers.append("resolved dependency closure differs from the immutable import manifest")
@@ -1810,11 +1837,28 @@ class UserSuppliedPackage:
                 "backend_id": backend, "resource_profile": resources["profile"],
             }
             handoff["handoff_digest"] = canonical_sha256(handoff)
+            # The neutral CalculationInput is a projection of this exact deck
+            # Artifact. It does not create custody, authorization or a second
+            # parser; the existing USER_SUPPLIED validation report remains the
+            # technical evidence source.
+            from .calculation_input import calculation_input_from_user_supplied_handoff
+            selected_input_backend = str(
+                (runtime_config.get("execution") or {}).get("input_backend_id")
+                or runtime_config.get("calculation_input_backend_id")
+                or "cp2k"
+            )
+            calculation_input = calculation_input_from_user_supplied_handoff(
+                handoff,
+                input_backend_id=selected_input_backend,
+                format_id="cp2k_input",
+                validation_status="PASS",
+            )
             task_id = case_id + "-" + canonical_sha256({"package": self.package_digest, "case": case_id})[:12]
             tasks.append({
                 "task_id": task_id, "stage_id": case_id, "operation": op, "dependencies": [],
                 "input": {"artifact_id": structure_artifact_id, "sha256": report["structure"]["sha256"],
                           "object_ref": structure_object_ref},
+                "calculation_input": calculation_input.as_dict(),
                 "parameters": {"source_kind": SOURCE_KIND, "package_digest": self.package_digest,
                                "deck_sha256": case["deck_sha256"], "run_type": case["run_type"],
                                "multiplicity": case.get("multiplicity"), "charge": case.get("charge"),
