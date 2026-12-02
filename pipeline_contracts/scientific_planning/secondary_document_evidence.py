@@ -66,13 +66,21 @@ def _target_value(target: Mapping[str, Any], field_path: str) -> str | None:
     return str(value).strip() or None
 
 
-def evidence_id_for(artifact_id: str, source: Mapping[str, Any]) -> str:
-    """Stable Artifact+locator identity; deliberately distinct from legacy IDs."""
+def evidence_id_for(
+    artifact_id: str, source: Mapping[str, Any], *,
+    target_id: str, field_path: str,
+) -> str:
+    """Stable Artifact/locator/target/claim identity; never aliases legacy IDs."""
     locator = {
         key: source[key] for key in ("part", "paragraph", "table", "row", "column", "page")
         if key in source
     }
-    digest = _sha256_text(_canonical({"artifact_id": artifact_id, "locator": locator}))
+    digest = _sha256_text(_canonical({
+        "artifact_id": artifact_id,
+        "locator": locator,
+        "target_id": target_id,
+        "field_path": field_path,
+    }))
     return f"secondary-{artifact_id[4:].lower()}-{digest[:20]}"
 
 
@@ -209,6 +217,9 @@ def extract_claim_evidence_rows(
         raise ValueError("secondary Evidence source SHA-256 is invalid")
     if source_uri != f"data-analysis://artifact/{artifact_id}":
         raise ValueError("secondary Evidence source URI does not match its Artifact ID")
+    actual_sha = hashlib.sha256(artifact_path.read_bytes()).hexdigest()
+    if actual_sha != str(source_sha256).lower():
+        raise ValueError("secondary Evidence parser bytes do not match the custody-verified Artifact SHA-256")
     if not isinstance(field_path, str) or not field_path.strip():
         raise ValueError("secondary Evidence claim field_path is required")
     target_id = target.get("target_id")
@@ -243,7 +254,9 @@ def extract_claim_evidence_rows(
         if any(_is_negated(text, term) for term in value_terms):
             continue
         source = dict(block["source"])
-        evidence_id = evidence_id_for(artifact_id, source)
+        evidence_id = evidence_id_for(
+            artifact_id, source, target_id=target_id, field_path=field_path.strip(),
+        )
         if evidence_id in seen_ids:
             continue
         seen_ids.add(evidence_id)
@@ -285,13 +298,23 @@ def validate_generated_evidence_row(row: Mapping[str, Any], artifact_id: str) ->
     source = row.get("source")
     if not isinstance(source, Mapping):
         raise ValueError("generated secondary Evidence row has no parser locator")
-    if row.get("evidence_id") != evidence_id_for(artifact_id, source):
+    target_id = row.get("target_id")
+    field_path = row.get("claim_field_path")
+    if (
+        not isinstance(target_id, str) or not target_id
+        or not isinstance(field_path, str) or not field_path
+        or row.get("evidence_id") != evidence_id_for(
+            artifact_id, source, target_id=target_id, field_path=field_path,
+        )
+    ):
         raise ValueError("generated secondary Evidence ID does not match its Artifact/locator identity")
     excerpt = row.get("source_text")
     if not isinstance(excerpt, str) or not excerpt:
         raise ValueError("generated secondary Evidence row has no source excerpt")
     if row.get("excerpt_sha256") != _sha256_text(excerpt):
         raise ValueError("generated secondary Evidence excerpt SHA-256 mismatch")
+    if not re.fullmatch(r"[0-9a-f]{64}", str(row.get("content_sha256") or "")):
+        raise ValueError("generated secondary Evidence full-block content SHA-256 is invalid")
     field_path = row.get("claim_field_path")
     value = row.get("claim_value")
     formula = row.get("target_composition")
