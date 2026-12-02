@@ -639,6 +639,13 @@ class UserSuppliedPackageTests(unittest.TestCase):
             self.assertEqual(report["status"], "BLOCKED")
             self.assertTrue(any("ambiguous" in item.lower()
                                 for item in report["cases"][0]["blockers"]))
+            relationship = package.manifest["deck_dependencies"]["decks/M=2.inp"]
+            self.assertEqual(
+                set(relationship["candidate_dependency_paths"]),
+                {"decks/kind.inc", "kind.inc"},
+            )
+            manifest_paths = {item["path"] for item in package.manifest["files"]}
+            self.assertTrue(set(relationship["candidate_dependency_paths"]).issubset(manifest_paths))
 
     def test_unicode_and_spaces_in_windows_style_source_paths_are_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
