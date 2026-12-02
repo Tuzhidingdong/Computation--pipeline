@@ -744,11 +744,77 @@ def _persist_attempt(run_root: Path, attempt: Mapping[str, Any]) -> None:
     _write_atomic(run_root / "text_intake" / "latest_result.json", dict(attempt))
 
 
+
+
+def _call_text_planner(
+    planner_callback, planning_input: Mapping[str, Any], semantic_intent: Mapping[str, Any],
+    *, target_id=None, user_answer_context=None,
+):
+    """Pass typed SemanticIntent and verified USER_ANSWER only through declared Planner inputs."""
+    try:
+        parameters = inspect.signature(planner_callback).parameters
+    except (TypeError, ValueError):
+        parameters = {}
+    accepts_kwargs = any(
+        item.kind == inspect.Parameter.VAR_KEYWORD for item in parameters.values()
+    )
+    kwargs: dict[str, Any] = {}
+    if accepts_kwargs or "semantic_context" in parameters:
+        kwargs["semantic_context"] = deepcopy(dict(semantic_intent))
+    if accepts_kwargs or "target_id" in parameters:
+        kwargs["target_id"] = target_id
+    if user_answer_context is not None:
+        if not (accepts_kwargs or "user_answer_context" in parameters):
+            raise TypeError("active Planner does not accept typed user_answer_context")
+        kwargs["user_answer_context"] = deepcopy(dict(user_answer_context))
+    return planner_callback(deepcopy(dict(planning_input)), **kwargs)
+
+
+def _default_user_answer_planner_adapter(context_store, planner_callback, semantic_intent):
+    from .scientific_planning.user_answer_context import create_user_answer_planner_adapter
+
+    def typed_planner(planning_input, *, user_answer_context=None, target_id=None):
+        return _call_text_planner(
+            planner_callback, planning_input, semantic_intent,
+            target_id=target_id, user_answer_context=user_answer_context,
+        )
+
+    return create_user_answer_planner_adapter(context_store, planner=typed_planner)
+
+
+def _build_user_answer_replan_header(
+    planning_input: Mapping[str, Any], replan_request: Mapping[str, Any],
+    *, project_id: str, run_id: str, planning_input_sha256: str,
+) -> dict[str, Any]:
+    from .scientific_planning.user_answer_context import (
+        USER_ANSWER_CONTEXT_SCHEMA, USER_ANSWER_CONTEXT_VERSION,
+    )
+    project = planning_input.get("project") or {}
+    provenance = planning_input.get("provenance") or {}
+    manifest_sha = provenance.get("manifest_sha256") or project.get("manifest_sha256")
+    if not isinstance(manifest_sha, str) or not _SHA256_RE.fullmatch(manifest_sha.lower()):
+        raise ValueError("Manifest Planning Input has no exact parent Manifest SHA-256")
+    summaries = replan_request.get("user_answer_context")
+    if not isinstance(summaries, list):
+        raise ValueError("InformationGapLoop replan request has no USER_ANSWER summary list")
+    return {
+        "schema": USER_ANSWER_CONTEXT_SCHEMA,
+        "schema_version": USER_ANSWER_CONTEXT_VERSION,
+        "project_id": project_id,
+        "run_id": run_id,
+        "target_id": project.get("target_id"),
+        "parent_manifest_sha256": manifest_sha.lower(),
+        "parent_planning_input_digest": planning_input_sha256,
+        # Compact summaries are untrusted until #279 re-reads full Context Records.
+        "records": deepcopy(summaries),
+    }
+
 def _process_text_run(
     pipeline, run_id: str, *, explicit_profile_path=None, profile_resolver=None,
     project_profile_adapter=None, project_root: str | Path | None = None,
     user_answer_context_adapter=None,
-    information_gap_loop=None, context_store=None, semantic_transport=None,
+    information_gap_loop=None, information_gap_policy_adapter=None,
+    request_mode="NEXT_STEP", context_store=None, semantic_transport=None,
     planner=None,
 ) -> dict[str, Any]:
     from .scientific_planning.semantic_intent_frontend import (
@@ -851,33 +917,15 @@ def _process_text_run(
             profile_result=profile_result,
         )
 
-    user_answer_context = {"status": "NOT_READY"}
+    user_answer_context = {"status": "NOT_APPLICABLE"}
     user_answer_blockers = []
-    if isinstance(planning_input, Mapping) and isinstance(semantic_intent, Mapping):
-        planning_input_sha = _canonical_sha256(planning_input)
-        if information_gap_replan_blockers:
-            user_answer_context = {"status": "STALE"}
-            user_answer_blockers = []
-        else:
-            user_answer_context, user_answer_blockers = _resolve_user_answer_context(
-                user_answer_context_adapter,
-                project_id=run["project_id"], run_id=run_id,
-                planning_input=planning_input, planning_input_sha256=planning_input_sha,
-                context_store=resolved_context_store,
-                information_gap_result=information_gap_replan_request,
-            )
-    else:
-        planning_input_sha = _canonical_sha256(planning_input)
-        if user_answer_context_adapter is None:
-            user_answer_blockers = [{
-                "code": "CLARIFICATION_ADAPTER_UNAVAILABLE",
-                "message": "The #279 USER_ANSWER context adapter is not installed or injected; no question was generated before semantic intake was ready.",
-            }]
-        else:
-            user_answer_blockers = [{
-                "code": "CLARIFICATION_CONTEXT_PENDING_SEMANTIC_INTENT",
-                "message": "USER_ANSWER context is deferred until a valid SemanticIntent exists for this Run.",
-            }]
+    planning_input_sha = _canonical_sha256(planning_input)
+    if information_gap_replan_blockers:
+        user_answer_context = {"status": "STALE"}
+    elif isinstance(information_gap_replan_request, Mapping):
+        user_answer_context = {
+            "status": str(information_gap_replan_request.get("status") or "NO_NEW_ANSWERS")
+        }
     blockers.extend(information_gap_replan_blockers)
     blockers.extend(user_answer_blockers)
     blockers.extend(gap_components_blockers)
@@ -890,19 +938,55 @@ def _process_text_run(
             if planner_callback is None:
                 from .scientific_planning.model_recipe_planner import plan_model_recipe_from_context
                 planner_callback = plan_model_recipe_from_context
-            signature = inspect.signature(planner_callback)
-            planner_kwargs = {}
-            if "semantic_intent" in signature.parameters:
-                planner_kwargs["semantic_intent"] = deepcopy(dict(semantic_intent))
-            if "user_answer_context" in signature.parameters:
-                if user_answer_context.get("status") in {"READY", "AVAILABLE", "FOUND", "EMPTY", "NO_ACTIVE_ANSWERS"}:
-                    planner_kwargs["user_answer_context"] = deepcopy(user_answer_context)
-            elif user_answer_context.get("records"):
-                blockers.append({
-                    "code": "PLANNER_USER_ANSWER_CONTEXT_UNSUPPORTED",
-                    "message": "The active Planner version cannot yet consume the verified USER_ANSWER context; no answers were reclassified or applied.",
-                })
-            planner_result = planner_callback(planning_input, **planner_kwargs)
+            target_id = (planning_input.get("project") or {}).get("target_id")
+            answer_rows = (
+                information_gap_replan_request.get("user_answer_context")
+                if isinstance(information_gap_replan_request, Mapping)
+                else None
+            )
+            if isinstance(answer_rows, list) and answer_rows:
+                if information_gap_replan_request.get("status") != "READY":
+                    raise ValueError("USER_ANSWER replan request is not READY")
+                if resolved_context_store is None:
+                    raise ValueError("verified USER_ANSWER resume requires the shared ScientificContextStore")
+                replan_header = _build_user_answer_replan_header(
+                    planning_input, information_gap_replan_request,
+                    project_id=run["project_id"], run_id=run_id,
+                    planning_input_sha256=planning_input_sha,
+                )
+                if user_answer_context_adapter is not None:
+                    raw_context = _call_with_supported_kwargs(user_answer_context_adapter, {
+                        "project_id": run["project_id"], "project_run_id": run_id,
+                        "run_id": run_id, "target_id": target_id,
+                        "planning_input": deepcopy(dict(planning_input)),
+                        "planning_input_sha256": planning_input_sha,
+                        "context_store": resolved_context_store,
+                        "information_gap_result": deepcopy(information_gap_replan_request),
+                    })
+                    if not isinstance(raw_context, Mapping):
+                        raise TypeError("#279 override adapter did not return a versioned mapping")
+                    from .scientific_planning.user_answer_context import validate_user_answer_context
+                    verified_context = validate_user_answer_context(
+                        raw_context, planning_input, target_id=target_id,
+                    )
+                    if verified_context is None:
+                        raise ValueError("#279 override adapter returned no USER_ANSWER context")
+                    planner_result = _call_text_planner(
+                        planner_callback, planning_input, semantic_intent,
+                        target_id=target_id, user_answer_context=verified_context,
+                    )
+                else:
+                    planner_adapter = _default_user_answer_planner_adapter(
+                        resolved_context_store, planner_callback, semantic_intent,
+                    )
+                    planner_result = planner_adapter(
+                        planning_input, user_answer_context=replan_header,
+                        target_id=target_id,
+                    )
+            else:
+                planner_result = _call_text_planner(
+                    planner_callback, planning_input, semantic_intent, target_id=target_id,
+                )
             if not isinstance(planner_result, Mapping):
                 raise TypeError("ModelRecipe Planner did not return a mapping")
             planner_result = deepcopy(dict(planner_result))
@@ -922,13 +1006,48 @@ def _process_text_run(
                 "message": f"{type(exc).__name__}: source-neutral ModelRecipe planning failed closed.",
             })
 
-    if isinstance(planning_input, Mapping) and isinstance(planner_result, Mapping) and resolved_gap_loop is not None:
-        information_gap_result, information_gap_blockers = _evaluate_information_gap_loop(
-            resolved_gap_loop, project_id=run["project_id"], run_id=run_id,
-            planning_input=planning_input, planner_result=planner_result,
-            profile_result=profile_result,
-        )
-        blockers.extend(information_gap_blockers)
+    information_gap_policy_result = None
+    if isinstance(planning_input, Mapping) and isinstance(planner_result, Mapping):
+        if information_gap_policy_adapter is None:
+            blockers.append({
+                "code": "NEXT_STEP_POLICY_UNAVAILABLE",
+                "message": "The stage-aware #284 policy is not installed or injected; the Planner result is retained, but no future-stage questions are generated.",
+            })
+        else:
+            try:
+                information_gap_policy_result = _call_with_supported_kwargs(information_gap_policy_adapter, {
+                    "planning_input": deepcopy(dict(planning_input)),
+                    "planner_result": deepcopy(dict(planner_result)),
+                    "profile": deepcopy(profile_result.get("profile")) if isinstance(profile_result.get("profile"), Mapping) else None,
+                    "profile_sha256": _profile_digest(profile_result),
+                    "project_id": run["project_id"], "project_run_id": run_id,
+                    "target_id": (planning_input.get("project") or {}).get("target_id"),
+                    "request_mode": request_mode,
+                })
+                if not isinstance(information_gap_policy_result, Mapping):
+                    raise TypeError("next-step policy did not return a mapping")
+                policy_status = str(information_gap_policy_result.get("status") or "").upper()
+                scoped_planner_result = information_gap_policy_result.get("scoped_planner_result")
+                if policy_status in {"WAITING_FOR_NEXT_STEP_INPUT", "FULL_WORKFLOW_INPUTS_REQUIRED"}:
+                    if not isinstance(scoped_planner_result, Mapping):
+                        raise ValueError("next-step policy omitted its scoped_planner_result")
+                    if resolved_gap_loop is None:
+                        raise ValueError("InformationGapLoop is not available for scoped missing inputs")
+                    information_gap_result, information_gap_blockers = _evaluate_information_gap_loop(
+                        resolved_gap_loop, project_id=run["project_id"], run_id=run_id,
+                        planning_input=planning_input, planner_result=scoped_planner_result,
+                        profile_result=profile_result,
+                    )
+                    blockers.extend(information_gap_blockers)
+                elif policy_status not in {"READY_TO_EXECUTE_NEXT_STEP", "BLOCKED_CAPABILITY", "BLOCKED_TECHNICAL"}:
+                    raise ValueError(f"unsupported next-step policy status: {policy_status}")
+                if policy_status in {"BLOCKED_CAPABILITY", "BLOCKED_TECHNICAL"}:
+                    blockers.extend(deepcopy(information_gap_policy_result.get("blockers") or []))
+            except Exception as exc:
+                blockers.append({
+                    "code": "NEXT_STEP_POLICY_INVALID",
+                    "message": f"{type(exc).__name__}: stage-aware question scoping failed closed.",
+                })
 
     attempt = {
         "schema_version": TEXT_INTAKE_SCHEMA_VERSION,
@@ -948,6 +1067,7 @@ def _process_text_run(
             "clarification_request": deepcopy(profile_result.get("clarification_request")),
         },
         "information_gap_loop": _information_gap_attempt_summary(information_gap_result),
+        "information_gap_policy": deepcopy(dict(information_gap_policy_result)) if isinstance(information_gap_policy_result, Mapping) else None,
         "information_gap_replan": _information_gap_replan_summary(information_gap_replan_request),
         "planning_input_sha256": planning_input_sha,
         "user_answer_context_status": user_answer_context.get("status"),
@@ -979,6 +1099,7 @@ def _process_text_run(
         "project_profile_clarification_request": deepcopy(profile_result.get("clarification_request")),
         "user_answer_context_status": user_answer_context.get("status"),
         "information_gap": deepcopy(information_gap_result),
+        "information_gap_policy": deepcopy(dict(information_gap_policy_result)) if isinstance(information_gap_policy_result, Mapping) else None,
         "information_gap_replan": _information_gap_replan_summary(information_gap_replan_request),
         "planning_input_sha256": planning_input_sha,
         "planning_status": attempt["model_recipe_planner_status"],
@@ -996,6 +1117,7 @@ def start_text_project_run(
     explicit_profile_path=None, profile_resolver=None, project_profile_adapter=None,
     project_root: str | Path | None = None,
     user_answer_context_adapter=None, information_gap_loop=None,
+    information_gap_policy_adapter=None, request_mode="NEXT_STEP",
     context_store=None, semantic_transport=None, planner=None,
 ) -> dict[str, Any]:
     """Create one Project Run, retain exact prompt bytes, then enter semantic planning."""
@@ -1079,7 +1201,8 @@ def start_text_project_run(
             project_profile_adapter=project_profile_adapter, project_root=project_root,
             user_answer_context_adapter=user_answer_context_adapter,
             information_gap_loop=information_gap_loop,
-            context_store=context_store, semantic_transport=semantic_transport,
+            information_gap_policy_adapter=information_gap_policy_adapter,
+            request_mode=request_mode, context_store=context_store, semantic_transport=semantic_transport,
             planner=planner,
         )
         result["project_run_created"] = True
@@ -1103,8 +1226,8 @@ def resume_text_project_run(
     pipeline, run_id: str, *, explicit_profile_path=None, profile_resolver=None,
     project_profile_adapter=None, project_root: str | Path | None = None,
     user_answer_context_adapter=None, information_gap_loop=None,
-    context_store=None, semantic_transport=None,
-    planner=None,
+    information_gap_policy_adapter=None, request_mode="NEXT_STEP",
+    context_store=None, semantic_transport=None, planner=None,
 ) -> dict[str, Any]:
     """Continue a text-originated Run by its existing ID; never create a replacement Run."""
     try:
@@ -1131,7 +1254,8 @@ def resume_text_project_run(
             project_profile_adapter=project_profile_adapter, project_root=project_root,
             user_answer_context_adapter=user_answer_context_adapter,
             information_gap_loop=information_gap_loop,
-            context_store=context_store, semantic_transport=semantic_transport,
+            information_gap_policy_adapter=information_gap_policy_adapter,
+            request_mode=request_mode, context_store=context_store, semantic_transport=semantic_transport,
             planner=planner,
         )
         result["project_run_created"] = False
