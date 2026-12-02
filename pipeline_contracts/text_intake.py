@@ -343,7 +343,21 @@ def _default_text_workflow_plan_adapter(
             unmapped_rows.append(row)
 
     implementation_gaps = planner_result.get("implementation_gaps") or []
-    builder_available = not bool(implementation_gaps)
+
+    def is_builder_stage_gap(row):
+        if not isinstance(row, Mapping):
+            return False
+        field_path = str(row.get("field_path") or row.get("path") or "")
+        code = str(row.get("code") or "").upper()
+        return (
+            field_path == "model_recipe.plugin_id"
+            or field_path.startswith("model_recipe.construction_steps")
+            or "BUILDER" in code
+            or "OPERATION" in code
+        )
+
+    builder_implementation_gaps = [row for row in implementation_gaps if is_builder_stage_gap(row)]
+    builder_available = not bool(builder_implementation_gaps)
     blockers = []
     if unmapped_rows:
         blockers.append(ExecutionBlocker(
@@ -377,7 +391,7 @@ def _default_text_workflow_plan_adapter(
     completed = ()
     if not definition_paths:
         completed = ("model-recipe-definition",)
-    if not definition_paths and not builder_paths:
+    if not definition_paths and not builder_paths and builder_available:
         completed = ("model-recipe-definition", "builder-parameter-readiness")
     state = RunStageState(
         project_id=project_id,
@@ -467,11 +481,27 @@ def _evaluate_typed_next_step_policy(
         )
 
     implementation_gaps = planner_result.get("implementation_gaps") or []
-    if implementation_gaps:
+    deferred_step_ids = {
+        str(item.step_id) for item in decision.deferred_blockers if getattr(item, "step_id", None)
+    }
+    current_implementation_gaps = []
+    deferred_implementation_gaps = []
+    for row in implementation_gaps:
+        row_step_id = str(row.get("step_id") or "") if isinstance(row, Mapping) else ""
+        if row_step_id and row_step_id in deferred_step_ids:
+            deferred_implementation_gaps.append(row)
+        elif (
+            decision.next_step_id == "model-recipe-definition"
+            and is_builder_stage_gap(row)
+        ):
+            deferred_implementation_gaps.append(row)
+        else:
+            current_implementation_gaps.append(row)
+    if current_implementation_gaps:
         add_planner_blocker(
             "PLANNER_IMPLEMENTATION_GAP", "SOFTWARE_CAPABILITY",
-            "The ModelRecipe Planner reports a software/capability gap. It is not a scientific information question.",
-            list(implementation_gaps),
+            "The current Planner stage has a software/capability gap. It is not a scientific information question.",
+            current_implementation_gaps,
             status_value=DecisionStatus.BLOCKED_CAPABILITY.value,
         )
 
@@ -548,6 +578,7 @@ def _evaluate_typed_next_step_policy(
             if isinstance(row, Mapping)
             and (row.get("field_path") or row.get("path")) in deferred_paths
         ],
+        "deferred_planner_implementation_gaps": deepcopy(list(deferred_implementation_gaps)),
         "policy_decision": decision.to_dict(),
         "scoped_planner_result": scoped_planner_result,
         "scoped_planning_input": scoped_planning_input,
