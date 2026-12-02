@@ -87,6 +87,12 @@ def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def _mapping_rows(value: Any) -> list[Mapping[str, Any]]:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
+        return []
+    return [item for item in value if isinstance(item, Mapping)]
+
+
 def _field_leaf(path: str) -> str:
     token = path.strip().replace("[", ".").replace("]", "")
     return token.rsplit(".", 1)[-1].casefold()
@@ -490,14 +496,27 @@ class InformationGapLoop:
             str(item.get("evidence_id")): item for item in refs
             if isinstance(item, Mapping) and item.get("evidence_id")
         } if isinstance(refs, Sequence) and not isinstance(refs, (str, bytes)) else {}
+        gaps = _mapping_rows(planner_result.get("evidence_gaps"))
+        implementation_gaps = _mapping_rows(planner_result.get("implementation_gaps"))
+        owner_requirements = [deepcopy(dict(item)) for item in _mapping_rows(
+            planner_result.get("owner_decision_requirements")
+        )]
+        decision_proposals = [deepcopy(dict(item)) for item in _mapping_rows(
+            planner_result.get("decision_proposals")
+        )]
         field_paths = list(dict.fromkeys(
-            str(item.get("field_path")) for item in planner_result.get("evidence_gaps", [])
-            if isinstance(item, Mapping) and item.get("field_path")
+            str(item.get("field_path") or item.get("path"))
+            for item in gaps if item.get("field_path") or item.get("path")
         ))
+        needs_answer_context = any(
+            self._gap_kind(item) in {"SCIENTIFIC_INFORMATION_MISSING", "SOURCE_CONFLICT"}
+            and bool(_text(item.get("field_path") or item.get("path")))
+            for item in gaps
+        )
         answer_records: list[dict[str, Any]] = []
         stale_answers: list[dict[str, Any]] = []
         context_error = None
-        if self.context_store is None:
+        if self.context_store is None and needs_answer_context:
             context_error = "Scientific Context Store is not injected; questions cannot be collected safely."
         try:
             answer_records, stale_answers = self._context_answers(
@@ -505,21 +524,13 @@ class InformationGapLoop:
                 target_id=target_id, field_paths=field_paths or None,
                 dependencies=dependencies,
             )
-        except (ContextStoreUnavailable, OSError, RuntimeError, TypeError, ValueError) as exc:
+        except Exception as exc:
             context_error = f"{type(exc).__name__}: {exc}"
         candidates = self._field_candidates(
             planning_input, profile_value, profile_sha.lower(), target_id,
             evidence_index, answer_records,
         )
         supplied_structure = self._is_supplied_structure(planning_input, planner_result, bound_artifacts)
-        owner_requirements = [
-            deepcopy(dict(item)) for item in planner_result.get("owner_decision_requirements", [])
-            if isinstance(item, Mapping)
-        ]
-        decision_proposals = [
-            deepcopy(dict(item)) for item in planner_result.get("decision_proposals", [])
-            if isinstance(item, Mapping)
-        ]
         owner_paths = {
             str(item.get("decision_key") or item.get("field_path") or "")
             for item in owner_requirements
@@ -531,17 +542,14 @@ class InformationGapLoop:
         questions: list[dict[str, Any]] = []
         classified: list[dict[str, Any]] = []
         technical: list[dict[str, Any]] = []
-        software = [
-            deepcopy(dict(item)) for item in planner_result.get("implementation_gaps", [])
-            if isinstance(item, Mapping)
-        ]
+        software = [deepcopy(dict(item)) for item in implementation_gaps]
         if context_error:
             software.append({
                 "code": "SCIENTIFIC_CONTEXT_STORE_UNAVAILABLE",
                 "message": context_error,
                 "user_question": False,
             })
-        for gap in planner_result.get("implementation_gaps", []) or []:
+        for gap in implementation_gaps:
             if isinstance(gap, Mapping):
                 classified.append({
                     "kind": "SOFTWARE_CAPABILITY_MISSING",
@@ -550,9 +558,6 @@ class InformationGapLoop:
                     "message": gap.get("message") or gap.get("reason"),
                     "user_question": False,
                 })
-        gaps = planner_result.get("evidence_gaps", [])
-        if not isinstance(gaps, Sequence) or isinstance(gaps, (str, bytes)):
-            gaps = []
         for gap in gaps:
             if not isinstance(gap, Mapping):
                 continue
@@ -730,7 +735,14 @@ class InformationGapLoop:
 
         # A missing Builder/parser/capability is a software blocker, not a reason
         # to ask the user for parameters that cannot currently be consumed.
-        if software:
+        if questions and self.context_store is None and context_error is None:
+            context_error = "Scientific Context Store is not injected; questions cannot be collected safely."
+            software.append({
+                "code": "SCIENTIFIC_CONTEXT_STORE_UNAVAILABLE",
+                "message": context_error,
+                "user_question": False,
+            })
+        if software or context_error:
             for item in classified:
                 if item.get("user_question"):
                     item["kind"] = "SUPPRESSED_PENDING_SOFTWARE_CAPABILITY"
@@ -822,6 +834,7 @@ class InformationGapLoop:
             replan_status = "NO_CLARIFICATION_NEEDED"
         return {
             "schema_version": "scientific-information-gap-loop/v1",
+            "status": replan_status,
             "session_id": session_id,
             "project_id": project_id, "project_run_id": project_run_id,
             "target_id": target_id,
