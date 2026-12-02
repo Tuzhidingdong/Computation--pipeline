@@ -19,6 +19,9 @@ from .contracts import (
 )
 
 _MISSING = object()
+# Internal capability: issued only after the canonical ProjectLifecycle resolver verifies
+# an Owner DecisionRecord in the same WorkflowStore database.
+_OWNER_DECISION_WRITE_CAPABILITY = object()
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _TOKEN_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _REQUIRED_TABLES = {
@@ -86,7 +89,7 @@ class ScientificContextStore:
         self,
         workflow_store_or_connection: Any,
         *,
-        actor_context: Mapping[str, Any] | None = None,
+        owner_decision_resolver: Any | None = None,
     ) -> None:
         connection = (
             workflow_store_or_connection
@@ -99,18 +102,20 @@ class ScientificContextStore:
                 "it does not accept a database path"
             )
         self._db = connection
-        supplied_actor_context = dict(actor_context or {})
-        # Retain only the two non-secret identity/trust claims needed for provenance.
-        self._actor_context = {
-            "actor_id": supplied_actor_context.get("actor_id"),
-            "trust_level": supplied_actor_context.get("trust_level"),
-        }
-        actor_id = self._actor_context.get("actor_id")
-        trust_level = self._actor_context.get("trust_level")
-        if actor_id is not None:
-            _text(actor_id, "actor_context.actor_id")
-        if trust_level is not None:
-            _token(trust_level, "actor_context.trust_level")
+        self._owner_decision_resolver = None
+        if owner_decision_resolver is not None:
+            # Only the existing host-owned ProjectLifecycle object is accepted;
+            # plain Mapping/callable/name claims are not authentication.
+            from ..project_lifecycle import ProjectLifecycle
+            if not isinstance(owner_decision_resolver, ProjectLifecycle):
+                raise TypeError(
+                    "owner_decision_resolver must be a ProjectLifecycle instance"
+                )
+            if owner_decision_resolver.db is not self._db:
+                raise ValueError(
+                    "owner_decision_resolver must share the exact WorkflowStore connection"
+                )
+            self._owner_decision_resolver = owner_decision_resolver
         if not self._db.in_transaction:
             self._db.execute("PRAGMA foreign_keys=ON")
             self._db.execute("PRAGMA busy_timeout=30000")
@@ -305,10 +310,67 @@ class ScientificContextStore:
                 result[normalized_key] = _json_copy(value)
         return result
 
-    def _actor(self) -> tuple[str | None, str]:
-        actor_id = self._actor_context.get("actor_id")
-        trust = self._actor_context.get("trust_level") or "UNVERIFIED"
-        return actor_id, trust
+    def _actor(self) -> tuple[None, str]:
+        # No host-authenticated principal is integrated. Never infer one from
+        # caller-provided strings or mappings.
+        return None, "UNVERIFIED"
+
+    def _verify_record_trust_contract(self, payload: Mapping[str, Any]) -> None:
+        if payload.get("source_kind") != "OWNER_DECISION_RECORD":
+            if (
+                payload.get("trust_level") != "UNVERIFIED"
+                or payload.get("confirmation_status") != "UNCONFIRMED"
+                or payload.get("created_by") is not None
+            ):
+                raise CorruptContextRecordError(
+                    "ordinary context record contains caller-asserted trust or actor identity"
+                )
+            return
+
+        resolver = self._owner_decision_resolver
+        if resolver is None:
+            raise ContextValidationError(
+                "OWNER_DECISION_RECORD cannot be read without its ProjectLifecycle resolver"
+            )
+        reference = payload.get("value")
+        if not isinstance(reference, Mapping) or set(reference) != {
+            "decision_record_id", "record_sha256"
+        }:
+            raise CorruptContextRecordError(
+                "OWNER_DECISION_RECORD must contain only a canonical ID/SHA reference"
+            )
+        decision_id = _text(reference.get("decision_record_id"), "decision_record_id")
+        try:
+            canonical = resolver.owner_scientific_decision_record(decision_id)
+        except Exception as exc:
+            raise ContextValidationError(
+                "canonical Owner DecisionRecord is missing or failed integrity verification"
+            ) from exc
+        digest = str(canonical.get("record_sha256") or "").lower()
+        expected_ref = {"decision_record_id": decision_id, "record_sha256": digest}
+        if canonical.get("status") != "APPROVED":
+            raise ContextValidationError(
+                f"canonical Owner DecisionRecord is not active: {canonical.get('status')!r}"
+            )
+        if (
+            digest != reference.get("record_sha256")
+            or canonical.get("decision_record_id") != decision_id
+            or canonical.get("project_id") != payload.get("project_id")
+            or canonical.get("project_run_id") != payload.get("project_run_id")
+            or canonical.get("target_id") != payload.get("target_id")
+            or canonical.get("field_path") != payload.get("field_path")
+            or payload.get("source_ref")
+                != f"ProjectLifecycle.OwnerDecisionRecord:{decision_id}"
+            or payload.get("source_refs") != [expected_ref]
+            or payload.get("source_sha256") != digest
+            or payload.get("trust_level") != "OWNER_DECISION_VERIFIED"
+            or payload.get("confirmation_status") != "CONFIRMED"
+            or payload.get("created_by") is not None
+            or payload.get("dependencies", {}).get("owner_decision_record_sha256") != digest
+        ):
+            raise CorruptContextRecordError(
+                "OWNER_DECISION_RECORD reference does not match its canonical ID, digest, or exact scope"
+            )
 
     def _append_event(
         self,
@@ -368,6 +430,60 @@ class ScientificContextStore:
         source_sha256: str | None = None,
         locator: Any = None,
         source_metadata: Mapping[str, Any] | None = None,
+        generated_by: str | None = None,
+        stage: str | None = None,
+        dependencies: Mapping[str, Any] | None = None,
+        dependency_summary: str | None = None,
+        supersedes_record_id: str | None = None,
+    ) -> ContextRecord:
+        """Add an unverified record; trust and actor claims are not caller inputs."""
+        if source_kind == "OWNER_DECISION_RECORD":
+            raise ContextValidationError(
+                "use record_owner_decision_reference() for canonical Owner records"
+            )
+        return self._add_record(
+            project_id=project_id,
+            project_run_id=project_run_id,
+            target_id=target_id,
+            field_path=field_path,
+            value=value,
+            normalized_value=normalized_value,
+            original_answer=original_answer,
+            unit=unit,
+            data_type=data_type,
+            source_kind=source_kind,
+            source_ref=source_ref,
+            source_refs=source_refs,
+            source_sha256=source_sha256,
+            locator=locator,
+            source_metadata=source_metadata,
+            generated_by=generated_by,
+            stage=stage,
+            dependencies=dependencies,
+            dependency_summary=dependency_summary,
+            supersedes_record_id=supersedes_record_id,
+            trust_level="UNVERIFIED",
+            confirmation_status="UNCONFIRMED",
+        )
+
+    def _add_record(
+        self,
+        *,
+        project_id: str,
+        project_run_id: str | None = None,
+        target_id: str | None = None,
+        field_path: str,
+        value: Any = _MISSING,
+        normalized_value: Any = _MISSING,
+        original_answer: str | None = None,
+        unit: str | None = None,
+        data_type: str | None = None,
+        source_kind: str,
+        source_ref: str | None = None,
+        source_refs: Sequence[Any] | None = None,
+        source_sha256: str | None = None,
+        locator: Any = None,
+        source_metadata: Mapping[str, Any] | None = None,
         trust_level: str | None = None,
         confirmation_status: str = "UNCONFIRMED",
         generated_by: str | None = None,
@@ -375,10 +491,27 @@ class ScientificContextStore:
         dependencies: Mapping[str, Any] | None = None,
         dependency_summary: str | None = None,
         supersedes_record_id: str | None = None,
+        _capability: Any = None,
     ) -> ContextRecord:
         project, run, target = self._validate_scope(project_id, project_run_id, target_id)
         path = self._validate_field_path(field_path)
         kind = _token(source_kind, "source_kind")
+        if _capability is _OWNER_DECISION_WRITE_CAPABILITY:
+            if (
+                kind != "OWNER_DECISION_RECORD"
+                or trust_level != "OWNER_DECISION_VERIFIED"
+                or confirmation_status != "CONFIRMED"
+            ):
+                raise ContextValidationError("invalid internal Owner DecisionRecord write capability")
+        else:
+            if kind == "OWNER_DECISION_RECORD":
+                raise ContextValidationError(
+                    "OWNER_DECISION_RECORD can only be registered from a verified canonical reference"
+                )
+            if trust_level != "UNVERIFIED" or confirmation_status != "UNCONFIRMED":
+                raise ContextValidationError(
+                    "ordinary writes cannot assert trust_level or confirmation_status"
+                )
         if value is not _MISSING and normalized_value is not _MISSING:
             if _canonical(value) != _canonical(normalized_value):
                 raise ContextValidationError("value and normalized_value disagree")
@@ -411,14 +544,9 @@ class ScientificContextStore:
                     "source_sha256 disagrees with its explicit dependency fingerprint"
                 )
             deps[source_dependency_key] = digest
-        actor_id, actor_trust = self._actor()
-        if kind == "USER_ANSWER":
-            # The ordinary answer API cannot self-assert identity, confirmation, or trust.
-            trust = actor_trust
-            confirmation = "UNCONFIRMED"
-        else:
-            trust = _token(trust_level or "UNVERIFIED", "trust_level")
-            confirmation = _token(confirmation_status, "confirmation_status")
+        actor_id, _ = self._actor()
+        trust = _token(trust_level, "trust_level")
+        confirmation = _token(confirmation_status, "confirmation_status")
         if generated_by is not None:
             generated_by = _text(generated_by, "generated_by")
         if stage is not None:
@@ -439,6 +567,29 @@ class ScientificContextStore:
                 )
             if old_record["lifecycle_state"] == "SUPERSEDED":
                 raise ContextValidationError("cannot revise a record that is already superseded")
+            protected_values = {
+                "source_kind": kind,
+                "source_ref": source,
+                "source_refs": refs,
+                "source_sha256": digest,
+                "locator": normalized_locator,
+                "source_metadata": metadata,
+                "trust_level": trust,
+                "confirmation_status": confirmation,
+                "dependencies": deps,
+                "created_by": actor_id,
+                "generated_by": generated_by,
+                "stage": stage,
+            }
+            protected_changed = [
+                key for key, attempted in protected_values.items()
+                if _canonical(old_record.get(key)) != _canonical(attempted)
+            ]
+            if protected_changed:
+                raise ContextValidationError(
+                    "a revision cannot change provenance or trust fields: "
+                    + ", ".join(protected_changed)
+                )
             version = int(old_record["version"]) + 1
         else:
             version = 1
@@ -535,6 +686,75 @@ class ScientificContextStore:
                 )
         return self._load_record(payload["record_id"])
 
+    def record_owner_decision_reference(
+        self,
+        *,
+        project_id: str,
+        project_run_id: str,
+        target_id: str,
+        decision_record_id: str,
+    ) -> ContextRecord:
+        """Persist only a digest-pinned reference to an active canonical Owner record."""
+        if self._owner_decision_resolver is None:
+            raise ContextValidationError(
+                "ProjectLifecycle Owner DecisionRecord resolver is unavailable"
+            )
+        project, run, target = self._validate_scope(
+            project_id, project_run_id, target_id
+        )
+        if run is None or target is None:
+            raise ContextValidationError(
+                "Owner DecisionRecord references require exact Project, Run, and target scope"
+            )
+        normalized_id = _text(decision_record_id, "decision_record_id")
+        try:
+            canonical = self._owner_decision_resolver.owner_scientific_decision_record(
+                normalized_id
+            )
+        except Exception as exc:
+            raise ContextValidationError(
+                "canonical Owner DecisionRecord is missing or failed integrity verification"
+            ) from exc
+        if canonical.get("status") != "APPROVED":
+            raise ContextValidationError(
+                f"canonical Owner DecisionRecord is not active: {canonical.get('status')!r}"
+            )
+        digest = _sha256(
+            canonical.get("record_sha256"),
+            "Owner DecisionRecord SHA-256",
+            optional=False,
+        )
+        if (
+            canonical.get("decision_record_id") != normalized_id
+            or canonical.get("project_id") != project
+            or canonical.get("project_run_id") != run
+            or canonical.get("target_id") != target
+            or not isinstance(canonical.get("record"), Mapping)
+            or canonical["record"].get("record_sha256") != digest
+        ):
+            raise ContextValidationError(
+                "canonical Owner DecisionRecord does not match the requested exact scope or digest"
+            )
+        reference = {
+            "decision_record_id": normalized_id,
+            "record_sha256": digest,
+        }
+        return self._add_record(
+            project_id=project,
+            project_run_id=run,
+            target_id=target,
+            field_path=self._validate_field_path(canonical.get("field_path")),
+            value=reference,
+            source_kind="OWNER_DECISION_RECORD",
+            source_ref=f"ProjectLifecycle.OwnerDecisionRecord:{normalized_id}",
+            source_refs=[reference],
+            source_sha256=digest,
+            dependencies={"owner_decision_record_sha256": digest},
+            trust_level="OWNER_DECISION_VERIFIED",
+            confirmation_status="CONFIRMED",
+            _capability=_OWNER_DECISION_WRITE_CAPABILITY,
+        )
+
     def record_user_answer(
         self,
         *,
@@ -576,7 +796,6 @@ class ScientificContextStore:
             source_refs=source_refs,
             source_metadata=metadata,
             dependencies=deps,
-            confirmation_status="UNCONFIRMED",
         )
 
     def _load_record(self, record_id: str) -> ContextRecord:
@@ -614,6 +833,7 @@ class ScientificContextStore:
                 f"record {record_id} indexed columns disagree with its canonical payload"
             )
         payload["record_sha256"] = supplied_digest
+        self._verify_record_trust_contract(payload)
         payload["lifecycle_state"] = self._lifecycle_state(record_id)
         return payload
 
@@ -831,9 +1051,6 @@ class ScientificContextStore:
     def revise_record(self, record_id: str, **changes: Any) -> ContextRecord:
         allowed = {
             "value", "normalized_value", "original_answer", "unit", "data_type",
-            "source_kind", "source_ref", "source_refs", "source_sha256", "locator",
-            "source_metadata", "trust_level", "confirmation_status", "generated_by",
-            "stage", "dependencies", "dependency_summary",
         }
         unknown = set(changes) - allowed
         if unknown:
@@ -843,9 +1060,13 @@ class ScientificContextStore:
         old = self._load_record(_text(record_id, "record_id"))
         if old["lifecycle_state"] == "SUPERSEDED":
             raise ContextValidationError("cannot revise a record that is already superseded")
-        if old["lifecycle_state"] == "STALE" and "dependencies" not in changes:
+        if old["source_kind"] == "OWNER_DECISION_RECORD":
             raise ContextValidationError(
-                "a stale record revision must explicitly bind its current dependencies"
+                "canonical Owner DecisionRecord references are immutable; create a new verified reference"
+            )
+        if old["lifecycle_state"] == "STALE":
+            raise ContextValidationError(
+                "revalidate the record through the dependency verifier before revising its content"
             )
         if "value" in changes and "normalized_value" in changes:
             raise ContextValidationError("supply value or normalized_value, not both")
@@ -855,8 +1076,7 @@ class ScientificContextStore:
                 "project_id", "project_run_id", "target_id", "field_path",
                 "original_answer", "unit", "data_type", "source_kind", "source_ref",
                 "source_refs", "source_sha256", "locator", "source_metadata",
-                "trust_level", "confirmation_status", "generated_by", "stage",
-                "dependencies", "dependency_summary",
+                "generated_by", "stage", "dependencies", "dependency_summary",
             )
         }
         payload["value"] = old["value"]
