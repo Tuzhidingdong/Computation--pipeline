@@ -198,7 +198,7 @@ def test_selected_synthetic_builder_is_invoked_and_output_is_independently_read_
 
     def registrar(artifact, validation_report, run_binding):
         observed_registration.update({
-            "artifact_sha256": artifact.sha256,
+            "artifact_sha256": artifact["sha256"],
             "validation": dict(validation_report),
             "run_binding": dict(run_binding),
         })
@@ -206,10 +206,7 @@ def test_selected_synthetic_builder_is_invoked_and_output_is_independently_read_
             "object_type": "DataAnalysisArtifact",
             "object_id": "ART-SYNTHETIC-255",
             "schema_version": "1.0.0",
-            "sha256": artifact.sha256,
-            "project_id": run_binding["project_id"],
-            "project_run_id": run_binding["project_run_id"],
-            "target_id": run_binding["target_id"],
+            "sha256": artifact["sha256"],
         }
 
     result = execute_model_recipe(
@@ -233,11 +230,14 @@ def test_selected_synthetic_builder_is_invoked_and_output_is_independently_read_
     assert candidate["validation"]["independent_report"]["validator_id"] == "structure_builder_runtime.ase_readback"
     assert candidate["data_analysis_artifact_ref"]["object_id"] == "ART-SYNTHETIC-255"
     assert observed_registration["artifact_sha256"] == candidate["sha256"]
-    assert observed_registration["run_binding"] == {
-        "project_id": "synthetic-project",
-        "project_run_id": "synthetic-run-255",
-        "target_id": "synthetic-target-255",
-    }
+    assert observed_registration["run_binding"]["schema_version"] == "structure_binding/1.0.0"
+    assert observed_registration["run_binding"]["binding_status"] == "BOUND_TO_EXACT_RUN_TARGET"
+    assert observed_registration["run_binding"]["project_id"] == "synthetic-project"
+    assert observed_registration["run_binding"]["project_run_id"] == "synthetic-run-255"
+    assert observed_registration["run_binding"]["target_id"] == "synthetic-target-255"
+    assert observed_registration["validation"]["schema_version"] == "structure_validation_report/1.0.0"
+    assert observed_registration["validation"]["artifact_sha256"] == candidate["sha256"]
+    assert observed_registration["validation"]["derived_structure_sha256"] != candidate["sha256"]
     assert result["provenance"]["scientific_boundary"].find("not") >= 0
 
 
@@ -341,7 +341,7 @@ def test_builder_output_sha_lie_fails_closed(tmp_path):
     assert not list(output.rglob("candidate-records/*.extxyz"))
 
 
-def test_registrar_wrong_run_or_target_binding_fails_closed(tmp_path):
+def test_registrar_object_ref_with_wrong_source_sha_fails_closed(tmp_path):
     registry = _registry()
     descriptor = registry.descriptors("BUILDER")[0]
     recipe = _valid_recipe(descriptor)
@@ -351,10 +351,7 @@ def test_registrar_wrong_run_or_target_binding_fails_closed(tmp_path):
             "object_type": "DataAnalysisArtifact",
             "object_id": "ART-WRONG-BINDING",
             "schema_version": "1.0.0",
-            "sha256": artifact.sha256,
-            "project_id": run_binding["project_id"],
-            "project_run_id": "different-run",
-            "target_id": "different-target",
+            "sha256": "0" * 64,
         }
 
     result = execute_model_recipe(
@@ -503,6 +500,9 @@ def test_real_cu13_plugin_is_invoked_only_through_its_exact_registered_scope(tmp
         "schema_version": "1.0.0",
         "recipe_id": "synthetic-cu13-model-recipe-255",
         "model_type": "FINITE_CLUSTER",
+        "project_id": "synthetic-project-cu13",
+        "project_run_id": run_id,
+        "target_id": target_id,
         "composition": {"Cu": 13},
         "target_definition": {
             "scientific_role": "Synthetic runtime integration regression only.",
@@ -537,14 +537,21 @@ def test_real_cu13_plugin_is_invoked_only_through_its_exact_registered_scope(tmp
     )
 
     artifact = outcome["artifact"]
-    assert artifact.plugin_id == "cu13_icosahedron_cartesian_seed"
-    assert artifact.capability_id == "structure.builder.cu13_icosahedron_cartesian_seed"
-    assert artifact.capability_version == "1.0.0"
-    assert artifact.composition == (("Cu", 13),)
-    assert artifact.atom_count == 13
-    assert artifact.format_id == "extxyz"
-    assert hashlib.sha256(Path(artifact.path).read_bytes()).hexdigest() == artifact.sha256
+    assert outcome["descriptor"]["plugin_id"] == "cu13_icosahedron_cartesian_seed"
+    assert outcome["descriptor"]["capability_id"] == "structure.builder.cu13_icosahedron_cartesian_seed"
+    assert artifact["source_type"] == "PIPELINE_GENERATED"
+    assert artifact["format"] == "extxyz"
+    assert outcome["validation_report"]["composition"] == {"Cu": 13}
+    assert outcome["validation_report"]["atom_count"] == 13
+    assert hashlib.sha256(Path(outcome["builder_output_path"]).read_bytes()).hexdigest() == artifact["sha256"]
+    assert outcome["binding"]["project_run_id"] == run_id
+    assert outcome["binding"]["target_id"] == target_id
+    assert outcome["validation_report"]["schema_version"] == "structure_validation_report/1.0.0"
+    assert outcome["validation_report"]["builder_provenance"]["plugin_id"] == "cu13_icosahedron_cartesian_seed"
     assert outcome["validation_report"]["status"] == "PASS"
+    assert outcome["validation_report"]["project_id"] == "synthetic-project-cu13"
+    assert outcome["validation_report"]["project_run_id"] == run_id
+    assert outcome["validation_report"]["target_id"] == target_id
     assert outcome["builder_result"]["provenance"]["project_run_id"] == run_id
     assert outcome["builder_result"]["provenance"]["scientific_approval"] is False
 
@@ -606,3 +613,81 @@ def test_typed_dag_operation_runner_uses_the_same_pinned_registry_dispatch(tmp_p
         Path(output["path"]).read_bytes()
     ).hexdigest()
     assert handoffs["typed-dag-synthetic-builder"]["validation_report"]["status"] == "PASS"
+
+
+def test_typed_dag_registers_builder_custody_report_not_the_public_validator_report(tmp_path):
+    from pipeline_contracts.scientific_planning.model_recipe_dag_dispatch import (
+        _public_validator_runner,
+        _registry_operation_runner,
+    )
+
+    registry = _registry()
+    descriptor = registry.descriptors("BUILDER")[0]
+    recipe = _valid_recipe(descriptor)
+    handoffs = {}
+    attempt_root = tmp_path / "typed-dag-registration"
+    operation_runner = _registry_operation_runner(
+        registry=None,
+        model_recipe=recipe,
+        calculator_bindings=None,
+        structure_plugin_registry=registry,
+        handoffs=handoffs,
+    )
+    step_id = "typed-dag-registrar-contract"
+    step = {
+        "step_id": step_id,
+        "parameters": {
+            "geometry_type": "synthetic_pair",
+            "bond_distance_angstrom": 2.1,
+        },
+        "builder_capability_ref": recipe["construction_steps"][0]["builder_capability_ref"],
+        "parameter_sources": [],
+        "output_bindings": [{
+            "output_name": "candidate_structure",
+            "data_type": "structure_candidate",
+            "format_id": "extxyz",
+            "schema_version": "1.0.0",
+            "provenance_requirements": ["builder_structure_sha256", "independent_readback_status"],
+        }],
+    }
+    operation_runner(step, resolved_inputs={}, attempt_root=attempt_root)
+    observed = {}
+
+    def registrar(artifact, validation_report, run_binding):
+        observed["artifact"] = dict(artifact)
+        observed["validation_report"] = dict(validation_report)
+        observed["binding"] = dict(run_binding)
+        return {
+            "object_type": "DataAnalysisArtifact",
+            "object_id": "ART-TYPED-DAG-255",
+            "schema_version": "1.0.0",
+            "sha256": artifact["sha256"],
+        }
+
+    class Validators:
+        def validate_candidate_geometry(self, request, *, output_dir):
+            return {
+                "schema_version": "candidate_geometry_report/1.0.0",
+                "status": "PASS",
+                "validator_id": "issue115_public_validator",
+            }
+
+    validator_runner = _public_validator_runner(
+        Validators(),
+        model_recipe=recipe,
+        structure_artifact_registrar=registrar,
+        handoffs=handoffs,
+    )
+    validator_output = validator_runner(
+        {"validator_operation_id": "validate_candidate_geometry"},
+        {"path": "candidate.extxyz", "sha256": "c" * 64,
+         "provenance": {"step_id": step_id}},
+        attempt_root / "validator",
+    )
+
+    assert validator_output["status"] == "PASS"
+    assert validator_output["data_analysis_artifact_ref"]["object_id"] == "ART-TYPED-DAG-255"
+    assert observed["validation_report"]["schema_version"] == "structure_validation_report/1.0.0"
+    assert observed["validation_report"]["validator_id"] == "structure_builder_runtime.ase_readback"
+    assert observed["binding"]["schema_version"] == "structure_binding/1.0.0"
+    assert observed["artifact"]["source_type"] == "PIPELINE_GENERATED"

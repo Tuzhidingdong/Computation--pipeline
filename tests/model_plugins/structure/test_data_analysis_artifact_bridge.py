@@ -19,6 +19,13 @@ from pipeline_contracts.model_plugins.structure.data_analysis_artifact_bridge im
     make_structure_artifact_registrar,
 )
 from pipeline_contracts.model_plugins.structure import intake_validate_and_bind_structure
+from pipeline_contracts.scientific_planning.structure_builder_handoff import (
+    StructureBuilderHandoffError,
+    write_pipeline_generated_structure_handoff,
+)
+from pipeline_contracts.scientific_planning.structure_builder_runtime import (
+    register_structure_artifact,
+)
 
 
 PROJECT = "SYNTHETIC_PROJECT"
@@ -352,3 +359,157 @@ def test_real_pinned_data_analysis_api_registers_and_reads_back_user_and_generat
         assert hashlib.sha256(resolved.read_bytes()).hexdigest() == object_ref["sha256"]
         assert resolved.stat().st_size == handoff["artifact"]["size_bytes"]
         assert object_ref["object_type"] == "DataAnalysisArtifact"
+
+
+def _pipeline_generated_handoff(tmp_path: Path, *, composition=None):
+    from ase import Atoms
+    from ase.io import write
+
+    source = tmp_path / "registered-builder-output.extxyz"
+    atoms = Atoms(
+        symbols=["Co", "Ni"],
+        positions=[[0.0, 0.0, 0.0], [2.1, 0.0, 0.0]],
+        cell=[10.0, 10.0, 10.0],
+        pbc=False,
+    )
+    write(str(source), atoms, format="extxyz")
+    custody = tmp_path / "pipeline-structure-custody"
+    handoff = write_pipeline_generated_structure_handoff(
+        source,
+        custody_root=custody,
+        project_id=PROJECT,
+        project_run_id=RUN,
+        target_id=TARGET,
+        format_id="extxyz",
+        expected_composition=composition or {"Co": 1, "Ni": 1},
+        recipe_id="synthetic-builder-recipe",
+        step_id="synthetic-builder-step",
+        builder_provenance={
+            "plugin_id": "synthetic_registered_builder",
+            "capability_id": "structure.builder.synthetic",
+            "capability_version": "1.0.0",
+            "implementation_sha256": "a" * 64,
+            "parameter_schema_sha256": "b" * 64,
+        },
+    )
+    return source, custody, handoff
+
+
+def test_builder_runtime_emits_full_immutable_handoff_and_registers_exact_original_bytes(tmp_path):
+    source, custody, handoff = _pipeline_generated_handoff(tmp_path)
+    artifact = handoff["artifact"]
+    report = handoff["validation_report"]
+    binding = handoff["binding"]
+
+    assert artifact["schema_version"] == "structure_artifact/1.0.0"
+    assert artifact["source_type"] == "PIPELINE_GENERATED"
+    assert artifact["project_id"] == PROJECT
+    assert artifact["project_run_id"] == RUN
+    assert artifact["target_id"] == TARGET
+    assert artifact["sha256"] == _sha_bytes(source.read_bytes())
+    assert (custody / artifact["custody_path"]).read_bytes() == source.read_bytes()
+    assert report["schema_version"] == "structure_validation_report/1.0.0"
+    assert report["status"] == "PASS"
+    assert report["validator_id"] == "structure_builder_runtime.ase_readback"
+    assert report["artifact_sha256"] == artifact["sha256"]
+    assert report["derived_structure_sha256"] == _sha_bytes(
+        (custody / report["derived_structure_path"]).read_bytes()
+    )
+    assert report["derived_structure_sha256"] != artifact["sha256"]
+    assert report["structure_fingerprint_sha256"] != artifact["sha256"]
+    assert report["builder_provenance"]["plugin_id"] == "synthetic_registered_builder"
+    assert binding["schema_version"] == "structure_binding/1.0.0"
+    assert binding["binding_status"] == "BOUND_TO_EXACT_RUN_TARGET"
+    assert binding["artifact_sha256"] == artifact["sha256"]
+    assert binding["validation_report_sha256"] == report["report_sha256"]
+    assert binding["derived_structure_sha256"] == report["derived_structure_sha256"]
+
+    api = FakeDataAnalysisAPI()
+    registrar = _registrar(tmp_path, custody, api)
+    object_ref = register_structure_artifact(
+        registrar, artifact, report, binding, custody_root=custody
+    )
+    assert set(object_ref) == {"object_type", "object_id", "schema_version", "sha256"}
+    assert object_ref["object_type"] == "DataAnalysisArtifact"
+    assert object_ref["sha256"] == artifact["sha256"]
+    record = api.read_artifact_record(tmp_path / "data-analysis-project", object_ref["object_id"])
+    stored = api.resolve_artifact_path(tmp_path / "data-analysis-project", object_ref["object_id"])
+    assert record["source_class"] == "computational_output"
+    assert stored.read_bytes() == source.read_bytes()
+    assert _sha_bytes(stored.read_bytes()) == artifact["sha256"]
+    assert api.register_calls == 1
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    ["original_bytes", "missing_artifact_field", "stale_report", "wrong_run", "wrong_target", "mapping_bytes"],
+)
+def test_builder_handoff_rejects_tampering_stale_report_and_wrong_run_target_before_registration(tmp_path, tamper):
+    _, custody, handoff = _pipeline_generated_handoff(tmp_path)
+    artifact = dict(handoff["artifact"])
+    report = dict(handoff["validation_report"])
+    binding = dict(handoff["binding"])
+    if tamper == "original_bytes":
+        raw = custody / artifact["custody_path"]
+        raw.write_bytes(raw.read_bytes() + b"tampered")
+    elif tamper == "missing_artifact_field":
+        artifact.pop("artifact_record_path")
+    elif tamper == "stale_report":
+        report["report_sha256"] = "0" * 64
+    elif tamper == "wrong_run":
+        binding["project_run_id"] = "OTHER_RUN"
+    elif tamper == "wrong_target":
+        binding["target_id"] = "OTHER_TARGET"
+    elif tamper == "mapping_bytes":
+        mapping = custody / report["derived_structure_path"]
+        mapping.write_bytes(mapping.read_bytes() + b"tampered")
+
+    api = FakeDataAnalysisAPI()
+    registrar = _registrar(tmp_path, custody, api)
+    with pytest.raises((StructureArtifactBridgeError, StructureBuilderHandoffError, ValueError, OSError)):
+        register_structure_artifact(
+            registrar, artifact, report, binding, custody_root=custody
+        )
+    assert api.register_calls == 0
+
+
+def test_builder_handoff_rejects_noncanonical_or_mismatched_object_ref(tmp_path):
+    _, custody, handoff = _pipeline_generated_handoff(tmp_path)
+
+    def mismatched_registrar(artifact, report, binding):
+        return {
+            "object_type": "DataAnalysisArtifact",
+            "object_id": "ART-WRONG-SHA",
+            "schema_version": "1.0.0",
+            "sha256": "0" * 64,
+        }
+
+    with pytest.raises(ValueError, match="ObjectRef"):
+        register_structure_artifact(
+            mismatched_registrar,
+            handoff["artifact"],
+            handoff["validation_report"],
+            handoff["binding"],
+            custody_root=custody,
+        )
+
+
+def test_user_supplied_structure_still_uses_same_registrar_contract_with_zero_builder_calls(tmp_path):
+    custody, handoff = _fixture(tmp_path, "salt.xyz")
+    assert handoff["route"] == "USER_SUPPLIED_STRUCTURE_IMPORT"
+    assert handoff["builder_invocations"] == 0
+    api = FakeDataAnalysisAPI()
+    registrar = _registrar(tmp_path, custody, api)
+    object_ref = register_structure_artifact(
+        registrar,
+        handoff["artifact"],
+        handoff["validation_report"],
+        handoff["binding"],
+        custody_root=custody,
+    )
+    record = api.read_artifact_record(tmp_path / "data-analysis-project", object_ref["object_id"])
+    assert object_ref["sha256"] == handoff["artifact"]["sha256"]
+    assert record["source_class"] == "other"
+    assert api.register_calls == 1
+
+

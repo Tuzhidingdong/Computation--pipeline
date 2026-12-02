@@ -1120,6 +1120,10 @@ def execute_model_recipe(
                     invoke_registered_structure_builder,
                     register_structure_artifact,
                 )
+                selected_custody_root = (
+                    getattr(structure_artifact_registrar, "custody_root", None)
+                    if structure_artifact_registrar is not None else None
+                ) or (root / "structure-custody")
                 outcome = invoke_registered_structure_builder(
                     model_recipe,
                     {
@@ -1129,9 +1133,12 @@ def execute_model_recipe(
                     },
                     output_dir=step_dir,
                     registry=structure_plugin_registry,
+                    custody_root=selected_custody_root,
                 )
                 artifact = outcome["artifact"]
                 validation_report = outcome["validation_report"]
+                run_target_binding = outcome["binding"]
+                descriptor = outcome["descriptor"]
                 source_records = _source_artifacts(
                     model_recipe.get("input_artifact_refs", []),
                     model_recipe.get("source_artifact_refs", []),
@@ -1143,28 +1150,31 @@ def execute_model_recipe(
                         structure_artifact_registrar,
                         artifact,
                         validation_report,
-                        {
-                            "project_id": model_recipe.get("project_id"),
-                            "project_run_id": model_recipe.get("project_run_id"),
-                            "target_id": model_recipe.get("target_id"),
-                        },
+                        run_target_binding,
+                        custody_root=outcome["custody_root"],
                     )
+                builder_provenance = validation_report["builder_provenance"]
                 candidate = {
                     "candidate_id": f"{step['step_id']}-candidate-001",
                     "step_id": step["step_id"],
                     "inputs": _jsonable(step.get("inputs", [])),
                     "expected_artifacts": _jsonable(step.get("expected_artifacts", [])),
                     "recipe_sha256": recipe_sha256,
-                    "path": artifact.path,
-                    "format_id": artifact.format_id,
-                    "sha256": artifact.sha256,
-                    "size_bytes": artifact.size_bytes,
-                    "atom_count": artifact.atom_count,
-                    "composition": dict(artifact.composition),
-                    "builder_id": artifact.plugin_id,
-                    "builder_version": artifact.capability_version,
-                    "implementation_sha256": artifact.implementation_sha256,
+                    "path": outcome["builder_output_path"],
+                    "format_id": artifact["format"],
+                    "sha256": artifact["sha256"],
+                    "size_bytes": artifact["size_bytes"],
+                    "atom_count": validation_report["atom_count"],
+                    "composition": validation_report["composition"],
+                    "builder_id": descriptor["plugin_id"],
+                    "builder_version": descriptor["capability_version"],
+                    "implementation_sha256": builder_provenance["implementation_sha256"],
                     "builder_capability_ref": _jsonable(outcome["builder_capability_ref"]),
+                    "structure_artifact_id": artifact["artifact_id"],
+                    "structure_validation_report_id": validation_report["report_id"],
+                    "structure_binding_id": run_target_binding["binding_id"],
+                    "derived_structure_sha256": validation_report["derived_structure_sha256"],
+                    "structure_fingerprint_sha256": validation_report["structure_fingerprint_sha256"],
                     "parameters": _jsonable(step["arguments"]),
                     "parameter_sources": _jsonable(step.get("parameter_sources") or []),
                     "source_evidence_refs": _jsonable(model_recipe.get("source_evidence_refs") or []),
@@ -1182,10 +1192,10 @@ def execute_model_recipe(
                     "step_id": step["step_id"],
                     "operation": operation,
                     "operation_id": operation,
-                    "capability": artifact.capability_id,
-                    "builder_id": artifact.plugin_id,
-                    "builder_version": artifact.capability_version,
-                    "implementation_sha256": artifact.implementation_sha256,
+                    "capability": descriptor["capability_id"],
+                    "builder_id": descriptor["plugin_id"],
+                    "builder_version": descriptor["capability_version"],
+                    "implementation_sha256": builder_provenance["implementation_sha256"],
                     "parameter_schema_sha256": outcome["builder_capability_ref"]["parameter_schema_sha256"],
                     "candidate_count": 1,
                     "parameters": _jsonable(step["arguments"]),
@@ -1193,6 +1203,8 @@ def execute_model_recipe(
                     "source_evidence_refs": _jsonable(model_recipe.get("source_evidence_refs") or []),
                     "source_artifacts": source_records,
                     "validation": _jsonable(validation_report),
+                    "structure_artifact_id": artifact["artifact_id"],
+                    "structure_binding_id": run_target_binding["binding_id"],
                     "artifact_registration": "REGISTERED_BY_ISSUE_256_CALLBACK" if data_analysis_ref else "DEFERRED_TO_ISSUE_256",
                     "data_analysis_artifact_ref": _jsonable(data_analysis_ref),
                     "status": "PASS",

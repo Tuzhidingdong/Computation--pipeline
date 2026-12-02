@@ -6,7 +6,6 @@ validated, packaged StructurePluginRegistry catalogue.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 import hashlib
 import importlib
 import importlib.util
@@ -21,25 +20,6 @@ from typing import Any, Callable, Mapping, Sequence
 _REF_SCHEMA = "structure_builder_capability_ref/1.0.0"
 _TRUSTED_MODULE_PREFIX = "pipeline_contracts.model_plugins.structure."
 _SAFE_FUNCTION = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-
-
-@dataclass(frozen=True)
-class ImmutableStructureArtifact:
-    """Immutable hand-off value; it is not an Artifact registration record."""
-
-    schema_version: str
-    recipe_id: str
-    step_id: str
-    path: str
-    sha256: str
-    size_bytes: int
-    format_id: str
-    atom_count: int
-    composition: tuple[tuple[str, int], ...]
-    plugin_id: str
-    capability_id: str
-    capability_version: str
-    implementation_sha256: str
 
 
 def _canonical_sha(value: Any) -> str:
@@ -273,6 +253,7 @@ def invoke_registered_structure_builder(
     *,
     output_dir: str | Path,
     registry: Any,
+    custody_root: str | Path | None = None,
 ) -> dict[str, Any]:
     """Invoke the exact pinned registered Builder and preserve its original output bytes."""
     model_type = str(recipe.get("model_type") or "")
@@ -322,7 +303,10 @@ def invoke_registered_structure_builder(
     output_path_value = output_record.get("path")
     if not isinstance(output_path_value, str) or not output_path_value.strip():
         raise ValueError("Builder output_record.path is required")
-    actual_path = Path(output_path_value).expanduser().resolve()
+    declared_output_path = Path(output_path_value).expanduser()
+    if target.is_symlink() or declared_output_path.is_symlink():
+        raise ValueError("Builder output path must not be a symlink")
+    actual_path = declared_output_path.resolve()
     try:
         actual_path.relative_to(root)
     except ValueError as exc:
@@ -344,59 +328,118 @@ def invoke_registered_structure_builder(
     declared_size = output_record.get("size_bytes")
     if isinstance(declared_size, bool) or not isinstance(declared_size, int) or declared_size != actual_path.stat().st_size:
         raise ValueError("Builder output_record.size_bytes does not match the exact output bytes")
-    validation = _readback(actual_path, composition)
+    independent_readback = _readback(actual_path, composition)
     plugin_validation = result.get("validation")
     if isinstance(plugin_validation, Mapping) and str(plugin_validation.get("status") or "").upper() in {"FAIL", "FAILED", "ERROR"}:
         raise ValueError("registered Builder's own validation report indicates failure")
-    size = actual_path.stat().st_size
-    artifact = ImmutableStructureArtifact(
-        schema_version="immutable_structure_artifact_handoff/1.0.0",
+    from .structure_builder_handoff import write_pipeline_generated_structure_handoff
+    handoff = write_pipeline_generated_structure_handoff(
+        actual_path,
+        custody_root=custody_root or (root / "structure-custody"),
+        project_id=recipe.get("project_id"),
+        project_run_id=recipe.get("project_run_id"),
+        target_id=recipe.get("target_id"),
+        format_id=returned_format,
+        expected_composition=composition,
         recipe_id=str(recipe.get("recipe_id") or ""),
         step_id=str(step.get("step_id") or ""),
-        path=str(actual_path),
-        sha256=actual_sha,
-        size_bytes=size,
-        format_id=returned_format,
-        atom_count=validation["atom_count"],
-        composition=tuple(sorted(validation["composition"].items())),
-        plugin_id=str(descriptor["plugin_id"]),
-        capability_id=str(descriptor["capability_id"]),
-        capability_version=str(descriptor["capability_version"]),
-        implementation_sha256=implementation_sha,
+        builder_provenance={
+            "plugin_id": str(descriptor["plugin_id"]),
+            "capability_id": str(descriptor["capability_id"]),
+            "capability_version": str(descriptor["capability_version"]),
+            "implementation_sha256": implementation_sha,
+            "parameter_schema_sha256": pin["parameter_schema_sha256"],
+        },
     )
     return {
-        "artifact": artifact,
-        "validation_report": validation,
+        **handoff,
+        "builder_output_path": str(actual_path),
         "builder_result": dict(result),
         "builder_capability_ref": pin,
         "descriptor": dict(descriptor),
+        "independent_readback": independent_readback,
     }
 
 
 def register_structure_artifact(
     registrar: Callable[..., Mapping[str, Any]],
-    artifact: ImmutableStructureArtifact,
+    artifact: Mapping[str, Any],
     validation_report: Mapping[str, Any],
     run_binding: Mapping[str, Any],
+    *,
+    custody_root: str | Path,
 ) -> dict[str, Any]:
-    """Call the downstream #256 registrar contract; never fabricate an ObjectRef here."""
+    """Invoke the public #256 registrar with the immutable three-Mapping contract."""
     if not callable(registrar):
         raise TypeError("structure_artifact_registrar must be callable")
-    project_run_id = run_binding.get("project_run_id")
-    target_id = run_binding.get("target_id")
-    if not isinstance(project_run_id, str) or not project_run_id.strip():
-        raise ValueError("Artifact registration requires the exact Project Run binding")
-    if not isinstance(target_id, str) or not target_id.strip():
-        raise ValueError("Artifact registration requires the exact target binding")
-    reference = registrar(artifact, dict(validation_report), dict(run_binding))
-    if not isinstance(reference, Mapping):
-        raise TypeError("#256 registrar must return a canonical DataAnalysisArtifact ObjectRef Mapping")
-    required = ("object_type", "object_id", "schema_version", "sha256")
-    if any(not isinstance(reference.get(key), str) or not reference.get(key).strip() for key in required):
-        raise ValueError("#256 registrar returned an incomplete DataAnalysisArtifact ObjectRef")
-    if reference["object_type"] != "DataAnalysisArtifact" or reference["sha256"].lower() != artifact.sha256:
-        raise ValueError("#256 registrar ObjectRef must identify the exact validated StructureArtifact bytes")
-    for binding_key in ("project_id", "project_run_id", "target_id"):
-        if binding_key in reference and reference[binding_key] != run_binding.get(binding_key):
-            raise ValueError(f"#256 registrar ObjectRef {binding_key} does not match the exact ModelRecipe Run/target binding")
+    if not all(isinstance(value, Mapping) for value in (artifact, validation_report, run_binding)):
+        raise TypeError("#256 requires StructureArtifact, validation report and Run/target binding Mappings")
+    from .structure_builder_handoff import verify_structure_builder_handoff
+    expected_scope = {
+        "project_id": artifact.get("project_id"),
+        "project_run_id": artifact.get("project_run_id"),
+        "target_id": artifact.get("target_id"),
+    }
+    verified = verify_structure_builder_handoff(
+        artifact, validation_report, run_binding,
+        custody_root=custody_root, expected_scope=expected_scope,
+    )
+    details_method = getattr(registrar, "register_with_provenance", None)
+    if callable(details_method):
+        details = details_method(
+            verified["artifact"], verified["validation_report"], verified["binding"]
+        )
+        if not isinstance(details, Mapping):
+            raise TypeError("#256 register_with_provenance must return a Mapping")
+        reference = details.get("object_ref")
+        provenance = details.get("provenance")
+        expected_provenance = {
+            **verified["scope"],
+            "source_type": verified["artifact"]["source_type"],
+            "structure_artifact_id": verified["artifact"]["artifact_id"],
+            "source_sha256": verified["artifact"]["sha256"],
+            "validation_report_id": verified["validation_report"]["report_id"],
+            "validation_report_sha256": verified["validation_report"]["report_sha256"],
+            "binding_id": verified["binding"]["binding_id"],
+            "binding_sha256": verified["binding"]["binding_sha256"],
+            "derived_structure_sha256": verified["validation_report"]["derived_structure_sha256"],
+            "structure_fingerprint_sha256": verified["validation_report"]["structure_fingerprint_sha256"],
+        }
+        if not isinstance(provenance, Mapping) or any(
+            provenance.get(key) != value for key, value in expected_provenance.items()
+        ):
+            raise ValueError("#256 registrar provenance does not preserve the exact custody/report/Run identity")
+    else:
+        details = None
+        reference = registrar(
+            verified["artifact"], verified["validation_report"], verified["binding"]
+        )
+    required = {"object_type", "object_id", "schema_version", "sha256"}
+    if not isinstance(reference, Mapping) or set(reference) != required:
+        raise ValueError("#256 registrar must return exactly the canonical four-field DataAnalysisArtifact ObjectRef")
+    if (
+        reference.get("object_type") != "DataAnalysisArtifact"
+        or not isinstance(reference.get("object_id"), str) or not reference["object_id"].strip()
+        or not isinstance(reference.get("schema_version"), str) or not reference["schema_version"].strip()
+        or reference.get("sha256") != verified["artifact"]["sha256"]
+    ):
+        raise ValueError("#256 registrar ObjectRef does not identify the exact original StructureArtifact bytes")
+    # The #256 callable already performs this resolver read-back. Recheck the exposed
+    # public API when available; this validates only and never registers a second copy.
+    api = getattr(registrar, "data_analysis_api", None)
+    project_root = getattr(registrar, "data_analysis_project_root", None)
+    if api is not None and project_root is not None:
+        record = api.read_artifact_record(project_root, reference["object_id"])
+        path = Path(api.resolve_artifact_path(project_root, reference["object_id"])).expanduser().resolve(strict=True)
+        path.relative_to(Path(project_root).expanduser().resolve(strict=True))
+        if (
+            not isinstance(record, Mapping)
+            or record.get("artifact_id") != reference["object_id"]
+            or record.get("sha256") != verified["artifact"]["sha256"]
+            or record.get("size_bytes") != verified["artifact"]["size_bytes"]
+            or not path.is_file()
+            or path.stat().st_size != verified["artifact"]["size_bytes"]
+            or hashlib.sha256(path.read_bytes()).hexdigest() != verified["artifact"]["sha256"]
+        ):
+            raise ValueError("#256 canonical ObjectRef failed independent Data_analysis record/byte read-back")
     return dict(reference)
