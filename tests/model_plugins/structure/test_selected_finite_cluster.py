@@ -223,7 +223,7 @@ def test_registry_selects_only_the_two_ci_verified_finite_cluster_scopes():
         assert descriptor["integration_status"] == "VERIFIED_FOR_SCOPE"
         assert descriptor["execution_status"] == "AVAILABLE"
         assert descriptor["output_contract"][0]["validator_status"] == "VERIFIED"
-        assert descriptor["platforms"] == ["linux"]
+        assert descriptor["platforms"] == ["linux", "win32"]
 
     for kwargs in (
         {"elements": ["Cu"], "geometry": "icosahedron", "composition": {"Cu": 13}},
@@ -241,6 +241,27 @@ def test_registry_selects_only_the_two_ci_verified_finite_cluster_scopes():
         {"elements": ["Cu"], "geometry": "icosahedron"},
     ):
         result = MODEL_PLUGIN_REGISTRY.query_operations("FINITE_CLUSTER", platform="linux", **kwargs)
+        selected = [x["operation_id"] for x in result["selected"]]
+        assert "build_selected_finite_cluster_candidate" not in selected
+        assert VALIDATOR_OPERATION_ID not in selected
+
+    # Native Windows dispatch must select the same narrowly verified operations.
+    for kwargs in (
+        {"elements": ["Cu"], "geometry": "icosahedron", "composition": {"Cu": 13}},
+        {"elements": ["Au"], "geometry": "cuboctahedron", "composition": {"Au": 13}},
+    ):
+        result = MODEL_PLUGIN_REGISTRY.query_operations("FINITE_CLUSTER", platform="win32", **kwargs)
+        selected = [x["operation_id"] for x in result["selected"]]
+        assert "build_selected_finite_cluster_candidate" in selected
+        assert VALIDATOR_OPERATION_ID in selected
+
+    for kwargs in (
+        {"elements": ["Ni"], "geometry": "icosahedron", "composition": {"Ni": 13}},
+        {"elements": ["Cu"], "geometry": "decahedron", "composition": {"Cu": 13}},
+        {"elements": ["Cu"], "geometry": "icosahedron", "composition": {"Cu": 55}},
+        {"elements": ["Cu"], "geometry": "icosahedron"},
+    ):
+        result = MODEL_PLUGIN_REGISTRY.query_operations("FINITE_CLUSTER", platform="win32", **kwargs)
         selected = [x["operation_id"] for x in result["selected"]]
         assert "build_selected_finite_cluster_candidate" not in selected
         assert VALIDATOR_OPERATION_ID not in selected
