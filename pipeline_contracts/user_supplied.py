@@ -1773,6 +1773,17 @@ class UserSuppliedPackage:
                       "authorization_digest": authorization["authorization_digest"],
                       "dependencies": [
                           {
+                              "role": role,
+                              "case_id": str(decks[0]["case_id"]),
+                              "path": str(self.package_path / item["path"]),
+                              "relative_path": item["path"],
+                              "sha256": item["sha256"],
+                              "artifact_id": file_artifact_ids.get(item["path"]),
+                          }
+                          for role, item in first_roles.items()
+                      ],
+                      "case_dependencies": [
+                          {
                               "case_id": case_id,
                               "role": role,
                               "path": str(self.package_path / item["path"]),
