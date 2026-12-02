@@ -201,26 +201,38 @@ def build_user_answer_context(
 ) -> dict[str, Any]:
     """Build the stable Planner mapping from complete, verified Context Records."""
     scope = _input_scope(planning_input, target_id)
+    normalized_records = [deepcopy(dict(record)) for record in records]
     fingerprints: dict[str, Any] = {
         _PARENT_MANIFEST_KEY: scope["parent_manifest_sha256"],
         _PARENT_PLANNING_KEY: scope["parent_planning_input_digest"],
     }
+    # USER_ANSWER rows created by one clarification session share the same
+    # active Run dependencies. Require agreement instead of dropping a changed
+    # fingerprint or selecting the newest record.
+    if normalized_records:
+        first_dependencies = dict(_record_dependencies(normalized_records[0]))
+        for record in normalized_records[1:]:
+            current = dict(_record_dependencies(record))
+            if set(current) != set(first_dependencies):
+                raise UserAnswerContextError("USER_ANSWER records have different dependency fingerprint sets")
+            for key, value in first_dependencies.items():
+                if current.get(key) != value:
+                    raise UserAnswerContextError(
+                        f"USER_ANSWER records disagree on dependency fingerprint {key}"
+                    )
+        for key, value in first_dependencies.items():
+            if key in fingerprints and fingerprints[key] != value:
+                raise UserAnswerContextError(
+                    f"dependency fingerprint {key} conflicts with the active planning pass"
+                )
+            fingerprints[str(key)] = deepcopy(value)
     if dependency_fingerprints is not None:
         if not isinstance(dependency_fingerprints, Mapping):
             raise UserAnswerContextError("dependency_fingerprints must be a Mapping")
-        for key, value in dependency_fingerprints.items():
-            if key in fingerprints and fingerprints[key] != value:
-                raise UserAnswerContextError(f"dependency fingerprint {key} conflicts with the active planning pass")
-            fingerprints[str(key)] = deepcopy(value)
-    normalized_records = [deepcopy(dict(record)) for record in records]
-    if normalized_records and "profile_sha256" not in fingerprints:
-        profile_values = {
-            _record_dependencies(item).get("profile_sha256")
-            for item in normalized_records
-            if _record_dependencies(item).get("profile_sha256") is not None
-        }
-        if len(profile_values) == 1:
-            fingerprints["profile_sha256"] = next(iter(profile_values))
+        if dict(dependency_fingerprints) != fingerprints:
+            raise UserAnswerContextError(
+                "supplied dependency_fingerprints differ from the records' verified dependencies"
+            )
     context = {
         "schema": USER_ANSWER_CONTEXT_SCHEMA,
         "schema_version": USER_ANSWER_CONTEXT_VERSION,
@@ -338,7 +350,10 @@ def create_user_answer_planner_adapter(
                 or summary.get("unit") != record.get("unit")
             ):
                 raise UserAnswerContextError(f"USER_ANSWER summary does not match Store record {record_id!r}")
-            summary_value = summary.get("normalized_value")
+            summary_value = (
+                summary.get("normalized_value")
+                if summary.get("normalized_value") is not None else summary.get("value")
+            )
             stored_value = (
                 record.get("normalized_value")
                 if record.get("normalized_value") is not None else record.get("value")
