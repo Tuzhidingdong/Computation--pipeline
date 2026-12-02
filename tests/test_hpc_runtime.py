@@ -234,10 +234,10 @@ class SkillBackendTests(unittest.TestCase):
             deck=root/"decks"/"M=4.inp"; deck.parent.mkdir()
             deck.write_text("&GLOBAL\\nRUN_TYPE ENERGY\\n&END GLOBAL\\n",encoding="utf-8")
             basis=root/"basis"/"BASIS_MOLOPT"; basis.parent.mkdir()
-            basis.write_text("basis",encoding="utf-8")
+            basis.write_text("same",encoding="utf-8")
             include=root/"includes"/"kind.inc"; include.parent.mkdir()
             include.write_text("&KIND Cu\\n&END KIND\\n",encoding="utf-8")
-            script=root/"job.slurm"; script.write_text("script",encoding="utf-8")
+            script=root/"job.slurm"; script.write_text("same",encoding="utf-8")
             payload={
                 "local_files":[
                     {"path":str(deck),"name":"decks/M=4.inp"},
@@ -255,12 +255,12 @@ class SkillBackendTests(unittest.TestCase):
             import hashlib
             refs=(ArtifactRef("ART-DECK",sha256=hashlib.sha256(deck.read_bytes()).hexdigest()),)
             manifest=HpcTaskManifest("TASK-NESTED",refs,payload=payload)
-            runner.remote_digest="0"*64
+            runner.remote_digest=hashlib.sha256(b"same").hexdigest()
             staged=adapter.stage_inputs(manifest)
-            self.assertIn("/decks/M=4.inp",staged.stage_reference+"/decks/M=4.inp")
+            scp_calls=[" ".join(args) for args,_ in runner.calls if args[0].endswith("scp.exe")]
+            self.assertTrue(any("decks/M=4.inp" in call for call in scp_calls))
             self.assertTrue(any("mkdir -p" in " ".join(args) and "decks" in " ".join(args) and "basis" in " ".join(args)
                                 for args,_ in runner.calls))
-            scp_calls=[" ".join(args) for args,_ in runner.calls if args[0].endswith("scp.exe")]
             self.assertEqual(len(scp_calls),4)
             adapter.attach_task(manifest,staged.stage_reference)
             self.assertEqual(adapter._task_context["TASK-NESTED"]["output_files"]["cp2k_output"],"decks/cp2k.out")
