@@ -19,7 +19,7 @@ Run from the Pipeline checkout with the project's Python environment. Use your r
 ### 1. Import the package
 
 ~~~powershell
-python -m pipeline_contracts.cli user-supplied import --source-root "D:\work\my-calculation" --structure-file "structure.extxyz" --input-file "decks\M=2.inp" --input-file "decks\M=4.inp" --input-file "decks\M=6.inp" --store-root "D:\pipeline-data\user-supplied-packages" --project-id "my-project" --run-id "source-run-001" --imported-by "DOMAIN\user"
+python -m pipeline_contracts.cli user-supplied import --source-root "D:\work\my-calculation" --structure-file "structure.extxyz" --input-file "decks\case-alpha.inp" --input-file "decks\case-beta.inp" --input-file "decks\case-gamma.inp" --store-root "D:\pipeline-data\user-supplied-packages" --project-id "my-project" --run-id "source-run-001" --imported-by "DOMAIN\user"
 ~~~
 
 The import output returns the immutable package_path and package_digest. The --input-file option is repeatable; each selected deck becomes its own independent calculation case. The import does not submit work.
