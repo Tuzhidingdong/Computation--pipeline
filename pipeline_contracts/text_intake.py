@@ -769,6 +769,7 @@ def _process_text_run(
     semantic_path = text_dir / "semantic_intent.json"
     semantic_result = None
     semantic_intent = None
+    model_selection_result = None
     if semantic_path.is_file():
         try:
             semantic_intent = json.loads(semantic_path.read_text(encoding="utf-8"))
@@ -801,22 +802,105 @@ def _process_text_run(
                 "message": "Manifest adapter did not produce the user statement's source-bound EvidenceRef.",
             })
         else:
-            semantic_result = compile_semantic_intent(
-                [{"evidence_ref": dict(user_ref), "excerpt": run["text"]}],
-                intent_request=run["text"], transport=semantic_transport,
-            )
-            blockers.extend(deepcopy(semantic_result.get("blockers") or []))
-            semantic_intent = semantic_result.get("intent")
-            if isinstance(semantic_intent, Mapping):
-                try:
-                    validate_semantic_intent(semantic_intent)
-                    _write_atomic(semantic_path, dict(semantic_intent), immutable=True)
-                except Exception as exc:
-                    semantic_intent = None
-                    blockers.append({
-                        "code": "SEMANTIC_INTENT_PROVENANCE_INVALID",
-                        "message": f"{type(exc).__name__}: compiled SemanticIntent failed exact Run validation.",
-                    })
+            try:
+                from .scientific_planning.semantic_model_selector import (
+                    record_semantic_model_success, resolve_semantic_model,
+                )
+                selected_registry = provider_registry
+                if selected_registry is None and semantic_transport is not None:
+                    selected_registry = _InjectedSemanticProviderRegistry(semantic_transport)
+                resolution = resolve_semantic_model(
+                    provider_registry=selected_registry,
+                    required_capabilities=("text", "json_schema"),
+                    catalog_path=model_catalog_path,
+                    selected_candidate_id=selected_model_candidate_id,
+                )
+            except Exception as exc:
+                resolution = {
+                    "status": "BLOCKED",
+                    "blocker": {
+                        "code": "SEMANTIC_MODEL_SELECTOR_UNAVAILABLE",
+                        "message": f"{type(exc).__name__}: secure SemanticIntent model selection is unavailable.",
+                    },
+                }
+            resolution_status = str(resolution.get("status") or "BLOCKED").upper()
+            if resolution_status == "MODEL_SELECTION_REQUIRED":
+                model_selection_result = {
+                    "status": "MODEL_SELECTION_REQUIRED",
+                    "reason_code": resolution.get("reason_code"),
+                    "message": resolution.get("message"),
+                    "choices": deepcopy(resolution.get("choices") or []),
+                    "unavailable_candidates": deepcopy(resolution.get("unavailable_candidates") or []),
+                    "details": deepcopy(resolution.get("details") or {}),
+                }
+                semantic_result = {
+                    "status": "MODEL_SELECTION_REQUIRED", "intent": None,
+                    "blockers": [], "provider": {}, "details": deepcopy(model_selection_result),
+                }
+            elif resolution_status != "READY":
+                blocker = deepcopy(dict(resolution.get("blocker") or {}))
+                resolution_details = resolution.get("details")
+                provider_diagnostics = (
+                    resolution_details.get("provider_diagnostics")
+                    if isinstance(resolution_details, Mapping) else None
+                )
+                if (
+                    blocker.get("code") == "MODEL_NO_ELIGIBLE_PROVIDER"
+                    and isinstance(provider_diagnostics, Mapping)
+                    and provider_diagnostics.get("code") == "SEMANTIC_PROVIDER_UNAVAILABLE"
+                ):
+                    blocker["code"] = "SEMANTIC_PROVIDER_UNAVAILABLE"
+                    blocker["message"] = (
+                        "No configured SemanticIntent provider is available. Configure a credential-resolvable "
+                        "provider with text and JSON-schema output capability, then retry this same Project Run."
+                    )
+                if not blocker:
+                    blocker = {
+                        "code": "SEMANTIC_MODEL_SELECTION_BLOCKED",
+                        "message": "SemanticIntent model selection did not return a usable provider.",
+                    }
+                blockers.append(blocker)
+                semantic_result = {
+                    "status": "BLOCKED", "intent": None,
+                    "blockers": [blocker], "provider": {},
+                    "details": deepcopy(resolution_details or {}),
+                }
+            else:
+                selected_transport = resolution.get("transport")
+                if not callable(selected_transport):
+                    blocker = {
+                        "code": "SEMANTIC_PROVIDER_TRANSPORT_UNAVAILABLE",
+                        "message": "The selected SemanticIntent model did not provide a callable secure transport.",
+                    }
+                    blockers.append(blocker)
+                    semantic_result = {"status": "BLOCKED", "intent": None, "blockers": [blocker]}
+                else:
+                    semantic_result = compile_semantic_intent(
+                        [{"evidence_ref": dict(user_ref), "excerpt": run["text"]}],
+                        intent_request=run["text"], transport=selected_transport,
+                    )
+                    blockers.extend(deepcopy(semantic_result.get("blockers") or []))
+                    semantic_intent = semantic_result.get("intent")
+                    if isinstance(semantic_intent, Mapping):
+                        try:
+                            validate_semantic_intent(semantic_intent)
+                        except Exception as exc:
+                            semantic_intent = None
+                            blockers.append({
+                                "code": "SEMANTIC_INTENT_PROVENANCE_INVALID",
+                                "message": f"{type(exc).__name__}: compiled SemanticIntent failed exact Run validation.",
+                            })
+                        if isinstance(semantic_intent, Mapping):
+                            try:
+                                record_semantic_model_success(resolution)
+                            except Exception as exc:
+                                semantic_intent = None
+                                blockers.append({
+                                    "code": "MODEL_CANDIDATE_CATALOG_WRITE_FAILED",
+                                    "message": f"{type(exc).__name__}: validated model use could not be recorded in the local catalogue.",
+                                })
+                            else:
+                                _write_atomic(semantic_path, dict(semantic_intent), immutable=True)
 
     if isinstance(semantic_intent, Mapping):
         try:
