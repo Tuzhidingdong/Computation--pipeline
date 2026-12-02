@@ -617,7 +617,7 @@ def plugin_routes() -> dict[str, dict[str, Any]]:
         "finite metal cluster": {
             "status": "SUPPORTED" if ase_available else "UNSUPPORTED",
             "plugin_id": "ase_finite_metal_cluster",
-            "provider": "ASE native cluster constructors; execution remains limited by operation descriptors",
+            "provider": "ASE native ase.cluster constructors (unary isolated clusters only)",
             "entrypoint": "build_finite_metal_cluster",
             "builder_operation_id": "build_finite_metal_cluster",
             "parameter_fields": [
@@ -685,7 +685,7 @@ def plugin_routes() -> dict[str, dict[str, Any]]:
             "status": "SUPPORTED" if pymatgen_available and ase_available else "UNSUPPORTED",
             "plugin_id": "pymatgen_adsorbate_builder",
             "provider": "pymatgen AdsorbateSiteFinder",
-            "entrypoint": "build_adsorbate_candidates",
+            "entrypoint": "find_adsorption_sites / build_adsorbate_candidates",
             "builder_operation_id": "build_adsorbate_candidates",
             "parameter_fields": [
                 "slab_artifact_ref", "adsorbate", "height_angstrom",
