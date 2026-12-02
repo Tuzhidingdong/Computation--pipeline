@@ -4754,6 +4754,38 @@ class ProjectPipeline:
                 no_builder_invoked=True,
                 no_artifact_registered=True,
             )
+        run_project = run_manifest.get("project") if isinstance(run_manifest.get("project"), Mapping) else {}
+        expected_recipe_scope = {
+            "project_id": str(run_project.get("project_id") or run_manifest.get("project_id") or ""),
+            "project_run_id": run_id,
+            "target_id": str((scope_gate.get("target") or {}).get("target_id") or ""),
+        }
+        actual_recipe_scope = {
+            key: str(recipe.get(key) or "")
+            for key in ("project_id", "project_run_id", "target_id")
+        }
+        scope_mismatches = {
+            key: {"expected": expected, "actual": actual_recipe_scope[key]}
+            for key, expected in expected_recipe_scope.items()
+            if not expected or actual_recipe_scope[key] != expected
+        }
+        if scope_mismatches:
+            return persist_status(
+                "BLOCKED",
+                stage="MODEL_RECIPE_SCOPE",
+                planning=planning,
+                model_recipe_id=recipe.get("recipe_id"),
+                model_recipe_sha256=planning_flow.get("model_recipe_sha256"),
+                diagnostics=[{
+                    "code": "MODEL_RECIPE_PROJECT_RUN_TARGET_SCOPE_MISMATCH",
+                    "mismatches": scope_mismatches,
+                    "message": "ModelRecipe Project/Run/target scope must exactly match the active Run Manifest and current immutable Structure Selection.",
+                }],
+                no_builder_invoked=True,
+                no_artifact_registered=True,
+                workflow_created=False,
+                calculation_plan_created=False,
+            )
         recipe_sha = str(planning_flow.get("model_recipe_sha256") or "")
         if len(recipe_sha) != 64:
             return persist_status(
