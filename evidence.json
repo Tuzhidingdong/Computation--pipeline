@@ -29,14 +29,14 @@
             "analysis_eligibility": "not_assessed",
             "artifact_id": "ART-E438DC49CFF44C83",
             "custody_class": "original_as_received",
-            "original_name": "CORR_DFT_Computational_Plan_v4.1_Frozen_Rev1.docx",
+            "original_name": "<REDACTED_CUSTODY_LOCATOR>",
             "parse_status": "not_attempted",
             "quality_status": "not_assessed",
             "schema_version": "1.0.0",
             "sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
             "size_bytes": 331499,
             "source_class": "literature_document",
-            "stored_relative_path": "data/original_received/BATCH-20261201T081724Z-678325ED/CORR_DFT_Computational_Plan_v4.1_Frozen_Rev1.docx",
+            "stored_relative_path": "<REDACTED_CUSTODY_LOCATOR>",
             "use_status": "undecided"
           },
           "resolved_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
@@ -52,14 +52,14 @@
             "analysis_eligibility": "not_assessed",
             "artifact_id": "ART-3B045D7D61BA4FBB",
             "custody_class": "original_as_received",
-            "original_name": "chalmers_239149.pdf",
+            "original_name": "<REDACTED_CUSTODY_LOCATOR>",
             "parse_status": "not_attempted",
             "quality_status": "not_assessed",
             "schema_version": "1.0.0",
             "sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
             "size_bytes": 2435597,
             "source_class": "literature_document",
-            "stored_relative_path": "data/original_received/BATCH-20261201T081724Z-5DAA93E8/chalmers_239149.pdf",
+            "stored_relative_path": "<REDACTED_CUSTODY_LOCATOR>",
             "use_status": "undecided"
           },
           "resolved_sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
@@ -845,12 +845,51 @@
     "real_content_probe": "DOCX 161 parser blocks: 7 contain Cu13, 0 contain icosahedron/icosahedral; PDF 58 pages: 7 contain Cu13, 9 contain icosahedron*, 5 pages (9/37/38/39/40) contain both",
     "note": "the historical paragraph-17 shape EvidenceRef is not supported by the actual DOCX content; retaining SOURCE_EVIDENCE_MISSING is the correct fail-closed outcome, and no CandidateSet or Selection was created on that Run"
   },
+  "integration_head_pr240_check": {
+    "head": "61f146770140a6e85b85cc526347373d56386510",
+    "branch": "integration/issue239-secondary-evidence-owner-dag-20261202",
+    "ancestry_verified": [
+      "a0704dcb (#235)",
+      "8e550136 (#226 current head incl. #236)",
+      "543be8b9 (#233)"
+    ],
+    "online_reported_ci": "12/12 Hosted workflows succeeded at this exact HEAD (as recorded in the Issue #239 comment); full repo pytest 879 passed / 19 skipped on Linux runners",
+    "windows_synthetic_at_same_head": "tests/scientific_planning: 449 passed / 12 failed / 5 skipped / 28 subtests",
+    "windows_failures_at_integration_head": [
+      "test_structure_inventory.py::test_owner_intake_claim_binding_generates_hash_chained_docx_pdf_rows_and_selects_only_supported_target (same lifecycle-anchor ValueError - defect NOT fixed by the integration)",
+      "test_structure_inventory.py::test_project_run_secondary_docx_pdf_binding_flows_to_inventory_and_candidate_selection (same anchor ValueError; already failed at #226 base with KeyError: 'package')",
+      "test_modelrecipe_finite_cluster_integration.py::test_validated_cu13_bytes_register_through_existing_data_analysis_api (BUILDER_DAG_FAILED)",
+      "test_modelrecipe_finite_cluster_integration.py::test_approved_cu13_selection_invokes_registered_builder_and_independent_validator (BUILDER_DAG_FAILED)",
+      "test_modelrecipe_finite_cluster_integration.py::test_parent_run_candidate_approval_rebinds_only_when_exact_ids_and_evidence_survive_child_run (BUILDER_DAG_FAILED)",
+      "plus the 7 identical pre-existing environmental failures (COD/lattice cache x4, Issue 170 construction-step DAG x1, PDB/SDF fixture x2)"
+    ],
+    "builder_dag_root_cause": "construction_step_orchestrator.py:333 requires the provider descriptor to declare the running platform; the FINITE_CLUSTER typed Builder descriptor (adapters.py:503, platforms at adapters.py:542) and the independent validator descriptor (adapters.py:556, platforms at adapters.py:590) both declare platforms=['linux'] only, so the typed Builder/Validator leg fails closed on win32 with \"platform 'win32' is not explicitly supported\" even though ASE itself runs on this Windows machine",
+    "live_confirmation": {
+      "fresh_disposable_run": "project-e80c55aa461c4dab",
+      "bind_secondary_evidence": {
+        "exit_code": 0,
+        "status": "SECONDARY_EVIDENCE_BOUND",
+        "binding_revision": 1,
+        "evidence_ref_count": 32,
+        "generated_evidence_row_count": 32,
+        "supported_claim_count": 2,
+        "no_builder_invoked": true,
+        "no_artifact_registered": true
+      },
+      "manifest_unchanged": true,
+      "evidence_review_exit": 2,
+      "structure_inventory_rebuild_exit": 1,
+      "structure_inventory_rebuild_error": "ValueError: secondary Evidence binding is not anchored by this Run's Lifecycle record or its revision has changed (project_pipeline.py:1872)"
+    },
+    "conclusion": "the binding producer (#235/#236) works on Windows (32 locator-backed rows, manifest immutable, no Builder, no Artifact registration), but the post-binding rebuild gate and the typed Builder/Validator platform descriptor both still fail closed on Windows at the integration HEAD"
+  },
   "minimal_next_steps_online": [
     "1. Fix the lifecycle-anchor path comparison (project_pipeline.py:2485 vs 1869-1870): persist a POSIX-normalized relative path (as_posix()) and/or compare normalized separators, and add a Windows regression test that round-trips the anchor after a binding revision.",
-    "2. After the fix, rerun this acceptance: post-binding Evidence Review + Structure Inventory must retain the generated EvidenceRefs on the Cu13 target; then reach an official candidate-bound Selection with status SELECTED; then the Planner Owner gate.",
-    "3. Decide the shape-claim path: either supply a source-backed shape value into the Run Inventory (owner-intake field or profile, custody-verified), or re-scope the claim. If a shape value is supplied, the real content probe indicates only the PDF (pages 9/37-40) co-occurs icosahedron with Cu13 while the DOCX does not; per-source support must remain per-source and must not attach pages/paragraphs globally.",
-    "4. In the same PR, look at the pre-existing Windows failure of test_project_run_secondary_docx_pdf_binding_flows_to_inventory_and_candidate_selection (KeyError: 'package' already at the #226 base).",
-    "5. Resolve the two Owner decisions only through the official Owner DecisionRecord path (model_type incl. FINITE_CLUSTER; scientific_role)."
+    "2. In the same change, either declare win32 in the FINITE_CLUSTER typed Builder/validator provider descriptors (adapters.py:542/590) with a verified Windows scope, or record in the acceptance contract that these operations are Linux-only so the local acceptance scope is explicit; ASE itself runs on this Windows machine (proven by earlier local Builder/Validator runs).",
+    "3. After the fix, rerun this acceptance: post-binding Evidence Review + Structure Inventory must retain the generated EvidenceRefs on the Cu13 target; then reach an official candidate-bound Selection with status SELECTED; then the Planner Owner gate.",
+    "4. Decide the shape-claim path: either supply a source-backed shape value into the Run Inventory (owner-intake field or profile, custody-verified), or re-scope the claim. If a shape value is supplied, the real content probe indicates only the PDF (pages 9/37-40) co-occurs icosahedron with Cu13 while the DOCX does not; per-source support must remain per-source and must not attach pages/paragraphs globally.",
+    "5. In the same PR, look at the pre-existing Windows failure of test_project_run_secondary_docx_pdf_binding_flows_to_inventory_and_candidate_selection (KeyError: 'package' already at the #226 base).",
+    "6. Resolve the two Owner decisions only through the official Owner DecisionRecord path (model_type incl. FINITE_CLUSTER; scientific_role)."
   ],
   "boundaries": [
     "no code/test/config/dependency/PR edits; no push/merge",

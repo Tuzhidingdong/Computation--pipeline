@@ -101,10 +101,22 @@ cd <TEMP>/opencode/cp227retry_wt
 
 官方入口均经 CLI 实跑：`project structure-inventory` / `project bind-secondary-evidence`（`--binding-json`、`--expected-manifest-sha256`、`--data-analysis-source-root`、`--data-analysis-project-root`）/ `project evidence-review` / `project select-structures`（`--confirm-selection`、candidate-set 参数）。结构化结果：`outputs/*.json`（未上传）。
 
-## J. 最小下一步（线上，按依赖）
+## K. 集成 HEAD（PR #240 / Issue #239，`61f146770140a6e85b85cc526347373d56386510`）追加核验
+
+#239 的 Draft PR #240 把 #226 新头 `8e550136`（含 #236 append-only secondary rows）、#235 `a0704dcb`、#233 `543be8b9` 以两个真实 merge commit 集成（`122cbaf`、`1b4c5ea`），final HEAD `61f1467`；三源 SHA 均已本地核验为祖先。线上记录该 HEAD 的 Hosted CI 12/12、全仓 pytest 879 passed / 19 skipped（Linux runner）。本机 Windows 复跑：
+
+- `tests/scientific_planning`：**449 passed / 12 failed** / 5 skipped / 28 subtests。
+- **anchor 缺陷未修复**：`test_owner_intake_claim_binding_generates_hash_chained_docx_pdf_rows_and_selects_only_supported_target` 仍报同一 `ValueError: secondary Evidence binding is not anchored…`；`test_project_run_secondary_docx_pdf_binding_flows…` 同样仍失败（base 即已失败，`KeyError: 'package'`）。
+- **新增 3 个失败**（#233 集成引入）：`test_modelrecipe_finite_cluster_integration.py` 的 3 个 Builder/Validator 用例 → `BUILDER_DAG_FAILED`，根因是 `construction_step_orchestrator.py:333` 要求 provider descriptor 声明当前平台，而 FINITE_CLUSTER typed Builder descriptor（`adapters.py:503`，platforms 在 `:542`）与其独立 validator descriptor（`adapters.py:556`，platforms 在 `:590`）都只声明 `platforms=["linux"]` → win32 上 fail-closed（本机 ASE 实际可运行，早前本地 Builder/Validator 任务已证明）。
+- **live 确认**（integration HEAD，fresh disposable Run `project-e80c55aa461c4dab`）：`bind-secondary-evidence` **exit 0、`SECONDARY_EVIDENCE_BOUND`、revision 1、evidence_ref_count=32、generated_evidence_row_count=32、supported_claim_count=2、no_builder_invoked=true、no_artifact_registered=true**，绑定后 manifest 字节不变；随后 `evidence-review` exit 2、`structure-inventory` exit 1，同一 anchor 错误（`project_pipeline.py:1872`）。
+
+**结论：绑定生产者（#235/#236）在 Windows 上工作正常；但 post-binding 重建门与 typed Builder/Validator 平台声明在集成 HEAD 上仍对 Windows fail-closed。Hosted CI 的 12/12 不能代表本机验收。**
+
+## L. 最小下一步（线上，按依赖）
 
 1. **修 anchor 路径比较**（最小解锁点）：`:2485` 存 `relative_to(run_root).as_posix()`（或比较时归一化分隔符），并加一个 Windows 回归测试：绑定 revision 后锚点往返相等。
-2. 修复后重跑本验收：绑定后 Evidence Review + Structure Inventory 必须让 Cu13 target 保留生成 ref；随后官方 candidate-bound Selection 达到 `SELECTED`；再到 Planner Owner 门。
-3. **shape claim 路径决策**：要么把 source-backed shape 值以 custody 可验证方式送入 Run Inventory（owner-intake field 或 profile），要么改换 claim 范围。若提供 shape 值：真实内容 probe 显示只有 PDF（9/37–40 页）icosahedron 与 Cu13 共现，DOCX 不含；per-source 支持必须保持逐来源，不得全局挂页面/段落。
-4. 同 PR 内顺带修 base 即存在的 Windows 失败 `test_project_run_secondary_docx_pdf_binding_flows_to_inventory_and_candidate_selection`（`KeyError: 'package'`）。
-5. 两条 Owner 决定只能走官方 Owner DecisionRecord 路径提交。
+2. 同一改动中：要么在 FINITE_CLUSTER typed Builder/validator descriptor 声明 win32（adapters.py:542/590，附已验证 Windows scope），要么在验收契约中明确这些 operation 为 Linux-only（ASE 本身在本机可运行，已有本地 Builder/Validator 实跑证明）。
+3. 修复后重跑本验收：绑定后 Evidence Review + Structure Inventory 必须让 Cu13 target 保留生成 ref；随后官方 candidate-bound Selection 达到 `SELECTED`；再到 Planner Owner 门。
+4. **shape claim 路径决策**：要么把 source-backed shape 值以 custody 可验证方式送入 Run Inventory（owner-intake field 或 profile），要么改换 claim 范围。若提供 shape 值：真实内容 probe 显示只有 PDF（9/37–40 页）icosahedron 与 Cu13 共现，DOCX 不含；per-source 支持必须保持逐来源，不得全局挂页面/段落。
+5. 同 PR 内顺带修 base 即存在的 Windows 失败 `test_project_run_secondary_docx_pdf_binding_flows_to_inventory_and_candidate_selection`（`KeyError: 'package'`）。
+6. 两条 Owner 决定只能走官方 Owner DecisionRecord 路径提交。
