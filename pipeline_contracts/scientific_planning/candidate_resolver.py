@@ -154,7 +154,10 @@ def _normalise_approved_decisions(
             decision.get("status") != "APPROVED_BY_USER"
             or not decision.get("approval_ref")
             or decision.get("selected_value") is None
-            or decision.get("selection_mode") not in {"A_EVIDENCE_OR_APPROVED_FACT", "B_APPROVED_POLICY"}
+            or decision.get("selection_mode") not in {
+                "A_EVIDENCE_OR_APPROVED_FACT", "B_APPROVED_POLICY",
+                "C_MISSING_DECISIVE_INFORMATION",
+            }
         ):
             raise CandidateResolverContractError(
                 f"DecisionRecord {decision.get('decision_id')} is not an explicit final user approval"

@@ -1,0 +1,528 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Tuzhidingdong/Computation--pipeline/docs/architecture/schemas/finite-cluster-parameter-candidate-set.schema.json",
+  "title": "Finite-cluster parameter candidate set",
+  "description": "Deterministic construction hypotheses. Atom-count enumeration policy is not EvidenceRef; count-only ASE scale is never a physical coordinate scale; candidates are never Builder-ready.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "candidate_set_id",
+    "candidate_set_sha256",
+    "schema_version",
+    "status",
+    "upstream",
+    "source_composition",
+    "size_enumeration_policy",
+    "size_candidates",
+    "geometry_candidates",
+    "geometry_scale_resolution",
+    "lattice_reference_resolution",
+    "operation_defaults",
+    "limits",
+    "generation",
+    "rejected_candidates",
+    "unresolved_slots",
+    "candidate_selection",
+    "scientific_approval",
+    "artifact_registration"
+  ],
+  "properties": {
+    "candidate_set_id": {
+      "type": "string",
+      "pattern": "^finite-cluster-parameter-set-[0-9a-f]{20}$"
+    },
+    "candidate_set_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "schema_version": {
+      "const": "finite_cluster_parameter_candidate_set/1.0.0"
+    },
+    "status": {
+      "enum": [
+        "ALLOY_ORDERING_UNRESOLVED",
+        "ALLOY_GEOMETRY_ENUMERATION_UNSUPPORTED",
+        "PENDING_ATOM_COUNT",
+        "CANDIDATES_READY",
+        "NO_EXACT_COUNT_GEOMETRY_CANDIDATES"
+      ]
+    },
+    "upstream": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "component_plan_ref",
+        "semantic_intent_ref",
+        "adapter_schema_version"
+      ],
+      "properties": {
+        "component_plan_ref": {
+          "$ref": "#/$defs/parentRef"
+        },
+        "semantic_intent_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/parentRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "adapter_schema_version": {
+          "const": "finite_cluster_intent_adapter/1.0.0"
+        }
+      }
+    },
+    "source_composition": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "scope",
+        "formula_literal",
+        "formula_status",
+        "elements",
+        "element",
+        "element_provenance",
+        "source_atom_count",
+        "source_atom_count_provenance",
+        "is_alloy",
+        "alloy_site_ordering",
+        "source_evidence_refs"
+      ],
+      "properties": {
+        "scope": {
+          "const": "cluster"
+        },
+        "formula_literal": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "formula_status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "elements": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "element": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "element_provenance": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "source_atom_count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "source_atom_count_provenance": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "is_alloy": {
+          "type": "boolean"
+        },
+        "alloy_site_ordering": {
+          "type": "object"
+        },
+        "source_evidence_refs": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "size_enumeration_policy": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/sizePolicy"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "size_candidates": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/sizeCandidate"
+      }
+    },
+    "geometry_candidates": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/geometryCandidate"
+      }
+    },
+    "geometry_scale_resolution": {
+      "type": "object"
+    },
+    "lattice_reference_resolution": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "operation_defaults": {
+      "type": "object",
+      "required": [
+        "status",
+        "operation_id",
+        "parameters",
+        "parameter_sources"
+      ]
+    },
+    "limits": {
+      "type": "object",
+      "required": [
+        "engine",
+        "ase",
+        "candidate_limits_are_hard_caps"
+      ]
+    },
+    "generation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "engine_version",
+        "ase_enumerator",
+        "ase_version",
+        "deterministic",
+        "llm_calls",
+        "builder_invoked",
+        "coordinates_generated",
+        "candidate_count",
+        "size_candidate_count"
+      ],
+      "properties": {
+        "engine_version": {
+          "type": "string"
+        },
+        "ase_enumerator": {
+          "type": "string"
+        },
+        "ase_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "deterministic": {
+          "const": true
+        },
+        "llm_calls": {
+          "const": 0
+        },
+        "builder_invoked": {
+          "const": false
+        },
+        "coordinates_generated": {
+          "const": false
+        },
+        "candidate_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "size_candidate_count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "rejected_candidates": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "unresolved_slots": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "field_path",
+          "status",
+          "reason",
+          "evidence_ids",
+          "required_to_proceed"
+        ]
+      }
+    },
+    "candidate_selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "selected_candidate_ids"
+      ],
+      "properties": {
+        "status": {
+          "const": "NOT_SELECTED"
+        },
+        "selected_candidate_ids": {
+          "type": "array",
+          "maxItems": 0
+        }
+      }
+    },
+    "scientific_approval": {
+      "const": false
+    },
+    "artifact_registration": {
+      "const": "NOT_PERFORMED"
+    }
+  },
+  "$defs": {
+    "parentRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "role",
+        "artifact_id",
+        "sha256"
+      ],
+      "properties": {
+        "role": {
+          "enum": [
+            "COMPONENT_PLAN",
+            "SEMANTIC_INTENT"
+          ]
+        },
+        "artifact_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "sizePolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "policy_id",
+        "version",
+        "candidate_atom_counts",
+        "bounds",
+        "rationale",
+        "provenance_class"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "finite_cluster_size_enumeration_policy/1.0.0"
+        },
+        "policy_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "candidate_atom_counts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "bounds": {
+          "type": "object",
+          "required": [
+            "minimum_atom_count",
+            "maximum_atom_count"
+          ],
+          "properties": {
+            "minimum_atom_count": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "maximum_atom_count": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "rationale": {
+          "type": "string",
+          "minLength": 1
+        },
+        "provenance_class": {
+          "const": "ENUMERATION_POLICY"
+        }
+      }
+    },
+    "sizeCandidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "size_candidate_id",
+        "size_candidate_sha256",
+        "atom_count",
+        "provenance",
+        "hypothesis_id"
+      ],
+      "properties": {
+        "size_candidate_id": {
+          "type": "string",
+          "pattern": "^finite-cluster-size-[0-9a-f]{20}$"
+        },
+        "size_candidate_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "atom_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "provenance": {
+          "type": "object"
+        },
+        "hypothesis_id": {
+          "type": "string"
+        }
+      }
+    },
+    "geometryCandidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "candidate_id",
+        "candidate_sha256",
+        "atom_count",
+        "atom_count_provenance",
+        "hypothesis_id",
+        "formula_hypothesis",
+        "composition_hypothesis",
+        "constructor",
+        "constructor_version",
+        "constructor_shape",
+        "geometry_family",
+        "constructor_parameters",
+        "constructor_parameter_provenance",
+        "actual_atom_count",
+        "count_probe",
+        "geometry_scale",
+        "lattice_reference",
+        "builder_handoff_allowed",
+        "builder_handoff_blocker"
+      ],
+      "properties": {
+        "candidate_id": {
+          "type": "string",
+          "pattern": "^finite-cluster-parameter-[0-9a-f]{20}$"
+        },
+        "candidate_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "atom_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "atom_count_provenance": {
+          "type": "object"
+        },
+        "hypothesis_id": {
+          "type": "string"
+        },
+        "formula_hypothesis": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "composition_hypothesis": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "constructor": {
+          "type": "string"
+        },
+        "constructor_version": {
+          "type": "string"
+        },
+        "constructor_shape": {
+          "type": "string"
+        },
+        "geometry_family": {
+          "type": "string"
+        },
+        "constructor_parameters": {
+          "type": "object"
+        },
+        "constructor_parameter_provenance": {
+          "type": "object"
+        },
+        "actual_atom_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "count_probe": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "probe_scale_angstrom",
+            "scale_kind",
+            "physical_scale",
+            "coordinates_exported"
+          ],
+          "properties": {
+            "probe_scale_angstrom": {
+              "const": 1
+            },
+            "scale_kind": {
+              "const": "NON_PHYSICAL_UNIT_SCALE_FOR_ATOM_COUNT_ONLY"
+            },
+            "physical_scale": {
+              "const": false
+            },
+            "coordinates_exported": {
+              "const": false
+            }
+          }
+        },
+        "geometry_scale": {
+          "type": "object"
+        },
+        "lattice_reference": {
+          "type": "object"
+        },
+        "builder_handoff_allowed": {
+          "const": false
+        },
+        "builder_handoff_blocker": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

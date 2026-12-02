@@ -316,7 +316,7 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
     Cu13 Builder and its independent read-back validator have a deliberately
     narrow, separately declared verified scope.
     """
-    return [
+    rows = [
         {
             "schema_version": "1.0.0",
             "capability_id": "structure.finite_cluster.ase_candidate_enumerator",
@@ -495,6 +495,110 @@ def _finite_cluster_operation_descriptors() -> list[dict[str, Any]]:
             "reason": "Independently reopens the exact extxyz bytes and validates composition, atom identity, non-periodic geometry, distance scale and immutable source/Run lineage."
         },
     ]
+    rows.extend([
+        {
+            "schema_version": "1.0.0",
+            "capability_id": "structure.finite_cluster.selected_candidate_builder",
+            "capability_version": "1.0.0",
+            "operation_id": "build_selected_finite_cluster_candidate",
+            "operation_version": "1.0.0",
+            "operation_type": "structure_construction",
+            "provider_id": "ase_finite_metal_cluster",
+            "provider": "Typed selected-candidate adapter over the existing ASE native Builder",
+            "model_families": ["FINITE_CLUSTER"],
+            "supported_elements": {"status": "VERIFIED", "elements": ["Cu", "Au"]},
+            "geometry_types": ["icosahedron", "cuboctahedron"],
+            "geometry_applicability_status": "VERIFIED",
+            "platform_applicability_status": "VERIFIED",
+            "verified_scopes": [
+                {"element": "Cu", "composition": {"Cu": 13}, "geometry": "icosahedron", "constructor": "ase.cluster.Icosahedron"},
+                {"element": "Au", "composition": {"Au": 13}, "geometry": "cuboctahedron", "constructor": "ase.cluster.Octahedron"},
+            ],
+            "input_contract": [
+                {"input_name": "build_request", "data_type": "selected_finite_cluster_build_request", "accepted_data_types": ["selected_finite_cluster_build_request", "selected_finite_cluster_parameter_build_request"], "required": True}
+            ],
+            "output_contract": [
+                {
+                    "output_name": "candidate_structure",
+                    "data_type": "structure_candidate",
+                    "format_id": "application/vnd.pipeline.structure-candidate+extxyz",
+                    "schema_version": "1.0.0",
+                    "validator_operation_id": "validate_selected_finite_cluster_candidate_readback",
+                    "validator_status": "VERIFIED",
+                    "provenance_requirements": [
+                        "candidate_set_id", "candidate_set_sha256", "selected_candidate_id",
+                        "selected_candidate_sha256", "constructor_parameters",
+                        "constructor_parameter_sources", "scale_parameter_evidence_ref",
+                        "vacuum_operation_descriptor_ref", "source_evidence_refs",
+                        "output_structure_sha256", "ase_version", "pbc",
+                    ],
+                }
+            ],
+            "dependencies": [{"name": "ASE", "version": "3.30.0", "required": True, "status": "VERIFIED"}],
+            "source_evidence_refs": [],
+            "source_evidence_status": "RUNTIME_TYPED_EVIDENCE_REFS_REQUIRED",
+            "license_status": "VERIFIED",
+            "applicability_status": "VERIFIED_FOR_SCOPE",
+            "platforms": ["linux"],
+            "invariants": ["EXACT_SELECTED_CANDIDATE", "EXACT_CANDIDATE_SHA256", "UNARY_ONLY", "PBC_FALSE", "NO_SCIENTIFIC_APPROVAL"],
+            "limits": {"max_atoms": 13, "max_output_bytes": 1048576, "max_candidates": 128},
+            "required_limit_fields": ["max_atoms", "max_output_bytes"],
+            "known_failure_modes": ["NO_APPROVED_SELECTION", "CANDIDATE_SHA_MISMATCH", "UNSUPPORTED_SCOPE", "MISSING_SCALE_EVIDENCE"],
+            "integration_status": "VERIFIED_FOR_SCOPE",
+            "execution_status": "AVAILABLE",
+            "reason": "The registered operation retains its two CI-verified scopes. The typed finite-cluster parameter-candidate v2 ModelRecipe path is restricted to Cu13 icosahedron; Au13 cuboctahedron remains a separate legacy request scope.",
+            "upstream_parameter_candidate_adapter_status": "VERIFIED_FOR_CU13_ICOSAHEDRON_PARAMETER_SET_V1",
+        },
+        {
+            "schema_version": "1.0.0",
+            "capability_id": "structure.finite_cluster.selected_candidate_validator",
+            "capability_version": "1.0.0",
+            "operation_id": "validate_selected_finite_cluster_candidate_readback",
+            "operation_version": "1.0.0",
+            "operation_type": "independent_structure_validation",
+            "provider_id": "ase_extxyz_independent_readback_validator",
+            "provider": "Independent exact-byte extxyz read-back and finite-cluster integrity checks",
+            "model_families": ["FINITE_CLUSTER"],
+            "supported_elements": {"status": "VERIFIED", "elements": ["Cu", "Au"]},
+            "geometry_types": ["icosahedron", "cuboctahedron"],
+            "geometry_applicability_status": "VERIFIED",
+            "platform_applicability_status": "VERIFIED",
+            "verified_scopes": [
+                {"element": "Cu", "composition": {"Cu": 13}, "geometry": "icosahedron", "constructor": "ase.cluster.Icosahedron"},
+                {"element": "Au", "composition": {"Au": 13}, "geometry": "cuboctahedron", "constructor": "ase.cluster.Octahedron"},
+            ],
+            "input_contract": [
+                {"input_name": "build_request", "data_type": "selected_finite_cluster_build_request", "accepted_data_types": ["selected_finite_cluster_build_request"], "required": True},
+                {"input_name": "output_record", "data_type": "structure_artifact_record", "accepted_data_types": ["structure_artifact_record"], "required": True},
+            ],
+            "output_contract": [
+                {
+                    "output_name": "validation_report",
+                    "data_type": "structure_validation_report",
+                    "format_id": "application/vnd.pipeline.structure-validation-report+json",
+                    "schema_version": "structure_validation_report/1.0.0",
+                    "validator_operation_id": "self",
+                    "validator_status": "VERIFIED",
+                    "provenance_requirements": ["output_sha256", "candidate_set_sha256", "selected_candidate_sha256", "per_check_results", "report_sha256"],
+                }
+            ],
+            "dependencies": [{"name": "ASE", "version": "3.30.0", "required": True, "status": "VERIFIED"}],
+            "source_evidence_refs": [],
+            "source_evidence_status": "RUNTIME_TYPED_EVIDENCE_REFS_REQUIRED",
+            "license_status": "VERIFIED",
+            "applicability_status": "VERIFIED_FOR_SCOPE",
+            "platforms": ["linux"],
+            "invariants": ["REOPEN_EXACT_OUTPUT_BYTES", "RECOMPUTE_SHA256", "EXACT_COMPOSITION", "FINITE_COORDINATES", "PBC_FALSE", "CANDIDATE_LINEAGE"],
+            "limits": {"max_atoms": 13, "max_output_bytes": 1048576, "max_candidates": 128},
+            "required_limit_fields": ["max_atoms", "max_output_bytes"],
+            "known_failure_modes": ["OUTPUT_SHA_MISMATCH", "FORMAT_MISMATCH", "COMPOSITION_MISMATCH", "LINEAGE_MISMATCH"],
+            "integration_status": "VERIFIED_FOR_SCOPE",
+            "execution_status": "AVAILABLE",
+            "reason": "Independent exact-byte read-back retains the two CI-verified registry scopes; the typed parameter-candidate v2 ModelRecipe path uses only Cu13 icosahedron.",
+            "upstream_parameter_candidate_adapter_status": "VERIFIED_FOR_CU13_ICOSAHEDRON_PARAMETER_SET_V1",
+        },
+    ])
+    return rows
 
 
 def plugin_routes() -> dict[str, dict[str, Any]]:
