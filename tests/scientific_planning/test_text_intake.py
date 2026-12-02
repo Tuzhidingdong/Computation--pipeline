@@ -425,6 +425,9 @@ def test_information_gap_and_context_store_must_share_workflow_connection(tmp_pa
                 "replan_status": "NO_CLARIFICATION_NEEDED",
             }
 
+        def build_replan_request(self, **_kwargs):
+            return {"status": "NO_NEW_ANSWERS"}
+
     from pipeline_contracts.text_intake import _resolve_information_gap_components
     good_store = ContextStore(connection)
     loop, resolved, blockers = _resolve_information_gap_components(
@@ -445,13 +448,17 @@ def test_information_gap_and_context_store_must_share_workflow_connection(tmp_pa
     assert blockers[0]["code"] == "SCIENTIFIC_CONTEXT_STORE_DATABASE_MISMATCH"
 
 
-def test_missing_parallel_context_dependencies_return_blocker_without_creating_store(tmp_path):
+def test_default_parallel_context_components_reuse_existing_workflow_store(tmp_path):
     pipeline = _MemoryPipeline(tmp_path)
-    from pipeline_contracts.text_intake import _resolve_information_gap_components
+    from pipeline_contracts.text_intake import _resolve_information_gap_components, _sqlite_connection
+    connection = pipeline.lifecycle.store._db
     loop, context_store, blockers = _resolve_information_gap_components(pipeline)
-    assert loop is None
-    assert context_store is None
-    assert blockers[0]["code"] == "INFORMATION_GAP_LOOP_UNAVAILABLE"
+    assert loop is not None
+    assert context_store is not None
+    assert blockers == []
+    assert loop.context_store is context_store
+    assert _sqlite_connection(loop) is connection
+    assert _sqlite_connection(context_store) is connection
 
 def test_information_gap_replan_uses_only_fresh_verified_user_answer_request(tmp_path):
     import json
@@ -489,7 +496,7 @@ def test_information_gap_replan_uses_only_fresh_verified_user_answer_request(tmp
         "dependencies": {
             "parent_manifest_sha256": "c" * 64,
             "parent_planning_input_sha256": _canonical_sha256(planning_input),
-            "profile_sha256": "a" * 64,
+            "profile_sha256": _canonical_sha256(replan_profile),
             "target_id": None,
         },
     }
@@ -497,7 +504,7 @@ def test_information_gap_replan_uses_only_fresh_verified_user_answer_request(tmp
         def build_replan_request(self, **kwargs):
             assert kwargs["session_id"] == "ig-session-one"
             assert kwargs["planning_input"] == planning_input
-            assert kwargs["profile_sha256"] == "a" * 64
+            assert kwargs["profile_sha256"] == _canonical_sha256(replan_profile)
             assert kwargs["planner_result"] == planner_result
             return {
                 "schema_version": "information-gap-replan/v1",
@@ -605,6 +612,7 @@ def test_full_same_run_clarification_answer_and_resume_uses_official_user_answer
             "field_path": "model_recipe.construction_steps.parameters.random_seed",
             "status": "MISSING",
             "reason": "The requested Builder parameter was not supplied.",
+            "required_to_proceed": True,
             "evidence_ids": [],
         }],
     }
@@ -840,7 +848,7 @@ def test_planner_decision_required_without_gap_rows_never_becomes_ready_or_asks_
     proposal = {
         "component_roles": [],
         "source_facts": [{
-            "field_path": "planning.intent",
+            "field_path": "structure.intent",
             "raw_value": quote,
             "evidence_quote": quote,
             "evidence_ids": [evidence_id],
