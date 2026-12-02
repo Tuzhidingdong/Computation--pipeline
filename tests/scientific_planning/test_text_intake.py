@@ -1110,7 +1110,7 @@ def test_default_next_step_splits_model_recipe_inputs_from_builder_parameters(tm
         provider_registry=registry, model_catalog_path=catalog_path,
         selected_model_candidate_id=selected_candidate_id,
         planner=lambda _planning_input, **_kwargs: {
-            "status": "WAITING_FOR_USER",
+            "status": "BLOCKED",
             "evidence_gaps": [
                 {
                     "code": "SCIENTIFIC_INFORMATION_MISSING",
@@ -1123,6 +1123,11 @@ def test_default_next_step_splits_model_recipe_inputs_from_builder_parameters(tm
             ],
             "implementation_gaps": [{
                 "code": "MODEL_BUILDER_NOT_INTEGRATED",
+                "field_path": "model_recipe.plugin_id",
+            }],
+            "rejected_capabilities": [{
+                "code": "MODEL_BUILDER_CAPABILITY_REJECTED",
+                "capability_id": "BuilderModelRecipe",
                 "field_path": "model_recipe.plugin_id",
             }],
             "owner_decision_requirements": [],
@@ -1143,6 +1148,9 @@ def test_default_next_step_splits_model_recipe_inputs_from_builder_parameters(tm
     )
     assert policy["deferred_planner_implementation_gaps"][0]["code"] == (
         "MODEL_BUILDER_NOT_INTEGRATED"
+    )
+    assert policy["deferred_planner_rejected_capabilities"][0]["capability_id"] == (
+        "BuilderModelRecipe"
     )
     assert result["no_builder_invoked"] is True
     assert result["no_artifact_registered"] is True
