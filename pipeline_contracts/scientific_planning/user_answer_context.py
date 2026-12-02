@@ -174,6 +174,11 @@ def validate_user_answer_context(
         raise UserAnswerContextError("user_answer_context schema identifier is unsupported")
     if context.get("schema_version") != USER_ANSWER_CONTEXT_VERSION:
         raise UserAnswerContextError("user_answer_context schema_version is unsupported")
+    context_status = context.get("status")
+    if context_status is not None and context_status not in {"READY", "EMPTY", "CONFLICT"}:
+        raise UserAnswerContextError(
+            f"user_answer_context status {context_status!r} is not eligible for Planner handoff"
+        )
     scope = _input_scope(planning_input, target_id)
     if (
         context.get("project_id") != scope["project_id"]

@@ -365,3 +365,26 @@ def test_user_answer_context_rejects_asserted_actor_or_trust_metadata():
         build_user_answer_context(
             planning_input, target_id="target-1", records=[record],
         )
+
+
+def test_planner_boundary_rejects_stale_or_unavailable_adapter_statuses():
+    planning_input = _planning_input()
+    record = _record(planning_input)
+    ready = build_user_answer_context(
+        planning_input, target_id="target-1", records=[record],
+    )
+    for status in ("STALE", "INVALID", "UNAVAILABLE", "MISSING"):
+        candidate = deepcopy(ready)
+        candidate["status"] = status
+        with pytest.raises(UserAnswerContextError, match="not eligible for Planner handoff"):
+            validate_user_answer_context(
+                candidate, planning_input, target_id="target-1",
+            )
+
+    empty = build_user_answer_context(
+        planning_input, target_id="target-1", records=[],
+    )
+    empty["status"] = "EMPTY"
+    assert validate_user_answer_context(
+        empty, planning_input, target_id="target-1",
+    )["records"] == []
