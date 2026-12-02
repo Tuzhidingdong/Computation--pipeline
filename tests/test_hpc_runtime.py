@@ -60,7 +60,7 @@ def make_files(root: Path):
     ssh = root / "ssh.exe"
     scp = root / "scp.exe"
     record = root / "job_record.py"
-    config = root / "config_bscc_a"
+    config = root / "ssh_config.conf"
     for path in (ssh, scp, record, config):
         path.write_text("test-only placeholder", encoding="utf-8")
     return ssh, scp, record, config
@@ -213,7 +213,7 @@ class SkillBackendTests(unittest.TestCase):
             staged=adapter.stage_inputs(manifest)
             self.assertTrue(staged.stage_reference.startswith("/configured/wcl/hpc/jobs/"))
             calls=[call[0] for call in runner.calls]
-            self.assertTrue(any(x[0].endswith("ssh.exe") and "-F" in x and str(root/"config_bscc_a") in x for x in calls))
+            self.assertTrue(any(x[0].endswith("ssh.exe") and "-F" in x and str((root/"ssh_config.conf").resolve()) in x for x in calls))
             self.assertTrue(any(x[0].endswith("scp.exe") and "-F" in x and str(root/"config_bscc_a") in x for x in calls))
             for argv in calls:
                 if argv[0].endswith(("ssh.exe","scp.exe")):
