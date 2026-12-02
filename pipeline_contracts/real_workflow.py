@@ -8,7 +8,7 @@ import os
 import shutil
 import sys
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Mapping
 from urllib.parse import unquote, urlparse
 
@@ -193,8 +193,16 @@ class RealCP2KWorkflowAdapter:
                     f"Active local HPC project root does not exist: {self.active_project_root}"
                 )
             # Validate exact public upstream callables without creating Artifacts or submitting jobs.
-            builder_cls, workflows, _style = self.cst._load_components()
             prepared_mode = bool(getattr(self, "_prepared_execution", False))
+            if self._user_supplied_mode and isinstance(self.cst, RealCSTAdapter):
+                # Direct user decks need the existing CP2K output validator, not the
+                # ModelRecipe/finite-system Builder module or input generator.
+                workflows = self.cst.workflows
+                if workflows is None:
+                    workflows = importlib.import_module("my_sci_toolkit.simulation.cp2k.dft_workflows")
+                builder_cls = None
+            else:
+                builder_cls, workflows, _style = self.cst._load_components()
             if not prepared_mode and not callable(getattr(builder_cls, "build_finite_system", None)):
                 raise RealWorkflowUnavailable("chem-scitoolkit CP2KInputBuilder.build_finite_system is unavailable")
             try:
