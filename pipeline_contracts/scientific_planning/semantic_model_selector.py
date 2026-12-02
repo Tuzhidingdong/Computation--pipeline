@@ -17,7 +17,6 @@ import re
 import tempfile
 import threading
 from typing import Any, Protocol
-import urllib.parse
 
 
 CATALOG_SCHEMA_VERSION = "1.0.0"
