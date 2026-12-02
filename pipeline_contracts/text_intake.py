@@ -79,6 +79,91 @@ def _write_atomic(path: Path, value: Any, *, immutable: bool = False) -> None:
             temporary.unlink()
 
 
+_MODEL_SELECTION_SCHEMA = "pipeline.semantic_model_selection"
+_MODEL_SELECTION_VERSION = "1.0.0"
+_MODEL_CANDIDATE_KEYS = {
+    "candidate_id", "provider_id", "model_id", "display_name",
+    "capabilities", "credential_profile_ref",
+}
+
+
+def _normalize_model_candidate(candidate: Mapping[str, Any]) -> dict[str, Any]:
+    from .scientific_planning.semantic_model_selector import _normalize_registry_candidate
+
+    if not isinstance(candidate, Mapping):
+        raise TypeError("selected SemanticIntent model candidate must be a mapping")
+    normalized = _normalize_registry_candidate(candidate)
+    if dict(candidate) != normalized:
+        raise ValueError("selected SemanticIntent model candidate is not canonical")
+    return normalized
+
+
+def _build_model_selection_record(
+    *, project_id: str, project_run_id: str,
+    semantic_intent: Mapping[str, Any], candidate: Mapping[str, Any],
+) -> dict[str, Any]:
+    normalized = _normalize_model_candidate(candidate)
+    body = {
+        "schema": _MODEL_SELECTION_SCHEMA,
+        "schema_version": _MODEL_SELECTION_VERSION,
+        "project_id": project_id,
+        "project_run_id": project_run_id,
+        "semantic_intent_id": semantic_intent.get("intent_id"),
+        "semantic_intent_sha256": semantic_intent.get("intent_sha256"),
+        "candidate": normalized,
+    }
+    if not isinstance(body["semantic_intent_id"], str) or not body["semantic_intent_id"]:
+        raise ValueError("validated SemanticIntent has no intent_id for model-selection binding")
+    if not isinstance(body["semantic_intent_sha256"], str) or not _SHA256_RE.fullmatch(body["semantic_intent_sha256"]):
+        raise ValueError("validated SemanticIntent has no valid SHA-256 for model-selection binding")
+    return {**body, "selection_sha256": _canonical_sha256(body)}
+
+
+def _validate_model_selection_record(
+    record: Mapping[str, Any], *, project_id: str, project_run_id: str,
+    semantic_intent: Mapping[str, Any],
+) -> dict[str, Any]:
+    expected_keys = {
+        "schema", "schema_version", "project_id", "project_run_id",
+        "semantic_intent_id", "semantic_intent_sha256", "candidate", "selection_sha256",
+    }
+    if not isinstance(record, Mapping) or set(record) != expected_keys:
+        raise ValueError("saved model-selection record has an invalid schema")
+    body = {key: value for key, value in record.items() if key != "selection_sha256"}
+    if (
+        body.get("schema") != _MODEL_SELECTION_SCHEMA
+        or body.get("schema_version") != _MODEL_SELECTION_VERSION
+        or body.get("project_id") != project_id
+        or body.get("project_run_id") != project_run_id
+        or body.get("semantic_intent_id") != semantic_intent.get("intent_id")
+        or body.get("semantic_intent_sha256") != semantic_intent.get("intent_sha256")
+        or not isinstance(record.get("selection_sha256"), str)
+        or record["selection_sha256"] != _canonical_sha256(body)
+    ):
+        raise ValueError("saved model-selection record does not bind the exact Project Run and SemanticIntent")
+    candidate = _normalize_model_candidate(body.get("candidate"))
+    return {
+        "status": "REUSED",
+        "candidate": candidate,
+        "details": {
+            "reused_saved_semantic_intent": True,
+            "selection_sha256": record["selection_sha256"],
+        },
+    }
+
+
+def _save_model_selection_record(
+    run_root: Path, *, project_id: str, project_run_id: str,
+    semantic_intent: Mapping[str, Any], candidate: Mapping[str, Any],
+) -> dict[str, Any]:
+    record = _build_model_selection_record(
+        project_id=project_id, project_run_id=project_run_id,
+        semantic_intent=semantic_intent, candidate=candidate,
+    )
+    _write_atomic(run_root / "text_intake" / "semantic_model_selection.json", record, immutable=True)
+    return record
+
+
 def load_callable_spec(spec: str | None):
     """Load an explicitly configured module:function integration, without importing vendors."""
     if spec is None or not str(spec).strip():
