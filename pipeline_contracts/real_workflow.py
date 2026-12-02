@@ -1230,6 +1230,23 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
         case = cases.get(str(value.get("case_id")))
         if not case or case.get("deck_sha256") != value.get("deck_sha256"):
             raise RealWorkflowUnavailable("USER_SUPPLIED case is not present in its confirmed validation report")
+        expected_task_id = str(case["case_id"]) + "-" + canonical_sha256(
+            {"package": package.package_digest, "case": str(case["case_id"])}
+        )[:12]
+        if (
+            str(task.get("task_id")) != expected_task_id
+            or str(task.get("stage_id")) != str(case["case_id"])
+            or str(task.get("operation")) != str(case.get("workflow_operation"))
+            or task.get("execution_input_mode") != "USER_SUPPLIED"
+            or str((task.get("input") or {}).get("artifact_id")) != str(value.get("structure_artifact_id"))
+            or str((task.get("input") or {}).get("sha256")) != str(value.get("structure_sha256"))
+            or str(task.get("tool_version")) != str(report.get("target_cp2k_version"))
+            or str(task.get("backend")) != str(value.get("backend_id"))
+            or (task.get("resources") or {}).get("profile") != value.get("resource_profile")
+            or str(parameters.get("multiplicity")) != str(case.get("multiplicity"))
+            or str(parameters.get("charge")) != str(case.get("charge"))
+        ):
+            raise RealWorkflowUnavailable("persisted Workflow task identity/parameters differ from the confirmed USER_SUPPLIED case")
         if case.get("run_type") != parameters.get("run_type"):
             raise RealWorkflowUnavailable("USER_SUPPLIED RUN_TYPE differs from the confirmed deck")
         if case.get("status") != "READY_FOR_USER_CONFIRMATION":
