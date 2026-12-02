@@ -369,6 +369,8 @@ def test_owner_can_supply_registered_builder_parameter_via_verified_lifecycle_re
         evidence = _evidence()
         manifest_path = pipeline._run_root(run_id) / "manifest.json"
         manifest_sha = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+        source_document_path = pipeline._run_root(run_id) / "source" / "source.docx"
+        source_document_sha = hashlib.sha256(source_document_path.read_bytes()).hexdigest()
         owner_result = pipeline.submit_owner_scientific_decision(
             run_id,
             target_id=TARGET,
@@ -408,6 +410,9 @@ def test_owner_can_supply_registered_builder_parameter_via_verified_lifecycle_re
                 "project_id": PROJECT,
                 "project_run_id": run_id,
                 "manifest_sha256": manifest_sha,
+                "source_document_sha256": source_document_sha,
+                "frozen_docx_sha256": source_document_sha,
+                "source_type": "document",
             },
             "scientific_goals": [{
                 "field_path": "scientific_goals.scientific_role",
