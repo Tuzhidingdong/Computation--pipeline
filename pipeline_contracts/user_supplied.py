@@ -1151,6 +1151,19 @@ class UserSuppliedPackage:
         report_digest = report_payload.pop("report_digest", None)
         if report_digest != canonical_sha256(report_payload):
             raise UserSuppliedPackageError("technical validation report digest is invalid")
+        self._verify_technical_report(report)
+        report_directory = self.package_path / "validation_reports"
+        report_path = report_directory / (str(report_digest) + ".json")
+        if (
+            report_directory.is_symlink() or not report_directory.is_dir()
+            or report_path.is_symlink() or not report_path.is_file()
+        ):
+            raise UserSuppliedPackageError("execution authorization requires the immutable persisted validation report")
+        expected_report_bytes = (
+            json.dumps(dict(report), ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+        ).encode("utf-8")
+        if report_path.read_bytes() != expected_report_bytes:
+            raise UserSuppliedPackageError("provided validation report differs from the persisted immutable report")
         binding = dict(authorization.get("execution_binding") or {})
         if authorization.get("binding_digest") != canonical_sha256(binding):
             raise UserSuppliedPackageError("execution authorization binding digest is invalid")
