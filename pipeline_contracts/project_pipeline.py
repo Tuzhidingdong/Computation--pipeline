@@ -4217,6 +4217,34 @@ class ProjectPipeline:
         handoff = intake_validate_and_bind_structure(request, custody_root=custody_root)
         if handoff.get("builder_invocations") != 0:
             raise RuntimeError("USER_SUPPLIED intake did not prove builder_invocations=0")
+        expected_composition = target.get("composition")
+        observed_composition = (handoff.get("validation_report") or {}).get("composition")
+        if not isinstance(expected_composition, Mapping) or not expected_composition:
+            raise ValueError("selected Structure Inventory target has no explicit element composition")
+        normalized_expected = {}
+        for element, count in expected_composition.items():
+            if (
+                not isinstance(element, str) or not element.strip()
+                or isinstance(count, bool) or not isinstance(count, int) or count <= 0
+            ):
+                raise ValueError("selected Structure Inventory target composition is malformed")
+            normalized_expected[element] = count
+        if not isinstance(observed_composition, Mapping):
+            raise ValueError("USER_SUPPLIED validation report has no parsed element composition")
+        normalized_observed = {str(element): int(count) for element, count in observed_composition.items()}
+        if normalized_observed != normalized_expected:
+            raise ValueError(
+                "USER_SUPPLIED structure element composition does not match the current selected target"
+            )
+        expected_atom_count = target.get("atom_count")
+        observed_atom_count = (handoff.get("validation_report") or {}).get("atom_count")
+        if (
+            isinstance(expected_atom_count, bool) or not isinstance(expected_atom_count, int)
+            or expected_atom_count <= 0 or observed_atom_count != expected_atom_count
+        ):
+            raise ValueError(
+                "USER_SUPPLIED structure atom count does not match the current selected target"
+            )
         registrar = make_structure_artifact_registrar(
             custody_root=custody_root, data_analysis_api=data_analysis_api,
             data_analysis_project_root=artifact_root,
