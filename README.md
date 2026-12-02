@@ -134,6 +134,9 @@ Historical DOCX-only and Owner Intake-only Runs are not rewritten. The operation
 does not register another Artifact, make Owner decisions, invoke a Builder, or
 approve/freeze a scientific model.
 
+
+**Compatibility boundary:** caller-supplied `evidence_rows` are not accepted. Use `claim_bindings` for new parser-backed claim Evidence; use `evidence_ids` only for rows already present in the retained Manifest. See [Issue #239 integration and migration notes](docs/architecture/ISSUE_239_SECONDARY_EVIDENCE_OWNER_DAG_INTEGRATION.md).
+
 ## Quick start
 
     python -m pipeline_contracts.cli plan .\calculation-plan.json

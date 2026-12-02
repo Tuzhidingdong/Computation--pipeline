@@ -1410,6 +1410,25 @@ def test_owner_intake_claim_binding_generates_hash_chained_docx_pdf_rows_and_sel
             )
         assert not (run_root / "secondary_evidence_bindings").exists()
 
+        # The legacy #226 caller-supplied evidence_rows input is intentionally
+        # rejected: new claim-bearing rows must come from parser-backed
+        # claim_bindings, while evidence_ids only names existing Manifest rows.
+        with pytest.raises(ValueError, match="unsupported fields: evidence_rows"):
+            pipeline.bind_secondary_evidence_sources(
+                run_id,
+                [{
+                    "source_id": "caller-authored-evidence-row",
+                    "source_type": "document",
+                    "artifact_id": "ART-E438DC49CFF44C83",
+                    "evidence_rows": [{
+                        "evidence_id": "fabricated-shape-claim",
+                        "source": {"part": "word/document.xml", "paragraph": 18},
+                    }],
+                }],
+                **binding_args,
+            )
+        assert not (run_root / "secondary_evidence_bindings").exists()
+
         with pytest.raises(ValueError, match="duplicate secondary source_id or Data_analysis Artifact identity"):
             pipeline.bind_secondary_evidence_sources(
                 run_id,
