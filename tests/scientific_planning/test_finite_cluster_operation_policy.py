@@ -169,3 +169,48 @@ def test_pinned_descriptor_maps_canonical_recipe_parameter_to_existing_builder_k
  )
  assert tampered_error and "does not match" in tampered_error
 
+
+
+def test_user_answer_is_accepted_as_distinct_non_evidence_operation_parameter_source():
+    descriptor = load_operation_descriptor("build_finite_metal_cluster")
+    record_sha = "a" * 64
+    value = "icosahedron"
+    answer_source = {
+        "parameter_path": "shape",
+        "source_kind": "USER_ANSWER",
+        "value_sha256": canonical_sha256(value),
+        "user_answer_record_id": "scr-synthetic-answer",
+        "user_answer_record_sha256": record_sha,
+        "original_answer": "Use the explicitly requested shape",
+        "normalized_value": value,
+        "unit": None,
+        "responder_trust_level": "AUTHENTICATED",
+        "responder_id": "synthetic-actor",
+        "source_refs": [{"kind": "clarification_question", "ref": "question-synthetic"}],
+        "dependencies": {
+            "parent_manifest_sha256": "1" * 64,
+            "parent_planning_input_sha256": "2" * 64,
+            "profile_sha256": "3" * 64,
+            "target_id": "target-synthetic",
+        },
+    }
+    recipe = {
+        "schema_version": "1.0.0",
+        "decision_records": [],
+        "construction_steps": [{
+            "step_id": "synthetic-step",
+            "operation_id": "build_finite_metal_cluster",
+            "parameters": {"shape": value},
+            "operation_descriptor_ref": operation_descriptor_ref(descriptor),
+            "parameter_sources": [answer_source],
+        }],
+    }
+
+    validate_operation_descriptor_provenance(recipe)
+
+    malformed = deepcopy(recipe)
+    malformed["construction_steps"][0]["parameter_sources"][0].pop(
+        "user_answer_record_sha256"
+    )
+    with pytest.raises(ValueError, match="USER_ANSWER provenance"):
+        validate_operation_descriptor_provenance(malformed)
