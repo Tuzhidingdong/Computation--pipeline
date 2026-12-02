@@ -1350,6 +1350,23 @@ class ProjectInputIntake:
         planning_path = run_root / str(planning.get("planning_input_path") or "planning_input.json")
         if not planning_path.is_file() or planning_path.is_symlink() or _sha_file(planning_path) != str(planning.get("planning_input_sha256") or ""):
             raise ProjectInputIntakeError("PLANNING_INPUT_STALE", "retained source-neutral planning input changed")
+        for path_key, digest_key, label in (
+            ("planner_result_path", "planner_result_sha256", "ModelRecipe Planner result"),
+            ("profile_resolution_path", "profile_resolution_sha256", "Project Profile resolution"),
+            ("next_step_policy_path", "next_step_policy_sha256", "Next-Step policy result"),
+        ):
+            relative = str(planning.get(path_key) or "")
+            expected_digest = str(planning.get(digest_key) or "")
+            if relative:
+                candidate = run_root / relative
+                if candidate.is_symlink() or not candidate.is_file() or not _SHA256.fullmatch(expected_digest) or _sha_file(candidate) != expected_digest:
+                    raise ProjectInputIntakeError("PLANNING_FRONTIER_STALE", f"retained {label} changed")
+        gap_summary = planning.get("information_gap")
+        if isinstance(gap_summary, Mapping):
+            gap_path = run_root / str(gap_summary.get("result_path") or "")
+            gap_sha = str(gap_summary.get("result_sha256") or "")
+            if gap_path.is_symlink() or not gap_path.is_file() or not _SHA256.fullmatch(gap_sha) or _sha_file(gap_path) != gap_sha:
+                raise ProjectInputIntakeError("INFORMATION_GAP_RESULT_STALE", "retained InformationGapLoop result changed")
         for other_ref in receipt.get("artifact_refs") or []:
             if isinstance(other_ref, Mapping) and other_ref.get("object_id") != ref.get("object_id"):
                 self._verify_artifact_ref(other_ref, api, data_root)
