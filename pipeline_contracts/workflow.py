@@ -276,11 +276,21 @@ class WorkflowController:
         )
         input_record = CalculationInput.from_mapping(calculation_input)
         input_record.require_valid()
+        input_backend_id = str(handoff.get("calculation_input_backend_id") or "")
+        input_format_id = str(handoff.get("calculation_input_format_id") or "")
+        if (
+            not input_backend_id
+            or not input_format_id
+            or input_record.backend_id != input_backend_id
+            or input_record.format_id != input_format_id
+            or input_record.validation_status != "PASS"
+        ):
+            raise ValueError("CalculationInput backend, format or technical validation state differs from the authorized handoff")
         expected_input = calculation_input_from_user_supplied_handoff(
             handoff,
-            input_backend_id=input_record.backend_id,
-            format_id=input_record.format_id,
-            validation_status=input_record.validation_status,
+            input_backend_id=input_backend_id,
+            format_id=input_format_id,
+            validation_status="PASS",
         )
         if expected_input.as_dict() != input_record.as_dict():
             raise ValueError("persisted CalculationInput differs from the authorized deck bytes and provenance scope")
