@@ -635,28 +635,20 @@ def _preflight(
 
         if operation != "load_structure_model" and operation != _V41_OPERATION:
             try:
-                descriptors = MODEL_PLUGIN_REGISTRY.operation_descriptors()
+                model_route = MODEL_PLUGIN_REGISTRY.route(model_type)
             except Exception:
-                descriptors = []
-            family_declarations = [
-                descriptor.get("model_families") or []
-                for descriptor in descriptors
-                if isinstance(descriptor, Mapping)
-                and descriptor.get("operation_id") == operation
-                and isinstance(descriptor.get("model_families"), list)
-            ]
-            declared_families = {
-                str(family).strip().upper().replace("-", "_").replace(" ", "_")
-                for families in family_declarations for family in families
-                if isinstance(family, str) and family.strip()
-            }
-            model_family = model_type.strip().upper().replace("-", "_").replace(" ", "_")
-            if declared_families and model_family not in declared_families:
+                model_route = {}
+            expected_entrypoints = {
+                item.strip() for item in str(model_route.get("entrypoint") or "").split("/")
+                if item.strip()
+            } if isinstance(model_route, Mapping) else set()
+            if expected_entrypoints and operation not in expected_entrypoints:
                 return [], TOOL_UNAVAILABLE, [{
                     "code": "STRUCTURE_ROUTE_MISMATCH",
                     "message": (
-                        f"{step_id}: operation {operation!r} is registered for "
-                        f"{sorted(declared_families)!r}, not ModelRecipe.model_type {model_type!r}."
+                        f"{step_id}: operation {operation!r} is not declared by the "
+                        f"registered route for ModelRecipe.model_type {model_type!r}; "
+                        f"expected one of {sorted(expected_entrypoints)!r}."
                     ),
                 }]
 
