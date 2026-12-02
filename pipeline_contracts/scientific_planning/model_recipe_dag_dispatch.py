@@ -213,6 +213,10 @@ def _registry_operation_runner(
             from pipeline_contracts.model_plugins.structure import STRUCTURE_PLUGIN_REGISTRY
             from .structure_builder_runtime import invoke_registered_structure_builder
             selected_registry = structure_plugin_registry or STRUCTURE_PLUGIN_REGISTRY
+            selected_custody_root = (
+                getattr(structure_artifact_registrar, "custody_root", None)
+                if structure_artifact_registrar is not None else None
+            ) or (attempt_root / "structure-custody")
             outcome = invoke_registered_structure_builder(
                 model_recipe,
                 {
@@ -222,6 +226,7 @@ def _registry_operation_runner(
                 },
                 output_dir=attempt_root,
                 registry=selected_registry,
+                custody_root=selected_custody_root,
             )
             output_bindings = step.get("output_bindings") or []
             if len(output_bindings) != 1 or not isinstance(output_bindings[0], Mapping):
@@ -231,20 +236,28 @@ def _registry_operation_runner(
                 )
             output_binding = output_bindings[0]
             artifact = outcome["artifact"]
-            if output_binding.get("format_id") != artifact.format_id:
+            validation_report = outcome["validation_report"]
+            run_target_binding = outcome["binding"]
+            descriptor = outcome["descriptor"]
+            builder_provenance = validation_report["builder_provenance"]
+            if output_binding.get("format_id") != artifact["format"]:
                 raise ConstructionStepError(
                     "STRUCTURE_BUILDER_FORMAT_MISMATCH",
                     f"{step['step_id']}: output binding format does not match the registered Builder format.",
                 )
             provenance = dict(outcome["builder_result"].get("provenance") or {})
             provenance.update({
-                "builder_plugin_id": artifact.plugin_id,
-                "builder_capability_id": artifact.capability_id,
-                "builder_capability_version": artifact.capability_version,
-                "builder_implementation_sha256": artifact.implementation_sha256,
+                "builder_plugin_id": descriptor["plugin_id"],
+                "builder_capability_id": descriptor["capability_id"],
+                "builder_capability_version": descriptor["capability_version"],
+                "builder_implementation_sha256": builder_provenance["implementation_sha256"],
                 "builder_parameter_schema_sha256": outcome["builder_capability_ref"]["parameter_schema_sha256"],
-                "builder_structure_sha256": artifact.sha256,
-                "independent_readback_status": outcome["validation_report"]["status"],
+                "builder_structure_sha256": artifact["sha256"],
+                "structure_artifact_id": artifact["artifact_id"],
+                "structure_binding_id": run_target_binding["binding_id"],
+                "derived_structure_sha256": validation_report["derived_structure_sha256"],
+                "structure_fingerprint_sha256": validation_report["structure_fingerprint_sha256"],
+                "independent_readback_status": validation_report["status"],
                 "builder_parameter_sources": list(step.get("parameter_sources") or []),
                 "source_evidence_refs": list(model_recipe.get("source_evidence_refs") or []),
             })
@@ -260,15 +273,17 @@ def _registry_operation_runner(
             if isinstance(handoffs, dict):
                 handoffs[step["step_id"]] = {
                     "artifact": artifact,
-                    "validation_report": outcome["validation_report"],
+                    "validation_report": validation_report,
+                    "binding": run_target_binding,
+                    "custody_root": outcome["custody_root"],
                 }
             return {
                 "status": "SUCCEEDED",
                 "outputs": {
                     output_binding["output_name"]: {
-                        "path": artifact.path,
+                        "path": outcome["builder_output_path"],
                         "data_type": output_binding["data_type"],
-                        "format_id": artifact.format_id,
+                        "format_id": artifact["format"],
                         "schema_version": output_binding["schema_version"],
                         "candidate_id": f"{step['step_id']}-candidate-001",
                         "provenance": provenance,
@@ -355,12 +370,9 @@ def _public_validator_runner(
             reference = register_structure_artifact(
                 structure_artifact_registrar,
                 handoff["artifact"],
-                validation,
-                {
-                    "project_id": (model_recipe or {}).get("project_id"),
-                    "project_run_id": (model_recipe or {}).get("project_run_id"),
-                    "target_id": (model_recipe or {}).get("target_id"),
-                },
+                handoff["validation_report"],
+                handoff["binding"],
+                custody_root=handoff["custody_root"],
             )
             validation = dict(validation)
             validation["data_analysis_artifact_ref"] = reference
