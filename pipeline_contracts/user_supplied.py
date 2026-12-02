@@ -1796,6 +1796,12 @@ class UserSuppliedPackage:
         }
         calculation_stages = []
         tasks = []
+        selected_input_backend = str(
+            execution.get("input_backend_id")
+            or runtime_config.get("calculation_input_backend_id")
+            or "cp2k"
+        )
+        selected_input_format = "cp2k_input"
         for case in decks:
             case_id = str(case["case_id"])
             op = str(case["workflow_operation"])
@@ -1848,6 +1854,8 @@ class UserSuppliedPackage:
                 "runtime_config_sha256": canonical_sha256(runtime_config),
                 "cp2k_version": report["target_cp2k_version"],
                 "backend_id": backend, "resource_profile": resources["profile"],
+                "calculation_input_backend_id": selected_input_backend,
+                "calculation_input_format_id": selected_input_format,
             }
             handoff["handoff_digest"] = canonical_sha256(handoff)
             # The neutral CalculationInput is a projection of this exact deck
@@ -1855,15 +1863,10 @@ class UserSuppliedPackage:
             # parser; the existing USER_SUPPLIED validation report remains the
             # technical evidence source.
             from .calculation_input import calculation_input_from_user_supplied_handoff
-            selected_input_backend = str(
-                (runtime_config.get("execution") or {}).get("input_backend_id")
-                or runtime_config.get("calculation_input_backend_id")
-                or "cp2k"
-            )
             calculation_input = calculation_input_from_user_supplied_handoff(
                 handoff,
                 input_backend_id=selected_input_backend,
-                format_id="cp2k_input",
+                format_id=selected_input_format,
                 validation_status="PASS",
             )
             task_id = case_id + "-" + canonical_sha256({"package": self.package_digest, "case": case_id})[:12]
