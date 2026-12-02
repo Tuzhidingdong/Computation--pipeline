@@ -1,0 +1,821 @@
+"""CP2K calculation-input backend.
+
+All CP2K syntax, method fields, deck construction, lint integration and CP2K
+runtime version handling live here. Generic calculation-input contracts do not
+import this module or know any CP2K-specific field names.
+"""
+from __future__ import annotations
+
+import inspect
+import math
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any, Mapping
+
+from ..calculation_input import (
+    BackendCapability,
+    CalculationInputError,
+)
+
+
+CP2K_REQUIRED_METHOD = {
+    "xc", "basis_set", "pseudopotential", "cutoff_ry", "scf", "charge", "multiplicity",
+    "kind_definitions", "basis_file_name", "potential_file_name", "rel_cutoff_ry",
+    "poisson_solver", "cell_periodicity", "poisson_periodicity", "uks", "center_coordinates",
+}
+
+_CAPABILITY = BackendCapability(
+    backend_id="cp2k",
+    backend_version="1.0.0",
+    input_formats=("cp2k_input",),
+    operations=("cp2k.geo_opt", "cp2k.energy"),
+    capabilities=(
+        "parse_input",
+        "validate_input",
+        "generate_input",
+        "probe_runtime_version",
+        "basis_potential_dependencies",
+        "stage_specific_output_contracts",
+    ),
+    executable_names=("cp2k.psmp", "cp2k.popt", "cp2k.ssmp", "cp2k"),
+    version_policy="exact-match-to-calculation-stage-tool_version",
+    metadata={
+        "input_syntax": "CP2K .inp",
+        "validation": "pinned chem-scitoolkit validator or explicitly injected validator",
+        "generator": "chem-scitoolkit CP2KInputBuilder.build_finite_system",
+        "preview_state": "PREVIEW_NOT_FOR_EXECUTION",
+        "lint_pass_semantics": "technical-only; not scientific approval or execution authorization",
+    },
+)
+
+
+def _positive_number(value: Any) -> bool:
+    if isinstance(value, bool):
+        return False
+    try:
+        number = float(value)
+        return math.isfinite(number) and number > 0
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def _strip_cp2k_comment(line: str) -> str:
+    quoted = False
+    quote_char = ""
+    for index, char in enumerate(line):
+        if char in {"'", '"'}:
+            if not quoted:
+                quoted, quote_char = True, char
+            elif char == quote_char:
+                quoted, quote_char = False, ""
+        elif char in {"!", "#"} and not quoted:
+            return line[:index]
+    return line
+
+
+def _parse_cp2k_text(text: str) -> dict[str, Any]:
+    stack: list[str] = []
+    sections: list[str] = []
+    includes: list[str] = []
+    run_types: list[str] = []
+    line_errors: list[str] = []
+
+    for line_number, raw_line in enumerate(text.splitlines(), start=1):
+        # This scanner only establishes section/RUN_TYPE structure. The pinned
+        # linter remains responsible for complete CP2K syntax and semantics.
+        line = _strip_cp2k_comment(raw_line).strip()
+        if not line:
+            continue
+        include_match = re.match(r"^@INCLUDE\s+(.+?)\s*$", line, flags=re.IGNORECASE)
+        if include_match:
+            includes.append(include_match.group(1).strip().strip('"'))
+        section_match = re.match(r"^&([A-Za-z][A-Za-z0-9_]*)(?:\s+(.*))?$", line)
+        if section_match:
+            section_name = section_match.group(1).upper()
+            tail = (section_match.group(2) or "").strip()
+            if section_name == "END":
+                closing_name = tail.split()[0].upper() if tail else None
+                if not stack:
+                    line_errors.append(f"line {line_number}: unexpected &END")
+                else:
+                    opening_name = stack.pop()
+                    if closing_name and closing_name != opening_name:
+                        line_errors.append(
+                            f"line {line_number}: &END {closing_name} closes &{opening_name}"
+                        )
+            else:
+                sections.append(section_name)
+                stack.append(section_name)
+            continue
+        run_match = re.match(r"^RUN_TYPE\s+([^\s]+)", line, flags=re.IGNORECASE)
+        if run_match and stack == ["GLOBAL"]:
+            run_types.append(run_match.group(1).upper())
+
+    if stack:
+        line_errors.append("unclosed CP2K section(s): " + ", ".join("&" + x for x in stack))
+    if not sections:
+        line_errors.append("no CP2K input sections were found")
+    if "GLOBAL" not in sections:
+        line_errors.append("CP2K input is missing the &GLOBAL section")
+    if not run_types:
+        line_errors.append("CP2K &GLOBAL RUN_TYPE is required")
+    elif len(run_types) > 1:
+        line_errors.append("CP2K input declares multiple RUN_TYPE values")
+    elif run_types[0] not in {"GEO_OPT", "ENERGY"}:
+        line_errors.append(
+            f"CP2K RUN_TYPE {run_types[0]!r} is not supported by the registered workflow backend"
+        )
+
+    return {
+        "status": "FAIL" if line_errors else "PASS",
+        "sections": sections,
+        "includes": includes,
+        "run_type": run_types[0] if run_types else None,
+        "line_count": len(text.splitlines()),
+        "errors": line_errors,
+    }
+
+
+class CP2KCalculationInputBackend:
+    """CP2K-specific parser, validator/linter, deck generator and version probe."""
+
+    capability = _CAPABILITY
+
+    def validate_plan(self, plan: Any) -> list[str]:
+        issues: list[str] = []
+        analysis = dict(getattr(plan, "analysis", {}) or {})
+        if not analysis.get("operation"):
+            issues.append("analysis.operation is required for a full CP2K plan")
+        calculations = tuple(getattr(plan, "calculations", ()) or ())
+        if any(item.get("operation") == "cp2k.geo_opt" for item in calculations):
+            quality_gates = dict(getattr(plan, "quality_gates", {}) or {})
+            if "geo_opt_converged" not in quality_gates:
+                issues.append("quality_gates.geo_opt_converged rule is required for CP2K GEO_OPT")
+        method = dict(getattr(plan, "method", {}) or {})
+        missing = sorted(CP2K_REQUIRED_METHOD - set(method))
+        if missing:
+            issues.append("missing scientific method fields: " + ", ".join(missing))
+        if not isinstance(method.get("scf"), Mapping):
+            issues.append("CP2K method.scf must be an object")
+        else:
+            for key in ("method", "eps_scf", "max_scf"):
+                if key not in method["scf"]:
+                    issues.append(f"method.scf.{key} is required")
+        kind_definitions = method.get("kind_definitions")
+        if not isinstance(kind_definitions, Mapping) or not kind_definitions:
+            issues.append("method.kind_definitions must define each KIND explicitly")
+        else:
+            for label, definition in kind_definitions.items():
+                if not isinstance(definition, Mapping) or any(
+                    not definition.get(key) for key in ("element", "basis_set", "potential")
+                ):
+                    issues.append(
+                        f"CP2K method.kind_definitions.{label} requires element, basis_set and potential"
+                    )
+
+        structure = dict(getattr(plan, "structure", {}) or {})
+        cell = structure.get("cell")
+        if not isinstance(cell, Mapping) or any(
+            cell.get(key) is None for key in ("a", "b", "c", "alpha", "beta", "gamma")
+        ):
+            issues.append(
+                "structure.cell must explicitly provide a, b, c, alpha, beta and gamma"
+            )
+        else:
+            for key in ("a", "b", "c"):
+                if not _positive_number(cell.get(key)):
+                    issues.append(f"structure.cell.{key} must be positive and finite")
+            for key in ("alpha", "beta", "gamma"):
+                angle = cell.get(key)
+                try:
+                    numeric_angle = float(angle)
+                    if isinstance(angle, bool) or not math.isfinite(numeric_angle) or not 0 < numeric_angle < 180:
+                        issues.append(f"structure.cell.{key} must be finite and strictly between 0 and 180")
+                except (TypeError, ValueError, OverflowError):
+                    issues.append(f"structure.cell.{key} must be finite and strictly between 0 and 180")
+
+        for key in ("cell_periodicity", "poisson_periodicity"):
+            if str(method.get(key, "")).upper() not in {
+                "NONE", "X", "Y", "Z", "XY", "XZ", "YZ", "XYZ"
+            }:
+                issues.append(f"CP2K method.{key} must explicitly declare CP2K periodicity")
+        for key in ("cutoff_ry", "rel_cutoff_ry"):
+            value = method.get(key)
+            if not _positive_number(value):
+                issues.append(f"method.{key} must be positive and finite")
+            else:
+                try:
+                    if float(value) != int(float(value)):
+                        issues.append(f"method.{key} must be an integer CP2K cutoff")
+                except (TypeError, ValueError, OverflowError):
+                    issues.append(f"method.{key} must be an integer CP2K cutoff")
+        try:
+            charge = method.get("charge")
+            if isinstance(charge, bool) or int(charge) != charge:
+                issues.append("method.charge must be an integer")
+        except (TypeError, ValueError, OverflowError):
+            issues.append("CP2K method.charge must be an integer")
+        try:
+            multiplicity = method.get("multiplicity")
+            if isinstance(multiplicity, bool) or int(multiplicity) != float(multiplicity) or int(multiplicity) < 1:
+                issues.append("method.multiplicity must be an integer >= 1")
+        except (TypeError, ValueError, OverflowError):
+            issues.append("method.multiplicity must be an integer >= 1")
+        if not isinstance(method.get("uks"), bool):
+            issues.append("method.uks must be explicitly true or false")
+        if not isinstance(method.get("center_coordinates"), bool):
+            issues.append("method.center_coordinates must be explicitly true or false")
+        if str(method.get("poisson_solver", "")).upper() not in {"MT", "WAVELET", "ANALYTIC"}:
+            issues.append("method.poisson_solver must explicitly be MT, WAVELET or ANALYTIC")
+
+        scf = method.get("scf")
+        if isinstance(scf, Mapping):
+            if not _positive_number(scf.get("eps_scf")):
+                issues.append("method.scf.eps_scf must be positive and finite")
+            try:
+                max_scf = scf.get("max_scf")
+                if isinstance(max_scf, bool) or int(max_scf) != float(max_scf) or int(max_scf) < 1:
+                    issues.append("method.scf.max_scf must be an integer >= 1")
+            except (TypeError, ValueError, OverflowError):
+                issues.append("method.scf.max_scf must be an integer >= 1")
+            if str(scf.get("method", "")).upper() not in {"OT", "DIAGONALIZATION"}:
+                issues.append("CP2K method.scf.method must be OT or DIAGONALIZATION")
+
+        calculations = tuple(getattr(plan, "calculations", ()) or ())
+        for stage in calculations:
+            operation = str(stage.get("operation") or "")
+            if operation not in self.capability.operations:
+                continue
+            if not str(stage.get("tool_version") or "").strip():
+                issues.append(f"{stage.get('id')}: CP2K tool_version is required")
+            output_files = stage.get("output_files")
+            if not isinstance(output_files, Mapping) or not output_files.get("cp2k_output"):
+                issues.append(f"{stage.get('id')}: CP2K output_files.cp2k_output is required")
+            else:
+                required_files = ["cp2k_output"]
+                if operation == "cp2k.geo_opt":
+                    required_files.append("optimized_structure")
+                for output_key in required_files:
+                    output_name = str(output_files.get(output_key) or "")
+                    normalized_name = output_name.replace("\\", "/")
+                    if (
+                        not output_name
+                        or "\n" in output_name
+                        or "\r" in output_name
+                        or "/" in normalized_name
+                        or normalized_name in {".", ".."}
+                        or re.match(r"^[A-Za-z]:", normalized_name)
+                        or not re.fullmatch(r"[A-Za-z0-9_.=-]+", normalized_name)
+                    ):
+                        issues.append(
+                            f"{stage.get('id')}: output_files.{output_key} must be a safe basename"
+                        )
+        return issues
+
+    def validate_supplied_input_plan(self, plan: Any) -> list[str]:
+        """Check only the plan fields needed to validate an already-supplied deck."""
+        issues: list[str] = []
+        for stage in tuple(getattr(plan, "calculations", ()) or ()):
+            operation = str(stage.get("operation") or "")
+            if operation in self.capability.operations and not str(stage.get("tool_version") or "").strip():
+                issues.append(
+                    f"{stage.get('id')}: CP2K tool_version is required to validate supplied input"
+                )
+        return issues
+
+    def parse_input(
+        self, input_path: Path, *, format_id: str, context: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        if format_id != "cp2k_input":
+            return {
+                "status": "BLOCKED",
+                "reason": f"CP2K backend does not parse format {format_id!r}",
+            }
+        try:
+            text = input_path.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            return {"status": "FAIL", "reason": f"CP2K input is not valid UTF-8: {exc}"}
+        except OSError as exc:
+            return {"status": "BLOCKED", "reason": f"CP2K input cannot be read: {exc}"}
+        parsed = _parse_cp2k_text(text)
+        parsed["format_id"] = format_id
+        parsed["input_path"] = str(input_path)
+        return parsed
+
+    def _load_validator(self, context: Mapping[str, Any]):
+        validator = context.get("cp2k_validator") or context.get("validator")
+        if callable(validator):
+            return validator
+        source_root = context.get("chem_scitoolkit_source_root")
+        if source_root:
+            from ..integrations.chem_scitoolkit import build_chem_scitoolkit_integration
+            integration = build_chem_scitoolkit_integration(source_root)
+            return integration["validator"]
+        return None
+
+    def validate_input(
+        self, input_path: Path, *, format_id: str,
+        parsed: Mapping[str, Any], context: Mapping[str, Any]
+    ) -> Mapping[str, Any]:
+        if format_id != "cp2k_input":
+            return {
+                "status": "BLOCKED",
+                "reason": f"CP2K validator does not support format {format_id!r}",
+            }
+        if str(parsed.get("status", "")).upper() != "PASS":
+            return {"status": "FAIL", "reason": "CP2K parser did not pass"}
+        expected_run_type = {
+            "cp2k.geo_opt": "GEO_OPT",
+            "cp2k.energy": "ENERGY",
+        }.get(str(context.get("operation") or ""))
+        if expected_run_type and str(parsed.get("run_type") or "").upper() != expected_run_type:
+            return {
+                "status": "FAIL",
+                "reason": (
+                    f"CP2K deck RUN_TYPE {parsed.get('run_type')!r} does not match "
+                    f"CalculationPlan operation {context.get('operation')!r}"
+                ),
+            }
+        try:
+            validator = self._load_validator(context)
+        except Exception as exc:
+            return {
+                "status": "BLOCKED",
+                "reason": f"pinned CP2K linter could not be loaded: {type(exc).__name__}: {exc}",
+            }
+        if not callable(validator):
+            return {
+                "status": "BLOCKED",
+                "reason": (
+                    "CP2K linter is unavailable: supply cp2k_validator or "
+                    "chem_scitoolkit_source_root for the pinned validator"
+                ),
+            }
+        try:
+            parameters = inspect.signature(validator).parameters
+            kwargs: dict[str, Any] = {}
+            if "input_path" in parameters:
+                kwargs["input_path"] = input_path
+            if "base_dir" in parameters:
+                kwargs["base_dir"] = Path(input_path).parent
+            result = validator(**kwargs) if kwargs else validator(str(input_path))
+        except (FileNotFoundError, PermissionError, TimeoutError) as exc:
+            return {
+                "status": "BLOCKED",
+                "reason": f"CP2K linter runtime is unavailable: {type(exc).__name__}: {exc}",
+            }
+        except OSError as exc:
+            return {
+                "status": "BLOCKED",
+                "reason": f"CP2K linter could not execute: {type(exc).__name__}: {exc}",
+            }
+        except Exception as exc:
+            return {
+                "status": "FAIL",
+                "reason": f"CP2K linter raised {type(exc).__name__}: {exc}",
+            }
+        if not isinstance(result, Mapping):
+            return {
+                "status": "BLOCKED",
+                "reason": "CP2K linter returned a non-mapping result",
+                "raw_result": repr(result),
+            }
+        raw_status = str(result.get("status") or "").strip().lower()
+        failed = result.get("passed") is False or raw_status in {
+            "failed", "fail", "invalid", "error", "unsupported"
+        }
+        passed = result.get("passed") is True or raw_status in {
+            "passed", "pass", "valid", "validated", "success", "ok"
+        }
+        if failed:
+            normalized_status = "FAIL"
+        elif passed:
+            normalized_status = "PASS"
+        else:
+            normalized_status = "BLOCKED"
+        expected_version = str(context.get("expected_runtime_version") or "").strip()
+        reported_version = str(
+            result.get("cp2k_version") or result.get("runtime_version") or ""
+        ).strip()
+        if normalized_status == "PASS" and expected_version and reported_version:
+            if reported_version != expected_version:
+                normalized_status = "BLOCKED"
+                result = {
+                    **dict(result),
+                    "reason": (
+                        f"CP2K linter runtime version mismatch: expected {expected_version!r}, "
+                        f"reported {reported_version!r}"
+                    ),
+                }
+        return {
+            **dict(result),
+            "status": normalized_status,
+            "validator": "chem-scitoolkit.validate_cp2k_input",
+            "technical_only": True,
+            "scientific_approval": False,
+            "execution_authorization": False,
+        }
+
+    def probe_version(self, context: Mapping[str, Any]) -> Mapping[str, Any]:
+        executable = str(context.get("executable") or context.get("cp2k_executable") or "")
+        if not executable:
+            for candidate in self.capability.executable_names:
+                found = shutil.which(candidate)
+                if found:
+                    executable = found
+                    break
+        if not executable:
+            return {
+                "status": "BLOCKED",
+                "reason": "CP2K executable was not configured or found on PATH",
+            }
+        runner = context.get("command_runner")
+        try:
+            if callable(runner):
+                completed = runner([executable, "--version"])
+                stdout = getattr(completed, "stdout", None)
+                if stdout is None and isinstance(completed, Mapping):
+                    stdout = completed.get("stdout")
+                returncode = getattr(completed, "returncode", None)
+                if returncode is None and isinstance(completed, Mapping):
+                    returncode = completed.get("returncode", 0)
+                output = str(stdout or "")
+            else:
+                completed = subprocess.run(
+                    [executable, "--version"], check=False,
+                    capture_output=True, text=True, timeout=int(context.get("version_timeout", 15)),
+                )
+                output = (completed.stdout or "") + "\n" + (completed.stderr or "")
+                returncode = completed.returncode
+        except Exception as exc:
+            return {
+                "status": "BLOCKED",
+                "reason": f"CP2K version probe failed: {type(exc).__name__}: {exc}",
+            }
+        if returncode != 0:
+            return {
+                "status": "BLOCKED",
+                "reason": f"CP2K --version exited with code {returncode}",
+                "output": output[-2000:],
+            }
+        match = re.search(r"CP2K\s+version\s+([0-9][0-9A-Za-z.+_-]*)", output, re.IGNORECASE)
+        if not match:
+            match = re.search(r"\bversion\s+([0-9]+(?:\.[0-9A-Za-z_-]+)+)", output, re.IGNORECASE)
+        if not match:
+            return {
+                "status": "BLOCKED",
+                "reason": "CP2K executable output did not contain a recognizable version",
+                "output": output[-2000:],
+            }
+        return {
+            "status": "PASS",
+            "version": match.group(1),
+            "executable": executable,
+            "output": output[-2000:],
+        }
+
+    @staticmethod
+    def _stage_run_type(stage: Mapping[str, Any]) -> str:
+        operation = str(stage.get("operation") or "")
+        if operation == "cp2k.geo_opt":
+            return "GEO_OPT"
+        if operation == "cp2k.energy":
+            return "ENERGY"
+        raise CalculationInputError(
+            f"CP2K generator does not implement operation {operation!r}",
+            code="CP2K_OPERATION_UNSUPPORTED",
+        )
+
+    @staticmethod
+    def _structure_geometry(
+        plan: Any, context: Mapping[str, Any]
+    ) -> tuple[list[tuple[str, float, float, float]], dict[str, float]]:
+        structure = dict(getattr(plan, "structure", {}) or {})
+        atoms = context.get("atoms")
+        if atoms is None:
+            raw_path = structure.get("path") or context.get("structure_path")
+            if not raw_path:
+                raise CalculationInputError(
+                    "CP2K deck generation requires resolved structure_path or context.atoms",
+                    code="CP2K_STRUCTURE_UNAVAILABLE",
+                )
+            supplied_path = Path(str(raw_path)).expanduser()
+            if supplied_path.is_symlink():
+                raise CalculationInputError(
+                    f"CP2K source structure must not be a symlink: {supplied_path}",
+                    code="CP2K_STRUCTURE_UNAVAILABLE",
+                )
+            path = supplied_path.resolve(strict=True)
+            if not path.is_file():
+                raise CalculationInputError(
+                    f"CP2K source structure is not a regular file: {path}",
+                    code="CP2K_STRUCTURE_UNAVAILABLE",
+                )
+            try:
+                from ase.io import read
+            except ImportError as exc:
+                raise CalculationInputError(
+                    "CP2K deck generation requires the already-approved ASE dependency",
+                    code="CP2K_BUILDER_DEPENDENCY_UNAVAILABLE",
+                ) from exc
+            atoms = read(str(path), index=0)
+
+        if hasattr(atoms, "get_chemical_symbols") and callable(atoms.get_chemical_symbols):
+            symbols = list(atoms.get_chemical_symbols())
+            positions = atoms.get_positions()
+            kind_labels = structure.get("kind_labels")
+            if kind_labels is not None and len(kind_labels) != len(symbols):
+                raise CalculationInputError(
+                    "structure.kind_labels length must equal the atom count",
+                    code="CP2K_STRUCTURE_INVALID",
+                )
+            coordinates = [
+                (
+                    str(kind_labels[index]) if kind_labels is not None else str(symbol),
+                    float(position[0]), float(position[1]), float(position[2]),
+                )
+                for index, (symbol, position) in enumerate(zip(symbols, positions))
+            ]
+            ase_cell = atoms.cell
+        else:
+            try:
+                coordinates = [
+                    (str(atom[0]), float(atom[1]), float(atom[2]), float(atom[3]))
+                    for atom in atoms
+                ]
+            except (TypeError, ValueError, IndexError) as exc:
+                raise CalculationInputError(
+                    "CP2K atoms must be ASE Atoms or (kind, x, y, z) coordinate tuples",
+                    code="CP2K_STRUCTURE_INVALID",
+                ) from exc
+            ase_cell = None
+        if not coordinates:
+            raise CalculationInputError(
+                "CP2K deck generation requires at least one atom",
+                code="CP2K_STRUCTURE_INVALID",
+            )
+
+        supplied_cell = structure.get("cell")
+        if isinstance(supplied_cell, Mapping):
+            try:
+                cell = {
+                    key: float(supplied_cell[key])
+                    for key in ("a", "b", "c", "alpha", "beta", "gamma")
+                }
+            except (KeyError, TypeError, ValueError) as exc:
+                raise CalculationInputError(
+                    "CP2K structure cell must explicitly contain a,b,c,alpha,beta,gamma",
+                    code="CP2K_STRUCTURE_INVALID",
+                ) from exc
+        elif ase_cell is not None:
+            lengths = list(ase_cell.lengths())
+            angles = list(ase_cell.angles())
+            cell = {
+                "a": float(lengths[0]), "b": float(lengths[1]), "c": float(lengths[2]),
+                "alpha": float(angles[0]), "beta": float(angles[1]), "gamma": float(angles[2]),
+            }
+        else:
+            raise CalculationInputError(
+                "CP2K generation needs an explicit cell mapping or an ASE structure with cell data",
+                code="CP2K_STRUCTURE_INVALID",
+            )
+        return coordinates, cell
+
+    @staticmethod
+    def _inject_geo_opt_trajectory(input_text: str, output_name: str) -> str:
+        normalized_name = str(output_name).replace("\\", "/")
+        if (
+            not normalized_name
+            or "/" in normalized_name
+            or normalized_name in {".", ".."}
+            or "\n" in normalized_name
+            or "\r" in normalized_name
+            or re.match(r"^[A-Za-z]:", normalized_name)
+        ):
+            raise CalculationInputError(
+                "CP2K optimized_structure output must be a safe basename",
+                code="CP2K_OUTPUT_PATH_UNSAFE",
+            )
+        marker = re.search(r"&END\s+MOTION\b", input_text, flags=re.IGNORECASE)
+        if marker is None:
+            raise CalculationInputError(
+                "CP2K GEO_OPT generator output has no closing &END MOTION section",
+                code="CP2K_GENERATED_DECK_INVALID",
+            )
+        trajectory = (
+            "  &PRINT\n"
+            "    &TRAJECTORY\n"
+            "      FORMAT XYZ\n"
+            f"      FILENAME {output_name}\n"
+            "      &EACH\n"
+            "        GEO_OPT 1\n"
+            "      &END EACH\n"
+            "    &END TRAJECTORY\n"
+            "  &END PRINT\n"
+        )
+        return input_text[:marker.start()] + trajectory + input_text[marker.start():]
+
+    def generate_input(
+        self, plan: Any, stage: Mapping[str, Any], *, context: Mapping[str, Any]
+    ) -> str | bytes:
+        if context.get("builder_arguments"):
+            raise CalculationInputError(
+                "builder_arguments overrides are disabled; deck parameters must come from CalculationPlan",
+                code="CP2K_BUILDER_OPTIONS_UNSAFE",
+            )
+        method = dict(getattr(plan, "method", {}) or {})
+        run_type = self._stage_run_type(stage)
+        builder_cls = context.get("cp2k_builder_class")
+        builder = context.get("cp2k_builder")
+        if builder is None and builder_cls is None:
+            source_root = context.get("chem_scitoolkit_source_root")
+            if not source_root:
+                raise CalculationInputError(
+                    "CP2K generator requires cp2k_builder or chem_scitoolkit_source_root",
+                    code="CP2K_BUILDER_UNAVAILABLE",
+                )
+            from ..integrations.chem_scitoolkit import build_chem_scitoolkit_integration
+            integration = build_chem_scitoolkit_integration(source_root)
+            builder_cls = integration["builder_class"]
+        project_name = str(context.get("project_name") or "calc")
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", project_name):
+            raise CalculationInputError(
+                "CP2K project_name must be a safe single-token identifier",
+                code="CP2K_BUILDER_OPTIONS_UNSAFE",
+            )
+        # All scientific builder options are derived from CalculationPlan. Only
+        # the non-scientific project label may be customized by the caller.
+        supplied_options = dict(context.get("builder_options") or {})
+        unsupported_options = sorted(set(supplied_options) - {"project_name"})
+        if unsupported_options:
+            raise CalculationInputError(
+                "builder_options cannot override plan-owned scientific settings: "
+                + ", ".join(unsupported_options),
+                code="CP2K_BUILDER_OPTIONS_UNSAFE",
+            )
+        selected_project_name = str(supplied_options.get("project_name") or project_name)
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", selected_project_name):
+            raise CalculationInputError(
+                "CP2K builder project_name must be a safe single-token identifier",
+                code="CP2K_BUILDER_OPTIONS_UNSAFE",
+            )
+        builder_options = {
+            "project_name": selected_project_name,
+            "run_type": run_type,
+            "functional": str(method["xc"]),
+            "cutoff_ry": int(method["cutoff_ry"]),
+            "rel_cutoff_ry": int(method["rel_cutoff_ry"]),
+            "periodic": str(method["cell_periodicity"]),
+        }
+        if builder is None:
+            builder = builder_cls(**builder_options)
+        build = getattr(builder, "build_finite_system", None)
+        if not callable(build):
+            raise CalculationInputError(
+                "CP2K builder has no callable build_finite_system()",
+                code="CP2K_BUILDER_API_INCOMPATIBLE",
+            )
+
+        atoms, cell = self._structure_geometry(plan, context)
+        builder_arguments = {
+            "atoms": atoms,
+            "cell": cell,
+            "kind_definitions": dict(method["kind_definitions"]),
+            "total_charge": int(method["charge"]),
+            "multiplicity": int(method["multiplicity"]),
+            "uks": method["uks"],
+            "cell_periodicity": str(method["cell_periodicity"]),
+            "poisson_periodicity": str(method["poisson_periodicity"]),
+            "poisson_solver": str(method["poisson_solver"]),
+            "center_coordinates": bool(method["center_coordinates"]),
+            "basis_file_name": str(method["basis_file_name"]),
+            "potential_file_name": str(method["potential_file_name"]),
+            "xc_functional": str(method["xc"]),
+            "dispersion_model": method.get("dispersion_model"),
+            "dispersion_reference_functional": method.get("dispersion_reference_functional"),
+            "dispersion_parameter_file": method.get("dispersion_parameter_file"),
+            "cutoff_ry": float(method["cutoff_ry"]),
+            "rel_cutoff_ry": float(method["rel_cutoff_ry"]),
+            "run_type": run_type,
+            "scf_method": str(method["scf"]["method"]),
+            "eps_scf": float(method["scf"]["eps_scf"]),
+            "max_scf": int(method["scf"]["max_scf"]),
+            "smearing": method.get("smearing"),
+            "added_mos": method.get("added_mos"),
+            "mixing": method.get("mixing"),
+            "print_sections": list(stage.get("print_sections") or []),
+        }
+        generated = build(**builder_arguments)
+        if isinstance(generated, bytes):
+            try:
+                text = generated.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise CalculationInputError(
+                    "CP2K builder returned non-UTF-8 input bytes",
+                    code="CP2K_BUILDER_RESULT_INVALID",
+                ) from exc
+        elif isinstance(generated, str):
+            text = generated
+        else:
+            raise CalculationInputError(
+                "CP2K builder must return UTF-8 text or bytes",
+                code="CP2K_BUILDER_RESULT_INVALID",
+            )
+        if run_type == "GEO_OPT":
+            output_files = dict(stage.get("output_files") or {})
+            trajectory_name = str(output_files.get("optimized_structure") or "optimized_structure.xyz")
+            text = self._inject_geo_opt_trajectory(text, trajectory_name)
+        return text
+
+    def compile_initial_tasks(
+        self, plan: Any, input_identity: Mapping[str, Any] | None = None
+    ) -> list[dict[str, Any]]:
+        stage = next((
+            item for item in plan.calculations
+            if item.get("operation") in self.capability.operations
+            and not item.get("depends_on", item.get("dependencies", []))
+        ), None)
+        if stage is None:
+            raise CalculationInputError(
+                "CP2K workflow has no supported initial stage without dependencies",
+                code="CP2K_INITIAL_STAGE_MISSING",
+            )
+        operation = str(stage["operation"])
+        task_prefix = "geo-opt" if operation == "cp2k.geo_opt" else "energy"
+        default_outputs = (
+            ["cp2k_output", "optimized_structure"]
+            if operation == "cp2k.geo_opt" else ["cp2k_output"]
+        )
+        params = {
+            "method": dict(plan.method),
+            "stage": dict(stage),
+            "resources": dict(plan.execution["resources"]),
+        }
+        from ..calculation_plan import canonical_hash
+        task_id = task_prefix + "-" + canonical_hash(
+            {"plan": plan.sha256, "parameters": params}
+        )[:16]
+        return [{
+            "task_id": task_id,
+            "stage_id": str(stage["id"]),
+            "operation": operation,
+            "dependencies": [],
+            "input": dict(input_identity or plan.structure),
+            "parameters": params,
+            "parameter_hash": canonical_hash(params),
+            "input_hash": canonical_hash(input_identity or plan.structure),
+            "tool_version": str(stage["tool_version"]),
+            "backend": str(plan.execution["backend"]),
+            "input_backend_id": self.capability.backend_id,
+            "resources": dict(plan.execution["resources"]),
+            "expected_outputs": list(stage.get("outputs") or default_outputs),
+            "status": "PENDING",
+        }]
+
+    def compile_dependent_task(
+        self, plan: Any, geo_task: Mapping[str, Any],
+        optimized_artifact: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        stage = next(
+            (item for item in plan.calculations if item.get("operation") == "cp2k.energy"),
+            None,
+        )
+        if stage is None:
+            raise CalculationInputError(
+                "converged CP2K GEO_OPT has no declared cp2k.energy stage",
+                code="CP2K_ENERGY_STAGE_MISSING",
+            )
+        from ..calculation_plan import canonical_hash
+        params = {
+            "method": dict(plan.method),
+            "stage": dict(stage),
+            "resources": dict(plan.execution["resources"]),
+        }
+        source = {
+            "artifact_id": optimized_artifact["artifact_id"],
+            "sha256": optimized_artifact["sha256"],
+        }
+        task_id = "energy-" + canonical_hash(
+            {"input": source, "parameters": params}
+        )[:16]
+        return {
+            "task_id": task_id,
+            "stage_id": str(stage["id"]),
+            "operation": "cp2k.energy",
+            "dependencies": [str(geo_task["task_id"])],
+            "input": source,
+            "parameters": params,
+            "parameter_hash": canonical_hash(params),
+            "input_hash": canonical_hash(source),
+            "tool_version": str(stage["tool_version"]),
+            "backend": str(plan.execution["backend"]),
+            "input_backend_id": self.capability.backend_id,
+            "resources": dict(plan.execution["resources"]),
+            "expected_outputs": list(stage.get("outputs", ["cp2k_output", "energy"])),
+            "status": "PENDING",
+        }
+
+
+__all__ = ["CP2KCalculationInputBackend", "CP2K_REQUIRED_METHOD"]
