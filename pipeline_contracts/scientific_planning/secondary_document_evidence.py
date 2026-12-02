@@ -319,8 +319,30 @@ def extract_claim_evidence_rows(
 def validate_generated_evidence_row(row: Mapping[str, Any], artifact_id: str) -> None:
     """Revalidate immutable registry row identity, locator and excerpt integrity."""
     source = row.get("source")
-    if not isinstance(source, Mapping):
+    if not isinstance(source, Mapping) or not source:
         raise ValueError("generated secondary Evidence row has no parser locator")
+    has_docx_locator = (
+        isinstance(source.get("part"), str) and source.get("part") == "word/document.xml"
+        and (
+            (isinstance(source.get("paragraph"), int) and not isinstance(source.get("paragraph"), bool)
+             and source["paragraph"] > 0)
+            or (
+                isinstance(source.get("table"), int) and not isinstance(source.get("table"), bool)
+                and source["table"] > 0
+                and isinstance(source.get("row"), int) and not isinstance(source.get("row"), bool)
+                and source["row"] > 0
+                and isinstance(source.get("column"), int) and not isinstance(source.get("column"), bool)
+                and source["column"] > 0
+            )
+        )
+    )
+    has_pdf_locator = (
+        isinstance(source.get("page"), int)
+        and not isinstance(source.get("page"), bool)
+        and source["page"] > 0
+    )
+    if not (has_docx_locator or has_pdf_locator):
+        raise ValueError("generated secondary Evidence row has an unsupported or incomplete parser locator")
     target_id = row.get("target_id")
     field_path = row.get("claim_field_path")
     if (
