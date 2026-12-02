@@ -838,20 +838,9 @@
           "minLength": 1
         },
         "model_type": {
-          "enum": [
-            "MOLECULE",
-            "CONFORMER",
-            "CRYSTAL",
-            "SURFACE",
-            "SLAB",
-            "ADSORPTION",
-            "INTERFACE",
-            "EXPLICIT_SOLVENT",
-            "IMPLICIT_SOLVATION_CONTEXT",
-            "TRANSITION_STATE_PATH",
-            "FINITE_CLUSTER",
-            "COORDINATION_COMPLEX"
-          ]
+          "type": "string",
+          "minLength": 1,
+          "description": "Model family identifier declared by a registered Pipeline model capability."
         },
         "plugin_id": {
           "type": "string",
