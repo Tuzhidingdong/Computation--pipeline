@@ -1202,10 +1202,14 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
         report_digest = str(value.get("validation_report_digest") or "")
         if len(report_digest) != 64:
             raise RealWorkflowUnavailable("USER_SUPPLIED validation report digest is invalid")
-        report_path = package.package_path / "validation_reports" / (report_digest + ".json")
-        authorization_path = package.package_path / "authorizations" / (str(value.get("authorization_id") or "") + ".json")
-        for path, root in ((report_path, package.package_path / "validation_reports"),
-                           (authorization_path, package.package_path / "authorizations")):
+        report_directory = package.package_path / "validation_reports"
+        authorization_directory = package.package_path / "authorizations"
+        for directory in (report_directory, authorization_directory):
+            if directory.is_symlink() or not directory.is_dir():
+                raise RealWorkflowUnavailable("USER_SUPPLIED report/authorization directories must be real package directories")
+        report_path = report_directory / (report_digest + ".json")
+        authorization_path = authorization_directory / (str(value.get("authorization_id") or "") + ".json")
+        for path, root in ((report_path, report_directory), (authorization_path, authorization_directory)):
             if path.is_symlink() or not path.is_file():
                 raise RealWorkflowUnavailable("USER_SUPPLIED authorization/report evidence is missing or symlinked")
             try:
