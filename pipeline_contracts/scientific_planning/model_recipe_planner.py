@@ -434,7 +434,32 @@ def _route_for(model_type: str, capability_routes: Mapping[str, Any] | None) -> 
         route = {"status": route}
     if not isinstance(route, Mapping):
         return {"status": "IMPLEMENTATION_GAP", "reason": "Registered model capability must be a mapping or status token."}
-    return dict(route)
+    resolved = dict(route)
+    # A caller may narrow/replace a provider while omitting its parameter contract.
+    # Reuse the exact registered route contract only when both declarations name
+    # the same operation; never infer fields from model-family names alone.
+    if isinstance(capability_routes, Mapping) and route is not None:
+        try:
+            from .plugin_registry import MODEL_PLUGIN_REGISTRY
+            registered = MODEL_PLUGIN_REGISTRY.route(model_type)
+        except Exception:
+            registered = {}
+        if isinstance(registered, Mapping):
+            def operations(value: Mapping[str, Any]) -> set[str]:
+                result: set[str] = set()
+                for key in ("builder_operation_id", "entrypoint"):
+                    raw = value.get(key)
+                    if isinstance(raw, str):
+                        result.update(part.strip() for part in raw.split("/") if part.strip())
+                return result
+            if operations(resolved) & operations(registered):
+                for field in (
+                    "parameter_fields", "required_parameters",
+                    "conditional_required_parameters", "parameter_schema",
+                ):
+                    if field not in resolved and field in registered:
+                        resolved[field] = deepcopy(registered[field])
+    return resolved
 
 
 def _required_parameter_gaps(
@@ -970,6 +995,7 @@ def plan_model_recipe_from_context(
     structure_builder_scope_descriptors: list[dict[str, Any]] = []
     selected_structure_builder_descriptor: dict[str, Any] | None = None
     structure_builder_capability_ref: dict[str, str] | None = None
+    structure_registry_blocked = False
     structure_geometry_value, structure_geometry_options, _ = _unique_confirmed(fields, "geometry_type")
     if not structure_geometry_options:
         # Capability descriptors may name their geometry selector as "geometry";
@@ -1178,6 +1204,7 @@ def plan_model_recipe_from_context(
                 platform=str(planning_input.get("execution_platform") or planning_input.get("platform") or "") or None,
             )
             if not structure_builder_scope_descriptors:
+                structure_registry_blocked = True
                 implementation_gaps.append(evidence_gap(
                     "MODEL_BUILDER_SCOPE_UNAVAILABLE",
                     "model_recipe.plugin_id",
@@ -1211,6 +1238,7 @@ def plan_model_recipe_from_context(
                     route_status = "SUPPORTED"
                     operation = "invoke_registered_structure_builder"
                 except ValueError as exc:
+                    structure_registry_blocked = True
                     evidence_gaps.append(evidence_gap(
                         "MODEL_BUILDER_PARAMETERS_INCOMPLETE",
                         "model_recipe.construction_steps.parameters",
@@ -1219,6 +1247,7 @@ def plan_model_recipe_from_context(
                         evidence_refs,
                     ))
                 except LookupError as exc:
+                    structure_registry_blocked = True
                     implementation_gaps.append(evidence_gap(
                         "MODEL_BUILDER_CAPABILITY_AMBIGUOUS",
                         "model_recipe.plugin_id",
@@ -2085,11 +2114,15 @@ def plan_model_recipe_from_context(
         )
 
     recipe = None
-    if model_type is not None and not (len(model_type_options) > 1):
+    if model_type is not None and not (len(model_type_options) > 1) and not structure_registry_blocked:
         construction_steps = []
         if model_type == "COORDINATION_COMPLEX":
             construction_steps = list((dag_plan_result or {}).get("construction_steps") or [])
-        elif model_type == "FINITE_CLUSTER" and isinstance(finite_cluster_dag_result, Mapping):
+        elif (
+            model_type == "FINITE_CLUSTER"
+            and isinstance(finite_cluster_dag_result, Mapping)
+            and finite_cluster_dag_result.get("construction_steps")
+        ):
             construction_steps = list(finite_cluster_dag_result.get("construction_steps") or [])
         elif existing_structure_input and structure_artifact_ref and operation and not implementation_gaps and not evidence_gaps:
             construction_steps.append({
@@ -2117,10 +2150,9 @@ def plan_model_recipe_from_context(
                 "expected_artifacts": ["candidate_structure", "builder_provenance", "readback_validation"],
             })
         elif (
-            operation and not existing_structure_input and not implementation_gaps
-            and not evidence_gaps and not decision_proposals and not missing_parameters
+            operation and operation != "invoke_registered_structure_builder"
+            and not existing_structure_input and not implementation_gaps and not decision_proposals
             and route_status in {"SUPPORTED", "AVAILABLE", "READY", "INTEGRATED"}
-            and model_type != "FINITE_CLUSTER"
         ):
             construction_steps.append({
                 "step_id": "construct-model-001",
