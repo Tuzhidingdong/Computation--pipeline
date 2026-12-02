@@ -30,6 +30,42 @@ from projects.corr_dft_v4_1.model_plugin.pipeline import (
 )
 
 
+def _canonical_run_relative_path(value: str | Path, *, run_root: str | Path) -> str:
+    """Return a contained, separator-independent POSIX path beneath one Project Run.
+
+    Lifecycle paths are persisted as POSIX-relative strings on every platform.
+    Both slash styles are accepted when reading older records, but absolute paths,
+    drive/UNC prefixes, traversal, alternate data streams and symlink components
+    are rejected before the path is used.
+    """
+    if not isinstance(value, (str, Path)) or not str(value).strip():
+        raise ValueError("Run-relative path must be a non-empty string or Path")
+    raw = str(value)
+    if "\x00" in raw:
+        raise ValueError("Run-relative path contains a NUL byte")
+    normalized = raw.replace("\\\\", "/").replace("\\", "/")
+    if normalized.startswith("/") or re.match(r"^[A-Za-z]:", normalized):
+        raise ValueError("Run-relative path must not be absolute or contain a Windows drive prefix")
+    parts = normalized.split("/")
+    if any(part in {"", ".", ".."} or ":" in part for part in parts):
+        raise ValueError("Run-relative path contains an unsafe path component")
+
+    root = Path(run_root).expanduser().resolve(strict=True)
+    if not root.is_dir():
+        raise NotADirectoryError("Project Run root must be a directory")
+    candidate = root
+    for part in parts:
+        candidate = candidate / part
+        if candidate.is_symlink():
+            raise ValueError("Run-relative path must not traverse a symlink")
+    resolved = candidate.resolve(strict=False)
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise ValueError("Run-relative path resolves outside its Project Run root") from exc
+    return "/".join(parts)
+
+
 def _sha256(path: str | Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -1862,12 +1898,19 @@ class ProjectPipeline:
             raise ValueError(
                 "secondary Evidence binding is stale for this Manifest SHA; create a new Run-scoped binding revision"
             )
+        expected_binding_path = _canonical_run_relative_path(
+            f"secondary_evidence_bindings/binding_revision_{int(binding['revision']):04d}.json",
+            run_root=self._run_root(run_id),
+        )
+        observed_binding_path = _canonical_run_relative_path(
+            review_outputs.get("secondary_evidence_binding_path"),
+            run_root=self._run_root(run_id),
+        )
         if (
             review_outputs.get("secondary_evidence_binding_revision") != binding.get("revision")
             or str(review_outputs.get("secondary_evidence_binding_sha256") or "").lower()
                 != str(binding.get("binding_sha256") or "").lower()
-            or review_outputs.get("secondary_evidence_binding_path")
-                != f"secondary_evidence_bindings/binding_revision_{int(binding['revision']):04d}.json"
+            or observed_binding_path != expected_binding_path
         ):
             raise ValueError(
                 "secondary Evidence binding is not anchored by this Run's Lifecycle record or its revision has changed"
@@ -2472,8 +2515,11 @@ class ProjectPipeline:
         binding_directory = run_root / "secondary_evidence_bindings"
         binding_directory.mkdir(parents=True, exist_ok=True)
         binding_path = binding_directory / f"binding_revision_{revision:04d}.json"
-        if binding_path.exists():
+        if binding_path.exists() or binding_path.is_symlink():
             raise FileExistsError("refusing to overwrite an immutable secondary Evidence binding revision")
+        binding_relative_path = _canonical_run_relative_path(
+            binding_path.relative_to(run_root), run_root=run_root,
+        )
         _write_json(binding_path, binding)
 
         # A new binding invalidates the prior Review result until it is rebuilt.
@@ -2482,7 +2528,7 @@ class ProjectPipeline:
         review_outputs.update({
             "secondary_evidence_binding_revision": revision,
             "secondary_evidence_binding_sha256": binding["binding_sha256"],
-            "secondary_evidence_binding_path": str(binding_path.relative_to(run_root)),
+            "secondary_evidence_binding_path": binding_relative_path,
             "evidence_review_status": "EVIDENCE_REVIEW_BLOCKED",
         })
         self.lifecycle.transition(
@@ -2498,7 +2544,7 @@ class ProjectPipeline:
             "manifest_sha256": manifest_sha,
             "binding_revision": revision,
             "binding_sha256": binding["binding_sha256"],
-            "binding_path": str(binding_path.relative_to(run_root)),
+            "binding_path": binding_relative_path,
             "bound_sources": [
                 {
                     "source_id": item["source_id"], "source_type": item["source_type"],
