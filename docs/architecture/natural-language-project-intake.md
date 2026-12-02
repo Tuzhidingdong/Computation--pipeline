@@ -4,7 +4,7 @@
 ## Public entry points
 
 - Python API: `ProjectPipeline.start_text(...)` and `ProjectPipeline.resume_text(project_run_id, ...)`.
-- CLI: `project start-text --text ...` (or `--text-file`) and `project resume-text <project_run_id>`.
+- CLI: `project start-text --text ...` (or `--text-file`) and `project resume-text <project_run_id>`. Both accept optional `--project-root` so the #278 resolver receives the correct Project-owned directory rather than assuming the shared Run output root is the Project root.
 - The command stores the exact UTF-8 prompt under the Project Run and pins byte length, SHA-256, user-supplied identity label, timestamp, Project/Run scope and stable source URI in `user_request_provenance`.
 
 ## Semantic and planning boundary
@@ -51,7 +51,10 @@ Builder invoked: false
 Artifact registered: false
 Scientific approval: false
 
-$ pipeline clarification answer demo-question-001 --value <user-supplied-value>
+InformationGapLoop.submit_answer(
+  question_id="demo-question-001",
+  original_answer=<user-supplied-value>,
+)
 Context Store:
   source_kind: USER_ANSWER
   project_run_id: demo-run-001

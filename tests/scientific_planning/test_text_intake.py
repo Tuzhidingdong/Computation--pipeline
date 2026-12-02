@@ -613,6 +613,7 @@ def test_full_same_run_clarification_answer_and_resume_keeps_answer_out_of_run_j
     }
 
     def profile_resolver(**kwargs):
+        seen["profile_context_store"] = kwargs["context_store"]
         current_ref = {**profile_ref, "project_run_id": kwargs["project_run_id"]}
         return {"status": "FOUND", "profile": profile, "profile_ref": current_ref}
 
@@ -754,6 +755,7 @@ def test_full_same_run_clarification_answer_and_resume_keeps_answer_out_of_run_j
         semantic_transport=transport, planner=planner,
     )
     result_run_id[0] = first["project_run_id"]
+    assert seen["profile_context_store"] is context_store
     assert first["status"] == "WAITING_FOR_USER"
     assert first["project_run_created"] is True
     assert first["information_gap"]["pending_questions"][0]["question_id"] == "question-scope-001"
