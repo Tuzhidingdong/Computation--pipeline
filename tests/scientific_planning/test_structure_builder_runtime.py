@@ -398,18 +398,34 @@ def test_real_cu13_plugin_is_invoked_only_through_its_exact_registered_scope(tmp
         "normalized_formula": "Cu13",
         "normalized_composition": {"Cu": 13},
         "total_atom_count": 13,
-        "element": "Cu",
-        "ordered_elements": ["Cu"],
+        "element": type(
+            "Element", (), {
+                "__module__": "pymatgen.core.periodic_table",
+                "symbol": "Cu",
+            }
+        )(),
+        "ordered_elements": [type(
+            "Element", (), {
+                "__module__": "pymatgen.core.periodic_table",
+                "symbol": "Cu",
+            }
+        )()],
         "is_alloy": False,
         "source_evidence_ref": formula_ref,
         "source_sha256": formula_ref["source_sha256"],
         "source_location": formula_ref["locator"],
         "parser": {
-            "name": "synthetic test fixture",
-            "element_validator": "synthetic test fixture",
+            "name": type("Composition", (), {"__module__": "pymatgen.core.composition"}),
+            "element_validator": type("Element", (), {"__module__": "pymatgen.core.periodic_table"}),
             "version": "1.0.0",
             "strict": True,
         },
+        "normalized_composition": type(
+            "Composition", (), {
+                "__module__": "pymatgen.core.composition",
+                "get_el_amt_dict": lambda self: {"Cu": 13.0},
+            }
+        )(),
     }
     candidate = _build_candidate_record(
         constructor="ase.cluster.Icosahedron",
@@ -444,6 +460,13 @@ def test_real_cu13_plugin_is_invoked_only_through_its_exact_registered_scope(tmp
         truncated=False,
         unresolved=[],
     )
+    assert geometry_candidate_set["source_composition"]["parser"] == {
+        "name": "pymatgen.core.Composition",
+        "element_validator": "pymatgen.core.Element",
+        "version": "1.0.0",
+        "strict": True,
+    }
+    assert geometry_candidate_set["composition"] == {"Cu": 13}
     candidate_id = candidate["candidate_id"]
 
     run_id = "synthetic-run-cu13-255"
