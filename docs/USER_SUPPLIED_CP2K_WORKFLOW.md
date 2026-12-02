@@ -108,21 +108,10 @@ try {
     $Authorization = ($ConfirmJson | ConvertFrom-Json).authorization
     if (-not $Authorization) { throw "Confirmation did not return an authorization path." }
 
-    # 4. REAL SUBMISSION: run this final command only after reviewing the exact
-    #    report and choosing to start the real CP2K/HPC jobs.
-    python -m pipeline_contracts.cli user-supplied run `
-        --package $Package `
-        --report $ReportPath `
-        --authorization $Authorization `
-        --runtime-config $RuntimeConfig `
-        --backend $Backend `
-        --resource-profile $ResourceProfile `
-        --data-analysis-source-root $DataAnalysisSourceRoot `
-        --data-analysis-project-root $DataAnalysisProjectRoot `
-        --structure-custody-root $StructureCustodyRoot `
-        --state-db $WorkflowStateDb `
-        --authorize-submit
-    if ($LASTEXITCODE -ne 0) { throw "Workflow did not reach a successful submission/recovery state; inspect its Workflow Run." }
+    Write-Host "Preparation complete. Package: $Package"
+    Write-Host "Validation report: $ReportPath"
+    Write-Host "Execution authorization: $Authorization"
+    Write-Host "No Calculation/Workflow was submitted. Review the report before running the separate REAL SUBMISSION command below."
 }
 finally {
     Pop-Location
@@ -163,9 +152,35 @@ A parser PASS is technical evidence only. The historical preview decks remain bl
 
 Confirmation is a separate affirmative action over the exact validation report and runtime configuration. Any changed structure, deck, dependency, target executable/version, Run/target, backend/resource selection or runtime config invalidates the confirmation.
 
-### 4. `user-supplied run --authorize-submit`
+### 4. Real submission — separate, deliberate command
 
-This is the only command in the sequence that can create/continue the real Workflow and submit the authorized cases. It rechecks the package and authorization, uses the canonical StructureArtifact/Data_analysis bridge, creates one stable task per deck and calls the existing CP2K/HPC adapter. CI uses synthetic fixtures and fake executors only.
+The preparation block above stops after exact-package confirmation. Read the complete validation report and confirm that the package, every deck/dependency digest, structure comparison, target CP2K identity, Run/target and execution profile are the intended ones. Do not proceed for any `BLOCKED` case or preview-only deck.
+
+Only after deciding to start the real CP2K/HPC jobs, run this separate command in the same PowerShell session (where `$Package`, `$ReportPath`, `$Authorization` and the runtime variables from the preparation block remain set):
+
+```powershell
+Push-Location $PipelineRoot
+try {
+    python -m pipeline_contracts.cli user-supplied run `
+        --package $Package `
+        --report $ReportPath `
+        --authorization $Authorization `
+        --runtime-config $RuntimeConfig `
+        --backend $Backend `
+        --resource-profile $ResourceProfile `
+        --data-analysis-source-root $DataAnalysisSourceRoot `
+        --data-analysis-project-root $DataAnalysisProjectRoot `
+        --structure-custody-root $StructureCustodyRoot `
+        --state-db $WorkflowStateDb `
+        --authorize-submit
+    if ($LASTEXITCODE -ne 0) { throw "Workflow did not reach a successful submission/recovery state; inspect its Workflow Run." }
+}
+finally {
+    Pop-Location
+}
+```
+
+This is the only command in the sequence that can create/continue the real Workflow and submit the authorized cases. It rechecks the package and authorization, uses the canonical StructureArtifact/Data_analysis bridge, creates one stable task per deck and calls the existing CP2K/HPC adapter. The preparation block alone cannot submit a calculation. CI uses synthetic fixtures and fake executors only.
 
 ### 5. Resume
 

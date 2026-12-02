@@ -45,12 +45,9 @@ jobs:
           tests/test_hpc_runtime.py
           tests/test_calculation_input_backend.py
           tests/model_plugins/structure/test_user_supplied_structure_generic.py
-      - name: Report private Data_analysis API acceptance separately
-        env:
-          PIPELINE_DATA_ANALYSIS_SOURCE_ROOT: ""
+      - name: Mark private Data_analysis API acceptance blocked and opt-in
         run: |
-          echo "::notice::The real Data_analysis Artifact API test requires the clean private checkout at the pinned PR #11 revision. Hosted CI does not receive that private checkout; a skip here is explicit and is not replaced by a mock PASS."
-          python -m pytest -q tests/integration/test_data_analysis_pr11_artifact_chain.py
+          echo "::notice::BLOCKED / NOT RUN: the real Data_analysis Artifact API acceptance requires the clean private checkout at the pinned PR #11 revision. Hosted CI does not have that checkout. Run tests/integration/test_data_analysis_pr11_artifact_chain.py locally with PIPELINE_DATA_ANALYSIS_SOURCE_ROOT set; no synthetic or mock PASS is substituted."
       - name: Compile focused modules and tests
         run: python -m compileall -q pipeline_contracts tests
 
