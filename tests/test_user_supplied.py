@@ -760,7 +760,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
             source, structure = self.make_source(root)
             deck = source / "decks" / "case-alpha.inp"
             original = deck.read_text(encoding="utf-8")
-            bad_element = original.replace("      X 5.0 5.0 5.0", "      C 5.0 5.0 5.0")
+            bad_element = original.replace("      X 5.0 5.0 5.0", "      Y 5.0 5.0 5.0")
             bad_periodic = bad_element.replace("PERIODIC NONE", "PERIODIC XYZ")
             deck.write_text(bad_periodic, encoding="utf-8")
             package = UserSuppliedPackage.import_package(
