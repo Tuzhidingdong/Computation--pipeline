@@ -245,6 +245,8 @@ def _registry_operation_runner(
                 "builder_parameter_schema_sha256": outcome["builder_capability_ref"]["parameter_schema_sha256"],
                 "builder_structure_sha256": artifact.sha256,
                 "independent_readback_status": outcome["validation_report"]["status"],
+                "builder_parameter_sources": list(step.get("parameter_sources") or []),
+                "source_evidence_refs": list(model_recipe.get("source_evidence_refs") or []),
             })
             missing_provenance = [
                 key for key in output_binding.get("provenance_requirements", [])
