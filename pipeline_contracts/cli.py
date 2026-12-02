@@ -730,7 +730,7 @@ def main(argv=None):
                 output = Path(args.output).expanduser().resolve()
                 output.parent.mkdir(parents=True, exist_ok=True)
                 output.write_text(
-                    json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2) + "\\n",
+                    json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
                     encoding="utf-8",
                 )
             _emit_json(report)

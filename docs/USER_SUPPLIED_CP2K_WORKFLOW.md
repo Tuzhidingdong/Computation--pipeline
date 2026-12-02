@@ -21,7 +21,7 @@ $ErrorActionPreference = "Stop"
 
 # Pipeline checkout and local-only paths
 $PipelineRoot = "<PATH_TO_Computation--pipeline_CHECKOUT>"
-$RuntimeConfig = "<PATH_TO_EXISTING_DATA_ANALYSIS_PROJECT>\\.pipeline\\runtime.local.json"
+$RuntimeConfig = "<PATH_TO_EXISTING_DATA_ANALYSIS_PROJECT>\.pipeline\runtime.local.json"
 $PackageStore = "<LOCAL_USER_SUPPLIED_PACKAGE_STORE>"
 $StructureCustodyRoot = "<LOCAL_IMMUTABLE_STRUCTURE_CUSTODY_ROOT>"
 $WorkflowStateDb = "<LOCAL_WORKFLOW_STATE_DB>"
@@ -46,7 +46,7 @@ $ResourceProfile = "<EXISTING_RESOURCE_PROFILE_NAME>"
 $TargetCp2kVersion = "<EXACT_CP2K_VERSION_ON_THE_SELECTED_REMOTE_MODULE>"
 $DataAnalysisSourceRoot = "<CLEAN_PINNED_Data_analysis_CHECKOUT>"
 $DataAnalysisProjectRoot = "<EXISTING_Data_analysis_PROJECT_WORKSPACE>"
-$CurrentUser = if ($env:USERDOMAIN) { "$env:USERDOMAIN\\$env:USERNAME" } else { $env:USERNAME }
+$CurrentUser = if ($env:USERDOMAIN) { "$env:USERDOMAIN\$env:USERNAME" } else { $env:USERNAME }
 
 Push-Location $PipelineRoot
 try {

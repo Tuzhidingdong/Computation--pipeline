@@ -268,6 +268,8 @@ def diagnose_user_supplied_runtime(
         and resources is not None
         and active_root is not None
         and active_root.is_dir()
+        and basis_path is not None and basis_path.is_file() and not basis_path.is_symlink()
+        and potential_path is not None and potential_path.is_file() and not potential_path.is_symlink()
         and bool(str(cp2k_version).strip())
         and all(item.get("status") == "PASS" for item in checks
                 if item.get("id") in {"ssh_executable", "scp_executable"})
