@@ -850,9 +850,9 @@ def _process_text_run(
 
 def start_text_project_run(
     pipeline, text: str, *, project_id: str, submitted_by: str | None = None,
-    explicit_profile_path=None, profile_resolver=None,
-    user_answer_context_adapter=None, context_store=None, semantic_transport=None,
-    planner=None,
+    explicit_profile_path=None, profile_resolver=None, project_profile_adapter=None,
+    user_answer_context_adapter=None, information_gap_loop=None,
+    context_store=None, semantic_transport=None, planner=None,
 ) -> dict[str, Any]:
     """Create one Project Run, retain exact prompt bytes, then enter semantic planning."""
     try:
@@ -932,7 +932,9 @@ def start_text_project_run(
         result = _process_text_run(
             pipeline, run_id, explicit_profile_path=explicit_profile_path,
             profile_resolver=profile_resolver,
+            project_profile_adapter=project_profile_adapter,
             user_answer_context_adapter=user_answer_context_adapter,
+            information_gap_loop=information_gap_loop,
             context_store=context_store, semantic_transport=semantic_transport,
             planner=planner,
         )
@@ -955,7 +957,8 @@ def start_text_project_run(
 
 def resume_text_project_run(
     pipeline, run_id: str, *, explicit_profile_path=None, profile_resolver=None,
-    user_answer_context_adapter=None, context_store=None, semantic_transport=None,
+    project_profile_adapter=None, user_answer_context_adapter=None,
+    information_gap_loop=None, context_store=None, semantic_transport=None,
     planner=None,
 ) -> dict[str, Any]:
     """Continue a text-originated Run by its existing ID; never create a replacement Run."""
@@ -980,7 +983,9 @@ def resume_text_project_run(
         result = _process_text_run(
             pipeline, run_id, explicit_profile_path=explicit_profile_path,
             profile_resolver=profile_resolver,
+            project_profile_adapter=project_profile_adapter,
             user_answer_context_adapter=user_answer_context_adapter,
+            information_gap_loop=information_gap_loop,
             context_store=context_store, semantic_transport=semantic_transport,
             planner=planner,
         )
