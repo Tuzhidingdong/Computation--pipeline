@@ -21,9 +21,7 @@
   "geometry_types": [
     "synthetic_pair"
   ],
-  "supported_formats": [
-    "extxyz"
-  ],
+  "supported_formats": [],
   "parameter_schema": {
     "type": "object",
     "required": [
