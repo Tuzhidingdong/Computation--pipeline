@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 from pathlib import Path
@@ -116,6 +115,7 @@ def _bound_owner_intake_run(tmp_path: Path) -> dict:
                     "model_type": "FINITE_CLUSTER",
                     "formula": "Cu13",
                     "atom_count": 13,
+                    "parameters": {"shape": "icosahedron"},
                 }
             }
         },
@@ -396,7 +396,12 @@ def test_binding_anchor_rejects_path_revision_digest_file_and_manifest_tampering
                     context["manifest"], context["manifest_sha"],
                 )
 
-        binding_file.write_bytes(original_binding_bytes + b" ")
+        tampered_record = json.loads(original_binding_bytes.decode("utf-8"))
+        tampered_record["tamper_marker"] = "SYNTHETIC_TEST content mutation"
+        binding_file.write_text(
+            json.dumps(tampered_record, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+            encoding="utf-8",
+        )
         pipeline.lifecycle.transition(
             context["run_id"], "EVIDENCE_REVIEW", "BLOCKED",
             outputs=original_outputs, error="SYNTHETIC_TEST restore lifecycle anchor",
