@@ -1166,6 +1166,8 @@ def execute_model_recipe(
                     "implementation_sha256": artifact.implementation_sha256,
                     "builder_capability_ref": _jsonable(outcome["builder_capability_ref"]),
                     "parameters": _jsonable(step["arguments"]),
+                    "parameter_sources": _jsonable(step.get("parameter_sources") or []),
+                    "source_evidence_refs": _jsonable(model_recipe.get("source_evidence_refs") or []),
                     "source_artifacts": source_records,
                     "validation": {
                         "status": "PASS",
@@ -1187,6 +1189,8 @@ def execute_model_recipe(
                     "parameter_schema_sha256": outcome["builder_capability_ref"]["parameter_schema_sha256"],
                     "candidate_count": 1,
                     "parameters": _jsonable(step["arguments"]),
+                    "parameter_sources": _jsonable(step.get("parameter_sources") or []),
+                    "source_evidence_refs": _jsonable(model_recipe.get("source_evidence_refs") or []),
                     "source_artifacts": source_records,
                     "validation": _jsonable(validation_report),
                     "artifact_registration": "REGISTERED_BY_ISSUE_256_CALLBACK" if data_analysis_ref else "DEFERRED_TO_ISSUE_256",
