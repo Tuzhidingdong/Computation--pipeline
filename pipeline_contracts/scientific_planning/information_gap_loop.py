@@ -845,7 +845,8 @@ class InformationGapLoop:
                  input_sha, profile_sha, planner_sha, "EVALUATED", now, now),
             )
             for question in questions + owner_questions:
-                payload = {key: value for key, value in question.items() if key != "status"}
+                payload = self._question_storage_payload(question)
+                payload.pop("status", None)
                 question_sha = _sha(payload)
                 self._db.execute(
                     "INSERT OR IGNORE INTO information_gap_questions "
@@ -863,7 +864,28 @@ class InformationGapLoop:
         # Questions are persisted only after the Context Store availability gate;
         # a missing store therefore produces no actionable or orphan question row.
         pending = self._question_rows(session_id, statuses=("PENDING",))
+        for question in pending:
+            if question.get("blocker_kind") == "SOURCE_CONFLICT":
+                transient_options = self._candidates_for_path(
+                    candidates, str(question.get("field_path") or ""),
+                )
+                question["existing_source_information"] = transient_options
+                question["conflicting_options"] = transient_options
         persisted_owner = self._question_rows(session_id, statuses=("OWNER_AUTHORIZATION_REQUIRED",))
+        owner_option_map = {
+            str(item.get("decision_key") or item.get("field_path") or "owner_decision"): item
+            for item in owner_requirements
+        }
+        owner_option_map.update({
+            str(item.get("field_path") or item.get("subject") or "owner_decision"): item
+            for item in decision_proposals
+        })
+        for question in persisted_owner:
+            proposal = owner_option_map.get(str(question.get("field_path") or ""), {})
+            options = proposal.get("options", []) if isinstance(proposal, Mapping) else []
+            question["existing_source_information"] = [
+                deepcopy(dict(item)) for item in options if isinstance(item, Mapping)
+            ]
         answered = [
             {
                 "field_path": item["field_path"], "record_id": item["record_id"],
@@ -961,6 +983,20 @@ class InformationGapLoop:
             "unit": source.get("unit") if isinstance(source.get("unit"), str) else None,
             "dependencies": dict(dependencies),
             "source_blocker": deepcopy(dict(source)),
+        }
+
+    @staticmethod
+    def _question_storage_payload(question: Mapping[str, Any]) -> dict[str, Any]:
+        # Do not persist candidate values or raw answer text in the interaction
+        # database. The current evaluation response hydrates source options from
+        # their source records; the question table keeps references and status.
+        excluded = {
+            "existing_source_information", "conflicting_options", "source_blocker",
+        }
+        return {
+            str(key): deepcopy(value)
+            for key, value in question.items()
+            if key not in excluded
         }
 
     def _question_rows(self, session_id: str, *, statuses: Sequence[str]) -> list[dict[str, Any]]:
