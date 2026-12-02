@@ -457,7 +457,7 @@ def test_owner_authorization_requires_exact_ed25519_scope_and_active_trust(tmp_p
             "target_id": TARGET_ID,
         }],
     )
-    with pytest.raises(PermissionError, match="TRUST_ANCHOR_UNAVAILABLE"):
+    with pytest.raises(PermissionError, match="SIGNER_SCOPE_DENIED"):
         verify_legacy_attestation_record(attestation, trust_store_path=wrong_scope_path)
 
     _, revoked_path = _make_trust_store(tmp_path, status="REVOKED")
