@@ -197,7 +197,8 @@ def resolve_project_profile_for_run(
     run_root_resolved = _resolved_directory(run_root_path)
     if run_root_resolved is not None:
         manifest_path = run_root_resolved / "manifest.json"
-        if manifest_path.exists() or manifest_path.is_symlink():            try:
+        if manifest_path.exists() or manifest_path.is_symlink():
+            try:
                 run_manifest, run_manifest_sha = _read_json_mapping(manifest_path)
                 manifest_project = run_manifest.get("project")
                 if not isinstance(manifest_project, Mapping) or manifest_project.get("project_id") != project:
