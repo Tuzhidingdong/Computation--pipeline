@@ -37,6 +37,57 @@ def _write_json(path: Path, value: dict) -> Path:
     return path
 
 
+
+def _canonical_synthetic_record_sha(value: dict, field: str) -> str:
+    canonical = json.dumps(
+        {key: item for key, item in value.items() if key != field},
+        ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def _pretty_synthetic_json(value: dict) -> bytes:
+    return (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n").encode("utf-8")
+
+
+def _convert_handoff_to_pipeline_generated(custody: Path, handoff: dict) -> None:
+    """Mark the synthetic imported bytes as generated and re-sign each immutable envelope."""
+    artifact = handoff["artifact"]
+    artifact["source_type"] = "PIPELINE_GENERATED"
+    artifact["record_sha256"] = _canonical_synthetic_record_sha(artifact, "record_sha256")
+    (custody / artifact["artifact_record_path"]).write_bytes(_pretty_synthetic_json(artifact))
+
+    report = handoff["validation_report"]
+    mapping = dict(report["structure_mapping"])
+    mapping_source = dict(mapping["source"])
+    mapping_source["source_type"] = "PIPELINE_GENERATED"
+    mapping["source"] = mapping_source
+    mapping_path = custody / report["derived_structure_path"]
+    mapping_path.write_bytes(_pretty_synthetic_json(mapping))
+    report["structure_mapping"] = mapping
+    report["derived_structure_sha256"] = hashlib.sha256(mapping_path.read_bytes()).hexdigest()
+    report["report_sha256"] = _canonical_synthetic_record_sha(report, "report_sha256")
+    (custody / report["validation_report_path"]).write_bytes(_pretty_synthetic_json(report))
+
+    binding = handoff["binding"]
+    binding["source_type"] = "PIPELINE_GENERATED"
+    binding["validation_report_sha256"] = report["report_sha256"]
+    binding["derived_structure_sha256"] = report["derived_structure_sha256"]
+    scope = {key: binding[key] for key in ("project_id", "project_run_id", "target_id")}
+    binding["binding_id"] = "STB-" + hashlib.sha256(json.dumps({
+        **scope,
+        "artifact_id": artifact["artifact_id"],
+        "sha": artifact["sha256"],
+        "report_sha": report["report_sha256"],
+    }, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()[:24]
+    old_path = Path(binding["binding_path"])
+    binding["binding_path"] = (old_path.parent / (binding["binding_id"] + ".json")).as_posix()
+    binding["binding_sha256"] = _canonical_synthetic_record_sha(binding, "binding_sha256")
+    binding_path = custody / binding["binding_path"]
+    binding_path.parent.mkdir(parents=True, exist_ok=True)
+    binding_path.write_bytes(_pretty_synthetic_json(binding))
+
+
 def _confirm_synthetic_scope_selection(pipeline: ProjectPipeline, run_id: str):
     """Create a fully synthetic, source-pinned one-target Inventory and explicit Selection."""
     manifest = pipeline.lifecycle.manifest(run_id)
@@ -881,45 +932,61 @@ class ManifestPlanningAdapterTests(unittest.TestCase):
 
 
 class _FakeDataAnalysis:
-    """SYNTHETIC_TEST double that enforces the existing parent/derived Artifact contract."""
+    """SYNTHETIC_TEST Data_analysis facade for source intake and canonical ObjectRef read-back."""
     def __init__(self, project_root: Path):
         self.root = project_root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.files = {}
+        self.records = {}
         self.registrations = []
         self.intake_ids = []
 
     def register_inputs(self, project_root, input_path, *, source_class, received_from):
         self.assert_root(project_root)
-        assert source_class == "literature_document"
+        assert source_class in {"literature_document", "computational_output", "other"}
         source = Path(input_path).resolve(strict=True)
-        artifact_id = "SYNTHETIC-ARTIFACT-DOCX"
+        if source_class == "literature_document":
+            artifact_id = "SYNTHETIC-ARTIFACT-DOCX"
+        else:
+            artifact_id = f"SYNTHETIC-ARTIFACT-STRUCTURE-{len(self.registrations) + 1}"
         stored = self.root / "data" / "original_received" / artifact_id / source.name
         stored.parent.mkdir(parents=True, exist_ok=True)
         stored.write_bytes(source.read_bytes())
+        digest = _sha(stored)
+        format_id = source.suffix.lstrip(".")
+        record = {
+            "schema_version": "1.0.0",
+            "artifact_id": artifact_id,
+            "size_bytes": stored.stat().st_size,
+            "sha256": digest,
+            "source_class": source_class,
+            "format_id": format_id,
+            "format": {"format_id": format_id},
+            "stored_relative_path": stored.relative_to(self.root).as_posix(),
+            "received_from": received_from,
+            "custody_class": "original_as_received",
+        }
+        registry_dir = self.root / "registry" / "artifacts"
+        registry_dir.mkdir(parents=True, exist_ok=True)
+        (registry_dir / f"{artifact_id}.json").write_text(
+            json.dumps(record, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+            encoding="utf-8",
+        )
         self.files[artifact_id] = stored
+        self.records[artifact_id] = record
         self.intake_ids.append(artifact_id)
-        return {"batch_id": "SYNTHETIC-BATCH", "artifact_ids": [artifact_id]}
+        if source_class != "literature_document":
+            self.registrations.append(record)
+        return {"batch_id": "SYNTHETIC-BATCH", "registered_count": 1,
+                "failures": [], "artifact_ids": [artifact_id]}
+
+    def read_artifact_record(self, project_root, artifact_id):
+        self.assert_root(project_root)
+        return dict(self.records[artifact_id])
 
     def register_derived_artifact(self, project_root, file_path, *, source_artifact_ids,
                                   format_id, provenance):
-        self.assert_root(project_root)
-        assert source_artifact_ids, "Data_analysis requires at least one parent Artifact ID"
-        for source_id in source_artifact_ids:
-            assert source_id in self.files
-        source = Path(file_path).resolve(strict=True)
-        source.relative_to(self.root / "data" / "derived")
-        digest = _sha(source)
-        artifact_id = f"SYNTHETIC-ARTIFACT-{len(self.registrations) + 1}"
-        self.files[artifact_id] = source
-        record = {
-            "artifact_id": artifact_id, "sha256": digest,
-            "format_id": format_id,
-            "parent_artifact_ids": list(source_artifact_ids),
-            "provenance": dict(provenance),
-        }
-        self.registrations.append(record)
-        return record
+        raise AssertionError("legacy derived-structure registration must not be called")
 
     def resolve_artifact_path(self, project_root, artifact_id):
         self.assert_root(project_root)
@@ -1191,6 +1258,9 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
             recipe = {
                 "schema_version": "1.0.0",
                 "recipe_id": "SYNTHETIC_TEST-recipe",
+                "project_id": "synthetic-project",
+                "project_run_id": run_id,
+                "target_id": "SYNTHETIC_TEST-scope-target",
                 "model_type": "MOLECULE",
                 "topology": topology,
                 "input_artifact_refs": [],
@@ -1226,10 +1296,29 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
                 write(str(structure_path), atoms, format="extxyz")
                 topology_path = candidate_dir / "topology.json"
                 _write_json(topology_path, topology)
+                from pipeline_contracts.model_plugins.structure import intake_validate_and_bind_structure
+                registrar = kwargs.get("structure_artifact_registrar")
+                self.assertTrue(callable(registrar))
+                handoff = intake_validate_and_bind_structure(
+                    {
+                        "schema_version": "structure_input/1.0.0",
+                        "source_type": "USER_SUPPLIED",
+                        "source_path": str(structure_path),
+                        "project_id": recipe_input["project_id"],
+                        "project_run_id": recipe_input["project_run_id"],
+                        "target_id": recipe_input["target_id"],
+                    },
+                    custody_root=Path(output_dir),
+                )
+                _convert_handoff_to_pipeline_generated(Path(output_dir), handoff)
+                object_ref = registrar(
+                    handoff["artifact"], handoff["validation_report"], handoff["binding"],
+                )
                 return {
                     "status": "STRUCTURES_BUILT",
                     "candidate_structures": [{
                         "candidate_id": "SYNTHETIC_TEST-candidate-001",
+                        "data_analysis_artifact_ref": object_ref,
                         "path": str(structure_path),
                         "format_id": "extxyz",
                         "sha256": _sha(structure_path),
@@ -1278,15 +1367,17 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
             self.assertFalse(result["workflow_created"])
             self.assertFalse(result["calculation_plan_created"])
             self.assertEqual(builder_calls["count"], 1)
-            self.assertEqual(len(api.registrations), 1)
-            self.assertEqual(len(api.intake_ids), 1)
+            self.assertEqual(len(api.registrations), 1, "exactly one canonical structure Artifact must be registered")
+            self.assertEqual(len(api.intake_ids), 2, "the retained source and structure are distinct Artifact inputs")
             record = api.registrations[0]
-            self.assertEqual(record["parent_artifact_ids"], ["SYNTHETIC-ARTIFACT-DOCX"])
+            self.assertEqual(record["source_class"], "computational_output")
             candidate = result["candidate_results"][0]
             structure_path = Path(candidate["structure_path"])
             self.assertEqual(record["sha256"], _sha(structure_path))
-            self.assertEqual(record["provenance"]["model_recipe_sha256"], recipe_sha)
-            self.assertTrue(record["provenance"]["frozen_docx_artifact"]["verified"])
+            self.assertEqual(set(candidate["object_ref"]), {"object_type", "object_id", "schema_version", "sha256"})
+            self.assertEqual(candidate["object_ref"]["object_type"], "DataAnalysisArtifact")
+            self.assertEqual(candidate["object_ref"]["sha256"], _sha(structure_path))
+            self.assertEqual(api.read_artifact_record(da_root, candidate["object_ref"]["object_id"]), record)
             self.assertEqual(candidate["validation_report"]["status"], "PASS")
             self.assertEqual(candidate["independent_validation_reports"], [])
             self.assertNotIn("independent_validation_receipt", candidate)
