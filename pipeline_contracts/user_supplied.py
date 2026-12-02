@@ -1,0 +1,817 @@
+"""First-class, immutable USER_SUPPLIED CP2K package intake and execution authorization.
+
+This module deliberately does not create CandidateSets, ModelRecipes, Owner DecisionRecords,
+Model Approvals or Model Freezes. It records technical provenance and a separate, digest-scoped
+user execution authorization. Scientific review is outside this contract.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import re
+import shutil
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
+from typing import Any, Callable, Mapping, Sequence
+
+
+SCHEMA_VERSION = "1.0.0"
+SOURCE_KIND = "USER_SUPPLIED"
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_SUPPORTED_RUN_TYPES = {"GEO_OPT": "cp2k.geo_opt", "ENERGY": "cp2k.energy"}
+_BOHR_TO_ANGSTROM = 0.529177210903
+
+
+class UserSuppliedPackageError(ValueError):
+    """Invalid, unsafe, stale or technically unverified user package."""
+
+
+def canonical_sha256(value: Any) -> str:
+    raw = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def sha256_file(path: str | Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _safe_relative(value: str | Path) -> str:
+    raw = str(value)
+    if not raw or "\x00" in raw:
+        raise UserSuppliedPackageError("package path must be non-empty and contain no NUL")
+    normalized = raw.replace("\\", "/")
+    path = PurePosixPath(normalized)
+    if path.is_absolute() or re.match(r"^[A-Za-z]:", normalized):
+        raise UserSuppliedPackageError(f"absolute or drive-qualified package path is forbidden: {raw!r}")
+    if any(part in {"", ".", ".."} for part in path.parts):
+        raise UserSuppliedPackageError(f"unsafe package path component: {raw!r}")
+    return path.as_posix()
+
+
+def _contained_file(root: Path, relative: str) -> Path:
+    safe = _safe_relative(relative)
+    candidate = root.joinpath(*PurePosixPath(safe).parts)
+    current = root
+    for part in PurePosixPath(safe).parts:
+        current = current / part
+        if current.is_symlink():
+            raise UserSuppliedPackageError(f"symlink dependency is forbidden: {safe}")
+    resolved = candidate.resolve(strict=True)
+    try:
+        resolved.relative_to(root.resolve(strict=True))
+    except ValueError as exc:
+        raise UserSuppliedPackageError(f"package path escapes its root: {safe}") from exc
+    if not resolved.is_file():
+        raise UserSuppliedPackageError(f"package member is not a regular file: {safe}")
+    return resolved
+
+
+def _resolve_reference(root: Path, referring_file: Path, reference: str) -> str:
+    value = reference.strip().strip("\"'")
+    if not value or "$" in value or "%" in value:
+        raise UserSuppliedPackageError(f"unexpanded CP2K path variable is unsupported: {reference!r}")
+    safe = _safe_relative(value)
+    candidates = []
+    for base in (referring_file.parent, root):
+        candidate = base.joinpath(*PurePosixPath(safe).parts)
+        if candidate.exists() or candidate.is_symlink():
+            resolved = candidate.resolve(strict=True)
+            if resolved not in candidates:
+                candidates.append(resolved)
+    if len(candidates) != 1:
+        if not candidates:
+            raise FileNotFoundError(f"referenced package dependency is missing: {value!r}")
+        raise UserSuppliedPackageError(f"ambiguous CP2K dependency reference {value!r}")
+    try:
+        relative = candidates[0].relative_to(root.resolve(strict=True)).as_posix()
+    except ValueError as exc:
+        raise UserSuppliedPackageError(f"dependency resolves outside package root: {value!r}") from exc
+    return _safe_relative(relative)
+
+
+def _strip_cp2k_comment(line: str) -> str:
+    quoted = False
+    quote = ""
+    for index, char in enumerate(line):
+        if char in {"'", "\""}:
+            if not quoted:
+                quoted, quote = True, char
+            elif char == quote:
+                quoted, quote = False, ""
+        elif char == "!" and not quoted:
+            return line[:index]
+    return line
+
+
+@dataclass(frozen=True)
+class CP2KDeckInfo:
+    run_type: str
+    charge: int | None
+    multiplicity: int | None
+    uks: bool | None
+    coordinates: tuple[tuple[str, float, float, float], ...]
+    coordinate_file: str | None
+    cell_vectors: tuple[tuple[float, float, float], ...] | None
+    periodic: str | None
+    basis_file: str | None
+    potential_file: str | None
+    kinds: Mapping[str, Mapping[str, str]]
+    includes: tuple[str, ...]
+    raw_parameters: Mapping[str, Any]
+
+
+def _parse_cp2k_text(text: str) -> dict[str, Any]:
+    if "\x00" in text:
+        raise UserSuppliedPackageError("CP2K input contains a NUL character")
+    stack: list[str] = []
+    kinds: dict[str, dict[str, str]] = {}
+    coords: list[tuple[str, float, float, float]] = []
+    includes: list[str] = []
+    values: dict[str, list[str]] = {}
+    cell_values: dict[str, tuple[float, float, float]] = {}
+    for raw in text.splitlines():
+        line = _strip_cp2k_comment(raw).strip()
+        if not line:
+            continue
+        include = re.match(r"^@INCLUDE\s+(.+?)\s*$", line, re.IGNORECASE)
+        if include:
+            includes.append(include.group(1).strip().strip("\"'"))
+            continue
+        opening = re.match(r"^&([A-Za-z][A-Za-z0-9_]*)\b", line)
+        if opening and opening.group(1).upper() not in {"END"}:
+            section = opening.group(1).upper()
+            if section == "KIND":
+                # KIND label follows the section token on this line.
+                label_match = re.match(r"^&KIND\s+([^\s]+)", line, re.IGNORECASE)
+                if not label_match:
+                    raise UserSuppliedPackageError("&KIND section is missing its label")
+                kinds[label_match.group(1)] = {}
+            stack.append(section)
+            remainder = line[opening.end():].strip()
+            if remainder:
+                line = remainder
+            else:
+                continue
+        ending = re.match(r"^&END(?:\s+([A-Za-z][A-Za-z0-9_]*))?\s*$", line, re.IGNORECASE)
+        if ending:
+            if not stack:
+                raise UserSuppliedPackageError("CP2K input contains an unmatched &END")
+            expected = ending.group(1)
+            if expected and expected.upper() != stack[-1]:
+                raise UserSuppliedPackageError(
+                    f"CP2K section end mismatch: expected {stack[-1]}, observed {expected.upper()}"
+                )
+            stack.pop()
+            continue
+        if line.startswith("&"):
+            continue
+        fields = line.split()
+        if not fields:
+            continue
+        key = fields[0].upper()
+        value = " ".join(fields[1:]).strip().strip("\"'")
+        section_path = "/".join(stack)
+        values.setdefault(section_path + "/" + key, []).append(value)
+        if stack and stack[-1] == "KIND" and stack[-1] == "KIND":
+            label = next(reversed(kinds), None)
+            if label:
+                kinds[label][key] = value
+        if stack and stack[-1] == "COORD" and len(fields) >= 4:
+            try:
+                coords.append((fields[0], float(fields[1]), float(fields[2]), float(fields[3])))
+            except ValueError:
+                # COORD metadata such as UNIT and SCALED is not an atom row.
+                pass
+        if stack and stack[-1] == "CELL":
+            if key in {"A", "B", "C"} and len(fields) == 4:
+                cell_values[key] = tuple(float(x) for x in fields[1:4])
+            elif key == "ABC" and len(fields) == 4:
+                cell_values["ABC"] = tuple(float(x) for x in fields[1:4])
+    if stack:
+        raise UserSuppliedPackageError("CP2K input has unclosed sections: " + " / ".join(stack))
+
+    def first(suffix: str) -> str | None:
+        for path, entries in values.items():
+            if path.endswith("/" + suffix) and entries:
+                return entries[-1].strip().strip("\"'")
+        return None
+
+    run_type = (first("RUN_TYPE") or "").upper()
+    if not run_type:
+        raise UserSuppliedPackageError("CP2K &GLOBAL RUN_TYPE is required")
+    charge_text, mult_text, uks_text = first("CHARGE"), first("MULTIPLICITY"), first("UKS")
+    try:
+        charge = int(charge_text) if charge_text is not None else None
+        multiplicity = int(mult_text) if mult_text is not None else None
+    except ValueError as exc:
+        raise UserSuppliedPackageError("CP2K CHARGE and MULTIPLICITY must be integers") from exc
+    uks = None if uks_text is None else uks_text.upper() in {"TRUE", "T", "ON", ".TRUE."}
+    coordinate_file = first("COORD_FILE_NAME")
+    basis_file = first("BASIS_SET_FILE_NAME")
+    potential_file = first("POTENTIAL_FILE_NAME")
+    periodic = first("PERIODIC")
+    vectors = None
+    if {"A", "B", "C"}.issubset(cell_values):
+        vectors = (cell_values["A"], cell_values["B"], cell_values["C"])
+    elif "ABC" in cell_values:
+        a, b, c = cell_values["ABC"]
+        vectors = ((a, 0.0, 0.0), (0.0, b, 0.0), (0.0, 0.0, c))
+    return {
+        "run_type": run_type, "charge": charge, "multiplicity": multiplicity, "uks": uks,
+        "coordinates": tuple(coords), "coordinate_file": coordinate_file, "cell_vectors": vectors,
+        "periodic": periodic, "basis_file": basis_file, "potential_file": potential_file,
+        "kinds": kinds, "includes": tuple(includes), "raw_parameters": values,
+    }
+
+
+def _read_atoms(path: Path) -> dict[str, Any]:
+    try:
+        from ase.io import read
+        atoms = read(str(path), index=0)
+        symbols = list(atoms.get_chemical_symbols())
+        positions = [[float(v) for v in row] for row in atoms.get_positions()]
+        cell = [[float(v) for v in row] for row in atoms.cell.array.tolist()]
+        pbc = [bool(v) for v in atoms.get_pbc().tolist()]
+    except ImportError as exc:
+        raise UserSuppliedPackageError("ASE is required to parse the selected structure format") from exc
+    except Exception as exc:
+        raise UserSuppliedPackageError(f"structure parser rejected {path.name}: {type(exc).__name__}: {exc}") from exc
+    if not symbols or len(symbols) != len(positions):
+        raise UserSuppliedPackageError("structure contains no atoms or inconsistent coordinate rows")
+    if any(len(row) != 3 or not all(math.isfinite(v) for v in row) for row in positions + cell):
+        raise UserSuppliedPackageError("structure coordinates/cell contain non-finite values")
+    return {"symbols": symbols, "positions": positions, "cell": cell, "pbc": pbc}
+
+
+def _structure_fingerprint(snapshot: Mapping[str, Any]) -> str:
+    normalized = {
+        "symbols": list(snapshot["symbols"]),
+        "positions_angstrom": [[round(float(v), 10) for v in row] for row in snapshot["positions"]],
+        "cell_angstrom": [[round(float(v), 10) for v in row] for row in snapshot["cell"]],
+        "pbc": list(snapshot["pbc"]),
+    }
+    return canonical_sha256(normalized)
+
+
+def _resolve_deck(root: Path, deck_path: Path) -> tuple[dict[str, Any], set[str], list[str]]:
+    resolved_deck = deck_path.resolve(strict=True)
+    try:
+        rel_deck = resolved_deck.relative_to(root.resolve(strict=True)).as_posix()
+    except ValueError as exc:
+        raise UserSuppliedPackageError("each .inp file must be inside the supplied package source root") from exc
+    if resolved_deck.is_symlink() or not resolved_deck.is_file():
+        raise UserSuppliedPackageError(f"deck must be a regular non-symlink file: {deck_path}")
+    visited: set[str] = set()
+    missing: list[str] = []
+
+    def visit(path: Path) -> dict[str, Any]:
+        relative = path.resolve(strict=True).relative_to(root.resolve(strict=True)).as_posix()
+        if relative in visited:
+            return {}
+        visited.add(relative)
+        try:
+            source_text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            raise UserSuppliedPackageError(f"CP2K input/dependency is not UTF-8 text: {relative}") from exc
+        parsed = _parse_cp2k_text(source_text)
+        references = list(parsed["includes"])
+        for ref in (parsed.get("coordinate_file"), parsed.get("basis_file"), parsed.get("potential_file")):
+            if ref:
+                references.append(str(ref))
+        for ref in references:
+            try:
+                resolved_rel = _resolve_reference(root, path, ref)
+            except FileNotFoundError as exc:
+                missing.append(str(exc))
+                continue
+            child_path = _contained_file(root, resolved_rel)
+            visit(child_path) if ref in parsed["includes"] else None
+        parsed["dependency_paths"] = sorted(visited)
+        parsed["deck_path"] = relative
+        return parsed
+
+    info = visit(resolved_deck)
+    return info, visited, missing
+
+
+def _kind_element(label: str, kinds: Mapping[str, Mapping[str, str]]) -> str:
+    entry = kinds.get(label, {})
+    element = str(entry.get("ELEMENT") or label)
+    # Labels such as Cu1 are legal CP2K KIND names when ELEMENT is explicitly declared.
+    if not re.fullmatch(r"[A-Z][a-z]?", element):
+        return ""
+    return element
+
+
+def _deck_coordinates(info: Mapping[str, Any], package_root: Path) -> tuple[list[str], list[list[float]]] | None:
+    raw = list(info.get("coordinates") or [])
+    if raw:
+        labels = [row[0] for row in raw]
+        symbols = [_kind_element(label, info.get("kinds") or {}) for label in labels]
+        if any(not x for x in symbols):
+            return None
+        scale = 1.0
+        # Only recognized Angstrom/Bohr units are accepted for coordinate equality.
+        unit_values = [
+            value for key, values in (info.get("raw_parameters") or {}).items()
+            if key.endswith("/UNIT") and key.startswith("SUBSYS/COORD/") for value in values
+        ]
+        if unit_values:
+            unit = str(unit_values[-1]).upper()
+            if unit in {"BOHR", "A.U."}:
+                scale = _BOHR_TO_ANGSTROM
+            elif unit not in {"ANGSTROM", "ANGSTROEM", "A"}:
+                return None
+        positions = [[float(v) * scale for v in row[1:4]] for row in raw]
+        return symbols, positions
+    coord_file = info.get("coordinate_file")
+    if coord_file:
+        path = _contained_file(package_root, str(coord_file))
+        atoms = _read_atoms(path)
+        return list(atoms["symbols"]), list(atoms["positions"])
+    return None
+
+
+def _compare_structure(info: Mapping[str, Any], structure: Mapping[str, Any], package_root: Path) -> tuple[str, list[str]]:
+    blockers: list[str] = []
+    coordinates = _deck_coordinates(info, package_root)
+    if coordinates is None:
+        return "UNVERIFIED", ["deck coordinate source is missing or uses unsupported units/labels"]
+    symbols, positions = coordinates
+    if symbols != list(structure["symbols"]):
+        blockers.append("coordinate element/order differs from imported structure")
+    if len(positions) != len(structure["positions"]):
+        blockers.append("coordinate atom count differs from imported structure")
+    elif not blockers:
+        for index, (left, right) in enumerate(zip(positions, structure["positions"])):
+            if any(abs(float(a) - float(b)) > 1e-5 for a, b in zip(left, right)):
+                blockers.append(f"coordinate mismatch at atom {index + 1}")
+                break
+    if info.get("cell_vectors") is None:
+        return ("UNVERIFIED" if not blockers else "FAIL"), blockers + ["CP2K &CELL vectors are not explicit; cell match cannot be established"]
+    vectors = info["cell_vectors"]
+    observed_cell = structure["cell"]
+    if len(vectors) != 3 or len(observed_cell) != 3 or any(
+        abs(float(vectors[i][j]) - float(observed_cell[i][j])) > 1e-5
+        for i in range(3) for j in range(3)
+    ):
+        blockers.append("CP2K &CELL differs from imported structure cell")
+    periodic = str(info.get("periodic") or "").upper()
+    if periodic not in {"NONE", "X", "Y", "Z", "XY", "XZ", "YZ", "XYZ"}:
+        return ("UNVERIFIED" if not blockers else "FAIL"), blockers + ["CP2K periodicity is not explicit"]
+    expected_pbc = [axis in periodic for axis in "XYZ"]
+    if list(structure["pbc"]) != expected_pbc:
+        blockers.append("CP2K periodicity differs from imported structure PBC")
+    return ("FAIL", blockers) if blockers else ("PASS", [])
+
+
+def _basis_potential_check(info: Mapping[str, Any], root: Path) -> list[str]:
+    blockers: list[str] = []
+    for role in ("basis_file", "potential_file"):
+        value = info.get(role)
+        if not value:
+            blockers.append(f"CP2K {role.replace('_', ' ')} name is not explicit")
+            continue
+        try:
+            relative = _resolve_reference(root, root / str(info["deck_path"]), str(value))
+            path = _contained_file(root, relative)
+            text = path.read_text(encoding="utf-8", errors="strict")
+        except Exception as exc:
+            blockers.append(f"{role} dependency unavailable: {exc}")
+            continue
+        for label, definition in (info.get("kinds") or {}).items():
+            element = _kind_element(label, info.get("kinds") or {})
+            token_key = "BASIS_SET" if role == "basis_file" else "POTENTIAL"
+            expected = str(definition.get(token_key) or "")
+            if not element or not expected:
+                blockers.append(f"KIND {label} is missing ELEMENT/{token_key}")
+            elif not re.search(rf"(?m)^\\s*{re.escape(element)}\\b", text) or expected not in text:
+                blockers.append(f"{role} does not visibly define {element}/{expected} for KIND {label}")
+    return blockers
+
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() or path.is_symlink():
+        raise FileExistsError(f"refusing to overwrite immutable user-supplied file: {path}")
+    temporary = path.with_name("." + path.name + "." + uuid.uuid4().hex + ".tmp")
+    try:
+        with temporary.open("xb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+@dataclass(frozen=True)
+class UserSuppliedWorkflowPlan:
+    plan_id: str
+    project_root: str
+    structure: Mapping[str, Any]
+    method: Mapping[str, Any]
+    calculations: tuple[Mapping[str, Any], ...]
+    execution: Mapping[str, Any]
+    analysis: Mapping[str, Any]
+    scientific_question: str
+    metadata: Mapping[str, Any]
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "schema_version": SCHEMA_VERSION, "plan_id": self.plan_id, "source_kind": SOURCE_KIND,
+            "project_root": self.project_root, "structure": dict(self.structure),
+            "method": dict(self.method), "calculations": [dict(x) for x in self.calculations],
+            "execution": dict(self.execution), "analysis": dict(self.analysis),
+            "scientific_question": self.scientific_question, "metadata": dict(self.metadata),
+        }
+
+    @property
+    def sha256(self) -> str:
+        return canonical_sha256(self.as_dict())
+
+
+class UserSuppliedPackage:
+    """Import, verify, confirm and compile an immutable set of user-authored CP2K inputs."""
+
+    def __init__(self, package_path: str | Path):
+        self.package_path = Path(package_path).expanduser().resolve(strict=True)
+        self.manifest_path = self.package_path / "package.json"
+        self.manifest = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+        self._validate_manifest()
+
+    @classmethod
+    def import_package(
+        cls,
+        source_root: str | Path,
+        *,
+        structure_file: str | Path,
+        input_files: Sequence[str | Path],
+        store_root: str | Path,
+        project_id: str,
+        run_id: str,
+        imported_by: str,
+    ) -> "UserSuppliedPackage":
+        root = Path(source_root).expanduser().resolve(strict=True)
+        if not root.is_dir() or not project_id.strip() or not run_id.strip() or not imported_by.strip():
+            raise UserSuppliedPackageError("source_root, project_id, run_id and imported_by are required")
+        structure_source = Path(structure_file)
+        if not structure_source.is_absolute():
+            structure_source = root / structure_source
+        structure_resolved = structure_source.resolve(strict=True)
+        if structure_source.is_symlink() or not structure_resolved.is_file():
+            raise UserSuppliedPackageError("structure must be a regular non-symlink file")
+        try:
+            structure_rel = structure_resolved.relative_to(root).as_posix()
+        except ValueError as exc:
+            raise UserSuppliedPackageError("structure file must be inside source_root") from exc
+        if not input_files:
+            raise UserSuppliedPackageError("at least one CP2K .inp file is required")
+        deck_relatives = []
+        selected_files = {structure_rel}
+        for item in input_files:
+            path = Path(item)
+            if not path.is_absolute():
+                path = root / path
+            resolved = path.resolve(strict=True)
+            if path.is_symlink() or not resolved.is_file() or resolved.suffix.lower() != ".inp":
+                raise UserSuppliedPackageError(f"input deck must be a regular .inp file: {item}")
+            try:
+                relative = resolved.relative_to(root).as_posix()
+            except ValueError as exc:
+                raise UserSuppliedPackageError(f"input deck must be inside source_root: {item}") from exc
+            if relative in deck_relatives:
+                raise UserSuppliedPackageError(f"duplicate CP2K deck: {relative}")
+            deck_relatives.append(relative)
+            selected_files.add(relative)
+            try:
+                _, closure, _ = _resolve_deck(root, resolved)
+                selected_files.update(closure)
+            except Exception:
+                # Preserve the exact deck even when syntax/dependencies are invalid;
+                # validation below records blockers and never silently permits submit.
+                pass
+        entries = []
+        for relative in sorted(selected_files):
+            source = _contained_file(root, relative)
+            entries.append({
+                "path": relative, "original_filename": source.name,
+                "size_bytes": source.stat().st_size, "sha256": sha256_file(source),
+            })
+        payload = {
+            "schema_version": SCHEMA_VERSION, "source_kind": SOURCE_KIND,
+            "project_id": project_id, "run_id": run_id, "imported_by": imported_by,
+            "imported_by_trust": "declared_local_interactive_identity",
+            "imported_at": datetime.now(timezone.utc).isoformat(),
+            "structure_path": structure_rel, "input_decks": sorted(deck_relatives),
+            "files": entries,
+        }
+        package_digest = canonical_sha256(payload)
+        payload["package_digest"] = package_digest
+        package_id = "usp-" + package_digest[:20]
+        destination = Path(store_root).expanduser().resolve() / package_id
+        destination.mkdir(parents=True, exist_ok=False)
+        try:
+            for entry in entries:
+                source = _contained_file(root, entry["path"])
+                target = destination.joinpath(*PurePosixPath(entry["path"]).parts)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                _atomic_write(target, source.read_bytes())
+                if sha256_file(target) != entry["sha256"]:
+                    raise UserSuppliedPackageError(f"byte-preservation SHA mismatch while importing {entry['path']}")
+            _atomic_write(destination / "package.json", (json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8"))
+            (destination / "authorizations").mkdir(exist_ok=False)
+        except Exception:
+            shutil.rmtree(destination, ignore_errors=True)
+            raise
+        return cls(destination)
+
+    def _validate_manifest(self) -> None:
+        item = dict(self.manifest)
+        digest = item.pop("package_digest", None)
+        if item.get("schema_version") != SCHEMA_VERSION or item.get("source_kind") != SOURCE_KIND:
+            raise UserSuppliedPackageError("unsupported user-supplied package schema/source_kind")
+        if not isinstance(digest, str) or not _SHA256.fullmatch(digest) or canonical_sha256(item) != digest:
+            raise UserSuppliedPackageError("immutable package manifest digest is invalid")
+        paths = set()
+        for entry in self.manifest.get("files", []):
+            relative = _safe_relative(entry.get("path", ""))
+            if relative in paths:
+                raise UserSuppliedPackageError(f"duplicate package file path: {relative}")
+            paths.add(relative)
+            path = _contained_file(self.package_path, relative)
+            if path.stat().st_size != int(entry["size_bytes"]) or sha256_file(path) != entry["sha256"]:
+                raise UserSuppliedPackageError(f"package byte/SHA integrity mismatch: {relative}")
+        expected = set(self.manifest.get("input_decks") or []) | {self.manifest["structure_path"]}
+        if not expected.issubset(paths):
+            raise UserSuppliedPackageError("package manifest omits structure or one of its declared input decks")
+
+    @property
+    def package_digest(self) -> str:
+        return str(self.manifest["package_digest"])
+
+    def validate(
+        self,
+        *,
+        cp2k_version: str,
+        linter: Callable[[Path, Sequence[Path], str], Mapping[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        self._validate_manifest()
+        if not cp2k_version.strip():
+            raise UserSuppliedPackageError("target CP2K version must be explicit")
+        root = self.package_path
+        structure_path = _contained_file(root, self.manifest["structure_path"])
+        structure = _read_atoms(structure_path)
+        structure_sha = sha256_file(structure_path)
+        structure_fingerprint = _structure_fingerprint(structure)
+        file_entries = {x["path"]: x for x in self.manifest["files"]}
+        case_reports = []
+        for index, deck_relative in enumerate(self.manifest["input_decks"], start=1):
+            deck_path = _contained_file(root, deck_relative)
+            blockers: list[str] = []
+            stages: dict[str, str] = {"PARSED": "BLOCKED", "DEPENDENCIES_RESOLVED": "BLOCKED",
+                                      "STRUCTURE_MATCHED": "UNVERIFIED", "VERSION_COMPATIBLE": "UNVERIFIED"}
+            try:
+                info, closure, missing = _resolve_deck(root, deck_path)
+                stages["PARSED"] = "PASS"
+                blockers.extend(missing)
+                missing_manifest = sorted(set(closure) - set(file_entries))
+                if missing_manifest:
+                    blockers.append("dependency closure absent from immutable manifest: " + ", ".join(missing_manifest))
+                dependencies = sorted(set(closure) - {deck_relative})
+                if not missing and not missing_manifest and all(x in file_entries for x in dependencies):
+                    stages["DEPENDENCIES_RESOLVED"] = "PASS"
+                else:
+                    stages["DEPENDENCIES_RESOLVED"] = "BLOCKED"
+                structure_match, match_blockers = _compare_structure(info, structure, root)
+                stages["STRUCTURE_MATCHED"] = structure_match
+                blockers.extend(match_blockers)
+                blockers.extend(_basis_potential_check(info, root))
+                linter_result: Mapping[str, Any] = {}
+                if linter is not None:
+                    dependency_paths = [_contained_file(root, x) for x in dependencies if x in file_entries]
+                    linter_result = dict(linter(deck_path, dependency_paths, cp2k_version))
+                    observed_version = str(linter_result.get("cp2k_version") or "")
+                    if str(linter_result.get("status", "")).lower() == "passed" and observed_version == cp2k_version:
+                        stages["VERSION_COMPATIBLE"] = "PASS"
+                    else:
+                        stages["VERSION_COMPATIBLE"] = "BLOCKED"
+                        blockers.append("target CP2K parser/linter did not prove exact version compatibility")
+                else:
+                    blockers.append("no target-version CP2K parser/linter was supplied; compatibility is UNVERIFIED")
+                run_type = str(info["run_type"])
+                operation = _SUPPORTED_RUN_TYPES.get(run_type)
+                if operation is None:
+                    blockers.append(f"RUN_TYPE {run_type!r} is parsed but no existing execution adapter is registered for it")
+                required_pass = all(stages[x] == "PASS" for x in ("PARSED", "DEPENDENCIES_RESOLVED", "STRUCTURE_MATCHED", "VERSION_COMPATIBLE"))
+                status = "READY_FOR_USER_CONFIRMATION" if required_pass and not blockers and operation else "BLOCKED"
+                case_reports.append({
+                    "case_id": f"case-{index:03d}-{canonical_sha256({'deck': deck_relative, 'sha': file_entries[deck_relative]['sha256']})[:12]}",
+                    "deck_path": deck_relative, "deck_sha256": file_entries[deck_relative]["sha256"],
+                    "run_type": run_type, "workflow_operation": operation,
+                    "charge": info.get("charge"), "multiplicity": info.get("multiplicity"), "uks": info.get("uks"),
+                    "coordinates_source": "INLINE" if info.get("coordinates") else info.get("coordinate_file"),
+                    "dependencies": [
+                        {"path": x, "size_bytes": file_entries[x]["size_bytes"], "sha256": file_entries[x]["sha256"]}
+                        for x in dependencies if x in file_entries
+                    ],
+                    "stages": stages, "linter": dict(linter_result), "status": status,
+                    "blockers": blockers,
+                })
+            except Exception as exc:
+                case_reports.append({
+                    "case_id": f"case-{index:03d}", "deck_path": deck_relative,
+                    "deck_sha256": file_entries[deck_relative]["sha256"], "stages": stages,
+                    "status": "BLOCKED", "blockers": [f"{type(exc).__name__}: {exc}"],
+                })
+        ready = bool(case_reports) and all(item["status"] == "READY_FOR_USER_CONFIRMATION" for item in case_reports)
+        report = {
+            "schema_version": SCHEMA_VERSION, "source_kind": SOURCE_KIND, "package_id": self.manifest.get("package_id") or self.package_path.name,
+            "package_digest": self.package_digest, "project_id": self.manifest["project_id"], "run_id": self.manifest["run_id"],
+            "structure": {"path": self.manifest["structure_path"], "sha256": structure_sha,
+                          "fingerprint": structure_fingerprint, "atom_count": len(structure["symbols"]),
+                          "elements": sorted(set(structure["symbols"])), "pbc": structure["pbc"]},
+            "target_cp2k_version": cp2k_version, "cases": case_reports,
+            "status": "READY_FOR_USER_CONFIRMATION" if ready else "BLOCKED",
+            "scientific_review": "NOT_ASSESSED", "scientific_approval": "NOT_CLAIMED",
+        }
+        report["report_digest"] = canonical_sha256(report)
+        return report
+
+    def confirm_execution(
+        self,
+        report: Mapping[str, Any],
+        *,
+        runtime_config: Mapping[str, Any],
+        actor: str,
+        confirm_exact_package: bool,
+    ) -> dict[str, Any]:
+        if confirm_exact_package is not True:
+            raise UserSuppliedPackageError("explicit confirmation of the exact USER_SUPPLIED package is required")
+        if str(report.get("status")) != "READY_FOR_USER_CONFIRMATION" or report.get("package_digest") != self.package_digest:
+            raise UserSuppliedPackageError("only the current, fully validated package may be confirmed")
+        if not actor.strip():
+            raise UserSuppliedPackageError("execution confirmer must be identified")
+        self._validate_manifest()
+        runtime_digest = canonical_sha256(runtime_config)
+        execution_binding = {
+            "project_id": self.manifest["project_id"], "run_id": self.manifest["run_id"],
+            "package_digest": self.package_digest, "validation_report_digest": report["report_digest"],
+            "structure_sha256": report["structure"]["sha256"],
+            "cases": [{"case_id": x["case_id"], "deck_sha256": x["deck_sha256"],
+                       "dependency_sha256": sorted(y["sha256"] for y in x.get("dependencies", []))}
+                      for x in report["cases"]],
+            "cp2k_version": report["target_cp2k_version"],
+            "backend": (runtime_config.get("execution") or {}).get("backend"),
+            "resources": (runtime_config.get("execution") or {}).get("resources"),
+            "runtime_config_sha256": runtime_digest,
+        }
+        authorization = {
+            "schema_version": SCHEMA_VERSION, "authorization_id": "usa-" + uuid.uuid4().hex,
+            "source_kind": SOURCE_KIND, "actor": actor,
+            "actor_trust": "declared_local_interactive_identity_not_cryptographically_verified",
+            "confirmed_action": "AUTHORIZE_EXECUTION_OF_EXACT_USER_SUPPLIED_PACKAGE",
+            "confirmed_at": datetime.now(timezone.utc).isoformat(),
+            "execution_binding": execution_binding,
+            "binding_digest": canonical_sha256(execution_binding),
+            "scientific_review": "NOT_ASSESSED", "model_approval": "NOT_CREATED",
+        }
+        authorization["authorization_digest"] = canonical_sha256(authorization)
+        path = self.package_path / "authorizations" / (authorization["authorization_id"] + ".json")
+        _atomic_write(path, (json.dumps(authorization, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8"))
+        authorization["authorization_path"] = str(path)
+        return authorization
+
+    def verify_execution_authorization(
+        self,
+        authorization: Mapping[str, Any],
+        *,
+        runtime_config: Mapping[str, Any],
+        report: Mapping[str, Any],
+    ) -> None:
+        item = dict(authorization)
+        supplied_digest = item.pop("authorization_digest", None)
+        item.pop("authorization_path", None)
+        if supplied_digest != canonical_sha256(item):
+            raise UserSuppliedPackageError("execution authorization record digest is invalid")
+        binding = dict(authorization.get("execution_binding") or {})
+        if binding.get("package_digest") != self.package_digest or report.get("package_digest") != self.package_digest:
+            raise UserSuppliedPackageError("execution authorization is stale for this package")
+        if binding.get("validation_report_digest") != report.get("report_digest"):
+            raise UserSuppliedPackageError("execution authorization is stale for this validation report")
+        if binding.get("runtime_config_sha256") != canonical_sha256(runtime_config):
+            raise UserSuppliedPackageError("execution authorization is stale for this runtime/backend/resource configuration")
+        current_cases = [{"case_id": x["case_id"], "deck_sha256": x["deck_sha256"],
+                          "dependency_sha256": sorted(y["sha256"] for y in x.get("dependencies", []))}
+                         for x in report.get("cases", [])]
+        if binding.get("cases") != current_cases or binding.get("structure_sha256") != report["structure"]["sha256"]:
+            raise UserSuppliedPackageError("execution authorization no longer matches the exact structure/deck/dependency bytes")
+        self._validate_manifest()
+
+    def build_workflow(
+        self,
+        report: Mapping[str, Any],
+        authorization: Mapping[str, Any],
+        *,
+        runtime_config: Mapping[str, Any],
+        project_root: str | Path,
+        artifact_ids: Mapping[str, str],
+    ) -> tuple[UserSuppliedWorkflowPlan, list[dict[str, Any]]]:
+        self.verify_execution_authorization(authorization, runtime_config=runtime_config, report=report)
+        if report.get("status") != "READY_FOR_USER_CONFIRMATION":
+            raise UserSuppliedPackageError("package is not technically ready for execution")
+        structure_artifact_id = str(artifact_ids.get(self.manifest["structure_path"]) or "")
+        if not structure_artifact_id:
+            raise UserSuppliedPackageError("registered structure Artifact ID is required")
+        execution = dict(runtime_config.get("execution") or {})
+        resources = dict(execution.get("resources") or {})
+        backend = str(execution.get("backend") or "")
+        if backend not in {"ucas", "beilong"} or not resources.get("profile"):
+            raise UserSuppliedPackageError("runtime execution.backend and resources.profile are required")
+        decks = list(report["cases"])
+        first_dependencies = {x["path"]: x for x in decks[0].get("dependencies", [])}
+        for case in decks[1:]:
+            if {x["path"]: x["sha256"] for x in case.get("dependencies", [])} != {
+                x["path"]: x["sha256"] for x in first_dependencies.values()
+            }:
+                raise UserSuppliedPackageError("one adapter run requires all cases to share an identical dependency closure")
+        basis = next((x for x in first_dependencies.values() if Path(x["path"]).name.upper().startswith("BASIS")), None)
+        potential = next((x for x in first_dependencies.values() if Path(x["path"]).name.upper().startswith("POTENTIAL")), None)
+        if not basis or not potential:
+            raise UserSuppliedPackageError("the registered Real CP2K adapter currently requires explicit BASIS and POTENTIAL dependencies")
+        method = {
+            "basis_file_name": Path(basis["path"]).name,
+            "potential_file_name": Path(potential["path"]).name,
+        }
+        calculation_stages = []
+        tasks = []
+        for case in decks:
+            case_id = str(case["case_id"])
+            op = str(case["workflow_operation"])
+            deck_artifact_id = str(artifact_ids.get(case["deck_path"]) or "")
+            if not deck_artifact_id:
+                raise UserSuppliedPackageError(f"registered CP2K input Artifact ID is missing: {case['deck_path']}")
+            outputs = {"cp2k_output": "cp2k.out", "slurm_stdout": "slurm-JOB_ID.out", "slurm_stderr": "slurm-JOB_ID.err"}
+            if op == "cp2k.geo_opt":
+                outputs["optimized_structure"] = "optimized_structure.xyz"
+            calculation_stages.append({
+                "id": case_id, "operation": op, "tool_version": report["target_cp2k_version"],
+                "output_files": outputs,
+            })
+            handoff = {
+                "schema_version": SCHEMA_VERSION, "source_kind": SOURCE_KIND,
+                "package_id": self.package_path.name, "package_path": str(self.package_path),
+                "package_digest": self.package_digest, "project_id": self.manifest["project_id"],
+                "project_run_id": self.manifest["run_id"], "case_id": case_id,
+                "structure_path": self.manifest["structure_path"], "structure_sha256": report["structure"]["sha256"],
+                "structure_artifact_id": structure_artifact_id,
+                "deck_path": case["deck_path"], "deck_sha256": case["deck_sha256"],
+                "deck_artifact_id": deck_artifact_id,
+                "dependencies": list(case.get("dependencies", [])),
+                "authorization_id": authorization["authorization_id"],
+                "authorization_digest": authorization["authorization_digest"],
+                "authorization_path": authorization.get("authorization_path"),
+                "validation_report_digest": report["report_digest"],
+                "runtime_config_sha256": canonical_sha256(runtime_config),
+                "cp2k_version": report["target_cp2k_version"],
+                "backend_id": backend, "resource_profile": resources["profile"],
+            }
+            handoff["handoff_digest"] = canonical_sha256(handoff)
+            task_id = case_id + "-" + canonical_sha256({"package": self.package_digest, "case": case_id})[:12]
+            tasks.append({
+                "task_id": task_id, "stage_id": case_id, "operation": op, "dependencies": [],
+                "input": {"artifact_id": structure_artifact_id, "sha256": report["structure"]["sha256"]},
+                "parameters": {"source_kind": SOURCE_KIND, "package_digest": self.package_digest,
+                               "deck_sha256": case["deck_sha256"], "run_type": case["run_type"],
+                               "multiplicity": case.get("multiplicity"), "charge": case.get("charge")},
+                "parameter_hash": canonical_sha256({"deck": case["deck_sha256"], "resources": resources}),
+                "input_hash": report["structure"]["sha256"], "tool_version": report["target_cp2k_version"],
+                "backend": backend, "resources": resources, "expected_outputs": list(outputs.values()),
+                "execution_input_mode": SOURCE_KIND, "user_supplied_input_handoff": handoff,
+                "status": "PENDING",
+            })
+        plan = UserSuppliedWorkflowPlan(
+            plan_id=self.package_path.name, project_root=str(Path(project_root).expanduser().resolve()),
+            structure={"artifact_id": structure_artifact_id, "path": self.manifest["structure_path"]},
+            method=method, calculations=tuple(calculation_stages),
+            execution={"backend": backend, "resources": resources},
+            analysis={"reader_id": "cp2k-output-tools"},
+            scientific_question="User-supplied CP2K calculations; scientific interpretation is not assessed by import or execution authorization.",
+            metadata={"source_kind": SOURCE_KIND, "package_digest": self.package_digest,
+                      "authorization_digest": authorization["authorization_digest"]},
+        )
+        return plan, tasks
+
+
+__all__ = [
+    "CP2KDeckInfo", "UserSuppliedPackage", "UserSuppliedPackageError",
+    "UserSuppliedWorkflowPlan", "canonical_sha256", "sha256_file",
+]
