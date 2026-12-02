@@ -117,6 +117,10 @@ def _verify_record(
     # The shared Store verifies its indexed value digest while reading the
     # canonical record; record_sha256 below independently binds the value too.
     dependencies = _record_dependencies(item)
+    if "target_id" in dependencies and dependencies.get("target_id") != scope["target_id"]:
+        raise UserAnswerContextError(
+            f"USER_ANSWER record {record_id!r} has a mismatched target dependency"
+        )
     required_dependencies = {
         _PARENT_MANIFEST_KEY: scope["parent_manifest_sha256"],
         _PARENT_PLANNING_KEY: scope["parent_planning_input_digest"],
@@ -338,6 +342,14 @@ def create_user_answer_planner_adapter(
             str(item.get("record_id")): item
             for item in stored if isinstance(item, Mapping) and item.get("record_id")
         }
+        active_store_ids = {
+            record_id for record_id, item in stored_by_id.items()
+            if item.get("lifecycle_state") == "ACTIVE"
+        }
+        if active_store_ids != identifiers:
+            raise UserAnswerContextError(
+                "active USER_ANSWER Store snapshot changed after the clarification replan request"
+            )
         complete_records: list[Mapping[str, Any]] = []
         for summary in summary_rows:
             record_id = str(summary["record_id"])
