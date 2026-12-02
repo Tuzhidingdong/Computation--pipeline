@@ -41,8 +41,8 @@ call the loop with the unscoped Planner result or original candidate view.
 ## Modes and decisions
 
 - `NEXT_STEP` selects the earliest incomplete dependency-ready step. It reports
-  missing external inputs for that step only; later inputs and blockers remain
-  deferred diagnostics. If the step is ready, it returns
+  missing external inputs for that step only; later-stage gaps, source conflicts and
+  provenance failures remain in deferred diagnostics, never pending questions. If the step is ready, it returns
   `READY_TO_EXECUTE_NEXT_STEP` without collecting future-stage inputs.
 - `FULL_WORKFLOW` is opt-in and examines the dependency closure of the declared
   goal steps (or all steps when no goals are declared). It groups external gaps
