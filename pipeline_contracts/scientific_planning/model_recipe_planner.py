@@ -43,116 +43,17 @@ _MODEL_TYPE_ALIASES = {
     "COORDINATION_COMPLEX_MODEL": "COORDINATION_COMPLEX",
     "METAL_COMPLEX": "COORDINATION_COMPLEX",
 }
-_ROUTE_LABELS = {
-    "MOLECULE": "molecule/conformer",
-    "CONFORMER": "molecule/conformer",
-    "CRYSTAL": "crystal/supercell",
-    "SURFACE": "slab/surface",
-    "SLAB": "slab/surface",
-    "ADSORPTION": "adsorption",
-    "INTERFACE": "interface",
-    "EXPLICIT_SOLVENT": "explicit solvation",
-    "IMPLICIT_SOLVATION_CONTEXT": "implicit solvation",
-    "TRANSITION_STATE_PATH": "transition-state initial path",
-    "FINITE_CLUSTER": "finite metal cluster",
-    "COORDINATION_COMPLEX": "coordination complex / fragment workflow",
-}
-_PLUGIN_IDS = {
-    "molecule/conformer": "rdkit_conformer",
-    "crystal/supercell": "pymatgen_supercell",
-    "slab/surface": "pymatgen_slab_generator",
-    "adsorption": "pymatgen_adsorbate_builder",
-    "explicit solvation": "packmol_explicit_solvent",
-    "transition-state initial path": "ase_neb_idpp",
-    "finite metal cluster": "ase_finite_metal_cluster",
-    "coordination complex / fragment workflow": "model_recipe_fragment_workflow",
-}
-_OPERATION_IDS = {
-    "MOLECULE": "build_molecule_conformer_from_smiles",
-    "CONFORMER": "build_molecule_conformer_from_smiles",
-    "CRYSTAL": "build_supercell",
-    "SURFACE": "generate_slabs",
-    "SLAB": "generate_slabs",
-    "ADSORPTION": "build_adsorbate_candidates",
-    "EXPLICIT_SOLVENT": "build_explicit_solvent_box",
-    "TRANSITION_STATE_PATH": "build_neb_initial_path",
-    "FINITE_CLUSTER": "build_finite_metal_cluster",
-}
-_REQUIRED_PARAMETERS = {
-    "MOLECULE": ("smiles", "random_seed"),
-    "CONFORMER": ("smiles", "random_seed"),
-    "CRYSTAL": ("source_artifact_ref", "supercell_matrix"),
-    "SURFACE": (
-        "source_artifact_ref", "miller_index", "min_slab_size_angstrom",
-        "min_vacuum_size_angstrom", "center_slab", "primitive", "lll_reduce",
-        "reorient_lattice", "symmetrically_distinct",
-    ),
-    "SLAB": (
-        "source_artifact_ref", "miller_index", "min_slab_size_angstrom",
-        "min_vacuum_size_angstrom", "center_slab", "primitive", "lll_reduce",
-        "reorient_lattice", "symmetrically_distinct",
-    ),
-    "ADSORPTION": (
-        "slab_artifact_ref", "adsorbate", "height_angstrom",
-        "distance_angstrom", "positions", "symm_reduce", "near_reduce",
-    ),
-    "EXPLICIT_SOLVENT": (
-        "solute_artifact_ref", "solvents", "box", "distance_tolerance_angstrom",
-        "random_seed",
-    ),
-    "TRANSITION_STATE_PATH": (
-        "initial_artifact_ref", "final_artifact_ref",
-        "atom_mapping_initial_to_final", "number_of_images", "endpoint_context",
-        "idpp", "validation",
-    ),
-    "FINITE_CLUSTER": (
-        "shape", "element", "lattice_constant_angstrom", "vacuum_angstrom",
-    ),
-}
 _CONTAINER_VALUE_FIELDS = {
     "composition", "chemical_composition", "formula", "topology", "connectivity",
     "bonding", "coordination_topology", "metal_core_topology", "metal_site_assignment",
     "ligand_identity", "ligand_identities", "ligand_protonation", "protonation_state",
     "ligand_denticity", "donor_atom_ids", "donor_atoms", "coordination_mode", "oxidation_state",
     "geometry_type", "method_fingerprint",
-    "box", "endpoint_context", "idpp",
-    "validation", "source_artifact_ref", "slab_artifact_ref", "solute_artifact_ref",
+    "box", "endpoint_context", "idpp", "validation",
+    "source_artifact_ref", "slab_artifact_ref", "solute_artifact_ref",
     "initial_artifact_ref", "final_artifact_ref", "adsorbate", "solvents",
 }
-_BUILDER_PARAMETER_FIELDS = {
-    "smiles", "random_seed", "source_artifact_ref", "supercell_matrix",
-    "miller_index", "min_slab_size_angstrom", "min_vacuum_size_angstrom",
-    "center_slab", "primitive", "lll_reduce", "reorient_lattice",
-    "symmetrically_distinct", "slab_artifact_ref", "adsorbate",
-    "height_angstrom", "distance_angstrom", "positions", "symm_reduce",
-    "near_reduce", "solute_artifact_ref", "solvents", "box",
-    "distance_tolerance_angstrom", "initial_artifact_ref",
-    "final_artifact_ref", "atom_mapping_initial_to_final",
-    "number_of_images", "endpoint_context", "idpp", "validation",
-    "optimize", "force_field", "target_site", "phase_or_termination",
-    "coverage_or_composition",
-    "metal_site_assignment", "metal_core_topology", "ligand_identity", "ligand_protonation",
-    "ligand_denticity", "donor_atom_ids", "coordination_mode", "oxidation_state",
-    "shape", "element", "lattice_constant_angstrom", "vacuum_angstrom",
-    "number_of_shells", "p", "q", "r", "length", "cutoff",
-    "surfaces", "surface_energies_ev_angstrom2", "target_atom_count",
-    "lattice_structure", "rounding",
-}
-_CLUSTER_BUILDER_PARAMETERS = {
-    "shape", "element", "lattice_constant_angstrom", "vacuum_angstrom",
-    "number_of_shells", "p", "q", "r", "length", "cutoff",
-    "surfaces", "surface_energies_ev_angstrom2", "target_atom_count",
-    "lattice_structure", "rounding",
-}
-_CLUSTER_SHAPE_PARAMETERS = {
-    "icosahedron": ("number_of_shells",),
-    "decahedron": ("p", "q", "r"),
-    "octahedron": ("length", "cutoff"),
-    "wulff": (
-        "surfaces", "surface_energies_ev_angstrom2", "target_atom_count",
-        "lattice_structure", "rounding",
-    ),
-}
+_SCIENTIFIC_FIELD_ALIASES = {
 _SCIENTIFIC_FIELD_ALIASES = {
     "model_type": {"model_type", "model_family", "model_class", "structure_type", "structure"},
     "scientific_role": {
@@ -209,14 +110,10 @@ def _all_records(planning_input: Mapping[str, Any]) -> list[tuple[str, Mapping[s
             if isinstance(item, Mapping):
                 result.append((group, item))
 
-    # The upstream Manifest adapter intentionally preserves fields it cannot
-    # losslessly categorize. A narrowly allow-listed exact field name may still
-    # be consumed here as a known ModelRecipe field/Builder parameter, but its
-    # original unresolved record remains in the input and recipe validation context.
+    # Preserve unclassified source fields losslessly. The selected model capability
+    # decides which ones are valid Builder inputs; there is no Planner-wide allow-list.
     unmapped = planning_input.get("unresolved_or_unmapped", [])
     if isinstance(unmapped, Sequence) and not isinstance(unmapped, (str, bytes)):
-        recognized = set(_BUILDER_PARAMETER_FIELDS)
-        recognized.update(alias for aliases in _SCIENTIFIC_FIELD_ALIASES.values() for alias in aliases)
         for item in unmapped:
             if not isinstance(item, Mapping):
                 continue
@@ -224,8 +121,7 @@ def _all_records(planning_input: Mapping[str, Any]) -> list[tuple[str, Mapping[s
             if not isinstance(raw_claim, Mapping) or "field" not in raw_claim or "value" not in raw_claim:
                 continue
             field_name = str(raw_claim.get("field") or "").rsplit(".", 1)[-1].strip()
-            token = _field_token(field_name)
-            if token not in recognized:
+            if not field_name:
                 continue
             ids = item.get("evidence_ids")
             if not isinstance(ids, list):
@@ -236,8 +132,12 @@ def _all_records(planning_input: Mapping[str, Any]) -> list[tuple[str, Mapping[s
                 "claim_id": raw_claim.get("claim_id"),
                 "claim_status": raw_claim.get("status"),
                 "evidence_ids": deepcopy(ids),
+                "source_id": item.get("source_id") or raw_claim.get("source_id"),
             }))
     return result
+
+
+def _flatten_record    return result
 
 
 def _flatten_record(record: Mapping[str, Any], group: str) -> list[tuple[str, Any, Mapping[str, Any]]]:
@@ -488,68 +388,95 @@ def _decision_proposal(
 
 
 def _route_for(model_type: str, capability_routes: Mapping[str, Any] | None) -> dict:
-    label = _ROUTE_LABELS.get(model_type, "")
-    route: Any = None
-    if isinstance(capability_routes, Mapping):
-        route = capability_routes.get(model_type)
-        if route is None:
-            route = capability_routes.get(label)
+    route: Any = capability_routes.get(model_type) if isinstance(capability_routes, Mapping) else None
+    if route is None and isinstance(capability_routes, Mapping):
+        route = capability_routes.get(str(model_type).casefold().replace("_", " "))
     if route is None:
-        if not label:
-            return {
-                "status": "UNSUPPORTED",
-                "reason": (
-                    "No high-level finite-cluster Builder route is registered. "
-                    "The Planner will not invent an operation_id or substitute the "
-                    "v4.1 explicit-atom-graph Builder."
-                ),
-            }
         try:
             from .plugin_registry import MODEL_PLUGIN_REGISTRY
-            route = MODEL_PLUGIN_REGISTRY.route(label)
-        except Exception as exc:  # a missing registry is an implementation gap, not a user decision
-            return {"status": "IMPLEMENTATION_GAP", "reason": f"Pipeline route registry unavailable: {type(exc).__name__}: {exc}"}
+            route = MODEL_PLUGIN_REGISTRY.route(model_type)
+        except Exception as exc:
+            return {
+                "status": "IMPLEMENTATION_GAP",
+                "reason": f"Pipeline capability registry unavailable: {type(exc).__name__}: {exc}",
+            }
     if isinstance(route, str):
         route = {"status": route}
     if not isinstance(route, Mapping):
-        return {"status": "IMPLEMENTATION_GAP", "reason": "Capability route must be a mapping or status token."}
+        return {"status": "IMPLEMENTATION_GAP", "reason": "Registered model capability must be a mapping or status token."}
     return dict(route)
 
 
 def _required_parameter_gaps(
     model_type: str, parameters: Mapping[str, Any], refs: list[dict],
+    capability: Mapping[str, Any],
 ) -> list[dict]:
+    """Validate only the requirements declared by the selected Builder capability."""
+    required = capability.get("required_parameters")
+    if required is None:
+        parameter_schema = capability.get("parameter_schema")
+        required = parameter_schema.get("required", []) if isinstance(parameter_schema, Mapping) else []
+    if not isinstance(required, Sequence) or isinstance(required, (str, bytes)):
+        return [evidence_gap(
+            "MODEL_BUILDER_CAPABILITY_INVALID", "model_recipe.plugin_id",
+            "The registered capability has an invalid required-parameter declaration.",
+            "Repair the versioned capability descriptor; the Planner will not substitute global defaults.",
+            refs,
+        )]
+    names = [str(name) for name in required if isinstance(name, str) and name.strip()]
+    conditional = capability.get("conditional_required_parameters") or capability.get("required_parameters_by_value") or {}
+    if isinstance(conditional, Mapping):
+        for selector, choices in conditional.items():
+            selected = parameters.get(str(selector))
+            if selected is None or not isinstance(choices, Mapping):
+                continue
+            extra = choices.get(str(selected).strip().casefold(), choices.get(str(selected), []))
+            if isinstance(extra, Sequence) and not isinstance(extra, (str, bytes)):
+                names.extend(str(name) for name in extra if isinstance(name, str) and name.strip())
     gaps = []
-    required = list(_REQUIRED_PARAMETERS.get(model_type, ()))
-    if model_type == "FINITE_CLUSTER":
-        # Geometry is first planned as a bounded, unresolved ASE candidate set.
-        # Shape, lattice and vacuum are resolved by their own deterministic
-        # source/descriptor services; absence here must not prevent component planning.
-        required = []
-        shape = parameters.get("shape")
-        if isinstance(shape, str) and shape.strip().lower() in _CLUSTER_SHAPE_PARAMETERS:
-            required.extend(_CLUSTER_SHAPE_PARAMETERS[shape.strip().lower()])
-        elif shape is not None:
-            gaps.append(evidence_gap(
-                "FINITE_CLUSTER_SHAPE_UNSUPPORTED",
-                "model_recipe.construction_steps.parameters.shape",
-                f"The ASE finite-cluster route does not support shape {shape!r}.",
-                "Choose only an explicitly supported shape: icosahedron, decahedron, octahedron, or wulff.",
-                refs,
-            ))
-    for name in dict.fromkeys(required):
+    capability_id = str(capability.get("capability_id") or capability.get("plugin_id") or model_type)
+    for name in dict.fromkeys(names):
         if name not in parameters or parameters[name] is None or parameters[name] == "":
             gaps.append(evidence_gap(
                 "MODEL_CONSTRUCTION_INPUT_MISSING",
                 f"model_recipe.construction_steps.parameters.{name}",
-                f"The selected registered builder requires an explicit {name}; this value is not inferred.",
-                f"Provide a source-backed {name} or select an evidenced alternative construction route.",
+                f"Registered capability {capability_id} requires an explicit {name}; the Planner does not infer it.",
+                f"Provide {name} from an accepted source or select a compatible registered capability that does not require it.",
                 refs,
             ))
     return gaps
 
 
-def plan_model_recipe_from_context(
+def _parameter_source_row(
+    name: str, value: Any, refs: Sequence[Mapping[str, Any]],
+    decision: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Retain source category without fabricating Literature Evidence for Owner values."""
+    row: dict[str, Any] = {"parameter_path": name, "value_sha256": canonical_sha256(value)}
+    if isinstance(decision, Mapping) and decision.get("status") == "APPROVED_BY_USER":
+        row.update({"source_kind": "APPROVED_DECISION", "decision_id": str(decision.get("decision_id") or "")})
+        return row
+    safe_refs = [dict(item) for item in refs if isinstance(item, Mapping) and item.get("evidence_id")]
+    kinds = {str(item.get("source_type") or "").casefold() for item in safe_refs}
+    evidence_ids = list(dict.fromkeys(str(item["evidence_id"]) for item in safe_refs))
+    if "project_profile" in kinds:
+        row.update({"source_kind": "PROJECT_PROFILE", "evidence_ids": evidence_ids})
+    elif "artifact" in kinds:
+        row.update({"source_kind": "ARTIFACT_METADATA", "evidence_ids": evidence_ids})
+        artifact_ids = list(dict.fromkeys(
+            str(item["source_id"]) for item in safe_refs
+            if item.get("source_type") == "artifact" and item.get("source_id")
+        ))
+        if len(artifact_ids) == 1:
+            row["artifact_id"] = artifact_ids[0]
+    elif safe_refs:
+        row.update({"source_kind": "MANIFEST_EVIDENCE", "evidence_ids": evidence_ids})
+    else:
+        row["source_kind"] = "UNRESOLVED"
+    return row
+
+
+def plan_model_recipe_from_context(def plan_model_recipe_from_context(
     planning_input: Mapping[str, Any],
     *,
     capability_routes: Mapping[str, Any] | None = None,
@@ -933,18 +860,61 @@ def plan_model_recipe_from_context(
             if value is not None:
                 coordination_values[field_name] = deepcopy(value)
 
+    route: dict = _route_for(model_type, capability_routes) if model_type is not None else {}
+    route_status = str(route.get("status") or "UNSUPPORTED").upper()
+    plugin_id = str(route.get("plugin_id") or route.get("provider_id") or "unresolved")
+    operation = route.get("builder_operation_id") or route.get("entrypoint")
+    if isinstance(operation, str) and "/" in operation:
+        operation = None
+
+    model_origin_value, _, _ = _unique_confirmed(fields, "model_origin")
+    model_origin = str(model_origin_value or "GENERATED").upper()
+    if model_origin not in {"SUPPLIED", "REPRODUCED", "DATABASE_DERIVED", "DESIGNED", "RECONSTRUCTED", "GENERATED"}:
+        model_origin = "GENERATED"
+
+    input_artifact_refs = _safe_refs(planning_input.get("input_artifact_refs", []), "input_artifact_refs")
+    source_artifact_refs = _safe_refs(planning_input.get("source_artifact_refs", []), "source_artifact_refs")
+    for artifact_ref in input_artifact_refs + source_artifact_refs:
+        if artifact_ref.get("object_type") != "DataAnalysisArtifact" or not artifact_ref.get("object_id"):
+            evidence_gaps.append(evidence_gap(
+                "MODEL_ARTIFACT_REFERENCE_INVALID", "model_recipe.input_artifact_refs",
+                "Artifact references must use the existing DataAnalysisArtifact ObjectRef contract.",
+                "Supply a registered Artifact ID and SHA-256 through the existing Data_analysis custody layer.",
+                evidence_refs,
+            ))
+
+    existing_structure_input = model_origin == "SUPPLIED" and bool(input_artifact_refs or source_artifact_refs)
+    if model_origin == "SUPPLIED" and not existing_structure_input:
+        evidence_gaps.append(evidence_gap(
+            "MODEL_STRUCTURE_ARTIFACT_REQUIRED", "model_recipe.input_artifact_refs",
+            "The model is declared as supplied, but no registered structure Artifact is bound to this Project Run.",
+            "Register the exact structure bytes through Data_analysis and pass its DataAnalysisArtifact ObjectRef; do not fall back to a Builder.",
+            evidence_refs,
+        ))
+
+    raw_parameter_fields = route.get("parameter_fields") or []
+    if isinstance(raw_parameter_fields, Mapping):
+        parameter_schema = route.get("parameter_schema")
+        raw_parameter_fields = list(
+            (parameter_schema.get("properties") or {}).keys()
+            if isinstance(parameter_schema, Mapping) else raw_parameter_fields.keys()
+        )
+    if not isinstance(raw_parameter_fields, Sequence) or isinstance(raw_parameter_fields, (str, bytes)):
+        raw_parameter_fields = []
+    parameter_fields = {
+        _field_token(str(name)) for name in raw_parameter_fields
+        if isinstance(name, str) and name.strip()
+    }
+
     params: dict[str, Any] = {}
     parameter_sources: dict[str, list[dict]] = {}
-    if model_type == "FINITE_CLUSTER":
-        parameter_options: dict[str, list[dict[str, Any]]] = {}
+    parameter_source_rows: dict[str, list[dict[str, Any]]] = {}
+    parameter_options: dict[str, list[dict[str, Any]]] = {}
+    if not existing_structure_input:
         for group, record in records:
             for path, value, parent in _flatten_record(record, group):
                 name = _field_token(path)
-                if (
-                    name not in _CLUSTER_BUILDER_PARAMETERS
-                    or value is None
-                    or not _confirmed_value(parent, evidence_by_id)
-                ):
+                if name not in parameter_fields or value is None or not _confirmed_value(parent, evidence_by_id):
                     continue
                 options = parameter_options.setdefault(name, [])
                 if not any(_equivalent(item["value"], value) for item in options):
@@ -954,63 +924,52 @@ def plan_model_recipe_from_context(
                         "field_path": _record_path(parent) or path,
                     })
 
-        for name, options in parameter_options.items():
+        # Only the established formal approval resolver may supply an Owner value
+        # without EvidenceRefs. Ordinary prose never becomes an approval record.
+        for name in sorted(parameter_fields):
+            options = parameter_options.get(name, [])
             subject = f"model_recipe.construction_steps.parameters.{name}"
             selected_value, selected_options = apply_approval(subject, options)
+            decision = approved_by_subject.get(subject)
             if selected_value is not None:
+                selected_refs = selected_options[0].get("evidence_refs", []) if selected_options else []
                 params[name] = deepcopy(selected_value)
-                parameter_sources[name] = deepcopy(selected_options[0]["evidence_refs"])
+                parameter_sources[name] = deepcopy(selected_refs)
+                parameter_source_rows[name] = [_parameter_source_row(name, selected_value, selected_refs, decision)]
             elif subject not in approved_by_subject and len(options) == 1:
-                # A unique confirmed source value is deterministic planning input,
-                # not an unapproved scientific choice. Only competing values need
-                # a DecisionRecord; never apply an unmatched/stale approval.
-                params[name] = deepcopy(options[0]["value"])
-                parameter_sources[name] = deepcopy(options[0]["evidence_refs"])
+                selected_value = options[0]["value"]
+                selected_refs = options[0].get("evidence_refs") or []
+                params[name] = deepcopy(selected_value)
+                parameter_sources[name] = deepcopy(selected_refs)
+                parameter_source_rows[name] = [_parameter_source_row(name, selected_value, selected_refs)]
             elif len(options) > 1:
-                record, proposal = _decision_proposal(
+                decision_record, proposal = _decision_proposal(
                     field_path=subject,
                     options=options,
                     project_run_id=project_run_id,
                     question=(
-                        f"Which source-backed {name} value should define the finite-cluster geometry? "
-                        "The Planner will not select a first option or use an ASE default."
+                        f"Which source-backed {name} value should be used by the registered model capability? "
+                        "The Planner will not select a first option or invent a default."
                     ),
                 )
-                decision_records.append(record)
+                decision_records.append(decision_record)
                 decision_proposals.append(proposal)
-    else:
-        for group, record in records:
-            for path, value, parent in _flatten_record(record, group):
-                name = _field_token(path)
-                if not parent or not _confirmed_value(parent, evidence_by_id):
-                    continue
-                if value is None or name in {"model_type", "model_family", "model_class", "structure_type"}:
-                    continue
-                if name in _BUILDER_PARAMETER_FIELDS and name not in _CLUSTER_BUILDER_PARAMETERS:
-                    previous = params.get(name)
-                    if previous is None:
-                        params[name] = deepcopy(value)
-                        parameter_sources[name] = deepcopy(parent.get("evidence_refs") or _matching_refs(parent, evidence_by_id))
-                    elif not _equivalent(previous, value):
-                        evidence_gaps.append(evidence_gap(
-                            "MODEL_BUILDER_PARAMETER_CONFLICT",
-                            f"model_recipe.construction_steps.parameters.{name}",
-                            f"Confirmed sources disagree on {name}; no builder parameter was selected.",
-                            f"Resolve the conflicting source-backed values for {name}.",
-                            _matching_refs(parent, evidence_by_id),
-                        ))
+
+    missing_parameters = [] if existing_structure_input else _required_parameter_gaps(
+        model_type or "", params, evidence_refs, route,
+    )
+    evidence_gaps.extend(missing_parameters)
 
     composition_source_refs = next(
         (x["evidence_refs"] for x in composition_options if _equivalent(x["value"], composition)), []
     )
-    finite_cluster_composition_unsupported = False
-    if model_type == "FINITE_CLUSTER":
+    if model_type == "FINITE_CLUSTER" and not existing_structure_input:
         if not isinstance(composition, Mapping) or not composition:
             evidence_gaps.append(evidence_gap(
                 "FINITE_CLUSTER_COMPOSITION_MISSING",
                 "model_recipe.composition",
-                "The ASE finite-cluster route requires a source-backed, normalized element -> positive atom-count map.",
-                "Provide the actual cluster composition explicitly; a whole-system formula is not a substitute for cluster composition.",
+                "The selected capability requires an exact element -> positive atom-count mapping.",
+                "Provide the target composition from an accepted source; a broader system formula is not a substitute.",
                 composition_source_refs or evidence_refs,
             ))
         elif any(
@@ -1021,45 +980,28 @@ def plan_model_recipe_from_context(
             evidence_gaps.append(evidence_gap(
                 "FINITE_CLUSTER_COMPOSITION_NOT_NORMALIZED",
                 "model_recipe.composition",
-                "Finite-cluster composition must already be an exact element-symbol -> positive-integer-count mapping.",
-                "Normalize the cluster's own composition from confirmed source evidence; do not parse or guess it from a full-system formula.",
+                "Composition must be an exact element-symbol -> positive-integer-count mapping.",
+                "Normalize the selected target's own composition from its source; do not guess missing counts.",
                 evidence_refs,
             ))
-        elif len(composition) > 1:
-            finite_cluster_composition_unsupported = True
-            implementation_gaps.append(evidence_gap(
-                "FINITE_CLUSTER_ALLOY_ORDERING_UNAVAILABLE",
-                "model_recipe.composition",
-                "The verified ASE route constructs unary isolated clusters only; it does not choose Cu/Sn occupancy or alloy ordering.",
-                "A separately verified alloy-ordering route and source-backed/approved site ordering are required before Builder execution.",
-                evidence_refs,
-            ))
-        else:
-            composition_element, composition_count = next(iter(composition.items()))
+        elif len(composition) == 1:
+            composition_element = next(iter(composition))
             selected_element = params.get("element")
             if selected_element is not None and selected_element != composition_element:
                 evidence_gaps.append(evidence_gap(
                     "FINITE_CLUSTER_ELEMENT_COMPOSITION_MISMATCH",
                     "model_recipe.construction_steps.parameters.element",
-                    f"The explicit Builder element {selected_element!r} conflicts with normalized cluster composition {composition!r}.",
+                    "The explicit Builder element conflicts with the normalized composition.",
                     "Resolve the source-backed element/composition conflict; do not select one silently.",
                     evidence_refs,
                 ))
-            elif selected_element is None and not any(
-                proposal.get("decision_record", {}).get("subject")
-                == "model_recipe.construction_steps.parameters.element"
-                for proposal in decision_proposals
-            ):
-                # This is a lossless projection from an already normalized unary
-                # composition claim, not inference from a formula or prose.
+            elif selected_element is None:
                 params["element"] = composition_element
                 parameter_sources["element"] = deepcopy(composition_source_refs)
-            if str(params.get("shape") or "").strip().lower() == "wulff" and "target_atom_count" not in params:
-                # Wulff's requested total is determined by the exact normalized
-                # composition already carried by ModelRecipe.composition.
-                params["target_atom_count"] = composition_count
-                parameter_sources["target_atom_count"] = deepcopy(composition_source_refs)
-    route: dict = {}
+                parameter_source_rows["element"] = [_parameter_source_row(
+                    "element", composition_element, composition_source_refs,
+                )]
+
     required_capabilities: list[dict] = []
     rejected_capabilities: list[dict] = []
     dag_plan_result: dict[str, Any] | None = None
@@ -1071,18 +1013,27 @@ def plan_model_recipe_from_context(
     finite_cluster_dag_result: dict[str, Any] | None = None
     finite_cluster_operation_descriptor_ref: dict[str, Any] | None = None
     finite_cluster_parameter_source_rows: list[dict[str, Any]] = []
-    operation = None
-    plugin_id = "unresolved"
-    route_status = "IMPLEMENTATION_GAP"
+    if existing_structure_input:
+        import_capability = route.get("structure_import")
+        if isinstance(import_capability, Mapping) and str(import_capability.get("status") or "").upper() in {
+            "AVAILABLE", "SUPPORTED", "READY", "INTEGRATED",
+        }:
+            operation = str(import_capability.get("operation_id") or "load_structure_model")
+            route_status = "SUPPORTED"
+        else:
+            operation = None
+            implementation_gaps.append(evidence_gap(
+                "MODEL_STRUCTURE_IMPORT_UNAVAILABLE", "model_recipe.plugin_id",
+                "The selected model capability has no available structure import/read-back operation.",
+                "Register a SHA-verifying structure import capability; do not substitute a Builder for an existing structure.",
+                input_artifact_refs + source_artifact_refs,
+            ))
+    elif model_origin == "SUPPLIED":
+        operation = None
+        route_status = "IMPLEMENTATION_GAP"
+
     if model_type is not None:
-        route = _route_for(model_type, capability_routes)
-        route_status = str(route.get("status") or "UNSUPPORTED").upper()
-        operation = _OPERATION_IDS.get(model_type) or route.get("entrypoint")
-        plugin_id = str(route.get("plugin_id") or _PLUGIN_IDS.get(_ROUTE_LABELS.get(model_type, "")) or "unresolved")
         if model_type == "COORDINATION_COMPLEX":
-            # This route is a typed multi-operation plan, not a single Builder.
-            # Capability selection occurs below against descriptors owned by the
-            # existing ModelPluginRegistry; pending providers remain plan-only.
             if route_status in {"UNSUPPORTED", "NOT_SUPPORTED", "TOOL_UNAVAILABLE", "MISSING"}:
                 implementation_gaps.append(evidence_gap(
                     "COORDINATION_FRAGMENT_WORKFLOW_UNAVAILABLE",
@@ -1093,67 +1044,30 @@ def plan_model_recipe_from_context(
                 ))
         else:
             required_capabilities.append({
-                "capability_id": f"structure_builder.{model_type.casefold()}",
+                "capability_id": str(route.get("capability_id") or f"structure_builder.{model_type.casefold()}"),
                 "model_type": model_type,
                 "provider": route.get("provider"),
                 "entrypoint": operation,
                 "route_status": route_status,
                 "reason": route.get("reason"),
             })
-            if finite_cluster_composition_unsupported:
-                route_status = "UNSUPPORTED_FOR_REQUESTED_ALLOY_COMPOSITION"
-                implementation_gaps.append(evidence_gap(
-                    "FINITE_CLUSTER_ALLOY_ORDERING_UNAVAILABLE", "model_recipe.composition",
-                    "The verified ASE Builder constructs unary isolated clusters only; it cannot assign multi-element alloy sites.",
-                    "Use a verified alloy-ordering route only after its callable API and approved site-ordering inputs are available.",
-                    evidence_refs,
-                ))
-            elif route_status in {"UNSUPPORTED", "NOT_SUPPORTED", "TOOL_UNAVAILABLE", "MISSING"}:
-                unavailable_code = (
-                    "FINITE_CLUSTER_BUILDER_UNAVAILABLE"
-                    if model_type == "FINITE_CLUSTER" else "MODEL_BUILDER_UNAVAILABLE"
-                )
+            if not existing_structure_input and route_status in {"UNSUPPORTED", "NOT_SUPPORTED", "TOOL_UNAVAILABLE", "MISSING"}:
+                unavailable_code = "FINITE_CLUSTER_BUILDER_UNAVAILABLE" if model_type == "FINITE_CLUSTER" else "MODEL_BUILDER_UNAVAILABLE"
                 implementation_gaps.append(evidence_gap(
                     unavailable_code, "model_recipe.plugin_id",
-                    str(route.get("reason") or f"No registered Pipeline builder is available for {model_type}."),
+                    str(route.get("reason") or f"No registered Pipeline Builder is available for {model_type}."),
                     "This is a software capability gap; no scientific decision or manual coordinate entry is requested.",
                     evidence_refs,
                 ))
-            elif route_status in {"NOT_INTEGRATED", "IMPLEMENTATION_GAP", "PLANNABLE_ONLY"}:
+            elif not existing_structure_input and route_status in {"NOT_INTEGRATED", "IMPLEMENTATION_GAP", "PLANNABLE_ONLY"}:
                 implementation_gaps.append(evidence_gap(
                     "MODEL_BUILDER_NOT_INTEGRATED", "model_recipe.plugin_id",
-                    str(route.get("reason") or f"The selected builder route for {model_type} is not integrated into the Pipeline."),
-                    "Integrate or select a licensed, compatible builder; do not treat this as a scientific choice.",
+                    str(route.get("reason") or f"The selected Builder route for {model_type} is not integrated into the Pipeline."),
+                    "Integrate or select a licensed, compatible Builder; do not treat this as a scientific choice.",
                     evidence_refs,
                 ))
 
-    missing_parameters = _required_parameter_gaps(model_type or "", params, evidence_refs)
-    evidence_gaps.extend(missing_parameters)
-
     role_refs = next((x["evidence_refs"] for x in role_options if _equivalent(x["value"], role_value)), [])
-    model_origin_value, _, _ = _unique_confirmed(fields, "model_origin")
-    model_origin = str(model_origin_value or "GENERATED").upper()
-    if model_origin not in {"SUPPLIED", "REPRODUCED", "DATABASE_DERIVED", "DESIGNED", "RECONSTRUCTED", "GENERATED"}:
-        model_origin = "GENERATED"
-
-    input_artifact_refs = []
-    source_artifact_refs = []
-    for key in ("input_artifact_refs", "source_artifact_refs"):
-        raw = planning_input.get(key, [])
-        refs = _safe_refs(raw, key)
-        if key == "input_artifact_refs":
-            input_artifact_refs = refs
-        else:
-            source_artifact_refs = refs
-    for artifact_ref in input_artifact_refs + source_artifact_refs:
-        if artifact_ref.get("object_type") != "DataAnalysisArtifact" or not artifact_ref.get("object_id"):
-            evidence_gaps.append(evidence_gap(
-                "MODEL_ARTIFACT_REFERENCE_INVALID", "model_recipe.input_artifact_refs",
-                "Artifact references must use the existing DataAnalysisArtifact ObjectRef contract.",
-                "Supply a registered Artifact ID and SHA-256 through the existing Data_analysis custody layer.",
-                evidence_refs,
-            ))
-
     composition_refs = next((x["evidence_refs"] for x in composition_options if _equivalent(x["value"], composition)), [])
     topology_refs = next((x["evidence_refs"] for x in topology_options if _equivalent(x["value"], topology)), [])
     if composition is not None and not isinstance(composition, Mapping):
@@ -1351,18 +1265,41 @@ def plan_model_recipe_from_context(
         # operations. Missing descriptors remain an explicit integration gap.
         try:
             from .plugin_registry import MODEL_PLUGIN_REGISTRY
-            query_result = MODEL_PLUGIN_REGISTRY.query_operations("FINITE_CLUSTER")
-            semantic_operation_descriptors = [
-                item for item in (query_result.get("selected") or [])
-                if isinstance(item, Mapping)
+            general_query = MODEL_PLUGIN_REGISTRY.query_operations("FINITE_CLUSTER")
+            scope_query = MODEL_PLUGIN_REGISTRY.query_operations(
+                "FINITE_CLUSTER",
+                elements=list(composition) if isinstance(composition, Mapping) and composition else None,
+                geometry=str(params.get("shape")) if params.get("shape") is not None else None,
+                platform=str(planning_input.get("execution_platform") or planning_input.get("platform"))
+                if planning_input.get("execution_platform") or planning_input.get("platform") else None,
+                composition=composition if isinstance(composition, Mapping) else None,
+            )
+            enumerators = [
+                item for item in (general_query.get("selected") or [])
+                if isinstance(item, Mapping) and item.get("operation_type") == "geometry_candidate_enumeration"
             ]
-            rejected_capabilities.extend(query_result.get("rejected") or [])
-            if not semantic_operation_descriptors:
+            scoped_builders = [
+                item for item in (scope_query.get("selected") or [])
+                if isinstance(item, Mapping) and item.get("operation_type") == "structure_construction"
+                and item.get("operation_id") == "build_finite_metal_cluster"
+            ]
+            semantic_operation_descriptors = enumerators + scoped_builders
+            rejected_capabilities.extend(general_query.get("rejected") or [])
+            rejected_capabilities.extend(scope_query.get("rejected") or [])
+            if not enumerators:
                 implementation_gaps.append(evidence_gap(
-                    "FINITE_CLUSTER_OPERATION_DESCRIPTOR_PENDING",
+                    "MODEL_CANDIDATE_ENUMERATOR_UNAVAILABLE",
                     "model_recipe.construction_steps",
-                    "The existing ModelPluginRegistry has no registered FINITE_CLUSTER operation descriptor. The component and geometry candidate planning path may proceed, but no construction DAG step or operational default is inferred.",
-                    "Consume the versioned FINITE_CLUSTER operation descriptor when its independent policy task is registered; keep vacuum padding in per-side Å and separate from periodic/CP2K MT settings.",
+                    "No candidate-enumeration capability is registered for this model family.",
+                    "Register a compatible, versioned candidate-enumeration capability; do not hardcode an algorithm in the Planner.",
+                    evidence_refs,
+                ))
+            if not scoped_builders:
+                implementation_gaps.append(evidence_gap(
+                    "MODEL_BUILDER_SCOPE_UNAVAILABLE",
+                    "model_recipe.construction_steps",
+                    "No registered Builder capability declares support for the requested composition and construction scope.",
+                    "Register or select a Builder whose versioned declaration covers the exact elements, composition, geometry and platform; do not infer site ordering or alter atom counts.",
                     evidence_refs,
                 ))
         except Exception as exc:
@@ -1641,17 +1578,7 @@ def plan_model_recipe_from_context(
                 else:
                     composition_source_refs = list(composition_source_refs or []) + formula_refs
                     composition_refs = list(composition_refs or []) + formula_refs
-                if len(parsed_composition) > 1:
-                    finite_cluster_composition_unsupported = True
-                    if not any(item.get("code") == "FINITE_CLUSTER_ALLOY_ORDERING_UNAVAILABLE" for item in implementation_gaps):
-                        implementation_gaps.append(evidence_gap(
-                            "FINITE_CLUSTER_ALLOY_ORDERING_UNAVAILABLE",
-                            "model_recipe.composition",
-                            "The current ASE Builder supports unary clusters only; a multi-element formula does not determine Cu/Sn site ordering.",
-                            "Keep the alloy composition as a component candidate and wait for a verified, source-backed alloy-ordering operation.",
-                            formula_refs,
-                        ))
-                elif len(parsed_composition) == 1:
+                if len(parsed_composition) == 1:
                     parsed_element = next(iter(parsed_composition))
                     current_element = params.get("element")
                     if current_element is None:
@@ -1921,17 +1848,30 @@ def plan_model_recipe_from_context(
             construction_steps = list((dag_plan_result or {}).get("construction_steps") or [])
         elif model_type == "FINITE_CLUSTER" and isinstance(finite_cluster_dag_result, Mapping):
             construction_steps = list(finite_cluster_dag_result.get("construction_steps") or [])
+        elif existing_structure_input and operation and not implementation_gaps and not evidence_gaps:
+            construction_steps.append({
+                "step_id": "import-existing-structure-001",
+                "operation_id": str(operation),
+                "inputs": ["registered_input_artifact_refs"],
+                "parameters": {"structure_type": model_type},
+                "expected_artifacts": ["verified_input_structure", "source_readback_provenance"],
+            })
         elif (
-            operation and not implementation_gaps
-            and not (model_type == "FINITE_CLUSTER" and (
-                decision_proposals or evidence_gaps or not semantic_operation_descriptors
-            ))
+            operation and not existing_structure_input and not implementation_gaps
+            and not evidence_gaps and not decision_proposals and not missing_parameters
+            and route_status in {"SUPPORTED", "AVAILABLE", "READY", "INTEGRATED"}
+            and model_type != "FINITE_CLUSTER"
         ):
             construction_steps.append({
                 "step_id": "construct-model-001",
                 "operation_id": str(operation),
                 "inputs": ["confirmed_high_level_requirements", "source_artifacts_when_required"],
                 "parameters": deepcopy(params),
+                "parameter_sources": [
+                    deepcopy(row)
+                    for name in sorted(parameter_source_rows)
+                    for row in parameter_source_rows[name]
+                ],
                 "expected_artifacts": ["candidate_structure", "builder_provenance", "readback_validation"],
             })
         recipe_status = "BLOCKED"
@@ -2114,7 +2054,7 @@ def plan_model_recipe_from_context(
     elif implementation_gaps:
         status = "TOOL_UNAVAILABLE" if any(g["code"] in {
             "MODEL_BUILDER_UNAVAILABLE", "FINITE_CLUSTER_BUILDER_UNAVAILABLE",
-            "FINITE_CLUSTER_ALLOY_ORDERING_UNAVAILABLE",
+            "MODEL_BUILDER_SCOPE_UNAVAILABLE", "MODEL_CANDIDATE_ENUMERATOR_UNAVAILABLE",
         } for g in implementation_gaps) else "IMPLEMENTATION_GAP"
     elif decision_proposals:
         status = "DECISION_REQUIRED"
