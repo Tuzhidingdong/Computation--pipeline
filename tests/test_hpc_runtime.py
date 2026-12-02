@@ -352,6 +352,10 @@ class SkillBackendTests(unittest.TestCase):
             syntax_call=next(call for call in calls if "--check -i" in call)
             self.assertIn("--check",syntax_call)
             self.assertNotIn("--run",syntax_call)
+            self.assertIn("set +e",syntax_call)
+            self.assertIn("status=$?",syntax_call)
+            self.assertIn("printf",syntax_call)
+            self.assertIn("exit \"$status\"",syntax_call)
             self.assertFalse(any("sbatch --parsable" in call for call in calls))
             adapter.cleanup_staging_directory(staged.stage_reference)
             self.assertTrue(any("rm -rf" in call and staged.stage_reference in call for call in
