@@ -218,7 +218,7 @@ class SkillBackendTests(unittest.TestCase):
             self.assertTrue(any(x[0].endswith("scp.exe") and "-F" in x and expected_config in x for x in calls))
             for argv in calls:
                 if argv[0].endswith(("ssh.exe","scp.exe")):
-                    self.assertIn(str(root/"config_bscc_a"),argv)
+                    self.assertIn(expected_config, argv)
 
     def test_ucas_uses_configured_hpc_alias_without_beilong_config_flag(self):
         with tempfile.TemporaryDirectory() as tmp:
