@@ -292,7 +292,7 @@ def calculation_input_from_user_supplied_handoff(
         schema_version=CALCULATION_INPUT_SCHEMA_VERSION,
         input_id=_calculation_input_id(
             str(handoff["project_run_id"]),
-            str(handoff["case_id"]),
+            str(handoff["structure_target_id"]),
             str(input_backend_id),
             str(format_id),
             actual_digest,
