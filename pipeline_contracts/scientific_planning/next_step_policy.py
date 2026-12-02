@@ -310,7 +310,13 @@ class NextStepExecutionPolicy:
 
         if mode == RequestMode.NEXT_STEP:
             ready = [s for s in workflow.steps if s.step_id not in complete and set(s.dependencies).issubset(complete)]
-            candidate = ready[0] if ready else None
+            # Prefer the earliest ready step with a registered, available capability.
+            # If every ready capability is unavailable, retain the earliest one as
+            # the selected diagnostic target so the failure is explicit and fail-closed.
+            candidate = next(
+                (s for s in ready if s.capability.registered and s.capability.available),
+                ready[0] if ready else None,
+            )
             scoped = [candidate] if candidate else []
             deferred = [s for s in workflow.steps if s.step_id not in complete and s is not candidate]
             if candidate is None and len(complete) < len(index):
