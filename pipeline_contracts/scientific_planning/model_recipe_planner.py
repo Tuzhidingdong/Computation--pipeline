@@ -1022,12 +1022,14 @@ def plan_model_recipe_from_context(
     finite_cluster_dag_result: dict[str, Any] | None = None
     finite_cluster_operation_descriptor_ref: dict[str, Any] | None = None
     finite_cluster_parameter_source_rows: list[dict[str, Any]] = []
+    import_capability = None
     if existing_structure_input:
         import_capability = route.get("structure_import")
         if isinstance(import_capability, Mapping) and str(import_capability.get("status") or "").upper() in {
             "AVAILABLE", "SUPPORTED", "READY", "INTEGRATED",
         }:
             operation = str(import_capability.get("operation_id") or "load_structure_model")
+            plugin_id = str(import_capability.get("provider_id") or "ase_structure_loader")
             route_status = "SUPPORTED"
         else:
             operation = None
@@ -1042,7 +1044,7 @@ def plan_model_recipe_from_context(
         route_status = "IMPLEMENTATION_GAP"
 
     if model_type is not None:
-        if model_type == "COORDINATION_COMPLEX":
+        if model_type == "COORDINATION_COMPLEX" and not existing_structure_input:
             if route_status in {"UNSUPPORTED", "NOT_SUPPORTED", "TOOL_UNAVAILABLE", "MISSING"}:
                 implementation_gaps.append(evidence_gap(
                     "COORDINATION_FRAGMENT_WORKFLOW_UNAVAILABLE",
@@ -1053,9 +1055,15 @@ def plan_model_recipe_from_context(
                 ))
         else:
             required_capabilities.append({
-                "capability_id": str(route.get("capability_id") or f"structure_builder.{model_type.casefold()}"),
+                "capability_id": (
+                    "structure_import.ase" if existing_structure_input
+                    else str(route.get("capability_id") or f"structure_builder.{model_type.casefold()}")
+                ),
                 "model_type": model_type,
-                "provider": route.get("provider"),
+                "provider": (
+                    import_capability.get("provider_id") if existing_structure_input and isinstance(import_capability, Mapping)
+                    else route.get("provider")
+                ),
                 "entrypoint": operation,
                 "route_status": route_status,
                 "reason": route.get("reason"),
