@@ -992,10 +992,30 @@ def test_planner_decision_required_without_gap_rows_never_becomes_ready_or_asks_
 
     loop = GapLoop()
 
+    from pipeline_contracts.scientific_planning.next_step_policy import (
+        CapabilityReadiness, RunStageState, WorkflowPlan, WorkflowStep,
+    )
+
+    def workflow_plan_adapter(**kwargs):
+        return {
+            "workflow_plan": WorkflowPlan((
+                WorkflowStep(
+                    "model-recipe-planning", 1,
+                    capability=CapabilityReadiness("pipeline.model_recipe_planner", "1.0.0"),
+                ),
+            )),
+            "run_stage_state": RunStageState(
+                project_id=kwargs["project_id"],
+                project_run_id=kwargs["project_run_id"],
+                target_id=kwargs.get("target_id"),
+            ),
+        }
+
     result = start_text_project_run(
         pipeline, prompt, project_id="sample-project",
         profile_resolver=profile_resolver,
         information_gap_loop=loop, context_store=context_store,
+        workflow_plan_adapter=workflow_plan_adapter,
         provider_registry=registry, model_catalog_path=catalog_path,
         selected_model_candidate_id=selected_candidate_id,
         planner=lambda planning_input, **_kwargs: {
@@ -1010,7 +1030,7 @@ def test_planner_decision_required_without_gap_rows_never_becomes_ready_or_asks_
         },
     )
     assert result["status"] == "BLOCKED"
-    assert any(item["code"] == "NEXT_STEP_WORKFLOW_PLAN_UNAVAILABLE" for item in result["blockers"])
+    assert any(item["code"] == "PLANNER_OWNER_DECISION_REQUIRED" for item in result["blockers"])
     assert result["information_gap"] is None
     assert loop.evaluate_calls == 0
     assert result["no_scientific_approval"] is True
