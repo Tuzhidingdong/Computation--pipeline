@@ -593,6 +593,7 @@ def prepare_calculation_input(
     output_path: str | Path | None = None,
     format_id: str | None = None,
     source: Mapping[str, Any] | None = None,
+    identity_scope: Mapping[str, Any] | None = None,
     context: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Parse/validate an existing deck, or generate only when no deck exists.
@@ -793,7 +794,10 @@ def prepare_calculation_input(
     })
     contract = CalculationInput(
         schema_version=CALCULATION_INPUT_SCHEMA_VERSION,
-        input_id=_calculation_input_id(run_id, target_id, backend_id, selected_format, digest),
+        input_id=_calculation_input_id(
+            run_id, target_id, backend_id, selected_format, digest,
+            identity_scope=identity_scope,
+        ),
         run_id=str(run_id),
         target_id=str(target_id),
         backend_id=backend_id,
@@ -847,6 +851,19 @@ def validate_user_supplied_handoff(
         input_backend_id=input_backend_id,
         format_id=format_id,
     )
+    selected_backend_id = resolve_plan_backend_id(plan)
+    if selected_backend_id != str(input_backend_id):
+        raise CalculationInputError(
+            "selected CalculationPlan backend differs from the authorized USER_SUPPLIED input backend",
+            code="USER_SUPPLIED_BACKEND_PLAN_MISMATCH",
+        )
+    identity_scope = {
+        key: projected.source[key]
+        for key in (
+            "project_id", "project_run_id", "structure_target_id",
+            "case_id", "package_id", "package_digest",
+        )
+    }
     result = prepare_calculation_input(
         plan,
         run_id=projected.run_id,
@@ -855,6 +872,7 @@ def validate_user_supplied_handoff(
         existing_input_path=str(projected.file["path"]),
         format_id=projected.format_id,
         source=projected.source,
+        identity_scope=identity_scope,
         context=context,
     )
     record = dict(result["calculation_input"])
