@@ -1349,6 +1349,12 @@ class UserSuppliedPackage:
             or provenance.get("source_type") != "USER_SUPPLIED"
             or provenance.get("source_sha256") != expected_sha
             or provenance.get("structure_artifact_id") != structure_artifact.get("artifact_id")
+            or provenance.get("derived_structure_sha256") != structure_report.get("derived_structure_sha256")
+            or provenance.get("structure_fingerprint_sha256") != structure_report.get("structure_fingerprint_sha256")
+            or not _SHA256.fullmatch(str(provenance.get("validation_report_sha256") or "").lower())
+            or not _SHA256.fullmatch(str(provenance.get("binding_sha256") or "").lower())
+            or not _SHA256.fullmatch(str(provenance.get("derived_structure_sha256") or "").lower())
+            or not _SHA256.fullmatch(str(provenance.get("structure_fingerprint_sha256") or "").lower())
             or locator.get("source_system") != "Data_analysis"
             or str(Path(str(locator.get("data_analysis_project_root") or "")).resolve()) != str(root)
         ):
@@ -1466,8 +1472,13 @@ class UserSuppliedPackage:
         structure_provenance = dict(artifact_registration.structure_provenance)
         structure_locator = dict(artifact_registration.structure_locator)
         structure_artifact_id = str(structure_object_ref.get("object_id") or "")
+        expected_file_paths = {str(item["path"]) for item in self.manifest["files"]} - {self.manifest["structure_path"]}
+        if set(file_artifact_ids) != expected_file_paths:
+            raise UserSuppliedPackageError("canonical Artifact registration does not cover every deck/dependency file")
         if (
-            structure_object_ref.get("object_type") != "DataAnalysisArtifact"
+            set(structure_object_ref) != {"object_type", "object_id", "schema_version", "sha256"}
+            or structure_object_ref.get("object_type") != "DataAnalysisArtifact"
+            or not str(structure_object_ref.get("schema_version") or "").strip()
             or not structure_artifact_id
             or str(structure_object_ref.get("sha256") or "").lower() != str(report["structure"]["sha256"]).lower()
             or structure_provenance.get("project_id") != self.manifest["project_id"]
