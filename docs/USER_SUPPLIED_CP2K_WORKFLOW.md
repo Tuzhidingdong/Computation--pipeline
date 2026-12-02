@@ -179,6 +179,98 @@ This #245 branch deliberately consumes, but does not copy, the following public 
 
 Both are Draft/unmerged dependencies as of this branch's current integration point. The CLI fails with a specific blocker when either module is absent; there is no fallback that registers the structure independently. The current PR remains based on #244 as requested. The integrated real-run path becomes available once the #250 → #258 stack is included in the deployment checkout. Resume revalidates the canonical StructureArtifact custody/report/binding and Data_analysis ObjectRef rather than inventing a new structure identity.
 
+## Windows acceptance handoff: Issue #225 Cu13 M=2/4/6 sample
+
+This is a tester handoff for the existing #225 files, not a product fixture. These SHA values and file names are intentionally documented here only; they are not embedded in package code, schemas or CI.
+
+### Exact source files
+
+- Original structure: Project Run project-df70061a019647ea, relative path outputs/cp_issue206_20261201/builder/ase_finite_metal_cluster.extxyz, 6610 bytes, SHA-256 e51b5231dd4a2853d78c457c4c036f2bf4b16e86b883a61763daf5d74e4a857c.
+- Input deck previews, downloaded unchanged from QA evidence commit 2b95cd8c939ff30b0b57c6266f447f3094db3cc9:
+  - cu13_M2_energy.inp: 2299 bytes, SHA-256 161e128bd8c72d5aacc1fe9402684cfca19d1e2bb6dea443379bf84dd9449269
+  - cu13_M4_energy.inp: 2299 bytes, SHA-256 78fefb93ff14a2fdeb0c6e8916ad21a006875aa5808259758d07d1c9d9a00f19
+  - cu13_M6_energy.inp: 2299 bytes, SHA-256 ca76c4e8a0bfdd5a5d2b2f6fcb3964676edb83787b27b5dbda99420f49e2ee5b
+- BASIS: BASIS_MOLOPT, 126074 bytes, SHA-256 d41be95f447bc9707cef1827f38aa831d95146363fbf85cac7e98c0fd5656e2d.
+- POTENTIAL: GTH_POTENTIALS, 125802 bytes, SHA-256 d9e5f7744eabc4aa05ebb7bf47e5df9d2df2abb3282064ce60b22eae69fbc249.
+
+The BASIS/POTENTIAL files must come from the exact local CP2K 7.1 data directory used by the #225 tester; do not substitute another CP2K installation's files.
+
+### Prepare a byte-verifiable package folder
+
+Open PowerShell on the Windows tester machine. Set the four local paths to the existing checkouts/run directories; the Project Run root is the folder whose outputs directory contains the relative path above.
+
+~~~powershell
+$PipelineCheckout = "D:\src\Computation--pipeline"
+$DataAnalysisProjectRoot = "D:\data-analysis\project"
+$DataAnalysisCheckout = "D:\src\Data_analysis"
+$ProjectRunRoot = "D:\data-analysis\project-run-project-df70061a019647ea"
+$Cp2k71Data = "D:\replace-with-the-original-cp2k-7.1\data"
+
+$SourceRoot = Join-Path $env:TEMP "issue245-cu13-user-supplied"
+$StoreRoot = Join-Path $env:LOCALAPPDATA "Computation-pipeline\user-supplied-packages"
+New-Item -ItemType Directory -Force -Path (Join-Path $SourceRoot "decks") | Out-Null
+
+$StructureSource = Join-Path $ProjectRunRoot "outputs\cp_issue206_20261201\builder\ase_finite_metal_cluster.extxyz"
+Copy-Item -LiteralPath $StructureSource -Destination (Join-Path $SourceRoot "structure.extxyz") -Force
+Copy-Item -LiteralPath (Join-Path $Cp2k71Data "BASIS_MOLOPT") -Destination (Join-Path $SourceRoot "BASIS_MOLOPT") -Force
+Copy-Item -LiteralPath (Join-Path $Cp2k71Data "GTH_POTENTIALS") -Destination (Join-Path $SourceRoot "GTH_POTENTIALS") -Force
+
+$PreviewRef = "2b95cd8c939ff30b0b57c6266f447f3094db3cc9"
+foreach ($multiplicity in @(2, 4, 6)) {
+    $name = "cu13_M$($multiplicity)_energy.inp"
+    $url = "https://raw.githubusercontent.com/Tuzhidingdong/Computation--pipeline/$PreviewRef/$name"
+    Invoke-WebRequest -Uri $url -OutFile (Join-Path (Join-Path $SourceRoot "decks") $name)
+}
+
+$Expected = @{
+    "structure.extxyz" = "e51b5231dd4a2853d78c457c4c036f2bf4b16e86b883a61763daf5d74e4a857c"
+    "BASIS_MOLOPT" = "d41be95f447bc9707cef1827f38aa831d95146363fbf85cac7e98c0fd5656e2d"
+    "GTH_POTENTIALS" = "d9e5f7744eabc4aa05ebb7bf47e5df9d2df2abb3282064ce60b22eae69fbc249"
+    "decks\cu13_M2_energy.inp" = "161e128bd8c72d5aacc1fe9402684cfca19d1e2bb6dea443379bf84dd9449269"
+    "decks\cu13_M4_energy.inp" = "78fefb93ff14a2fdeb0c6e8916ad21a006875aa5808259758d07d1c9d9a00f19"
+    "decks\cu13_M6_energy.inp" = "ca76c4e8a0bfdd5a5d2b2f6fcb3964676edb83787b27b5dbda99420f49e2ee5b"
+}
+foreach ($relative in $Expected.Keys) {
+    $path = Join-Path $SourceRoot $relative
+    if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing source file: $path" }
+    $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.ToLowerInvariant()
+    if ($actual -ne $Expected[$relative]) { throw "SHA-256 mismatch for $relative : $actual" }
+}
+"All six source-file SHA-256 values match the #225 evidence."
+~~~
+
+### Import and perform a read-only technical validation
+
+Set ProjectId to the actual Data_analysis Project ID and TargetId to the exact target ID in this Project Run. Do not use the Project Run ID as the target ID. TargetCp2kVersion, Backend and ResourceProfile must describe the actual selected HPC runtime.
+
+~~~powershell
+$ProjectId = "replace-with-the-existing-project-id"
+$TargetId = "replace-with-the-exact-target-id-in-this-project-run"
+$TargetCp2kVersion = "replace-with-the-actual-target-cp2k-version"
+$Backend = "ucas"                 # or beilong, matching runtime.local.json
+$ResourceProfile = "replace-with-the-existing-resource-profile"
+$RuntimeConfig = Join-Path $DataAnalysisProjectRoot ".pipeline\runtime.local.json"
+$ReportPath = Join-Path $env:TEMP "issue245-cu13-validation-report.json"
+
+Push-Location $PipelineCheckout
+python -m pipeline_contracts.cli user-supplied import --source-root $SourceRoot --structure-file "structure.extxyz" --input-file "decks\cu13_M2_energy.inp" --input-file "decks\cu13_M4_energy.inp" --input-file "decks\cu13_M6_energy.inp" --store-root $StoreRoot --project-id $ProjectId --run-id "project-df70061a019647ea" --imported-by "$env:USERDOMAIN\$env:USERNAME"
+$PackagePath = Join-Path $StoreRoot "usp-<package-digest-from-import-output>"
+python -m pipeline_contracts.cli user-supplied validate --package $PackagePath --runtime-config $RuntimeConfig --backend $Backend --resource-profile $ResourceProfile --cp2k-version $TargetCp2kVersion --structure-target-id $TargetId --output $ReportPath
+Pop-Location
+~~~
+
+Import preserves the exact deck and dependency bytes. The validation command performs local parser checks and a target-side CP2K parser-only --check; it does not call sbatch or run DFT. Expect the three #225 cases to be BLOCKED, not READY:
+
+1. Every deck explicitly begins with PREVIEW_NOT_FOR_EXECUTION. This marker is a generic execution blocker, not a warning that a user confirmation may override.
+2. The #225 evidence reports the original extxyz cell as approximately 33.950422 Å on each axis, while these preview decks declare a 30 × 30 × 30 Å cell. The original structure and generated preview decks are therefore not an exact structure/deck match. The validator must report that discrepancy; it must not translate coordinates, replace the cell or silently create a revised structure.
+3. The original extxyz is marked IDEALIZED_UNRELAXED_NOT_APPROVED; that is provenance, not scientific approval.
+
+Inspect cases[].stages, cases[].blockers, structure, each dependency SHA and the target parser evidence in the report. A BLOCKED result is the correct fail-closed outcome for these preview inputs. Do not run confirm or run on this package.
+
+### Later explicit execution path
+
+To submit any future revision, the user must first provide a new, explicitly execution-ready structure/deck package whose structure, coordinates, cell/PBC, dependency closure and target CP2K parser all validate. Do not edit these preview files in place; import the new bytes as a new package, rerun validation, inspect every SHA/blocker, then create a new execution authorization with user-supplied confirm --confirm-exact-package. Only after that confirmation may a separate user-supplied run --authorize-submit be deliberately invoked using the canonical StructureArtifact custody root and Data_analysis workspace. Any revised structure/deck/dependency requires a new package and new confirmation.
+
 ## Supported execution operations and deliberate blockers
 
 The first adapter mapping is intentionally explicit: RUN_TYPE GEO_OPT maps to the existing cp2k.geo_opt executor and RUN_TYPE ENERGY maps to cp2k.energy. Other CP2K run types are parsed and reported but remain blocked until an existing execution adapter is deliberately registered. The package importer does not rewrite unsupported input to a different operation.
