@@ -76,6 +76,7 @@ def _project_cli(args) -> int:
                 project_root=args.project_root,
                 information_gap_policy_adapter=load_callable_spec(args.information_gap_policy_adapter),
                 request_mode=args.request_mode,
+                selected_model_candidate_id=args.selected_model_candidate_id,
             )
         elif args.project_action == "resume-text":
             from .text_intake import load_callable_spec
@@ -86,6 +87,7 @@ def _project_cli(args) -> int:
                 project_root=args.project_root,
                 information_gap_policy_adapter=load_callable_spec(args.information_gap_policy_adapter),
                 request_mode=args.request_mode,
+                selected_model_candidate_id=args.selected_model_candidate_id,
             )
         elif args.project_action == "start-resolved":
             result = pipeline.start_from_resolved_manifest(
@@ -402,6 +404,39 @@ def _project_cli(args) -> int:
                 )
         else:
             raise ValueError(f"unsupported project action: {args.project_action}")
+        if (
+            args.project_action in {"start-text", "resume-text"}
+            and isinstance(result, dict)
+            and result.get("status") == "MODEL_SELECTION_REQUIRED"
+        ):
+            import sys
+
+            model_selection = result.get("model_selection") or {}
+            choices = model_selection.get("choices") or []
+            if sys.stdin.isatty() and choices:
+                sys.stderr.write("Available SemanticIntent models (no model has been called yet):\\n")
+                for index, candidate in enumerate(choices, 1):
+                    display = candidate.get("display_name") or candidate.get("model_id") or "Unnamed model"
+                    sys.stderr.write(f"  {index}. {display} [{candidate.get('provider_id', 'provider')}]\\n")
+                raw_choice = input("Select model number (or press Enter to keep this Run pending): ").strip()
+                try:
+                    selected_index = int(raw_choice) - 1
+                    selected_candidate = choices[selected_index]
+                    selected_id = selected_candidate["candidate_id"]
+                except (ValueError, IndexError, KeyError):
+                    selected_id = None
+                if selected_id:
+                    common_resume = {
+                        "profile_path": args.project_profile,
+                        "profile_resolver": load_callable_spec(args.profile_resolver),
+                        "project_profile_adapter": load_callable_spec(args.project_profile_adapter),
+                        "project_root": args.project_root,
+                        "information_gap_policy_adapter": load_callable_spec(args.information_gap_policy_adapter),
+                        "request_mode": args.request_mode,
+                        "selected_model_candidate_id": selected_id,
+                    }
+                    run_id = result.get("project_run_id") if args.project_action == "start-text" else args.project_run_id
+                    result = pipeline.resume_text(run_id, **common_resume)
         _emit_json(result)
         return _project_result_exit_code(result)
     finally:
@@ -434,6 +469,7 @@ def main(argv=None):
     p.add_argument("--project-profile-adapter", help="optional module:function for the #278 read-only ProjectAdapter bridge")
     p.add_argument("--information-gap-policy-adapter", help="module:function implementing the #284 stage-aware gap scoping policy")
     p.add_argument("--request-mode", choices=("NEXT_STEP", "FULL_WORKFLOW"), default="NEXT_STEP")
+    p.add_argument("--selected-model-candidate-id", help="resume this Project Run with one of the returned model candidate IDs")
     p.add_argument("--state-db", required=True)
     p.add_argument("--output-root", required=True)
     p=project_sub.add_parser(
@@ -447,6 +483,7 @@ def main(argv=None):
     p.add_argument("--project-profile-adapter", help="optional module:function for the #278 read-only ProjectAdapter bridge")
     p.add_argument("--information-gap-policy-adapter", help="module:function implementing the #284 stage-aware gap scoping policy")
     p.add_argument("--request-mode", choices=("NEXT_STEP", "FULL_WORKFLOW"), default="NEXT_STEP")
+    p.add_argument("--selected-model-candidate-id", help="select a SemanticIntent model while resuming this Project Run")
     p.add_argument("--state-db", required=True)
     p.add_argument("--output-root", required=True)
     p=project_sub.add_parser(
