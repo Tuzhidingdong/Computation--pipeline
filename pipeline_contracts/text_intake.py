@@ -298,6 +298,19 @@ def _call_with_supported_kwargs(callback: Callable[..., Any], values: Mapping[st
         raise TypeError(f"injected adapter requires unsupported arguments: {', '.join(required)}")
     return callback(**accepted)
 
+def _is_builder_stage_gap(row: Any) -> bool:
+    if not isinstance(row, Mapping):
+        return False
+    field_path = str(row.get("field_path") or row.get("path") or "")
+    code = str(row.get("code") or "").upper()
+    return (
+        field_path == "model_recipe.plugin_id"
+        or field_path.startswith("model_recipe.construction_steps")
+        or "BUILDER" in code
+        or "OPERATION" in code
+    )
+
+
 def _default_text_workflow_plan_adapter(
     *, project_id: str, project_run_id: str, target_id: str | None,
     planner_result: Mapping[str, Any], request_mode: str = "NEXT_STEP",
@@ -344,19 +357,7 @@ def _default_text_workflow_plan_adapter(
 
     implementation_gaps = planner_result.get("implementation_gaps") or []
 
-    def is_builder_stage_gap(row):
-        if not isinstance(row, Mapping):
-            return False
-        field_path = str(row.get("field_path") or row.get("path") or "")
-        code = str(row.get("code") or "").upper()
-        return (
-            field_path == "model_recipe.plugin_id"
-            or field_path.startswith("model_recipe.construction_steps")
-            or "BUILDER" in code
-            or "OPERATION" in code
-        )
-
-    builder_implementation_gaps = [row for row in implementation_gaps if is_builder_stage_gap(row)]
+    builder_implementation_gaps = [row for row in implementation_gaps if _is_builder_stage_gap(row)]
     builder_available = not bool(builder_implementation_gaps)
     blockers = []
     if unmapped_rows:
@@ -492,7 +493,7 @@ def _evaluate_typed_next_step_policy(
             deferred_implementation_gaps.append(row)
         elif (
             decision.next_step_id == "model-recipe-definition"
-            and is_builder_stage_gap(row)
+            and _is_builder_stage_gap(row)
         ):
             deferred_implementation_gaps.append(row)
         else:
