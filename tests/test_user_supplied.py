@@ -319,21 +319,21 @@ class UserSuppliedPackageTests(unittest.TestCase):
             source, structure = self.make_source(root)
             (source / "coords").mkdir()
             (source / "coords" / "positions.xyz").write_text(
-                "1\\nexternal coordinate fixture\\nCu 5.0 5.0 5.0\\n",
+                "1\nexternal coordinate fixture\nCu 5.0 5.0 5.0\n",
                 encoding="utf-8",
             )
             deck = source / "decks" / "M=2.inp"
             original = deck.read_text(encoding="utf-8")
             inline = (
-                "    &COORD\\n"
-                "      UNIT ANGSTROM\\n"
-                "      Cu 5.0 5.0 5.0\\n"
+                "    &COORD\n"
+                "      UNIT ANGSTROM\n"
+                "      Cu 5.0 5.0 5.0\n"
                 "    &END COORD"
             )
             external = (
                 "    &COORD\\n"
-                "      COORD_FILE_NAME ../coords/positions.xyz\\n"
-                "      COORD_FILE_FORMAT XYZ\\n"
+                "      COORD_FILE_NAME ../coords/positions.xyz\n"
+                "      COORD_FILE_FORMAT XYZ\n"
                 "    &END COORD"
             )
             deck.write_text(original.replace(inline, external), encoding="utf-8")
