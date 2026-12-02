@@ -1,0 +1,392 @@
+{
+  "issue": "Tuzhidingdong/Computation--pipeline#225",
+  "role": "local Windows tester-only CP2K input preview generation from the DRAFT ModelRecipe; no CP2K/DFT execution",
+  "verdict": "SCHEMA_PASS_STRUCTURE_VERIFIED_FORMAL_GATE_BLOCKED_THREE_PREVIEW_DECKS_GENERATED_AND_LINT_PASSED",
+  "code": {
+    "chem_scitoolkit_head": "2f5a65d62529ba1477a185dd6d13c9a233fbdf06",
+    "chem_scitoolkit_pinned": "2f5a65d62529ba1477a185dd6d13c9a233fbdf06",
+    "chem_scitoolkit_status_short": "",
+    "deps": {
+      "ase": "3.30.0",
+      "cp2k-input-tools": "0.9.3",
+      "jsonschema": "4.26.0",
+      "numpy": "2.5.5",
+      "pymatgen": "2026.10.24"
+    },
+    "input_branch": "qa/cu13-modelrecipe-downstream-input-20261201",
+    "input_branch_head": "8c810f9add4f6a0a668f26d7d1747ac50d9f9849",
+    "pipeline_head": "0584677a587c92093af164773571178fa2048220",
+    "pipeline_merges": [
+      "0584677 Merge commit '241fbab453b19f0de62015f002be8b40fafea6b2' into HEAD",
+      "943d073 Merge commit '41549b6834c213756d0d7666d8f5c931f7c2d7fd' into HEAD",
+      "a589407 Record exact #186/#187 + #179/#195 integration graph for Issue #212"
+    ],
+    "pipeline_worktree": "<TEMP>/opencode/cp219_wt (#214+#215+#216 combined)",
+    "python_version": "3.12.4 | packaged by Anaconda, Inc. | (main, Jun 18 2024, 15:03:56) [MSC v.1929 64 bit (AMD64)]",
+    "sys_executable": "<WORKSPACE>\\outputs\\cp_issue225_20261201\\venv\\Scripts\\python.exe"
+  },
+  "inputs": {
+    "input_files": {
+      "README.md": {
+        "git_blob_sha1": "1623965eb67636904d48e71e54f4ba0063388b20",
+        "sha256": "3d020dfff077c824aa87694df9673d6b74e2eb9bdafdcbeb86a17ddecec40857",
+        "size": 3226
+      },
+      "cu13_cp2k_spin_preflight_profile.json": {
+        "git_blob_sha1": "11d7d03aca62d356271f616d01b80380cc54b85d",
+        "sha256": "d342497a70dffec93faff28ad002bff0ff0af821965662b9c2ea16b61269fc1f",
+        "size": 6990
+      },
+      "cu13_model_recipe_draft.json": {
+        "git_blob_sha1": "435f8cd0566d2981137a6edf5bbff2a7b35e9a60",
+        "sha256": "3f2a4494cab2264fb3c2d0165259ecc96fca22abf617c67a778807f187b223b3",
+        "size": 7992
+      }
+    },
+    "structure_sha256": "e51b5231dd4a2853d78c457c4c036f2bf4b16e86b883a61763daf5d74e4a857c",
+    "structure_sha_matches": true,
+    "structure_size": 6610,
+    "structure_size_matches": true
+  },
+  "model_recipe_schema_validation": {
+    "code_base": "cp219_wt (#214+#215+#216 combined)",
+    "code_head": "0584677a587c92093af164773571178fa2048220",
+    "schema_file": "docs/architecture/schemas/scientific-planning.schema.json",
+    "schema_sha256": "f23ebcbadc1d84cadc3889b087e6d279209c90b87857e916c1e143bfb5f772fd",
+    "status": "PASS"
+  },
+  "model_recipe_schema_validation_input_branch": {
+    "code_base": "input branch 8c810f9 (read-only)",
+    "returncode": 0,
+    "stderr_tail": "",
+    "stdout": "PASS"
+  },
+  "structure_readback": {
+    "all_finite": true,
+    "atom_count": 13,
+    "atom_ids": [
+      "Cu13:center",
+      "Cu13:shell:01",
+      "..."
+    ],
+    "cell": [
+      [
+        33.95042235398687,
+        0.0,
+        0.0
+      ],
+      [
+        0.0,
+        33.95042235398687,
+        0.0
+      ],
+      [
+        0.0,
+        0.0,
+        33.95042235398687
+      ]
+    ],
+    "composition": {
+      "Cu": 13
+    },
+    "info_keys": [
+      "pipeline_finite_cluster_provenance_json",
+      "pipeline_finite_cluster_state"
+    ],
+    "pbc": [
+      false,
+      false,
+      false
+    ],
+    "position_extent": [
+      3.95042235,
+      3.95042235,
+      3.95042235
+    ],
+    "symbols": [
+      "Cu"
+    ]
+  },
+  "basis_potential_assets": {
+    "basis": {
+      "contains_required_entry": true,
+      "file_name": "BASIS_MOLOPT",
+      "local_root": "<CP2K_DATA_ROOT>\\cp2k\\cp2k-7.1\\data",
+      "sha256": "d41be95f447bc9707cef1827f38aa831d95146363fbf85cac7e98c0fd5656e2d",
+      "size_bytes": 126074
+    },
+    "potential": {
+      "contains_required_entry": true,
+      "file_name": "GTH_POTENTIALS",
+      "local_root": "<CP2K_DATA_ROOT>\\cp2k\\cp2k-7.1\\data",
+      "sha256": "d9e5f7744eabc4aa05ebb7bf47e5df9d2df2abb3282064ce60b22eae69fbc249",
+      "size_bytes": 125802
+    }
+  },
+  "formal_path_attempt": {
+    "entry": "ProjectPipeline.prepare_cp2k_inputs",
+    "result": {
+      "error_type": "RuntimeError",
+      "message": "CP2K input preparation requires explicit model approval",
+      "status": "BLOCKED"
+    },
+    "run_id": "project-df70061a019647ea"
+  },
+  "integration": {
+    "api_commit": "2f5a65d62529ba1477a185dd6d13c9a233fbdf06",
+    "builder_origin": "<USERPROFILE>\\AppData\\Local\\Temp\\opencode\\cst_pinned_wt\\my_sci_toolkit\\simulation\\cp2k\\builder.py",
+    "library_version": "source@2f5a65d62529",
+    "linter": {
+      "executable": "cp2klint",
+      "package": "cp2k-input-tools",
+      "version": "0.9.3"
+    },
+    "status": "AVAILABLE",
+    "validator_origin": "<USERPROFILE>\\AppData\\Local\\Temp\\opencode\\cst_pinned_wt\\my_sci_toolkit\\simulation\\cp2k\\dft_workflows.py"
+  },
+  "settings_provenance": {
+    "dispersion": {
+      "model": "D3(BJ)",
+      "reference_functional": "PBE",
+      "source": "runbook/issue body settings; REFERENCE_FUNCTIONAL is the functional named in the same profile"
+    },
+    "max_scf": {
+      "detail": "my_sci_toolkit/simulation/cp2k/builder.py:248 (chem-scitoolkit commit 2f5a65d6, PR #1); the v4.1 source plan does not pin MAX_SCF; value taken from the pinned Builder's documented default, not invented by the tester",
+      "source": "pinned Builder public default",
+      "value": 100
+    },
+    "scf_diagonalization": {
+      "detail": "the pinned Builder has no scf_diagonalization_method parameter and emits no diagonalization algorithm; none invented",
+      "source": "pinned Builder emission (builder.py, scf_method=DIAGONALIZATION)",
+      "value": "&DIAGONALIZATION T (no algorithm sub-key)"
+    }
+  },
+  "dispersion_token_mapping": {
+    "builder_gap_finding": "the pinned Builder accepts any [A-Z0-9_()+-]+ token and forwards it verbatim, so a hyphenated 'D3(BJ)' passes the Builder but fails the official linter; the Builder does not validate against CP2K's enumeration",
+    "final_token": "DFTD3(BJ)",
+    "final_token_basis": "CP2K keyword enumeration in cp2k-input-tools 0.9.3 (cp2k_input.xml, PAIR_POTENTIAL.TYPE strict enumeration: DFTD2|DFTD3|DFTD3(BJ)); same named method, CP2K-valid spelling",
+    "first_attempt_lint": {
+      "returncode": 1,
+      "status": "failed",
+      "stdout_tail": "Syntax error: invalid values for keyword: TYPE, in <WORKSPACE>\\outputs\\cp_issue225_20261201\\preview\\token_probe_cu13_M2_energy.inp:\n              invalid keyword 'D3(BJ)'\nline   48: TYPE D3(BJ)\n"
+    },
+    "first_attempt_token": "D3(BJ)",
+    "requested_setting": "PBE + DFT-D3(BJ) (runbook/issue body)"
+  },
+  "preview_decks": {
+    "cu13_M2_energy.inp": {
+      "deck_checks": {
+        "added_mos_60": true,
+        "all_cu": true,
+        "atom_count": 13,
+        "cell_30_30_30": true,
+        "cutoff": true,
+        "diagonalization": true,
+        "dispersion_d3bj": true,
+        "eps_scf": true,
+        "kind_cu": true,
+        "max_scf_100": true,
+        "mixing_broyden_02": true,
+        "multiplicity_line": true,
+        "periodic_none": true,
+        "preview_label": true,
+        "psolver_mt": true,
+        "run_type_energy": true,
+        "smear_fermi_300": true,
+        "uks_true": true
+      },
+      "deck_checks_all_pass": true,
+      "distance_preservation": {
+        "max_abs_delta_angstrom": 2.6645352591003757e-15,
+        "note": "rigid whole-cluster centroid shift into the 30 A cell (profile center_coordinates); intra-cluster distances preserved",
+        "source_distance_count": 78
+      },
+      "lint": {
+        "command": [
+          "<WORKSPACE>\\outputs\\cp_issue225_20261201\\venv\\Scripts\\cp2klint.EXE",
+          "--base-dir",
+          "<WORKSPACE>\\outputs\\cp_issue225_20261201\\preview",
+          "<WORKSPACE>\\outputs\\cp_issue225_20261201\\preview\\cu13_M2_energy.inp"
+        ],
+        "returncode": 0,
+        "status": "passed",
+        "stderr_tail": "",
+        "stdout_tail": "All done! Happy calculating!\n",
+        "validator": "cp2k-input-tools/cp2klint"
+      },
+      "multiplicity": 2,
+      "path": "<WORKSPACE>\\outputs\\cp_issue225_20261201\\preview\\cu13_M2_energy.inp",
+      "sha256": "161e128bd8c72d5aacc1fe9402684cfca19d1e2bb6dea443379bf84dd9449269",
+      "size_bytes": 2299
+    },
+    "cu13_M4_energy.inp": {
+      "deck_checks": {
+        "added_mos_60": true,
+        "all_cu": true,
+        "atom_count": 13,
+        "cell_30_30_30": true,
+        "cutoff": true,
+        "diagonalization": true,
+        "dispersion_d3bj": true,
+        "eps_scf": true,
+        "kind_cu": true,
+        "max_scf_100": true,
+        "mixing_broyden_02": true,
+        "multiplicity_line": true,
+        "periodic_none": true,
+        "preview_label": true,
+        "psolver_mt": true,
+        "run_type_energy": true,
+        "smear_fermi_300": true,
+        "uks_true": true
+      },
+      "deck_checks_all_pass": true,
+      "distance_preservation": {
+        "max_abs_delta_angstrom": 2.6645352591003757e-15,
+        "note": "rigid whole-cluster centroid shift into the 30 A cell (profile center_coordinates); intra-cluster distances preserved",
+        "source_distance_count": 78
+      },
+      "lint": {
+        "command": [
+          "<WORKSPACE>\\outputs\\cp_issue225_20261201\\venv\\Scripts\\cp2klint.EXE",
+          "--base-dir",
+          "<WORKSPACE>\\outputs\\cp_issue225_20261201\\preview",
+          "<WORKSPACE>\\outputs\\cp_issue225_20261201\\preview\\cu13_M4_energy.inp"
+        ],
+        "returncode": 0,
+        "status": "passed",
+        "stderr_tail": "",
+        "stdout_tail": "All done! Happy calculating!\n",
+        "validator": "cp2k-input-tools/cp2klint"
+      },
+      "multiplicity": 4,
+      "path": "<WORKSPACE>\\outputs\\cp_issue225_20261201\\preview\\cu13_M4_energy.inp",
+      "sha256": "78fefb93ff14a2fdeb0c6e8916ad21a006875aa5808259758d07d1c9d9a00f19",
+      "size_bytes": 2299
+    },
+    "cu13_M6_energy.inp": {
+      "deck_checks": {
+        "added_mos_60": true,
+        "all_cu": true,
+        "atom_count": 13,
+        "cell_30_30_30": true,
+        "cutoff": true,
+        "diagonalization": true,
+        "dispersion_d3bj": true,
+        "eps_scf": true,
+        "kind_cu": true,
+        "max_scf_100": true,
+        "mixing_broyden_02": true,
+        "multiplicity_line": true,
+        "periodic_none": true,
+        "preview_label": true,
+        "psolver_mt": true,
+        "run_type_energy": true,
+        "smear_fermi_300": true,
+        "uks_true": true
+      },
+      "deck_checks_all_pass": true,
+      "distance_preservation": {
+        "max_abs_delta_angstrom": 2.6645352591003757e-15,
+        "note": "rigid whole-cluster centroid shift into the 30 A cell (profile center_coordinates); intra-cluster distances preserved",
+        "source_distance_count": 78
+      },
+      "lint": {
+        "command": [
+          "<WORKSPACE>\\outputs\\cp_issue225_20261201\\venv\\Scripts\\cp2klint.EXE",
+          "--base-dir",
+          "<WORKSPACE>\\outputs\\cp_issue225_20261201\\preview",
+          "<WORKSPACE>\\outputs\\cp_issue225_20261201\\preview\\cu13_M6_energy.inp"
+        ],
+        "returncode": 0,
+        "status": "passed",
+        "stderr_tail": "",
+        "stdout_tail": "All done! Happy calculating!\n",
+        "validator": "cp2k-input-tools/cp2klint"
+      },
+      "multiplicity": 6,
+      "path": "<WORKSPACE>\\outputs\\cp_issue225_20261201\\preview\\cu13_M6_energy.inp",
+      "sha256": "ca76c4e8a0bfdd5a5d2b2f6fcb3964676edb83787b27b5dbda99420f49e2ee5b",
+      "size_bytes": 2299
+    }
+  },
+  "not_executed": {
+    "cp2k_executable_invoked": false,
+    "energy_evaluation": "NOT_AUTHORIZED",
+    "geometry_optimization": "NOT_AUTHORIZED",
+    "workflow_run_creation": "NOT_AUTHORIZED",
+    "hpc_submission": "NOT_AUTHORIZED",
+    "data_analysis_registration": "NOT_AUTHORIZED",
+    "scientific_approval": false,
+    "freeze": false,
+    "owner_decision_submitted": false,
+    "builder_rerun": false,
+    "candidate_or_artifact_registration": false,
+    "calculation_plan_ready": false
+  },
+  "builder_parameters_mapping": {
+    "atoms": "13 Cu labels + coordinates read from the original #206 extxyz (ASE readback)",
+    "cell": {
+      "a": 30.0,
+      "b": 30.0,
+      "c": 30.0,
+      "alpha": 90.0,
+      "beta": 90.0,
+      "gamma": 90.0
+    },
+    "kind_definitions": {
+      "Cu": {
+        "element": "Cu",
+        "basis_set": "DZVP-MOLOPT-SR-GTH-q11",
+        "potential": "GTH-PBE-q11",
+        "valence_electrons": 11
+      }
+    },
+    "total_charge": 0,
+    "charge_status": "PROVISIONAL_NEUTRAL_CLUSTER_INPUT_ASSUMPTION (profile text); review before execution",
+    "multiplicity": "2 / 4 / 6 (separate decks)",
+    "uks": true,
+    "cell_periodicity": "NONE",
+    "poisson_periodicity": "NONE",
+    "poisson_solver": "MT",
+    "center_coordinates": true,
+    "center_coordinates_semantics": "pinned Builder rigid whole-cluster centroid shift into the cell centre; intra-cluster distances preserved to 2.7e-15 A",
+    "basis_file_name": "BASIS_MOLOPT",
+    "potential_file_name": "GTH_POTENTIALS",
+    "xc_functional": "PBE",
+    "cutoff_ry": 500,
+    "rel_cutoff_ry": 60,
+    "run_type": "ENERGY",
+    "scf_method": "DIAGONALIZATION",
+    "eps_scf": 1e-06,
+    "max_scf": 100,
+    "smearing": {
+      "method": "FERMI_DIRAC",
+      "temperature_k": 300
+    },
+    "added_mos": 60,
+    "mixing": {
+      "method": "BROYDEN_MIXING",
+      "alpha": 0.2,
+      "n_buffer": 5
+    },
+    "dispersion_model": "DFTD3(BJ)",
+    "dispersion_reference_functional": "PBE"
+  },
+  "minimal_next_steps": [
+    "1. online: align the pinned Builder dispersion token with the CP2K enumeration (DFTD2|DFTD3|DFTD3(BJ)) or pin a legal token list in its docs.",
+    "2. online/owner: formal prepared-input creation must pass the prepare_cp2k_inputs gates (Owner DecisionRecord -> approval -> freeze -> validated CalculationPlan/DFT profile -> registered Artifact); this run stopped by design at the MODEL_APPROVAL gate.",
+    "3. owner scientific review: CHARGE 0 provisional neutral-cluster assumption and MAX_SCF=100 Builder default before any execution; M=2/4/6 remain separate candidates with no ground-state selection."
+  ],
+  "boundaries": [
+    "no code/test/config/dependency/PR edits",
+    "no push/merge",
+    "no CP2K/DFT/xTB/MACE execution",
+    "no relaxation",
+    "no HPC/SSH/SCP/Slurm",
+    "no Data_analysis registration",
+    "no Approval/Freeze/Owner decision",
+    "no Builder rerun",
+    "no private TOML/DOCX/Manifest bodies uploaded"
+  ]
+}
