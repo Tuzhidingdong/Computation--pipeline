@@ -1245,6 +1245,7 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
             or (task.get("resources") or {}).get("profile") != value.get("resource_profile")
             or str(parameters.get("multiplicity")) != str(case.get("multiplicity"))
             or str(parameters.get("charge")) != str(case.get("charge"))
+            or dict(parameters.get("key_parameters") or {}) != dict(case.get("key_parameters") or {})
         ):
             raise RealWorkflowUnavailable("persisted Workflow task identity/parameters differ from the confirmed USER_SUPPLIED case")
         if case.get("run_type") != parameters.get("run_type"):
