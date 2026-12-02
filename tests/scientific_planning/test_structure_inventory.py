@@ -1197,7 +1197,7 @@ def test_secondary_document_claim_bindings_attach_only_to_the_exact_target_and_b
     selected = create_selection_record(
         inventory, mode="SPECIFIED", selected_by="SYNTHETIC_TEST",
         rationale="Select only the target whose shape claim has exact secondary support.",
-        selection_revision=1, selected_target_id=cu_target_id,
+        selection_revision=1, target_ids=[cu_target_id], selected_target_id=cu_target_id,
         candidate_set=candidate_set,
         selected_candidate_id=candidate_set["geometry_candidates"][0]["candidate_id"],
         expected_candidate_set_sha256=candidate_set["candidate_set_sha256"],
@@ -1229,7 +1229,7 @@ def test_secondary_document_claim_bindings_attach_only_to_the_exact_target_and_b
         create_selection_record(
             inventory, mode="SPECIFIED", selected_by="SYNTHETIC_TEST",
             rationale="Must reject a forged legacy alias.",
-            selection_revision=2, selected_target_id=cu_target_id,
+            selection_revision=2, target_ids=[cu_target_id], selected_target_id=cu_target_id,
             candidate_set=forged,
             selected_candidate_id=forged["geometry_candidates"][0]["candidate_id"],
             expected_candidate_set_sha256=forged_sha,
