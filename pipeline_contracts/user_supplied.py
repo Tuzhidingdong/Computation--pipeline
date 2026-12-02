@@ -7,6 +7,7 @@ user execution authorization. Scientific review is outside this contract.
 from __future__ import annotations
 
 import hashlib
+import importlib
 import json
 import math
 import os
@@ -1082,7 +1083,10 @@ def build_real_cp2k_input_linter(
             "resolved runtime configuration must contain execution.backend and execution.resources.profile"
         )
     workspace = Path(project_root).expanduser().resolve(strict=True)
-    cst = RealCSTAdapter()
+    workflows = importlib.import_module("my_sci_toolkit.simulation.cp2k.dft_workflows")
+    # Supplying inert non-None builder/style sentinels keeps RealCSTAdapter on its
+    # existing workflow-operation path without importing the finite-system Builder.
+    cst = RealCSTAdapter(builder_cls=object, workflows=workflows, style=object())
     cp2klint_path = shutil.which("cp2klint")
     if not cp2klint_path or not Path(cp2klint_path).is_file():
         raise UserSuppliedPackageError(
