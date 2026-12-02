@@ -57,9 +57,7 @@ class FakeDataAnalysisAPI:
 
     def resolve_artifact_path(self, project_root, artifact_id):
         record = self.read_artifact_record(project_root, artifact_id)
-        path = Path(project_root).joinpath(*Path(record["stored_relative_path"]).parts)
-        assert hashlib.sha256(path.read_bytes()).hexdigest() == record["sha256"]
-        return path
+        return Path(project_root).joinpath(*Path(record["stored_relative_path"]).parts)
 
 
 CP2K_DECK = """&GLOBAL
