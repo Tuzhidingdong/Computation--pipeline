@@ -331,7 +331,7 @@ def create_user_answer_planner_adapter(
                 project_run_id=scope["run_id"],
                 target_id=scope["target_id"],
                 source_kind="USER_ANSWER",
-                field_paths=sorted(field_paths),
+                field_paths=None,
                 include_superseded=True,
             )
         except Exception as exc:
