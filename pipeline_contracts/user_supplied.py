@@ -128,7 +128,7 @@ class CP2KDeckInfo:
     raw_parameters: Mapping[str, Any]
 
 
-def _parse_cp2k_text(text: str) -> dict[str, Any]:
+def _parse_cp2k_text(text: str, *, require_run_type: bool = True) -> dict[str, Any]:
     if "\x00" in text:
         raise UserSuppliedPackageError("CP2K input contains a NUL character")
     stack: list[str] = []
@@ -205,7 +205,7 @@ def _parse_cp2k_text(text: str) -> dict[str, Any]:
         return None
 
     run_type = (first("RUN_TYPE") or "").upper()
-    if not run_type:
+    if require_run_type and not run_type:
         raise UserSuppliedPackageError("CP2K &GLOBAL RUN_TYPE is required")
     charge_text, mult_text, uks_text = first("CHARGE"), first("MULTIPLICITY"), first("UKS")
     try:
@@ -267,12 +267,12 @@ def _resolve_deck(root: Path, deck_path: Path) -> tuple[dict[str, Any], set[str]
         rel_deck = resolved_deck.relative_to(root.resolve(strict=True)).as_posix()
     except ValueError as exc:
         raise UserSuppliedPackageError("each .inp file must be inside the supplied package source root") from exc
-    if resolved_deck.is_symlink() or not resolved_deck.is_file():
+    if deck_path.is_symlink() or not resolved_deck.is_file():
         raise UserSuppliedPackageError(f"deck must be a regular non-symlink file: {deck_path}")
     visited: set[str] = set()
     missing: list[str] = []
 
-    def visit(path: Path) -> dict[str, Any]:
+    def visit(path: Path, *, root_deck: bool = False) -> dict[str, Any]:
         relative = path.resolve(strict=True).relative_to(root.resolve(strict=True)).as_posix()
         if relative in visited:
             return {}
@@ -280,27 +280,45 @@ def _resolve_deck(root: Path, deck_path: Path) -> tuple[dict[str, Any], set[str]
         try:
             source_text = path.read_text(encoding="utf-8")
         except UnicodeDecodeError as exc:
-            raise UserSuppliedPackageError(f"CP2K input/dependency is not UTF-8 text: {relative}") from exc
-        parsed = _parse_cp2k_text(source_text)
-        references = list(parsed["includes"])
-        for ref in (parsed.get("coordinate_file"), parsed.get("basis_file"), parsed.get("potential_file")):
-            if ref:
-                references.append(str(ref))
-        for ref in references:
+            raise UserSuppliedPackageError(f"CP2K input/include is not UTF-8 text: {relative}") from exc
+        parsed = _parse_cp2k_text(source_text, require_run_type=root_deck)
+        merged_kinds = dict(parsed.get("kinds") or {})
+        merged_values = {key: list(value) for key, value in (parsed.get("raw_parameters") or {}).items()}
+        merged_coordinates = list(parsed.get("coordinates") or [])
+        resolved_refs: dict[str, str] = {}
+        for include_ref in parsed.get("includes") or ():
             try:
-                resolved_rel = _resolve_reference(root, path, ref)
+                include_relative = _resolve_reference(root, path, str(include_ref))
+                include_path = _contained_file(root, include_relative)
+                child = visit(include_path)
+                merged_kinds.update(child.get("kinds") or {})
+                for key, values in (child.get("raw_parameters") or {}).items():
+                    merged_values.setdefault(key, []).extend(values)
+                if not merged_coordinates and child.get("coordinates"):
+                    merged_coordinates = list(child["coordinates"])
             except FileNotFoundError as exc:
                 missing.append(str(exc))
+        for field in ("coordinate_file", "basis_file", "potential_file"):
+            reference = parsed.get(field)
+            if not reference:
                 continue
-            child_path = _contained_file(root, resolved_rel)
-            visit(child_path) if ref in parsed["includes"] else None
+            try:
+                relative_ref = _resolve_reference(root, path, str(reference))
+                _contained_file(root, relative_ref)
+                resolved_refs[field] = relative_ref
+                visited.add(relative_ref)
+            except FileNotFoundError as exc:
+                missing.append(str(exc))
+        parsed["kinds"] = merged_kinds
+        parsed["raw_parameters"] = merged_values
+        parsed["coordinates"] = tuple(merged_coordinates)
+        parsed.update({f"resolved_{key}": value for key, value in resolved_refs.items()})
         parsed["dependency_paths"] = sorted(visited)
-        parsed["deck_path"] = relative
+        parsed["deck_path"] = rel_deck
         return parsed
 
-    info = visit(resolved_deck)
+    info = visit(resolved_deck, root_deck=True)
     return info, visited, missing
-
 
 def _kind_element(label: str, kinds: Mapping[str, Mapping[str, str]]) -> str:
     entry = kinds.get(label, {})
@@ -332,7 +350,7 @@ def _deck_coordinates(info: Mapping[str, Any], package_root: Path) -> tuple[list
                 return None
         positions = [[float(v) * scale for v in row[1:4]] for row in raw]
         return symbols, positions
-    coord_file = info.get("coordinate_file")
+    coord_file = info.get("resolved_coordinate_file")
     if coord_file:
         path = _contained_file(package_root, str(coord_file))
         atoms = _read_atoms(path)
@@ -376,7 +394,7 @@ def _compare_structure(info: Mapping[str, Any], structure: Mapping[str, Any], pa
 def _basis_potential_check(info: Mapping[str, Any], root: Path) -> list[str]:
     blockers: list[str] = []
     for role in ("basis_file", "potential_file"):
-        value = info.get(role)
+        value = info.get("resolved_" + role)
         if not value:
             blockers.append(f"CP2K {role.replace('_', ' ')} name is not explicit")
             continue
@@ -393,7 +411,7 @@ def _basis_potential_check(info: Mapping[str, Any], root: Path) -> list[str]:
             expected = str(definition.get(token_key) or "")
             if not element or not expected:
                 blockers.append(f"KIND {label} is missing ELEMENT/{token_key}")
-            elif not re.search(rf"(?m)^\\s*{re.escape(element)}\\b", text) or expected not in text:
+            elif not re.search(rf"(?m)^\s*{re.escape(element)}\b", text) or expected not in text:
                 blockers.append(f"{role} does not visibly define {element}/{expected} for KIND {label}")
     return blockers
 
@@ -402,15 +420,11 @@ def _atomic_write(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists() or path.is_symlink():
         raise FileExistsError(f"refusing to overwrite immutable user-supplied file: {path}")
-    temporary = path.with_name("." + path.name + "." + uuid.uuid4().hex + ".tmp")
-    try:
-        with temporary.open("xb") as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "wb") as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
 
 
 @dataclass(frozen=True)
@@ -517,8 +531,10 @@ class UserSuppliedPackage:
         package_digest = canonical_sha256(payload)
         payload["package_digest"] = package_digest
         package_id = "usp-" + package_digest[:20]
-        destination = Path(store_root).expanduser().resolve() / package_id
-        destination.mkdir(parents=True, exist_ok=False)
+        store = Path(store_root).expanduser().resolve()
+        store.mkdir(parents=True, exist_ok=True)
+        destination = store / package_id
+        destination.mkdir(parents=False, exist_ok=False)
         try:
             for entry in entries:
                 source = _contained_file(root, entry["path"])
@@ -541,6 +557,8 @@ class UserSuppliedPackage:
             raise UserSuppliedPackageError("unsupported user-supplied package schema/source_kind")
         if not isinstance(digest, str) or not _SHA256.fullmatch(digest) or canonical_sha256(item) != digest:
             raise UserSuppliedPackageError("immutable package manifest digest is invalid")
+        if self.package_path.name != "usp-" + digest[:20]:
+            raise UserSuppliedPackageError("package directory identity does not match its immutable digest")
         paths = set()
         for entry in self.manifest.get("files", []):
             relative = _safe_relative(entry.get("path", ""))
@@ -617,6 +635,7 @@ class UserSuppliedPackage:
                     "case_id": f"case-{index:03d}-{canonical_sha256({'deck': deck_relative, 'sha': file_entries[deck_relative]['sha256']})[:12]}",
                     "deck_path": deck_relative, "deck_sha256": file_entries[deck_relative]["sha256"],
                     "run_type": run_type, "workflow_operation": operation,
+                    "basis_file": info.get("basis_file"), "potential_file": info.get("potential_file"),
                     "charge": info.get("charge"), "multiplicity": info.get("multiplicity"), "uks": info.get("uks"),
                     "coordinates_source": "INLINE" if info.get("coordinates") else info.get("coordinate_file"),
                     "dependencies": [
@@ -743,8 +762,10 @@ class UserSuppliedPackage:
                 x["path"]: x["sha256"] for x in first_dependencies.values()
             }:
                 raise UserSuppliedPackageError("one adapter run requires all cases to share an identical dependency closure")
-        basis = next((x for x in first_dependencies.values() if Path(x["path"]).name.upper().startswith("BASIS")), None)
-        potential = next((x for x in first_dependencies.values() if Path(x["path"]).name.upper().startswith("POTENTIAL")), None)
+        basis_name = str(decks[0].get("basis_file") or "")
+        potential_name = str(decks[0].get("potential_file") or "")
+        basis = next((x for x in first_dependencies.values() if Path(x["path"]).name == Path(basis_name).name), None)
+        potential = next((x for x in first_dependencies.values() if Path(x["path"]).name == Path(potential_name).name), None)
         if not basis or not potential:
             raise UserSuppliedPackageError("the registered Real CP2K adapter currently requires explicit BASIS and POTENTIAL dependencies")
         method = {
