@@ -3015,8 +3015,8 @@ class ProjectPipeline:
                             f"Owner parameter {parameter_name!r} violates the registered capability schema: {exc.message}"
                         ) from exc
         requested_ids = sorted(set(str(item) for item in source_evidence_ids))
-        if not requested_ids or any(not item for item in requested_ids):
-            raise ValueError("Owner DecisionRecord must cite at least one exact same-Run source EvidenceRef")
+        if (not requested_ids and parameter_name is None) or any(not item for item in requested_ids):
+            raise ValueError("Owner model-type/role decisions must cite an exact same-Run source EvidenceRef")
         if not set(requested_ids).issubset(available_refs):
             raise ValueError("Owner DecisionRecord source EvidenceRefs must all resolve in the same Project Run")
         source_refs = [available_refs[item] for item in requested_ids]
