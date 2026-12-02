@@ -169,7 +169,10 @@ def _save_model_selection_record(
         project_id=project_id, project_run_id=project_run_id,
         semantic_intent=semantic_intent, candidate=candidate,
     )
-    _write_atomic(run_root / "text_intake" / "semantic_model_selection.json", record, immutable=True)
+    selection_path = run_root / "text_intake" / "semantic_model_selection.json"
+    if selection_path.is_symlink():
+        raise ValueError("selected-model provenance sidecar must not be a symlink")
+    _write_atomic(selection_path, record, immutable=True)
     return record
 
 
@@ -1255,6 +1258,8 @@ def _process_text_run(
             if expected_ref not in semantic_intent.get("source_evidence_refs", []):
                 raise ValueError("saved SemanticIntent does not bind this Run's exact user statement EvidenceRef")
 
+            if model_selection_path.is_symlink():
+                raise ValueError("saved selected-model provenance sidecar must not be a symlink")
             if model_selection_path.is_file():
                 selection_record = json.loads(model_selection_path.read_text(encoding="utf-8"))
             else:
