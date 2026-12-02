@@ -560,12 +560,21 @@ def _evaluate_typed_next_step_policy(
         )
     elif planner_status in {"TOOL_UNAVAILABLE", "IMPLEMENTATION_GAP", "CAPABILITY_UNAVAILABLE"} and not (
         current_implementation_gaps or current_rejected_capabilities
+        or deferred_implementation_gaps or deferred_rejected_capabilities
+        or evidence_rows
     ):
         add_planner_blocker(
             "PLANNER_CAPABILITY_STATUS_UNCLASSIFIED", "SOFTWARE_CAPABILITY",
-            f"The ModelRecipe Planner returned {planner_status} without a current-stage capability record.",
+            f"The ModelRecipe Planner returned {planner_status} without a typed current/deferred capability or input record.",
             [],
             status_value=DecisionStatus.BLOCKED_CAPABILITY.value,
+        )
+    elif planner_status == "PLANNABLE_WITH_UNRESOLVED_CANDIDATES":
+        add_planner_blocker(
+            "PLANNER_CANDIDATE_SELECTION_REQUIRED", "OWNER_AUTHORIZATION",
+            "The Planner has unresolved candidate selection. It must remain an explicit decision gate, not an ordinary science clarification.",
+            [],
+            status_value=DecisionStatus.BLOCKED_TECHNICAL.value,
         )
     elif planner_status == "BLOCKED" and not (
         evidence_rows or owner_requirements or decision_proposals
