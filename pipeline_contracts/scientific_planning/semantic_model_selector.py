@@ -25,7 +25,7 @@ DEFAULT_REQUIRED_CAPABILITIES = ("text", "json_schema")
 _CATALOG_KEYS = frozenset({"schema_version", "updated_at", "candidates"})
 _CANDIDATE_KEYS = frozenset({
     "candidate_id", "provider_id", "model_id", "display_name", "capabilities",
-    "credential_profile_ref", "availability_status", "availability_checked_at",
+    "required_capabilities", "credential_profile_ref", "availability_status", "availability_checked_at",
     "availability_reason", "first_seen_at", "last_selected_at", "last_invoked_at",
     "last_success_at", "use_count", "is_default",
 })
@@ -217,6 +217,14 @@ def _validate_catalog(payload: Any) -> dict[str, Any]:
         if row["candidate_id"] in seen:
             raise ValueError("catalogue contains duplicate candidate_id values")
         seen.add(row["candidate_id"])
+        required_caps = row.get("required_capabilities")
+        if (
+            not isinstance(required_caps, list)
+            or len(required_caps) != len(set(required_caps))
+            or any(not isinstance(item, str) or not _CAPABILITY_RE.fullmatch(item) for item in required_caps)
+            or not set(required_caps).issubset(normalized["capabilities"])
+        ):
+            raise ValueError("candidate required_capabilities must be unique and supported by the candidate")
         if row.get("availability_status") not in {"AVAILABLE", "UNAVAILABLE"}:
             raise ValueError("candidate availability_status is invalid")
         if not _valid_timestamp(row.get("availability_checked_at")):
@@ -243,7 +251,10 @@ def _validate_catalog(payload: Any) -> dict[str, Any]:
 def _catalog_path(catalog_path: str | os.PathLike[str] | None) -> Path:
     override = catalog_path or os.environ.get("PIPELINE_MODEL_CANDIDATES_FILE")
     if override:
-        return Path(override).expanduser().resolve()
+        raw_path = Path(override).expanduser()
+        if raw_path.is_symlink():
+            raise ModelCandidateCatalogError("MODEL_CANDIDATE_CATALOG_INVALID: catalogue path is a symbolic link")
+        return raw_path.resolve()
     if os.name == "nt":
         root = os.environ.get("LOCALAPPDATA")
         base = Path(root).expanduser() if root else Path.home() / "AppData" / "Local"
@@ -361,6 +372,7 @@ def _public_candidate(
     availability_status: str = "AVAILABLE",
     availability_reason: str | None = None,
     use_count: int = 0,
+    required_capabilities: Sequence[str] = (),
 ) -> dict[str, Any]:
     return {
         "candidate_id": descriptor["candidate_id"],
@@ -368,6 +380,7 @@ def _public_candidate(
         "model_id": descriptor["model_id"],
         "display_name": descriptor["display_name"],
         "capabilities": list(descriptor["capabilities"]),
+        "required_capabilities": list(required_capabilities),
         "credential_profile_ref": descriptor["credential_profile_ref"],
         "availability_status": availability_status,
         "availability_reason": availability_reason,
@@ -384,11 +397,13 @@ class _RecordedSemanticTransport:
         candidate: Mapping[str, Any],
         *,
         make_default: bool | None,
+        required_capabilities: Sequence[str],
     ) -> None:
         self._provider_transport = provider_transport
         self._path = path
         self._candidate = deepcopy(dict(candidate))
         self._make_default = make_default
+        self._required_capabilities = list(required_capabilities)
         self._pending_success = False
         self._state_lock = threading.Lock()
 
@@ -416,6 +431,7 @@ class _RecordedSemanticTransport:
             if row is None:
                 row = {
                     **self._candidate,
+                    "required_capabilities": list(self._required_capabilities),
                     "availability_status": "AVAILABLE",
                     "availability_checked_at": now,
                     "availability_reason": None,
@@ -433,6 +449,7 @@ class _RecordedSemanticTransport:
                     "capabilities", "credential_profile_ref",
                 ):
                     row[field] = deepcopy(self._candidate[field])
+                row["required_capabilities"] = list(self._required_capabilities)
                 row["availability_status"] = "AVAILABLE"
                 row["availability_checked_at"] = now
                 row["availability_reason"] = None
@@ -476,12 +493,16 @@ class _RecordedSemanticTransport:
             self._pending_success = False
 
 
-def _blocked(code: str, message: str, **details: Any) -> dict[str, Any]:
+def _blocked(
+    code: str, message: str, *,
+    unavailable_candidates: Sequence[Mapping[str, Any]] = (),
+    **details: Any,
+) -> dict[str, Any]:
     return {
         "status": "BLOCKED",
         "blocker": {"code": code, "message": message},
         "choices": [],
-        "unavailable_candidates": [],
+        "unavailable_candidates": [deepcopy(dict(row)) for row in unavailable_candidates],
         "details": details,
     }
 
@@ -525,6 +546,9 @@ def resolve_semantic_model(
     try:
         discovered_raw = registry.list_available_candidates()
         discovered = [_normalize_registry_candidate(item) for item in discovered_raw]
+        discovered_ids = [item["candidate_id"] for item in discovered]
+        if len(discovered_ids) != len(set(discovered_ids)):
+            raise ValueError("provider registry returned duplicate provider/model identities")
     except Exception as exc:
         return _blocked(
             "SEMANTIC_PROVIDER_REGISTRY_UNAVAILABLE",
@@ -539,7 +563,7 @@ def resolve_semantic_model(
     }
     insufficient = [
         _public_candidate(item, availability_status="UNAVAILABLE",
-                          availability_reason="INSUFFICIENT_CAPABILITIES")
+                          availability_reason="INSUFFICIENT_CAPABILITIES", required_capabilities=required)
         for item in discovered if item["candidate_id"] not in eligible
     ]
     unavailable = []
@@ -552,6 +576,7 @@ def resolve_semantic_model(
                 availability_status="UNAVAILABLE",
                 availability_reason="PROVIDER_OR_CREDENTIAL_NOT_AVAILABLE",
                 use_count=stored["use_count"],
+                required_capabilities=stored["required_capabilities"],
             ))
         elif stored["candidate_id"] not in eligible:
             unavailable.append(_public_candidate(
@@ -559,6 +584,7 @@ def resolve_semantic_model(
                 availability_status="UNAVAILABLE",
                 availability_reason="INSUFFICIENT_CAPABILITIES",
                 use_count=stored["use_count"],
+                required_capabilities=required,
             ))
 
     for item in insufficient:
@@ -580,6 +606,7 @@ def resolve_semantic_model(
             descriptor,
             is_default=bool(stored_by_id.get(candidate_id, {}).get("is_default", False)),
             use_count=int(stored_by_id.get(candidate_id, {}).get("use_count", 0)),
+            required_capabilities=required,
         )
         for candidate_id, descriptor in sorted(eligible.items())
     ]
@@ -627,7 +654,8 @@ def resolve_semantic_model(
         )
 
     transport = _RecordedSemanticTransport(
-        provider_transport, path, selected_descriptor, make_default=make_default
+        provider_transport, path, selected_descriptor, make_default=make_default,
+        required_capabilities=required,
     )
     return {
         "status": "READY",
@@ -635,6 +663,7 @@ def resolve_semantic_model(
             selected_descriptor,
             is_default=bool(stored_by_id.get(selected_descriptor["candidate_id"], {}).get("is_default", False)),
             use_count=int(stored_by_id.get(selected_descriptor["candidate_id"], {}).get("use_count", 0)),
+            required_capabilities=required,
         ),
         "transport": transport,
         "choices": choices,
