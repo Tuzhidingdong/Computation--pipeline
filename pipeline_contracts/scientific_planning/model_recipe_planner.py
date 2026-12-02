@@ -1238,7 +1238,21 @@ def plan_model_recipe_from_context(
                     route_status = "SUPPORTED"
                     operation = "invoke_registered_structure_builder"
                 except ValueError as exc:
-                    structure_registry_blocked = True
+                    message = str(exc)
+                    # Missing required fields are unresolved Owner inputs, not
+                    # invalid values. Keep a non-executable Recipe shell for
+                    # those cases; malformed supplied values still fail closed.
+                    details = message.split(":", 1)[1] if ":" in message else message
+                    schema_errors = [
+                        part.rsplit(": ", 1)[-1].strip()
+                        for plugin_detail in details.split(" | ")
+                        for part in plugin_detail.split("; ")
+                    ]
+                    required_only = bool(schema_errors) and all(
+                        item.endswith("is a required property") for item in schema_errors
+                    )
+                    if not required_only:
+                        structure_registry_blocked = True
                     evidence_gaps.append(evidence_gap(
                         "MODEL_BUILDER_PARAMETERS_INCOMPLETE",
                         "model_recipe.construction_steps.parameters",
@@ -1562,7 +1576,16 @@ def plan_model_recipe_from_context(
                     "Register a compatible, versioned candidate-enumeration capability; do not hardcode an algorithm in the Planner.",
                     evidence_refs,
                 ))
-            if not scoped_builders:
+            geometry_decision_pending = any(
+                item.get("subject") == "model_recipe.construction_steps.parameters.shape"
+                or (
+                    isinstance(item.get("decision_record"), Mapping)
+                    and item["decision_record"].get("subject")
+                    == "model_recipe.construction_steps.parameters.shape"
+                )
+                for item in decision_proposals
+            )
+            if not scoped_builders and not geometry_decision_pending:
                 implementation_gaps.append(evidence_gap(
                     "MODEL_BUILDER_SCOPE_UNAVAILABLE",
                     "model_recipe.construction_steps",
