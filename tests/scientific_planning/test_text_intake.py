@@ -1037,3 +1037,178 @@ def test_planner_decision_required_without_gap_rows_never_becomes_ready_or_asks_
     assert result["no_builder_invoked"] is True
     assert result["no_artifact_registered"] is True
 
+
+
+def test_default_next_step_splits_model_recipe_inputs_from_builder_parameters(tmp_path):
+    pipeline = _MemoryPipeline(tmp_path)
+    prompt = "Use the supplied source and preserve all unspecified requirements."
+    manifest, _raw = build_user_request_manifest(prompt, project_id="sample-project")
+    proposal = {
+        "component_roles": [],
+        "source_facts": [],
+        "interpretations": [],
+        "constraints": [],
+        "declared_unknowns": [],
+        "unresolved_slots": [],
+    }
+    registry = _SyntheticSemanticRegistry(lambda _request: proposal)
+    catalog_path = tmp_path / "model_candidates.json"
+    selected_candidate_id = _select_synthetic_model(registry, catalog_path)
+
+    def profile_resolver(**kwargs):
+        profile = {"schema_version": "1.0.0", "planning": {}}
+        return {
+            "status": "FOUND",
+            "profile": profile,
+            "profile_ref": {
+                "project_id": "sample-project",
+                "project_run_id": kwargs["project_run_id"],
+                "canonical_sha256": _canonical_sha256(profile),
+                "source_uri": "synthetic-profile://sample-project",
+            },
+        }
+
+    class ContextStore:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def get_records(self, **_kwargs):
+            return ()
+
+    context_store = ContextStore(pipeline.lifecycle.store._db)
+
+    class GapLoop:
+        def __init__(self):
+            self._db = pipeline.lifecycle.store._db
+            self.context_store = context_store
+
+        def evaluate(self, **kwargs):
+            seen["planning_input_type"] = type(kwargs["planning_input"]).__name__
+            seen["planner_gaps"] = kwargs["planner_result"]["evidence_gaps"]
+            return {
+                "schema_version": "scientific-information-gap-loop/v1",
+                "status": "WAITING_FOR_USER",
+                "session_id": "default-next-step-session",
+                "pending_questions": [{
+                    "question_id": "definition-question",
+                    "field_path": "model_recipe.topology",
+                }],
+                "answered_questions": [],
+                "blocking_software_gaps": [],
+                "blocking_technical_failures": [],
+                "replan_status": "WAITING_FOR_USER",
+            }
+
+        def build_replan_request(self, **_kwargs):
+            return {"status": "NO_NEW_ANSWERS"}
+
+    seen = {}
+
+    result = start_text_project_run(
+        pipeline, prompt, project_id="sample-project",
+        profile_resolver=profile_resolver,
+        information_gap_loop=GapLoop(), context_store=context_store,
+        provider_registry=registry, model_catalog_path=catalog_path,
+        selected_model_candidate_id=selected_candidate_id,
+        planner=lambda _planning_input, **_kwargs: {
+            "status": "WAITING_FOR_USER",
+            "evidence_gaps": [
+                {
+                    "code": "SCIENTIFIC_INFORMATION_MISSING",
+                    "field_path": "model_recipe.topology",
+                },
+                {
+                    "code": "SCIENTIFIC_INFORMATION_MISSING",
+                    "field_path": "model_recipe.construction_steps.parameters.random_seed",
+                },
+            ],
+            "implementation_gaps": [],
+            "owner_decision_requirements": [],
+            "decision_proposals": [],
+        },
+    )
+    assert result["status"] == "WAITING_FOR_NEXT_STEP_INPUT", result.get("blockers")
+    assert seen["planning_input_type"] == "_DigestPreservingPlanningInput"
+    assert [row["field_path"] for row in seen["planner_gaps"]] == ["model_recipe.topology"]
+    policy = result["information_gap_policy"]
+    assert policy["next_step_id"] == "model-recipe-definition"
+    assert policy["missing_external_field_paths"] == ["model_recipe.topology"]
+    assert policy["deferred_field_paths"] == [
+        "model_recipe.construction_steps.parameters.random_seed"
+    ]
+    assert policy["deferred_planner_evidence_gaps"][0]["field_path"] == (
+        "model_recipe.construction_steps.parameters.random_seed"
+    )
+    assert result["no_builder_invoked"] is True
+    assert result["no_artifact_registered"] is True
+    assert result["no_scientific_approval"] is True
+
+
+def test_full_workflow_requires_explicit_complete_workflow_adapter(tmp_path):
+    pipeline = _MemoryPipeline(tmp_path)
+    prompt = "Plan the whole requested workflow."
+    proposal = {
+        "component_roles": [],
+        "source_facts": [],
+        "interpretations": [],
+        "constraints": [],
+        "declared_unknowns": [],
+        "unresolved_slots": [],
+    }
+    registry = _SyntheticSemanticRegistry(lambda _request: proposal)
+    catalog_path = tmp_path / "model_candidates.json"
+    selected_candidate_id = _select_synthetic_model(registry, catalog_path)
+
+    def profile_resolver(**kwargs):
+        profile = {"schema_version": "1.0.0", "planning": {}}
+        return {
+            "status": "FOUND",
+            "profile": profile,
+            "profile_ref": {
+                "project_id": "sample-project",
+                "project_run_id": kwargs["project_run_id"],
+                "canonical_sha256": _canonical_sha256(profile),
+                "source_uri": "synthetic-profile://sample-project",
+            },
+        }
+
+    class ContextStore:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def get_records(self, **_kwargs):
+            return ()
+
+    context_store = ContextStore(pipeline.lifecycle.store._db)
+
+    class GapLoop:
+        def __init__(self):
+            self._db = pipeline.lifecycle.store._db
+            self.context_store = context_store
+            self.evaluate_calls = 0
+
+        def evaluate(self, **_kwargs):
+            self.evaluate_calls += 1
+            raise AssertionError("FULL_WORKFLOW cannot ask without a complete workflow DAG")
+
+    loop = GapLoop()
+    result = start_text_project_run(
+        pipeline, prompt, project_id="sample-project",
+        profile_resolver=profile_resolver,
+        information_gap_loop=loop, context_store=context_store,
+        request_mode="FULL_WORKFLOW",
+        provider_registry=registry, model_catalog_path=catalog_path,
+        selected_model_candidate_id=selected_candidate_id,
+        planner=lambda _planning_input, **_kwargs: {
+            "status": "WAITING_FOR_USER",
+            "evidence_gaps": [{
+                "code": "SCIENTIFIC_INFORMATION_MISSING",
+                "field_path": "model_recipe.topology",
+            }],
+            "implementation_gaps": [],
+        },
+    )
+    assert result["status"] == "BLOCKED"
+    assert any(item["code"] == "FULL_WORKFLOW_PLAN_ADAPTER_REQUIRED" for item in result["blockers"])
+    assert result["information_gap"] is None
+    assert loop.evaluate_calls == 0
