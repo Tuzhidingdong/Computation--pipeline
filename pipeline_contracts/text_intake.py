@@ -981,10 +981,16 @@ def _process_text_run(
 
     information_gap_policy_result = None
     if isinstance(planning_input, Mapping) and isinstance(planner_result, Mapping):
+        planner_status = str(planner_result.get("status") or "").upper()
         planner_has_gaps = bool(
-            planner_result.get("evidence_gaps") or planner_result.get("implementation_gaps")
+            planner_result.get("evidence_gaps")
+            or planner_result.get("implementation_gaps")
+            or planner_result.get("owner_decision_requirements")
+            or planner_result.get("decision_proposals")
+            or planner_result.get("rejected_capabilities")
         )
-        if not planner_has_gaps:
+        planner_is_ready = planner_status in {"READY", "PLANNABLE_ONLY"}
+        if planner_is_ready and not planner_has_gaps:
             information_gap_policy_result = {
                 "status": "READY_TO_EXECUTE_NEXT_STEP",
                 "request_mode": request_mode,
@@ -993,7 +999,7 @@ def _process_text_run(
                 "generated_by_pipeline_field_paths": [],
                 "deferred_field_paths": [],
                 "blockers": [],
-                "policy": "NO_GAPS_REPORTED_BY_PLANNER",
+                "policy": "PLANNER_READY_WITH_NO_PENDING_DECISIONS_OR_GAPS",
             }
         elif information_gap_policy_adapter is None:
             blockers.append({
