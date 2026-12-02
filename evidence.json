@@ -1,0 +1,862 @@
+{
+  "issue": "Tuzhidingdong/Computation--pipeline#227 (retry on the Issue #234 implementation)",
+  "role": "local Windows tester-only live acceptance of PR #235 custody-backed secondary Evidence rows on the real owner-intake TOML and the real registered DOCX/PDF Artifacts",
+  "verdict": "BINDING_CONTRACT_EXECUTES_END_TO_END_ON_REAL_INPUTS; POST_BINDING_REBUILD_FAIL_CLOSED_ON_WINDOWS_ANCHOR_PATH_SEPARATOR_DEFECT; SHAPE_CLAIM_NOT_SOURCE_BACKED_IN_THIS_RUN",
+  "code": {
+    "combined_head": "a0704dcb0dafc6ae6ff154150966faf0225d5184",
+    "data_analysis_checkout": "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11",
+    "data_analysis_status_short": "",
+    "interpreter": "3.12.4 | packaged by Anaconda, Inc. | (main, Jun 18 2024, 15:03:56) [MSC v.1929 64 bit (AMD64)]",
+    "pins": {
+      "data_analysis_pin": "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11",
+      "pr235_base_pr226_head": "b32dfc61fbc8a558ecaf098989b65b80cc5404c6",
+      "pr235_head": "a0704dcb0dafc6ae6ff154150966faf0225d5184",
+      "pr235_hosted_ci_at_head": "6/6 completed success (windows-utf8-provenance, skill-conformance, independent-validators, contract-tests, owner-intake-to-modelrecipe, dft-profile-validation)"
+    },
+    "pr226_ancestor_of_head": true,
+    "worktree": "<TEMP>/opencode/cp227retry_wt",
+    "worktree_status_short": ""
+  },
+  "inputs": {
+    "custody": {
+      "artifacts": [
+        {
+          "artifact_id": "ART-E438DC49CFF44C83",
+          "expected_matches_bytes": true,
+          "label": "secondary DOCX",
+          "registry_matches_bytes": true,
+          "registry_record": {
+            "analysis_eligibility": "not_assessed",
+            "artifact_id": "ART-E438DC49CFF44C83",
+            "custody_class": "original_as_received",
+            "original_name": "CORR_DFT_Computational_Plan_v4.1_Frozen_Rev1.docx",
+            "parse_status": "not_attempted",
+            "quality_status": "not_assessed",
+            "schema_version": "1.0.0",
+            "sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+            "size_bytes": 331499,
+            "source_class": "literature_document",
+            "stored_relative_path": "data/original_received/BATCH-20261201T081724Z-678325ED/CORR_DFT_Computational_Plan_v4.1_Frozen_Rev1.docx",
+            "use_status": "undecided"
+          },
+          "resolved_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+          "resolved_size": 331499,
+          "resolver_inside_workspace": true
+        },
+        {
+          "artifact_id": "ART-3B045D7D61BA4FBB",
+          "expected_matches_bytes": true,
+          "label": "secondary PDF",
+          "registry_matches_bytes": true,
+          "registry_record": {
+            "analysis_eligibility": "not_assessed",
+            "artifact_id": "ART-3B045D7D61BA4FBB",
+            "custody_class": "original_as_received",
+            "original_name": "chalmers_239149.pdf",
+            "parse_status": "not_attempted",
+            "quality_status": "not_assessed",
+            "schema_version": "1.0.0",
+            "sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
+            "size_bytes": 2435597,
+            "source_class": "literature_document",
+            "stored_relative_path": "data/original_received/BATCH-20261201T081724Z-5DAA93E8/chalmers_239149.pdf",
+            "use_status": "undecided"
+          },
+          "resolved_sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
+          "resolved_size": 2435597,
+          "resolver_inside_workspace": true
+        }
+      ],
+      "integration_status": {
+        "api_commit": "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11",
+        "api_repository": "Tuzhidingdong/Data_analysis",
+        "expected_commit": "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11",
+        "module_origins": {
+          "data_analysis.artifact_store": "<USERPROFILE>\\AppData\\Local\\Temp\\opencode\\da_pinned_wt\\src\\data_analysis\\artifact_store.py",
+          "data_analysis.register": "<USERPROFILE>\\AppData\\Local\\Temp\\opencode\\da_pinned_wt\\src\\data_analysis\\register.py"
+        },
+        "status": "AVAILABLE"
+      }
+    },
+    "toml": {
+      "path_token": "<OWNER_INTAKE_TOML>",
+      "sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+      "sha_matches": true,
+      "size": 66650,
+      "size_matches": true
+    }
+  },
+  "probe": {
+    "docx_blocks_total": 161,
+    "docx_cu13_and_ico_paragraphs": [
+      null
+    ],
+    "docx_cu13_paragraphs": [
+      5,
+      null,
+      null,
+      null,
+      null,
+      null,
+      18,
+      null,
+      null,
+      null,
+      null,
+      null,
+      27,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      33,
+      35,
+      38,
+      null,
+      null,
+      46
+    ],
+    "docx_ico_paragraphs": [
+      null
+    ],
+    "fitz_version": "2.2",
+    "pdf_cu13_and_ico_pages": [
+      9,
+      37,
+      38,
+      39,
+      40
+    ],
+    "pdf_cu13_pages": [
+      7,
+      9,
+      11,
+      37,
+      38,
+      39,
+      40
+    ],
+    "pdf_ico_pages": [
+      9,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      44,
+      50
+    ],
+    "pdf_pages_total": 58
+  },
+  "run_r1_shape_claim": {
+    "run_id": "project-654fd81ea9ad4ca0",
+    "claim_field_path": "systems.Cu-20.cluster.shape",
+    "manifest_unchanged": true,
+    "bind_status": 0,
+    "bind_result_status": "SECONDARY_EVIDENCE_BOUND",
+    "binding_revision": 1,
+    "binding_sha256": "731b8ebf5726368e611f6de3fe3833deb1cf8c575ad0943f4b4c23a5c5c6c96e",
+    "claim_bindings": [
+      {
+        "artifact_id": "ART-E438DC49CFF44C83",
+        "evidence_ids": [],
+        "expected_value": null,
+        "field_path": "systems.Cu-20.cluster.shape",
+        "reason": "TARGET_CLAIM_VALUE_UNAVAILABLE",
+        "source_id": "issue234-plan-docx",
+        "status": "SOURCE_EVIDENCE_MISSING",
+        "target_composition": "Cu13",
+        "target_id": "target-cluster-321ffd8734"
+      },
+      {
+        "artifact_id": "ART-3B045D7D61BA4FBB",
+        "evidence_ids": [],
+        "expected_value": null,
+        "field_path": "systems.Cu-20.cluster.shape",
+        "reason": "TARGET_CLAIM_VALUE_UNAVAILABLE",
+        "source_id": "issue234-literature-pdf",
+        "status": "SOURCE_EVIDENCE_MISSING",
+        "target_composition": "Cu13",
+        "target_id": "target-cluster-321ffd8734"
+      }
+    ],
+    "generated_evidence_rows": 0,
+    "claim_support": {
+      "systems.Cu-20.cluster.shape": "SOURCE_EVIDENCE_MISSING"
+    },
+    "legacy_shape_evidence_id_synthesized": false,
+    "post_binding_inventory_sha256": "2260e401ea04f72e0aeee96d18bab10f3acdaf3b74f30f6655513090df7ed5e9",
+    "pre_binding_inventory_sha256": "2260e401ea04f72e0aeee96d18bab10f3acdaf3b74f30f6655513090df7ed5e9",
+    "evidence_review": {
+      "blocker_categories": {},
+      "blocker_total": 0,
+      "cli_exit": 2,
+      "gate_ready": null,
+      "gate_status": null,
+      "package_file": null,
+      "package_id": null,
+      "package_sha256": null
+    },
+    "candidate_bound_selection": {
+      "claim_status": {
+        "systems.Cu-20.cluster.shape": "SOURCE_EVIDENCE_MISSING"
+      },
+      "reason": "no custody-verified source supports the claim on this Run; the official acceptance procedure requires SOURCE_EVIDENCE_MISSING to be retained without creating a CandidateSet or a Selection",
+      "status": "NOT_ATTEMPTED"
+    },
+    "planner": {
+      "decision_records": 0,
+      "evidence_gaps": [
+        {
+          "code": "MODEL_SCIENTIFIC_ROLE_MISSING",
+          "evidence_ids": null,
+          "field_path": "model_recipe.target_definition.scientific_role"
+        },
+        {
+          "code": "MODEL_FAMILY_UNRESOLVED",
+          "evidence_ids": null,
+          "field_path": "model_recipe.model_type"
+        }
+      ],
+      "model_recipe_present": false,
+      "owner_decision_requirements": [
+        {
+          "allowed_values": null,
+          "decision_key": "model_recipe.target_definition.scientific_role",
+          "status": "NEEDS_OWNER_DECISION"
+        },
+        {
+          "allowed_values": [
+            "ADSORPTION",
+            "CONFORMER",
+            "COORDINATION_COMPLEX",
+            "CRYSTAL",
+            "EXPLICIT_SOLVENT",
+            "FINITE_CLUSTER",
+            "IMPLICIT_SOLVATION_CONTEXT",
+            "INTERFACE",
+            "MOLECULE",
+            "SLAB",
+            "SURFACE",
+            "TRANSITION_STATE_PATH"
+          ],
+          "decision_key": "model_recipe.model_type",
+          "status": "NEEDS_OWNER_DECISION"
+        }
+      ],
+      "planner_status": "BLOCKED",
+      "status": "BLOCKED",
+      "workflow_created": false
+    }
+  },
+  "run_r2_composition_claim": {
+    "run_id": "project-07b5d3913a444c16",
+    "claim_field_path": "systems.Cu-20.cluster.formula",
+    "manifest_unchanged": true,
+    "bind_status": 0,
+    "bind_result_status": "SECONDARY_EVIDENCE_BOUND",
+    "binding_revision": 1,
+    "binding_sha256": "e64b6aec44ead85a536fea97a8f9139e548e3deae84cc4920bf7e7a6537adcd2",
+    "evidence_ref_count": 32,
+    "claim_bindings_status": [
+      {
+        "target_id": "target-cluster-321ffd8734",
+        "field_path": "systems.Cu-20.cluster.formula",
+        "status": "SUPPORTED",
+        "evidence_ids_count": 25
+      },
+      {
+        "target_id": "target-cluster-321ffd8734",
+        "field_path": "systems.Cu-20.cluster.formula",
+        "status": "SUPPORTED",
+        "evidence_ids_count": 7
+      }
+    ],
+    "generated_evidence_rows": [
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-08fb6409a484a31d5693",
+        "locator": {
+          "paragraph": 5,
+          "part": "word/document.xml"
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "dcf2a57ec5320ed15f3be71868a455a610d903638039c9adbf88ab31fea1808b"
+      },
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-0627c1318b67eb374777",
+        "locator": {
+          "column": 1,
+          "part": "word/document.xml",
+          "row": 1,
+          "table": 2
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "ef10ed8a36495e4ea0319ca5e882e0611b0b6e2736b8cdeedd5ea6232c38a075"
+      },
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-831f0e2fd61cccc1605b",
+        "locator": {
+          "column": 2,
+          "part": "word/document.xml",
+          "row": 6,
+          "table": 3
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "8b6c8e67e4133d6181d9c1335880aedc0d61a83a97a67feb3d2b11714991ee3e"
+      },
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-f68ed402748b47f010f9",
+        "locator": {
+          "column": 3,
+          "part": "word/document.xml",
+          "row": 6,
+          "table": 3
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "dcb30faa24717de3f13c3548ffffc01c29236e2b5ac83ad613cd7d45c65ec3b1"
+      },
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-558c210cf50909bb05c5",
+        "locator": {
+          "column": 3,
+          "part": "word/document.xml",
+          "row": 7,
+          "table": 3
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "5c446d9ce4e7832b0f7ad017c1293c8e1f0cbac43886f2b6546519089be38688"
+      },
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-dee17fdc319919622b27",
+        "locator": {
+          "column": 2,
+          "part": "word/document.xml",
+          "row": 4,
+          "table": 4
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "397a74400360792a5427c3f89a064c4ff445910ea729a803d52046016e5d014d"
+      },
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-6834117fa1f10a6052bb",
+        "locator": {
+          "paragraph": 18,
+          "part": "word/document.xml"
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "694699597be4ff87a5b0ec08526bc851d058f36fcae98c9191c129a66d985324"
+      },
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-33a10ecec854aeec102a",
+        "locator": {
+          "column": 2,
+          "part": "word/document.xml",
+          "row": 2,
+          "table": 5
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "c60511ca7aa3b55ad65e95d21a56ee5169aadf66a9721503431dc50108244b29"
+      },
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-533e96d71b4d4cfbcff8",
+        "locator": {
+          "column": 3,
+          "part": "word/document.xml",
+          "row": 2,
+          "table": 5
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "d98851db8dbea9e2e8d8cd18da46c0f2b713463b13100c61a0c2db6ebd192362"
+      },
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-299c1690c6e4ced218f1",
+        "locator": {
+          "column": 2,
+          "part": "word/document.xml",
+          "row": 6,
+          "table": 5
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "f1b002963e0d612b2d47429512ddc81fe01f7441c168081bbc3675cd3121ec66"
+      },
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-78b014fec1397ac57196",
+        "locator": {
+          "column": 3,
+          "part": "word/document.xml",
+          "row": 6,
+          "table": 5
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "8e7d5f9a24d70c21cd0987b3cb29365acc1b7dfdc05ed2f4132470d16fe2f690"
+      },
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-d9cffde56ecc3271d34f",
+        "locator": {
+          "column": 3,
+          "part": "word/document.xml",
+          "row": 7,
+          "table": 6
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "574bba5f5960088a955c9d223c5ecf38877fc83d519bbcc7b77db3b9f20f84e2"
+      },
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-0f9d54879acedd90159f",
+        "locator": {
+          "paragraph": 27,
+          "part": "word/document.xml"
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "ba74d9e3ae47953724b7f5b85ba92ba251fbee873d81f4c3562edbc7711563f8"
+      },
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-05795671fc21f54ca40c",
+        "locator": {
+          "column": 2,
+          "part": "word/document.xml",
+          "row": 2,
+          "table": 7
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "1d79ac4d72f9f48f2d069c211697e3b1518eb3f0be21f30cbb5bdf130e060bfb"
+      },
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-4b79053f02360b6ae4f1",
+        "locator": {
+          "column": 3,
+          "part": "word/document.xml",
+          "row": 2,
+          "table": 7
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "476b84fe24cf44af6c03f527121d51749468e4f2a05e23541778768f0ff071dc"
+      },
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-55efa667ee0da75edbe6",
+        "locator": {
+          "column": 2,
+          "part": "word/document.xml",
+          "row": 3,
+          "table": 7
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "33dfb66804478c38690fface13ddbb5181a1d55656d26e27e3d16fcbc5d348b4"
+      },
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-5a717a656814002408a4",
+        "locator": {
+          "column": 2,
+          "part": "word/document.xml",
+          "row": 4,
+          "table": 7
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "0200841cc36c8a243e3e49d17309dbdc54dba42401a3219c102591ab546ac28c"
+      },
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-bca1ee6dde58acdcdbd9",
+        "locator": {
+          "column": 2,
+          "part": "word/document.xml",
+          "row": 5,
+          "table": 7
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "1241d3237bec300db02be4ac7dfba51af2f776bd95db655e2b88d54145eeb9fd"
+      },
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-05811ab85f118ad7b248",
+        "locator": {
+          "column": 1,
+          "part": "word/document.xml",
+          "row": 1,
+          "table": 8
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "f0bad985a15f2412d631f8a6fa4aed54a5deaf71058ae2f0964dd09ab8fb1ccd"
+      },
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-ba8aee6aa921de025101",
+        "locator": {
+          "paragraph": 33,
+          "part": "word/document.xml"
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "a96508ca0a44acc02884dfc1997f94345221bb3a2c7eab3340b05d962a8179fe"
+      },
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-12fa5ba83426785b57f7",
+        "locator": {
+          "paragraph": 35,
+          "part": "word/document.xml"
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "d2b9808c33564a7eb513418a7a127deec7badb008f98bfc340558b228d74ec98"
+      },
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-39baa9ade7caa40f25b5",
+        "locator": {
+          "paragraph": 38,
+          "part": "word/document.xml"
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "9f78d48db5edcf0e6a539bca3321762411fd2bdcbf8f6de5e2624aed3f1e4279"
+      },
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-886183c0bc0010340b02",
+        "locator": {
+          "column": 1,
+          "part": "word/document.xml",
+          "row": 2,
+          "table": 9
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "578156c590df0e66ad2ff63db0e03a6309564e5246cb2846236887ce70ade162"
+      },
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-533644e99220dfc6221e",
+        "locator": {
+          "column": 1,
+          "part": "word/document.xml",
+          "row": 2,
+          "table": 10
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "5a7f7d43b5c78aa9f8bed12132cab8cbe343ef6ed0a9a982cdc7e35ffc6008b7"
+      },
+      {
+        "evidence_id": "secondary-e438dc49cff44c83-79ea95f140e294b21e35",
+        "locator": {
+          "paragraph": 46,
+          "part": "word/document.xml"
+        },
+        "parser_id": "pipeline.plan_compiler.docx_reader",
+        "parser_version": "1.0.0",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "f450d5dd2ea2804d0d6ca4c1eb6c64a79f037c59405fad3a9bb48c44d5f4b7e1"
+      },
+      {
+        "evidence_id": "secondary-3b045d7d61ba4fbb-29ba19171c0a4ad9d0c2",
+        "locator": {
+          "page": 7
+        },
+        "parser_id": "PyMuPDF",
+        "parser_version": "2.2",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "08fab43258cde7540bf324392f85c46147c0c1e2035e02e8e2005033aea6a861"
+      },
+      {
+        "evidence_id": "secondary-3b045d7d61ba4fbb-8bc98ed3a8fe45873462",
+        "locator": {
+          "page": 9
+        },
+        "parser_id": "PyMuPDF",
+        "parser_version": "2.2",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "722013eca183f62565065fbdf1c66e069c9d69ef4eb7b38a8b473f38ed2909d3"
+      },
+      {
+        "evidence_id": "secondary-3b045d7d61ba4fbb-7902e47406f28ec0fa94",
+        "locator": {
+          "page": 11
+        },
+        "parser_id": "PyMuPDF",
+        "parser_version": "2.2",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "a9aaf5d517cef20c95d7e4038c340418e2bf55f38f60c1ff420a29a425cda7a4"
+      },
+      {
+        "evidence_id": "secondary-3b045d7d61ba4fbb-df8e9adaed544833c5a5",
+        "locator": {
+          "page": 37
+        },
+        "parser_id": "PyMuPDF",
+        "parser_version": "2.2",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "e611b3a16cff733cf291c618a5b8bb4ec62af1850d5be49b5dfdf36fa8636e2d"
+      },
+      {
+        "evidence_id": "secondary-3b045d7d61ba4fbb-e5e26db809b36d6b7fe4",
+        "locator": {
+          "page": 38
+        },
+        "parser_id": "PyMuPDF",
+        "parser_version": "2.2",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "7cd5462059956f4e3461f331d47eb820fd775266dcbb8bc0142bc1c0fa413cf8"
+      },
+      {
+        "evidence_id": "secondary-3b045d7d61ba4fbb-d8b35ee3450b355d100b",
+        "locator": {
+          "page": 39
+        },
+        "parser_id": "PyMuPDF",
+        "parser_version": "2.2",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "c4bd904ba4453e369dc84831ece588a61ba6a0bc8e077c7d1a937a98ea5cf3e0"
+      },
+      {
+        "evidence_id": "secondary-3b045d7d61ba4fbb-ec9c5b05d112ea49176e",
+        "locator": {
+          "page": 40
+        },
+        "parser_id": "PyMuPDF",
+        "parser_version": "2.2",
+        "support_status": "EXACT_VALUE_AND_COMPOSITION_TERMS_PRESENT",
+        "claim_value": "Cu13",
+        "excerpt_sha256": "21ef716d1e4fb9b76be126ecc39084c9f0c4af59cdc94d6ed7abb3ac0e719a2a"
+      }
+    ],
+    "legacy_shape_evidence_id_synthesized": false,
+    "post_binding_inventory_sha256": "334b11c9b0ddb4ded5efcabc02cc50767e453bd274b01f9889cd420d640250bb",
+    "pre_binding_inventory_sha256": "334b11c9b0ddb4ded5efcabc02cc50767e453bd274b01f9889cd420d640250bb",
+    "evidence_review": {
+      "blocker_categories": {},
+      "blocker_total": 0,
+      "cli_exit": 2,
+      "gate_ready": null,
+      "gate_status": null,
+      "package_file": null,
+      "package_id": null,
+      "package_sha256": null
+    },
+    "selection_cli_exit": 1,
+    "candidate_bound_selection": {
+      "candidate_selection_status": null,
+      "candidate_set_id": null,
+      "candidate_set_path": null,
+      "selected_candidate_id": null,
+      "selected_target_id": null,
+      "selection_sha256": null,
+      "status": null
+    },
+    "planner": {
+      "decision_records": 0,
+      "evidence_gaps": [
+        {
+          "code": "MODEL_SCIENTIFIC_ROLE_MISSING",
+          "evidence_ids": null,
+          "field_path": "model_recipe.target_definition.scientific_role"
+        },
+        {
+          "code": "MODEL_FAMILY_UNRESOLVED",
+          "evidence_ids": null,
+          "field_path": "model_recipe.model_type"
+        }
+      ],
+      "model_recipe_present": false,
+      "owner_decision_requirements": [
+        {
+          "allowed_values": null,
+          "decision_key": "model_recipe.target_definition.scientific_role",
+          "status": "NEEDS_OWNER_DECISION"
+        },
+        {
+          "allowed_values": [
+            "ADSORPTION",
+            "CONFORMER",
+            "COORDINATION_COMPLEX",
+            "CRYSTAL",
+            "EXPLICIT_SOLVENT",
+            "FINITE_CLUSTER",
+            "IMPLICIT_SOLVATION_CONTEXT",
+            "INTERFACE",
+            "MOLECULE",
+            "SLAB",
+            "SURFACE",
+            "TRANSITION_STATE_PATH"
+          ],
+          "decision_key": "model_recipe.model_type",
+          "status": "NEEDS_OWNER_DECISION"
+        }
+      ],
+      "planner_status": "BLOCKED",
+      "status": "BLOCKED",
+      "workflow_created": false
+    }
+  },
+  "first_blocker": {
+    "gate": "post-binding Evidence Review / Structure Inventory / Selection rebuild (ProjectPipeline._manifest_with_secondary_evidence_bindings, project_pipeline.py:1872)",
+    "error": "ValueError: secondary Evidence binding is not anchored by this Run's Lifecycle record or its revision has changed",
+    "root_cause": "Windows path separator mismatch: project_pipeline.py:2485 stores str(binding_path.relative_to(run_root)) = 'secondary_evidence_bindings\\binding_revision_0001.json' (backslash on Windows) while project_pipeline.py:1869-1870 compares the forward-slash literal 'secondary_evidence_bindings/binding_revision_0001.json'",
+    "impact": "on Windows, after revision 1 is bound, every Evidence Review rebuild, Structure Inventory rebuild and candidate-bound Selection fails closed; no append-only revision 2 can be attempted; Inventory never retains the generated EvidenceRefs",
+    "hosted_ci_gap": "the defect is invisible on the Linux hosted runners; 6/6 checks pass at the exact head SHA",
+    "live_evidence": [
+      "R1/R2 bind exit 0 (SECONDARY_EVIDENCE_BOUND), then evidence-review exit 2 with diagnostic EVIDENCE_REVIEW_BUILD_FAILED carrying this exact ValueError",
+      "R2 post-binding inventory SHA equals the pre-binding SHA (generated refs not retained)",
+      "R2 select-structures exit 1 with this ValueError raised from build_structure_inventory"
+    ]
+  },
+  "synthetic_tests_windows": {
+    "suite": "tests/scientific_planning at the exact PR #235 head (a0704dcb) on this Windows machine",
+    "result": "405 passed, 9 failed, 5 skipped, 28 subtests passed",
+    "newly_failing_vs_226_base": [
+      "tests/scientific_planning/test_structure_inventory.py::test_owner_intake_claim_binding_generates_hash_chained_docx_pdf_rows_and_selects_only_supported_target"
+    ],
+    "base_226_b32dfc61_result": "399 passed, 8 failed, 5 skipped (same 8 failures minus the new claim-binding test; the shared binding-flow test already failed at base with KeyError: 'package')",
+    "pre_existing_identical_failures": [
+      "structure_sources/test_lattice_reference.py::test_cod_cache_round_trip_is_immutable_and_keeps_source_artifact_link",
+      "structure_sources/test_lattice_reference.py::test_same_cif_retrieved_twice_keeps_both_immutable_receipts",
+      "structure_sources/test_lattice_reference.py::test_corrupted_cached_cif_is_rejected_on_readback",
+      "structure_sources/test_lattice_reference.py::test_explicit_cod_refresh_is_bounded_and_separate_from_offline_resolver",
+      "test_construction_step_orchestrator.py::TestIssue170AdditionalContracts::test_public_dag_entrypoint_uses_same_dag_api_with_test_only_runner_seams",
+      "test_structure_candidates.py::test_component_plan_candidate_space_and_fragment_record_schema_pins",
+      "test_structure_candidates.py::test_real_pdb_derived_sdf_fixture_preserves_34_atoms_37_bonds_and_source_lineage"
+    ]
+  },
+  "tamper_and_negative_checks": {
+    "method": "disposable copies of the acceptance Run state DB, Run directory and Data_analysis workspace; originals never opened for writing",
+    "checks": [
+      {
+        "check": "T1_tamper_binding_revision_byte",
+        "exit_code": 1,
+        "error": "ValueError: secondary Evidence binding revision SHA-256 verification failed"
+      },
+      {
+        "check": "T1b_restored_revision_inventory",
+        "exit_code": 1,
+        "error": "ValueError: secondary Evidence binding is not anchored by this Run's Lifecycle record or its revision has changed"
+      },
+      {
+        "check": "T2_duplicate_source_identity",
+        "exit_code": 1,
+        "error": "ValueError: secondary Evidence binding is not anchored by this Run's Lifecycle record or its revision has changed"
+      },
+      {
+        "check": "T3_wrong_expected_manifest_sha256",
+        "exit_code": 1,
+        "error": "ValueError: expected_manifest_sha256 does not match the exact retained Project Run Manifest bytes"
+      },
+      {
+        "check": "T4_cross_run_or_fabricated_target_id",
+        "exit_code": 1,
+        "error": "ValueError: secondary Evidence binding is not anchored by this Run's Lifecycle record or its revision has changed"
+      },
+      {
+        "check": "T5_append_new_source_id",
+        "exit_code": 1,
+        "error": "ValueError: secondary Evidence binding is not anchored by this Run's Lifecycle record or its revision has changed"
+      },
+      {
+        "check": "T6_unregistered_artifact_id",
+        "exit_code": 1,
+        "error": "ValueError: secondary Evidence binding is not anchored by this Run's Lifecycle record or its revision has changed"
+      },
+      {
+        "check": "T7_wrong_artifact_bytes_vs_registry",
+        "exit_code": 1,
+        "error": "ValueError: secondary Evidence binding is not anchored by this Run's Lifecycle record or its revision has changed"
+      }
+    ],
+    "anchor_reproduction": {
+      "stored_lifecycle_path_from_binding": "secondary_evidence_bindings\\binding_revision_0001.json",
+      "compared_expected_path_in_verifier": "secondary_evidence_bindings/binding_revision_0001.json",
+      "equal": false,
+      "note": "binding stores str(Path.relative_to(run_root)) (backslash on Windows); the verifier compares a forward-slash literal, so every post-binding rebuild fails closed on Windows"
+    },
+    "original_run_binding_untouched": true
+  },
+  "shape_claim_finding": {
+    "doc_prescribed_claim": "systems.Cu-20.cluster.shape on target-cluster-321ffd8734",
+    "result": "SOURCE_EVIDENCE_MISSING / TARGET_CLAIM_VALUE_UNAVAILABLE on both Artifacts: this Run's Inventory target carries parameters={} and the owner-intake TOML has no shape field, so no source-backed claim value exists; the API refuses to synthesize one and does not create the historical docx-art-...-paragraph-17 shape EvidenceRef",
+    "real_content_probe": "DOCX 161 parser blocks: 7 contain Cu13, 0 contain icosahedron/icosahedral; PDF 58 pages: 7 contain Cu13, 9 contain icosahedron*, 5 pages (9/37/38/39/40) contain both",
+    "note": "the historical paragraph-17 shape EvidenceRef is not supported by the actual DOCX content; retaining SOURCE_EVIDENCE_MISSING is the correct fail-closed outcome, and no CandidateSet or Selection was created on that Run"
+  },
+  "minimal_next_steps_online": [
+    "1. Fix the lifecycle-anchor path comparison (project_pipeline.py:2485 vs 1869-1870): persist a POSIX-normalized relative path (as_posix()) and/or compare normalized separators, and add a Windows regression test that round-trips the anchor after a binding revision.",
+    "2. After the fix, rerun this acceptance: post-binding Evidence Review + Structure Inventory must retain the generated EvidenceRefs on the Cu13 target; then reach an official candidate-bound Selection with status SELECTED; then the Planner Owner gate.",
+    "3. Decide the shape-claim path: either supply a source-backed shape value into the Run Inventory (owner-intake field or profile, custody-verified), or re-scope the claim. If a shape value is supplied, the real content probe indicates only the PDF (pages 9/37-40) co-occurs icosahedron with Cu13 while the DOCX does not; per-source support must remain per-source and must not attach pages/paragraphs globally.",
+    "4. In the same PR, look at the pre-existing Windows failure of test_project_run_secondary_docx_pdf_binding_flows_to_inventory_and_candidate_selection (KeyError: 'package' already at the #226 base).",
+    "5. Resolve the two Owner decisions only through the official Owner DecisionRecord path (model_type incl. FINITE_CLUSTER; scientific_role)."
+  ],
+  "boundaries": [
+    "no code/test/config/dependency/PR edits; no push/merge",
+    "no Owner DecisionRecord submission; no Builder invocation; no model Approval/Freeze; no Artifact registration",
+    "no CP2K/DFT/xTB/MACE execution, relaxation, HPC/SSH/SCP/Slurm, Workflow creation",
+    "historical #206/#219/#227 Runs and the pinned Data_analysis workspace read-only; tamper checks used disposable copies only",
+    "no private TOML/DOCX/PDF bytes, document contents, excerpts, coordinates, absolute local paths or raw logs published"
+  ]
+}
