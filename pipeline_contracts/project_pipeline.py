@@ -4156,6 +4156,110 @@ class ProjectPipeline:
             "structure_selection_sha256": scope["selection"]["selection_sha256"],
         }
 
+    def _register_user_supplied_structure(
+        self, run_id: str, structure_input: Mapping[str, Any], *,
+        data_analysis_api, data_analysis_project_root: str | Path | None,
+    ) -> dict:
+        """Import, validate, bind and register a supplied structure without a Builder."""
+        if not isinstance(structure_input, Mapping):
+            raise TypeError("user_supplied_structure must be a Mapping")
+        allowed = {"source_path", "path", "format", "expected_sha256",
+                   "original_filename", "imported_by", "schema_version"}
+        unknown = set(structure_input) - allowed
+        if unknown:
+            raise ValueError("unsupported user_supplied_structure fields: " + ", ".join(sorted(unknown)))
+        source_path = structure_input.get("source_path", structure_input.get("path"))
+        if not isinstance(source_path, str) or not source_path.strip():
+            raise ValueError("user_supplied_structure.source_path is required")
+
+        manifest = self.lifecycle.manifest(run_id)
+        project = manifest.get("project") if isinstance(manifest.get("project"), Mapping) else {}
+        project_id = str(project.get("project_id") or manifest.get("project_id") or "").strip()
+        if not project_id:
+            raise ValueError("Project Run manifest does not identify project_id")
+        scope = self.validate_structure_selection(run_id)
+        targets = list(scope["inventory"].get("targets") or [])
+        selected = list(scope["selection"].get("selected_target_ids") or [])
+        if len(targets) != 1 or len(selected) != 1 or selected[0] != targets[0].get("target_id"):
+            raise ValueError("USER_SUPPLIED import requires exactly one current Run-selected target")
+        target = targets[0]
+        if target.get("status") != "READY":
+            raise ValueError("USER_SUPPLIED target is not READY in the current Structure Inventory")
+        target_id = str(target.get("target_id") or "")
+        if not target_id:
+            raise ValueError("selected Structure Inventory target_id is missing")
+
+        if data_analysis_api is None or any(
+            not callable(getattr(data_analysis_api, name, None))
+            for name in ("register_inputs", "read_artifact_record", "resolve_artifact_path")
+        ):
+            raise RuntimeError("pinned Data_analysis register_inputs/read_artifact_record/resolve_artifact_path API is required")
+        if data_analysis_project_root is None:
+            raise ValueError("existing Data_analysis project root is required; a second Artifact store is forbidden")
+        artifact_root = Path(data_analysis_project_root).expanduser().resolve(strict=True)
+        if not artifact_root.is_dir():
+            raise ValueError("Data_analysis project root is not a directory")
+
+        run_root = self._run_root(run_id).resolve()
+        custody_root = run_root / "structure_custody"
+        custody_root.mkdir(parents=True, exist_ok=True)
+        request = {
+            "schema_version": structure_input.get("schema_version", "structure_input/1.0.0"),
+            "source_type": "USER_SUPPLIED", "source_path": source_path,
+            "project_id": project_id, "project_run_id": run_id, "target_id": target_id,
+        }
+        for key in ("format", "expected_sha256", "original_filename", "imported_by"):
+            if structure_input.get(key) is not None:
+                request[key] = structure_input[key]
+        from .model_plugins.structure import (
+            intake_validate_and_bind_structure, make_structure_artifact_registrar,
+        )
+        handoff = intake_validate_and_bind_structure(request, custody_root=custody_root)
+        if handoff.get("builder_invocations") != 0:
+            raise RuntimeError("USER_SUPPLIED intake did not prove builder_invocations=0")
+        registrar = make_structure_artifact_registrar(
+            custody_root=custody_root, data_analysis_api=data_analysis_api,
+            data_analysis_project_root=artifact_root,
+        )
+        registration = registrar.register_with_provenance(
+            handoff["artifact"], handoff["validation_report"], handoff["binding"],
+        )
+        if not isinstance(registration, Mapping):
+            raise TypeError("canonical Structure registrar did not return provenance Mapping")
+        object_ref, record, resolved = _resolve_canonical_structure_object_ref(
+            data_analysis_api, artifact_root, registration.get("object_ref"),
+            str(handoff["artifact"].get("sha256") or ""),
+            candidate_id=str(handoff["artifact"].get("artifact_id") or "USER_SUPPLIED"),
+        )
+        binding = handoff["binding"]
+        if any(binding.get(key) != value for key, value in (
+            ("project_id", project_id), ("project_run_id", run_id), ("target_id", target_id),
+        )):
+            raise ValueError("StructureBinding does not match active Project/Run/selected target")
+
+        payload = {
+            "schema_version": "1.0.0", "status": "USER_SUPPLIED_STRUCTURE_READY",
+            "project_id": project_id, "project_run_id": run_id, "target_id": target_id,
+            "source_type": "USER_SUPPLIED", "structure_artifact": dict(handoff["artifact"]),
+            "validation_report": dict(handoff["validation_report"]), "binding": dict(binding),
+            "object_ref": object_ref, "registry_record": record,
+            "resolved_structure_path": str(resolved),
+            "registrar_provenance": dict(registration.get("provenance") or {}),
+            "registrar_locator": dict(registration.get("locator") or {}),
+            "registration_status": registration.get("registration_status"),
+            "builder_invocations": 0, "no_builder_invoked": True,
+            "scientific_validity_status": "NOT_ASSESSED", "owner_approval_status": "NOT_REQUESTED",
+            "workflow_created": False, "calculation_plan_created": False, "no_approval_created": True,
+        }
+        handoff_path = run_root / "user_supplied_structure_handoff.json"
+        _write_json(handoff_path, payload)
+        self.store.event(run_id, None, "USER_SUPPLIED_STRUCTURE_REGISTERED", {
+            "handoff_path": str(handoff_path), "object_ref": object_ref, "builder_invocations": 0,
+        })
+        return {**payload, "handoff_path": str(handoff_path),
+                "structure_custody_root": str(custody_root),
+                "data_analysis_project_root": str(artifact_root)}
+
     def generate_models(self, run_id: str, model_config: Mapping[str, Any] | None = None, *,
                         data_analysis_api, preview_renderer, structure_writer=None,
                         validator=None, calculator_bindings: Mapping[str, Mapping[str, Any]] | None = None,
@@ -4181,6 +4285,14 @@ class ProjectPipeline:
         legacy_manifest_compilation = "plugin_config" in config
         if blocking:
             raise RuntimeError("model generation blocked by Manifest diagnostics that explicitly block execution")
+        if config.get("user_supplied_structure") is not None:
+            if legacy_override or legacy_manifest_compilation:
+                raise ValueError("user_supplied_structure cannot be combined with legacy ModelSpec compilation")
+            return self._register_user_supplied_structure(
+                run_id, config["user_supplied_structure"],
+                data_analysis_api=data_analysis_api,
+                data_analysis_project_root=data_analysis_project_root,
+            )
         if manifest.get("unresolved_definitions") and legacy_override:
             raise RuntimeError("legacy explicit ModelSpec override remains blocked by unresolved Manifest definitions")
         if not legacy_override and not legacy_manifest_compilation:
