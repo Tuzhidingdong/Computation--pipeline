@@ -1954,9 +1954,15 @@ class ProjectPipeline:
         overlay["secondary_evidence_target_bindings"] = list(
             binding.get("target_evidence_bindings") or []
         )
+        supported_claim_keys = {
+            (item.get("target_id"), item.get("field_path"))
+            for item in overlay["secondary_evidence_target_bindings"]
+            if item.get("status") == "SUPPORTED"
+        }
         overlay["secondary_evidence_unresolved_claims"] = [
             dict(item) for item in overlay["secondary_evidence_target_bindings"]
             if item.get("status") == "SOURCE_EVIDENCE_MISSING"
+            and (item.get("target_id"), item.get("field_path")) not in supported_claim_keys
         ]
         return overlay, binding
 
@@ -2385,9 +2391,14 @@ class ProjectPipeline:
             overlay_evidence.append(dict(row))
             evidence_positions[evidence_id] = [len(overlay_evidence) - 1]
         overlay["secondary_evidence_target_bindings"] = target_evidence_bindings
+        supported_claim_keys = {
+            (item.get("target_id"), item.get("field_path"))
+            for item in target_evidence_bindings if item.get("status") == "SUPPORTED"
+        }
         overlay["secondary_evidence_unresolved_claims"] = [
             dict(item) for item in target_evidence_bindings
             if item.get("status") == "SOURCE_EVIDENCE_MISSING"
+            and (item.get("target_id"), item.get("field_path")) not in supported_claim_keys
         ]
         for source in source_records:
             for evidence_id in source["evidence_ids"]:
