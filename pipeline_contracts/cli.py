@@ -75,6 +75,8 @@ def _project_cli(args) -> int:
                 project_profile_adapter=load_callable_spec(args.project_profile_adapter),
                 project_root=args.project_root,
                 user_answer_context_adapter=load_callable_spec(args.user_answer_context_adapter),
+                information_gap_policy_adapter=load_callable_spec(args.information_gap_policy_adapter),
+                request_mode=args.request_mode,
             )
         elif args.project_action == "resume-text":
             from .text_intake import load_callable_spec
@@ -84,6 +86,8 @@ def _project_cli(args) -> int:
                 project_profile_adapter=load_callable_spec(args.project_profile_adapter),
                 project_root=args.project_root,
                 user_answer_context_adapter=load_callable_spec(args.user_answer_context_adapter),
+                information_gap_policy_adapter=load_callable_spec(args.information_gap_policy_adapter),
+                request_mode=args.request_mode,
             )
         elif args.project_action == "start-resolved":
             result = pipeline.start_from_resolved_manifest(
@@ -430,7 +434,9 @@ def main(argv=None):
     p.add_argument("--project-root", help="Project-owned root directory passed to the Profile resolver")
     p.add_argument("--profile-resolver", help="optional module:function implementing the #278 public resolver contract")
     p.add_argument("--project-profile-adapter", help="optional module:function for the #278 read-only ProjectAdapter bridge")
-    p.add_argument("--user-answer-context-adapter", help="optional module:function implementing the #279 USER_ANSWER context adapter")
+    p.add_argument("--user-answer-context-adapter", help="optional override for the #279 USER_ANSWER context adapter")
+    p.add_argument("--information-gap-policy-adapter", help="module:function implementing the #284 stage-aware gap scoping policy")
+    p.add_argument("--request-mode", choices=("NEXT_STEP", "FULL_WORKFLOW"), default="NEXT_STEP")
     p.add_argument("--state-db", required=True)
     p.add_argument("--output-root", required=True)
     p=project_sub.add_parser(
@@ -442,7 +448,9 @@ def main(argv=None):
     p.add_argument("--project-root", help="Project-owned root directory passed to the Profile resolver")
     p.add_argument("--profile-resolver", help="optional module:function implementing the #278 public resolver contract")
     p.add_argument("--project-profile-adapter", help="optional module:function for the #278 read-only ProjectAdapter bridge")
-    p.add_argument("--user-answer-context-adapter", help="optional module:function implementing the #279 USER_ANSWER context adapter")
+    p.add_argument("--user-answer-context-adapter", help="optional override for the #279 USER_ANSWER context adapter")
+    p.add_argument("--information-gap-policy-adapter", help="module:function implementing the #284 stage-aware gap scoping policy")
+    p.add_argument("--request-mode", choices=("NEXT_STEP", "FULL_WORKFLOW"), default="NEXT_STEP")
     p.add_argument("--state-db", required=True)
     p.add_argument("--output-root", required=True)
     p=project_sub.add_parser(
