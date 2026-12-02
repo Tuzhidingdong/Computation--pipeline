@@ -54,6 +54,7 @@ _V41_CAPABILITIES = {"finite_cluster.explicit_atom_graph", "finite cluster expli
 _SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}")
 _V41_BASELINE = "6a500eef7558b862d61198da505a44800ab828bb"
 _REQUIRED_ARGUMENTS = {
+    "load_structure_model": ("source",),
     "build_molecule_conformer_from_smiles": ("smiles", "random_seed"),
     "build_supercell": ("source", "supercell_matrix"),
     "generate_slabs": ("source", "recipe"),
@@ -136,6 +137,9 @@ def _registered_operation_capabilities() -> dict[str, str]:
                 result.pop(operation, None)
                 continue
             result[operation] = capability
+    # The importer is shared by model families; resolve its actual model route
+    # from ModelRecipe.model_type rather than binding it to the first family.
+    result["load_structure_model"] = "structure_import"
     return result
 
 
@@ -439,7 +443,10 @@ def _finite_cluster_preflight_error(arguments: Mapping[str, Any], recipe: Mappin
     return None
 
 
-def _preflight(recipe: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | None, list[dict[str, str]]]:
+def _preflight(
+    recipe: Mapping[str, Any],
+    external_inputs: Mapping[str, Mapping[str, Any]] | None = None,
+) -> tuple[list[dict[str, Any]], str | None, list[dict[str, str]]]:
     try:
         from pipeline_contracts.model_plugins.structure.operation_policy import validate_operation_descriptor_provenance
         validate_operation_descriptor_provenance(recipe)
@@ -514,6 +521,48 @@ def _preflight(recipe: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | N
             diagnostics.append({"code": "BUILDER_ARGUMENTS_INVALID", "message": f"{step_id}: {mapping_error or 'Builder arguments could not be mapped'}."})
             continue
 
+        if operation == "load_structure_model":
+            artifact_id = raw_parameters.get("artifact_id")
+            if not isinstance(artifact_id, str) or not artifact_id.strip():
+                diagnostics.append({"code": "STRUCTURE_ARTIFACT_REFERENCE_MISSING", "message": f"{step_id}: parameters.artifact_id must identify the supplied DataAnalysisArtifact."})
+                continue
+            recipe_artifacts = [
+                item for key in ("input_artifact_refs", "source_artifact_refs")
+                for item in (recipe.get(key) or [])
+                if isinstance(item, Mapping) and item.get("object_id") == artifact_id
+                and item.get("object_type") == "DataAnalysisArtifact"
+            ]
+            unique_artifacts = {str(item.get("sha256") or "").lower(): item for item in recipe_artifacts}
+            if len(unique_artifacts) != 1:
+                diagnostics.append({"code": "STRUCTURE_ARTIFACT_REFERENCE_INVALID", "message": f"{step_id}: artifact_id does not resolve to exactly one SHA-pinned DataAnalysisArtifact ObjectRef in the Recipe."})
+                continue
+            artifact_ref = next(iter(unique_artifacts.values()))
+            expected_sha = str(artifact_ref.get("sha256") or "").lower()
+            resolved = (external_inputs or {}).get(artifact_id)
+            if not isinstance(resolved, Mapping):
+                diagnostics.append({"code": "STRUCTURE_ARTIFACT_BYTES_UNRESOLVED", "message": f"{step_id}: external_inputs must provide path and sha256 keyed by Artifact object_id {artifact_id!r}."})
+                continue
+            source_path = resolved.get("path")
+            source_sha = resolved.get("sha256")
+            if not isinstance(source_path, str) or not source_path.strip() or not isinstance(source_sha, str):
+                diagnostics.append({"code": "STRUCTURE_ARTIFACT_BYTES_INVALID", "message": f"{step_id}: resolved Artifact input requires non-empty path and sha256."})
+                continue
+            if source_sha.lower() != expected_sha or not re.fullmatch(r"[0-9a-f]{64}", source_sha.lower()):
+                diagnostics.append({"code": "STRUCTURE_ARTIFACT_SHA_MISMATCH", "message": f"{step_id}: resolved file SHA-256 does not match the Recipe Artifact ObjectRef."})
+                continue
+            if not Path(source_path).expanduser().is_file():
+                diagnostics.append({"code": "STRUCTURE_ARTIFACT_FILE_MISSING", "message": f"{step_id}: resolved Artifact path is not an existing file."})
+                continue
+            args = {
+                "source": {
+                    "path": str(Path(source_path).expanduser().resolve()),
+                    "sha256": source_sha.lower(),
+                    "artifact_id": artifact_id,
+                    "artifact_sha256": expected_sha,
+                },
+                "structure_type": str(raw_parameters.get("structure_type") or model_type),
+            }
+
         declarations = _capability_declarations(recipe, raw_step, raw_parameters)
         if operation == _V41_OPERATION:
             capability = next((
@@ -541,9 +590,9 @@ def _preflight(recipe: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | N
                 continue
 
         expected_model_capability = _MODEL_TYPE_CAPABILITY.get(model_type.upper())
-        # Preserve the legacy v4.1 explicit-atom-graph route as a separately
-        # gated backend; the new high-level finite-cluster route is not a substitute.
-        if operation != _V41_OPERATION and expected_model_capability and expected_model_capability != capability:
+        # The shared structure importer is selected by the recipe's model family,
+        # but is not itself a model-family Builder capability.
+        if operation != _V41_OPERATION and operation != "load_structure_model" and expected_model_capability and expected_model_capability != capability:
             diagnostics.append({"code": "STRUCTURE_ROUTE_MISMATCH", "message": f"{step_id}: model_type {model_type!r} is incompatible with Builder capability {capability!r}."})
             continue
         if operation == "generate_slabs" and model_type in {"finite_cluster", "finite cluster", "molecule/cluster"}:
@@ -608,7 +657,7 @@ def _preflight(recipe: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | N
             continue
 
         try:
-            route = MODEL_PLUGIN_REGISTRY.route(capability)
+            route = MODEL_PLUGIN_REGISTRY.route(model_type if operation == "load_structure_model" else capability)
         except Exception as exc:
             return [], IMPLEMENTATION_GAP, [{
                 "code": "BUILDER_ROUTE_LOOKUP_FAILED",
@@ -617,7 +666,25 @@ def _preflight(recipe: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | N
         route_entrypoints = {
             part.strip() for part in str(route.get("entrypoint") or "").split("/")
         }
-        if operation not in route_entrypoints or plugin_capability_status(route) != "READY":
+        if operation == "load_structure_model":
+            import_route = route.get("structure_import")
+            import_status = str(import_route.get("status") or "").upper() if isinstance(import_route, Mapping) else "UNAVAILABLE"
+            if (
+                not isinstance(import_route, Mapping)
+                or import_route.get("operation_id") != operation
+                or import_status not in {"AVAILABLE", "SUPPORTED", "READY", "INTEGRATED"}
+                or not importlib.util.find_spec("ase")
+            ):
+                return [], TOOL_UNAVAILABLE, [{
+                    "code": "STRUCTURE_IMPORT_UNAVAILABLE",
+                    "message": f"{step_id}: the selected model route has no available ASE SHA-pinned structure importer.",
+                }]
+            capability = str(route.get("model_type") or model_type)
+            route["entrypoint"] = operation
+            route["provider"] = str(import_route.get("provider_id") or "ase_structure_loader")
+            route["status"] = "SUPPORTED"
+            route["dependencies"] = ["ase"]
+        elif operation not in route_entrypoints or plugin_capability_status(route) != "READY":
             return [], TOOL_UNAVAILABLE, [{
                 "code": "BUILDER_UNAVAILABLE",
                 "message": f"{step_id}: {route.get('reason') or route.get('provider') or 'selected Builder route is unavailable or does not register this operation'}.",
@@ -959,7 +1026,7 @@ def execute_model_recipe(
         )
 
     recipe_sha256 = _recipe_sha(model_recipe)
-    plan, blocked_status, diagnostics = _preflight(model_recipe)
+    plan, blocked_status, diagnostics = _preflight(model_recipe, external_inputs=external_inputs)
     if blocked_status:
         return {"status": blocked_status, "candidate_structures": [],
                 "provenance": {
@@ -1003,6 +1070,19 @@ def execute_model_recipe(
             plugin_result = MODEL_PLUGIN_REGISTRY.invoke(operation, step["arguments"], output_dir=step_dir)
             if not isinstance(plugin_result, Mapping):
                 raise TypeError("registered Builder returned a non-Mapping result")
+            if operation == "load_structure_model" and "status" not in plugin_result:
+                loaded_structure = dict(plugin_result)
+                source_record = loaded_structure.get("source") if isinstance(loaded_structure.get("source"), Mapping) else {}
+                plugin_result = {
+                    "status": "VALIDATED_INITIAL_STRUCTURE",
+                    "plugin": "ase_structure_loader",
+                    "structure": loaded_structure,
+                    "provenance": {
+                        "source_artifact_id": source_record.get("artifact_id"),
+                        "source_artifact_sha256": source_record.get("artifact_sha256"),
+                        "source_sha256": source_record.get("sha256"),
+                    },
+                }
             plugin_status = str(plugin_result.get("status") or "").upper()
             if plugin_status == "NEEDS_DECISION":
                 overall_gap = True
