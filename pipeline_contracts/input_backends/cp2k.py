@@ -145,6 +145,14 @@ class CP2KCalculationInputBackend:
 
     def validate_plan(self, plan: Any) -> list[str]:
         issues: list[str] = []
+        analysis = dict(getattr(plan, "analysis", {}) or {})
+        if not analysis.get("operation"):
+            issues.append("analysis.operation is required for a full CP2K plan")
+        calculations = tuple(getattr(plan, "calculations", ()) or ())
+        if any(item.get("operation") == "cp2k.geo_opt" for item in calculations):
+            quality_gates = dict(getattr(plan, "quality_gates", {}) or {})
+            if "geo_opt_converged" not in quality_gates:
+                issues.append("quality_gates.geo_opt_converged rule is required for CP2K GEO_OPT")
         method = dict(getattr(plan, "method", {}) or {})
         missing = sorted(CP2K_REQUIRED_METHOD - set(method))
         if missing:
@@ -353,6 +361,16 @@ class CP2KCalculationInputBackend:
             if "base_dir" in parameters:
                 kwargs["base_dir"] = Path(input_path).parent
             result = validator(**kwargs) if kwargs else validator(str(input_path))
+        except (FileNotFoundError, PermissionError, TimeoutError) as exc:
+            return {
+                "status": "BLOCKED",
+                "reason": f"CP2K linter runtime is unavailable: {type(exc).__name__}: {exc}",
+            }
+        except OSError as exc:
+            return {
+                "status": "BLOCKED",
+                "reason": f"CP2K linter could not execute: {type(exc).__name__}: {exc}",
+            }
         except Exception as exc:
             return {
                 "status": "FAIL",
