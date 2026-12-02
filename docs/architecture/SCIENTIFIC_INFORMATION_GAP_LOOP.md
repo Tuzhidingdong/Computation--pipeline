@@ -46,6 +46,9 @@ evaluation = loop.evaluate(
     profile_sha256=project_profile_sha256,
     target_id=selected_target_id,
     bound_artifacts=bound_artifact_refs,
+    # Only when the caller intentionally applies this exact Run's global
+    # Manifest/Profile inputs to its selected target.
+    allow_run_scoped_sources=True,
 )
 
 answer_receipt = loop.submit_answer(
@@ -128,6 +131,14 @@ records before deciding whether to ask.
 | SHA, source custody, schema, Manifest/Profile or file-integrity failure | Return a technical blocker; emit no scientific question |
 | Formal Owner requirement/proposal | Mark `TRUSTED_OWNER_AUTHORIZATION`; ordinary chat answer submission is rejected and existing authorization / DecisionRecord / Dossier path remains mandatory |
 | Unclassified/unknown blocker | Fail closed as a technical blocker; never guess that it is user-answerable |
+
+Only Manifest claims that pass the Planner's own source-backed confirmation gate
+(status plus registered EvidenceRefs with valid SHA and locator) may suppress a
+question. Unlinked, malformed or unconfirmed claims do not count as supplied data.
+Run-/Project-scoped Manifest and Profile values are not implicitly inherited by a
+target: the API defaults `allow_run_scoped_sources=False`; the orchestrator opts in
+only for the exact current Project Run and selected target. Persisted USER_ANSWER
+records always require exact target scope.
 
 Already-confirmed Manifest claims and Project Profile values suppress questions for
 the same field. A valid current USER_ANSWER suppresses the duplicate question.
