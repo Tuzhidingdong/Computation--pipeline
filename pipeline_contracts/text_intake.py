@@ -298,6 +298,98 @@ def _call_with_supported_kwargs(callback: Callable[..., Any], values: Mapping[st
         raise TypeError(f"injected adapter requires unsupported arguments: {', '.join(required)}")
     return callback(**accepted)
 
+def _default_text_workflow_plan_adapter(
+    *, project_id: str, project_run_id: str, target_id: str | None,
+    planner_result: Mapping[str, Any], request_mode: str = "NEXT_STEP",
+    **_kwargs,
+) -> dict[str, Any]:
+    """Build the conservative default NEXT_STEP graph from the active Planner gaps.
+
+    The default graph has two ordered stages: source-backed ModelRecipe definition,
+    then explicitly declared Builder parameters. It does not invent later calculation
+    or analysis stages. FULL_WORKFLOW requires a caller-owned complete workflow DAG.
+    """
+    from .scientific_planning.next_step_policy import (
+        CapabilityReadiness, ExecutionBlocker, BlockerKind,
+        RunStageState, WorkflowPlan, WorkflowStep,
+    )
+
+    if str(request_mode or "NEXT_STEP").upper() != "NEXT_STEP":
+        raise ValueError("FULL_WORKFLOW requires an explicit complete WorkflowPlan adapter")
+
+    missing_codes = {
+        "MODEL_CONSTRUCTION_INPUT_MISSING", "SCIENTIFIC_INFORMATION_MISSING",
+        "REQUIRED_FIELD_MISSING", "PLANNING_FIELD_MISSING",
+    }
+    definition_paths: list[str] = []
+    builder_paths: list[str] = []
+    unmapped_rows: list[Mapping[str, Any]] = []
+    gaps = planner_result.get("evidence_gaps") or []
+    for row in gaps:
+        if not isinstance(row, Mapping):
+            unmapped_rows.append({"code": "PLANNER_EVIDENCE_GAP_MALFORMED"})
+            continue
+        path = row.get("field_path") or row.get("path")
+        code = str(row.get("code") or "").upper()
+        if code not in missing_codes or not isinstance(path, str) or not path:
+            unmapped_rows.append(row)
+        elif path.startswith("model_recipe.construction_steps.parameters."):
+            if path not in builder_paths:
+                builder_paths.append(path)
+        elif path.startswith(("model_recipe.", "planning.", "structure.")):
+            if path not in definition_paths:
+                definition_paths.append(path)
+        else:
+            unmapped_rows.append(row)
+
+    implementation_gaps = planner_result.get("implementation_gaps") or []
+    builder_available = not bool(implementation_gaps)
+    blockers = []
+    if unmapped_rows:
+        blockers.append(ExecutionBlocker(
+            "PLANNER_GAP_STAGE_UNMAPPED",
+            BlockerKind.TECHNICAL_PROVENANCE,
+            "A Planner evidence gap cannot be assigned to the default ModelRecipe-definition or Builder-parameter stage without guessing.",
+            tuple(
+                str(row.get("field_path") or row.get("path"))
+                for row in unmapped_rows
+                if isinstance(row, Mapping) and (row.get("field_path") or row.get("path"))
+            ),
+        ))
+
+    steps = (
+        WorkflowStep(
+            "model-recipe-definition", 1,
+            required_external_inputs=tuple(definition_paths),
+            produces=("model_recipe.definition",),
+            capability=CapabilityReadiness("pipeline.model_recipe_planner", "1.0.0"),
+        ),
+        WorkflowStep(
+            "builder-parameter-readiness", 2,
+            dependencies=("model-recipe-definition",),
+            required_external_inputs=tuple(builder_paths),
+            capability=CapabilityReadiness(
+                "pipeline.model_recipe_builder_parameters", "1.0.0",
+                registered=True, available=builder_available,
+            ),
+        ),
+    )
+    completed = ()
+    if not definition_paths:
+        completed = ("model-recipe-definition",)
+    if not definition_paths and not builder_paths:
+        completed = ("model-recipe-definition", "builder-parameter-readiness")
+    state = RunStageState(
+        project_id=project_id,
+        project_run_id=project_run_id,
+        target_id=target_id,
+        completed_step_ids=completed,
+        global_blockers=tuple(blockers),
+    )
+    return {"workflow_plan": WorkflowPlan(steps, goal_step_ids=("builder-parameter-readiness",)),
+            "run_stage_state": state}
+
+
 def _evaluate_typed_next_step_policy(
     adapter: Callable[..., Any], *, planner_result: Mapping[str, Any],
     planning_input: Mapping[str, Any], profile: Mapping[str, Any] | None,
@@ -1204,10 +1296,14 @@ def _process_text_run(
                 "blockers": [],
                 "policy": "PLANNER_READY_WITH_NO_PENDING_DECISIONS_OR_GAPS",
             }
-        elif information_gap_policy_adapter is None and workflow_plan_adapter is None:
+        elif (
+            information_gap_policy_adapter is None
+            and workflow_plan_adapter is None
+            and str(request_mode or "NEXT_STEP").upper() != "NEXT_STEP"
+        ):
             blockers.append({
-                "code": "NEXT_STEP_WORKFLOW_PLAN_UNAVAILABLE",
-                "message": "The #284 policy engine is installed, but this Project Run has no WorkflowPlan/RunStageState adapter; refusing to turn unsorted Planner gaps into questions.",
+                "code": "FULL_WORKFLOW_PLAN_ADAPTER_REQUIRED",
+                "message": "FULL_WORKFLOW requires an explicit complete WorkflowPlan/RunStageState adapter; the default intake graph intentionally covers only the current ModelRecipe and Builder-parameter gates.",
             })
         else:
             try:
@@ -1223,8 +1319,11 @@ def _process_text_run(
                 if information_gap_policy_adapter is not None:
                     information_gap_policy_result = _call_with_supported_kwargs(information_gap_policy_adapter, policy_kwargs)
                 else:
+                    selected_workflow_plan_adapter = (
+                        workflow_plan_adapter or _default_text_workflow_plan_adapter
+                    )
                     information_gap_policy_result = _evaluate_typed_next_step_policy(
-                        workflow_plan_adapter,
+                        selected_workflow_plan_adapter,
                         planner_result=policy_kwargs["planner_result"],
                         planning_input=policy_kwargs["planning_input"],
                         profile=policy_kwargs["profile"],
