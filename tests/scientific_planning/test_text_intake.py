@@ -1122,7 +1122,10 @@ def test_default_next_step_splits_model_recipe_inputs_from_builder_parameters(tm
                     "field_path": "model_recipe.construction_steps.parameters.random_seed",
                 },
             ],
-            "implementation_gaps": [],
+            "implementation_gaps": [{
+                "code": "MODEL_BUILDER_NOT_INTEGRATED",
+                "field_path": "model_recipe.plugin_id",
+            }],
             "owner_decision_requirements": [],
             "decision_proposals": [],
         },
@@ -1138,6 +1141,9 @@ def test_default_next_step_splits_model_recipe_inputs_from_builder_parameters(tm
     ]
     assert policy["deferred_planner_evidence_gaps"][0]["field_path"] == (
         "model_recipe.construction_steps.parameters.random_seed"
+    )
+    assert policy["deferred_planner_implementation_gaps"][0]["code"] == (
+        "MODEL_BUILDER_NOT_INTEGRATED"
     )
     assert result["no_builder_invoked"] is True
     assert result["no_artifact_registered"] is True
