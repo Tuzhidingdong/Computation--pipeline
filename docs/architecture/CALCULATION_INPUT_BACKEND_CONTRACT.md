@@ -102,8 +102,8 @@ HPC, or submit a scheduler job.
 
 ## Relationship to Issue #245
 
-`calculation_input_from_user_supplied_handoff()` is a read-only adapter for the current
-#245 case handoff. It re-resolves the package-relative deck path, rejects symlink
+`validate_user_supplied_handoff()` is the read-only validation entry point for the current
+#245 case handoff. It projects the package-relative deck into the neutral contract, verifies the deck SHA, and runs the selected backend parser/linter on the same file. It rejects symlink
 traversal, verifies the exact deck SHA-256 and maps its Run/case/Artifact lineage.
 It deliberately requires the caller to choose `input_backend_id` and `format_id`
 separately from the existing handoff `backend_id` (the execution/HPC adapter). It
