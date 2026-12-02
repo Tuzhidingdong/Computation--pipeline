@@ -30,7 +30,8 @@
             "experiment",
             "database",
             "other",
-            "owner_intake"
+            "owner_intake",
+            "project_profile"
           ]
         },
         "source_uri": {
@@ -1191,7 +1192,8 @@
                         "APPROVED_POLICY",
                         "ARTIFACT_METADATA",
                         "STRUCTURE_REFERENCE",
-                        "OPERATION_DEFAULT"
+                        "OPERATION_DEFAULT",
+                        "PROJECT_PROFILE"
                       ]
                     },
                     "evidence_ids": {
