@@ -2086,6 +2086,7 @@ def build_real_cp2k_input_linter(
                 "status": "passed", "exit_code": 0, "cp2k_version": str(cp2k_version),
                 "tool_name": "chem-scitoolkit.cp2k.validate_cp2k_input+target-CP2K---check",
                 "tool_version": str(cst.chem_scitoolkit_version or "unknown"),
+                "tool_version_source": str(cst.chem_scitoolkit_version_source or "unavailable"),
                 "executable_sha256": linter_executable_sha,
                 "remote_cp2k_version_evidence": remote_identity["remote_version_evidence"],
                 "cp2k_executable_path": remote_identity["cp2k_executable_path"],

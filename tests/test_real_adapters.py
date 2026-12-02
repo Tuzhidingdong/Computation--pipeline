@@ -2,6 +2,8 @@ import hashlib
 import json
 import tempfile
 import unittest
+from importlib.metadata import PackageNotFoundError
+from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -431,6 +433,74 @@ class CSTRealAdapterTests(unittest.TestCase):
         def build_finite_system(self, **arguments):
             self.arguments = arguments
             return "&GLOBAL\\n  RUN_TYPE ENERGY\\n&END GLOBAL\\n"
+
+    def test_source_module_version_is_used_when_distribution_metadata_is_missing(self):
+        source_module = SimpleNamespace(__version__="0.1.0")
+        with (
+            patch(
+                "pipeline_contracts.real_adapters.importlib.metadata.version",
+                side_effect=PackageNotFoundError("chem-scitoolkit"),
+            ),
+            patch.dict("sys.modules", {"my_sci_toolkit": source_module}),
+        ):
+            adapter = RealCSTAdapter(
+                builder_cls=self.FakeBuilder,
+                workflows=SimpleNamespace(),
+                style=SimpleNamespace(),
+            )
+
+        self.assertEqual(adapter.chem_scitoolkit_version, "0.1.0")
+        self.assertEqual(adapter.chem_scitoolkit_version_source, "module.__version__")
+
+    def test_distribution_metadata_remains_the_preferred_version_source(self):
+        source_module = SimpleNamespace(__version__="0.1.0")
+        with (
+            patch(
+                "pipeline_contracts.real_adapters.importlib.metadata.version",
+                return_value="9.8.7",
+            ),
+            patch.dict("sys.modules", {"my_sci_toolkit": source_module}),
+        ):
+            adapter = RealCSTAdapter(
+                builder_cls=self.FakeBuilder,
+                workflows=SimpleNamespace(),
+                style=SimpleNamespace(),
+            )
+
+        self.assertEqual(adapter.chem_scitoolkit_version, "9.8.7")
+        self.assertEqual(adapter.chem_scitoolkit_version_source, "distribution_metadata")
+
+    def test_missing_or_invalid_source_module_version_remains_unknown(self):
+        for source_module in (
+            SimpleNamespace(),
+            SimpleNamespace(__version__=""),
+            SimpleNamespace(__version__="not a version"),
+        ):
+            with self.subTest(source_module=source_module):
+                with (
+                    patch(
+                        "pipeline_contracts.real_adapters.importlib.metadata.version",
+                        side_effect=PackageNotFoundError("chem-scitoolkit"),
+                    ),
+                    patch.dict("sys.modules", {"my_sci_toolkit": source_module}),
+                ):
+                    adapter = RealCSTAdapter(
+                        builder_cls=self.FakeBuilder,
+                        workflows=SimpleNamespace(),
+                        style=SimpleNamespace(),
+                    )
+                self.assertEqual(adapter.chem_scitoolkit_version, "unknown")
+                self.assertEqual(adapter.chem_scitoolkit_version_source, "unavailable")
+
+    def test_explicit_chem_scitoolkit_version_override_is_preserved(self):
+        adapter = RealCSTAdapter(
+            builder_cls=self.FakeBuilder,
+            workflows=SimpleNamespace(),
+            style=SimpleNamespace(),
+            chem_scitoolkit_version="synthetic-test-double",
+        )
+        self.assertEqual(adapter.chem_scitoolkit_version, "synthetic-test-double")
+        self.assertEqual(adapter.chem_scitoolkit_version_source, "explicit_override")
 
     def test_real_cst_adapter_calls_the_finite_system_builder(self):
         adapter = RealCSTAdapter(
