@@ -567,6 +567,14 @@ class ProjectLifecycle:
             or str(decision.get("subject") or "") != str(item.get("field_path") or "")
             or decision.get("status") != "APPROVED_BY_USER"
             or str(decision.get("target_id") or "") != str(item.get("target_id") or "")
+            or (
+                decision.get("project_id") is not None
+                and str(decision.get("project_id")) != str(record.get("project_id") or "")
+            )
+            or (
+                decision.get("project_run_id") is not None
+                and str(decision.get("project_run_id")) != str(item.get("project_run_id") or "")
+            )
             or str(decision.get("owner_identity") or "") != str(record.get("owner_identity") or "")
             or str(decision.get("owner_authority") or "") != str(record.get("owner_authority") or "")
             or str(decision.get("applicable_scope") or "") != expected_scope
