@@ -19,7 +19,7 @@
       "additionalProperties": false,
       "required": [
         "candidate_id", "provider_id", "model_id", "display_name", "capabilities",
-        "credential_profile_ref", "availability_status", "availability_checked_at",
+        "required_capabilities", "credential_profile_ref", "availability_status", "availability_checked_at",
         "availability_reason", "first_seen_at", "last_selected_at", "last_invoked_at",
         "last_success_at", "use_count", "is_default"
       ],
@@ -29,6 +29,11 @@
         "model_id": {"type": "string", "minLength": 1, "maxLength": 256},
         "display_name": {"type": "string", "minLength": 1, "maxLength": 256},
         "capabilities": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,63}$"}
+        },
+        "required_capabilities": {
           "type": "array",
           "uniqueItems": true,
           "items": {"type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,63}$"}
