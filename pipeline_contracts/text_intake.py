@@ -303,11 +303,18 @@ def _is_builder_stage_gap(row: Any) -> bool:
         return False
     field_path = str(row.get("field_path") or row.get("path") or "")
     code = str(row.get("code") or "").upper()
+    capability_identity = " ".join(
+        str(row.get(key) or "")
+        for key in ("operation_id", "capability_id", "plugin_id", "provider_id", "capability", "name")
+    ).upper()
     return (
         field_path == "model_recipe.plugin_id"
         or field_path.startswith("model_recipe.construction_steps")
         or "BUILDER" in code
         or "OPERATION" in code
+        or "BUILDER" in capability_identity
+        or "BUILDER" in field_path.upper()
+        or "OPERATION" in capability_identity
     )
 
 
@@ -356,9 +363,11 @@ def _default_text_workflow_plan_adapter(
             unmapped_rows.append(row)
 
     implementation_gaps = planner_result.get("implementation_gaps") or []
+    rejected_capabilities = planner_result.get("rejected_capabilities") or []
 
     builder_implementation_gaps = [row for row in implementation_gaps if _is_builder_stage_gap(row)]
-    builder_available = not bool(builder_implementation_gaps)
+    builder_rejected_capabilities = [row for row in rejected_capabilities if _is_builder_stage_gap(row)]
+    builder_available = not bool(builder_implementation_gaps or builder_rejected_capabilities)
     blockers = []
     if unmapped_rows:
         blockers.append(ExecutionBlocker(
