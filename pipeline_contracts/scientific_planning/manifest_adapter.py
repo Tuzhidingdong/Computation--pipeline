@@ -48,6 +48,7 @@ _KNOWN_MANIFEST_KEYS = {
     "diagnostics", "compilation_status", "source_document", "confirmations",
     "intake_source", "intake_decision_records", "confirmed_resolutions",
     "project_decision_records", "wp1_plan",
+    "secondary_evidence_target_bindings", "secondary_evidence_unresolved_claims",
 }
 
 
@@ -1054,6 +1055,38 @@ def adapt_manifest_for_scientific_planning(
                 })
                 _append_missing_evidence(unresolved, path, raw, ids, evidence_by_id)
 
+    # Secondary claim bindings retain missing support as an explicit blocker.
+    secondary_missing = manifest.get("secondary_evidence_unresolved_claims", [])
+    if secondary_missing is not None and not isinstance(secondary_missing, list):
+        unresolved.append({
+            "source_manifest_path": "secondary_evidence_unresolved_claims",
+            "raw_value": deepcopy(secondary_missing),
+            "reason": "Secondary Evidence unresolved-claim registry must be an array.",
+            "evidence_ids": [],
+        })
+    elif isinstance(secondary_missing, list):
+        for index, item in enumerate(secondary_missing):
+            if not isinstance(item, Mapping):
+                unresolved.append({
+                    "source_manifest_path": f"secondary_evidence_unresolved_claims[{index}]",
+                    "raw_value": deepcopy(item),
+                    "reason": "Malformed secondary Evidence unresolved-claim entry.",
+                    "evidence_ids": [],
+                })
+                continue
+            unresolved.append({
+                "source_manifest_path": (
+                    f"secondary_evidence[{item.get('source_id')}:"
+                    f"{item.get('target_id')}:{item.get('field_path')}]"
+                ),
+                "raw_value": deepcopy(dict(item)),
+                "reason": (
+                    "SOURCE_EVIDENCE_MISSING: no custody-verified parser locator in this "
+                    "Artifact contains the exact target claim value and target composition."
+                ),
+                "evidence_ids": [],
+            })
+
     # A Profile overlay is deliberately not confused with source-DOCX evidence.
     for key in ("profile_overlay", "profile_field_provenance", "profile_reconciliation"):
         raw = manifest.get(key)
@@ -1110,6 +1143,12 @@ def adapt_manifest_for_scientific_planning(
             "compilation_status": deepcopy(manifest.get("compilation_status")),
             "confirmations": deepcopy(manifest.get("confirmations")),
             "field_provenance": deepcopy(manifest.get("field_provenance")),
+            "secondary_evidence_target_bindings": deepcopy(
+                manifest.get("secondary_evidence_target_bindings", [])
+            ),
+            "secondary_evidence_unresolved_claims": deepcopy(
+                manifest.get("secondary_evidence_unresolved_claims", [])
+            ),
         },
         "scientific_goals": groups["scientific_goals"],
         "systems": groups["systems"],
