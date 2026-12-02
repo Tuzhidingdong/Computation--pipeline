@@ -88,7 +88,10 @@ Builder output directory as its custody root. The #263 implementation calls the 
 registered Builder once, writes the exact original bytes and complete versioned custody
 Mapping envelopes, independently validates them, and calls the registrar exactly once.
 ProjectPipeline consumes the Builder's returned ObjectRef and confirms the same
-registry record/path/bytes before downstream candidate processing. No second structure
+registry record/path/bytes before downstream candidate processing. Before invoking the
+Builder it also requires the ModelRecipe's Project ID, Run ID and target ID to exactly
+match the active Run Manifest and current immutable one-target Selection; a mismatch
+blocks before Builder invocation or Artifact registration. No second structure
 staging/copy or `register_derived_artifact` path is used.
 
 ## Verification
