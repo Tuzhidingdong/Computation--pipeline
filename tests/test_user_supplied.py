@@ -748,6 +748,44 @@ class UserSuppliedPackageTests(unittest.TestCase):
             self.assertTrue(any("no target-version" in item.lower()
                                 for case in report["cases"] for item in case["blockers"]))
 
+    def test_nonperiodic_deck_may_translate_geometry_into_a_different_execution_box(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, structure = self.make_source(root)
+            deck = source / "decks" / "M=2.inp"
+            text = deck.read_text(encoding="utf-8")
+            text = text.replace("A 10.0 0.0 0.0", "A 30.0 0.0 0.0")
+            text = text.replace("B 0.0 10.0 0.0", "B 0.0 30.0 0.0")
+            text = text.replace("C 0.0 0.0 10.0", "C 0.0 0.0 30.0")
+            text = text.replace("Cu 5.0 5.0 5.0", "Cu 15.0 15.0 15.0")
+            deck.write_text(text, encoding="utf-8")
+            package = UserSuppliedPackage.import_package(
+                source, structure_file=structure, input_files=[deck],
+                store_root=root / "packages", project_id="nonperiodic-translation",
+                run_id="translation-run", imported_by="tester",
+            )
+            report = package.validate(
+                cp2k_version="2025.2", linter=self.fake_linter,
+                execution_target={"backend":"ucas","resources":{"profile":"fixture-small"}},
+                structure_target_id="translated-target",
+            )
+            self.assertEqual(report["status"], "READY_FOR_USER_CONFIRMATION")
+            comparison = report["cases"][0]["structure_comparison"]
+            self.assertEqual(comparison["coordinate_relation"], "RIGID_TRANSLATION")
+            self.assertEqual(comparison["translation_angstrom"], [10.0, 10.0, 10.0])
+            self.assertEqual(comparison["cell_relation"], "DIFFERENT_NONPERIODIC_EXECUTION_BOX")
+            authorization = package.confirm_execution(
+                report,
+                runtime_config={
+                    "execution":{"backend":"ucas","resources":{"profile":"fixture-small"}},
+                    "hpc_backends":{"ucas":{"enabled":True}},
+                    "resource_profiles":{"fixture-small":{"nodes":1}},
+                },
+                actor="tester",
+                confirm_exact_package=True,
+            )
+            self.assertEqual(authorization["execution_binding"]["structure_target_id"],"translated-target")
+
     def test_preview_not_for_execution_decks_cannot_be_authorized(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
