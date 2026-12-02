@@ -33,6 +33,11 @@
           "uniqueItems": true,
           "items": {"type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,63}$"}
         },
+        "required_capabilities": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,63}$"}
+        },
         "credential_profile_ref": {"type": "string", "minLength": 1, "maxLength": 256},
         "availability_status": {"enum": ["AVAILABLE", "UNAVAILABLE"]},
         "availability_checked_at": {"type": "string", "format": "date-time"},
