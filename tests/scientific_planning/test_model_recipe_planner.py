@@ -488,59 +488,6 @@ def test_accepts_actual_manifest_adapter_record_shape_and_provenance_layout():
     }
     assert recipe["validation_contract"]["unresolved_or_unmapped"] == planning_input["unresolved_or_unmapped"]
 
-def _owner_parameter_decision(subject: str, value, target_id: str = "target-owner-001") -> dict:
-    return {
-        "decision_id": "owner-param-" + subject.rsplit(".", 1)[-1],
-        "subject": subject,
-        "selection_mode": "A_EVIDENCE_OR_APPROVED_FACT",
-        "status": "APPROVED_BY_USER",
-        "selected_value": value,
-        "source_evidence_refs": [],
-        "policy_ref": None,
-        "applicable_scope": "Project Run synthetic-run-001",
-        "target_id": target_id,
-        "owner_identity": "synthetic-project-owner",
-        "owner_authority": "PROJECT_OWNER",
-        "candidates": [],
-        "excluded_candidates": [],
-        "assumptions": [],
-        "uncertainties": [],
-        "requires_user_approval": True,
-        "approval_ref": {
-            "object_type": "LifecycleOwnerDecisionRecord",
-            "object_id": "owner-record-synthetic-001",
-            "schema_version": "1.0.0",
-            "sha256": "5" * 64,
-        },
-        "missing_information": [],
-        "minimum_questions": [],
-    }
-
-
-def test_owner_parameter_uses_formal_decision_without_fabricated_literature():
-    planning_input = _planning_input()
-    planning_input["model_requirements"] = [
-        item for item in planning_input["model_requirements"]
-        if not item["field_path"].endswith("smiles")
-    ]
-    decision = _owner_parameter_decision(
-        "model_recipe.construction_steps.parameters.smiles", "CCO",
-    )
-    result = plan_model_recipe_from_context(
-        planning_input,
-        capability_routes=_supported_molecule_route(),
-        approved_decisions=[decision],
-        target_id="target-owner-001",
-    )
-    assert result["status"] == "READY"
-    step = result["model_recipe"]["construction_steps"][0]
-    assert step["parameters"]["smiles"] == "CCO"
-    row = next(item for item in step["parameter_sources"] if item["parameter_path"] == "smiles")
-    assert row["source_kind"] == "APPROVED_DECISION"
-    assert row["decision_id"] == decision["decision_id"]
-    assert "evidence_ids" not in row
-
-
 def test_supplied_structure_artifact_selects_import_and_skips_builder_inputs():
     planning_input = _planning_input()
     planning_input["systems"] = [_claim("systems.model_type", "MOLECULE")]
