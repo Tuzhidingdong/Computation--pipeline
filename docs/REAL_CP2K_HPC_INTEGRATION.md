@@ -58,6 +58,16 @@ Configure only the UCAS block:
 
 The adapter does not add a custom -F SSH config for UCAS; it uses the pre-existing hpc alias as required by that Skill.
 
+### Required execution-script integration rule (all HPC Skills)
+
+The HPC adapter must use the selected Skill's documented, versioned **complete job-script preparation contract**. A Skill may provide a complete script template plus a strict declared placeholder schema, or a Skill-owned renderer/prepare operation. Pipeline may bind only the declared task values; it must not assemble a new backend-specific shell body from partial fragments or recreate module initialization, launcher, scheduler directives, privacy rules or job-record behavior.
+
+A privacy-header fragment is only a fragment. It is not a runnable Slurm template. If a Skill exposes only a partial header and no complete template/renderer, Pipeline preflight must stop with an explicit missing-capability blocker rather than synthesizing a fallback script. The prepared script must retain the Skill's shebang, shell semantics, module initialization order, environment setup, launch command, job-name/log/work-directory privacy rules and umask behavior. Validate interpreter line, declared placeholders, required directives and shell syntax before staging/submission.
+
+For BeiLong specifically, the repository's full CP2K Slurm examples are examples of complete scripts, while `.agents/skills/bscc-a-hpc-workflow/templates/slurm-privacy-header.sbatch` is only a privacy-header fragment. The Pipeline must not confuse the latter with a complete script. The Skill also documents that site Modules initialization may reference an unset optional variable; do not enable nounset before sourcing that initializer. These conventions must be obtained from the installed Skill, not copied as hardcoded cluster settings into Pipeline.
+
+The current adapter's fragment-plus-Pipeline-body assembly is provisional and does not satisfy this rule yet. Generic implementation and tests are tracked in [Issue #295](https://github.com/Tuzhidingdong/Computation--pipeline/issues/295). The current GEO_OPT submission incident is tracked in [Issue #225](https://github.com/Tuzhidingdong/Computation--pipeline/issues/225).
+
 ### BeiLong_HPC
 
 Configure only the BeiLong block:
