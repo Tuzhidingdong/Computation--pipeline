@@ -781,13 +781,19 @@ def structure_operation_descriptors(model_type: str | None = None) -> list[dict[
             "CLUSTER": "finite metal cluster",
         }
         route_key = aliases.get(upper, key)
+        if route_key not in routes:
+            normalized_keys = {
+                str(candidate).upper().replace("-", "_").replace(" ", "_"): candidate
+                for candidate in routes
+            }
+            route_key = normalized_keys.get(upper, route_key)
         route = routes.get(route_key)
         route_values = [route] if isinstance(route, Mapping) else []
         if route_key == "finite metal cluster":
             target_family = "FINITE_CLUSTER"
         elif route_key == "coordination complex / fragment workflow":
             target_family = "COORDINATION_COMPLEX"
-        elif upper in {"MOLECULE", "CONFORMER", "CRYSTAL", "SURFACE", "SLAB", "ADSORPTION", "INTERFACE", "EXPLICIT_SOLVENT", "TRANSITION_STATE_PATH"}:
+        elif isinstance(route, Mapping):
             target_family = upper
         else:
             target_family = None
@@ -868,12 +874,25 @@ def get_model_plugin_route(model_type: str) -> dict[str, Any]:
     }
     route_key = aliases.get(normalized, token)
     if route_key not in routes:
+        normalized_keys = {
+            str(candidate).upper().replace("-", "_").replace(" ", "_"): candidate
+            for candidate in routes
+        }
+        route_key = normalized_keys.get(normalized, route_key)
+    if route_key not in routes:
         return {
             "model_type": token,
             "status": "UNSUPPORTED",
             "reason": f"No registered structure capability for model type {token!r}",
         }
-    return {"model_type": normalized, **routes[route_key]}
+    route = routes[route_key]
+    if not isinstance(route, Mapping):
+        return {
+            "model_type": token,
+            "status": "IMPLEMENTATION_GAP",
+            "reason": f"Registered structure capability for model type {token!r} is malformed.",
+        }
+    return {"model_type": normalized, **route}
 
 
 def load_structure_model(
