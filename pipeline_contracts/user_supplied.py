@@ -486,6 +486,19 @@ class UserSuppliedWorkflowPlan:
             "scientific_question": self.scientific_question, "metadata": dict(self.metadata),
         }
 
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> "UserSuppliedWorkflowPlan":
+        if value.get("schema_version") != SCHEMA_VERSION or value.get("source_kind") != SOURCE_KIND:
+            raise UserSuppliedPackageError("persisted workflow plan is not a supported USER_SUPPLIED snapshot")
+        return cls(
+            plan_id=str(value["plan_id"]), project_root=str(value["project_root"]),
+            structure=dict(value.get("structure") or {}), method=dict(value.get("method") or {}),
+            calculations=tuple(dict(x) for x in value.get("calculations", [])),
+            execution=dict(value.get("execution") or {}), analysis=dict(value.get("analysis") or {}),
+            scientific_question=str(value.get("scientific_question") or ""),
+            metadata=dict(value.get("metadata") or {}),
+        )
+
     @property
     def sha256(self) -> str:
         return canonical_sha256(self.as_dict())
