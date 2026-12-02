@@ -183,7 +183,7 @@ Both are Draft/unmerged dependencies as of this branch's current integration poi
 
 The first adapter mapping is intentionally explicit: RUN_TYPE GEO_OPT maps to the existing cp2k.geo_opt executor and RUN_TYPE ENERGY maps to cp2k.energy. Other CP2K run types are parsed and reported but remain blocked until an existing execution adapter is deliberately registered. The package importer does not rewrite unsupported input to a different operation.
 
-All decks in one package must share the same exact dependency closure for this initial adapter contract. Decks with different basis/potential/include closure are reported but cannot be batched into one adapter run yet. No deck is ranked, selected or discarded automatically.
+Each deck retains its own exact dependency closure, including its own include, coordinate, BASIS and POTENTIAL files. Different cases may use different dependency paths and file hashes; each Workflow task stages and verifies only that case's confirmed dependency closure while sharing the canonical structure ObjectRef. No deck is ranked, selected or discarded automatically.
 
 ## Tests and limitations
 
