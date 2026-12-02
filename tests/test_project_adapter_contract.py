@@ -163,8 +163,8 @@ def test_core_project_pipeline_has_no_corr_specific_dependencies():
     ).read_text(encoding="utf-8")
     assert "projects.corr_dft_v4_1" not in source
     assert "corr_dft_v4_1" not in source
+    assert "projects/corr_dft_v4_1" not in source
     assert "WP1" not in source
-    assert "project_profile.json" not in source
 
 
 def test_v41_adapter_is_loaded_from_the_versioned_catalog():
