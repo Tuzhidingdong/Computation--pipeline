@@ -620,6 +620,16 @@ class UserSuppliedWorkflowPlan:
         return canonical_sha256(self.as_dict())
 
 
+@dataclass(frozen=True)
+class UserSuppliedArtifactRegistration:
+    """Canonical registered structure ObjectRef plus separately registered input files."""
+
+    file_artifact_ids: Mapping[str, str]
+    structure_object_ref: Mapping[str, str]
+    structure_locator: Mapping[str, Any]
+    structure_provenance: Mapping[str, Any]
+
+
 class UserSuppliedPackage:
     """Import, verify, confirm and compile an immutable set of user-authored CP2K inputs."""
 
@@ -799,10 +809,16 @@ class UserSuppliedPackage:
         cp2k_version: str,
         linter: Callable[[Path, Sequence[Path], str], Mapping[str, Any]] | None = None,
         execution_target: Mapping[str, Any] | None = None,
+        structure_target_id: str | None = None,
     ) -> dict[str, Any]:
         self._validate_manifest()
         if not cp2k_version.strip():
             raise UserSuppliedPackageError("target CP2K version must be explicit")
+        if structure_target_id is not None and (
+            not isinstance(structure_target_id, str)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", structure_target_id)
+        ):
+            raise UserSuppliedPackageError("structure_target_id must be a safe non-empty Run target identifier")
         root = self.package_path
         structure_path = _contained_file(root, self.manifest["structure_path"])
         structure = _read_atoms(structure_path)
@@ -952,6 +968,7 @@ class UserSuppliedPackage:
                           "fingerprint": structure_fingerprint, "atom_count": len(structure["symbols"]),
                           "elements": sorted(set(structure["symbols"])), "pbc": structure["pbc"]},
             "target_cp2k_version": cp2k_version,
+            "structure_target_id": structure_target_id,
             "execution_target": resolved_target,
             "cases": case_reports,
             "status": "READY_FOR_USER_CONFIRMATION" if ready else "BLOCKED",
@@ -1001,6 +1018,9 @@ class UserSuppliedPackage:
             raise UserSuppliedPackageError("validation report structure PBC is inconsistent")
         if not str(report.get("target_cp2k_version") or "").strip():
             raise UserSuppliedPackageError("validation report target CP2K version is missing")
+        target_id = report.get("structure_target_id")
+        if not isinstance(target_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", target_id):
+            raise UserSuppliedPackageError("validation report must bind a safe StructureArtifact target_id")
         target = dict(report.get("execution_target") or {})
         if target.get("backend") not in {"ucas", "beilong"} or not (target.get("resources") or {}).get("profile"):
             raise UserSuppliedPackageError("validation report backend/resource target is incomplete")
@@ -1109,6 +1129,7 @@ class UserSuppliedPackage:
             "project_id": self.manifest["project_id"], "run_id": self.manifest["run_id"],
             "package_digest": self.package_digest, "validation_report_digest": report["report_digest"],
             "structure_sha256": report["structure"]["sha256"],
+            "structure_target_id": report["structure_target_id"],
             "cases": [{"case_id": x["case_id"], "deck_sha256": x["deck_sha256"],
                        "dependency_sha256": sorted(y["sha256"] for y in x.get("dependencies", []))}
                       for x in report["cases"]],
@@ -1206,8 +1227,12 @@ class UserSuppliedPackage:
         current_cases = [{"case_id": x["case_id"], "deck_sha256": x["deck_sha256"],
                           "dependency_sha256": sorted(y["sha256"] for y in x.get("dependencies", []))}
                          for x in report.get("cases", [])]
-        if binding.get("cases") != current_cases or binding.get("structure_sha256") != report["structure"]["sha256"]:
-            raise UserSuppliedPackageError("execution authorization no longer matches the exact structure/deck/dependency bytes")
+        if (
+            binding.get("cases") != current_cases
+            or binding.get("structure_sha256") != report["structure"]["sha256"]
+            or binding.get("structure_target_id") != report.get("structure_target_id")
+        ):
+            raise UserSuppliedPackageError("execution authorization no longer matches the exact structure/deck/dependency bytes and Run target")
         self._validate_manifest()
 
     def register_package_artifacts(
@@ -1215,12 +1240,17 @@ class UserSuppliedPackage:
         *,
         data_analysis_api: Any,
         data_analysis_project_root: str | Path,
-    ) -> dict[str, str]:
-        """Register every supplied file as an original Data_analysis input Artifact.
+        structure_registrar: Any,
+        structure_handoff: Mapping[str, Any],
+        structure_target_id: str,
+    ) -> UserSuppliedArtifactRegistration:
+        """Register the supplied StructureArtifact through #256 and other files through Data_analysis.
 
-        Relationships between structure, decks and dependencies stay explicit in the
-        immutable USER_SUPPLIED manifest, per-case validation report and Workflow
-        handoff. No user-authored file is mislabeled as a Pipeline-derived Artifact.
+        The structure is never registered by a second, package-local bridge. The
+        canonical StructureArtifact registrar owns StructureArtifact custody,
+        scope checks, original-byte registration, ObjectRef creation and read-back.
+        CP2K decks and dependency files remain ordinary original Data_analysis
+        inputs and keep their package-relative identities here.
         """
         root = Path(data_analysis_project_root).expanduser().resolve(strict=True)
         register_inputs = getattr(data_analysis_api, "register_inputs", None)
@@ -1230,23 +1260,124 @@ class UserSuppliedPackage:
             raise UserSuppliedPackageError(
                 "Data_analysis public register_inputs, Artifact resolver and record reader are required"
             )
+        if not callable(getattr(structure_registrar, "register_with_provenance", None)):
+            raise UserSuppliedPackageError(
+                "the canonical #256 StructureDataAnalysisArtifactRegistrar is required; "
+                "a direct/parallel structure Artifact registration is not accepted"
+            )
+        if not isinstance(structure_handoff, Mapping):
+            raise UserSuppliedPackageError("validated StructureArtifact, report and Run/target binding are required")
+        structure_artifact = structure_handoff.get("artifact")
+        structure_report = structure_handoff.get("validation_report")
+        structure_binding = structure_handoff.get("binding")
+        if not all(isinstance(x, Mapping) for x in (structure_artifact, structure_report, structure_binding)):
+            raise UserSuppliedPackageError("StructureArtifact handoff is missing its artifact/report/binding record")
+        expected_structure_path = str(self.manifest["structure_path"])
+        expected_structure = _contained_file(self.package_path, expected_structure_path)
+        expected_sha = str(next(
+            item["sha256"] for item in self.manifest["files"]
+            if item["path"] == expected_structure_path
+        )).lower()
+        if (
+            structure_artifact.get("source_type") != "USER_SUPPLIED"
+            or structure_artifact.get("project_id") != self.manifest["project_id"]
+            or structure_artifact.get("project_run_id") != self.manifest["run_id"]
+            or structure_artifact.get("target_id") != structure_target_id
+            or structure_artifact.get("sha256") != expected_sha
+            or structure_report.get("artifact_sha256") != expected_sha
+            or sha256_file(expected_structure).lower() != expected_sha
+        ):
+            raise UserSuppliedPackageError(
+                "canonical StructureArtifact does not identify the exact package structure and Project/Run/target"
+            )
 
-        artifact_ids: dict[str, str] = {}
+        bridge = structure_registrar.register_with_provenance(
+            structure_artifact, structure_report, structure_binding,
+        )
+        if not isinstance(bridge, Mapping):
+            raise UserSuppliedPackageError("canonical StructureArtifact bridge returned no registration result")
+        object_ref = dict(bridge.get("object_ref") or {})
+        if (
+            set(object_ref) != {"object_type", "object_id", "schema_version", "sha256"}
+            or object_ref.get("object_type") != "DataAnalysisArtifact"
+            or not str(object_ref.get("object_id") or "").strip()
+            or not str(object_ref.get("schema_version") or "").strip()
+            or str(object_ref.get("sha256") or "").lower() != expected_sha
+        ):
+            raise UserSuppliedPackageError(
+                "StructureArtifact bridge did not return the canonical four-field DataAnalysisArtifact ObjectRef"
+            )
+        provenance = dict(bridge.get("provenance") or {})
+        locator = dict(bridge.get("locator") or {})
+        expected_scope = {
+            "project_id": self.manifest["project_id"],
+            "project_run_id": self.manifest["run_id"],
+            "target_id": structure_target_id,
+        }
+        if (
+            any(provenance.get(key) != value for key, value in expected_scope.items())
+            or provenance.get("source_type") != "USER_SUPPLIED"
+            or provenance.get("source_sha256") != expected_sha
+            or provenance.get("structure_artifact_id") != structure_artifact.get("artifact_id")
+            or locator.get("source_system") != "Data_analysis"
+            or str(Path(str(locator.get("data_analysis_project_root") or "")).resolve()) != str(root)
+        ):
+            raise UserSuppliedPackageError(
+                "canonical StructureArtifact ObjectRef locator/provenance differs from the confirmed package scope"
+            )
+
+        # Independently check the canonical ObjectRef against Data_analysis records;
+        # the #256 registrar also performs this check before returning the reference.
+        structure_id = str(object_ref["object_id"])
+        structure_record = record_reader(str(root), structure_id)
+        structure_registered = Path(resolver(str(root), structure_id)).resolve(strict=True)
+        marker = str(structure_record.get("received_from") or "")
+        marker_prefix = "pipeline-structure-artifact-bridge/1:"
+        if not marker.startswith(marker_prefix):
+            raise UserSuppliedPackageError("registered structure Artifact is missing canonical #256 bridge provenance")
+        try:
+            marker_payload = json.loads(marker[len(marker_prefix):])
+        except json.JSONDecodeError as exc:
+            raise UserSuppliedPackageError("registered structure Artifact has malformed #256 bridge provenance") from exc
+        if (
+            structure_record.get("artifact_id") != structure_id
+            or structure_record.get("schema_version") != object_ref["schema_version"]
+            or structure_record.get("custody_class") != "original_as_received"
+            or structure_record.get("source_class") != "other"
+            or structure_record.get("sha256") != expected_sha
+            or marker_payload != {
+                "project_id": expected_scope["project_id"],
+                "project_run_id": expected_scope["project_run_id"],
+                "target_id": expected_scope["target_id"],
+                "source_type": "USER_SUPPLIED",
+                "source_sha256": expected_sha,
+                "derived_structure_sha256": provenance.get("derived_structure_sha256"),
+                "structure_fingerprint_sha256": provenance.get("structure_fingerprint_sha256"),
+            }
+            or not structure_registered.is_file()
+            or structure_registered.stat().st_size != int(structure_artifact.get("size_bytes", -1))
+            or sha256_file(structure_registered).lower() != expected_sha
+        ):
+            raise UserSuppliedPackageError("Data_analysis canonical structure ObjectRef failed independent read-back")
+        if Path(str(locator.get("resolved_path") or "")).resolve(strict=True) != structure_registered:
+            raise UserSuppliedPackageError("StructureArtifact bridge locator differs from Data_analysis resolver read-back")
+
+        file_artifact_ids: dict[str, str] = {}
         for entry in self.manifest["files"]:
             relative = str(entry["path"])
+            if relative == expected_structure_path:
+                continue
             path = _contained_file(self.package_path, relative)
-            source_class = "author_processed" if relative in {
-                self.manifest["structure_path"], *self.manifest["input_decks"],
-            } else "other"
             receipt = register_inputs(
                 str(root), str(path),
-                source_class=source_class,
+                source_class="other",
                 received_from=f"USER_SUPPLIED package {self.package_path.name}: {relative}",
             )
             if (
                 not isinstance(receipt, Mapping)
                 or receipt.get("failures")
                 or len(receipt.get("artifact_ids") or []) != 1
+                or int(receipt.get("registered_count", 0)) != 1
             ):
                 raise UserSuppliedPackageError(
                     f"Data_analysis did not register exactly one original Artifact for {relative}"
@@ -1254,25 +1385,30 @@ class UserSuppliedPackage:
             artifact_id = str(receipt["artifact_ids"][0])
             record = record_reader(str(root), artifact_id)
             registered = Path(resolver(str(root), artifact_id)).resolve(strict=True)
-            expected_sha = str(entry["sha256"]).lower()
+            file_sha = str(entry["sha256"]).lower()
             if (
                 record.get("artifact_id") != artifact_id
                 or record.get("custody_class") != "original_as_received"
-                or record.get("source_class") != source_class
-                or record.get("sha256") != expected_sha
+                or record.get("source_class") != "other"
+                or record.get("sha256") != file_sha
                 or record.get("received_from") != f"USER_SUPPLIED package {self.package_path.name}: {relative}"
-                or sha256_file(registered).lower() != expected_sha
+                or sha256_file(registered).lower() != file_sha
                 or registered.stat().st_size != int(entry["size_bytes"])
             ):
                 raise UserSuppliedPackageError(
                     f"Data_analysis original Artifact custody/SHA/size mismatch: {relative}"
                 )
-            artifact_ids[relative] = artifact_id
+            file_artifact_ids[relative] = artifact_id
 
-        expected_paths = {str(item["path"]) for item in self.manifest["files"]}
-        if set(artifact_ids) != expected_paths:
-            raise UserSuppliedPackageError("Data_analysis Artifact registration is incomplete for the immutable package")
-        return artifact_ids
+        expected_paths = {str(item["path"]) for item in self.manifest["files"]} - {expected_structure_path}
+        if set(file_artifact_ids) != expected_paths:
+            raise UserSuppliedPackageError("Data_analysis Artifact registration is incomplete for the CP2K decks/dependencies")
+        return UserSuppliedArtifactRegistration(
+            file_artifact_ids=file_artifact_ids,
+            structure_object_ref=object_ref,
+            structure_locator=locator,
+            structure_provenance=provenance,
+        )
 
     def build_workflow(
         self,
@@ -1281,14 +1417,27 @@ class UserSuppliedPackage:
         *,
         runtime_config: Mapping[str, Any],
         project_root: str | Path,
-        artifact_ids: Mapping[str, str],
+        artifact_registration: UserSuppliedArtifactRegistration,
     ) -> tuple[UserSuppliedWorkflowPlan, list[dict[str, Any]]]:
         self.verify_execution_authorization(authorization, runtime_config=runtime_config, report=report)
         if report.get("status") != "READY_FOR_USER_CONFIRMATION":
             raise UserSuppliedPackageError("package is not technically ready for execution")
-        structure_artifact_id = str(artifact_ids.get(self.manifest["structure_path"]) or "")
-        if not structure_artifact_id:
-            raise UserSuppliedPackageError("registered structure Artifact ID is required")
+        if not isinstance(artifact_registration, UserSuppliedArtifactRegistration):
+            raise UserSuppliedPackageError("canonical USER_SUPPLIED Artifact registration result is required")
+        file_artifact_ids = dict(artifact_registration.file_artifact_ids)
+        structure_object_ref = dict(artifact_registration.structure_object_ref)
+        structure_provenance = dict(artifact_registration.structure_provenance)
+        structure_locator = dict(artifact_registration.structure_locator)
+        structure_artifact_id = str(structure_object_ref.get("object_id") or "")
+        if (
+            structure_object_ref.get("object_type") != "DataAnalysisArtifact"
+            or not structure_artifact_id
+            or str(structure_object_ref.get("sha256") or "").lower() != str(report["structure"]["sha256"]).lower()
+            or structure_provenance.get("project_id") != self.manifest["project_id"]
+            or structure_provenance.get("project_run_id") != self.manifest["run_id"]
+            or structure_provenance.get("target_id") != report.get("structure_target_id")
+        ):
+            raise UserSuppliedPackageError("canonical StructureArtifact ObjectRef does not match the validated user package/target")
         execution = dict(runtime_config.get("execution") or {})
         resources = dict(execution.get("resources") or {})
         backend = str(execution.get("backend") or "")
@@ -1316,7 +1465,7 @@ class UserSuppliedPackage:
         for case in decks:
             case_id = str(case["case_id"])
             op = str(case["workflow_operation"])
-            deck_artifact_id = str(artifact_ids.get(case["deck_path"]) or "")
+            deck_artifact_id = str(file_artifact_ids.get(case["deck_path"]) or "")
             if not deck_artifact_id:
                 raise UserSuppliedPackageError(f"registered CP2K input Artifact ID is missing: {case['deck_path']}")
             outputs = {"cp2k_output": "cp2k.out", "slurm_stdout": "slurm-JOB_ID.out", "slurm_stderr": "slurm-JOB_ID.err"}
@@ -1328,7 +1477,7 @@ class UserSuppliedPackage:
             })
             dependency_artifacts = []
             for dependency in case.get("dependencies", []):
-                dependency_artifact_id = str(artifact_ids.get(dependency["path"]) or "")
+                dependency_artifact_id = str(file_artifact_ids.get(dependency["path"]) or "")
                 if not dependency_artifact_id:
                     raise UserSuppliedPackageError(f"registered dependency Artifact ID is missing: {dependency['path']}")
                 dependency_artifacts.append({**dict(dependency), "artifact_id": dependency_artifact_id})
@@ -1338,7 +1487,11 @@ class UserSuppliedPackage:
                 "package_digest": self.package_digest, "project_id": self.manifest["project_id"],
                 "project_run_id": self.manifest["run_id"], "case_id": case_id,
                 "structure_path": self.manifest["structure_path"], "structure_sha256": report["structure"]["sha256"],
+                "structure_target_id": report["structure_target_id"],
                 "structure_artifact_id": structure_artifact_id,
+                "structure_object_ref": structure_object_ref,
+                "structure_locator": structure_locator,
+                "structure_provenance": structure_provenance,
                 "deck_path": case["deck_path"], "deck_sha256": case["deck_sha256"],
                 "deck_artifact_id": deck_artifact_id,
                 "dependencies": dependency_artifacts,
@@ -1355,7 +1508,8 @@ class UserSuppliedPackage:
             task_id = case_id + "-" + canonical_sha256({"package": self.package_digest, "case": case_id})[:12]
             tasks.append({
                 "task_id": task_id, "stage_id": case_id, "operation": op, "dependencies": [],
-                "input": {"artifact_id": structure_artifact_id, "sha256": report["structure"]["sha256"]},
+                "input": {"artifact_id": structure_artifact_id, "sha256": report["structure"]["sha256"],
+                          "object_ref": structure_object_ref},
                 "parameters": {"source_kind": SOURCE_KIND, "package_digest": self.package_digest,
                                "deck_sha256": case["deck_sha256"], "run_type": case["run_type"],
                                "multiplicity": case.get("multiplicity"), "charge": case.get("charge"),
@@ -1369,17 +1523,21 @@ class UserSuppliedPackage:
             })
         plan = UserSuppliedWorkflowPlan(
             plan_id=self.package_path.name, project_root=str(Path(project_root).expanduser().resolve()),
-            structure={"artifact_id": structure_artifact_id, "path": self.manifest["structure_path"]},
+            structure={"artifact_id": structure_artifact_id, "path": self.manifest["structure_path"],
+                       "sha256": report["structure"]["sha256"], "object_ref": structure_object_ref},
             method=method, calculations=tuple(calculation_stages),
             execution={"backend": backend, "resources": resources},
             analysis={"reader_id": "cp2k-output-tools"},
             scientific_question="User-supplied CP2K calculations; scientific interpretation is not assessed by import or execution authorization.",
             metadata={"source_kind": SOURCE_KIND, "package_digest": self.package_digest,
+                      "structure_target_id": report["structure_target_id"],
+                      "structure_object_ref": structure_object_ref,
+                      "structure_provenance": structure_provenance,
                       "package_path": str(self.package_path),
                       "authorization_digest": authorization["authorization_digest"],
                       "dependencies": [
-                          {"role": "basis", "path": str(self.package_path / basis["path"]), "sha256": basis["sha256"], "artifact_id": artifact_ids.get(basis["path"])},
-                          {"role": "potential", "path": str(self.package_path / potential["path"]), "sha256": potential["sha256"], "artifact_id": artifact_ids.get(potential["path"])},
+                          {"role": "basis", "path": str(self.package_path / basis["path"]), "sha256": basis["sha256"], "artifact_id": file_artifact_ids.get(basis["path"])},
+                          {"role": "potential", "path": str(self.package_path / potential["path"]), "sha256": potential["sha256"], "artifact_id": file_artifact_ids.get(potential["path"])},
                       ]},
         )
         return plan, tasks
