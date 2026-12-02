@@ -1241,13 +1241,22 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
         expected_task_id = str(case["case_id"]) + "-" + canonical_sha256(
             {"package": package.package_digest, "case": str(case["case_id"])}
         )[:12]
+        object_ref = dict(value.get("structure_object_ref") or {})
+        task_input = dict(task.get("input") or {})
+        provenance = dict(value.get("structure_provenance") or {})
+        locator = dict(value.get("structure_locator") or {})
+        structure_id = str(object_ref.get("object_id") or "")
         if (
             str(task.get("task_id")) != expected_task_id
             or str(task.get("stage_id")) != str(case["case_id"])
             or str(task.get("operation")) != str(case.get("workflow_operation"))
             or task.get("execution_input_mode") != "USER_SUPPLIED"
-            or str((task.get("input") or {}).get("artifact_id")) != str(value.get("structure_artifact_id"))
-            or str((task.get("input") or {}).get("sha256")) != str(value.get("structure_sha256"))
+            or str(task_input.get("artifact_id")) != structure_id
+            or str(task_input.get("sha256")) != str(value.get("structure_sha256"))
+            or dict(task_input.get("object_ref") or {}) != object_ref
+            or set(object_ref) != {"object_type", "object_id", "schema_version", "sha256"}
+            or object_ref.get("object_type") != "DataAnalysisArtifact"
+            or object_ref.get("sha256") != value.get("structure_sha256")
             or str(task.get("tool_version")) != str(report.get("target_cp2k_version"))
             or str(task.get("backend")) != str(value.get("backend_id"))
             or (task.get("resources") or {}).get("profile") != value.get("resource_profile")
@@ -1255,7 +1264,7 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
             or str(parameters.get("charge")) != str(case.get("charge"))
             or dict(parameters.get("key_parameters") or {}) != dict(case.get("key_parameters") or {})
         ):
-            raise RealWorkflowUnavailable("persisted Workflow task identity/parameters differ from the confirmed USER_SUPPLIED case")
+            raise RealWorkflowUnavailable("persisted Workflow task identity/parameters or canonical Structure ObjectRef differ from the confirmed USER_SUPPLIED case")
         if case.get("run_type") != parameters.get("run_type"):
             raise RealWorkflowUnavailable("USER_SUPPLIED RUN_TYPE differs from the confirmed deck")
         if case.get("status") != "READY_FOR_USER_CONFIRMATION":
@@ -1269,38 +1278,81 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
         deck_path = package.package_path.joinpath(*Path(deck_rel).parts).resolve(strict=True)
         if sha256_file(structure_path) != value.get("structure_sha256") or sha256_file(deck_path) != value.get("deck_sha256"):
             raise RealWorkflowUnavailable("USER_SUPPLIED structure or deck bytes changed after confirmation")
+        if (
+            str(value.get("structure_target_id") or "") != str(report.get("structure_target_id") or "")
+            or provenance.get("project_id") != package.manifest["project_id"]
+            or provenance.get("project_run_id") != package.manifest["run_id"]
+            or provenance.get("target_id") != report.get("structure_target_id")
+            or provenance.get("source_type") != "USER_SUPPLIED"
+            or provenance.get("source_sha256") != report["structure"]["sha256"]
+            or provenance.get("structure_artifact_id") != str(value.get("structure_source_artifact_id") or "")
+            or provenance.get("validation_report_sha256") != str(value.get("structure_validation_report_sha256") or "")
+            or provenance.get("binding_sha256") != str(value.get("structure_binding_sha256") or "")
+        ):
+            raise RealWorkflowUnavailable("canonical StructureArtifact provenance does not match the exact package Project/Run/target and bytes")
 
-        structure_id = str(value.get("structure_artifact_id") or "")
         deck_id = str(value.get("deck_artifact_id") or "")
         if not structure_id or not deck_id:
-            raise RealWorkflowUnavailable("USER_SUPPLIED structure and deck must have official Data_analysis Artifact IDs")
-        structure_artifact_path = Path(self.da.resolve_artifact_path(ArtifactRef(artifact_id=structure_id, sha256=value["structure_sha256"], source_system="Data_analysis"))).resolve(strict=True)
-        deck_artifact_path = Path(self.da.resolve_artifact_path(ArtifactRef(artifact_id=deck_id, sha256=value["deck_sha256"], format_id="cp2k_input", source_system="Data_analysis"))).resolve(strict=True)
-        structure_ref = ArtifactRef(artifact_id=structure_id, sha256=value["structure_sha256"], uri=structure_artifact_path.as_uri(), source_system="Data_analysis")
-        deck_ref = ArtifactRef(artifact_id=deck_id, sha256=value["deck_sha256"], format_id="cp2k_input", uri=deck_artifact_path.as_uri(), source_system="Data_analysis")
+            raise RealWorkflowUnavailable("USER_SUPPLIED canonical structure ObjectRef and deck require official Data_analysis Artifact IDs")
+        structure_artifact_path = Path(self.da.resolve_artifact_path(
+            ArtifactRef(artifact_id=structure_id, sha256=value["structure_sha256"], source_system="Data_analysis")
+        )).resolve(strict=True)
+        deck_artifact_path = Path(self.da.resolve_artifact_path(
+            ArtifactRef(artifact_id=deck_id, sha256=value["deck_sha256"], format_id="cp2k_input", source_system="Data_analysis")
+        )).resolve(strict=True)
+        structure_ref = ArtifactRef(
+            artifact_id=structure_id, sha256=value["structure_sha256"],
+            uri=structure_artifact_path.as_uri(), source_system="Data_analysis",
+        )
+        deck_ref = ArtifactRef(
+            artifact_id=deck_id, sha256=value["deck_sha256"],
+            format_id="cp2k_input", uri=deck_artifact_path.as_uri(), source_system="Data_analysis",
+        )
         read_record = getattr(self.da_api, "read_artifact_record", None)
-        if callable(read_record):
-            deck_record = read_record(str(self.da_project_root), deck_id)
-            if (
-                deck_record.get("custody_class") != "original_as_received"
-                or deck_record.get("source_class") != "author_processed"
-                or deck_record.get("received_from") != f"USER_SUPPLIED package {package.package_path.name}: {deck_rel}"
-                or deck_record.get("format_id") != "cp2k_input"
-                or deck_record.get("sha256") != value["deck_sha256"]
-            ):
-                raise RealWorkflowUnavailable("USER_SUPPLIED deck original-custody/source-class/format/SHA differs from authorized package")
-            structure_record = read_record(str(self.da_project_root), structure_id)
-            if (
-                structure_record.get("custody_class") != "original_as_received"
-                or structure_record.get("source_class") != "author_processed"
-                or structure_record.get("received_from") != f"USER_SUPPLIED package {package.package_path.name}: {structure_rel}"
-                or structure_record.get("sha256") != value["structure_sha256"]
-            ):
-                raise RealWorkflowUnavailable("USER_SUPPLIED structure original-custody/SHA differs from authorized package")
-        else:
+        if not callable(read_record):
             raise RealWorkflowUnavailable("Data_analysis Artifact record reader is required for USER_SUPPLIED lineage validation")
-        if _sha(Path(structure_artifact_path)) != value["structure_sha256"] or _sha(Path(deck_artifact_path)) != value["deck_sha256"]:
-            raise RealWorkflowUnavailable("Data_analysis structure/deck Artifact bytes differ from the confirmed user files")
+        deck_record = read_record(str(self.da_project_root), deck_id)
+        if (
+            deck_record.get("custody_class") != "original_as_received"
+            or deck_record.get("source_class") != "other"
+            or deck_record.get("received_from") != f"USER_SUPPLIED package {package.package_path.name}: {deck_rel}"
+            or deck_record.get("format_id") != "cp2k_input"
+            or deck_record.get("sha256") != value["deck_sha256"]
+        ):
+            raise RealWorkflowUnavailable("USER_SUPPLIED deck original-custody/source-class/format/SHA differs from authorized package")
+        structure_record = read_record(str(self.da_project_root), structure_id)
+        marker = str(structure_record.get("received_from") or "")
+        marker_prefix = "pipeline-structure-artifact-bridge/1:"
+        if not marker.startswith(marker_prefix):
+            raise RealWorkflowUnavailable("USER_SUPPLIED structure Artifact is not registered through the canonical #256 bridge")
+        try:
+            marker_payload = json.loads(marker[len(marker_prefix):])
+        except json.JSONDecodeError as exc:
+            raise RealWorkflowUnavailable("canonical StructureArtifact bridge provenance marker is invalid") from exc
+        expected_marker_payload = {
+            "project_id": package.manifest["project_id"],
+            "project_run_id": package.manifest["run_id"],
+            "target_id": report["structure_target_id"],
+            "source_type": "USER_SUPPLIED",
+            "source_sha256": value["structure_sha256"],
+            "derived_structure_sha256": provenance.get("derived_structure_sha256"),
+            "structure_fingerprint_sha256": provenance.get("structure_fingerprint_sha256"),
+        }
+        if (
+            structure_record.get("artifact_id") != structure_id
+            or structure_record.get("schema_version") != object_ref.get("schema_version")
+            or structure_record.get("custody_class") != "original_as_received"
+            or structure_record.get("source_class") != "other"
+            or structure_record.get("sha256") != value["structure_sha256"]
+            or marker_payload != expected_marker_payload
+        ):
+            raise RealWorkflowUnavailable("canonical StructureArtifact ObjectRef custody/provenance does not match its bridge handoff")
+        if (
+            _sha(Path(structure_artifact_path)) != value["structure_sha256"]
+            or _sha(Path(deck_artifact_path)) != value["deck_sha256"]
+            or Path(locator.get("resolved_path") or "").resolve(strict=True) != Path(structure_artifact_path)
+        ):
+            raise RealWorkflowUnavailable("Data_analysis structure/deck Artifact bytes or canonical locator differ from the confirmed user files")
 
         dependencies = []
         case_deps = {str(item["path"]): item for item in case.get("dependencies", [])}
@@ -1320,7 +1372,7 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
                 raise RealWorkflowUnavailable(f"USER_SUPPLIED dependency bytes changed: {relative}")
             reference = ArtifactRef(artifact_id=artifact_id, sha256=dependency["sha256"], source_system="Data_analysis")
             registered = Path(self.da.resolve_artifact_path(reference)).resolve(strict=True)
-            dependency_record = read_record(str(self.da_project_root), artifact_id) if callable(read_record) else {}
+            dependency_record = read_record(str(self.da_project_root), artifact_id)
             if (dependency_record.get("custody_class") != "original_as_received"
                     or dependency_record.get("source_class") != "other"
                     or dependency_record.get("received_from") != f"USER_SUPPLIED package {package.package_path.name}: {relative}"
