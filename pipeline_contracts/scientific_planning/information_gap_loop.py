@@ -879,7 +879,12 @@ class ScientificInformationGapLoop:
         unresolved_decisions = bool(result.get("decision_proposals"))
         remaining_implementation = _sequence(result.get("implementation_gaps"))
         remaining_gaps = _sequence(result.get("evidence_gaps"))
-        if not remaining_gaps and not remaining_implementation and not unresolved_owner and not unresolved_decisions:
+        planner_status = str(result.get("status") or "").upper()
+        can_promote = planner_status in {"BLOCKED", "IMPLEMENTATION_GAP", "READY"}
+        if (
+            can_promote and not remaining_gaps and not remaining_implementation
+            and not unresolved_owner and not unresolved_decisions
+        ):
             recipe["status"] = "READY_FOR_REVIEW"
             result["status"] = "READY"
         else:
