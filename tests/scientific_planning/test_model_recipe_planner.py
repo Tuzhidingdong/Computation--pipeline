@@ -513,6 +513,37 @@ def test_supplied_structure_artifact_selects_import_and_skips_builder_inputs():
     }
 
 
+def test_custom_model_family_resolves_from_registered_plugin_route(monkeypatch):
+    from pipeline_contracts.model_plugins.structure import adapters
+    from pipeline_contracts.scientific_planning.model_recipe_planner import _normalise_model_type
+
+    route = {
+        "status": "SUPPORTED",
+        "plugin_id": "custom_atomistic_plugin",
+        "entrypoint": "build_custom_atomistic_model",
+        "builder_operation_id": "build_custom_atomistic_model",
+        "parameter_fields": ["custom_parameter"],
+        "required_parameters": ["custom_parameter"],
+        "operations": [{
+            "capability_id": "custom_atomistic_plugin.structure",
+            "capability_version": "1.0.0",
+            "operation_id": "build_custom_atomistic_model",
+            "operation_version": "1.0.0",
+            "operation_type": "structure_construction",
+            "provider_id": "custom_atomistic_plugin",
+            "model_families": ["CUSTOM_ATOMISTIC_MODEL"],
+        }],
+    }
+    monkeypatch.setattr(adapters, "plugin_routes", lambda: {
+        "custom_atomistic_model": route,
+    })
+
+    assert adapters.get_model_plugin_route("CUSTOM_ATOMISTIC_MODEL")["plugin_id"] == "custom_atomistic_plugin"
+    assert _normalise_model_type("CUSTOM_ATOMISTIC_MODEL") == "CUSTOM_ATOMISTIC_MODEL"
+    descriptors = adapters.structure_operation_descriptors("CUSTOM_ATOMISTIC_MODEL")
+    assert [item["operation_id"] for item in descriptors] == ["build_custom_atomistic_model"]
+
+
 def test_custom_registered_model_family_is_accepted_without_planner_allowlist():
     planning_input = _planning_input()
     planning_input["systems"] = [
