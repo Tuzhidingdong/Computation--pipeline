@@ -1,0 +1,122 @@
+"""Versioned registry separating model-neutral importers from scoped Builders."""
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+import platform as platform_module
+from typing import Any, Mapping, Sequence
+
+
+_SCHEMA = Path(__file__).with_name("structure_plugin_capability.schema.json")
+_DESCRIPTORS = Path(__file__).with_name("plugin_capabilities")
+
+
+def _validate(row: Mapping[str, Any]) -> dict[str, Any]:
+    try:
+        import jsonschema
+    except ImportError as exc:
+        raise RuntimeError("jsonschema is required for Structure plugin capability validation") from exc
+    schema = json.loads(_SCHEMA.read_text(encoding="utf-8"))
+    jsonschema.Draft202012Validator.check_schema(schema)
+    jsonschema.Draft202012Validator.check_schema(row.get("parameter_schema", {}))
+    errors = sorted(jsonschema.Draft202012Validator(schema).iter_errors(dict(row)),
+                    key=lambda error: (list(error.absolute_path), error.message))
+    if errors:
+        details = "; ".join(
+            f"{'/'.join(map(str, error.absolute_path)) or '<root>'}: {error.message}"
+            for error in errors[:6]
+        )
+        raise ValueError(f"invalid Structure plugin capability: {details}")
+    return copy.deepcopy(dict(row))
+
+
+def _host_platform() -> str:
+    value = platform_module.system().casefold()
+    return {"windows": "win32", "linux": "linux", "darwin": "darwin"}.get(value, value)
+
+
+class StructurePluginRegistry:
+    """Read versioned plugin declarations; never substitutes an unverified Builder."""
+
+    def __init__(self, descriptor_dir: str | Path | None = None) -> None:
+        self.descriptor_dir = Path(descriptor_dir) if descriptor_dir else _DESCRIPTORS
+
+    def descriptors(self, plugin_type: str | None = None) -> list[dict[str, Any]]:
+        rows = []
+        if not self.descriptor_dir.is_dir():
+            return rows
+        for path in sorted(self.descriptor_dir.glob("*.json")):
+            row = _validate(json.loads(path.read_text(encoding="utf-8")))
+            if plugin_type is None or row["plugin_type"] == plugin_type:
+                rows.append(row)
+        return rows
+
+    def importer_for(self, structure_format: str, *, platform: str | None = None) -> dict[str, Any]:
+        fmt = str(structure_format or "").strip().casefold()
+        host = platform or _host_platform()
+        rows = [row for row in self.descriptors("IMPORTER")
+                if fmt in row["supported_formats"] and host in row["platforms"]
+                and row["execution_status"] == "AVAILABLE"]
+        if len(rows) != 1:
+            raise LookupError(f"no unique available Structure importer for {fmt!r} on {host!r}")
+        return rows[0]
+
+    def query_builders(
+        self, model_type: str, *, elements: Sequence[str], composition: Mapping[str, int],
+        geometry: str, parameters: Mapping[str, Any], platform: str | None = None,
+    ) -> dict[str, list[dict[str, Any]]]:
+        if not isinstance(model_type, str) or not model_type.strip():
+            raise ValueError("model_type must be explicit")
+        if not isinstance(elements, Sequence) or isinstance(elements, (str, bytes)) or not elements:
+            raise ValueError("elements must be a non-empty sequence")
+        if not isinstance(composition, Mapping) or not composition:
+            raise ValueError("composition must be explicit")
+        if any(isinstance(v, bool) or not isinstance(v, int) or v < 1 for v in composition.values()):
+            raise ValueError("composition counts must be positive integers")
+        if not isinstance(parameters, Mapping):
+            raise TypeError("Builder parameters must be a mapping")
+        try:
+            import jsonschema
+        except ImportError as exc:
+            raise RuntimeError("jsonschema is required for Builder resolution") from exc
+        host = platform or _host_platform()
+        wanted_elements = set(elements)
+        wanted_composition = dict(composition)
+        selected, rejected = [], []
+        for row in self.descriptors("BUILDER"):
+            reasons = []
+            if model_type not in row["model_types"]:
+                reasons.append("model type outside declared Builder scope")
+            if not wanted_elements.issubset(set(row["supported_elements"])):
+                reasons.append("elements outside declared Builder scope")
+            if wanted_composition not in row["supported_compositions"]:
+                reasons.append("composition outside declared supported set")
+            if geometry not in row["geometry_types"]:
+                reasons.append("geometry outside declared Builder scope")
+            if host not in row["platforms"]:
+                reasons.append(f"platform {host!r} not declared")
+            errors = list(jsonschema.Draft202012Validator(row["parameter_schema"]).iter_errors(dict(parameters)))
+            if errors:
+                reasons.append("parameters do not satisfy plugin schema")
+            if row["applicability_status"] != "VERIFIED_FOR_SCOPE":
+                reasons.append("Builder applicability not verified")
+            if row["execution_status"] != "AVAILABLE":
+                reasons.append("Builder not available")
+            if reasons:
+                rejected.append({"plugin_id": row["plugin_id"], "reason": "; ".join(reasons)})
+            else:
+                selected.append(row)
+        return {"selected": selected, "rejected": rejected}
+
+    def resolve_builder(self, model_type: str, **kwargs: Any) -> dict[str, Any]:
+        result = self.query_builders(model_type, **kwargs)
+        if len(result["selected"]) != 1:
+            raise LookupError("no unique applicable Structure Builder: " + "; ".join(
+                row["reason"] for row in result["rejected"]
+            ))
+        return result["selected"][0]
+
+
+STRUCTURE_PLUGIN_REGISTRY = StructurePluginRegistry()
+__all__ = ["StructurePluginRegistry", "STRUCTURE_PLUGIN_REGISTRY"]

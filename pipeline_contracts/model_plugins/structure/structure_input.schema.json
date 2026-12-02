@@ -1,0 +1,19 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "title":"StructureInput 1.0.0",
+  "type":"object",
+  "required":["schema_version","source_type","source_path","project_id","project_run_id","target_id"],
+  "properties":{
+    "schema_version":{"const":"structure_input/1.0.0"},
+    "source_type":{"const":"USER_SUPPLIED"},
+    "source_path":{"type":"string","minLength":1},
+    "original_filename":{"type":"string","minLength":1},
+    "format":{"enum":["xyz","extxyz","cif","poscar"]},
+    "expected_sha256":{"type":"string","pattern":"^[0-9a-fA-F]{64}$"},
+    "project_id":{"type":"string","minLength":1},
+    "project_run_id":{"type":"string","minLength":1},
+    "target_id":{"type":"string","minLength":1},
+    "imported_by":{"type":["string","null"]}
+  },
+  "additionalProperties":false
+}
