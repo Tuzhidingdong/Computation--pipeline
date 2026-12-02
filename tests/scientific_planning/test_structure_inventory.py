@@ -1201,7 +1201,7 @@ def test_secondary_document_claim_bindings_attach_only_to_the_exact_target_and_b
         candidate_set=candidate_set,
         selected_candidate_id=candidate_set["geometry_candidates"][0]["candidate_id"],
         expected_candidate_set_sha256=candidate_set["candidate_set_sha256"],
-        candidate_set_path="structure_candidate_sets/supported.json",
+        candidate_set_path=f"structure_candidate_sets/{candidate_set['candidate_set_id']}.json",
     )
     assert selected["candidate_selection_status"] == "SELECTED"
 
@@ -1233,7 +1233,7 @@ def test_secondary_document_claim_bindings_attach_only_to_the_exact_target_and_b
             candidate_set=forged,
             selected_candidate_id=forged["geometry_candidates"][0]["candidate_id"],
             expected_candidate_set_sha256=forged_sha,
-            candidate_set_path="structure_candidate_sets/forged.json",
+            candidate_set_path=f"structure_candidate_sets/{forged['candidate_set_id']}.json",
         )
 
 
