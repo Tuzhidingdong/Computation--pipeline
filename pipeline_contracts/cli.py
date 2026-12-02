@@ -401,6 +401,8 @@ def main(argv=None):
     p.add_argument("--package",required=True); p.add_argument("--runtime-config",required=True)
     p.add_argument("--backend",choices=["ucas","beilong"],required=True)
     p.add_argument("--resource-profile",required=True); p.add_argument("--cp2k-version",required=True)
+    p.add_argument("--structure-target-id",required=True,
+                   help="exact Project Run target ID used for canonical StructureArtifact binding")
     p.add_argument("--output",required=True)
     p=user_sub.add_parser("confirm", help="persist explicit execution authorization for the exact validated package")
     p.add_argument("--package",required=True); p.add_argument("--report",required=True)
@@ -412,6 +414,8 @@ def main(argv=None):
     p.add_argument("--runtime-config",required=True); p.add_argument("--backend",choices=["ucas","beilong"],required=True)
     p.add_argument("--resource-profile",required=True); p.add_argument("--data-analysis-source-root",required=True)
     p.add_argument("--data-analysis-project-root",required=True); p.add_argument("--state-db")
+    p.add_argument("--structure-custody-root",required=True,
+                   help="separate immutable StructureArtifact custody root used by the #250/#256 intake bridge")
     p.add_argument("--authorize-submit",action="store_true",required=True,
                    help="explicitly authorize submission of the already confirmed exact USER_SUPPLIED package")
     p=user_sub.add_parser("resume", help="resume persisted USER_SUPPLIED jobs without duplicate submissions")
@@ -724,6 +728,7 @@ def main(argv=None):
             report = package.validate(
                 cp2k_version=args.cp2k_version, linter=linter,
                 execution_target=runtime["execution"],
+                structure_target_id=args.structure_target_id,
             )
             output = Path(args.output).expanduser().resolve()
             output.parent.mkdir(parents=True, exist_ok=True)
@@ -762,13 +767,44 @@ def main(argv=None):
                 report = json.loads(Path(args.report).expanduser().resolve(strict=True).read_text(encoding="utf-8"))
                 authorization = json.loads(Path(args.authorization).expanduser().resolve(strict=True).read_text(encoding="utf-8"))
                 package.verify_execution_authorization(authorization,runtime_config=runtime,report=report)
-                artifact_ids = package.register_package_artifacts(
+                try:
+                    from .model_plugins.structure.user_supplied_structure import intake_validate_and_bind_structure
+                    from .model_plugins.structure.data_analysis_artifact_bridge import make_structure_artifact_registrar
+                except ImportError as exc:
+                    raise ValueError(
+                        "USER_SUPPLIED execution requires the canonical StructureArtifact intake from PR #250 "
+                        "and DataAnalysisArtifact ObjectRef bridge from PR #258; no parallel structure Artifact "
+                        "registration fallback is permitted"
+                    ) from exc
+                structure_source = package.package_path / package.manifest["structure_path"]
+                structure_handoff = intake_validate_and_bind_structure(
+                    {
+                        "schema_version": "structure_input/1.0.0",
+                        "source_type": "USER_SUPPLIED",
+                        "source_path": str(structure_source),
+                        "original_filename": structure_source.name,
+                        "project_id": package.manifest["project_id"],
+                        "project_run_id": package.manifest["run_id"],
+                        "target_id": report["structure_target_id"],
+                        "imported_by": authorization.get("actor"),
+                    },
+                    custody_root=args.structure_custody_root,
+                )
+                structure_registrar = make_structure_artifact_registrar(
+                    custody_root=args.structure_custody_root,
                     data_analysis_api=integrations["data_analysis_api"],
                     data_analysis_project_root=workspace,
                 )
+                artifact_registration = package.register_package_artifacts(
+                    data_analysis_api=integrations["data_analysis_api"],
+                    data_analysis_project_root=workspace,
+                    structure_registrar=structure_registrar,
+                    structure_handoff=structure_handoff,
+                    structure_target_id=report["structure_target_id"],
+                )
                 plan, tasks = package.build_workflow(
                     report, authorization, runtime_config=runtime,
-                    project_root=workspace, artifact_ids=artifact_ids,
+                    project_root=workspace, artifact_registration=artifact_registration,
                 )
                 state_path = Path(args.state_db).expanduser().resolve() if args.state_db else workspace / ".pipeline" / "workflow.sqlite"
                 store = WorkflowStore(state_path)
@@ -786,6 +822,8 @@ def main(argv=None):
                             "state_db":str(state_path),"execution_mode":"real",
                             "source_kind":"USER_SUPPLIED","package_id":package.package_path.name,
                             "package_digest":package.package_digest,"independent_tasks":len(tasks),
+                            "structure_object_ref":dict(artifact_registration.structure_object_ref),
+                            "structure_provenance":dict(artifact_registration.structure_provenance),
                             "scientific_review":"NOT_ASSESSED","scientific_approval":"NOT_CLAIMED"})
                 return 0 if status in {"COMPLETED","SUBMITTED","RUNNING","INTERRUPTED_RECOVERY"} else 1
             state_path = Path(args.state_db).expanduser().resolve(strict=True)
