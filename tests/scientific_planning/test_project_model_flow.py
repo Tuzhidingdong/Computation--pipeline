@@ -1071,6 +1071,37 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
             self.assertTrue(Path(result["handoff_path"]).is_file())
             pipeline.close()
 
+    def test_user_supplied_structure_mismatched_target_fails_before_registration(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pipeline, run_id, _ = self._make_run(root)
+            _confirm_synthetic_scope_selection(pipeline, run_id)
+            source = root / "wrong-target.extxyz"
+            wrong_atoms = Atoms(
+                symbols=["Cu", "Cu"],
+                positions=[[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
+                cell=[12.0, 12.0, 12.0],
+                pbc=[False, False, False],
+            )
+            wrong_atoms.new_array("atom_id", np.asarray(["Cu1", "Cu2"], dtype=str))
+            write(str(source), wrong_atoms, format="extxyz")
+            api = _FakeDataAnalysis(root / "Data_analysis_project")
+            with patch(
+                "pipeline_contracts.scientific_planning.planning_orchestrator._load_required_model_flow_function"
+            ) as builder_loader:
+                with self.assertRaisesRegex(ValueError, "element composition"):
+                    pipeline.generate_models(
+                        run_id,
+                        {"user_supplied_structure": {"source_path": str(source), "format": "extxyz"}},
+                        data_analysis_api=api,
+                        preview_renderer=None,
+                        data_analysis_project_root=api.root,
+                    )
+                builder_loader.assert_not_called()
+            self.assertEqual(api.registrations, [])
+            self.assertEqual(api.intake_ids, [])
+            pipeline.close()
+
     def test_generate_models_blocks_cross_run_approval_before_adapters_builder_or_artifacts(self):
         from pipeline_contracts.scientific_planning.bundle import canonical_sha256
 
