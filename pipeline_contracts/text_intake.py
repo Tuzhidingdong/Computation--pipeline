@@ -1344,7 +1344,21 @@ def _process_text_run(
             or planner_result.get("rejected_capabilities")
         )
         planner_is_ready = planner_status in {"READY", "PLANNABLE_ONLY"}
-        if planner_is_ready and not planner_has_gaps:
+        normalized_request_mode = str(request_mode or "NEXT_STEP").upper()
+        if (
+            normalized_request_mode == "FULL_WORKFLOW"
+            and information_gap_policy_adapter is None
+            and workflow_plan_adapter is None
+        ):
+            blockers.append({
+                "code": "FULL_WORKFLOW_PLAN_ADAPTER_REQUIRED",
+                "message": "FULL_WORKFLOW requires an explicit complete WorkflowPlan/RunStageState adapter; the default intake graph intentionally covers only the current ModelRecipe and Builder-parameter gates.",
+            })
+        elif (
+            normalized_request_mode == "NEXT_STEP"
+            and planner_is_ready
+            and not planner_has_gaps
+        ):
             information_gap_policy_result = {
                 "status": "READY_TO_EXECUTE_NEXT_STEP",
                 "request_mode": request_mode,
@@ -1355,15 +1369,6 @@ def _process_text_run(
                 "blockers": [],
                 "policy": "PLANNER_READY_WITH_NO_PENDING_DECISIONS_OR_GAPS",
             }
-        elif (
-            information_gap_policy_adapter is None
-            and workflow_plan_adapter is None
-            and str(request_mode or "NEXT_STEP").upper() != "NEXT_STEP"
-        ):
-            blockers.append({
-                "code": "FULL_WORKFLOW_PLAN_ADAPTER_REQUIRED",
-                "message": "FULL_WORKFLOW requires an explicit complete WorkflowPlan/RunStageState adapter; the default intake graph intentionally covers only the current ModelRecipe and Builder-parameter gates.",
-            })
         else:
             try:
                 policy_kwargs = {
