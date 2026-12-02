@@ -1171,3 +1171,114 @@ def test_semantic_intent_keyword_is_additive_and_must_match_input_sidecar():
         item["code"] == "SEMANTIC_INTENT_PROVENANCE_MISMATCH"
         for item in result["evidence_gaps"]
     )
+
+
+def test_valid_typed_semantic_intent_sidecar_is_accepted_with_exact_input_evidence():
+    from pipeline_contracts.scientific_planning.semantic_intent_frontend import (
+        compile_semantic_intent,
+    )
+
+    planning_input = _planning_input()
+    evidence_ref = planning_input["evidence_refs"][0]
+    prompt = "Please plan from the supplied context."
+    quote = "plan from the supplied context"
+    proposal = {
+        "component_roles": [],
+        "source_facts": [{
+            "field_path": "structure.intent",
+            "raw_value": quote,
+            "evidence_quote": quote,
+            "evidence_ids": [evidence_ref["evidence_id"]],
+        }],
+        "interpretations": [{
+            "field_path": "target.role",
+            "candidate_value": "general planning role",
+            "rationale": "This remains an interpretation rather than a source fact.",
+            "evidence_ids": [evidence_ref["evidence_id"]],
+        }],
+        "constraints": [],
+        "declared_unknowns": [],
+        "unresolved_slots": [],
+    }
+    semantic_result = compile_semantic_intent(
+        [{"evidence_ref": evidence_ref, "excerpt": prompt}],
+        intent_request=prompt,
+        transport=lambda _request: proposal,
+    )
+    assert semantic_result["intent"] is not None, semantic_result
+    semantic_intent = semantic_result["intent"]
+    planning_input["semantic_intent"] = semantic_intent
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+        semantic_intent=semantic_intent,
+    )
+
+    assert result["status"] == "READY", result
+    assert result["semantic_intent"]["intent_id"] == semantic_intent["intent_id"]
+    assert result["semantic_intent"]["intent_sha256"] == semantic_intent["intent_sha256"]
+    assert result["provenance"]["semantic_intent_status"] == semantic_intent["status"]
+
+
+def test_text_intake_run_adapter_consumes_exact_information_gap_replan_envelope():
+    from pipeline_contracts.scientific_planning.user_answer_context import (
+        USER_ANSWER_CONTEXT_SCHEMA,
+        build_user_answer_context_for_run,
+    )
+
+    planning_input = _planning_input()
+    planning_input["model_requirements"] = [
+        _claim("model_requirements.smiles", "CCO"),
+    ]
+    record = _user_answer_record(planning_input, value=314159)
+
+    class Store:
+        def get_records(
+            self, *, project_id, project_run_id, target_id,
+            source_kind, field_paths=None, include_superseded=True,
+        ):
+            assert project_id == "synthetic-project"
+            assert project_run_id == "synthetic-run-001"
+            assert target_id == "target-1"
+            assert source_kind == "USER_ANSWER"
+            assert field_paths is None
+            assert include_superseded is True
+            return (record,)
+
+    information_gap_result = {
+        "schema_version": "information-gap-replan/v1",
+        "status": "READY",
+        "planning_input": deepcopy(planning_input),
+        "planning_input_sha256": canonical_sha256(planning_input),
+        "user_answer_context": [{
+            "record_id": record["record_id"],
+            "record_sha256": record["record_sha256"],
+            "source_kind": "USER_ANSWER",
+            "field_path": record["field_path"],
+            "original_answer": record["original_answer"],
+            "normalized_value": record["value"],
+            "unit": record["unit"],
+            "target_id": record["target_id"],
+            "dependencies": deepcopy(record["dependencies"]),
+        }],
+        "preserve_manifest_and_evidence_bytes": True,
+        "user_answers_are_not_evidence": True,
+        "user_answers_are_not_owner_approval": True,
+    }
+    context = build_user_answer_context_for_run(
+        project_id="synthetic-project",
+        project_run_id="synthetic-run-001",
+        target_id="target-1",
+        planning_input=planning_input,
+        planning_input_sha256=canonical_sha256(planning_input),
+        context_store=Store(),
+        information_gap_result=information_gap_result,
+    )
+
+    assert context["status"] == "READY"
+    assert context["schema"] == USER_ANSWER_CONTEXT_SCHEMA
+    assert context["schema_version"] == 1
+    assert context["records"][0]["record_id"] == record["record_id"]
+    assert context["records"][0]["trust_level"] == "UNVERIFIED"
+    assert context["records"][0]["created_by"] is None
