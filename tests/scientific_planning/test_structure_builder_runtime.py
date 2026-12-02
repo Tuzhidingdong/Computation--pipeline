@@ -365,3 +365,148 @@ def test_registrar_wrong_run_or_target_binding_fails_closed(tmp_path):
     )
     assert result["status"] == FAILED_VALIDATION
     assert result["diagnostics"][0]["code"] == "STRUCTURE_BUILDER_DISPATCH_FAILED"
+
+
+def test_real_cu13_plugin_is_invoked_only_through_its_exact_registered_scope(tmp_path):
+    from pipeline_contracts.scientific_planning.finite_cluster_candidates import (
+        enumerate_ase_cluster_candidates,
+        parse_source_formula_claim,
+    )
+    from pipeline_contracts.scientific_planning.structure_builder_runtime import (
+        invoke_registered_structure_builder,
+    )
+
+    formula_ref = {
+        "evidence_id": "ev-cu13-formula",
+        "source_type": "document",
+        "source_uri": "synthetic://issue255/cu13-formula",
+        "source_sha256": "a" * 64,
+        "locator": {"kind": "paragraph", "value": "paragraph=13"},
+    }
+    shape_ref = {
+        "evidence_id": "ev-cu13-shape",
+        "source_type": "document",
+        "source_uri": "synthetic://issue255/cu13-shape",
+        "source_sha256": "b" * 64,
+        "locator": {"kind": "paragraph", "value": "paragraph=14"},
+    }
+    parsed = parse_source_formula_claim({
+        "formula": "Cu13",
+        "scope": "cluster",
+        "evidence_ref": formula_ref,
+        "source_field": "cluster_formula",
+    })
+    assert parsed["status"] == "PARSED"
+    candidate_result = enumerate_ase_cluster_candidates(
+        parsed,
+        shape_constraint={"value": "icosahedron", "evidence_ref": shape_ref},
+    )
+    assert candidate_result["status"] == "CANDIDATES_READY_SHAPE_CONSTRAINED"
+    geometry_candidate_set = candidate_result["candidate_set"]
+    candidate = next(
+        row for row in geometry_candidate_set["geometry_candidates"]
+        if row["geometry_family"] == "icosahedron"
+    )
+    candidate_id = candidate["candidate_id"]
+
+    run_id = "synthetic-run-cu13-255"
+    target_id = "synthetic-target-cu13-255"
+    run_binding = {
+        "project_run_id": run_id,
+        "manifest": {
+            "manifest_id": "synthetic-manifest-cu13",
+            "sha256": "1" * 64,
+            "project_run_id": run_id,
+        },
+        "inventory": {
+            "inventory_id": "synthetic-inventory-cu13",
+            "sha256": "2" * 64,
+            "project_run_id": run_id,
+            "selected_target_id": target_id,
+        },
+        "selection": {
+            "selection_id": "synthetic-selection-cu13",
+            "sha256": "3" * 64,
+            "project_run_id": run_id,
+            "selected_target_id": target_id,
+            "selected_candidate_id": candidate_id,
+        },
+    }
+    center_ref = {
+        "evidence_id": "ev-cu13-center-distance",
+        "source_type": "document",
+        "source_uri": "synthetic://issue255/cu13-center-distance",
+        "source_sha256": "c" * 64,
+        "locator": {"kind": "table", "value": "table=3,row=7"},
+    }
+    edge_ref = {
+        "evidence_id": "ev-cu13-shell-distance",
+        "source_type": "document",
+        "source_uri": "synthetic://issue255/cu13-shell-distance",
+        "source_sha256": "d" * 64,
+        "locator": {"kind": "table", "value": "table=3,row=8"},
+    }
+    construction_parameters = {
+        "schema_version": "finite_cluster_cartesian_seed/1.0.0",
+        "geometry": "icosahedron",
+        "element": "Cu",
+        "coordinate_unit": "angstrom",
+        "number_of_shells": 2,
+        "center_shell_distance_angstrom": 2.322,
+        "shell_nearest_neighbor_distance_angstrom": 2.441,
+        "distance_tolerance_angstrom": 0.001,
+        "vacuum_padding_per_side_angstrom": 10.0,
+        "seed_status": "IDEALIZED_UNRELAXED_NOT_APPROVED",
+        "distance_evidence_refs": {
+            "center_shell_distance": center_ref,
+            "shell_nearest_neighbor_distance": edge_ref,
+        },
+    }
+    recipe = {
+        "schema_version": "1.0.0",
+        "recipe_id": "synthetic-cu13-model-recipe-255",
+        "model_type": "FINITE_CLUSTER",
+        "composition": {"Cu": 13},
+        "target_definition": {
+            "scientific_role": "Synthetic runtime integration regression only.",
+            "model_origin": "GENERATED",
+            "geometry_type": "icosahedron",
+        },
+        "model_family": "FINITE_CLUSTER",
+        "geometry_candidate_set": geometry_candidate_set,
+        "selected_candidate_id": candidate_id,
+        "project_run_binding": run_binding,
+        "construction_parameters": construction_parameters,
+        "source_evidence_refs": [formula_ref, shape_ref, center_ref, edge_ref],
+    }
+    descriptor = next(
+        row for row in STRUCTURE_PLUGIN_REGISTRY.descriptors("BUILDER")
+        if row["plugin_id"] == "cu13_icosahedron_cartesian_seed"
+    )
+    step_parameters = {
+        **construction_parameters,
+        "geometry_type": "icosahedron",
+    }
+    pin = make_builder_capability_ref(descriptor)
+    outcome = invoke_registered_structure_builder(
+        recipe,
+        {
+            "step_id": "build-cu13-from-registered-structure-plugin",
+            "parameters": step_parameters,
+            "builder_capability_ref": pin,
+        },
+        output_dir=tmp_path / "registered-cu13",
+        registry=STRUCTURE_PLUGIN_REGISTRY,
+    )
+
+    artifact = outcome["artifact"]
+    assert artifact.plugin_id == "cu13_icosahedron_cartesian_seed"
+    assert artifact.capability_id == "structure.builder.cu13_icosahedron_cartesian_seed"
+    assert artifact.capability_version == "1.0.0"
+    assert artifact.composition == (("Cu", 13),)
+    assert artifact.atom_count == 13
+    assert artifact.format_id == "extxyz"
+    assert hashlib.sha256(Path(artifact.path).read_bytes()).hexdigest() == artifact.sha256
+    assert outcome["validation_report"]["status"] == "PASS"
+    assert outcome["builder_result"]["provenance"]["project_run_id"] == run_id
+    assert outcome["builder_result"]["provenance"]["scientific_approval"] is False
