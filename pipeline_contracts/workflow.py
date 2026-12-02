@@ -117,6 +117,26 @@ class WorkflowStore:
 
 class WorkflowController:
     def __init__(self,store:WorkflowStore,adapter:WorkflowAdapter|None): self.store,self.adapter=store,adapter
+    def create_user_supplied(self, plan, tasks):
+        """Persist an already verified USER_SUPPLIED task set without compiling a generated Plan."""
+        if not getattr(plan, "metadata", {}).get("source_kind") == "USER_SUPPLIED":
+            raise ValueError("precompiled direct workflows require source_kind=USER_SUPPLIED")
+        if not tasks or any(task.get("execution_input_mode") != "USER_SUPPLIED" for task in tasks):
+            raise ValueError("every direct workflow task must carry execution_input_mode=USER_SUPPLIED")
+        identifiers = [str(task.get("task_id") or "") for task in tasks]
+        if any(not value for value in identifiers) or len(set(identifiers)) != len(identifiers):
+            raise ValueError("USER_SUPPLIED task IDs must be non-empty and unique")
+        mode=getattr(self.adapter,"execution_mode","real") if self.adapter else "real"
+        rid=self.store.create_run(plan,mode)
+        for task in tasks:
+            self.store.add_task(rid,task)
+        self.store.event(rid,None,"USER_SUPPLIED_WORKFLOW_CREATED",{
+            "plan_id": plan.plan_id, "plan_sha256": plan.sha256,
+            "source_kind": "USER_SUPPLIED", "task_ids": identifiers,
+            "scientific_review": "NOT_ASSESSED",
+        })
+        return rid
+
     def create(self,plan):
         plan.require_valid()
         mode=getattr(self.adapter,"execution_mode","real") if self.adapter else "real"
@@ -144,15 +164,22 @@ class WorkflowController:
         except (TypeError,json.JSONDecodeError): return {}
     @staticmethod
     def _execute(adapter,task,job,runtime,on_intent,on_job):
-        handoff = runtime.get("prepared_input_handoff")
-        if handoff is not None:
-            method = getattr(adapter, "execute_prepared", None)
+        user_handoff = task.get("user_supplied_input_handoff")
+        if user_handoff is not None:
+            method = getattr(adapter, "execute_user_supplied", None)
             if not callable(method):
-                raise RuntimeError("adapter cannot execute a persisted Prepared Input handoff")
-            positional = (task, handoff)
+                raise RuntimeError("adapter cannot execute a persisted USER_SUPPLIED input package")
+            positional = (task, user_handoff)
         else:
-            method = adapter.execute
-            positional = (task,)
+            handoff = runtime.get("prepared_input_handoff")
+            if handoff is not None:
+                method = getattr(adapter, "execute_prepared", None)
+                if not callable(method):
+                    raise RuntimeError("adapter cannot execute a persisted Prepared Input handoff")
+                positional = (task, handoff)
+            else:
+                method = adapter.execute
+                positional = (task,)
         try:
             params=inspect.signature(method).parameters
             accepts_kwargs=any(p.kind==inspect.Parameter.VAR_KEYWORD for p in params.values())
@@ -187,8 +214,16 @@ class WorkflowController:
                 if any(self.store.task(rid,d)["status"]!="COMPLETED" for d in deps):
                     self.store.update_task(rid,tid,"BLOCKED",error="Dependency has not completed."); continue
                 runtime=self._decode_runtime(row)
+                user_handoff = task.get("user_supplied_input_handoff")
                 handoff = runtime.get("prepared_input_handoff")
-                if handoff is not None:
+                if user_handoff is not None:
+                    user_preflight = getattr(self.adapter, "preflight_user_supplied", None)
+                    if not callable(user_preflight):
+                        preflight = {"ready": False, "status": "BLOCKED",
+                                     "reason": "adapter cannot consume a USER_SUPPLIED package"}
+                    else:
+                        preflight = user_preflight(task, user_handoff)
+                elif handoff is not None:
                     prepared_preflight = getattr(self.adapter, "preflight_prepared", None)
                     if not callable(prepared_preflight):
                         preflight = {"ready": False, "status": "BLOCKED",
@@ -231,7 +266,20 @@ class WorkflowController:
                         self.store.attempt_finish(rid,tid,aid,"FAILED_PERMANENT",result.job_id,result.diagnostics)
                         self.store.set_run_status(rid,"FAILED"); return "FAILED"
                     self.store.update_task(rid,tid,"POSTPROCESSING",job_id=result.job_id,result=payload,merge_result=True)
-                    if task["operation"]=="cp2k.geo_opt":
+                    if task.get("execution_input_mode") == "USER_SUPPLIED":
+                        # Each user-authored deck is a standalone calculation case.
+                        # Do not expand a GEO_OPT -> ENERGY DAG or create Data_analysis
+                        # scientific Evidence merely because the executable completed.
+                        self.store.update_task(rid,tid,"COMPLETED",result={
+                            **payload, "source_kind": "USER_SUPPLIED",
+                            "scientific_qc": "NOT_ASSESSED", "scientific_approval": "NOT_CLAIMED",
+                        },merge_result=True)
+                        self.store.event(rid,tid,"USER_SUPPLIED_CASE_COMPLETED",{
+                            "package_digest": task.get("parameters", {}).get("package_digest"),
+                            "deck_sha256": task.get("parameters", {}).get("deck_sha256"),
+                            "scientific_review": "NOT_ASSESSED",
+                        })
+                    elif task["operation"]=="cp2k.geo_opt":
                         if result.converged is not True:
                             self.store.update_task(rid,tid,"FAILED_PERMANENT",result=payload,error="GEO_OPT convergence gate failed; ENERGY not created.",merge_result=True)
                             self.store.attempt_finish(rid,tid,aid,"FAILED_PERMANENT",result.job_id,result.diagnostics)
