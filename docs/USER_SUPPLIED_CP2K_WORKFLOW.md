@@ -27,10 +27,10 @@ The import output returns the immutable package_path and package_digest. The --i
 ### 2. Validate against the actual target backend
 
 ~~~powershell
-python -m pipeline_contracts.cli user-supplied validate --package "D:\pipeline-data\user-supplied-packages\usp-<digest>" --runtime-config "D:\data-analysis\project\.pipeline\runtime.local.json" --backend ucas --resource-profile "cpu-small" --cp2k-version "2025.2" --output "D:\pipeline-data\validation-report.json"
+python -m pipeline_contracts.cli user-supplied validate --package "D:\pipeline-data\user-supplied-packages\usp-<digest>" --runtime-config "D:\data-analysis\project\.pipeline\runtime.local.json" --backend ucas --resource-profile "cpu-small" --cp2k-version "2025.2" --structure-target-id "target-id-from-this-project-run" --output "D:\pipeline-data\validation-report.json"
 ~~~
 
-The runtime config must provide the selected backend and resource profile, a chem-scitoolkit checkout containing the existing CP2K input/output validators, the pinned Data_analysis project workspace, and the backend's existing Skill/SSH configuration.
+The runtime config must provide the selected backend and resource profile, a chem-scitoolkit checkout containing the existing CP2K input/output validators, the pinned Data_analysis project workspace, and the backend's existing Skill/SSH configuration. The structure target ID is the exact target in the same Project Run; it is included in the technical report and later user authorization, not guessed from a deck filename.
 
 For each deck, validation checks:
 
@@ -60,10 +60,10 @@ This records an execution authorization scoped to the report and runtime. It is 
 Submission is a separate command and requires the affirmative --authorize-submit flag:
 
 ~~~powershell
-python -m pipeline_contracts.cli user-supplied run --package "D:\pipeline-data\user-supplied-packages\usp-<digest>" --report "D:\pipeline-data\validation-report.json" --authorization "D:\pipeline-data\user-supplied-packages\usp-<digest>\authorizations\<authorization-id>.json" --runtime-config "D:\data-analysis\project\.pipeline\runtime.local.json" --backend ucas --resource-profile "cpu-small" --data-analysis-source-root "D:\src\Data_analysis" --data-analysis-project-root "D:\data-analysis\project" --authorize-submit
+python -m pipeline_contracts.cli user-supplied run --package "D:\pipeline-data\user-supplied-packages\usp-<digest>" --report "D:\pipeline-data\validation-report.json" --authorization "D:\pipeline-data\user-supplied-packages\usp-<digest>\authorizations\<authorization-id>.json" --runtime-config "D:\data-analysis\project\.pipeline\runtime.local.json" --backend ucas --resource-profile "cpu-small" --data-analysis-source-root "D:\src\Data_analysis" --data-analysis-project-root "D:\data-analysis\project" --structure-custody-root "D:\pipeline-data\structure-custody" --authorize-submit
 ~~~
 
-The command registers the structure, each deck and each dependency as original Data_analysis inputs, verifies exact byte hashes and original-custody records, and preserves the explicit structure/deck/dependency relationships in the immutable USER_SUPPLIED manifest, case handoffs and Workflow tasks. It then calls the existing real CP2K/HPC adapter. Repeating the same package and authorization reuses the same Workflow Run; it does not create a second batch of submissions. A newly confirmed authorization has a different digest and can create a new run.
+The command passes the package structure through PR #250's StructureInput → immutable StructureArtifact → validation report → exact Run/target binding path, then calls PR #258's StructureDataAnalysisArtifactRegistrar. That canonical bridge registers the original structure bytes through the existing Data_analysis API, verifies the independent read-back, and returns the four-field DataAnalysisArtifact ObjectRef. The #245 package code does not create a second structure Artifact or bridge. CP2K decks and their dependencies are separately registered as original Data_analysis inputs with explicit package/case relationships. The Workflow tasks carry the canonical ObjectRef plus the source StructureArtifact ID and bridge provenance, and use the existing real CP2K/HPC adapter. Repeating the same package and authorization reuses the same Workflow Run; it does not create a second batch of submissions. A newly confirmed authorization has a different digest and can create a new run.
 
 For each deck, the workflow preserves the source marker, package/case/deck/dependency digests, Artifact IDs, target CP2K version, backend and resource profile. Existing Workflow locking, durable submission intent, Job ID recovery, selective output retrieval, SHA checks, output validation and infrastructure failure states remain active.
 
@@ -74,6 +74,16 @@ python -m pipeline_contracts.cli user-supplied resume WORKFLOW_RUN_ID --runtime-
 ~~~
 
 Resume revalidates the persisted package, authorization, report, exact Artifact bytes, runtime configuration and target CP2K executable identity. It queries/reuses a known Job ID and does not blindly resubmit an unresolved submission intent.
+
+
+## Required Structure integration dependencies
+
+This #245 branch deliberately consumes, but does not copy, the following public interfaces:
+
+- PR #250: `pipeline_contracts.model_plugins.structure.user_supplied_structure.intake_validate_and_bind_structure`.
+- PR #258 (Issue #256): `pipeline_contracts.model_plugins.structure.data_analysis_artifact_bridge.make_structure_artifact_registrar`.
+
+Both are Draft/unmerged dependencies as of this branch's current integration point. The CLI fails with a specific blocker when either module is absent; there is no fallback that registers the structure independently. The current PR remains based on #244 as requested. The integrated real-run path becomes available once the #250 → #258 stack is included in the deployment checkout. Resume revalidates the canonical StructureArtifact custody/report/binding and Data_analysis ObjectRef rather than inventing a new structure identity.
 
 ## Supported execution operations and deliberate blockers
 
