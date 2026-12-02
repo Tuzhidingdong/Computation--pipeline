@@ -25,6 +25,37 @@ PROJECT_ID = "SYNTHETIC_TEST_PREBUILT_IMPORT_PROJECT"
 TARGET_ID = "SYNTHETIC_TEST_cu13_target"
 
 
+def _independent_canonical_sha256(value: object) -> str:
+    """Recompute the Validator's canonical digest using only stdlib JSON/SHA."""
+    payload = json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _assert_persisted_validator_report(path: Path) -> dict:
+    """Verify both identities from the exact bytes written to the receipt file."""
+    payload = path.read_bytes()
+    persisted = json.loads(payload.decode("utf-8"))
+    assert isinstance(persisted, dict)
+    assert payload == json.dumps(
+        persisted, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    expected_digest = _independent_canonical_sha256({
+        key: value for key, value in persisted.items()
+        if key != "output_report_sha256"
+    })
+    assert persisted.get("output_report_sha256") == expected_digest
+    expected_report_id = "validation-report-" + _independent_canonical_sha256({
+        key: value for key, value in persisted.items()
+        if key not in {"report_id", "output_report_sha256"}
+    })[:24]
+    assert persisted.get("report_id") == expected_report_id
+    return persisted
+
+
 def _ref(evidence_id: str, sha: str, locator: str) -> dict:
     return {
         "evidence_id": evidence_id,
@@ -281,13 +312,7 @@ def _source_structure(
         output_dir=validator_dir,
     )
     assert report["status"] == "PASS", report
-    receipt_payload = Path(report["report_path"]).read_bytes()
-    persisted_report = json.loads(receipt_payload.decode("utf-8"))
-    from pipeline_contracts.scientific_planning.structure_validators import canonical_sha256 as validator_canonical_sha256
-    assert validator_canonical_sha256({
-        key: value for key, value in persisted_report.items()
-        if key != "output_report_sha256"
-    }) == persisted_report["output_report_sha256"]
+    _assert_persisted_validator_report(Path(report["report_path"]))
     return Path(built["output_record"]["path"]), Path(report["report_path"]), {
         "candidate_id": candidate["candidate_id"],
         "candidate_sha256": candidate["candidate_sha256"],
@@ -333,6 +358,27 @@ def _fixture(tmp_path: Path, monkeypatch):
         "target_id": TARGET_ID,
     }
     return pipeline, source_run_id, target_run_id, source_root, target_root, source_structure, source_receipt, kwargs, recipe
+
+
+def test_validator_persist_seals_json_normalized_report_identity(tmp_path: Path):
+    from pipeline_contracts.scientific_planning.structure_validators import _persist
+
+    report = {
+        "operation_id": "SYNTHETIC_TEST_validator_persist",
+        "status": "PASS",
+        "normalization_probe": {
+            "tuple_value": ("Cu", 13),
+            # JSON object keys are strings; integer-only keys are valid inputs
+            # and are coerced by the JSON representation before sealing.
+            "integer_key_map": {2: "second", 1: "first"},
+        },
+    }
+    result = _persist(report, tmp_path)
+    persisted = _assert_persisted_validator_report(Path(result["report_path"]))
+    assert persisted["normalization_probe"] == {
+        "tuple_value": ["Cu", 13],
+        "integer_key_map": {"1": "first", "2": "second"},
+    }
 
 
 def test_prebuilt_candidate_import_is_byte_identical_and_never_completes_builder_stages(
@@ -454,12 +500,16 @@ def test_import_rejects_cross_run_validator_binding(tmp_path: Path, monkeypatch)
             output_dir=tmp_path / "validation-foreign",
         )
         assert foreign_report["status"] == "PASS", foreign_report
+        foreign_receipt_path = Path(foreign_report["report_path"])
+        # Prove the foreign report is internally sound before asserting that
+        # the importer rejects its producer-Run identity.
+        _assert_persisted_validator_report(foreign_receipt_path)
         kwargs["source_structure_path"] = foreign_structure.as_posix()
-        kwargs["source_validator_receipt_path"] = Path(foreign_report["report_path"]).as_posix()
+        kwargs["source_validator_receipt_path"] = foreign_receipt_path.as_posix()
         kwargs["expected_structure_sha256"] = foreign_sha
         kwargs["expected_structure_size_bytes"] = foreign_structure.stat().st_size
         kwargs["expected_validator_receipt_file_sha256"] = foreign_report["report_file_sha256"]
-        with pytest.raises(ValueError, match="embedded producer Run binding|Validator output_report_sha256"):
+        with pytest.raises(ValueError, match="^structure embedded producer Run binding is invalid$"):
             pipeline.import_existing_structure_candidate(target_run_id, **kwargs)
         assert source_structure.is_file() and source_receipt.is_file()
         assert not (target_root / "prebuilt_candidate_imports").exists()
