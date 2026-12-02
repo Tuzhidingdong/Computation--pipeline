@@ -107,7 +107,7 @@ class ScientificContextStore:
             # Only the existing host-owned ProjectLifecycle object is accepted;
             # plain Mapping/callable/name claims are not authentication.
             from ..project_lifecycle import ProjectLifecycle
-            if not isinstance(owner_decision_resolver, ProjectLifecycle):
+            if type(owner_decision_resolver) is not ProjectLifecycle:
                 raise TypeError(
                     "owner_decision_resolver must be a ProjectLifecycle instance"
                 )
