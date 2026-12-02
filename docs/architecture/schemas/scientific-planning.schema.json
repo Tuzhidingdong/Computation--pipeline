@@ -1206,7 +1206,11 @@
                     },
                     "responder_trust_level": {
                       "type": "string",
-                      "minLength": 1
+                      "const": "UNVERIFIED"
+                    },
+                    "confirmation_status": {
+                      "type": "string",
+                      "const": "UNCONFIRMED"
                     },
                     "responder_id": {
                       "type": ["string", "null"]

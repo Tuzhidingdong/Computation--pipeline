@@ -180,8 +180,9 @@ def validate_operation_descriptor_provenance(recipe: Mapping[str,Any]) -> None:
                     or not row.get("original_answer").strip()
                     or "normalized_value" not in row
                     or canonical_sha256(row.get("normalized_value")) != canonical_sha256(value)
-                    or not isinstance(row.get("responder_trust_level"), str)
-                    or not row.get("responder_trust_level")
+                    or row.get("responder_trust_level") != "UNVERIFIED"
+                    or row.get("confirmation_status") != "UNCONFIRMED"
+                    or row.get("responder_id") is not None
                     or not isinstance(row.get("dependencies"), Mapping)
                 ):
                     raise ValueError(f"{path} USER_ANSWER provenance is incomplete or does not match the parameter value")

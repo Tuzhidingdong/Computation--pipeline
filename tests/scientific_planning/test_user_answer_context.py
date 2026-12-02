@@ -10,6 +10,7 @@ from pipeline_contracts.scientific_planning.user_answer_context import (
     USER_ANSWER_CONTEXT_VERSION,
     UserAnswerContextError,
     build_user_answer_context,
+    build_user_answer_context_for_run,
     create_user_answer_planner_adapter,
     validate_user_answer_context,
 )
@@ -65,12 +66,12 @@ def _record(
         "source_sha256": None,
         "locator": None,
         "source_metadata": {"question_id": "question-synthetic-001"},
-        "trust_level": "AUTHENTICATED",
+        "trust_level": "UNVERIFIED",
         "confirmation_status": "UNCONFIRMED",
         "generated_by": None,
         "stage": None,
         "created_at": "2026-12-02T00:00:00Z",
-        "created_by": "synthetic-authenticated-actor",
+        "created_by": None,
         "dependencies": deps,
         "dependency_summary": None,
         "version": 1,
@@ -139,7 +140,7 @@ def test_versioned_user_answer_context_preserves_full_provenance_and_scope():
     assert context["target_id"] == "target-1"
     assert context["records"][0]["record_id"] == record["record_id"]
     assert context["records"][0]["original_answer"] == record["original_answer"]
-    assert context["records"][0]["trust_level"] == "AUTHENTICATED"
+    assert context["records"][0]["trust_level"] == "UNVERIFIED"
     assert context["records"][0]["record_sha256"] == record["record_sha256"]
     assert context["dependency_fingerprints"]["profile_sha256"] == PROFILE_SHA
 
@@ -266,4 +267,101 @@ def test_store_record_digest_or_lifecycle_tampering_fails_closed():
     with pytest.raises(UserAnswerContextError, match="not active"):
         build_user_answer_context(
             planning_input, target_id="target-1", records=[stale],
+        )
+
+
+def test_text_intake_adapter_rehydrates_exact_user_answers_from_replan_envelope():
+    planning_input = _planning_input()
+    record = _record(planning_input)
+    store = _FakeContextStore([record])
+    request = {
+        "schema_version": "information-gap-replan/v1",
+        "status": "READY",
+        "replan_status": "READY_FOR_REPLAN",
+        "planning_input": deepcopy(planning_input),
+        "planning_input_sha256": canonical_sha256(planning_input),
+        "user_answer_context": [_summary(record)],
+        "preserve_manifest_and_evidence_bytes": True,
+        "user_answers_are_not_evidence": True,
+        "user_answers_are_not_owner_approval": True,
+    }
+
+    result = build_user_answer_context_for_run(
+        project_id="project-synthetic",
+        project_run_id="run-synthetic-001",
+        target_id="target-1",
+        planning_input=planning_input,
+        planning_input_sha256=canonical_sha256(planning_input),
+        context_store=store,
+        information_gap_result=request,
+    )
+
+    assert result["status"] == "READY"
+    assert result["schema"] == USER_ANSWER_CONTEXT_SCHEMA
+    assert result["schema_version"] == 1
+    assert result["project_id"] == "project-synthetic"
+    assert result["run_id"] == "run-synthetic-001"
+    assert result["target_id"] == "target-1"
+    assert result["records"][0]["source_kind"] == "USER_ANSWER"
+    assert result["records"][0]["trust_level"] == "UNVERIFIED"
+    assert result["records"][0]["confirmation_status"] == "UNCONFIRMED"
+    assert result["records"][0]["created_by"] is None
+    assert store.calls[0]["target_id"] == "target-1"
+    assert store.calls[0]["source_kind"] == "USER_ANSWER"
+
+
+def test_text_intake_adapter_returns_empty_context_without_prior_answer_request():
+    planning_input = _planning_input()
+    result = build_user_answer_context_for_run(
+        project_id="project-synthetic",
+        project_run_id="run-synthetic-001",
+        target_id=None,
+        planning_input=planning_input,
+        planning_input_sha256=canonical_sha256(planning_input),
+        context_store=None,
+        information_gap_result=None,
+    )
+    assert result["status"] == "EMPTY"
+    assert result["records"] == []
+    assert result["dependency_fingerprints"]["parent_manifest_sha256"] == MANIFEST_SHA
+
+
+def test_text_intake_adapter_rejects_stale_replan_digest_without_store_read():
+    planning_input = _planning_input()
+    store = _FakeContextStore([])
+    request = {
+        "schema_version": "information-gap-replan/v1",
+        "status": "READY",
+        "planning_input_sha256": "f" * 64,
+        "user_answer_context": [],
+        "preserve_manifest_and_evidence_bytes": True,
+        "user_answers_are_not_evidence": True,
+        "user_answers_are_not_owner_approval": True,
+    }
+    result = build_user_answer_context_for_run(
+        project_id="project-synthetic",
+        project_run_id="run-synthetic-001",
+        target_id="target-1",
+        planning_input=planning_input,
+        planning_input_sha256=canonical_sha256(planning_input),
+        context_store=store,
+        information_gap_result=request,
+    )
+    assert result["status"] == "INVALID"
+    assert result["blockers"][0]["code"] == "INFORMATION_GAP_REPLAN_INVALID"
+    assert store.calls == []
+
+
+def test_user_answer_context_rejects_asserted_actor_or_trust_metadata():
+    planning_input = _planning_input()
+    record = _record(planning_input)
+    record["trust_level"] = "AUTHENTICATED"
+    record["created_by"] = "claimed-user"
+    # The digest is internally consistent, so this specifically tests the #274
+    # trust boundary rather than a generic checksum failure.
+    payload = {key: value for key, value in record.items() if key not in {"record_sha256", "lifecycle_state"}}
+    record["record_sha256"] = canonical_sha256(payload)
+    with pytest.raises(UserAnswerContextError, match="#274 trust boundary"):
+        build_user_answer_context(
+            planning_input, target_id="target-1", records=[record],
         )
