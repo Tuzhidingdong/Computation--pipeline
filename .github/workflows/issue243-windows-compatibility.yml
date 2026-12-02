@@ -1,0 +1,101 @@
+name: Issue 243 native Windows Lifecycle and Cu13 typed Builder DAG
+
+on:
+  pull_request:
+    paths:
+      - "pipeline_contracts/project_pipeline.py"
+      - "pipeline_contracts/model_plugins/structure/adapters.py"
+      - "pipeline_contracts/scientific_planning/**"
+      - "tests/scientific_planning/test_issue243_windows_lifecycle_binding.py"
+      - "tests/scientific_planning/test_modelrecipe_finite_cluster_integration.py"
+      - "tests/model_plugins/structure/test_selected_finite_cluster.py"
+      - "requirements-finite-cluster-modelrecipe.txt"
+      - ".github/workflows/issue243-windows-compatibility.yml"
+  push:
+    branches:
+      - "fix/issue243-windows-lifecycle-platform-20261202"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install finite-cluster runtime dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-finite-cluster-modelrecipe.txt
+      - name: Run Lifecycle, typed Cu13 DAG and Registry regression tests
+        run: |
+          mkdir -p artifacts
+          python -m pytest -q \
+            tests/scientific_planning/test_issue243_windows_lifecycle_binding.py \
+            tests/scientific_planning/test_modelrecipe_finite_cluster_integration.py::test_approved_cu13_selection_invokes_registered_builder_and_independent_validator \
+            tests/model_plugins/structure/test_selected_finite_cluster.py::test_registry_selects_only_the_two_ci_verified_finite_cluster_scopes \
+            --junitxml=artifacts/issue243-linux-junit.xml
+      - name: Compile affected runtime and test modules
+        if: always()
+        run: |
+          python -m compileall -q \
+            pipeline_contracts/project_pipeline.py \
+            pipeline_contracts/model_plugins/structure \
+            pipeline_contracts/scientific_planning \
+            tests/scientific_planning/test_issue243_windows_lifecycle_binding.py \
+            tests/scientific_planning/test_modelrecipe_finite_cluster_integration.py \
+            tests/model_plugins/structure/test_selected_finite_cluster.py
+      - name: Publish Linux regression diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: issue243-linux-regression
+          path: artifacts/issue243-linux-junit.xml
+          if-no-files-found: ignore
+
+  native-windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      PYTHONUTF8: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install pinned ASE and test runtime
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-finite-cluster-modelrecipe.txt
+      - name: Verify legacy Windows encoding mode
+        shell: pwsh
+        run: |
+          chcp 936
+          python -X utf8=0 -c "import sys; assert sys.flags.utf8_mode == 0, sys.flags; print('utf8_mode=0')"
+      - name: Execute same-Run binding, Lifecycle Review and Inventory rebuild
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          python -X utf8=0 -m pytest -q tests/scientific_planning/test_issue243_windows_lifecycle_binding.py --junitxml=artifacts/issue243-windows-lifecycle-junit.xml
+      - name: Execute the actual typed Cu13 STEP_OUTPUT Builder and independent Validator DAG
+        shell: pwsh
+        run: |
+          python -X utf8=0 -m pytest -q tests/scientific_planning/test_modelrecipe_finite_cluster_integration.py::test_approved_cu13_selection_invokes_registered_builder_and_independent_validator tests/model_plugins/structure/test_selected_finite_cluster.py::test_registry_selects_only_the_two_ci_verified_finite_cluster_scopes tests/model_plugins/structure/test_selected_finite_cluster.py::test_selected_builder_unicode_path_and_metadata_survive_utf8_round_trip --junitxml=artifacts/issue243-windows-builder-dag-junit.xml
+      - name: Compile affected runtime and tests
+        if: always()
+        shell: pwsh
+        run: |
+          python -X utf8=0 -m compileall -q pipeline_contracts/project_pipeline.py pipeline_contracts/model_plugins/structure pipeline_contracts/scientific_planning tests/scientific_planning/test_issue243_windows_lifecycle_binding.py tests/scientific_planning/test_modelrecipe_finite_cluster_integration.py tests/model_plugins/structure/test_selected_finite_cluster.py
+      - name: Publish native Windows acceptance diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: issue243-native-windows-acceptance
+          path: artifacts/*.xml
+          if-no-files-found: ignore
