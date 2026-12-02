@@ -545,6 +545,7 @@ class InformationGapLoop:
             "parent_planning_input_sha256": input_sha,
             "profile_sha256": profile_sha.lower(),
         }
+        question_dependencies = {**dependencies, "planner_result_sha256": planner_sha}
         refs = planning_input.get("evidence_refs", [])
         evidence_index = {
             str(item.get("evidence_id")): item for item in refs
@@ -673,7 +674,7 @@ class InformationGapLoop:
                     project_id, project_run_id, target_id, field_path,
                     "SOURCE_CONFLICT",
                     gap,
-                    dependencies,
+                    question_dependencies,
                     options=options,
                     response_mode="USER_ANSWER",
                 )
@@ -704,7 +705,7 @@ class InformationGapLoop:
                     continue
                 question = self._make_question(
                     project_id, project_run_id, target_id, field_path,
-                    kind, gap, dependencies, options=[],
+                    kind, gap, question_dependencies, options=[],
                     response_mode="USER_ANSWER",
                 )
                 questions.append(question)
@@ -752,7 +753,7 @@ class InformationGapLoop:
             }
             question = self._make_question(
                 project_id, project_run_id, target_id, field_path,
-                "SOURCE_CONFLICT", synthetic_conflict, dependencies,
+                "SOURCE_CONFLICT", synthetic_conflict, question_dependencies,
                 options=options, response_mode="USER_ANSWER",
             )
             questions.append(question)
@@ -771,7 +772,7 @@ class InformationGapLoop:
             q = self._make_question(
                 project_id, project_run_id, target_id, field_path,
                 "FORMAL_OWNER_DECISION_OR_AUTHORIZATION_REQUIRED",
-                item, dependencies, options=[],
+                item, question_dependencies, options=[],
                 response_mode="TRUSTED_OWNER_AUTHORIZATION",
             )
             q["status"] = "OWNER_AUTHORIZATION_REQUIRED"
@@ -781,7 +782,7 @@ class InformationGapLoop:
             q = self._make_question(
                 project_id, project_run_id, target_id, field_path,
                 "FORMAL_OWNER_DECISION_OR_AUTHORIZATION_REQUIRED",
-                item, dependencies, options=item.get("options", []) if isinstance(item.get("options"), list) else [],
+                item, question_dependencies, options=item.get("options", []) if isinstance(item.get("options"), list) else [],
                 response_mode="TRUSTED_OWNER_AUTHORIZATION",
             )
             q["status"] = "OWNER_AUTHORIZATION_REQUIRED"
@@ -854,12 +855,9 @@ class InformationGapLoop:
                 "software_gap_count": len(software), "technical_gap_count": len(technical),
                 "context_store_available": self.context_store is not None,
             }, now=now)
-        stored_pending = self._question_rows(session_id, statuses=("PENDING",))
-        # Do not expose a question as actionable while the shared USER_ANSWER
-        # persistence API is absent. Keep the candidate in WorkflowStore so a
-        # later evaluation with the injected Context Store can activate it.
-        pending = stored_pending if self.context_store is not None and context_error is None else []
-        question_candidates = stored_pending if not pending else []
+        # Questions are persisted only after the Context Store availability gate;
+        # a missing store therefore produces no actionable or orphan question row.
+        pending = self._question_rows(session_id, statuses=("PENDING",))
         persisted_owner = self._question_rows(session_id, statuses=("OWNER_AUTHORIZATION_REQUIRED",))
         answered = [
             {
@@ -898,7 +896,6 @@ class InformationGapLoop:
             "planner_result_sha256": planner_sha,
             "classified_blockers": classified,
             "pending_questions": pending,
-            "question_candidates": question_candidates,
             "answered_questions": answered,
             "owner_decision_requirements": persisted_owner,
             "blocking_software_gaps": software,
