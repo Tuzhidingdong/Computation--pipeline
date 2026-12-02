@@ -855,6 +855,14 @@ def test_full_same_run_clarification_answer_and_resume_uses_official_user_answer
     assert first["project_run_created"] is False
     assert first["resumed_same_project_run"] is True
     assert first["project_run_id"] == run_id
+    assert first["model_selection"]["status"] == "READY"
+    assert first["model_selection"]["candidate"]["candidate_id"] == selected_candidate_id
+    selection_record = json.loads(
+        (pipeline._run_root(run_id) / "text_intake" / "semantic_model_selection.json").read_text(encoding="utf-8")
+    )
+    assert selection_record["candidate"]["candidate_id"] == selected_candidate_id
+    assert selection_record["semantic_intent_sha256"] == first["semantic_intent_sha256"]
+    assert "api_key" not in json.dumps(selection_record).casefold()
     assert seen["transport_calls"] == 1
     assert len(seen["planner_calls"]) == 1
 
@@ -916,6 +924,8 @@ def test_full_same_run_clarification_answer_and_resume_uses_official_user_answer
     )
     assert resumed["status"] == "READY_TO_EXECUTE_NEXT_STEP"
     assert resumed["user_answer_context_status"] == "READY"
+    assert resumed["model_selection"]["status"] == "REUSED"
+    assert resumed["model_selection"]["candidate"]["candidate_id"] == selected_candidate_id
     assert resumed["resumed_same_project_run"] is True
     assert resumed["project_run_created"] is False
     assert resumed["project_run_id"] == run_id
