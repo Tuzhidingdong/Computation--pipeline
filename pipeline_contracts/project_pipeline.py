@@ -1176,7 +1176,6 @@ class ProjectPipeline:
         self, text: str, *, project_id: str, submitted_by: str | None = None,
         profile_path: str | Path | None = None, profile_resolver=None,
         project_profile_adapter=None, project_root: str | Path | None = None,
-        user_answer_context_adapter=None,
         information_gap_loop=None, information_gap_policy_adapter=None,
         request_mode="NEXT_STEP", context_store=None, semantic_transport=None, planner=None,
     ) -> dict:
@@ -1186,7 +1185,6 @@ class ProjectPipeline:
             self, text, project_id=project_id, submitted_by=submitted_by,
             explicit_profile_path=profile_path, profile_resolver=profile_resolver,
             project_profile_adapter=project_profile_adapter, project_root=project_root,
-            user_answer_context_adapter=user_answer_context_adapter,
             information_gap_loop=information_gap_loop,
             information_gap_policy_adapter=information_gap_policy_adapter,
             request_mode=request_mode, context_store=context_store, semantic_transport=semantic_transport,
@@ -1197,8 +1195,7 @@ class ProjectPipeline:
         self, run_id: str, *, profile_path: str | Path | None = None,
         profile_resolver=None, project_profile_adapter=None,
         project_root: str | Path | None = None,
-        user_answer_context_adapter=None, information_gap_loop=None,
-        information_gap_policy_adapter=None, request_mode="NEXT_STEP",
+        information_gap_loop=None, information_gap_policy_adapter=None, request_mode="NEXT_STEP",
         context_store=None, semantic_transport=None, planner=None,
     ) -> dict:
         """Resume text-originated planning in the same immutable Project Run."""
@@ -1207,7 +1204,6 @@ class ProjectPipeline:
             self, run_id, explicit_profile_path=profile_path,
             profile_resolver=profile_resolver,
             project_profile_adapter=project_profile_adapter, project_root=project_root,
-            user_answer_context_adapter=user_answer_context_adapter,
             information_gap_loop=information_gap_loop,
             information_gap_policy_adapter=information_gap_policy_adapter,
             request_mode=request_mode, context_store=context_store, semantic_transport=semantic_transport,
