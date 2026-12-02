@@ -155,8 +155,17 @@ def _missing(field_path):
     }
 
 
+class _RunScopedTestLoop(InformationGapLoop):
+    def evaluate(self, **kwargs):
+        # Most fixture cases intentionally test explicit inheritance of Run/Profile
+        # inputs into one selected target. The isolation test below uses the
+        # strict default directly.
+        kwargs.setdefault("allow_run_scoped_sources", True)
+        return super().evaluate(**kwargs)
+
+
 def _loop(workflow_store, context_store):
-    return InformationGapLoop(workflow_store, context_store=context_store)
+    return _RunScopedTestLoop(workflow_store, context_store=context_store)
 
 
 def test_only_missing_field_is_asked_and_manifest_values_are_not_repeated(workflow_store):
@@ -463,3 +472,17 @@ def test_question_identity_changes_when_planner_result_changes(workflow_store):
     )
     assert first["session_id"] != second["session_id"]
     assert first["pending_questions"][0]["question_id"] != second["pending_questions"][0]["question_id"]
+
+
+def test_run_scoped_manifest_claim_is_not_implicitly_inherited_by_a_target(workflow_store):
+    context = FakeScientificContextStore()
+    planning_input = _planning_input(
+        _claim("model_requirements.distance", 6, target_id=None)
+    )
+    result = InformationGapLoop(workflow_store, context_store=context).evaluate(
+        project_id="project-synthetic", project_run_id="run-synthetic-1",
+        planning_input=planning_input,
+        planner_result=_missing("model_recipe.construction_steps.parameters.distance"),
+        profile={}, profile_sha256=PROFILE_SHA, target_id="target-1",
+    )
+    assert len(result["pending_questions"]) == 1
