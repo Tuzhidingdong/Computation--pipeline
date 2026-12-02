@@ -559,6 +559,7 @@ def _preflight(
                     "sha256": source_sha.lower(),
                     "artifact_id": artifact_id,
                     "artifact_sha256": expected_sha,
+                    "object_type": "DataAnalysisArtifact",
                 },
                 "structure_type": str(raw_parameters.get("structure_type") or model_type),
             }
