@@ -29,3 +29,46 @@ This path creates a Project Run and a planning proposal only. It does not invoke
 `TEXT_RETAINED → SEMANTIC_INTENT_VALIDATED → PROFILE_RESOLUTION_PENDING → USER_ANSWER_CONTEXT_PENDING → PLANNER_BLOCKED_OR_PROPOSAL`.
 
 All persistent inputs/outputs stay under the Project Run; no user text or runtime credentials are committed to Git.
+
+## Redacted synthetic end-to-end transcript
+
+The following is a state-contract example, not a claim that a live scientific Project or a real user answer was run.
+
+\`\`\`text
+$ pipeline project start-text --project-id demo-project --text-file request.txt ...
+Project Run: demo-run-001
+source_type: user_statement
+source_sha256: <sha256 of exact UTF-8 bytes>
+semantic_intent: VALIDATED
+project_profile: FOUND
+planner: WAITING_FOR_USER
+information_gap:
+  session_id: demo-gap-session
+  pending_question_refs:
+    - question_id: demo-question-001
+      field_path: planning.scope
+Builder invoked: false
+Artifact registered: false
+Scientific approval: false
+
+$ pipeline clarification answer demo-question-001 --value <user-supplied-value>
+Context Store:
+  source_kind: USER_ANSWER
+  project_run_id: demo-run-001
+  record_id: <immutable context record id>
+  record_sha256: <record digest>
+
+$ pipeline project resume-text demo-run-001 ...
+Project Run: demo-run-001
+original prompt SHA-256: unchanged
+previous clarification session: revalidated
+USER_ANSWER context: READY
+planner: PLANNABLE_ONLY
+information_gap: NO_CLARIFICATION_NEEDED
+Builder invoked: false
+Artifact registered: false
+Scientific approval: false
+\`\`\`
+
+The answer value and Context Record are held by the #261/#267 stores. The text-intake Run result stores only the verified session/question references, counts and dependency status; it does not duplicate the answer value. If any Manifest, Planning Input, Profile or answer dependency digest changes, the replan gate returns a stale/blocking status and requires clarification re-evaluation.
+
