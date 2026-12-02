@@ -312,6 +312,7 @@ class InformationGapLoop:
     def _field_candidates(
         planning_input: Mapping[str, Any],
         profile: Mapping[str, Any],
+        profile_sha256: str,
         target_id: str | None,
         evidence_index: Mapping[str, Mapping[str, Any]],
         answer_records: Sequence[Mapping[str, Any]],
@@ -342,7 +343,7 @@ class InformationGapLoop:
                 "field_path": field_path, "value": value, "source_kind": "PROJECT_PROFILE",
                 "source_refs": [{
                     "source_kind": "PROJECT_PROFILE", "field_path": field_path,
-                    "source_sha256": _sha(profile),
+                    "source_sha256": profile_sha256,
                 }],
                 "target_id": None,
             })
@@ -497,7 +498,8 @@ class InformationGapLoop:
         except (ContextStoreUnavailable, OSError, RuntimeError, TypeError, ValueError) as exc:
             context_error = f"{type(exc).__name__}: {exc}"
         candidates = self._field_candidates(
-            planning_input, profile_value, target_id, evidence_index, answer_records,
+            planning_input, profile_value, profile_sha.lower(), target_id,
+            evidence_index, answer_records,
         )
         supplied_structure = self._is_supplied_structure(planning_input, planner_result, bound_artifacts)
         owner_requirements = [
@@ -581,6 +583,18 @@ class InformationGapLoop:
                 continue
             aliases = gap.get("field_aliases") if isinstance(gap.get("field_aliases"), Sequence) else []
             existing = self._candidates_for_path(candidates, field_path, aliases)
+            prior_answers = [item for item in existing if item.get("source_kind") == "USER_ANSWER"]
+            answer_values = {_sha(item.get("value")) for item in prior_answers}
+            if len(answer_values) == 1:
+                classified.append({
+                    "kind": "ANSWER_ALREADY_RECORDED",
+                    "code": str(gap.get("code") or ""),
+                    "field_path": field_path, "user_question": False,
+                    "answer_record_ids": [item.get("record_id") for item in prior_answers],
+                })
+                continue
+            if len(answer_values) > 1:
+                existing = prior_answers
             distinct: dict[str, dict[str, Any]] = {}
             for item in existing:
                 distinct.setdefault(_sha(item.get("value")), item)
@@ -637,6 +651,43 @@ class InformationGapLoop:
                 "code": str(gap.get("code") or ""),
                 "field_path": field_path, "user_question": False,
             })
+
+        # Detect source conflicts even when the Planner did not emit a separate
+        # conflict blocker. Only identical field leaves within this exact Run/target
+        # are compared; original paths and source refs remain on every option.
+        conflict_groups: dict[str, list[dict[str, Any]]] = {}
+        for candidate in candidates:
+            if candidate.get("source_kind") == "USER_ANSWER":
+                continue
+            conflict_groups.setdefault(_field_leaf(str(candidate.get("field_path") or "")), []).append(candidate)
+        known_questions = {item["field_path"] for item in questions}
+        for field_leaf, options in conflict_groups.items():
+            distinct_values = {_sha(item.get("value")) for item in options}
+            if len(distinct_values) <= 1:
+                continue
+            field_path = str(options[0].get("field_path") or field_leaf)
+            if field_path in known_questions:
+                continue
+            if any(path and _field_leaf(path) == field_leaf for path in owner_paths):
+                continue
+            synthetic_conflict = {
+                "code": "SOURCE_CONFLICT",
+                "message": f"Multiple current sources provide different values for {field_path}.",
+                "question": f"Which source value should govern {field_path} for this target?",
+                "value_contract": "Select one of the displayed source-backed values, or provide a documented replacement. No source is silently preferred.",
+            }
+            question = self._make_question(
+                project_id, project_run_id, target_id, field_path,
+                "SOURCE_CONFLICT", synthetic_conflict, dependencies,
+                options=options, response_mode="USER_ANSWER",
+            )
+            questions.append(question)
+            classified.append({
+                "kind": "CONFLICTING_OR_AMBIGUOUS_SOURCE_VALUES",
+                "code": "SOURCE_CONFLICT", "field_path": field_path,
+                "question_id": question["question_id"], "user_question": True,
+            })
+            known_questions.add(field_path)
 
         # Planner proposals are not ordinary chat answers: they must go through
         # the existing trusted Owner authorization and DecisionRecord/Dossier path.
@@ -744,6 +795,8 @@ class InformationGapLoop:
             replan_status = "BLOCKED_TECHNICAL"
         elif context_error:
             replan_status = "BLOCKED_CONTEXT_STORE_UNAVAILABLE"
+        elif software:
+            replan_status = "BLOCKED_SOFTWARE"
         elif pending:
             replan_status = "WAITING_FOR_USER"
         elif persisted_owner or owner_requirements or decision_proposals:
