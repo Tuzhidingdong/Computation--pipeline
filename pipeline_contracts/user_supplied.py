@@ -1699,6 +1699,7 @@ class UserSuppliedPackage:
                 "project_run_id": self.manifest["run_id"], "case_id": case_id,
                 "structure_path": self.manifest["structure_path"], "structure_sha256": report["structure"]["sha256"],
                 "structure_target_id": report["structure_target_id"],
+                "structure_comparison": dict(case.get("structure_comparison") or {}),
                 "structure_artifact_id": structure_artifact_id,
                 "structure_source_artifact_id": provenance["structure_artifact_id"],
                 "structure_validation_report_sha256": provenance["validation_report_sha256"],
