@@ -620,7 +620,8 @@ def _persist_attempt(run_root: Path, attempt: Mapping[str, Any]) -> None:
 
 def _process_text_run(
     pipeline, run_id: str, *, explicit_profile_path=None, profile_resolver=None,
-    user_answer_context_adapter=None, context_store=None, semantic_transport=None,
+    project_profile_adapter=None, user_answer_context_adapter=None,
+    information_gap_loop=None, context_store=None, semantic_transport=None,
     planner=None,
 ) -> dict[str, Any]:
     from .scientific_planning.semantic_intent_frontend import (
@@ -636,6 +637,7 @@ def _process_text_run(
         pipeline, run_id, run["project_id"], run_root,
         explicit_profile_path=explicit_profile_path,
         resolver=profile_resolver, context_store=context_store,
+        project_profile_adapter=project_profile_adapter,
     )
     blockers.extend(profile_blockers)
 
@@ -706,6 +708,14 @@ def _process_text_run(
         # Keep the source-only planning input for diagnostics; no Planner call occurs without a typed intent.
         _write_atomic(text_dir / "manifest_planning_input.source_only.json", planning_input, immutable=True)
 
+    resolved_gap_loop = information_gap_loop
+    resolved_context_store = context_store
+    gap_components_blockers: list[dict[str, Any]] = []
+    if isinstance(planning_input, Mapping) and isinstance(semantic_intent, Mapping):
+        resolved_gap_loop, resolved_context_store, gap_components_blockers = _resolve_information_gap_components(
+            pipeline, information_gap_loop=information_gap_loop,
+            context_store=context_store,
+        )
     user_answer_context = {"status": "NOT_READY"}
     user_answer_blockers = []
     if isinstance(planning_input, Mapping) and isinstance(semantic_intent, Mapping):
@@ -714,7 +724,7 @@ def _process_text_run(
             user_answer_context_adapter,
             project_id=run["project_id"], run_id=run_id,
             planning_input=planning_input, planning_input_sha256=planning_input_sha,
-            context_store=context_store,
+            context_store=resolved_context_store,
         )
     else:
         planning_input_sha = _canonical_sha256(planning_input)
@@ -729,8 +739,10 @@ def _process_text_run(
                 "message": "USER_ANSWER context is deferred until a valid SemanticIntent exists for this Run.",
             }]
     blockers.extend(user_answer_blockers)
+    blockers.extend(gap_components_blockers)
 
     planner_result = None
+    information_gap_result = None
     if isinstance(planning_input, Mapping) and isinstance(semantic_intent, Mapping):
         try:
             planner_callback = planner
@@ -769,6 +781,14 @@ def _process_text_run(
                 "message": f"{type(exc).__name__}: source-neutral ModelRecipe planning failed closed.",
             })
 
+    if isinstance(planning_input, Mapping) and isinstance(planner_result, Mapping) and resolved_gap_loop is not None:
+        information_gap_result, information_gap_blockers = _evaluate_information_gap_loop(
+            resolved_gap_loop, project_id=run["project_id"], run_id=run_id,
+            planning_input=planning_input, planner_result=planner_result,
+            profile_result=profile_result,
+        )
+        blockers.extend(information_gap_blockers)
+
     attempt = {
         "schema_version": TEXT_INTAKE_SCHEMA_VERSION,
         "attempt_id": uuid.uuid4().hex,
@@ -784,7 +804,9 @@ def _process_text_run(
             "status": profile_result.get("status"),
             "profile_ref": deepcopy(profile_result.get("profile_ref")),
             "missing_required_fields": deepcopy(profile_result.get("missing_required_fields") or []),
+            "clarification_request": deepcopy(profile_result.get("clarification_request")),
         },
+        "information_gap_loop": _information_gap_attempt_summary(information_gap_result),
         "planning_input_sha256": planning_input_sha,
         "user_answer_context_status": user_answer_context.get("status"),
         "model_recipe_planner_status": planner_result.get("status") if isinstance(planner_result, Mapping) else "NOT_RUN",
@@ -799,6 +821,8 @@ def _process_text_run(
     }
     _persist_attempt(run_root, attempt)
     status = "BLOCKED" if blockers else str(attempt["model_recipe_planner_status"] or "PLANNABLE_ONLY")
+    if not blockers and isinstance(information_gap_result, Mapping):
+        status = str(information_gap_result.get("replan_status") or status)
     return {
         "status": status,
         "project_id": run["project_id"],
@@ -810,7 +834,9 @@ def _process_text_run(
         "semantic_intent_id": attempt["semantic_intent_id"],
         "semantic_intent_sha256": attempt["semantic_intent_sha256"],
         "project_profile_status": profile_result.get("status"),
+        "project_profile_clarification_request": deepcopy(profile_result.get("clarification_request")),
         "user_answer_context_status": user_answer_context.get("status"),
+        "information_gap": deepcopy(information_gap_result),
         "planning_input_sha256": planning_input_sha,
         "planning_status": attempt["model_recipe_planner_status"],
         "planner_result": deepcopy(planner_result),
