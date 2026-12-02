@@ -605,3 +605,27 @@ def test_manifest_selected_target_mismatch_is_rejected(workflow_store):
             planner_result=_missing("model_recipe.construction_steps.parameters.distance"),
             profile={}, profile_sha256=PROFILE_SHA, target_id="target-2",
         )
+
+
+def test_supplied_structure_in_manifest_is_recognized_when_planner_recipe_is_blocked(workflow_store):
+    context = FakeScientificContextStore()
+    planning_input = _planning_input(
+        _claim("model_requirements.model_origin", "SUPPLIED")
+    )
+    planning_input["input_artifact_refs"] = [{
+        "object_type": "DataAnalysisArtifact",
+        "object_id": "synthetic-structure-from-manifest",
+        "schema_version": "1.0.0",
+        "sha256": SOURCE_A_SHA,
+    }]
+    result = _loop(workflow_store, context).evaluate(
+        project_id="project-synthetic", project_run_id="run-synthetic-1",
+        planning_input=planning_input,
+        planner_result=_missing("model_recipe.construction_steps.parameters.shape"),
+        profile={}, profile_sha256=PROFILE_SHA, target_id="target-1",
+    )
+    assert result["pending_questions"] == []
+    assert any(
+        item["kind"] == "IRRELEVANT_BUILDER_INPUT_BYPASSED_BY_SUPPLIED_STRUCTURE"
+        for item in result["classified_blockers"]
+    )
