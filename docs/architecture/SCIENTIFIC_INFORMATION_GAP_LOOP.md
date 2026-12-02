@@ -12,9 +12,11 @@ same-Run Manifest Planning Input and ModelRecipe Planner result.
   not choose a database path, open another connection, create another SQLite file,
   or persist an independent facts registry.
 - `information_gap_sessions`, `information_gap_questions` and
-  `information_gap_events` are interaction metadata only. They retain the exact
-  source options shown with a question, question lifecycle state and the ID/digest
-  of the resulting answer record. They do not store ordinary answer values.
+  `information_gap_events` are interaction metadata only. They retain question
+  lifecycle state, field/source references and dependency hashes, plus the ID/digest
+  of the resulting answer record. Candidate values are rehydrated from their owning
+  source records for each response; they are not copied into the question table.
+  Ordinary answer values are never stored there.
 - The shared #261 Scientific Context Store is the sole persistence layer for
   immutable `USER_ANSWER` Context Records. The loop accepts it by injection and
   never writes to its tables directly.
