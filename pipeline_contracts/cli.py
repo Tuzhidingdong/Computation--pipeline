@@ -444,7 +444,7 @@ def main(argv=None):
     p.add_argument("--output-root", required=True)
     p=project_sub.add_parser(
         "bind-secondary-evidence",
-        help="register custody-verified Data_analysis DOCX/PDF Evidence rows in one Owner Intake Run; accepts existing evidence_ids or exact Inventory claim_bindings and retains no source contents",
+        help="register custody-verified Data_analysis DOCX/PDF Evidence rows in one Owner Intake Run; accepts existing evidence_ids or exact Inventory claim_bindings; stores verified excerpts locally without copying original DOCX/PDF files",
     )
     p.add_argument("project_run_id")
     p.add_argument("--state-db", required=True)
