@@ -587,6 +587,7 @@ class UserSuppliedPackage:
             raise UserSuppliedPackageError("at least one CP2K .inp file is required")
         deck_relatives = []
         selected_files = {structure_rel}
+        deck_dependencies: dict[str, Any] = {}
         for item in input_files:
             path = Path(item).expanduser()
             lexical = path if path.is_absolute() else root / path
@@ -602,12 +603,25 @@ class UserSuppliedPackage:
             deck_relatives.append(relative)
             selected_files.add(relative)
             try:
-                _, closure, _ = _resolve_deck(root, resolved)
+                parsed_deck, closure, unresolved = _resolve_deck(root, resolved)
                 selected_files.update(closure)
-            except Exception:
+                deck_dependencies[relative] = {
+                    "resolved_dependency_paths": sorted(set(closure) - {relative}),
+                    "unresolved_references": list(unresolved),
+                    "references": {
+                        "includes": list(parsed_deck.get("includes") or []),
+                        "coordinate_file": parsed_deck.get("coordinate_file"),
+                        "basis_file": parsed_deck.get("basis_file"),
+                        "potential_file": parsed_deck.get("potential_file"),
+                    },
+                }
+            except Exception as exc:
                 # Preserve the exact deck even when syntax/dependencies are invalid;
                 # validation below records blockers and never silently permits submit.
-                pass
+                deck_dependencies[relative] = {
+                    "resolved_dependency_paths": [], "unresolved_references": [f"{type(exc).__name__}: {exc}"],
+                    "references": {},
+                }
         entries = []
         for relative in sorted(selected_files):
             source = _contained_file(root, relative)
@@ -622,6 +636,7 @@ class UserSuppliedPackage:
             **_local_identity_snapshot(),
             "imported_at": datetime.now(timezone.utc).isoformat(),
             "structure_path": structure_rel, "input_decks": sorted(deck_relatives),
+            "deck_dependencies": deck_dependencies,
             "files": entries,
         }
         package_digest = canonical_sha256(payload)
@@ -698,6 +713,10 @@ class UserSuppliedPackage:
                 info, closure, missing = _resolve_deck(root, deck_path)
                 stages["PARSED"] = "PASS"
                 blockers.extend(missing)
+                dependency_entry = dict((self.manifest.get("deck_dependencies") or {}).get(deck_relative) or {})
+                observed_closure = sorted(set(closure) - {deck_relative})
+                if dependency_entry and dependency_entry.get("resolved_dependency_paths") != observed_closure:
+                    blockers.append("resolved dependency closure differs from the immutable import manifest")
                 missing_manifest = sorted(set(closure) - set(file_entries))
                 if missing_manifest:
                     blockers.append("dependency closure absent from immutable manifest: " + ", ".join(missing_manifest))
