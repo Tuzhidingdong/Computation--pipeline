@@ -759,8 +759,8 @@ def _call_text_planner(
         item.kind == inspect.Parameter.VAR_KEYWORD for item in parameters.values()
     )
     kwargs: dict[str, Any] = {}
-    if accepts_kwargs or "semantic_context" in parameters:
-        kwargs["semantic_context"] = deepcopy(dict(semantic_intent))
+    if accepts_kwargs or "semantic_intent" in parameters:
+        kwargs["semantic_intent"] = deepcopy(dict(semantic_intent))
     if accepts_kwargs or "target_id" in parameters:
         kwargs["target_id"] = target_id
     if user_answer_context is not None:
@@ -770,44 +770,6 @@ def _call_text_planner(
     return planner_callback(deepcopy(dict(planning_input)), **kwargs)
 
 
-def _default_user_answer_planner_adapter(context_store, planner_callback, semantic_intent):
-    from .scientific_planning.user_answer_context import create_user_answer_planner_adapter
-
-    def typed_planner(planning_input, *, user_answer_context=None, target_id=None):
-        return _call_text_planner(
-            planner_callback, planning_input, semantic_intent,
-            target_id=target_id, user_answer_context=user_answer_context,
-        )
-
-    return create_user_answer_planner_adapter(context_store, planner=typed_planner)
-
-
-def _build_user_answer_replan_header(
-    planning_input: Mapping[str, Any], replan_request: Mapping[str, Any],
-    *, project_id: str, run_id: str, planning_input_sha256: str,
-) -> dict[str, Any]:
-    from .scientific_planning.user_answer_context import (
-        USER_ANSWER_CONTEXT_SCHEMA, USER_ANSWER_CONTEXT_VERSION,
-    )
-    project = planning_input.get("project") or {}
-    provenance = planning_input.get("provenance") or {}
-    manifest_sha = provenance.get("manifest_sha256") or project.get("manifest_sha256")
-    if not isinstance(manifest_sha, str) or not _SHA256_RE.fullmatch(manifest_sha.lower()):
-        raise ValueError("Manifest Planning Input has no exact parent Manifest SHA-256")
-    summaries = replan_request.get("user_answer_context")
-    if not isinstance(summaries, list):
-        raise ValueError("InformationGapLoop replan request has no USER_ANSWER summary list")
-    return {
-        "schema": USER_ANSWER_CONTEXT_SCHEMA,
-        "schema_version": USER_ANSWER_CONTEXT_VERSION,
-        "project_id": project_id,
-        "run_id": run_id,
-        "target_id": project.get("target_id"),
-        "parent_manifest_sha256": manifest_sha.lower(),
-        "parent_planning_input_digest": planning_input_sha256,
-        # Compact summaries are untrusted until #279 re-reads full Context Records.
-        "records": deepcopy(summaries),
-    }
 
 def _process_text_run(
     pipeline, run_id: str, *, explicit_profile_path=None, profile_resolver=None,
@@ -944,48 +906,59 @@ def _process_text_run(
                 if isinstance(information_gap_replan_request, Mapping)
                 else None
             )
+            verified_context = None
             if isinstance(answer_rows, list) and answer_rows:
                 if information_gap_replan_request.get("status") != "READY":
                     raise ValueError("USER_ANSWER replan request is not READY")
                 if resolved_context_store is None:
                     raise ValueError("verified USER_ANSWER resume requires the shared ScientificContextStore")
-                replan_header = _build_user_answer_replan_header(
-                    planning_input, information_gap_replan_request,
-                    project_id=run["project_id"], run_id=run_id,
-                    planning_input_sha256=planning_input_sha,
-                )
-                if user_answer_context_adapter is not None:
-                    raw_context = _call_with_supported_kwargs(user_answer_context_adapter, {
-                        "project_id": run["project_id"], "project_run_id": run_id,
-                        "run_id": run_id, "target_id": target_id,
-                        "planning_input": deepcopy(dict(planning_input)),
-                        "planning_input_sha256": planning_input_sha,
-                        "context_store": resolved_context_store,
-                        "information_gap_result": deepcopy(information_gap_replan_request),
-                    })
-                    if not isinstance(raw_context, Mapping):
-                        raise TypeError("#279 override adapter did not return a versioned mapping")
+                if user_answer_context_adapter is None:
+                    from .scientific_planning.user_answer_context import build_user_answer_context_for_run
+                    context_builder = build_user_answer_context_for_run
+                else:
+                    context_builder = user_answer_context_adapter
+                raw_context = _call_with_supported_kwargs(context_builder, {
+                    "project_id": run["project_id"],
+                    "project_run_id": run_id,
+                    "run_id": run_id,
+                    "target_id": target_id,
+                    "planning_input": deepcopy(dict(planning_input)),
+                    "planning_input_sha256": planning_input_sha,
+                    "context_store": resolved_context_store,
+                    "information_gap_result": deepcopy(information_gap_replan_request),
+                })
+                if not isinstance(raw_context, Mapping):
+                    raise TypeError("#279 build_user_answer_context_for_run did not return a Mapping")
+                answer_status = str(raw_context.get("status") or "INVALID").upper()
+                if answer_status in {"READY", "CONFLICT"}:
                     from .scientific_planning.user_answer_context import validate_user_answer_context
                     verified_context = validate_user_answer_context(
                         raw_context, planning_input, target_id=target_id,
                     )
                     if verified_context is None:
-                        raise ValueError("#279 override adapter returned no USER_ANSWER context")
-                    planner_result = _call_text_planner(
-                        planner_callback, planning_input, semantic_intent,
-                        target_id=target_id, user_answer_context=verified_context,
-                    )
+                        raise ValueError("#279 returned no scoped USER_ANSWER context")
                 else:
-                    planner_adapter = _default_user_answer_planner_adapter(
-                        resolved_context_store, planner_callback, semantic_intent,
-                    )
-                    planner_result = planner_adapter(
-                        planning_input, user_answer_context=replan_header,
-                        target_id=target_id,
-                    )
-            else:
+                    blockers.append({
+                        "code": {
+                            "STALE": "USER_ANSWER_CONTEXT_STALE",
+                            "INVALID": "USER_ANSWER_CONTEXT_INVALID",
+                            "UNAVAILABLE": "USER_ANSWER_CONTEXT_UNAVAILABLE",
+                            "MISSING": "USER_ANSWER_CONTEXT_MISSING",
+                        }.get(answer_status, "USER_ANSWER_CONTEXT_BLOCKED"),
+                        "message": "The #289 USER_ANSWER context builder could not provide a safe record for this exact planning pass.",
+                        "details": deepcopy(raw_context.get("blockers") or raw_context.get("diagnostics") or []),
+                    })
+            if verified_context is None:
                 planner_result = _call_text_planner(
-                    planner_callback, planning_input, semantic_intent, target_id=target_id,
+                    planner_callback, planning_input, semantic_intent,
+                    target_id=target_id,
+                )
+            else:
+                # READY and CONFLICT are passed intact. The Planner applies only
+                # exact registered Builder paths and retains all conflict sources.
+                planner_result = _call_text_planner(
+                    planner_callback, planning_input, semantic_intent,
+                    target_id=target_id, user_answer_context=verified_context,
                 )
             if not isinstance(planner_result, Mapping):
                 raise TypeError("ModelRecipe Planner did not return a mapping")

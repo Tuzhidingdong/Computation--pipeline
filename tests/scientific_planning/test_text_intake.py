@@ -318,9 +318,9 @@ def test_start_passes_typed_semantic_context_and_stage_scoped_gaps_to_planner(tm
         def build_replan_request(self, **_kwargs):
             return {"status": "NO_NEW_ANSWERS"}
 
-    def planner(planning_input, *, semantic_context=None, user_answer_context=None, target_id=None):
+    def planner(planning_input, *, semantic_intent=None, user_answer_context=None, target_id=None):
         seen["planning_input"] = planning_input
-        seen["semantic_context"] = semantic_context
+        seen["semantic_context"] = semantic_intent
         seen["user_answer_context"] = user_answer_context
         return {
             "status": "WAITING_FOR_USER",
@@ -710,11 +710,11 @@ def test_full_same_run_clarification_answer_and_resume_uses_official_user_answer
 
     gap_loop = GapLoop()
 
-    def planner(planning_input, *, semantic_context=None, user_answer_context=None, target_id=None):
+    def planner(planning_input, *, semantic_intent=None, user_answer_context=None, target_id=None):
         seen["planner_calls"].append({
             "run_id": planning_input["project"]["project_run_id"],
             "context": user_answer_context,
-            "semantic_context": semantic_context,
+            "semantic_intent": semantic_intent,
         })
         if len(seen["planner_calls"]) == 1:
             return {
@@ -780,7 +780,7 @@ def test_full_same_run_clarification_answer_and_resume_uses_official_user_answer
         "source_sha256": None,
         "locator": None,
         "source_metadata": {"question_id": "question-seed-001"},
-        "trust_level": "USER_SUPPLIED",
+        "trust_level": "UNVERIFIED",
         "confirmation_status": "UNCONFIRMED",
         "generated_by": None,
         "stage": None,
@@ -821,7 +821,9 @@ def test_full_same_run_clarification_answer_and_resume_uses_official_user_answer
     assert seen["planner_calls"][1]["run_id"] == run_id
     assert seen["planner_calls"][1]["context"]["records"][0]["record_id"] == "context-user-answer-001"
     assert seen["store_read_scope"] == ("sample-project", run_id, None, "USER_ANSWER")
-    assert seen["planner_calls"][1]["semantic_context"]["intent_id"] == seen["planner_calls"][0]["semantic_context"]["intent_id"]
+    assert seen["planner_calls"][1]["context"]["schema_version"] == "1.0.0"
+    assert seen["planner_calls"][1]["context"]["status"] == "READY"
+    assert seen["planner_calls"][1]["semantic_intent"]["intent_id"] == seen["planner_calls"][0]["semantic_intent"]["intent_id"]
 
     latest = (Path(first["source_path"]).parent.parent / "text_intake" / "latest_result.json").read_text(encoding="utf-8")
     assert "Use the explicitly supplied synthetic seed" not in latest
