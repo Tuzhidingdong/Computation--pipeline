@@ -658,7 +658,7 @@ class ProjectInputIntake:
 
         facts = {
             key: deepcopy(report[key])
-            for key in ("atom_count", "elements", "formula", "pbc", "cell_angstrom", "periodic_boundary_conditions", "coordinate_unit", "structure_fingerprint_sha256")
+            for key in ("atom_count", "species", "composition", "positions_angstrom", "cell_angstrom", "periodic_boundary_conditions", "structure_fingerprint_sha256")
             if key in report
         }
         manifest = {
@@ -817,18 +817,43 @@ class ProjectInputIntake:
         artifact = supplied.get("artifact")
         if not isinstance(artifact, Mapping):
             raise ProjectInputIntakeError("STRUCTURE_CUSTODY_INVALID", "Project manifest has no retained StructureArtifact")
-        from .model_plugins.structure.user_supplied_structure import validate_structure_artifact
+        from .model_plugins.structure.user_supplied_structure import (
+            bind_user_supplied_structure, validate_structure_artifact,
+        )
         report = validate_structure_artifact(
             artifact, custody_root=custody_root,
             expected_project_id=str(receipt["project_id"]),
             expected_project_run_id=str(receipt["project_run_id"]),
             expected_target_id=str(receipt["target_id"]),
         )
+        original_report = supplied.get("validation_report")
+        binding = supplied.get("run_target_binding")
+        if not isinstance(original_report, Mapping) or not isinstance(binding, Mapping):
+            raise ProjectInputIntakeError("STRUCTURE_CUSTODY_INVALID", "retained validation report or Run/target binding is missing")
+        rebound = bind_user_supplied_structure(
+            artifact, original_report, custody_root=custody_root,
+            project_id=str(receipt["project_id"]),
+            project_run_id=str(receipt["project_run_id"]),
+            target_id=str(receipt["target_id"]),
+        )
         if (
             report.get("artifact_sha256") != structure.get("sha256")
-            or report.get("report_sha256") != supplied.get("validation_report", {}).get("report_sha256")
+            or report.get("report_sha256") != original_report.get("report_sha256")
+            or rebound.get("binding_sha256") != binding.get("binding_sha256")
         ):
-            raise ProjectInputIntakeError("STRUCTURE_CUSTODY_STALE", "structure custody or validation report changed")
+            raise ProjectInputIntakeError("STRUCTURE_CUSTODY_STALE", "structure custody, validation report or binding changed")
+        if (
+            manifest.get("project", {}).get("project_run_id") != receipt.get("project_run_id")
+            or manifest.get("source_intake", {}).get("intake_id") != receipt.get("intake_id")
+            or manifest.get("supplied_structure", {}).get("artifact_ref") != ref
+            or manifest.get("artifact_refs") != receipt.get("artifact_refs")
+            or manifest.get("calculation_inputs") != receipt.get("calculation_inputs")
+        ):
+            raise ProjectInputIntakeError("SOURCE_INTAKE_RECEIPT_STALE", "receipt and immutable Project manifest references differ")
+        planning = receipt.get("planning") if isinstance(receipt.get("planning"), Mapping) else {}
+        planning_path = run_root / str(planning.get("planning_input_path") or "planning_input.json")
+        if not planning_path.is_file() or planning_path.is_symlink() or _sha_file(planning_path) != str(planning.get("planning_input_sha256") or ""):
+            raise ProjectInputIntakeError("PLANNING_INPUT_STALE", "retained source-neutral planning input changed")
         for other_ref in receipt.get("artifact_refs") or []:
             if isinstance(other_ref, Mapping) and other_ref.get("object_id") != ref.get("object_id"):
                 self._verify_artifact_ref(other_ref, api, data_root)
