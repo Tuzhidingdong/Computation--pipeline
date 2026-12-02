@@ -69,6 +69,7 @@ class FakeScientificContextStore:
             "question_id": question_id,
             "trust_level": "USER_SUPPLIED",
             "responder": "synthetic-test-provider-principal",
+            "created_at": "2026-12-02T00:00:00Z",
             "status": "VALID",
         }
         payload["record_sha256"] = hashlib.sha256(
