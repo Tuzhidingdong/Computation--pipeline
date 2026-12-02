@@ -117,6 +117,10 @@ def _verify_record(
     # The shared Store verifies its indexed value digest while reading the
     # canonical record; record_sha256 below independently binds the value too.
     dependencies = _record_dependencies(item)
+    if set(dependencies) != set(dependency_fingerprints):
+        raise UserAnswerContextError(
+            f"USER_ANSWER record {record_id!r} dependency fingerprint set is incomplete"
+        )
     if "target_id" in dependencies and dependencies.get("target_id") != scope["target_id"]:
         raise UserAnswerContextError(
             f"USER_ANSWER record {record_id!r} has a mismatched target dependency"
@@ -312,7 +316,6 @@ def create_user_answer_planner_adapter(
             return planner(planning_input, target_id=target_id)
         summary_rows: list[Mapping[str, Any]] = []
         identifiers: set[str] = set()
-        field_paths: set[str] = set()
         for summary in summaries:
             if not isinstance(summary, Mapping):
                 raise UserAnswerContextError("answer summary is not an object")
@@ -323,7 +326,6 @@ def create_user_answer_planner_adapter(
             if summary.get("source_kind") != "USER_ANSWER":
                 raise UserAnswerContextError("answer summary source_kind is not USER_ANSWER")
             identifiers.add(record_id)
-            field_paths.add(field_path)
             summary_rows.append(summary)
         try:
             stored = getter(
