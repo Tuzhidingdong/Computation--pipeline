@@ -275,7 +275,7 @@ def _call_with_supported_kwargs(callback: Callable[..., Any], values: Mapping[st
 def _resolve_project_profile(
     pipeline, run_id: str, project_id: str, run_root: Path, *,
     explicit_profile_path=None, resolver=None, context_store=None,
-    project_profile_adapter=None,
+    project_profile_adapter=None, project_root: str | Path | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     callback = resolver or _load_default_profile_resolver()
     if callback is None:
@@ -287,7 +287,7 @@ def _resolve_project_profile(
         result = _call_with_supported_kwargs(callback, {
             "project_id": project_id,
             "project_run_id": run_id,
-            "project_root": str(pipeline.output_root),
+            "project_root": str(Path(project_root).expanduser().resolve()) if project_root is not None else str(pipeline.output_root),
             "run_root": str(run_root),
             "explicit_profile_path": str(explicit_profile_path) if explicit_profile_path else None,
             "supplied_profile": None,
@@ -746,7 +746,8 @@ def _persist_attempt(run_root: Path, attempt: Mapping[str, Any]) -> None:
 
 def _process_text_run(
     pipeline, run_id: str, *, explicit_profile_path=None, profile_resolver=None,
-    project_profile_adapter=None, user_answer_context_adapter=None,
+    project_profile_adapter=None, project_root: str | Path | None = None,
+    user_answer_context_adapter=None,
     information_gap_loop=None, context_store=None, semantic_transport=None,
     planner=None,
 ) -> dict[str, Any]:
@@ -767,7 +768,7 @@ def _process_text_run(
         pipeline, run_id, run["project_id"], run_root,
         explicit_profile_path=explicit_profile_path,
         resolver=profile_resolver, context_store=resolved_context_store,
-        project_profile_adapter=project_profile_adapter,
+        project_profile_adapter=project_profile_adapter, project_root=project_root,
     )
     blockers.extend(profile_blockers)
 
@@ -993,6 +994,7 @@ def _process_text_run(
 def start_text_project_run(
     pipeline, text: str, *, project_id: str, submitted_by: str | None = None,
     explicit_profile_path=None, profile_resolver=None, project_profile_adapter=None,
+    project_root: str | Path | None = None,
     user_answer_context_adapter=None, information_gap_loop=None,
     context_store=None, semantic_transport=None, planner=None,
 ) -> dict[str, Any]:
@@ -1074,7 +1076,7 @@ def start_text_project_run(
         result = _process_text_run(
             pipeline, run_id, explicit_profile_path=explicit_profile_path,
             profile_resolver=profile_resolver,
-            project_profile_adapter=project_profile_adapter,
+            project_profile_adapter=project_profile_adapter, project_root=project_root,
             user_answer_context_adapter=user_answer_context_adapter,
             information_gap_loop=information_gap_loop,
             context_store=context_store, semantic_transport=semantic_transport,
@@ -1099,8 +1101,9 @@ def start_text_project_run(
 
 def resume_text_project_run(
     pipeline, run_id: str, *, explicit_profile_path=None, profile_resolver=None,
-    project_profile_adapter=None, user_answer_context_adapter=None,
-    information_gap_loop=None, context_store=None, semantic_transport=None,
+    project_profile_adapter=None, project_root: str | Path | None = None,
+    user_answer_context_adapter=None, information_gap_loop=None,
+    context_store=None, semantic_transport=None,
     planner=None,
 ) -> dict[str, Any]:
     """Continue a text-originated Run by its existing ID; never create a replacement Run."""
@@ -1125,7 +1128,7 @@ def resume_text_project_run(
         result = _process_text_run(
             pipeline, run_id, explicit_profile_path=explicit_profile_path,
             profile_resolver=profile_resolver,
-            project_profile_adapter=project_profile_adapter,
+            project_profile_adapter=project_profile_adapter, project_root=project_root,
             user_answer_context_adapter=user_answer_context_adapter,
             information_gap_loop=information_gap_loop,
             context_store=context_store, semantic_transport=semantic_transport,

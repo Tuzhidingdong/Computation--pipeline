@@ -73,6 +73,7 @@ def _project_cli(args) -> int:
                 profile_path=args.project_profile,
                 profile_resolver=load_callable_spec(args.profile_resolver),
                 project_profile_adapter=load_callable_spec(args.project_profile_adapter),
+                project_root=args.project_root,
                 user_answer_context_adapter=load_callable_spec(args.user_answer_context_adapter),
             )
         elif args.project_action == "resume-text":
@@ -81,6 +82,7 @@ def _project_cli(args) -> int:
                 args.project_run_id, profile_path=args.project_profile,
                 profile_resolver=load_callable_spec(args.profile_resolver),
                 project_profile_adapter=load_callable_spec(args.project_profile_adapter),
+                project_root=args.project_root,
                 user_answer_context_adapter=load_callable_spec(args.user_answer_context_adapter),
             )
         elif args.project_action == "start-resolved":
@@ -425,6 +427,7 @@ def main(argv=None):
     p.add_argument("--project-id", required=True)
     p.add_argument("--submitted-by", help="optional user-supplied identity label; not an approval")
     p.add_argument("--project-profile", help="explicit Project Profile path passed to the injected resolver")
+    p.add_argument("--project-root", help="Project-owned root directory passed to the Profile resolver")
     p.add_argument("--profile-resolver", help="optional module:function implementing the #278 public resolver contract")
     p.add_argument("--project-profile-adapter", help="optional module:function for the #278 read-only ProjectAdapter bridge")
     p.add_argument("--user-answer-context-adapter", help="optional module:function implementing the #279 USER_ANSWER context adapter")
@@ -436,6 +439,7 @@ def main(argv=None):
     )
     p.add_argument("project_run_id")
     p.add_argument("--project-profile", help="explicit Project Profile path passed to the injected resolver")
+    p.add_argument("--project-root", help="Project-owned root directory passed to the Profile resolver")
     p.add_argument("--profile-resolver", help="optional module:function implementing the #278 public resolver contract")
     p.add_argument("--project-profile-adapter", help="optional module:function for the #278 read-only ProjectAdapter bridge")
     p.add_argument("--user-answer-context-adapter", help="optional module:function implementing the #279 USER_ANSWER context adapter")

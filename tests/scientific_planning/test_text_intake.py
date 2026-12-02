@@ -378,11 +378,13 @@ def test_profile_resolver_receives_confirmed_adapter_contract_and_returns_clarif
             },
         }
 
+    project_root = tmp_path / "project-root"
     result = start_text_project_run(
         pipeline, "Keep all unspecified values unresolved.",
         project_id="sample-project", profile_resolver=resolver,
-        project_profile_adapter=profile_adapter,
+        project_profile_adapter=profile_adapter, project_root=project_root,
     )
+    assert seen["project_root"] == str(project_root.resolve())
     assert seen["required_fields"] == ()
     assert seen["project_profile_adapter"] is profile_adapter
     assert result["project_profile_clarification_request"]["questions"][0]["field_path"] == "planning_defaults"
