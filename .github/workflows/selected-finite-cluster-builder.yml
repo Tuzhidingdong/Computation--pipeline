@@ -7,6 +7,7 @@ on:
       - "pipeline_contracts/scientific_planning/plugin_registry.py"
       - "docs/architecture/schemas/selected-finite-cluster-build-request.schema.json"
       - "tests/model_plugins/structure/test_selected_finite_cluster.py"
+      - "requirements-finite-cluster-modelrecipe.txt"
       - ".github/workflows/selected-finite-cluster-builder.yml"
   push:
     branches:
@@ -43,4 +44,42 @@ jobs:
         with:
           name: selected-finite-cluster-acceptance
           path: artifacts/selected-finite-cluster-junit.xml
+          if-no-files-found: ignore
+
+  windows-selected-finite-cluster-utf8:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install selected Builder and Validator dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-finite-cluster-modelrecipe.txt
+      - name: Verify legacy Windows encoding mode and GBK console code page
+        shell: pwsh
+        run: |
+          chcp 936
+          python -X utf8=0 -c "import sys; assert sys.flags.utf8_mode == 0, sys.flags; print('utf8_mode=0')"
+      - name: Build and independently validate Unicode selected-candidate extxyz
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          python -X utf8=0 -m pytest -q tests/model_plugins/structure/test_selected_finite_cluster.py -k unicode_path_and_metadata --junitxml=artifacts/selected-finite-cluster-windows-unicode-junit.xml
+      - name: Compile selected Builder, Validator and tests
+        if: always()
+        shell: pwsh
+        run: |
+          python -X utf8=0 -m compileall -q pipeline_contracts/model_plugins/structure/selected_finite_cluster.py pipeline_contracts/scientific_planning/plugin_registry.py tests/model_plugins/structure/test_selected_finite_cluster.py
+      - name: Publish native Windows Unicode acceptance diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selected-finite-cluster-windows-unicode-acceptance
+          path: artifacts/selected-finite-cluster-windows-unicode-junit.xml
           if-no-files-found: ignore
