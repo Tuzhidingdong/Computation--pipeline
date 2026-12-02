@@ -1366,7 +1366,118 @@ class ProjectInputIntake:
                 if stored.is_symlink() or not stored.is_file() or stored.stat().st_size != int(entry["size_bytes"]) or _sha_file(stored) != str(entry["sha256"]).lower():
                     raise ProjectInputIntakeError("USER_SUPPLIED_PACKAGE_STALE", f"retained package file changed: {entry['path']}")
 
-    def resume(self, project_run_id: str, *, data_analysis_api: Any, data_analysis_project_root: str | Path) -> dict[str, Any]:
+    def _frontier_interfaces_available(self) -> bool:
+        if any((
+            self.project_profile_resolver, self.next_step_policy, self.information_gap_loop,
+            self.context_store, self.user_answer_context_builder,
+        )):
+            return True
+        if self.project_root is not None and self._load_optional_callable(
+            None, "pipeline_contracts.project_profile_resolution", "resolve_project_profile_for_run"
+        ):
+            return True
+        if self._load_optional_callable(
+            None, "pipeline_contracts.scientific_planning.next_step_policy",
+            "scope_information_gaps_for_next_step",
+        ):
+            return True
+        if self.context_store and importlib.util.find_spec(
+            "pipeline_contracts.scientific_planning.information_gap_loop"
+        ):
+            return True
+        return False
+
+    def _refresh_frontier_on_resume(self, receipt: dict[str, Any], run_root: Path) -> dict[str, Any]:
+        planning = dict(receipt.get("planning") or {})
+        planning_input_path = run_root / str(planning.get("planning_input_path") or "planning_input.json")
+        planning_input = _read_json(planning_input_path, "Manifest Planning Input")
+        if _sha_file(planning_input_path) != str(planning.get("planning_input_sha256") or ""):
+            raise ProjectInputIntakeError("PLANNING_INPUT_STALE", "retained source-neutral planning input changed")
+        planner_path = run_root / str(planning.get("planner_result_path") or "model_recipe_planner_result.json")
+        previous_planner_result = _read_json(planner_path, "ModelRecipe Planner result")
+        expected_planner_sha = str(planning.get("planner_result_sha256") or "")
+        if expected_planner_sha and _sha_file(planner_path) != expected_planner_sha:
+            raise ProjectInputIntakeError("PLANNER_RESULT_STALE", "retained Planner result changed after intake")
+        previous_gap_result = None
+        gap_summary = planning.get("information_gap")
+        if isinstance(gap_summary, Mapping):
+            gap_path = run_root / str(gap_summary.get("result_path") or "information_gap_result.json")
+            if gap_path.is_file() and not gap_path.is_symlink():
+                if _sha_file(gap_path) != str(gap_summary.get("result_sha256") or ""):
+                    raise ProjectInputIntakeError("INFORMATION_GAP_RESULT_STALE", "retained clarification result changed")
+                previous_gap_result = _read_json(gap_path, "InformationGapLoop result")
+        frontier = self._advance_planning_frontier(
+            planning_input=planning_input,
+            project_id=str(receipt["project_id"]),
+            run_id=str(receipt["project_run_id"]),
+            target_id=str(receipt["target_id"]),
+            run_root=run_root,
+            previous_planner_result=previous_planner_result,
+            previous_information_gap_result=previous_gap_result,
+        )
+        planner_result = dict(frontier["planner_result"])
+        planner_sha = _write_json(planner_path, planner_result)
+        profile_summary = dict(frontier["profile_result"])
+        profile_path = run_root / "project_profile_resolution.json"
+        profile_sha = _write_json(profile_path, profile_summary)
+        policy_result = dict(frontier["next_step_policy_result"])
+        policy_path = run_root / "next_step_policy_result.json"
+        policy_sha = _write_json(policy_path, policy_result)
+        information_gap_result = frontier.get("information_gap_result")
+        information_gap_summary = None
+        if isinstance(information_gap_result, Mapping):
+            gap_path = run_root / "information_gap_result.json"
+            gap_sha = _write_json(gap_path, information_gap_result)
+            information_gap_summary = {
+                "result_path": gap_path.name,
+                "result_sha256": gap_sha,
+                "status": information_gap_result.get("replan_status") or information_gap_result.get("status"),
+                "session_id": information_gap_result.get("session_id"),
+                "pending_question_count": len(information_gap_result.get("pending_questions") or []),
+                "answered_question_count": len(information_gap_result.get("answered_questions") or []),
+            }
+        planning.update({
+            "planner_result_sha256": planner_sha,
+            "planner_status": planner_result.get("status"),
+            "profile_resolution_path": profile_path.name,
+            "profile_resolution_sha256": profile_sha,
+            "profile_resolution_status": profile_summary.get("status"),
+            "profile_ref": deepcopy(profile_summary.get("profile_ref")),
+            "profile_sha256": frontier["profile_sha256"],
+            "next_step_policy_path": policy_path.name,
+            "next_step_policy_sha256": policy_sha,
+            "next_step_policy_status": policy_result.get("status"),
+            "request_mode": self.request_mode,
+            "information_gap": information_gap_summary,
+            "user_answer_context_status": frontier.get("user_answer_context_status"),
+            "user_answer_record_ids": deepcopy(frontier.get("user_answer_record_ids") or []),
+            "next_step_status": frontier["next_step_status"],
+            "blockers": deepcopy(frontier.get("planner_blockers") or []) + deepcopy(frontier.get("policy_blockers") or []),
+            "evidence_gaps": deepcopy(planner_result.get("evidence_gaps") or []),
+            "implementation_gaps": deepcopy(planner_result.get("implementation_gaps") or []),
+            "decision_proposals": deepcopy(planner_result.get("decision_proposals") or []),
+        })
+        receipt["planning"] = planning
+        receipt["resumed_existing_project_run"] = True
+        _write_json(run_root / "source_intake_receipt.json", receipt)
+        self.store.event(str(receipt["project_run_id"]), None, "PROJECT_INPUT_INTAKE_FRONTIER_REEVALUATED", {
+            "request_mode": self.request_mode,
+            "next_step_status": frontier["next_step_status"],
+            "planner_status": planner_result.get("status"),
+            "user_answer_context_status": frontier.get("user_answer_context_status"),
+            "information_gap_session_id": (information_gap_summary or {}).get("session_id"),
+            "workflow_created": False,
+        })
+        return receipt
+
+    def resume(
+        self,
+        project_run_id: str,
+        *,
+        data_analysis_api: Any,
+        data_analysis_project_root: str | Path,
+        replan: bool = True,
+    ) -> dict[str, Any]:
         run_id = str(project_run_id)
         self.lifecycle.run_info(run_id)
         run_root = self._run_root(run_id)
@@ -1376,6 +1487,8 @@ class ProjectInputIntake:
         data_root = self._data_analysis_root(data_analysis_api, data_analysis_project_root)
         custody_root = self.structure_custody_root or (run_root / "structure_custody")
         self._verify_completed_receipt(receipt, data_analysis_api, data_root, custody_root, run_root)
+        if replan and self._frontier_interfaces_available():
+            receipt = self._refresh_frontier_on_resume(receipt, run_root)
         return receipt
 
 
