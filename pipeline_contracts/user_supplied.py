@@ -287,7 +287,7 @@ def _strip_cp2k_comment(line: str) -> str:
                 quoted, quote = True, char
             elif char == quote:
                 quoted, quote = False, ""
-        elif char == "!" and not quoted:
+        elif char in {"!", "#"} and not quoted:
             return line[:index]
     return line
 
