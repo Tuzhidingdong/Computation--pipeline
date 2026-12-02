@@ -542,7 +542,7 @@ def test_complete_existing_job_context_uses_only_persisted_job_record_api(tmp_pa
 
     receipt = _service(root, api, store).intake(request)
 
-    assert receipt.status == "ANALYSIS_COMPLETED"
+    assert receipt.status == "ANALYSIS_COMPLETED", receipt.to_dict()
     assert receipt.analysis_result["job_context"] == "present"
     assert receipt.analysis_request_id.startswith("pja-request-")
     assert store.lookups == ["jobrec-synthetic-001"]
