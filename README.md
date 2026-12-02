@@ -51,15 +51,18 @@ The two v4.1 resolutions above are explicit owner decisions; the CLI never appli
 
 The v4.1 model plugin exposes `generate_validate_review()` to run deterministic candidate generation, validation, Data_analysis Artifact registration and review. It stops at `AWAITING_APPROVAL`; call `approve_candidate()` only after the owner has reviewed the package. `ProjectLifecycle.create_calculation_run()` then verifies the immutable approval and hands the exact Artifact ID/SHA to the existing CalculationPlan DAG.
 
-## Owner Intake secondary Evidence binding
+## Owner Intake secondary Evidence registration
 
-An Owner Intake Project Run keeps its TOML as the primary source. DOCX/PDF evidence
-already registered in the pinned Data_analysis Artifact Registry can be attached
-to that exact Run with an append-only binding revision. The request JSON contains
-only explicit source IDs, existing Artifact IDs and the Manifest Evidence IDs to
-bind; it never contains document bytes or filesystem paths.
+An Owner Intake Project Run keeps its TOML as the immutable primary source. DOCX/PDF
+sources already registered in the pinned Data_analysis Artifact Registry can be
+attached to that exact Run with an append-only, hash-chained binding revision.
+The official binding API can now produce Evidence rows from `claim_bindings`;
+callers no longer need to invent Manifest Evidence IDs for secondary paragraphs or
+pages.
 
-Example request file:
+The request contains Artifact IDs and explicit target/field relationships only.
+It does not contain document bytes, excerpts, parser locators, local paths or
+caller-supplied claim values:
 
 ```json
 {
@@ -68,21 +71,21 @@ Example request file:
       "source_id": "frozen-plan-docx",
       "source_type": "document",
       "artifact_id": "ART-0123456789ABCDEF",
-      "evidence_rows": [
+      "claim_bindings": [
         {
-          "evidence_id": "docx-evidence-17",
-          "source": {"part": "word/document.xml", "paragraph": 17}
+          "target_id": "target-id-from-this-run-inventory",
+          "field_path": "systems.Cu-20.cluster.shape"
         }
       ]
     },
     {
-      "source_id": "literature-pdf",
+      "source_id": "supporting-literature-pdf",
       "source_type": "document",
       "artifact_id": "ART-FEDCBA9876543210",
-      "evidence_rows": [
+      "claim_bindings": [
         {
-          "evidence_id": "pdf-evidence-table-4",
-          "source": {"page": 4, "table": 2, "row": 3, "column": 1}
+          "target_id": "target-id-from-this-run-inventory",
+          "field_path": "systems.Cu-20.cluster.atom_count"
         }
       ]
     }
@@ -90,25 +93,46 @@ Example request file:
 }
 ```
 
-Run the binding against the exact retained Manifest SHA and existing Data_analysis
-workspace, then rebuild Evidence Review and Structure Inventory:
+The `target_id` must come from the pre-binding Inventory of the same Run. The
+expected claim value and target composition are read from that exact Inventory;
+they are not accepted from the request. DOCX paragraphs/table cells are parsed by
+the Pipeline's deterministic DOCX reader. PDF pages are parsed with PyMuPDF
+(`PyMuPDF` is listed in `requirements-literature-acquisition.txt`). A row is emitted only
+when the exact target value and composition occur together in a parser-derived
+block/page and the value is not locally negated. IDs are stable over Artifact,
+locator, target and claim field, and never alias legacy `docx-art-*` names or
+`docx-block-*` compiler IDs.
 
+Build the initial Inventory first so the request can name its target IDs, then
+register sources and rebuild the formal review and Inventory:
+
+    python -m pipeline_contracts.cli project structure-inventory PROJECT_RUN_ID --state-db STATE_DB --output-root RUNS_ROOT
     python -m pipeline_contracts.cli project bind-secondary-evidence PROJECT_RUN_ID --state-db STATE_DB --output-root RUNS_ROOT --binding-json secondary-evidence.json --expected-manifest-sha256 MANIFEST_SHA256 --data-analysis-source-root DATA_ANALYSIS_CHECKOUT --data-analysis-project-root DATA_ANALYSIS_PROJECT
     python -m pipeline_contracts.cli project evidence-review PROJECT_RUN_ID --state-db STATE_DB --output-root RUNS_ROOT
     python -m pipeline_contracts.cli project structure-inventory PROJECT_RUN_ID --state-db STATE_DB --output-root RUNS_ROOT
 
-The Artifact ID must resolve to an existing `original_as_received` DOCX/PDF record
-in the pinned Data_analysis registry. Existing IDs supplied through `evidence_ids`
-must identify exactly one row in this Run's retained Manifest. New IDs may instead
-be supplied through `evidence_rows`; each new row must carry an explicit DOCX
-paragraph or PDF table locator matching the Artifact's file type. The binding
-appends those rows only to its immutable Run-scoped revision; retained Manifest/TOML
-bytes remain unchanged. The binding creates `secondary_evidence_bindings/binding_revision_NNNN.json`;
-it does not edit the retained Manifest, copy source-document contents, register
-another Artifact, make Owner decisions, invoke a Builder, or automatically attach
-unrelated PDF evidence to every Inventory target. Review, Inventory and later
-Selection validation verify the same Lifecycle-anchored binding SHA. A Manifest
-or binding revision change invalidates older Inventory/Selection records.
+Every EvidenceRef is tied to a real `original_as_received` Data_analysis Artifact
+record, its public resolver path, basename, size and SHA-256, and the actual parser
+locator. Generated rows and target/claim bindings are stored only in the immutable
+Run-local `secondary_evidence_bindings/binding_revision_NNNN.json` chain and are
+replayed into the in-memory Manifest overlay. The retained TOML, Manifest bytes
+and Manifest SHA are not modified.
+
+A matching row is attached only to the Inventory `target_id` and claim explicitly
+bound to it. Unrelated DOCX paragraphs and PDF pages are not attached. If no
+parsed block/page contains the exact value and composition, the registry retains
+`SOURCE_EVIDENCE_MISSING`, creates no EvidenceRef for that claim, and the target
+becomes `MISSING_SOURCE_EVIDENCE`. Do not generate a CandidateSet or attempt
+Selection for that blocked target. When support exists, regenerate the
+CandidateSet from the updated target's exact `source_evidence_refs`; the existing
+CandidateSet-bound Selection gate still requires exact EvidenceRef equality.
+
+The legacy `evidence_ids` input remains supported for already-existing Manifest
+rows. It is not a parser shortcut: each ID must already resolve exactly once in
+the same Run and its locator/source identity must pass the same custody checks.
+Historical DOCX-only and Owner Intake-only Runs are not rewritten. The operation
+does not register another Artifact, make Owner decisions, invoke a Builder, or
+approve/freeze a scientific model.
 
 ## Quick start
 

@@ -1667,73 +1667,10 @@ class ProjectPipeline:
         return self.status(run_id)
 
 
-    @staticmethod
-    def _validate_secondary_evidence_rows(
-        rows: Any, *, artifact_name: str, evidence_ids: Sequence[str],
-    ) -> list[dict]:
-        """Validate append-only Manifest rows using source-native DOCX/PDF locators."""
-        if rows is None:
-            rows = []
-        if not isinstance(rows, list):
-            raise ValueError("secondary evidence_rows must be an array")
-        suffix = Path(artifact_name).suffix.lower()
-        if suffix not in {".docx", ".pdf"}:
-            raise ValueError("secondary evidence rows require a DOCX or PDF Artifact")
-        allowed_ids = set(evidence_ids)
-        validated: list[dict] = []
-        seen_ids: set[str] = set()
-        for index, raw_row in enumerate(rows):
-            if not isinstance(raw_row, Mapping) or set(raw_row) != {"evidence_id", "source"}:
-                raise ValueError(
-                    f"secondary evidence_rows[{index}] must contain only evidence_id and source"
-                )
-            evidence_id = raw_row.get("evidence_id")
-            source = raw_row.get("source")
-            if (
-                not isinstance(evidence_id, str) or not evidence_id.strip()
-                or evidence_id != evidence_id.strip()
-                or evidence_id not in allowed_ids
-                or evidence_id in seen_ids
-                or not isinstance(source, Mapping)
-            ):
-                raise ValueError("secondary evidence row identity or source locator is invalid")
-            locator_source = dict(source)
-            if suffix == ".docx":
-                paragraph = locator_source.get("paragraph")
-                if (
-                    set(locator_source) - {"part", "paragraph"}
-                    or not isinstance(paragraph, int) or isinstance(paragraph, bool) or paragraph <= 0
-                ):
-                    raise ValueError("DOCX secondary evidence requires a positive paragraph locator")
-                part = locator_source.get("part")
-                if part is not None:
-                    parts = part.split("/") if isinstance(part, str) else []
-                    if (
-                        not isinstance(part, str) or not part.strip()
-                        or part.startswith("/") or "\\" in part
-                        or any(item in {"", ".", ".."} for item in parts)
-                    ):
-                        raise ValueError("DOCX paragraph part must be a safe package-relative path")
-            else:
-                table = locator_source.get("table")
-                if (
-                    set(locator_source) - {"page", "table", "row", "column"}
-                    or not isinstance(table, int) or isinstance(table, bool) or table <= 0
-                ):
-                    raise ValueError("PDF secondary evidence requires a positive table locator")
-                for key in ("page", "row", "column"):
-                    value = locator_source.get(key)
-                    if value is not None and (
-                        not isinstance(value, int) or isinstance(value, bool) or value <= 0
-                    ):
-                        raise ValueError(f"PDF table locator {key} must be a positive integer")
-            validated.append({"evidence_id": evidence_id, "source": deepcopy(locator_source)})
-            seen_ids.add(evidence_id)
-        return validated
-
     def _secondary_evidence_binding_history(self, run_id: str, project_id: str) -> list[dict]:
         """Load the append-only, Run-scoped secondary-source binding chain."""
         from .scientific_planning.bundle import canonical_sha256
+        from .scientific_planning.secondary_document_evidence import validate_generated_evidence_row
 
         directory = self._run_root(run_id) / "secondary_evidence_bindings"
         if directory.is_symlink():
@@ -1757,6 +1694,8 @@ class ProjectPipeline:
                 or record.get("previous_binding_sha256") != previous_sha
                 or not isinstance(record.get("sources"), list)
                 or not isinstance(record.get("evidence_refs"), list)
+                or not isinstance(record.get("evidence_rows", []), list)
+                or not isinstance(record.get("target_evidence_bindings", []), list)
             ):
                 raise ValueError("secondary Evidence binding revision identity, sequence or schema is invalid")
             digest = str(record.get("binding_sha256") or "").lower()
@@ -1772,7 +1711,7 @@ class ProjectPipeline:
                 artifact_id = source.get("artifact_id")
                 artifact = source.get("artifact")
                 evidence_ids = source.get("evidence_ids")
-                evidence_rows = source.get("evidence_rows", [])
+                claim_bindings = source.get("claim_bindings", [])
                 relative_path = artifact.get("stored_relative_path") if isinstance(artifact, Mapping) else None
                 relative_parts = relative_path.split("/") if isinstance(relative_path, str) else []
                 artifact_name = artifact.get("original_name") if isinstance(artifact, Mapping) else None
@@ -1804,15 +1743,20 @@ class ProjectPipeline:
                     or not relative_parts
                     or ":" in relative_parts[0]
                     or any(part in {"", ".", ".."} for part in relative_parts)
-                    or not isinstance(evidence_ids, list) or not evidence_ids
+                    or not isinstance(evidence_ids, list)
                     or any(not isinstance(item, str) or not item.strip() for item in evidence_ids)
                     or len(evidence_ids) != len(set(evidence_ids))
-                    or not isinstance(evidence_rows, list)
+                    or not isinstance(claim_bindings, list)
+                    or any(
+                        not isinstance(item, Mapping)
+                        or set(item) != {"target_id", "field_path"}
+                        or not isinstance(item.get("target_id"), str) or not item["target_id"].strip()
+                        or not isinstance(item.get("field_path"), str) or not item["field_path"].strip()
+                        for item in claim_bindings
+                    )
+                    or (not evidence_ids and not claim_bindings)
                 ):
                     raise ValueError("secondary Evidence binding source identity or custody snapshot is invalid")
-                self._validate_secondary_evidence_rows(
-                    evidence_rows, artifact_name=artifact_name, evidence_ids=evidence_ids,
-                )
                 source_ids.append(source_id)
                 artifact_ids.append(artifact_id)
             if len(source_ids) != len(set(source_ids)) or len(artifact_ids) != len(set(artifact_ids)):
@@ -1844,6 +1788,53 @@ class ProjectPipeline:
                     or not locator.get("kind") or not locator.get("value")
                 ):
                     raise ValueError("secondary Evidence binding EvidenceRef differs from its source identity or locator")
+            generated_rows = record.get("evidence_rows", [])
+            generated_ids: set[str] = set()
+            for row in generated_rows:
+                if not isinstance(row, Mapping):
+                    raise ValueError("secondary Evidence registration row must be an object")
+                evidence_id = str(row.get("evidence_id") or "")
+                source = source_by_id.get(str(row.get("source_id") or ""))
+                if (
+                    not evidence_id or evidence_id in generated_ids or source is None
+                    or evidence_id not in ref_ids
+                    or row.get("source_type") != source.get("source_type")
+                    or str(row.get("source_sha256") or "").lower() != str(source.get("sha256") or "").lower()
+                    or row.get("source_uri") != source.get("source_uri")
+                ):
+                    raise ValueError("secondary Evidence row is not uniquely bound to its custody-verified source and EvidenceRef")
+                validate_generated_evidence_row(row, str(source["artifact_id"]))
+                generated_ids.add(evidence_id)
+
+            target_bindings = record.get("target_evidence_bindings", [])
+            for item in target_bindings:
+                if not isinstance(item, Mapping):
+                    raise ValueError("secondary target Evidence binding must be an object")
+                status = item.get("status")
+                evidence_ids = item.get("evidence_ids")
+                source = source_by_id.get(str(item.get("source_id") or ""))
+                if (
+                    source is None
+                    or item.get("artifact_id") != source.get("artifact_id")
+                    or item.get("artifact_sha256") != source.get("sha256")
+                    or not isinstance(item.get("target_id"), str) or not item["target_id"]
+                    or not isinstance(item.get("field_path"), str) or not item["field_path"]
+                    or status not in {"SUPPORTED", "SOURCE_EVIDENCE_MISSING"}
+                    or not isinstance(evidence_ids, list)
+                    or len(evidence_ids) != len(set(evidence_ids))
+                    or (status == "SUPPORTED" and not evidence_ids)
+                    or (status == "SOURCE_EVIDENCE_MISSING" and evidence_ids)
+                ):
+                    raise ValueError("secondary target Evidence binding identity or support state is invalid")
+                for evidence_id in evidence_ids:
+                    row = next((value for value in generated_rows if value.get("evidence_id") == evidence_id), None)
+                    if (
+                        row is None or row.get("target_id") != item.get("target_id")
+                        or row.get("claim_field_path") != item.get("field_path")
+                        or row.get("source_id") != item.get("source_id")
+                    ):
+                        raise ValueError("secondary target Evidence binding does not point to its exact target/claim rows")
+
             previous_sha = digest
             history.append(record)
         return history
@@ -1853,6 +1844,7 @@ class ProjectPipeline:
     ) -> tuple[dict, dict | None]:
         """Apply the latest verified binding as an in-memory Manifest overlay only."""
         from .scientific_planning.bundle import canonical_sha256
+        from .scientific_planning.secondary_document_evidence import validate_generated_evidence_row
 
         history = self._secondary_evidence_binding_history(run_id, project_id)
         review_stage = self.lifecycle.stage(run_id, "EVIDENCE_REVIEW")
@@ -1897,6 +1889,28 @@ class ProjectPipeline:
         for index, item in enumerate(raw_evidence):
             if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str):
                 evidence_positions.setdefault(item["evidence_id"], []).append(index)
+        generated_ids = set()
+        source_by_id = {
+            str(item["source_id"]): item for item in binding["sources"]
+        }
+        for row in binding.get("evidence_rows", []):
+            evidence_id = str(row.get("evidence_id") or "") if isinstance(row, Mapping) else ""
+            source = source_by_id.get(str(row.get("source_id") or "")) if isinstance(row, Mapping) else None
+            if (
+                not evidence_id or evidence_id in generated_ids
+                or evidence_id in evidence_positions or source is None
+            ):
+                raise ValueError("secondary Evidence registration row collides with or duplicates a Manifest Evidence ID")
+            validate_generated_evidence_row(row, str(source["artifact_id"]))
+            if (
+                row.get("source_type") != source.get("source_type")
+                or str(row.get("source_sha256") or "").lower() != str(source.get("sha256") or "").lower()
+                or row.get("source_uri") != source.get("source_uri")
+            ):
+                raise ValueError("secondary Evidence registration row differs from its bound Artifact custody")
+            raw_evidence.append(dict(row))
+            evidence_positions[evidence_id] = [len(raw_evidence) - 1]
+            generated_ids.add(evidence_id)
         for source in binding["sources"]:
             source_id = str(source["source_id"])
             artifact_id = str(source["artifact_id"])
@@ -1917,26 +1931,11 @@ class ProjectPipeline:
                 "artifact": artifact,
             })
             source_ids.add(source_id)
-            for raw_row in source.get("evidence_rows", []):
-                row = deepcopy(dict(raw_row))
-                evidence_id = str(row["evidence_id"])
-                if evidence_positions.get(evidence_id):
-                    raise ValueError(
-                        f"append-only secondary Evidence row {evidence_id!r} already exists in the retained Manifest"
-                    )
-                row.update({
-                    "source_id": source_id,
-                    "source_type": source["source_type"],
-                    "source_sha256": source["sha256"],
-                    "source_uri": source["source_uri"],
-                })
-                raw_evidence.append(row)
-                evidence_positions[evidence_id] = [len(raw_evidence) - 1]
             for evidence_id in source["evidence_ids"]:
                 positions = evidence_positions.get(evidence_id, [])
                 if len(positions) != 1:
                     raise ValueError(
-                        f"secondary Evidence binding evidence_id {evidence_id!r} does not identify exactly one retained or appended Manifest Evidence row"
+                        f"secondary Evidence binding evidence_id {evidence_id!r} does not identify exactly one Manifest Evidence row"
                     )
                 item = raw_evidence[positions[0]]
                 if not isinstance(item, dict):
@@ -1952,6 +1951,19 @@ class ProjectPipeline:
                         )
                     item[key] = expected
         overlay["evidence_sources"] = raw_sources
+        overlay["secondary_evidence_target_bindings"] = list(
+            binding.get("target_evidence_bindings") or []
+        )
+        supported_claim_keys = {
+            (item.get("target_id"), item.get("field_path"))
+            for item in overlay["secondary_evidence_target_bindings"]
+            if item.get("status") == "SUPPORTED"
+        }
+        overlay["secondary_evidence_unresolved_claims"] = [
+            dict(item) for item in overlay["secondary_evidence_target_bindings"]
+            if item.get("status") == "SOURCE_EVIDENCE_MISSING"
+            and (item.get("target_id"), item.get("field_path")) not in supported_claim_keys
+        ]
         return overlay, binding
 
     @staticmethod
@@ -1986,13 +1998,22 @@ class ProjectPipeline:
         expected_manifest_sha256: str, data_analysis_api: Any,
         data_analysis_project_root: str | Path,
     ) -> dict:
-        """Bind existing Data_analysis DOCX/PDF Artifacts to evidence rows in one Owner Intake Run.
+        """Register custody-backed DOCX/PDF Evidence rows in one Owner Intake Run.
 
-        This creates an immutable revision under the Project Run. It neither copies
-        source-document contents nor edits the retained Manifest or Data_analysis registry.
+        Existing Manifest Evidence IDs remain supported. A claim_bindings request
+        instead supplies exact same-Run Inventory target/field pairs; the official
+        parser derives the claim value, true locator and bounded excerpt from the
+        reverified Artifact bytes. Generated rows are stored in an append-only,
+        hash-chained Run-local registry and replayed into an in-memory Manifest
+        overlay. Source-document bytes, the retained TOML/Manifest and the
+        Data_analysis registry are never copied or modified.
         """
         from .scientific_planning.bundle import canonical_sha256
         from .scientific_planning.manifest_adapter import adapt_manifest_for_scientific_planning
+        from .scientific_planning.secondary_document_evidence import (
+            extract_claim_evidence_rows, validate_generated_evidence_row,
+        )
+        from .scientific_planning.structure_inventory import validate_structure_inventory
 
         if isinstance(sources, (str, bytes)) or not isinstance(sources, Sequence) or not sources:
             raise ValueError("sources must be a non-empty array of typed secondary-source bindings")
@@ -2066,7 +2087,7 @@ class ProjectPipeline:
             if not isinstance(raw, Mapping):
                 raise TypeError("each secondary source binding must be an object")
             unexpected = set(raw) - {
-                "source_id", "source_type", "artifact_id", "evidence_ids", "evidence_rows",
+                "source_id", "source_type", "artifact_id", "evidence_ids", "claim_bindings",
             }
             if unexpected:
                 raise ValueError("secondary source binding contains unsupported fields: " + ", ".join(sorted(unexpected)))
@@ -2074,7 +2095,7 @@ class ProjectPipeline:
             source_type_value = raw.get("source_type")
             artifact_id = raw.get("artifact_id")
             evidence_ids = raw.get("evidence_ids", [])
-            evidence_rows = raw.get("evidence_rows", [])
+            claim_bindings = raw.get("claim_bindings", [])
             if (
                 not isinstance(source_id, str)
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", source_id)
@@ -2092,28 +2113,62 @@ class ProjectPipeline:
                     for item in evidence_ids
                 )
                 or len(evidence_ids) != len(set(evidence_ids))
-                or not isinstance(evidence_rows, list)
             ):
-                raise ValueError("secondary source evidence_ids/evidence_rows must be duplicate-free arrays")
-            row_ids = []
-            for row in evidence_rows:
+                raise ValueError("evidence_ids must be a duplicate-free array of existing Manifest Evidence IDs")
+            if not isinstance(claim_bindings, list):
+                raise ValueError("claim_bindings must be an array of exact Inventory target/field bindings")
+            normalized_claims = []
+            for claim in claim_bindings:
                 if (
-                    not isinstance(row, Mapping) or set(row) != {"evidence_id", "source"}
-                    or not isinstance(row.get("evidence_id"), str)
-                    or not row["evidence_id"].strip()
-                    or row["evidence_id"] != row["evidence_id"].strip()
-                    or not isinstance(row.get("source"), Mapping)
+                    not isinstance(claim, Mapping)
+                    or set(claim) != {"target_id", "field_path"}
+                    or not isinstance(claim.get("target_id"), str) or not claim["target_id"].strip()
+                    or not isinstance(claim.get("field_path"), str) or not claim["field_path"].strip()
                 ):
-                    raise ValueError("each appended secondary evidence row requires evidence_id and an explicit source locator")
-                row_ids.append(row["evidence_id"])
-            combined_ids = list(evidence_ids) + row_ids
-            if not combined_ids or len(combined_ids) != len(set(combined_ids)):
-                raise ValueError("each secondary source requires unique evidence_ids and/or new evidence_rows")
+                    raise ValueError("each claim_binding must contain only non-empty target_id and field_path")
+                normalized_claims.append({
+                    "target_id": claim["target_id"].strip(),
+                    "field_path": claim["field_path"].strip(),
+                })
+            claim_keys = [(item["target_id"], item["field_path"]) for item in normalized_claims]
+            if len(claim_keys) != len(set(claim_keys)):
+                raise ValueError("claim_bindings must not repeat a target_id/field_path pair")
+            if not evidence_ids and not normalized_claims:
+                raise ValueError("each secondary source requires evidence_ids or claim_bindings")
             requested.append({
                 "source_id": source_id, "source_type": source_type_value,
-                "artifact_id": artifact_id, "evidence_ids": combined_ids,
-                "evidence_rows": [deepcopy(dict(row)) for row in evidence_rows],
+                "artifact_id": artifact_id, "evidence_ids": list(evidence_ids),
+                "claim_bindings": normalized_claims,
             })
+
+        claim_inventory = None
+        claim_targets: dict[str, dict] = {}
+        if any(item.get("claim_bindings") for item in requested):
+            inventory_path = run_root / "structure_inventory.json"
+            if inventory_path.is_symlink() or not inventory_path.is_file():
+                raise FileNotFoundError(
+                    "claim_bindings require this same Run's pre-binding structure_inventory.json"
+                )
+            claim_inventory = _load_json_mapping(inventory_path, label="pre-binding Structure Inventory")
+            validate_structure_inventory(claim_inventory)
+            inventory_provenance = claim_inventory.get("provenance") or {}
+            if (
+                claim_inventory.get("project_id") != project_id
+                or claim_inventory.get("project_run_id") != run_id
+                or str(inventory_provenance.get("manifest_sha256") or "").lower() != manifest_sha
+            ):
+                raise ValueError("claim_bindings require an Inventory from this exact Project Run and Manifest SHA")
+            claim_targets = {
+                str(item.get("target_id")): dict(item)
+                for item in claim_inventory.get("targets", [])
+                if isinstance(item, Mapping) and isinstance(item.get("target_id"), str)
+            }
+            for source in requested:
+                for claim in source.get("claim_bindings", []):
+                    if claim["target_id"] not in claim_targets:
+                        raise ValueError(
+                            f"claim_binding target_id {claim['target_id']!r} is not present in this Run's Inventory"
+                        )
 
         prior_ids = {str(item.get("source_id")) for item in previous_sources if isinstance(item, Mapping)}
         prior_artifacts = {str(item.get("artifact_id")) for item in previous_sources if isinstance(item, Mapping)}
@@ -2133,8 +2188,8 @@ class ProjectPipeline:
                 "source_id": str(item["source_id"]),
                 "source_type": str(item["source_type"]),
                 "artifact_id": str(item["artifact_id"]),
-                "evidence_ids": list(item["evidence_ids"]),
-                "evidence_rows": deepcopy(item.get("evidence_rows") or []),
+                "evidence_ids": list(item.get("evidence_ids") or []),
+                "claim_bindings": list(item.get("claim_bindings") or []),
                 "prior": item in previous_sources,
                 "prior_record": item if item in previous_sources else None,
             }
@@ -2155,23 +2210,23 @@ class ProjectPipeline:
         for item in raw_evidence:
             if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str):
                 evidence_positions.setdefault(str(item["evidence_id"]), []).append(item)
-        appended_row_ids = {
-            str(row["evidence_id"])
-            for source in all_inputs for row in source.get("evidence_rows", [])
+        previous_rows = list(previous.get("evidence_rows") or []) if previous else []
+        previous_generated_ids = {
+            str(item.get("evidence_id")) for item in previous_rows
+            if isinstance(item, Mapping) and item.get("evidence_id")
         }
         for evidence_id in all_evidence_ids:
-            positions = evidence_positions.get(evidence_id, [])
-            if evidence_id in appended_row_ids:
-                if positions:
-                    raise ValueError(
-                        f"new secondary Evidence row {evidence_id!r} already exists in this Run's retained Manifest"
-                    )
-            elif len(positions) != 1:
+            if evidence_id in previous_generated_ids:
+                continue
+            if len(evidence_positions.get(evidence_id, [])) != 1:
                 raise ValueError(
-                    f"secondary binding evidence_id {evidence_id!r} must resolve to exactly one existing Manifest row or be declared as a new evidence_row"
+                    f"secondary binding evidence_id {evidence_id!r} must resolve to exactly one row in this Run's Manifest "
+                    "or a verified prior secondary Evidence revision"
                 )
 
         source_records: list[dict] = []
+        new_evidence_rows: list[dict] = []
+        new_target_bindings: list[dict] = []
         artifact_ids_seen: set[str] = set()
         for source in all_inputs:
             artifact_id = source["artifact_id"]
@@ -2245,6 +2300,30 @@ class ProjectPipeline:
             ):
                 raise ValueError(f"Data_analysis Artifact {artifact_id} bytes, basename or size do not match its custody record")
 
+            if not source.get("prior"):
+                for claim in source.get("claim_bindings", []):
+                    extracted = extract_claim_evidence_rows(
+                        resolved,
+                        artifact_id=artifact_id,
+                        source_id=str(source["source_id"]),
+                        source_sha256=sha,
+                        source_uri=f"data-analysis://artifact/{artifact_id}",
+                        target=claim_targets[str(claim["target_id"])],
+                        field_path=str(claim["field_path"]),
+                    )
+                    target_binding = dict(extracted["target_binding"])
+                    target_binding["artifact_sha256"] = sha
+                    target_binding["source_uri"] = f"data-analysis://artifact/{artifact_id}"
+                    new_target_bindings.append(target_binding)
+                    for row in extracted["evidence_rows"]:
+                        validate_generated_evidence_row(row, artifact_id)
+                        if any(existing.get("evidence_id") == row["evidence_id"] for existing in new_evidence_rows):
+                            raise ValueError("duplicate generated Evidence ID within one secondary binding revision")
+                        new_evidence_rows.append(dict(row))
+                        source["evidence_ids"].append(str(row["evidence_id"]))
+                if len(source["evidence_ids"]) != len(set(source["evidence_ids"])):
+                    raise ValueError("generated secondary Evidence IDs collide with explicitly supplied Evidence IDs")
+
             # Persist only the Artifact fields required by the existing Manifest adapter.
             artifact_snapshot = {
                 key: artifact[key] for key in (
@@ -2275,22 +2354,15 @@ class ProjectPipeline:
                 "file_name": original_name,
                 "size_bytes": size_bytes,
                 "evidence_ids": list(source["evidence_ids"]),
-                "evidence_rows": self._validate_secondary_evidence_rows(
-                    source.get("evidence_rows", []),
-                    artifact_name=original_name,
-                    evidence_ids=source["evidence_ids"],
-                ),
+                "claim_bindings": list(source.get("claim_bindings") or []),
             })
 
+        generated_evidence_rows = previous_rows + new_evidence_rows
+        target_evidence_bindings = (
+            list(previous.get("target_evidence_bindings") or []) if previous else []
+        ) + new_target_bindings
         overlay = deepcopy(dict(manifest))
         overlay_sources = list(overlay.get("evidence_sources") or [])
-        overlay_evidence = overlay.get("evidence")
-        if not isinstance(overlay_evidence, list):
-            raise ValueError("Manifest.evidence must be an array before secondary Evidence binding")
-        overlay_positions: dict[str, list[int]] = {}
-        for index, item in enumerate(overlay_evidence):
-            if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str):
-                overlay_positions.setdefault(item["evidence_id"], []).append(index)
         for source in source_records:
             overlay_sources.append({
                 "source_id": source["source_id"],
@@ -2299,20 +2371,40 @@ class ProjectPipeline:
                 "source_uri": source["source_uri"],
                 "artifact": source["artifact"],
             })
-            for raw_row in source["evidence_rows"]:
-                evidence_id = str(raw_row["evidence_id"])
-                if overlay_positions.get(evidence_id):
-                    raise ValueError(f"new secondary Evidence row {evidence_id!r} already exists in the retained Manifest")
-                row = deepcopy(dict(raw_row))
-                row.update({
-                    "source_id": source["source_id"],
-                    "source_type": "document",
-                    "source_sha256": source["sha256"],
-                    "source_uri": source["source_uri"],
-                })
-                overlay_evidence.append(row)
-                overlay_positions[evidence_id] = [len(overlay_evidence) - 1]
         overlay["evidence_sources"] = overlay_sources
+        overlay_evidence = overlay.get("evidence")
+        if not isinstance(overlay_evidence, list):
+            raise ValueError("Manifest.evidence must be an array before secondary Evidence rows are registered")
+        for row in generated_evidence_rows:
+            evidence_id = str(row.get("evidence_id") or "")
+            if (
+                not evidence_id
+                or evidence_id in evidence_positions
+                or len([item for item in generated_evidence_rows if item.get("evidence_id") == evidence_id]) != 1
+            ):
+                raise ValueError("generated secondary Evidence ID collides with an existing or duplicate Manifest Evidence ID")
+            artifact_id = next(
+                (
+                    str(source["artifact_id"]) for source in source_records
+                    if source.get("source_id") == row.get("source_id")
+                ),
+                "",
+            )
+            if not artifact_id:
+                raise ValueError("generated secondary Evidence row has no source in the immutable binding")
+            validate_generated_evidence_row(row, artifact_id)
+            overlay_evidence.append(dict(row))
+            evidence_positions[evidence_id] = [len(overlay_evidence) - 1]
+        overlay["secondary_evidence_target_bindings"] = target_evidence_bindings
+        supported_claim_keys = {
+            (item.get("target_id"), item.get("field_path"))
+            for item in target_evidence_bindings if item.get("status") == "SUPPORTED"
+        }
+        overlay["secondary_evidence_unresolved_claims"] = [
+            dict(item) for item in target_evidence_bindings
+            if item.get("status") == "SOURCE_EVIDENCE_MISSING"
+            and (item.get("target_id"), item.get("field_path")) not in supported_claim_keys
+        ]
         for source in source_records:
             for evidence_id in source["evidence_ids"]:
                 rows = [
@@ -2372,6 +2464,8 @@ class ProjectPipeline:
             "revision": revision,
             "previous_binding_sha256": previous_sha,
             "sources": source_records,
+            "evidence_rows": generated_evidence_rows,
+            "target_evidence_bindings": target_evidence_bindings,
             "evidence_refs": sorted(expected_refs, key=lambda item: str(item.get("evidence_id") or "")),
         }
         binding = {**body, "binding_sha256": canonical_sha256(body)}
@@ -2415,6 +2509,9 @@ class ProjectPipeline:
                 for item in source_records
             ],
             "evidence_ref_count": len(expected_refs),
+            "generated_evidence_row_count": len(new_evidence_rows),
+            "supported_claim_count": sum(1 for item in new_target_bindings if item.get("status") == "SUPPORTED"),
+            "missing_claim_count": sum(1 for item in new_target_bindings if item.get("status") == "SOURCE_EVIDENCE_MISSING"),
             "no_builder_invoked": True,
             "no_artifact_registered": True,
         }
