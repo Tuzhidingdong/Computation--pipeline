@@ -243,9 +243,20 @@ class UserSuppliedPackageTests(unittest.TestCase):
             self.assertEqual(len(tasks), 3)
             self.assertEqual(len({task["task_id"] for task in tasks}), 3)
             self.assertEqual(plan.structure["object_ref"], registration.structure_object_ref)
+            calculation_inputs = [task["calculation_input"] for task in tasks]
+            self.assertEqual(len({item["input_id"] for item in calculation_inputs}), 3)
             for task in tasks:
-                self.assertEqual(task["input"]["object_ref"], registration.structure_object_ref)
+                calculation_input = task["calculation_input"]
                 handoff = task["user_supplied_input_handoff"]
+                self.assertEqual(calculation_input["run_id"], handoff["project_run_id"])
+                self.assertEqual(calculation_input["target_id"], handoff["case_id"])
+                self.assertEqual(calculation_input["source"]["project_id"], handoff["project_id"])
+                self.assertEqual(calculation_input["source"]["structure_target_id"], handoff["structure_target_id"])
+                self.assertEqual(calculation_input["file"]["sha256"], handoff["deck_sha256"])
+                self.assertEqual(calculation_input["file"]["artifact_id"], handoff["deck_artifact_id"])
+                self.assertNotIn("authorization_id", calculation_input["source"])
+                self.assertNotIn("authorization_digest", calculation_input["source"])
+                self.assertEqual(task["input"]["object_ref"], registration.structure_object_ref)
                 self.assertEqual(handoff["structure_object_ref"], registration.structure_object_ref)
                 self.assertEqual(handoff["structure_source_artifact_id"], "STR-STRUCTURE")
                 self.assertEqual(handoff["structure_target_id"], report["structure_target_id"])
@@ -626,7 +637,6 @@ class UserSuppliedPackageTests(unittest.TestCase):
             }
             adapter = GeneratedModeAdapter()
             store = WorkflowStore(root / "generated-route.sqlite")
-            self.addCleanup(store.close)
             run_id = store.create_run(plan, adapter.execution_mode)
             store.add_task(run_id, task)
             controller = WorkflowController(store, adapter)
@@ -881,8 +891,7 @@ class UserSuppliedPackageTests(unittest.TestCase):
             deck = source / "decks" / "case-alpha.inp"
             deck.write_text(
                 "# PREVIEW_NOT_FOR_EXECUTION - local parser preview only\\n"
-                "# IDEALIZED_UNRELAXED_NOT_APPROVED\\n"
-                + deck.read_text(encoding="utf-8"),
+                                + deck.read_text(encoding="utf-8"),
                 encoding="utf-8",
             )
             package = UserSuppliedPackage.import_package(
