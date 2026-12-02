@@ -925,7 +925,7 @@ def test_full_same_run_clarification_answer_and_resume_uses_official_user_answer
     assert seen["planner_calls"][1]["run_id"] == run_id
     assert seen["planner_calls"][1]["context"]["records"][0]["record_id"] == "context-user-answer-001"
     assert seen["store_read_scope"] == ("sample-project", run_id, None, "USER_ANSWER")
-    assert seen["planner_calls"][1]["context"]["schema_version"] == "1.0.0"
+    assert seen["planner_calls"][1]["context"]["schema_version"] == 1
     assert seen["planner_calls"][1]["context"]["status"] == "READY"
     assert seen["planner_calls"][1]["semantic_intent"]["intent_id"] == seen["planner_calls"][0]["semantic_intent"]["intent_id"]
 
