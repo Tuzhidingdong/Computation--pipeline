@@ -1,0 +1,861 @@
+"""Resumable Project intake for original structures and supplied calculation decks."""
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from copy import deepcopy
+from pathlib import Path, PurePosixPath
+from typing import Any
+import hashlib
+import json
+import os
+import re
+import uuid
+
+from .project_lifecycle import ProjectLifecycle
+from .workflow import WorkflowStore
+
+SCHEMA_VERSION = "project-input-intake/1.0.0"
+PLANNING_INPUT_SCHEMA = "manifest-planning-input/v1"
+_SHA256 = re.compile(r"^[0-9a-f]{64}$", re.IGNORECASE)
+
+
+class ProjectInputIntakeError(RuntimeError):
+    """Fail-closed intake error with a stable machine-readable code."""
+
+    def __init__(self, code: str, message: str):
+        self.code = str(code)
+        super().__init__(message)
+
+
+def _json_bytes(value: Any, *, pretty: bool = False) -> bytes:
+    if pretty:
+        text = json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False, default=str) + "\n"
+    else:
+        text = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False, default=str)
+    return text.encode("utf-8")
+
+
+def _sha_bytes(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def _sha_file(path: str | Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _has_symlink_component(path: str | Path) -> bool:
+    candidate = Path(path).expanduser().absolute()
+    current = Path(candidate.anchor)
+    for part in candidate.parts[1:]:
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
+
+
+def _write_json(path: Path, value: Mapping[str, Any]) -> str:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if _has_symlink_component(path.parent) or path.is_symlink():
+        raise ProjectInputIntakeError("RUN_CUSTODY_UNSAFE", f"refusing to write through a symlink: {path.name}")
+    payload = _json_bytes(dict(value), pretty=True)
+    temporary = path.with_name(path.name + ".tmp-" + uuid.uuid4().hex)
+    try:
+        with temporary.open("xb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
+    return _sha_bytes(payload)
+
+
+def _read_json(path: Path, label: str) -> dict[str, Any]:
+    if path.is_symlink() or not path.is_file():
+        raise ProjectInputIntakeError("RUN_RECORD_MISSING", f"{label} is missing or not a regular file")
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ProjectInputIntakeError("RUN_RECORD_INVALID", f"{label} cannot be read") from exc
+    if not isinstance(value, Mapping):
+        raise ProjectInputIntakeError("RUN_RECORD_INVALID", f"{label} must be a JSON object")
+    return dict(value)
+
+
+def _source_file(root: Path, value: str | Path, label: str) -> tuple[Path, str]:
+    raw = Path(value).expanduser()
+    lexical = raw if raw.is_absolute() else root / raw
+    if _has_symlink_component(lexical):
+        raise ProjectInputIntakeError("SOURCE_PATH_UNSAFE", f"{label} traverses a symlink")
+    try:
+        resolved = lexical.resolve(strict=True)
+        relative = resolved.relative_to(root).as_posix()
+    except (OSError, ValueError) as exc:
+        raise ProjectInputIntakeError("SOURCE_PATH_OUTSIDE_ROOT", f"{label} must be beneath source_root") from exc
+    if not resolved.is_file() or not relative or relative.startswith("../"):
+        raise ProjectInputIntakeError("SOURCE_FILE_INVALID", f"{label} is not a regular file")
+    return resolved, relative
+
+
+def _inventory(root: Path) -> list[dict[str, Any]]:
+    if root.is_symlink() or _has_symlink_component(root):
+        raise ProjectInputIntakeError("SOURCE_ROOT_UNSAFE", "source_root must not traverse a symlink")
+    root = root.resolve(strict=True)
+    if not root.is_dir():
+        raise ProjectInputIntakeError("SOURCE_ROOT_INVALID", "source_root must be an existing directory")
+    result = []
+    for current, directories, filenames in os.walk(root, followlinks=False):
+        current_path = Path(current)
+        for name in list(directories):
+            if (current_path / name).is_symlink():
+                raise ProjectInputIntakeError("SOURCE_TREE_UNSAFE", "source tree contains a symlink directory")
+        for name in filenames:
+            path = current_path / name
+            if path.is_symlink() or not path.is_file():
+                raise ProjectInputIntakeError("SOURCE_TREE_UNSAFE", "source tree contains a non-regular file")
+            result.append({
+                "path": path.relative_to(root).as_posix(),
+                "size_bytes": path.stat().st_size,
+                "sha256": _sha_file(path),
+            })
+    result.sort(key=lambda item: item["path"])
+    if not result:
+        raise ProjectInputIntakeError("SOURCE_TREE_EMPTY", "source_root contains no regular files")
+    return result
+
+
+def _validation_status(value: Mapping[str, Any], default: str = "BLOCKED") -> str:
+    raw = str(value.get("status") or value.get("validation_status") or "").strip().upper()
+    if raw in {"PASS", "PASSED", "VALID", "VALIDATED", "SUCCESS", "OK"} or value.get("passed") is True:
+        return "PASS"
+    if raw in {"FAIL", "FAILED", "INVALID", "ERROR", "UNSUPPORTED"} or value.get("passed") is False:
+        return "FAIL"
+    if raw in {"BLOCKED", "UNAVAILABLE", "NOT_AVAILABLE", "MISSING"}:
+        return "BLOCKED"
+    return default
+
+
+class ProjectInputIntake:
+    """Public service for structure-only and structure-plus-existing-input intake.
+
+    The current USER_SUPPLIED package integration supports CP2K .inp decks. The
+    service preserves each deck as a separate case and does not create a workflow.
+    """
+
+    def __init__(
+        self,
+        state_db: str | Path,
+        output_root: str | Path,
+        *,
+        structure_custody_root: str | Path | None = None,
+        package_store_root: str | Path | None = None,
+    ):
+        self.store = WorkflowStore(state_db)
+        self.lifecycle = ProjectLifecycle(self.store)
+        self.output_root = Path(output_root).expanduser().resolve()
+        self.output_root.mkdir(parents=True, exist_ok=True)
+        self.structure_custody_root = Path(structure_custody_root).expanduser().resolve() if structure_custody_root else None
+        self.package_store_root = Path(package_store_root).expanduser().resolve() if package_store_root else None
+
+    def close(self) -> None:
+        self.store.close()
+
+    def __enter__(self) -> "ProjectInputIntake":
+        return self
+
+    def __exit__(self, exc_type, exc, traceback) -> None:
+        self.close()
+
+    @staticmethod
+    def _target_id(value: str | None, structure_sha256: str) -> str:
+        if value is None:
+            # This is an opaque intake-scope token, not a scientific geometry identity.
+            return "structure-" + structure_sha256[:20]
+        candidate = str(value).strip()
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", candidate):
+            raise ProjectInputIntakeError("TARGET_ID_INVALID", "target_id must be a safe opaque identifier")
+        return candidate
+
+    @staticmethod
+    def _data_analysis_root(api: Any, value: str | Path) -> Path:
+        required = ("register_inputs", "read_artifact_record", "resolve_artifact_path")
+        missing = [name for name in required if not callable(getattr(api, name, None))]
+        if missing:
+            raise ProjectInputIntakeError("DATA_ANALYSIS_API_UNAVAILABLE", "Data_analysis public API is incomplete: " + ", ".join(missing))
+        raw = Path(value).expanduser()
+        if raw.is_symlink() or _has_symlink_component(raw):
+            raise ProjectInputIntakeError("DATA_ANALYSIS_PROJECT_ROOT_INVALID", "Data_analysis project root must not be a symlink")
+        try:
+            root = raw.resolve(strict=True)
+        except OSError as exc:
+            raise ProjectInputIntakeError("DATA_ANALYSIS_PROJECT_ROOT_UNAVAILABLE", "Data_analysis project root is unavailable") from exc
+        if not root.is_dir():
+            raise ProjectInputIntakeError("DATA_ANALYSIS_PROJECT_ROOT_INVALID", "Data_analysis project root must be a directory")
+        return root
+
+    def intake_structure(
+        self,
+        structure_path: str | Path,
+        *,
+        project_id: str,
+        data_analysis_api: Any,
+        data_analysis_project_root: str | Path,
+        target_id: str | None = None,
+        structure_format: str | None = None,
+        imported_by: str | None = None,
+    ) -> dict[str, Any]:
+        source = Path(structure_path).expanduser()
+        if source.is_symlink() or _has_symlink_component(source) or not source.is_file():
+            raise ProjectInputIntakeError("STRUCTURE_SOURCE_INVALID", "structure_path must be a regular file")
+        source = source.resolve(strict=True)
+        digest = _sha_file(source)
+        return self._run_intake(
+            mode="STRUCTURE_ONLY",
+            project_id=project_id,
+            target_id=self._target_id(target_id, digest),
+            structure_path=source,
+            structure_relative_path=source.name,
+            source_inventory=[{"path": source.name, "size_bytes": source.stat().st_size, "sha256": digest}],
+            data_analysis_api=data_analysis_api,
+            data_analysis_project_root=data_analysis_project_root,
+            structure_format=structure_format,
+            imported_by=imported_by,
+        )
+
+    def intake_structure_with_inputs(
+        self,
+        source_root: str | Path,
+        *,
+        structure_file: str | Path,
+        input_files: Sequence[str | Path],
+        project_id: str,
+        imported_by: str,
+        data_analysis_api: Any,
+        data_analysis_project_root: str | Path,
+        target_id: str | None = None,
+        structure_format: str | None = None,
+        input_backend_id: str = "cp2k",
+        input_format_id: str = "cp2k_input",
+        target_cp2k_version: str | None = None,
+        package_linter=None,
+        backend_context: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        root_raw = Path(source_root).expanduser()
+        if root_raw.is_symlink() or _has_symlink_component(root_raw):
+            raise ProjectInputIntakeError("SOURCE_ROOT_UNSAFE", "source_root must not traverse a symlink")
+        root = root_raw.resolve(strict=True)
+        if not root.is_dir():
+            raise ProjectInputIntakeError("SOURCE_ROOT_INVALID", "source_root must be a directory")
+        structure, structure_rel = _source_file(root, structure_file, "structure_file")
+        if not isinstance(input_files, Sequence) or isinstance(input_files, (str, bytes)) or not input_files:
+            raise ProjectInputIntakeError("INPUT_DECKS_REQUIRED", "input_files must contain at least one deck")
+        deck_pairs = [_source_file(root, item, "input deck") for item in input_files]
+        deck_relatives = sorted(relative for _, relative in deck_pairs)
+        if len(set(deck_relatives)) != len(deck_relatives):
+            raise ProjectInputIntakeError("INPUT_DECK_DUPLICATE", "input_files contains duplicate deck paths")
+        if any(Path(path).suffix.lower() != ".inp" for path in deck_relatives):
+            raise ProjectInputIntakeError("INPUT_FORMAT_UNSUPPORTED", "the current USER_SUPPLIED package route accepts CP2K .inp decks")
+        backend = self._input_backend(input_backend_id, input_format_id)
+        inventory = _inventory(root)
+        structure_sha = _sha_file(structure)
+        return self._run_intake(
+            mode="STRUCTURE_AND_CALCULATION_INPUTS",
+            project_id=project_id,
+            target_id=self._target_id(target_id, structure_sha),
+            structure_path=structure,
+            structure_relative_path=structure_rel,
+            source_inventory=inventory,
+            data_analysis_api=data_analysis_api,
+            data_analysis_project_root=data_analysis_project_root,
+            structure_format=structure_format,
+            imported_by=imported_by,
+            source_root=root,
+            input_deck_relatives=deck_relatives,
+            input_backend=backend,
+            input_backend_id=input_backend_id,
+            input_format_id=input_format_id,
+            target_cp2k_version=target_cp2k_version,
+            package_linter=package_linter,
+            backend_context=dict(backend_context or {}),
+        )
+
+    def _intake_id(self, *, mode, project_id, target_id, inventory, imported_by, structure_relative_path, input_decks):
+        identity = {
+            "schema_version": SCHEMA_VERSION,
+            "mode": mode,
+            "project_id": project_id,
+            "target_id": target_id,
+            "source_inventory": [dict(item) for item in inventory],
+            "structure_relative_path": structure_relative_path,
+            "input_deck_relatives": list(input_decks),
+            "imported_by": imported_by,
+        }
+        return "intake-" + _sha_bytes(_json_bytes(identity))[:32]
+
+    def _find_or_create_run(self, project_id: str, intake_id: str, initial_manifest: Mapping[str, Any]) -> tuple[str, bool]:
+        rows = self.store._db.execute(
+            "SELECT project_run_id, manifest_json FROM project_lifecycle_runs WHERE project_id=? ORDER BY created_at",
+            (project_id,),
+        ).fetchall()
+        matches = []
+        for row in rows:
+            try:
+                manifest = json.loads(row["manifest_json"] or "{}")
+            except (TypeError, json.JSONDecodeError) as exc:
+                raise ProjectInputIntakeError("PROJECT_RUN_MANIFEST_INVALID", "an existing Project Run manifest is unreadable") from exc
+            intake = manifest.get("source_intake") if isinstance(manifest, Mapping) else None
+            if isinstance(intake, Mapping) and intake.get("intake_id") == intake_id:
+                matches.append(str(row["project_run_id"]))
+        if len(matches) > 1:
+            raise ProjectInputIntakeError("PROJECT_RUN_IDENTITY_CONFLICT", "multiple Project Runs claim this intake identity")
+        if matches:
+            return matches[0], True
+        return self.lifecycle.create(project_id, dict(initial_manifest)), False
+
+    def _verify_artifact_ref(self, ref: Mapping[str, Any], api: Any, data_root: Path, *, expected_size: int | None = None) -> dict[str, Any]:
+        if (
+            set(ref) != {"object_type", "object_id", "schema_version", "sha256"}
+            or ref.get("object_type") != "DataAnalysisArtifact"
+            or not str(ref.get("object_id") or "").strip()
+            or not str(ref.get("schema_version") or "").strip()
+            or not _SHA256.fullmatch(str(ref.get("sha256") or ""))
+        ):
+            raise ProjectInputIntakeError("DATA_ANALYSIS_OBJECT_REF_INVALID", "Artifact reference is not the canonical four-field ObjectRef")
+        artifact_id = str(ref["object_id"])
+        record = api.read_artifact_record(str(data_root), artifact_id)
+        if not isinstance(record, Mapping) or record.get("artifact_id") != artifact_id:
+            raise ProjectInputIntakeError("DATA_ANALYSIS_READBACK_FAILED", f"Artifact record identity mismatch: {artifact_id}")
+        size = record.get("size_bytes")
+        if (
+            str(record.get("schema_version") or "") != str(ref["schema_version"])
+            or str(record.get("sha256") or "").lower() != str(ref["sha256"]).lower()
+            or record.get("custody_class") != "original_as_received"
+            or record.get("source_class") != "other"
+            or isinstance(size, bool) or not isinstance(size, int) or size < 0
+            or (expected_size is not None and size != expected_size)
+        ):
+            raise ProjectInputIntakeError("DATA_ANALYSIS_READBACK_FAILED", f"Artifact record metadata mismatch: {artifact_id}")
+        raw_path = Path(api.resolve_artifact_path(str(data_root), artifact_id)).expanduser()
+        if raw_path.is_symlink() or _has_symlink_component(raw_path):
+            raise ProjectInputIntakeError("DATA_ANALYSIS_READBACK_FAILED", f"Artifact resolver returned a symlink: {artifact_id}")
+        try:
+            path = raw_path.resolve(strict=True)
+            path.relative_to(data_root)
+        except (OSError, ValueError) as exc:
+            raise ProjectInputIntakeError("DATA_ANALYSIS_READBACK_FAILED", f"Artifact path escapes Data_analysis root: {artifact_id}") from exc
+        if not path.is_file() or path.stat().st_size != size or _sha_file(path) != str(ref["sha256"]).lower():
+            raise ProjectInputIntakeError("DATA_ANALYSIS_READBACK_FAILED", f"Artifact bytes do not match ObjectRef: {artifact_id}")
+        return {"record": dict(record), "resolved_path": str(path), "size_bytes": size}
+
+    @staticmethod
+    def _input_backend(backend_id: str, format_id: str):
+        from .calculation_input import get_calculation_input_backend
+        backend = get_calculation_input_backend(str(backend_id))
+        if str(format_id) not in backend.capability.input_formats:
+            raise ProjectInputIntakeError("INPUT_FORMAT_UNSUPPORTED", f"backend {backend_id!r} does not declare format {format_id!r}")
+        return backend
+
+    def _reuse_package(self, store_root: Path, source_root: Path, project_id: str, run_id: str,
+                       structure_rel: str, deck_relatives: Sequence[str], imported_by: str):
+        from .user_supplied import UserSuppliedPackage
+        if not store_root.exists():
+            return None
+        if store_root.is_symlink():
+            raise ProjectInputIntakeError("USER_SUPPLIED_STORE_UNSAFE", "package store must not be a symlink")
+        matches = []
+        for manifest_path in sorted(store_root.glob("usp-*/package.json")):
+            package_root = manifest_path.parent
+            if package_root.is_symlink() or manifest_path.is_symlink():
+                raise ProjectInputIntakeError("USER_SUPPLIED_STORE_UNSAFE", "package store contains a symlink")
+            package = UserSuppliedPackage(package_root)
+            manifest = package.manifest
+            if (
+                manifest.get("project_id") != project_id
+                or manifest.get("run_id") != run_id
+                or manifest.get("structure_path") != structure_rel
+                or sorted(manifest.get("input_decks") or []) != list(deck_relatives)
+                or manifest.get("imported_by") != imported_by
+            ):
+                continue
+            exact = True
+            for entry in manifest.get("files") or []:
+                relative = str(entry.get("path") or "")
+                source = source_root.joinpath(*PurePosixPath(relative).parts)
+                stored = package_root.joinpath(*PurePosixPath(relative).parts)
+                if (
+                    source.is_symlink() or stored.is_symlink() or not source.is_file() or not stored.is_file()
+                    or source.stat().st_size != int(entry.get("size_bytes", -1))
+                    or stored.stat().st_size != int(entry.get("size_bytes", -1))
+                    or _sha_file(source) != str(entry.get("sha256") or "").lower()
+                    or _sha_file(stored) != str(entry.get("sha256") or "").lower()
+                ):
+                    exact = False
+                    break
+            if exact:
+                matches.append(package)
+        if len(matches) > 1:
+            raise ProjectInputIntakeError("USER_SUPPLIED_PACKAGE_CONFLICT", "multiple packages claim the same Project Run intake")
+        return matches[0] if matches else None
+
+    def _run_root(self, run_id: str) -> Path:
+        return self.output_root / run_id
+
+    def _run_intake(
+        self, *, mode: str, project_id: str, target_id: str, structure_path: Path,
+        structure_relative_path: str, source_inventory: Sequence[Mapping[str, Any]],
+        data_analysis_api: Any, data_analysis_project_root: str | Path,
+        structure_format: str | None, imported_by: str | None,
+        source_root: Path | None = None, input_deck_relatives: Sequence[str] = (),
+        input_backend=None, input_backend_id: str = "cp2k", input_format_id: str = "cp2k_input",
+        target_cp2k_version: str | None = None, package_linter=None,
+        backend_context: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        project_id = str(project_id or "").strip()
+        if not project_id:
+            raise ProjectInputIntakeError("PROJECT_ID_REQUIRED", "project_id is required")
+        data_root = self._data_analysis_root(data_analysis_api, data_analysis_project_root)
+        if not structure_path.is_file() or structure_path.is_symlink():
+            raise ProjectInputIntakeError("STRUCTURE_SOURCE_INVALID", "structure source is missing or unsafe")
+        structure_sha = _sha_file(structure_path)
+        intake_id = self._intake_id(
+            mode=mode, project_id=project_id, target_id=target_id,
+            inventory=source_inventory, imported_by=imported_by,
+            structure_relative_path=structure_relative_path, input_decks=input_deck_relatives,
+        )
+        initial_manifest = {
+            "schema_version": "project-input-manifest/1.0.0",
+            "project": {"project_id": project_id},
+            "source_intake": {
+                "schema_version": SCHEMA_VERSION, "intake_id": intake_id,
+                "mode": mode, "status": "IN_PROGRESS", "target_id": target_id,
+                "source_inventory": [dict(item) for item in source_inventory],
+            },
+        }
+        run_id, resumed = self._find_or_create_run(project_id, intake_id, initial_manifest)
+        run_root = self._run_root(run_id)
+        run_root.mkdir(parents=True, exist_ok=True)
+        custody_root = self.structure_custody_root or (run_root / "structure_custody")
+        custody_root.mkdir(parents=True, exist_ok=True)
+        receipt_path = run_root / "source_intake_receipt.json"
+        if resumed and receipt_path.is_file():
+            prior = _read_json(receipt_path, "Source Intake receipt")
+            if prior.get("intake_id") != intake_id or prior.get("project_run_id") != run_id:
+                raise ProjectInputIntakeError("SOURCE_INTAKE_RECEIPT_CONFLICT", "existing receipt identity differs from this request")
+            if prior.get("status") == "COMPLETED":
+                self._verify_completed_receipt(prior, data_analysis_api, data_root, custody_root, run_root)
+                return prior
+
+        manifest_path = run_root / "manifest.json"
+        if not manifest_path.exists():
+            initial = deepcopy(initial_manifest)
+            initial["project"] = {"project_id": project_id, "project_run_id": run_id}
+            self.lifecycle.update_manifest(run_id, initial)
+            _write_json(manifest_path, initial)
+
+        from .model_plugins.structure import intake_validate_and_bind_structure
+        from .model_plugins.structure.data_analysis_artifact_bridge import make_structure_artifact_registrar
+        structure_request = {
+            "source_path": str(structure_path), "project_id": project_id,
+            "project_run_id": run_id, "target_id": target_id, "source_type": "USER_SUPPLIED",
+        }
+        if structure_format:
+            structure_request["format"] = structure_format
+        if imported_by:
+            structure_request["imported_by"] = imported_by
+        handoff = intake_validate_and_bind_structure(structure_request, custody_root=custody_root)
+        artifact = dict(handoff["artifact"])
+        report = dict(handoff["validation_report"])
+        binding = dict(handoff["binding"])
+        structure_size = int(artifact["size_bytes"])
+        if (
+            handoff.get("route") != "USER_SUPPLIED_STRUCTURE_IMPORT"
+            or handoff.get("builder_invocations") != 0
+            or report.get("status") != "PASS"
+            or report.get("scientific_validity_status") != "NOT_ASSESSED"
+            or report.get("owner_approval_status") != "NOT_REQUESTED"
+            or artifact.get("sha256") != structure_sha
+            or structure_size != structure_path.stat().st_size
+        ):
+            raise ProjectInputIntakeError("STRUCTURE_INTAKE_INVALID", "structure import did not return the expected technical-only byte-preserving handoff")
+
+        registrar = make_structure_artifact_registrar(
+            custody_root=custody_root, data_analysis_api=data_analysis_api,
+            data_analysis_project_root=data_root,
+        )
+        package = None
+        package_report = None
+        package_relative_path = None
+        file_refs: dict[str, dict[str, Any]] = {}
+        calculation_inputs: list[dict[str, Any]] = []
+
+        if mode == "STRUCTURE_ONLY":
+            bridge = registrar.register_with_provenance(artifact, report, binding)
+            structure_ref = dict(bridge.get("object_ref") or {})
+            structure_readback = self._verify_artifact_ref(structure_ref, data_analysis_api, data_root, expected_size=structure_size)
+            structure_locator = dict(bridge.get("locator") or {})
+            structure_provenance = dict(bridge.get("provenance") or {})
+        else:
+            if source_root is None or not imported_by or not str(imported_by).strip():
+                raise ProjectInputIntakeError("USER_SUPPLIED_PACKAGE_CONTEXT_INVALID", "source_root and imported_by are required")
+            from .user_supplied import UserSuppliedPackage
+            package_store = self.package_store_root or (run_root / "user_supplied_packages")
+            package_store.mkdir(parents=True, exist_ok=True)
+            package = self._reuse_package(
+                package_store, source_root, project_id, run_id,
+                structure_relative_path, input_deck_relatives, str(imported_by),
+            )
+            if package is None:
+                package = UserSuppliedPackage.import_package(
+                    source_root, structure_file=structure_relative_path,
+                    input_files=list(input_deck_relatives), store_root=package_store,
+                    project_id=project_id, run_id=run_id, imported_by=str(imported_by),
+                )
+            package_relative_path = (
+                package.package_path.relative_to(run_root).as_posix()
+                if package.package_path.is_relative_to(run_root) else str(package.package_path)
+            )
+            package_report = package.validate(
+                cp2k_version=str(target_cp2k_version or "NOT_PROBED"),
+                linter=package_linter if target_cp2k_version and callable(package_linter) else None,
+                structure_target_id=target_id,
+            )
+            registration = package.register_package_artifacts(
+                data_analysis_api=data_analysis_api, data_analysis_project_root=data_root,
+                structure_registrar=registrar, structure_handoff=handoff,
+                structure_target_id=target_id, structure_custody_root=custody_root,
+            )
+            structure_ref = dict(registration.structure_object_ref)
+            structure_readback = self._verify_artifact_ref(structure_ref, data_analysis_api, data_root, expected_size=structure_size)
+            structure_locator = dict(registration.structure_locator)
+            structure_provenance = dict(registration.structure_provenance)
+            file_entries = {str(item["path"]): dict(item) for item in package.manifest.get("files", [])}
+            for relative, artifact_id in registration.file_artifact_ids.items():
+                entry = file_entries.get(str(relative))
+                if not isinstance(entry, Mapping):
+                    raise ProjectInputIntakeError("USER_SUPPLIED_ARTIFACT_MAPPING_INVALID", f"package Artifact has no file manifest: {relative}")
+                record = data_analysis_api.read_artifact_record(str(data_root), str(artifact_id))
+                file_ref = {
+                    "object_type": "DataAnalysisArtifact", "object_id": str(artifact_id),
+                    "schema_version": str(record.get("schema_version") or ""),
+                    "sha256": str(entry.get("sha256") or "").lower(),
+                }
+                readback = self._verify_artifact_ref(
+                    file_ref, data_analysis_api, data_root, expected_size=int(entry["size_bytes"]),
+                )
+                file_refs[str(relative)] = {
+                    **file_ref, "path": str(relative), "size_bytes": int(entry["size_bytes"]),
+                    "resolved_path": readback["resolved_path"],
+                }
+
+            case_reports = {
+                str(item.get("deck_path")): dict(item)
+                for item in package_report.get("cases", [])
+                if isinstance(item, Mapping) and item.get("deck_path")
+            }
+            backend = input_backend or self._input_backend(input_backend_id, input_format_id)
+            for deck_relative in input_deck_relatives:
+                case = case_reports.get(str(deck_relative))
+                deck_entry = file_entries.get(str(deck_relative))
+                deck_ref = file_refs.get(str(deck_relative))
+                if case is None or deck_entry is None or deck_ref is None:
+                    raise ProjectInputIntakeError("USER_SUPPLIED_CASE_MISSING", f"deck case or registered input Artifact missing: {deck_relative}")
+                deck_path = package.package_path.joinpath(*PurePosixPath(str(deck_relative)).parts)
+                before_sha = _sha_file(deck_path)
+                parsed = backend.parse_input(deck_path, format_id=input_format_id, context=dict(backend_context or {}))
+                parsed = parsed if isinstance(parsed, Mapping) else {"status": "BLOCKED", "reason": "backend parser returned a non-mapping result"}
+                parse_status = _validation_status(parsed)
+                validation: Mapping[str, Any] = {}
+                if parse_status == "PASS":
+                    result = backend.validate_input(
+                        deck_path, format_id=input_format_id, parsed=parsed,
+                        context=dict(backend_context or {}),
+                    )
+                    validation = result if isinstance(result, Mapping) else {"status": "BLOCKED", "reason": "backend validator returned a non-mapping result"}
+                after_sha = _sha_file(deck_path)
+                if before_sha != after_sha or before_sha != str(deck_entry["sha256"]).lower():
+                    raise ProjectInputIntakeError("USER_SUPPLIED_DECK_CHANGED", f"deck bytes changed during validation: {deck_relative}")
+
+                dependency_manifest = (package.manifest.get("deck_dependencies") or {}).get(str(deck_relative), {})
+                resolved_dependencies = list(dependency_manifest.get("resolved_dependency_paths") or [])
+                candidate_dependencies = list(dependency_manifest.get("candidate_dependency_paths") or [])
+                unresolved = list(dependency_manifest.get("unresolved_references") or [])
+                dependency_refs = []
+                for dependency in resolved_dependencies:
+                    ref = file_refs.get(str(dependency))
+                    if ref is None:
+                        unresolved.append("dependency was not registered: " + str(dependency))
+                    else:
+                        dependency_refs.append({
+                            "path": str(dependency), "sha256": str(ref["sha256"]),
+                            "artifact_ref": {key: ref[key] for key in ("object_type", "object_id", "schema_version", "sha256")},
+                        })
+                stages = dict(case.get("stages") or {})
+                statuses = (
+                    parse_status,
+                    _validation_status(validation) if validation else "BLOCKED",
+                    str(stages.get("DEPENDENCIES_RESOLVED") or "BLOCKED").upper(),
+                    str(stages.get("STRUCTURE_MATCHED") or "BLOCKED").upper(),
+                    str(stages.get("VERSION_COMPATIBLE") or "BLOCKED").upper(),
+                )
+                input_status = "FAIL" if "FAIL" in statuses else (
+                    "BLOCKED" if any(status != "PASS" for status in statuses) or unresolved else "PASS"
+                )
+                case_id = str(case.get("case_id") or ("case-" + _sha_bytes((str(deck_relative) + before_sha).encode())[:20]))
+                from .calculation_input import CalculationInput, CALCULATION_INPUT_SCHEMA_VERSION
+                calculation_input = CalculationInput(
+                    schema_version=CALCULATION_INPUT_SCHEMA_VERSION,
+                    input_id="calc-input-" + _sha_bytes(_json_bytes({
+                        "project_id": project_id, "project_run_id": run_id,
+                        "target_id": target_id, "case_id": case_id,
+                        "package_digest": package.package_digest,
+                        "deck_path": str(deck_relative), "deck_sha256": before_sha,
+                        "backend_id": input_backend_id, "format_id": input_format_id,
+                    }))[:24],
+                    run_id=run_id, target_id=target_id,
+                    backend_id=input_backend_id, format_id=input_format_id,
+                    source={
+                        "kind": "USER_SUPPLIED", "package_id": package.package_path.name,
+                        "package_digest": package.package_digest, "case_id": case_id,
+                        "deck_path": str(deck_relative), "dependency_closure": dependency_refs,
+                        "candidate_dependency_paths": [str(item) for item in candidate_dependencies],
+                        "unresolved_references": [str(item) for item in unresolved],
+                    },
+                    file={
+                        "artifact_id": str(deck_ref["object_id"]), "path": str(deck_path),
+                        "sha256": before_sha, "size_bytes": int(deck_entry["size_bytes"]),
+                    },
+                    structure_ref={"artifact_id": str(structure_ref["object_id"]), "sha256": str(structure_ref["sha256"])},
+                    validation_status=input_status,
+                )
+                calculation_input.require_valid()
+                calculation_inputs.append({
+                    "case_id": case_id, "deck_path": str(deck_relative),
+                    "deck_artifact_ref": {key: deck_ref[key] for key in ("object_type", "object_id", "schema_version", "sha256")},
+                    "dependency_refs": dependency_refs,
+                    "candidate_dependency_paths": [str(item) for item in candidate_dependencies],
+                    "unresolved_references": [str(item) for item in unresolved],
+                    "case_validation": case, "backend_parse": dict(parsed),
+                    "backend_validation": dict(validation),
+                    "calculation_input": calculation_input.as_dict(),
+                })
+
+        all_refs = {
+            str(structure_ref["object_id"]): {key: structure_ref[key] for key in ("object_type", "object_id", "schema_version", "sha256")}
+        }
+        for item in file_refs.values():
+            ref = {key: item[key] for key in ("object_type", "object_id", "schema_version", "sha256")}
+            previous = all_refs.get(str(ref["object_id"]))
+            if previous is not None and previous != ref:
+                raise ProjectInputIntakeError("DATA_ANALYSIS_OBJECT_REF_CONFLICT", "conflicting ObjectRefs share an Artifact ID")
+            all_refs[str(ref["object_id"])] = ref
+
+        facts = {
+            key: deepcopy(report[key])
+            for key in ("atom_count", "elements", "formula", "pbc", "cell_angstrom", "periodic_boundary_conditions", "coordinate_unit", "structure_fingerprint_sha256")
+            if key in report
+        }
+        manifest = {
+            "schema_version": "project-input-manifest/1.0.0",
+            "project": {"project_id": project_id, "project_run_id": run_id},
+            "source_intake": {
+                "schema_version": SCHEMA_VERSION, "intake_id": intake_id,
+                "mode": mode, "status": "IMPORTED_AND_REGISTERED",
+                "target_id": target_id, "source_inventory": [dict(item) for item in source_inventory],
+                "source_type": "USER_SUPPLIED", "builder_invocations": 0,
+            },
+            "supplied_structure": {
+                "source_type": "USER_SUPPLIED", "target_id": target_id,
+                "original_filename": artifact["original_filename"], "format": artifact["format"],
+                "size_bytes": structure_size, "sha256": structure_sha,
+                "artifact": artifact, "validation_report": report,
+                "run_target_binding": binding, "artifact_ref": structure_ref,
+                "artifact_locator": structure_locator, "artifact_provenance": structure_provenance,
+                "parsed_facts": facts, "scientific_validity_status": "NOT_ASSESSED",
+                "owner_approval_status": "NOT_REQUESTED",
+            },
+            "artifact_refs": list(all_refs.values()),
+            "calculation_inputs": deepcopy(calculation_inputs),
+            "user_supplied_package": ({
+                "package_id": package.package_path.name, "package_digest": package.package_digest,
+                "package_relative_path": package_relative_path,
+                "validation_report": package_report,
+                "deck_dependency_manifests": deepcopy(package.manifest.get("deck_dependencies") or {}),
+            } if package is not None else None),
+            "execution_authorized": False, "scientifically_approved": False, "workflow_created": False,
+        }
+        manifest_sha = _write_json(run_root / "manifest.json", manifest)
+        self.lifecycle.update_manifest(run_id, manifest)
+
+        planning_input = self._planning_input(
+            project_id=project_id, run_id=run_id, manifest_sha256=manifest_sha,
+            structure_sha256=structure_sha, structure_ref=structure_ref,
+            structure_locator=structure_locator, target_id=target_id,
+        )
+        _write_json(run_root / "planning_input.json", planning_input)
+        from .scientific_planning.model_recipe_planner import plan_model_recipe_from_context
+        planner_result = plan_model_recipe_from_context(planning_input, target_id=target_id)
+        _write_json(run_root / "model_recipe_planner_result.json", planner_result)
+        next_status = self._next_step_status(planner_result)
+        receipt = {
+            "schema_version": SCHEMA_VERSION, "status": "COMPLETED",
+            "intake_id": intake_id, "mode": mode, "project_id": project_id,
+            "project_run_id": run_id, "target_id": target_id,
+            "manifest_path": "manifest.json", "manifest_sha256": manifest_sha,
+            "structure": {
+                "original_filename": artifact["original_filename"], "format": artifact["format"],
+                "size_bytes": structure_size, "sha256": structure_sha,
+                "artifact_ref": structure_ref,
+                "artifact_readback": {
+                    "record_schema_version": structure_readback["record"].get("schema_version"),
+                    "resolved_size_bytes": structure_readback["size_bytes"],
+                },
+                "parsed_facts": facts, "validation_status": "PASS",
+            },
+            "calculation_inputs": deepcopy(calculation_inputs),
+            "artifact_refs": list(all_refs.values()),
+            "user_supplied_package": ({
+                "package_id": package.package_path.name, "package_digest": package.package_digest,
+                "package_relative_path": package_relative_path,
+                "validation_status": package_report.get("status"),
+                "cases": [{
+                    "case_id": item["case_id"], "deck_path": item["deck_path"],
+                    "validation_status": item["calculation_input"]["validation_status"],
+                    "unresolved_references": item["unresolved_references"],
+                } for item in calculation_inputs],
+            } if package is not None else None),
+            "planning": {
+                "planning_input_path": "planning_input.json",
+                "planning_input_sha256": _sha_file(run_root / "planning_input.json"),
+                "planner_result_path": "model_recipe_planner_result.json",
+                "planner_status": planner_result.get("status"),
+                "next_step_status": next_status,
+                "evidence_gaps": deepcopy(planner_result.get("evidence_gaps") or []),
+                "implementation_gaps": deepcopy(planner_result.get("implementation_gaps") or []),
+                "decision_proposals": deepcopy(planner_result.get("decision_proposals") or []),
+            },
+            "builder_invocations": 0, "execution_authorized": False,
+            "scientifically_approved": False, "workflow_created": False,
+            "hpc_submission_attempted": False, "resumed_existing_project_run": resumed,
+        }
+        _write_json(run_root / "source_intake_receipt.json", receipt)
+        self.store.event(run_id, None, "PROJECT_INPUT_INTAKE_COMPLETED", {
+            "intake_id": intake_id, "mode": mode, "target_id": target_id,
+            "structure_sha256": structure_sha, "artifact_ids": sorted(all_refs),
+            "calculation_case_count": len(calculation_inputs),
+            "next_step_status": next_status, "builder_invocations": 0, "workflow_created": False,
+        })
+        return receipt
+
+    @staticmethod
+    def _planning_input(*, project_id, run_id, manifest_sha256, structure_sha256, structure_ref, structure_locator, target_id):
+        evidence_id = "structure-artifact-" + str(structure_ref["object_id"])
+        locator = str(structure_locator.get("resolved_path") or structure_locator.get("uri") or "")
+        evidence = {
+            "evidence_id": evidence_id, "source_type": "artifact",
+            "source_uri": str(structure_locator.get("uri") or locator),
+            "source_sha256": structure_sha256,
+            "locator": {"kind": "file", "value": locator},
+            "scope": f"project={project_id};run={run_id};target={target_id}",
+            "source_id": str(structure_ref["object_id"]),
+        }
+        return {
+            "schema_version": PLANNING_INPUT_SCHEMA,
+            "project_id": project_id, "project_run_id": run_id,
+            "manifest_sha256": manifest_sha256, "source_document_sha256": structure_sha256,
+            "source_type": "owner_intake",
+            "project": {
+                "project_id": project_id, "project_run_id": run_id,
+                "manifest_sha256": manifest_sha256,
+                "source_document_sha256": structure_sha256, "source_type": "owner_intake",
+            },
+            "provenance": {
+                "source_type": "owner_intake", "source_document_sha256": structure_sha256,
+                "manifest_sha256": manifest_sha256, "intake_contract": SCHEMA_VERSION,
+            },
+            "evidence_refs": [evidence],
+            "model_requirements": [{
+                "field_path": "model_origin", "value": "SUPPLIED",
+                "claim_status": "SOURCE_CONFIRMED", "evidence_ids": [evidence_id],
+                "source_id": evidence_id,
+            }],
+            "input_artifact_refs": [dict(structure_ref)], "source_artifact_refs": [],
+        }
+
+    @staticmethod
+    def _next_step_status(result: Mapping[str, Any]) -> str:
+        implementation = list(result.get("implementation_gaps") or [])
+        evidence = list(result.get("evidence_gaps") or [])
+        decisions = list(result.get("decision_proposals") or [])
+        if str(result.get("status") or "").upper() == "READY":
+            return "READY_FOR_NEXT_STEP"
+        if implementation:
+            return "BLOCKED_CAPABILITY" if any(str(item.get("code", "")).endswith("_UNAVAILABLE") for item in implementation if isinstance(item, Mapping)) else "BLOCKED_IMPLEMENTATION"
+        if decisions:
+            return "WAITING_FOR_DECISION"
+        if evidence:
+            return "WAITING_FOR_NEXT_STEP_INPUT"
+        return "WAITING_FOR_NEXT_STEP_INPUT"
+
+    def _verify_completed_receipt(self, receipt, api, data_root, custody_root, run_root):
+        structure = receipt.get("structure") if isinstance(receipt.get("structure"), Mapping) else {}
+        ref = structure.get("artifact_ref")
+        if not isinstance(ref, Mapping):
+            raise ProjectInputIntakeError("SOURCE_INTAKE_RECEIPT_INVALID", "completed receipt has no structure ObjectRef")
+        self._verify_artifact_ref(ref, api, data_root, expected_size=int(structure.get("size_bytes", -1)))
+        manifest_path = run_root / str(receipt.get("manifest_path") or "manifest.json")
+        if _sha_file(manifest_path) != str(receipt.get("manifest_sha256") or ""):
+            raise ProjectInputIntakeError("PROJECT_MANIFEST_STALE", "Project manifest bytes do not match the receipt SHA-256")
+        manifest = _read_json(manifest_path, "Project manifest")
+        supplied = manifest.get("supplied_structure") if isinstance(manifest.get("supplied_structure"), Mapping) else {}
+        artifact = supplied.get("artifact")
+        if not isinstance(artifact, Mapping):
+            raise ProjectInputIntakeError("STRUCTURE_CUSTODY_INVALID", "Project manifest has no retained StructureArtifact")
+        from .model_plugins.structure.user_supplied_structure import validate_structure_artifact
+        report = validate_structure_artifact(
+            artifact, custody_root=custody_root,
+            expected_project_id=str(receipt["project_id"]),
+            expected_project_run_id=str(receipt["project_run_id"]),
+            expected_target_id=str(receipt["target_id"]),
+        )
+        if (
+            report.get("artifact_sha256") != structure.get("sha256")
+            or report.get("report_sha256") != supplied.get("validation_report", {}).get("report_sha256")
+        ):
+            raise ProjectInputIntakeError("STRUCTURE_CUSTODY_STALE", "structure custody or validation report changed")
+        for other_ref in receipt.get("artifact_refs") or []:
+            if isinstance(other_ref, Mapping) and other_ref.get("object_id") != ref.get("object_id"):
+                self._verify_artifact_ref(other_ref, api, data_root)
+        package_data = receipt.get("user_supplied_package")
+        if isinstance(package_data, Mapping):
+            relative = Path(str(package_data.get("package_relative_path") or ""))
+            package_path = relative if relative.is_absolute() else run_root.joinpath(*PurePosixPath(str(relative)).parts)
+            from .user_supplied import UserSuppliedPackage
+            package = UserSuppliedPackage(package_path)
+            if package.package_digest != package_data.get("package_digest"):
+                raise ProjectInputIntakeError("USER_SUPPLIED_PACKAGE_STALE", "retained USER_SUPPLIED package digest changed")
+            for entry in package.manifest.get("files") or []:
+                stored = package.package_path.joinpath(*PurePosixPath(str(entry["path"])).parts)
+                if stored.is_symlink() or not stored.is_file() or stored.stat().st_size != int(entry["size_bytes"]) or _sha_file(stored) != str(entry["sha256"]).lower():
+                    raise ProjectInputIntakeError("USER_SUPPLIED_PACKAGE_STALE", f"retained package file changed: {entry['path']}")
+
+    def resume(self, project_run_id: str, *, data_analysis_api: Any, data_analysis_project_root: str | Path) -> dict[str, Any]:
+        run_id = str(project_run_id)
+        self.lifecycle.run_info(run_id)
+        run_root = self._run_root(run_id)
+        receipt = _read_json(run_root / "source_intake_receipt.json", "Source Intake receipt")
+        if receipt.get("status") != "COMPLETED":
+            raise ProjectInputIntakeError("SOURCE_INTAKE_INCOMPLETE", "Project Run has no completed intake receipt")
+        data_root = self._data_analysis_root(data_analysis_api, data_analysis_project_root)
+        custody_root = self.structure_custody_root or (run_root / "structure_custody")
+        self._verify_completed_receipt(receipt, data_analysis_api, data_root, custody_root, run_root)
+        return receipt
+
+
+__all__ = ["ProjectInputIntake", "ProjectInputIntakeError", "SCHEMA_VERSION"]
