@@ -1024,6 +1024,8 @@ class InformationGapLoop:
         if row["status"] != "PENDING" or row["response_mode"] != "USER_ANSWER":
             raise InformationGapError("This question is not open for an ordinary user answer")
         question = json.loads(row["question_json"])
+        if original_answer is None or (isinstance(original_answer, str) and not original_answer.strip()):
+            raise InformationGapError("A non-empty explicit answer is required")
         recorder = getattr(self.context_store, "record_user_answer", None)
         if not callable(recorder):
             raise ContextStoreUnavailable("Scientific Context Store does not expose record_user_answer")
@@ -1049,6 +1051,9 @@ class InformationGapLoop:
         )
         if not isinstance(record, Mapping):
             raise ContextStoreUnavailable("record_user_answer did not return a Context Record")
+        returned_dependencies = _record_dependencies(record)
+        expected_original = record.get("original_answer")
+        expected_normalized = record.get("normalized_value")
         if (
             record.get("source_kind") != "USER_ANSWER"
             or str(record.get("project_id") or "") != str(row["project_id"])
@@ -1057,8 +1062,20 @@ class InformationGapLoop:
             or str(record.get("field_path") or "") != str(row["field_path"])
             or not _text(record.get("record_id"))
             or not _is_sha(record.get("record_sha256"))
+            or expected_original is None
+            or _sha(expected_original) != _sha(original_answer)
+            or (
+                normalized_value is not None
+                and (expected_normalized is None or _sha(expected_normalized) != _sha(normalized_value))
+            )
+            or (
+                unit is not None and str(record.get("unit") or "") != str(unit)
+            )
+            or not _text(record.get("trust_level"))
+            or not (record.get("created_at") or record.get("timestamp"))
+            or any(returned_dependencies.get(key) != value for key, value in dependencies.items())
         ):
-            raise InformationGapError("Scientific Context Store returned a USER_ANSWER record with mismatched scope/provenance")
+            raise InformationGapError("Scientific Context Store returned a USER_ANSWER record with mismatched value, scope, trust or provenance")
         now = self._clock()
         with self._transaction():
             self._db.execute(
@@ -1135,7 +1152,10 @@ class InformationGapLoop:
                 "source_kind": "USER_ANSWER",
                 "field_path": item["field_path"],
                 "original_answer": deepcopy(item.get("original_answer")),
-                "normalized_value": deepcopy(item.get("normalized_value", item.get("value"))),
+                "normalized_value": deepcopy(
+                    item.get("normalized_value")
+                    if item.get("normalized_value") is not None else item.get("value")
+                ),
                 "unit": item.get("unit"),
                 "target_id": item.get("target_id"),
                 "dependencies": deepcopy(dict(_record_dependencies(item))),
