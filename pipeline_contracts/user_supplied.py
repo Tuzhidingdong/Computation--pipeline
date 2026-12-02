@@ -988,7 +988,129 @@ class UserSuppliedPackage:
         return plan, tasks
 
 
+def build_real_cp2k_input_linter(
+    runtime_config: Mapping[str, Any],
+    project_root: str | Path,
+    *,
+    command_runner: Any | None = None,
+) -> Callable[[Path, Sequence[Path], str], Mapping[str, Any]]:
+    """Build the existing CST parser + existing HPC Skill read-only target-version gate.
+
+    The callback submits no job. It validates the deck with chem-scitoolkit's registered
+    cp2k.validate_input operation, then runs the configured UCAS/BeiLong Skill preflight
+    which executes the selected remote CP2K binary's --version under its actual module.
+    """
+    from .hpc_runtime import BeiLongHPCAdapter, UCASHPCAdapter, SubprocessCommandRunner
+    from .models import ArtifactRef, CSTTaskRequest, TaskStatus
+    from .real_adapters import RealCSTAdapter
+    from .runtime_config import validate_runtime_for_backend
+
+    config = dict(runtime_config)
+    execution = dict(config.get("execution") or {})
+    backend_id = str(execution.get("backend") or "")
+    resources_ref = dict(execution.get("resources") or {})
+    profile_name = str(resources_ref.get("profile") or "")
+    if backend_id not in {"ucas", "beilong"} or not profile_name:
+        raise UserSuppliedPackageError(
+            "resolved runtime configuration must contain execution.backend and execution.resources.profile"
+        )
+    workspace = Path(project_root).expanduser().resolve(strict=True)
+    cst = RealCSTAdapter()
+    cp2klint_path = shutil.which("cp2klint")
+    if not cp2klint_path or not Path(cp2klint_path).is_file():
+        raise UserSuppliedPackageError(
+            "the existing chem-scitoolkit CP2K input validator requires cp2klint on local PATH"
+        )
+    linter_executable_sha = sha256_file(Path(cp2klint_path).resolve(strict=True))
+    original_runner = command_runner or SubprocessCommandRunner()
+    preflight_cache: dict[tuple[str, str, str, str, str], tuple[bool, str]] = {}
+
+    class RecordingRunner:
+        def __init__(self, delegate: Any):
+            self.delegate = delegate
+            self.outputs: list[str] = []
+
+        def run(self, argv: Sequence[str], *, timeout: int):
+            result = self.delegate.run(argv, timeout=timeout)
+            self.outputs.append((str(result.stdout or "") + "\n" + str(result.stderr or "")).strip())
+            return result
+
+    def lint(deck_path: Path, dependency_paths: Sequence[Path], cp2k_version: str) -> Mapping[str, Any]:
+        deck = Path(deck_path).expanduser().resolve(strict=True)
+        try:
+            raw = deck.read_text(encoding="utf-8")
+            info = _parse_cp2k_text(raw)
+            if not info.get("basis_file") or not info.get("potential_file"):
+                raise UserSuppliedPackageError("CP2K BASIS_SET_FILE_NAME and POTENTIAL_FILE_NAME must be explicit")
+            request = CSTTaskRequest(
+                task_id="user-supplied-lint-" + sha256_file(deck)[:16],
+                operation="cp2k.validate_input",
+                input_artifacts=(ArtifactRef(
+                    artifact_id="USER-SUPPLIED-" + sha256_file(deck)[:16],
+                    sha256=sha256_file(deck), format_id="cp2k_input",
+                    uri=deck.as_uri(), source_system="USER_SUPPLIED",
+                ),),
+                parameters={"base_dir": str(deck.parent)},
+            )
+            outcome = cst.execute(request)
+            if outcome.status != TaskStatus.SUCCEEDED:
+                raise UserSuppliedPackageError(
+                    "chem-scitoolkit CP2K parser/linter did not pass: " +
+                    "; ".join(item.message for item in outcome.diagnostics)
+                )
+            key = (
+                str(cp2k_version), backend_id, profile_name,
+                Path(str(info["basis_file"])).name, Path(str(info["potential_file"])).name,
+            )
+            if key not in preflight_cache:
+                backend_config, resource_profile = validate_runtime_for_backend(
+                    config, backend_id, profile_name,
+                )
+                backend_config["resource_profile"] = resource_profile
+                backend_config["basis_file_name"] = Path(str(info["basis_file"])).name
+                backend_config["potential_file_name"] = Path(str(info["potential_file"])).name
+                backend_config["required_cp2k_version"] = str(cp2k_version)
+                # USER_SUPPLIED dependencies are staged into each job workdir;
+                # do not require duplicate files in a separate cluster-wide CP2K_DATA_DIR.
+                backend_config.pop("remote_cp2k_data_dir", None)
+                runner = RecordingRunner(original_runner)
+                backend_cls = BeiLongHPCAdapter if backend_id == "beilong" else UCASHPCAdapter
+                hpc = backend_cls(backend_config, local_project_root=workspace, command_runner=runner)
+                result = hpc.preflight()
+                observed = "\n".join(runner.outputs)
+                if not result.ready:
+                    detail = "; ".join(item.message for item in result.diagnostics) or "HPC preflight failed"
+                    raise UserSuppliedPackageError("target CP2K executable/Skill preflight failed: " + detail)
+                version_lines = [line.strip() for line in observed.splitlines() if str(cp2k_version) in line]
+                if not version_lines:
+                    raise UserSuppliedPackageError(
+                        "HPC Skill preflight passed without exposing the exact configured CP2K --version output"
+                    )
+                preflight_cache[key] = (True, "\n".join(version_lines)[-2000:])
+            ready, remote_version_evidence = preflight_cache[key]
+            if not ready:
+                raise UserSuppliedPackageError("target CP2K version preflight did not pass")
+            return {
+                "status": "passed", "exit_code": 0, "cp2k_version": str(cp2k_version),
+                "tool_name": "chem-scitoolkit.cp2k.validate_cp2k_input+HPC-Skill-CP2K---version",
+                "tool_version": str(cst.chem_scitoolkit_version or "unknown"),
+                "executable_sha256": linter_executable_sha,
+                "remote_cp2k_version_evidence": remote_version_evidence,
+                "dependencies_checked": len(tuple(dependency_paths)),
+            }
+        except Exception as exc:
+            return {
+                "status": "failed", "exit_code": 1, "cp2k_version": "",
+                "tool_name": "chem-scitoolkit.cp2k.validate_cp2k_input+HPC-Skill-CP2K---version",
+                "tool_version": str(cst.chem_scitoolkit_version or "unknown"),
+                "executable_sha256": linter_executable_sha,
+                "diagnostics": [f"{type(exc).__name__}: {exc}"],
+            }
+
+    return lint
+
+
 __all__ = [
     "CP2KDeckInfo", "UserSuppliedPackage", "UserSuppliedPackageError",
-    "UserSuppliedWorkflowPlan", "canonical_sha256", "sha256_file",
+    "UserSuppliedWorkflowPlan", "canonical_sha256", "sha256_file", "build_real_cp2k_input_linter",
 ]
