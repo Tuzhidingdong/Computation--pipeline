@@ -1,0 +1,427 @@
+{
+  "binding_files_present": false,
+  "binding_probes": [
+    {
+      "error": "secondary binding evidence_id 'docx-art-e438dc49cff44c83-paragraph-17' must resolve to exactly one row in this Run's Manifest",
+      "error_type": "ValueError",
+      "outcome": "FAIL_CLOSED",
+      "probe": "docx_and_pdf_real_locator_ids"
+    },
+    {
+      "error": "secondary binding evidence_id 'docx-art-e438dc49cff44c83-paragraph-17' must resolve to exactly one row in this Run's Manifest",
+      "error_type": "ValueError",
+      "outcome": "FAIL_CLOSED",
+      "probe": "docx_only_real_locator_id"
+    },
+    {
+      "error": "Manifest Evidence 'intake-field-3848c59e4486b4e3599d' conflicts with its custody-verified Artifact binding",
+      "error_type": "ValueError",
+      "outcome": "FAIL_CLOSED",
+      "probe": "docx_bound_to_existing_intake_row"
+    },
+    {
+      "command_template": [
+        "<PYTHON>",
+        "-m",
+        "pipeline_contracts.cli",
+        "project",
+        "bind-secondary-evidence",
+        "<RUN_ID>",
+        "--state-db",
+        "<STATE_DB>",
+        "--output-root",
+        "<RUN_ROOT>",
+        "--binding-json",
+        "<BINDING_JSON>",
+        "--expected-manifest-sha256",
+        "<MANIFEST_SHA256>",
+        "--data-analysis-source-root",
+        "<DA_CHECKOUT>",
+        "--data-analysis-project-root",
+        "<DA_WORKSPACE>"
+      ],
+      "error": "ValueError: secondary binding evidence_id 'docx-art-e438dc49cff44c83-paragraph-17' must resolve to exactly one row in this Run's Manifest",
+      "exit_code": 1,
+      "outcome": "CLI_EXIT_1",
+      "probe": "cli_bind_secondary_evidence"
+    }
+  ],
+  "candidate_set": {
+    "candidate_count": 1,
+    "candidate_set_id": "finite-cluster-set-4861501e1718c42d3adc",
+    "candidate_set_sha_matches": true,
+    "declared_candidate_set_sha256": "4861501e1718c42d3adc94991ceeea54a6276fb15a49e5cf8b5f917869301be6",
+    "input_file_sha256": "7a0b3e1c331c1a5137d5892806d9214d61cb9aac8197070dbc95da0e3adf0dda",
+    "official_validation": "PASS",
+    "recomputed_candidate_set_sha256": "4861501e1718c42d3adc94991ceeea54a6276fb15a49e5cf8b5f917869301be6",
+    "selected_candidate_id": "finite-cluster-acbde1b1ec16076e3221",
+    "selected_candidate_matches": 1,
+    "selected_candidate_sha256": "acbde1b1ec16076e32215599afe86ae201649f32ef3b810385db4c58206c8e23",
+    "source_evidence_refs": [
+      {
+        "evidence_id": "docx-art-e438dc49cff44c83-paragraph-17",
+        "locator": {
+          "kind": "paragraph",
+          "value": "word/document.xml#paragraph=17"
+        },
+        "source_sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+        "source_type": "document"
+      },
+      {
+        "evidence_id": "intake-field-3848c59e4486b4e3599d",
+        "locator": {
+          "kind": "field",
+          "value": "systems.Cu-20.cluster.formula@line=281"
+        },
+        "source_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+        "source_type": "owner_intake"
+      }
+    ]
+  },
+  "custody": [
+    {
+      "artifact_id": "ART-E438DC49CFF44C83",
+      "custody_class": "original_as_received",
+      "resolver_sha_matches": true,
+      "resolver_size_matches": true,
+      "role": "frozen_rev1_docx",
+      "sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+      "size_bytes": 331499,
+      "source_class": "literature_document"
+    },
+    {
+      "artifact_id": "ART-3B045D7D61BA4FBB",
+      "custody_class": "original_as_received",
+      "resolver_sha_matches": true,
+      "resolver_size_matches": true,
+      "role": "chalmers_literature_pdf",
+      "sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
+      "size_bytes": 2435597,
+      "source_class": "literature_document"
+    }
+  ],
+  "docx_paragraph_17": {
+    "artifact_scoped_paragraph_17_id_present": false,
+    "claims_backed_by_paragraph_17": [],
+    "docx_paragraph_17_rows": [
+      {
+        "block_kind": "paragraph",
+        "evidence_id": "docx-block-000061",
+        "locator_keys": [
+          "paragraph",
+          "part"
+        ]
+      }
+    ],
+    "paragraph_17_text_flags": [
+      {
+        "evidence_id": "docx-block-000061",
+        "mentions_cu13": false,
+        "mentions_icosahedr": false,
+        "text_sha256_len": 0
+      }
+    ]
+  },
+  "environment": {
+    "deps": {
+      "ase": "3.30.0",
+      "docx": null,
+      "jsonschema": "4.26.0",
+      "numpy": "2.5.5",
+      "pymatgen": "2026.10.24",
+      "python-docx": null
+    },
+    "python": "3.12.4 | packaged by Anaconda, Inc. | (main, Jun 18 2024, 15:03:56) [MSC v.1929 64 bit (AMD64)]"
+  },
+  "first_real_blocker": {
+    "api": "ProjectPipeline.bind_secondary_evidence_sources / CLI project bind-secondary-evidence",
+    "error": "secondary binding evidence_id 'docx-art-e438dc49cff44c83-paragraph-17' must resolve to exactly one row in this Run's Manifest",
+    "error_type": "ValueError",
+    "input_request": [
+      {
+        "artifact_id": "ART-E438DC49CFF44C83",
+        "evidence_ids": [
+          "docx-art-e438dc49cff44c83-paragraph-17"
+        ],
+        "source_id": "frozen-plan-docx",
+        "source_type": "document"
+      },
+      {
+        "artifact_id": "ART-3B045D7D61BA4FBB",
+        "evidence_ids": [
+          "pdf-art-3b045d7d61ba4fbb-page-38"
+        ],
+        "source_id": "literature-pdf",
+        "source_type": "document"
+      }
+    ],
+    "manifest_evidence_ids_sample": [
+      "intake-field-c31a00fa8c59b90f09ce",
+      "intake-field-72bcd7ea0f9f8912e400",
+      "intake-field-74c01322bb1e3db2fd51",
+      "intake-field-169d23518a7bb8ed0fa1",
+      "intake-field-7c3e199be34088764cff"
+    ],
+    "manifest_sha256": "5260448de0f09955e5621bfa15e46c2674ed10f4418db9111f2fd9ebe6598b17",
+    "note": "The official binding requires every evidence_id to identify exactly one existing row in the retained Owner Intake Manifest. The v4.1 TOML compiler emits only intake-field Evidence rows, so the real DOCX paragraph / PDF page Evidence rows are not present to be bound.",
+    "stage": "SECONDARY_EVIDENCE_BINDING"
+  },
+  "inventory_before_binding": {
+    "cluster_ref_ids": [
+      "intake-field-3848c59e4486b4e3599d",
+      "intake-field-8fe8eb58a13847b42ce8",
+      "intake-field-abd424699ba301ddd530",
+      "intake-field-b2edd68ee9a26a857031"
+    ],
+    "cluster_target_ids": [
+      "target-cluster-321ffd8734"
+    ],
+    "inventory_sha256": "2e7d322e9ef1e8208b09b09e889e1f842d49ac66956cc17f3daa8263bc3628c7",
+    "status": "INVENTORY_READY",
+    "target_count": 12
+  },
+  "inventory_target_refs": [
+    {
+      "evidence_id": "intake-field-3848c59e4486b4e3599d",
+      "locator": {
+        "kind": "field",
+        "value": "systems.Cu-20.cluster.formula@line=281"
+      },
+      "source_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+      "source_type": "owner_intake",
+      "source_uri": "owner-intake://source/sha256/ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48"
+    },
+    {
+      "evidence_id": "intake-field-8fe8eb58a13847b42ce8",
+      "locator": {
+        "kind": "field",
+        "value": "systems.Cu-20.cluster.atom_count@line=261"
+      },
+      "source_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+      "source_type": "owner_intake",
+      "source_uri": "owner-intake://source/sha256/ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48"
+    },
+    {
+      "evidence_id": "intake-field-abd424699ba301ddd530",
+      "locator": {
+        "kind": "field",
+        "value": "systems.Cu-20.cluster.charge@line=265"
+      },
+      "source_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+      "source_type": "owner_intake",
+      "source_uri": "owner-intake://source/sha256/ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48"
+    },
+    {
+      "evidence_id": "intake-field-b2edd68ee9a26a857031",
+      "locator": {
+        "kind": "field",
+        "value": "systems.Cu-20.cluster.multiplicities@line=283"
+      },
+      "source_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+      "source_type": "owner_intake",
+      "source_uri": "owner-intake://source/sha256/ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48"
+    }
+  ],
+  "manifest_surface": {
+    "docx_compile": {
+      "artifact_scoped_ids_present": false,
+      "block_kinds": [
+        "paragraph",
+        "table_cell"
+      ],
+      "evidence_count": 161,
+      "first_evidence_ids": [
+        "docx-block-000001",
+        "docx-block-000002",
+        "docx-block-000003"
+      ],
+      "first_source_locator_keys": [
+        "column",
+        "part",
+        "row",
+        "table"
+      ],
+      "first_source_locator_sample": {
+        "block_id": null,
+        "paragraph": null,
+        "part": "word/document.xml"
+      },
+      "manifest_has_evidence_sources": false
+    },
+    "intake_catalog": {
+      "field_count": 190,
+      "paths_containing_evidence_token": [],
+      "paths_containing_source_token": [
+        "resources.WP1.cpus",
+        "resources.WP1.gpu",
+        "resources.WP1.memory_gb",
+        "resources.WP1.nodes",
+        "resources.WP1.partition",
+        "resources.WP1.threads_per_task",
+        "resources.WP1.walltime_minutes",
+        "resources.WP2.cpus",
+        "resources.WP2.gpu",
+        "resources.WP2.memory_gb",
+        "resources.WP2.nodes",
+        "resources.WP2.partition",
+        "resources.WP2.threads_per_task",
+        "resources.WP2.walltime_minutes",
+        "resources.WP3.cpus",
+        "resources.WP3.gpu",
+        "resources.WP3.memory_gb",
+        "resources.WP3.nodes",
+        "resources.WP3.partition",
+        "resources.WP3.threads_per_task",
+        "resources.WP3.walltime_minutes",
+        "resources.WP4.cpus",
+        "resources.WP4.gpu",
+        "resources.WP4.memory_gb",
+        "resources.WP4.nodes",
+        "resources.WP4.partition",
+        "resources.WP4.threads_per_task",
+        "resources.WP4.walltime_minutes",
+        "resources.WP5.cpus",
+        "resources.WP5.gpu",
+        "resources.WP5.memory_gb",
+        "resources.WP5.nodes",
+        "resources.WP5.partition",
+        "resources.WP5.threads_per_task",
+        "resources.WP5.walltime_minutes"
+      ]
+    },
+    "real_toml": {
+      "decision_record_evidence_refs": [
+        [
+          "wp1-orientation-scope",
+          []
+        ],
+        [
+          "wp1-fragment-spin-retention",
+          []
+        ]
+      ],
+      "has_evidence_sources_table": false,
+      "top_level_keys": [
+        "decision_records",
+        "intake_schema_version",
+        "method",
+        "model_recipe",
+        "pending_fields",
+        "plan_version",
+        "project",
+        "project_id",
+        "resources",
+        "scientific_scope",
+        "systems",
+        "tasks",
+        "topology_requirements"
+      ]
+    }
+  },
+  "not_executed": [
+    "official Evidence Review rebuild on the acceptance Run",
+    "official candidate-bound Selection",
+    "official Planner / ModelRecipe"
+  ],
+  "pins": {
+    "data_analysis_clean": true,
+    "data_analysis_commit": "1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11",
+    "pr220_head": "3d307cc25afe48454d369dca987c592aac906e4c",
+    "pr220_is_ancestor": true,
+    "pr226_head": "b32dfc61fbc8a558ecaf098989b65b80cc5404c6",
+    "worktree_clean": true
+  },
+  "run": {
+    "manifest_evidence_count": 70,
+    "manifest_file_sha256": "5260448de0f09955e5621bfa15e46c2674ed10f4418db9111f2fd9ebe6598b17",
+    "manifest_has_evidence_sources": false,
+    "project_run_id": "project-77a9d7e3a2ed44e1",
+    "status": "RUNNING",
+    "toml_sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48"
+  },
+  "run_artifact_sha256": [
+    {
+      "relative_path": "compile_diagnostics.json",
+      "sha256": "802091fa649cc47af2389f68f1142d000e49cbd57634dda3f141bfdd8e4b484b",
+      "size_bytes": 4042
+    },
+    {
+      "relative_path": "manifest.json",
+      "sha256": "5260448de0f09955e5621bfa15e46c2674ed10f4418db9111f2fd9ebe6598b17",
+      "size_bytes": 466082
+    },
+    {
+      "relative_path": "source/owner-intake-toml",
+      "sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+      "size_bytes": 66650
+    },
+    {
+      "relative_path": "structure_inventory.json",
+      "sha256": "ee5c661c3568393b565402ed4273d78a450f706a5a8fecd1362340e78daa3568",
+      "size_bytes": 106960
+    },
+    {
+      "relative_path": "structure_inventory.md",
+      "sha256": "439a182f7b9a6bd596617e49cf5090e4046aa5c7ea5023fbbb9d40dc9cf702ef",
+      "size_bytes": 18199
+    },
+    {
+      "relative_path": "structure_inventory_revisions/inventory_revision_0001.json",
+      "sha256": "ee5c661c3568393b565402ed4273d78a450f706a5a8fecd1362340e78daa3568",
+      "size_bytes": 106960
+    },
+    {
+      "relative_path": "structure_inventory_revisions/inventory_revision_0001.md",
+      "sha256": "439a182f7b9a6bd596617e49cf5090e4046aa5c7ea5023fbbb9d40dc9cf702ef",
+      "size_bytes": 18199
+    },
+    {
+      "relative_path": "structure_inventory_revisions/task1_input_revision_0001.json",
+      "sha256": "2e6f27bcf4843e55a6cc0ae80c5d6b4a3b385834cf57413df4d2489b052d6c73",
+      "size_bytes": 703952
+    }
+  ],
+  "selection_files": [],
+  "side_effects": {
+    "approval_or_freeze": false,
+    "artifact_registered": false,
+    "builder_invoked": false,
+    "calculation_or_hpc": false,
+    "decision_record_created": false,
+    "owner_decision_submitted": false,
+    "structure_regenerated": false
+  },
+  "sources": {
+    "docx": {
+      "sha256": "39b9573f7c4a0e7acb5310546b8422fdad2059cbe14b1b8174ce46c1c0386315",
+      "sha_matches": true,
+      "size_bytes": 331499
+    },
+    "pdf": {
+      "sha256": "64071af2b1e46cb0705f29a53ae29768e018993b10039a119a732118e78da06e",
+      "sha_matches": true,
+      "size_bytes": 2435597
+    },
+    "toml": {
+      "sha256": "ccfeb6ccf20df750b4a5b7c5ab735ecf6f8de7623947544eca2e137bdbfbad48",
+      "sha_matches": true,
+      "size_bytes": 66650
+    }
+  },
+  "stages_after": {
+    "CALCULATION_PLAN": "PENDING",
+    "DOCX_INGEST": "COMPLETED",
+    "EVIDENCE_REVIEW": "RUNNING",
+    "MODEL_APPROVAL": "PENDING",
+    "MODEL_ARTIFACT_FREEZE": "PENDING",
+    "MODEL_GENERATE": "PENDING",
+    "MODEL_REVIEW": "PENDING",
+    "MODEL_VALIDATE": "PENDING",
+    "PLAN_COMPILE": "COMPLETED",
+    "RESULT_DELIVERY": "PENDING",
+    "WORKFLOW_EXECUTION": "PENDING"
+  },
+  "status": "BLOCKED_AT_SECONDARY_EVIDENCE_BINDING",
+  "task": "Computation--pipeline#227",
+  "timestamp_utc": "2026-12-02T01:57:33.109925+00:00"
+}
