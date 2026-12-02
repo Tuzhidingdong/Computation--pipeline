@@ -936,12 +936,12 @@ def _user_answer_record(planning_input, *, value, record_id="scr-answer-001",
         "source_sha256": None,
         "locator": None,
         "source_metadata": {"question_id": "question-synthetic"},
-        "trust_level": "AUTHENTICATED",
+        "trust_level": "UNVERIFIED",
         "confirmation_status": "UNCONFIRMED",
         "generated_by": None,
         "stage": None,
         "created_at": "2026-12-02T00:00:00Z",
-        "created_by": "synthetic-authenticated-actor",
+        "created_by": None,
         "dependencies": {
             "parent_manifest_sha256": MANIFEST_SHA,
             "parent_planning_input_sha256": canonical_sha256(planning_input),
@@ -997,8 +997,9 @@ def test_valid_user_answer_closes_only_the_exact_missing_builder_parameter():
     assert answer_source["user_answer_record_sha256"] == record["record_sha256"]
     assert answer_source["original_answer"] == record["original_answer"]
     assert answer_source["normalized_value"] == 2718
-    assert answer_source["responder_trust_level"] == "AUTHENTICATED"
-    assert answer_source["responder_id"] == "synthetic-authenticated-actor"
+    assert answer_source["responder_trust_level"] == "UNVERIFIED"
+    assert answer_source["confirmation_status"] == "UNCONFIRMED"
+    assert answer_source["responder_id"] is None
     assert result["user_answer_context"]["status"] == "CONSUMED"
     assert result["user_answer_context"]["user_answers_are_not_evidence"] is True
     assert result["user_answer_context"]["user_answers_are_not_owner_approval"] is True
@@ -1120,3 +1121,47 @@ def test_user_answer_does_not_clear_registered_builder_implementation_blocker():
     assert result["status"] in {"IMPLEMENTATION_GAP", "TOOL_UNAVAILABLE"}
     assert result["implementation_gaps"]
     assert result["user_answer_context"]["status"] == "CONSUMED"
+
+
+def test_user_statement_remains_a_distinct_primary_upstream_source():
+    planning_input = _planning_input()
+    planning_input["provenance"] = {
+        "manifest_sha256": MANIFEST_SHA,
+        "source_type": "user_statement",
+        "source_document_sha256": "6" * 64,
+    }
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+    )
+
+    assert result["status"] == "READY"
+    assert result["provenance"]["source_type"] == "user_statement"
+    upstream = result["model_recipe"]["planning_metadata"]["upstream_sha256s"]
+    assert upstream["user_statement"] == "6" * 64
+    assert "owner_intake" not in upstream
+
+
+def test_semantic_intent_keyword_is_additive_and_must_match_input_sidecar():
+    planning_input = _planning_input()
+    planning_input["semantic_intent"] = {
+        "intent_id": "intent-input",
+        "intent_sha256": "a" * 64,
+    }
+    supplied = {
+        "intent_id": "intent-different",
+        "intent_sha256": "b" * 64,
+    }
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+        semantic_intent=supplied,
+    )
+
+    assert result["status"] == "BLOCKED"
+    assert any(
+        item["code"] == "SEMANTIC_INTENT_PROVENANCE_MISMATCH"
+        for item in result["evidence_gaps"]
+    )
