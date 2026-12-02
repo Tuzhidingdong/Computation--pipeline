@@ -359,6 +359,118 @@ def test_planner_exposes_pending_owner_requirements_and_applies_only_exact_targe
 
 
 
+def test_owner_can_supply_registered_builder_parameter_via_verified_lifecycle_record(tmp_path, monkeypatch):
+    from pipeline_contracts.scientific_planning.model_recipe_planner import plan_model_recipe_from_context
+
+    pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")
+    try:
+        run_id = _create_run(pipeline)
+        _patch_run_validation(monkeypatch, pipeline)
+        evidence = _evidence()
+        manifest_path = pipeline._run_root(run_id) / "manifest.json"
+        manifest_sha = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+        owner_result = pipeline.submit_owner_scientific_decision(
+            run_id,
+            target_id=TARGET,
+            decision_key="model_recipe.construction_steps.parameters.smiles",
+            decision_value="CCO",
+            owner_identity="SYNTHETIC_TEST_OWNER",
+            owner_authority="PROJECT_OWNER",
+            authorization_ref="SYNTHETIC_TEST_PARAMETER_AUTHORIZATION_REQUEST",
+            rationale="SYNTHETIC_TEST explicit Owner-supplied molecular representation.",
+            source_evidence_ids=[evidence["evidence_id"]],
+            owner_authorizer=_authorized,
+        )
+
+        assert owner_result["status"] == "OWNER_DECISION_RECORDED"
+        assert owner_result["read_back_verified"] is True
+        assert owner_result["builder_invoked"] is False
+        assert owner_result["artifact_registered"] is False
+
+        stored = pipeline.lifecycle.owner_scientific_decision_record(
+            owner_result["decision_record_id"]
+        )
+        decision = owner_result["planner_decision_record"]
+        assert stored["record_sha256"] == owner_result["record_sha256"]
+        assert stored["decision_record"]["approval_ref"]["sha256"] == stored["record_sha256"]
+        assert decision["owner_identity"] == "SYNTHETIC_TEST_OWNER"
+        assert decision["owner_authority"] == "PROJECT_OWNER"
+        assert decision["target_id"] == TARGET
+        assert decision["applicable_scope"].find(run_id) >= 0
+
+        planning_input = {
+            "schema_version": "manifest-planning-input/v1",
+            "project": {
+                "project_id": PROJECT,
+                "project_run_id": run_id,
+                "manifest_sha256": manifest_sha,
+            },
+            "scientific_goals": [{
+                "field_path": "scientific_goals.scientific_role",
+                "value": "SYNTHETIC_TEST molecular conformer input",
+                "claim_status": "CONFIRMED",
+                "evidence_ids": [evidence["evidence_id"]],
+            }],
+            "systems": [{
+                "field_path": "systems.model_type",
+                "value": "MOLECULE",
+                "claim_status": "CONFIRMED",
+                "evidence_ids": [evidence["evidence_id"]],
+            }],
+            "task_intents": [],
+            "model_requirements": [{
+                "field_path": "model_requirements.random_seed",
+                "value": 17,
+                "claim_status": "CONFIRMED",
+                "evidence_ids": [evidence["evidence_id"]],
+            }],
+            "scientific_constraints": [],
+            "method_requirements": [],
+            "evidence_refs": [evidence],
+            "input_artifact_refs": [],
+            "source_artifact_refs": [],
+            "unresolved_or_unmapped": [],
+        }
+        capability_routes = {
+            "MOLECULE": {
+                "status": "SUPPORTED",
+                "plugin_id": "synthetic_rdkit_conformer",
+                "provider": "synthetic test capability",
+                "entrypoint": "build_molecule_conformer_from_smiles",
+                "builder_operation_id": "build_molecule_conformer_from_smiles",
+                "parameter_fields": ["smiles", "random_seed"],
+                "required_parameters": ["smiles", "random_seed"],
+            }
+        }
+        result = plan_model_recipe_from_context(
+            planning_input,
+            capability_routes=capability_routes,
+            approved_decisions=[decision],
+            target_id=TARGET,
+        )
+
+        assert result["status"] == "READY"
+        recipe = result["model_recipe"]
+        step = recipe["construction_steps"][0]
+        assert step["parameters"] == {"smiles": "CCO", "random_seed": 17}
+        source_row = next(
+            row for row in step["parameter_sources"] if row["parameter_path"] == "smiles"
+        )
+        assert source_row["source_kind"] == "APPROVED_DECISION"
+        assert source_row["decision_id"] == decision["decision_id"]
+        assert "evidence_ids" not in source_row
+        stored_decision = next(
+            row for row in recipe["decision_records"]
+            if row["decision_id"] == decision["decision_id"]
+        )
+        assert stored_decision["approval_ref"] == decision["approval_ref"]
+        assert stored_decision["owner_identity"] == "SYNTHETIC_TEST_OWNER"
+        assert stored_decision["owner_authority"] == "PROJECT_OWNER"
+        assert stored_decision["target_id"] == TARGET
+    finally:
+        pipeline.close()
+
+
 def test_expired_owner_decisions_are_marked_expired_without_mutating_record_sha(tmp_path, monkeypatch):
     import time
 
