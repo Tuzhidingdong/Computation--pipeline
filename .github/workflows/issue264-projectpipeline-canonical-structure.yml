@@ -1,0 +1,90 @@
+name: Issue 264 ProjectPipeline canonical structure route
+
+on:
+  pull_request:
+    branches:
+      - "feat/issue255-registry-builder-dispatch-20261202"
+    paths:
+      - "pipeline_contracts/project_pipeline.py"
+      - "pipeline_contracts/project_adapters.py"
+      - "pipeline_contracts/model_plugins/structure/**"
+      - "tests/scientific_planning/test_project_model_flow.py"
+      - "tests/test_project_adapter_contract.py"
+      - "tests/test_project_pipeline_canonical_structure_ref.py"
+      - "tests/model_plugins/structure/test_data_analysis_artifact_bridge.py"
+      - "docs/architecture/ISSUE264_CANONICAL_STRUCTURE_ROUTE.md"
+      - ".github/workflows/issue264-projectpipeline-canonical-structure.yml"
+  push:
+    branches:
+      - "feat/issue264-projectpipeline-canonical-route-20261202"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install focused dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "ase==3.30.0" "jsonschema>=4.18" "pytest>=8.0" "python-docx>=1.1"
+      - name: Run adapter, canonical bridge and ProjectPipeline regressions
+        run: |
+          mkdir -p artifacts
+          python -m pytest -q tests/test_project_adapter_contract.py tests/test_project_pipeline_canonical_structure_ref.py tests/scientific_planning/test_project_model_flow.py tests/model_plugins/structure/test_data_analysis_artifact_bridge.py --junitxml=artifacts/issue264-linux.xml
+      - name: Compile affected modules
+        if: always()
+        run: |
+          python -m compileall -q pipeline_contracts/project_pipeline.py pipeline_contracts/project_adapters.py pipeline_contracts/model_plugins/structure tests/test_project_pipeline_canonical_structure_ref.py tests/scientific_planning/test_project_model_flow.py
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: issue264-linux
+          path: artifacts/issue264-linux.xml
+          if-no-files-found: ignore
+
+  native-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install focused dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "ase==3.30.0" "jsonschema>=4.18" "pytest>=8.0" "python-docx>=1.1"
+      - name: Verify legacy Windows encoding mode
+        shell: pwsh
+        run: |
+          chcp 936
+          python -X utf8=0 -c "import sys; assert sys.flags.utf8_mode == 0, sys.flags; print('utf8_mode=0')"
+      - name: Run adapter, canonical bridge and ProjectPipeline regressions
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          python -X utf8=0 -m pytest -q tests/test_project_adapter_contract.py tests/test_project_pipeline_canonical_structure_ref.py tests/scientific_planning/test_project_model_flow.py tests/model_plugins/structure/test_data_analysis_artifact_bridge.py --junitxml=artifacts/issue264-windows.xml
+      - name: Compile affected modules
+        if: always()
+        shell: pwsh
+        run: |
+          python -X utf8=0 -m compileall -q pipeline_contracts/project_pipeline.py pipeline_contracts/project_adapters.py pipeline_contracts/model_plugins/structure tests/test_project_pipeline_canonical_structure_ref.py tests/scientific_planning/test_project_model_flow.py
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: issue264-windows
+          path: artifacts/issue264-windows.xml
+          if-no-files-found: ignore
