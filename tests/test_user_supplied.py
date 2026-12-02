@@ -376,6 +376,8 @@ class UserSuppliedPackageTests(unittest.TestCase):
             registrar = FakeStructureRegistrar(api,package,report["structure_target_id"],workspace)
             structure_sha = report["structure"]["sha256"]
             handoff = {
+                "route":"USER_SUPPLIED_STRUCTURE_IMPORT",
+                "builder_invocations":0,
                 "artifact":{
                     "artifact_id":"STR-TEST",
                     "source_type":"USER_SUPPLIED",
