@@ -174,5 +174,10 @@
     "explicit_spin_candidates": true,
     "explicit_3d_construction_constraints": true,
     "formula_alone_is_insufficient": true
+  },
+  "project_adapter": {
+    "id": "corr_dft_v4_1",
+    "version": "4.1.0",
+    "api_version": "1.0.0"
   }
 }

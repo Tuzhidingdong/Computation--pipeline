@@ -60,8 +60,13 @@ def _project_cli(args) -> int:
     pipeline = ProjectPipeline(args.state_db, args.output_root)
     try:
         if args.project_action == "start":
-            result = pipeline.start_docx(args.docx_file, project_id=args.project_id,
-                                         compiler=args.compiler, plan_version=args.plan_version)
+            result = pipeline.start_docx(
+                args.docx_file,
+                project_id=args.project_id,
+                compiler=args.compiler,
+                plan_version=args.plan_version,
+                project_adapter_id=args.project_adapter_id,
+            )
         elif args.project_action == "start-resolved":
             result = pipeline.start_from_resolved_manifest(
                 args.resolved_manifest_file,
@@ -72,6 +77,7 @@ def _project_cli(args) -> int:
                 expected_resolved_manifest_sha256=args.expected_resolved_manifest_sha256,
                 expected_parent_manifest_sha256=args.expected_parent_manifest_sha256,
                 expected_frozen_docx_sha256=args.expected_frozen_docx_sha256,
+                project_adapter_id=args.project_adapter_id,
             )
         elif args.project_action == "structure-inventory":
             result = pipeline.build_structure_inventory(
@@ -391,7 +397,14 @@ def main(argv=None):
     project_sub=project.add_subparsers(dest="project_action",required=True)
     p=project_sub.add_parser("start", help="retain and compile a Frozen DOCX into a Project Run")
     p.add_argument("docx_file"); p.add_argument("--project-id",required=True)
-    p.add_argument("--compiler",choices=["generic","corr_dft_v4_1"],default="corr_dft_v4_1")
+    p.add_argument(
+        "--compiler", default="generic",
+        help="source compiler to use; defaults to the generic document compiler",
+    )
+    p.add_argument(
+        "--project-adapter-id",
+        help="explicit project capability provider, independent of the source compiler",
+    )
     p.add_argument("--plan-version"); p.add_argument("--state-db",required=True)
     p.add_argument("--output-root",required=True)
     p=project_sub.add_parser(
@@ -403,6 +416,7 @@ def main(argv=None):
     p.add_argument("--docx-file", required=True)
     p.add_argument("--project-id", required=True)
     p.add_argument("--project-profile", required=True)
+    p.add_argument("--project-adapter-id", help="registered adapter ID for the resolved Manifest's project")
     p.add_argument("--state-db", required=True)
     p.add_argument("--output-root", required=True)
     p.add_argument("--expected-resolved-manifest-sha256")
@@ -662,20 +676,24 @@ def main(argv=None):
                     "diagnostics":list(result.diagnostics)})
         return 2 if any(item.get("blocks_execution") for item in result.diagnostics) else 0
     if args.command == "compile-v41-docx":
-        from projects.corr_dft_v4_1.plan_compiler import compile_v41_docx
-        result = compile_v41_docx(args.docx_file, plan_version=args.plan_version)
+        from .project_adapters import get_project_adapter
+        adapter = get_project_adapter(
+            "corr_dft_v4_1", required_capabilities=("document_compiler",),
+        )
+        result = adapter.compile_document(args.docx_file, plan_version=args.plan_version)
         write_manifest(result, args.output)
         _emit_json({"manifest":str(Path(args.output).resolve()),
                     "compilation_status":result.manifest["compilation_status"],
                     "diagnostics":list(result.diagnostics)})
         return 2 if any(item.get("blocks_execution") for item in result.diagnostics) else 0
     if args.command == "compile-v41-intake":
-        from projects.corr_dft_v4_1.intake_compiler import (
-            V41IntakeCompilationError, compile_v41_intake,
+        from .project_adapters import get_project_adapter
+        adapter = get_project_adapter(
+            "corr_dft_v4_1", required_capabilities=("owner_intake_compiler",),
         )
         try:
-            result = compile_v41_intake(args.intake_file, plan_version=args.plan_version)
-        except (V41IntakeCompilationError, OSError) as exc:
+            result = adapter.compile_owner_intake(args.intake_file, plan_version=args.plan_version)
+        except (ValueError, OSError) as exc:
             _emit_json({"valid":False,"error":str(exc)})
             return 2
         write_manifest(result, args.output)
@@ -707,9 +725,12 @@ def main(argv=None):
                     "remaining_unresolved":len(confirmed.get("unresolved_definitions", []))})
         return 0
     if args.command == "resolve-v41-planning":
-        from projects.corr_dft_v4_1.plan_rules import confirm_v41_resolutions
+        from .project_adapters import get_project_adapter
+        adapter = get_project_adapter(
+            "corr_dft_v4_1", required_capabilities=("manifest_resolution_confirmation",),
+        )
         manifest = json.loads(Path(args.manifest_file).read_text(encoding="utf-8"))
-        resolved = confirm_v41_resolutions(
+        resolved = adapter.confirm_manifest_resolutions(
             manifest, orientation_scope=args.orientation_scope,
             fragment_spin_resolution=args.fragment_spin_resolution,
             selected_fragment_spin_candidates=args.fragment_spin_candidate,

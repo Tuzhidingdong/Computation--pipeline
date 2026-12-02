@@ -936,7 +936,15 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
         docx.write_bytes(DOCX_BYTES)
         manifest = {
             "schema_version": "1.0.0",
-            "project": {"project_id": "synthetic-project", "source_format": "docx"},
+            "project": {
+                "project_id": "synthetic-project",
+                "source_format": "docx",
+                "project_adapter_id": "corr_dft_v4_1",
+                "project_adapter_version": "4.1.0",
+                "project_adapter": {
+                    "id": "corr_dft_v4_1", "version": "4.1.0", "api_version": "1.0.0",
+                },
+            },
             "source_document": {
                 "file_name": docx.name, "size_bytes": len(DOCX_BYTES), "sha256": DOCX_SHA,
                 "parser": "SYNTHETIC_TEST",
@@ -948,7 +956,13 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
         run_root.mkdir(parents=True, exist_ok=True)
         _write_json(run_root / "manifest.json", manifest)
         profile_path = run_root / "source" / "project_profile.json"
-        profile = {"project_id": "synthetic-project", "systems": {}}
+        profile = {
+            "project_id": "synthetic-project",
+            "systems": {},
+            "project_adapter": {
+                "id": "corr_dft_v4_1", "version": "4.1.0", "api_version": "1.0.0",
+            },
+        }
         _write_json(profile_path, profile)
         pipeline.lifecycle.transition(
             run_id, "DOCX_INGEST", "COMPLETED",
@@ -958,6 +972,9 @@ class ProjectPipelineManifestModelFlowTests(unittest.TestCase):
                 "manifest_path": str(run_root / "manifest.json"),
                 "project_profile_path": str(profile_path),
                 "project_profile_sha256": _sha(profile_path),
+                "project_adapter_id": "corr_dft_v4_1",
+                "project_adapter_version": "4.1.0",
+                "project_adapter_api_version": "1.0.0",
             },
         )
         pipeline.lifecycle.transition(run_id, "PLAN_COMPILE", "COMPLETED")
