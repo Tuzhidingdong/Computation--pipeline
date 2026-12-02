@@ -573,6 +573,7 @@ def test_information_gap_binding_reuses_loop_context_store_and_requires_exact_co
 
 def test_full_same_run_clarification_answer_and_resume_keeps_answer_out_of_run_json(tmp_path):
     import json
+    from pipeline_contracts.text_intake import _canonical_sha256
 
     pipeline = _MemoryPipeline(tmp_path)
     prompt = "Plan from this request and leave unspecified values unresolved."
@@ -640,6 +641,8 @@ def test_full_same_run_clarification_answer_and_resume_keeps_answer_out_of_run_j
         def evaluate(self, **kwargs):
             seen["evaluations"] += 1
             assert kwargs["project_id"] == "sample-project"
+            if result_run_id[0] is None:
+                result_run_id[0] = kwargs["project_run_id"]
             assert kwargs["project_run_id"] == result_run_id[0]
             if seen["evaluations"] == 1:
                 return {
