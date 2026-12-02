@@ -55,6 +55,23 @@ The versioned decision contains the selected capability identity/version,
 required/missing/generated/deferred paths, per-step missing paths, blockers,
 workflow-completion flag, dependency fingerprints and a deterministic digest.
 
+## Decision trace
+
+Given a three-step workflow:
+
+| Step | Prerequisite | External input | Pipeline output |
+| --- | --- | --- | --- |
+| A: Build | — | \`structure.spec\` | \`structure.xyz\` |
+| B: Optimize | A | \`optimizer.settings\` | \`structure.optimized\` |
+| C: Energy | B | \`energy.method\` | — |
+
+With no initial source values or completed steps:
+
+- Default \`NEXT_STEP\`: selects A; \`missing_external_field_paths=[structure.spec]\`; B and C inputs are deferred. It does not ask for \`optimizer.settings\` or \`energy.method\`.
+- Explicit \`FULL_WORKFLOW\`: \`missing_inputs_by_step={A:[structure.spec], B:[optimizer.settings], C:[energy.method]}\`; \`structure.xyz\` and \`structure.optimized\` are pipeline-generated, not user questions.
+
+After A completes with a verified output receipt for \`structure.xyz\`, reevaluation in default mode advances to B. It does not request \`structure.xyz\`; it requests only \`optimizer.settings\` and leaves C's \`energy.method\` deferred. If B is already ready from existing evidence, the decision is \`READY_TO_EXECUTE_NEXT_STEP\`, not a request for C.
+
 ## USER_ANSWER boundary
 
 The optional `RunStageState.user_answer_context` accepts the existing PR #289
