@@ -228,8 +228,60 @@ class WorkflowController:
         try: return json.loads(row.get("result_json") or "{}")
         except (TypeError,json.JSONDecodeError): return {}
     @staticmethod
-    def _execute(adapter,task,job,runtime,on_intent,on_job):
-        user_handoff = task.get("user_supplied_input_handoff")
+    def _user_supplied_handoff_for_plan(plan, task):
+        """Return a verified USER_SUPPLIED handoff only for a USER_SUPPLIED plan.
+
+        Task JSON is persisted and can outlive the code that created it. A
+        task-local marker must never switch a generated CalculationPlan onto
+        the direct user-input adapter path.
+        """
+        metadata = getattr(plan, "metadata", {}) or {}
+        if not isinstance(metadata, Mapping) or metadata.get("source_kind") != "USER_SUPPLIED":
+            return None
+
+        handoff = task.get("user_supplied_input_handoff")
+        parameters = task.get("parameters") or {}
+        package_digest = str(metadata.get("package_digest") or "")
+        authorization_digest = str(metadata.get("authorization_digest") or "")
+        if (
+            task.get("execution_input_mode") != "USER_SUPPLIED"
+            or not isinstance(handoff, Mapping)
+            or handoff.get("source_kind") != "USER_SUPPLIED"
+            or not package_digest
+            or handoff.get("package_digest") != package_digest
+            or not authorization_digest
+            or handoff.get("authorization_digest") != authorization_digest
+            or parameters.get("source_kind") != "USER_SUPPLIED"
+            or parameters.get("package_digest") != package_digest
+            or parameters.get("deck_sha256") != handoff.get("deck_sha256")
+            or task.get("dependencies") not in ([], ())
+        ):
+            raise ValueError("USER_SUPPLIED plan/task/handoff authorization scope is incomplete or inconsistent")
+
+        payload = dict(handoff)
+        supplied_handoff_digest = payload.pop("handoff_digest", None)
+        expected_handoff_digest = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                       allow_nan=False).encode("utf-8")
+        ).hexdigest()
+        if supplied_handoff_digest != expected_handoff_digest:
+            raise ValueError("USER_SUPPLIED handoff digest is invalid")
+
+        calculation_input = task.get("calculation_input")
+        if calculation_input is not None:
+            if (
+                not isinstance(calculation_input, Mapping)
+                or calculation_input.get("run_id") != handoff.get("project_run_id")
+                or calculation_input.get("target_id") != handoff.get("case_id")
+                or calculation_input.get("file", {}).get("sha256") != handoff.get("deck_sha256")
+                or calculation_input.get("source", {}).get("package_digest") != package_digest
+            ):
+                raise ValueError("CalculationInput identity does not match the authorized USER_SUPPLIED handoff")
+        return handoff
+
+    @staticmethod
+    def _execute(adapter,task,job,runtime,on_intent,on_job,user_supplied_handoff=None):
+        user_handoff = user_supplied_handoff
         if user_handoff is not None:
             method = getattr(adapter, "execute_user_supplied", None)
             if not callable(method):
@@ -279,7 +331,14 @@ class WorkflowController:
                 if any(self.store.task(rid,d)["status"]!="COMPLETED" for d in deps):
                     self.store.update_task(rid,tid,"BLOCKED",error="Dependency has not completed."); continue
                 runtime=self._decode_runtime(row)
-                user_handoff = task.get("user_supplied_input_handoff")
+                try:
+                    user_handoff = self._user_supplied_handoff_for_plan(plan, task)
+                except Exception as exc:
+                    reason = f"USER_SUPPLIED workflow binding failed closed: {type(exc).__name__}: {exc}"
+                    self.store.update_task(rid, tid, "BLOCKED", error=reason)
+                    self.store.set_run_status(rid, "BLOCKED")
+                    self.store.event(rid, tid, "USER_SUPPLIED_HANDOFF_INVALID", {"reason": reason})
+                    return "BLOCKED"
                 handoff = runtime.get("prepared_input_handoff")
                 if user_handoff is not None:
                     user_preflight = getattr(self.adapter, "preflight_user_supplied", None)
@@ -308,7 +367,10 @@ class WorkflowController:
                 def on_job(job_id,details): self.store.persist_job_id(rid,tid,job_id,details)
                 self.store.update_task(rid,tid,"INTERRUPTED_RECOVERY" if existing or state in {"SUBMITTING","SUBMISSION_UNKNOWN"} else "READY",job_id=existing)
                 try:
-                    result=self._execute(self.adapter,task,existing,runtime,on_intent,on_job)
+                    result=self._execute(
+                        self.adapter, task, existing, runtime, on_intent, on_job,
+                        user_supplied_handoff=user_handoff,
+                    )
                     for observed in result.state_trace:
                         if observed in {"SUBMITTED","QUEUED","RUNNING"}:
                             self.store.update_task(rid,tid,observed,job_id=result.job_id)
