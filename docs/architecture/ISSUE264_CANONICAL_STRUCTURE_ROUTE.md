@@ -4,17 +4,16 @@ Status: integration draft. The ProjectPipeline consumer path is wired to the pub
 
 ## Dependency stack
 
-The independent integration branch is `feat/issue264-projectpipeline-canonical-route-20261202`.
+The independent integration branch is `feat/issue264-projectpipeline-canonical-route-20261202`; its review PR is Draft #268 and targets the #259 Builder dispatch branch.
 
-Its initial integration commit has the following exact Git parent order:
+The integration history consumes these exact upstream revisions:
 
 1. PR #259 Builder dispatch base: `b1c40d18dd2f650e4a03075904fd492059b7efeb`
 2. PR #251 ProjectAdapter dependency: `9ce470cd51b39498e2c9eccf207bc822e378aa6e`
 3. PR #258 Structure-to-DataAnalysis registrar dependency: `48ded9500619dbcd9a8290bbe0f6fbe1d4a024f3`
+4. PR #269 / Issue #263 immutable Builder handoff: `dedbbdfb912f0af0dd535cde1be6b7dda238633a`
 
-The PR #251 commit is the 40-character SHA reported by GitHub PR metadata. The Issue #264 body had omitted its last `e`.
-
-The #263 branch exists but, at the time this draft integration was prepared, it still pointed to the unchanged #259 parent `b1c40d18dd2f650e4a03075904fd492059b7efeb` and had no implementation commit/PR. Therefore #263 is not represented as an integrated parent here. It must be added as an explicit stack dependency before claiming the complete Builder handoff.
+The #251 SHA above is the 40-character SHA reported by GitHub PR metadata; the original Issue #264 body omitted its final `e`. PR #269 is carried as an explicit parent/dependency and its own branch remains untouched.
 
 ## Canonical generated-structure flow
 
@@ -43,12 +42,55 @@ A missing ObjectRef, unsupported legacy dataclass, mismatched scope, stale regis
 
 The ProjectPipeline review path consumes the Run-pinned `review_package_builder@1.0.0` capability through #251's `ProjectAdapter`. Generic orchestration does not import or mention the CORR v4.1 module or project path. A missing or incompatible Run-pinned adapter remains a blocking error; there is no CORR fallback.
 
-## USER_SUPPLIED route and remaining prerequisites
+## USER_SUPPLIED ProjectPipeline route
 
-The shared #248 intake API already defines `intake_validate_and_bind_structure` with a source-type distinction between `USER_SUPPLIED` and `PIPELINE_GENERATED`; both use the same #258 registrar and preserve original bytes. A USER_SUPPLIED pipeline path must call intake → validation → Run/target binding → registrar directly and must not invoke a Builder.
+An explicit public `generate_models` configuration is supported:
 
-That no-Builder route is not yet claimed as complete by this draft: the #260 USER_SUPPLIED package/Workflow integration and the public ProjectPipeline entry point that hands its exact ObjectRef into planning must be reconciled before final acceptance. It must not be simulated by inventing an ObjectRef or fabricating a Builder output.
+```python
+result = pipeline.generate_models(
+    project_run_id,
+    {"user_supplied_structure": {
+        "source_path": r"D:\\inputs\\structure.extxyz",
+        "format": "extxyz",
+        # Optional exact source-byte digest:
+        "expected_sha256": "<sha256>",
+    }},
+    data_analysis_api=data_analysis_api,
+    data_analysis_project_root=existing_data_analysis_project,
+    preview_renderer=None,
+)
+```
+
+The input mapping accepts only source path/path alias, optional format, expected SHA-256,
+original filename, importer identity and the input schema version. It does not accept a
+caller-selected project, Run or target. Project ID is read from the active Run Manifest;
+the target ID is read from the current immutable Structure Inventory and Selection. The
+route fails closed unless exactly one READY target exists and is selected by that same
+Run. The #250 public `intake_validate_and_bind_structure` helper performs exact-byte
+intake → format/structure integrity validation → Run/target binding and reports
+`builder_invocations=0`. The #258 canonical registrar then registers the original
+bytes in the existing Data_analysis Artifact Registry and ProjectPipeline independently
+reads back the exact four-field ObjectRef and the resolved bytes.
+
+The route returns `USER_SUPPLIED_STRUCTURE_READY` with the same ObjectRef, Artifact
+record, validation report, binding and resolved structure path. It explicitly returns
+`builder_invocations=0`, `workflow_created=false`, and
+`calculation_plan_created=false`; it does not invent a CandidateSet, Owner Decision,
+Model Approval, Freeze or workflow. Those are subsequent, separately authorized stages,
+not side effects of importing a structure. The synthetic regression proves Planner and
+Builder dispatch are not called and that exactly one structure registration occurs.
+
+## Generated-structure route
+
+The generated route passes the #258 registrar callable to #263's
+`execute_model_recipe(..., structure_artifact_registrar=...)` entry point and uses the
+Builder output directory as its custody root. The #263 implementation calls the selected
+registered Builder once, writes the exact original bytes and complete versioned custody
+Mapping envelopes, independently validates them, and calls the registrar exactly once.
+ProjectPipeline consumes the Builder's returned ObjectRef and confirms the same
+registry record/path/bytes before downstream candidate processing. No second structure
+staging/copy or `register_derived_artifact` path is used.
 
 ## Verification
 
-The focused Issue #264 workflow runs adapter, registrar and ProjectPipeline synthetic regressions on Linux and native Windows (legacy UTF-8 mode), and compiles the affected modules. This document intentionally does not claim a passing result until the workflow has run on the final integrated HEAD.
+The focused Issue #264 workflow runs adapter, registrar and ProjectPipeline synthetic regressions on Linux and native Windows (legacy UTF-8 mode), and compiles the affected modules. Passing status is claimed only from workflow evidence on the final integrated HEAD.
