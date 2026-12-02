@@ -1020,3 +1020,173 @@ def test_project_run_inventory_and_user_selection_are_persisted_without_builder_
             pipeline.validate_structure_selection(run_id)
     finally:
         pipeline.close()
+
+
+
+def test_secondary_document_claim_bindings_attach_only_to_the_exact_target_and_block_missing_claims():
+    manifest, profile, task1 = _inputs()
+    task1["provenance"]["source_type"] = "owner_intake"
+    task1["provenance"]["source_document_sha256"] = MANIFEST_SHA
+    task1["provenance"]["frozen_docx_sha256"] = None
+    task1["provenance"]["evidence_sources"] = [
+        {
+            "source_id": "manifest-primary",
+            "source_type": "owner_intake",
+            "source_sha256": MANIFEST_SHA,
+            "source_uri": "SYNTHETIC_TEST.toml",
+            "file_name": "SYNTHETIC_TEST.toml",
+            "custody": "project_run_primary_source",
+        },
+        {
+            "source_id": "secondary-docx",
+            "source_type": "document",
+            "source_sha256": DOCX_SHA,
+            "source_uri": "data-analysis://artifact/ART-0123456789ABCDEF",
+            "artifact_id": "ART-0123456789ABCDEF",
+            "file_name": "SYNTHETIC_TEST_plan.docx",
+            "size_bytes": 321,
+            "custody_class": "original_as_received",
+            "source_class": "literature_document",
+            "schema_version": "1.0.0",
+            "relative_path": "data/original_received/SYNTHETIC_TEST_plan.docx",
+            "parse_status": "parsed",
+            "quality_status": "not_assessed",
+            "analysis_eligibility": "not_assessed",
+            "use_status": "undecided",
+            "custody": "data_analysis_artifact_registry_record",
+        },
+        {
+            "source_id": "secondary-pdf",
+            "source_type": "document",
+            "source_sha256": "d" * 64,
+            "source_uri": "data-analysis://artifact/ART-FEDCBA9876543210",
+            "artifact_id": "ART-FEDCBA9876543210",
+            "file_name": "SYNTHETIC_TEST.pdf",
+            "size_bytes": 654,
+            "custody_class": "original_as_received",
+            "source_class": "literature_document",
+            "schema_version": "1.0.0",
+            "relative_path": "data/original_received/SYNTHETIC_TEST.pdf",
+            "parse_status": "parsed",
+            "quality_status": "not_assessed",
+            "analysis_eligibility": "not_assessed",
+            "use_status": "undecided",
+            "custody": "data_analysis_artifact_registry_record",
+        },
+    ]
+    task1["evidence_refs"] = [
+        {
+            "evidence_id": "ev-cu", "source_id": "manifest-primary",
+            "source_type": "owner_intake", "source_sha256": MANIFEST_SHA,
+            "source_uri": "SYNTHETIC_TEST.toml",
+            "locator": {"kind": "field", "value": "systems.Cu-20.cluster.formula@line=5"},
+        },
+        {
+            "evidence_id": "ev-sn", "source_id": "manifest-primary",
+            "source_type": "owner_intake", "source_sha256": MANIFEST_SHA,
+            "source_uri": "SYNTHETIC_TEST.toml",
+            "locator": {"kind": "field", "value": "systems.Sn-20.cluster.formula@line=6"},
+        },
+        {
+            "evidence_id": "ev-secondary-shape", "source_id": "secondary-docx",
+            "source_type": "document", "source_sha256": DOCX_SHA,
+            "source_uri": "data-analysis://artifact/ART-0123456789ABCDEF",
+            "locator": {"kind": "paragraph", "value": "word/document.xml#paragraph=18"},
+        },
+    ]
+    task1["systems"] = [
+        {"source_manifest_path": "systems[0]", "evidence_ids": ["ev-cu"]},
+        {"source_manifest_path": "systems[1]", "evidence_ids": ["ev-sn"]},
+    ]
+    manifest["intake_source"] = {
+        "source_type": "owner_intake", "file_name": "SYNTHETIC_TEST.toml",
+        "sha256": MANIFEST_SHA,
+    }
+    manifest["source_document"] = {
+        "file_name": "SYNTHETIC_TEST.toml", "sha256": MANIFEST_SHA,
+    }
+    manifest["systems"] = [
+        _target("target-cu", "Cu isolated fragment", "Cu", "ev-cu"),
+        _target("target-sn", "Sn isolated fragment", "Sn", "ev-sn"),
+    ]
+    task1["provenance"]["secondary_evidence_target_bindings"] = [
+        {
+            "target_id": "target-cu", "field_path": "systems.Cu-20.cluster.shape",
+            "expected_value": "icosahedron", "target_composition": "Cu13",
+            "source_id": "secondary-docx", "artifact_id": "ART-0123456789ABCDEF",
+            "artifact_sha256": DOCX_SHA,
+            "source_uri": "data-analysis://artifact/ART-0123456789ABCDEF",
+            "status": "SUPPORTED", "evidence_ids": ["ev-secondary-shape"],
+        },
+        {
+            "target_id": "target-sn", "field_path": "systems.Sn-20.cluster.shape",
+            "expected_value": "icosahedron", "target_composition": "Sn13",
+            "source_id": "secondary-pdf", "artifact_id": "ART-FEDCBA9876543210",
+            "artifact_sha256": "d" * 64,
+            "source_uri": "data-analysis://artifact/ART-FEDCBA9876543210",
+            "status": "SOURCE_EVIDENCE_MISSING", "evidence_ids": [],
+            "reason": "No parser-derived page contains the exact target claim.",
+        },
+    ]
+
+    inventory = build_structure_inventory(
+        manifest, profile, task1,
+        project_id=PROJECT_ID, project_run_id=RUN_ID,
+        manifest_sha256=MANIFEST_SHA,
+        source_document_sha256=MANIFEST_SHA,
+        source_type="owner_intake",
+        secondary_evidence_binding_sha256="e" * 64,
+        profile_sha256=PROFILE_SHA,
+        builder_routes=BUILDER_ROUTES,
+    )
+    by_id = {item["target_id"]: item for item in inventory["targets"]}
+    cu = by_id["target-cu"]
+    sn = by_id["target-sn"]
+    cu_refs = {item["evidence_id"] for item in cu["source_evidence_refs"]}
+    sn_refs = {item["evidence_id"] for item in sn["source_evidence_refs"]}
+
+    assert cu_refs == {"ev-cu", "ev-secondary-shape"}
+    assert sn_refs == {"ev-sn"}
+    assert "ev-secondary-shape" not in sn_refs
+    assert cu["status"] == "READY"
+    assert cu["evidence_status"] == "VERIFIED"
+    assert sn["status"] == "MISSING_SOURCE_EVIDENCE"
+    assert "SOURCE_EVIDENCE_MISSING" in sn["blocking_reasons"]
+    assert sn["source_evidence_missing_claims"][0]["field_path"] == "systems.Sn-20.cluster.shape"
+    validate_structure_inventory(inventory)
+
+    candidate_set = _candidate_set_for_inventory_target(
+        cu,
+        composition_ref=next(ref for ref in cu["source_evidence_refs"] if ref["evidence_id"] == "ev-cu"),
+        shape_ref=next(ref for ref in cu["source_evidence_refs"] if ref["evidence_id"] == "ev-secondary-shape"),
+    )
+    selected = create_selection_record(
+        inventory, mode="SPECIFIED", selected_by="SYNTHETIC_TEST",
+        rationale="Select only the target whose shape claim has exact secondary support.",
+        selection_revision=1, selected_target_id="target-cu",
+        candidate_set=candidate_set,
+        selected_candidate_id=candidate_set["geometry_candidates"][0]["candidate_id"],
+        expected_candidate_set_sha256=candidate_set["candidate_set_sha256"],
+        candidate_set_path="structure_candidate_sets/supported.json",
+    )
+    assert selected["candidate_selection_status"] == "SELECTED"
+
+    forged = copy.deepcopy(candidate_set)
+    forged["source_evidence_refs"] = [
+        {
+            **dict(item),
+            "evidence_id": "docx-art-e438dc49cff44c83-paragraph-17",
+        } if item["evidence_id"] == "ev-secondary-shape" else dict(item)
+        for item in forged["source_evidence_refs"]
+    ]
+    # Any altered/legacy alias is rejected by the unchanged exact-ref gate.
+    with pytest.raises(ValueError):
+        create_selection_record(
+            inventory, mode="SPECIFIED", selected_by="SYNTHETIC_TEST",
+            rationale="Must reject a forged legacy alias.",
+            selection_revision=2, selected_target_id="target-cu",
+            candidate_set=forged,
+            selected_candidate_id=forged["geometry_candidates"][0]["candidate_id"],
+            expected_candidate_set_sha256="0" * 64,
+            candidate_set_path="structure_candidate_sets/forged.json",
+        )
