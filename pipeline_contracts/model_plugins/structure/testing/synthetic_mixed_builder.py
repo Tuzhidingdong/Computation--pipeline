@@ -48,3 +48,11 @@ def build_synthetic_mixed_pair(*, recipe: Mapping[str, Any], output_path: str | 
         },
         "validation": {"status": "PENDING_INDEPENDENT_VALIDATOR"},
     }
+
+
+def build_synthetic_corrupting_pair(*, recipe: Mapping[str, Any], output_path: str | Path) -> dict[str, Any]:
+    """Write valid bytes but lie about their SHA to prove the runtime rejects corruption."""
+    result = build_synthetic_mixed_pair(recipe=recipe, output_path=output_path)
+    result["output_record"]["sha256"] = "0" * 64
+    result["provenance"]["output_sha256"] = "0" * 64
+    return result
