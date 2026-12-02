@@ -374,8 +374,9 @@ class ProjectLifecycle:
             raise ValueError("Owner DecisionRecord requires target, key, owner, authority and rationale")
         if decision_value is None:
             raise ValueError("Owner decision value must be explicit and non-null")
-        if not source_refs:
-            raise ValueError("Owner DecisionRecord requires at least one same-Run source EvidenceRef")
+        parameter_decision = decision_key.startswith("model_recipe.construction_steps.parameters.")
+        if not source_refs and not parameter_decision:
+            raise ValueError("Owner model-type/role decisions require at least one same-Run source EvidenceRef")
         if not context_refs:
             raise ValueError("Owner DecisionRecord requires same-Run context references")
         if not isinstance(authorization_ref, Mapping) or not authorization_ref.get("authorization_id"):
@@ -446,6 +447,8 @@ class ProjectLifecycle:
         task2_record = {
             "decision_id": decision_id,
             "subject": decision_key,
+            "project_id": project_id,
+            "project_run_id": project_run_id,
             "selection_mode": "C_MISSING_DECISIVE_INFORMATION",
             "status": "APPROVED_BY_USER",
             "selected_value": decision_value,
