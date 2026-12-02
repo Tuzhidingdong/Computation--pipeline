@@ -114,11 +114,9 @@ def _verify_record(
         raise UserAnswerContextError(
             f"USER_ANSWER record {record_id!r} failed canonical digest verification"
         )
+    # The shared Store verifies its indexed value digest while reading the
+    # canonical record; record_sha256 below independently binds the value too.
     dependencies = _record_dependencies(item)
-    if item.get("value_sha256") != canonical_sha256(item.get("value")):
-        raise UserAnswerContextError(
-            f"USER_ANSWER record {record_id!r} failed value digest verification"
-        )
     required_dependencies = {
         _PARENT_MANIFEST_KEY: scope["parent_manifest_sha256"],
         _PARENT_PLANNING_KEY: scope["parent_planning_input_digest"],
