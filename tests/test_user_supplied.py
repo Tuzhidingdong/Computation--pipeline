@@ -245,6 +245,14 @@ class UserSuppliedPackageTests(unittest.TestCase):
             )
             self.assertEqual(len(tasks), 3)
             self.assertEqual(len({task["task_id"] for task in tasks}), 3)
+            self.assertEqual(plan.structure["object_ref"], registration.structure_object_ref)
+            for task in tasks:
+                self.assertEqual(task["input"]["object_ref"], registration.structure_object_ref)
+                handoff = task["user_supplied_input_handoff"]
+                self.assertEqual(handoff["structure_object_ref"], registration.structure_object_ref)
+                self.assertEqual(handoff["structure_source_artifact_id"], "STR-STRUCTURE")
+                self.assertEqual(handoff["structure_target_id"], report["structure_target_id"])
+                self.assertEqual(handoff["structure_artifact_record_sha256"], "b"*64)
             self.assertTrue(all(task["dependencies"] == [] for task in tasks))
             self.assertEqual(
                 {task["parameters"]["multiplicity"] for task in tasks},
@@ -376,6 +384,8 @@ class UserSuppliedPackageTests(unittest.TestCase):
                 },
                 "validation_report":{
                     "artifact_sha256":structure_sha,
+                    "derived_structure_sha256":"f"*64,
+                    "structure_fingerprint_sha256":"a"*64,
                     "validation_report_path":"project-fixture/run-fixture/validation.json",
                     "report_sha256":"d"*64,
                 },
