@@ -748,6 +748,39 @@ class UserSuppliedPackageTests(unittest.TestCase):
             self.assertTrue(any("no target-version" in item.lower()
                                 for case in report["cases"] for item in case["blockers"]))
 
+    def test_preview_not_for_execution_decks_cannot_be_authorized(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, structure = self.make_source(root)
+            deck = source / "decks" / "M=2.inp"
+            deck.write_text(
+                "# PREVIEW_NOT_FOR_EXECUTION - local parser preview only\\n"
+                "# IDEALIZED_UNRELAXED_NOT_APPROVED\\n"
+                + deck.read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            package = UserSuppliedPackage.import_package(
+                source, structure_file=structure, input_files=[deck],
+                store_root=root / "packages", project_id="preview-only",
+                run_id="preview-only-run", imported_by="tester",
+            )
+            target = {"backend":"ucas","resources":{"profile":"fixture-small"}}
+            report = package.validate(
+                cp2k_version="2025.2", linter=self.fake_linter,
+                execution_target=target, structure_target_id="preview-target",
+            )
+            self.assertEqual(report["status"], "BLOCKED")
+            blockers = " ".join(report["cases"][0]["blockers"])
+            self.assertIn("PREVIEW_NOT_FOR_EXECUTION", blockers)
+            self.assertNotEqual(report["cases"][0]["status"], "READY_FOR_USER_CONFIRMATION")
+            with self.assertRaises(UserSuppliedPackageError):
+                package.confirm_execution(
+                    report,
+                    runtime_config={"execution":target},
+                    actor="tester",
+                    confirm_exact_package=True,
+                )
+
     def test_wrong_target_cp2k_version_is_blocked(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
