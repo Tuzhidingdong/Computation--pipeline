@@ -123,6 +123,21 @@ class WorkflowController:
             raise ValueError("precompiled direct workflows require source_kind=USER_SUPPLIED")
         if not tasks or any(task.get("execution_input_mode") != "USER_SUPPLIED" for task in tasks):
             raise ValueError("every direct workflow task must carry execution_input_mode=USER_SUPPLIED")
+        package_digest = str(plan.metadata.get("package_digest") or "")
+        authorization_digest = str(plan.metadata.get("authorization_digest") or "")
+        for task in tasks:
+            handoff = task.get("user_supplied_input_handoff")
+            parameters = task.get("parameters") or {}
+            if (
+                not isinstance(handoff, Mapping)
+                or handoff.get("source_kind") != "USER_SUPPLIED"
+                or handoff.get("package_digest") != package_digest
+                or handoff.get("authorization_digest") != authorization_digest
+                or parameters.get("source_kind") != "USER_SUPPLIED"
+                or parameters.get("package_digest") != package_digest
+                or task.get("dependencies") not in ([], ())
+            ):
+                raise ValueError("USER_SUPPLIED task/handoff must bind the exact authorized package and remain independent")
         identifiers = [str(task.get("task_id") or "") for task in tasks]
         if any(not value for value in identifiers) or len(set(identifiers)) != len(identifiers):
             raise ValueError("USER_SUPPLIED task IDs must be non-empty and unique")
