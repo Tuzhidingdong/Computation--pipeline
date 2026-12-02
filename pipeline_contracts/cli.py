@@ -387,6 +387,41 @@ def main(argv=None):
     parser=argparse.ArgumentParser(prog="computation-pipeline")
     sub=parser.add_subparsers(dest="command",required=True)
 
+    user_supplied=sub.add_parser(
+        "user-supplied",
+        help="import, technically validate, explicitly authorize and execute original user-authored CP2K decks",
+    )
+    user_sub=user_supplied.add_subparsers(dest="user_action",required=True)
+    p=user_sub.add_parser("import", help="byte-preserving import of one structure and one or more CP2K .inp files")
+    p.add_argument("--source-root",required=True); p.add_argument("--structure-file",required=True)
+    p.add_argument("--input-file",action="append",required=True)
+    p.add_argument("--store-root",required=True); p.add_argument("--project-id",required=True)
+    p.add_argument("--run-id",required=True); p.add_argument("--imported-by",required=True)
+    p=user_sub.add_parser("validate", help="parse and validate all decks against the actual selected CP2K/HPC runtime")
+    p.add_argument("--package",required=True); p.add_argument("--runtime-config",required=True)
+    p.add_argument("--backend",choices=["ucas","beilong"],required=True)
+    p.add_argument("--resource-profile",required=True); p.add_argument("--cp2k-version",required=True)
+    p.add_argument("--output",required=True)
+    p=user_sub.add_parser("confirm", help="persist explicit execution authorization for the exact validated package")
+    p.add_argument("--package",required=True); p.add_argument("--report",required=True)
+    p.add_argument("--runtime-config",required=True); p.add_argument("--backend",choices=["ucas","beilong"],required=True)
+    p.add_argument("--resource-profile",required=True); p.add_argument("--actor",required=True)
+    p.add_argument("--confirm-exact-package",action="store_true",required=True)
+    p=user_sub.add_parser("run", help="register exact artifacts and execute each authorized deck via the real CP2K/HPC workflow")
+    p.add_argument("--package",required=True); p.add_argument("--report",required=True); p.add_argument("--authorization",required=True)
+    p.add_argument("--runtime-config",required=True); p.add_argument("--backend",choices=["ucas","beilong"],required=True)
+    p.add_argument("--resource-profile",required=True); p.add_argument("--data-analysis-source-root",required=True)
+    p.add_argument("--data-analysis-project-root",required=True); p.add_argument("--state-db")
+    p.add_argument("--authorize-submit",action="store_true",required=True,
+                   help="explicitly authorize submission of the already confirmed exact USER_SUPPLIED package")
+    p=user_sub.add_parser("resume", help="resume persisted USER_SUPPLIED jobs without duplicate submissions")
+    p.add_argument("workflow_run_id"); p.add_argument("--runtime-config",required=True)
+    p.add_argument("--backend",choices=["ucas","beilong"],required=True); p.add_argument("--resource-profile",required=True)
+    p.add_argument("--data-analysis-source-root",required=True); p.add_argument("--data-analysis-project-root",required=True)
+    p.add_argument("--state-db",required=True)
+    p.add_argument("--authorize-submit",action="store_true",required=True,
+                   help="explicitly authorize continuing this already confirmed Workflow Run")
+
     project=sub.add_parser("project", help="persistent project-level DOCX-to-report orchestration")
     project_sub=project.add_subparsers(dest="project_action",required=True)
     p=project_sub.add_parser("start", help="retain and compile a Frozen DOCX into a Project Run")
@@ -652,6 +687,128 @@ def main(argv=None):
         if name=="report": p.add_argument("--output")
     args=parser.parse_args(argv)
 
+    if args.command == "user-supplied":
+        from .user_supplied import (
+            UserSuppliedPackage, build_real_cp2k_input_linter,
+        )
+        from .runtime_config import load_runtime_config
+        from .real_workflow import UserSuppliedRealCP2KWorkflowAdapter
+        from .integrations.data_analysis import build_data_analysis_integration
+        from .workflow import WorkflowController, WorkflowStore
+
+        def selected_runtime():
+            runtime = load_runtime_config(args.runtime_config)
+            runtime["execution"] = {
+                "backend": args.backend,
+                "resources": {"profile": args.resource_profile},
+            }
+            return runtime
+
+        if args.user_action == "import":
+            package = UserSuppliedPackage.import_package(
+                args.source_root, structure_file=args.structure_file, input_files=args.input_file,
+                store_root=args.store_root, project_id=args.project_id, run_id=args.run_id,
+                imported_by=args.imported_by,
+            )
+            _emit_json({"status":"IMPORTED","source_kind":"USER_SUPPLIED",
+                        "package_id":package.package_path.name,"package_path":str(package.package_path),
+                        "package_digest":package.package_digest,"input_decks":package.manifest["input_decks"],
+                        "scientific_review":"NOT_ASSESSED"})
+            return 0
+
+        package = UserSuppliedPackage(args.package) if args.user_action in {"validate","confirm","run"} else None
+        if args.user_action == "validate":
+            runtime = selected_runtime()
+            project_root = Path(args.data_analysis_project_root).expanduser().resolve() if hasattr(args,"data_analysis_project_root") else Path(runtime["data_analysis"]["project_root"]).expanduser().resolve()
+            linter = build_real_cp2k_input_linter(runtime, project_root)
+            report = package.validate(
+                cp2k_version=args.cp2k_version, linter=linter,
+                execution_target=runtime["execution"],
+            )
+            output = Path(args.output).expanduser().resolve()
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2)+"\n",encoding="utf-8")
+            _emit_json({"status":report["status"],"report":str(output),
+                        "report_digest":report["report_digest"],"package_digest":report["package_digest"],
+                        "cases":[{"case_id":x["case_id"],"deck_path":x["deck_path"],"status":x["status"],
+                                  "stages":x["stages"],"blockers":x["blockers"]} for x in report["cases"]],
+                        "scientific_review":"NOT_ASSESSED"})
+            return 0 if report["status"] == "READY_FOR_USER_CONFIRMATION" else 2
+        if args.user_action == "confirm":
+            runtime = selected_runtime()
+            report = json.loads(Path(args.report).expanduser().resolve(strict=True).read_text(encoding="utf-8"))
+            authorization = package.confirm_execution(
+                report, runtime_config=runtime, actor=args.actor,
+                confirm_exact_package=args.confirm_exact_package,
+            )
+            _emit_json({"status":"AUTHORIZED_FOR_EXECUTION","authorization":str(authorization["authorization_path"]),
+                        "authorization_id":authorization["authorization_id"],
+                        "authorization_digest":authorization["authorization_digest"],
+                        "package_digest":package.package_digest,
+                        "scientific_review":"NOT_ASSESSED","scientific_approval":"NOT_CLAIMED"})
+            return 0
+        if args.user_action in {"run","resume"}:
+            runtime = selected_runtime()
+            workspace = Path(args.data_analysis_project_root).expanduser().resolve(strict=True)
+            configured_workspace = Path(runtime["data_analysis"]["project_root"]).expanduser().resolve(strict=True)
+            if workspace != configured_workspace:
+                raise ValueError("--data-analysis-project-root must equal runtime.local.json data_analysis.project_root")
+            integrations = build_data_analysis_integration(
+                project_root=workspace, run_root=workspace,
+                source_root=args.data_analysis_source_root,
+                data_analysis_project_root=workspace,
+            )
+            if args.user_action == "run":
+                report = json.loads(Path(args.report).expanduser().resolve(strict=True).read_text(encoding="utf-8"))
+                authorization = json.loads(Path(args.authorization).expanduser().resolve(strict=True).read_text(encoding="utf-8"))
+                package.verify_execution_authorization(authorization,runtime_config=runtime,report=report)
+                artifact_ids = package.register_package_artifacts(
+                    data_analysis_api=integrations["data_analysis_api"],
+                    data_analysis_project_root=workspace,
+                )
+                plan, tasks = package.build_workflow(
+                    report, authorization, runtime_config=runtime,
+                    project_root=workspace, artifact_ids=artifact_ids,
+                )
+                state_path = Path(args.state_db).expanduser().resolve() if args.state_db else workspace / ".pipeline" / "workflow.sqlite"
+                store = WorkflowStore(state_path)
+                try:
+                    adapter = UserSuppliedRealCP2KWorkflowAdapter(
+                        plan, workspace, runtime_config=runtime,
+                        data_analysis_api=integrations["data_analysis_api"],
+                    )
+                    controller = WorkflowController(store, adapter)
+                    workflow_run_id = controller.create_user_supplied(plan,tasks)
+                    status = controller.run(workflow_run_id,plan)
+                finally:
+                    store.close()
+                _emit_json({"workflow_run_id":workflow_run_id,"status":status,
+                            "state_db":str(state_path),"execution_mode":"real",
+                            "source_kind":"USER_SUPPLIED","package_id":package.package_path.name,
+                            "package_digest":package.package_digest,"independent_tasks":len(tasks),
+                            "scientific_review":"NOT_ASSESSED","scientific_approval":"NOT_CLAIMED"})
+                return 0 if status in {"COMPLETED","SUBMITTED","RUNNING","INTERRUPTED_RECOVERY"} else 1
+            state_path = Path(args.state_db).expanduser().resolve(strict=True)
+            store = WorkflowStore(state_path)
+            try:
+                info = store.run_info(args.workflow_run_id)
+                from .user_supplied import UserSuppliedWorkflowPlan
+                plan = UserSuppliedWorkflowPlan.from_mapping(json.loads(info["plan_json"]))
+                if plan.metadata.get("source_kind") != "USER_SUPPLIED":
+                    raise ValueError("the selected Workflow Run is not USER_SUPPLIED")
+                adapter = UserSuppliedRealCP2KWorkflowAdapter(
+                    plan, workspace, runtime_config=runtime,
+                    data_analysis_api=integrations["data_analysis_api"],
+                )
+                controller = WorkflowController(store, adapter)
+                status = controller.resume(args.workflow_run_id,plan)
+            finally:
+                store.close()
+            _emit_json({"workflow_run_id":args.workflow_run_id,"status":status,
+                        "state_db":str(state_path),"execution_mode":"real",
+                        "source_kind":"USER_SUPPLIED","scientific_review":"NOT_ASSESSED",
+                        "scientific_approval":"NOT_CLAIMED"})
+            return 0 if status in {"COMPLETED","SUBMITTED","RUNNING","INTERRUPTED_RECOVERY"} else 1
     if args.command == "project":
         return _project_cli(args)
     if args.command == "compile-docx":
