@@ -879,11 +879,14 @@ class UserSuppliedPackage:
             received_from=f"USER_SUPPLIED package {self.package_path.name}: structure",
         )
         resolver = getattr(data_analysis_api, "resolve_artifact_path", None)
-        if not callable(resolver):
-            raise UserSuppliedPackageError("Data_analysis public Artifact resolver is required")
+        record_reader = getattr(data_analysis_api, "read_artifact_record", None)
+        if not callable(resolver) or not callable(record_reader):
+            raise UserSuppliedPackageError("Data_analysis public Artifact resolver and record reader are required")
         from .models import ArtifactRef
         structure_resolved = Path(resolver(str(root), structure_id)).resolve(strict=True)
-        if sha256_file(structure_resolved) != sha256_file(structure_path):
+        structure_record = record_reader(str(root), structure_id)
+        if (sha256_file(structure_resolved) != sha256_file(structure_path)
+                or structure_record.get("sha256") != sha256_file(structure_path)):
             raise UserSuppliedPackageError("Data_analysis structure Artifact does not preserve the imported bytes")
         artifact_ids = {structure_rel: structure_id}
         for deck_rel in self.manifest["input_decks"]:
@@ -903,6 +906,8 @@ class UserSuppliedPackage:
             receipt = register_derived(
                 str(root), str(derived_target), source_artifact_ids=[structure_id],
                 format_id="cp2k_input", source_class="author_processed",
+                parser_id="computation-pipeline.user-supplied-input-preservation",
+                parser_version=SCHEMA_VERSION,
                 parse_status="not_attempted", parse_assurance="unverified",
                 limitations=["USER_SUPPLIED technical validation is recorded in the package, not as scientific approval"],
                 provenance={
@@ -915,6 +920,11 @@ class UserSuppliedPackage:
                 raise UserSuppliedPackageError(f"Data_analysis failed to register user deck {deck_rel}")
             if str(receipt["sha256"]).lower() != sha256_file(deck_path):
                 raise UserSuppliedPackageError(f"Data_analysis changed user deck bytes: {deck_rel}")
+            deck_record = record_reader(str(root), str(receipt["artifact_id"]))
+            if (deck_record.get("parent_artifact_ids") != [structure_id]
+                    or deck_record.get("format_id") != "cp2k_input"
+                    or deck_record.get("sha256") != sha256_file(deck_path)):
+                raise UserSuppliedPackageError(f"Data_analysis deck Artifact lineage/format/SHA mismatch: {deck_rel}")
             resolved = Path(resolver(str(root), str(receipt["artifact_id"]))).resolve(strict=True)
             if sha256_file(resolved) != sha256_file(deck_path):
                 raise UserSuppliedPackageError(f"Data_analysis resolver changed user deck bytes: {deck_rel}")
@@ -924,10 +934,14 @@ class UserSuppliedPackage:
             if relative in artifact_ids:
                 continue
             path = _contained_file(self.package_path, relative)
-            artifact_ids[relative] = one_input(
+            dependency_id = one_input(
                 path, source_class="other",
                 received_from=f"USER_SUPPLIED package {self.package_path.name}: dependency {relative}",
             )
+            dependency_record = record_reader(str(root), dependency_id)
+            if dependency_record.get("sha256") != sha256_file(path):
+                raise UserSuppliedPackageError(f"Data_analysis dependency Artifact SHA mismatch: {relative}")
+            artifact_ids[relative] = dependency_id
         return artifact_ids
 
     def build_workflow(
