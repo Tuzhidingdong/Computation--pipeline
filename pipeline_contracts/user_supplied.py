@@ -1169,7 +1169,7 @@ class UserSuppliedPackage:
         report["report_digest"] = canonical_sha256(report)
         report_directory = _ensure_directory_tree(root, ("validation_reports",))
         report_path = report_directory / (report["report_digest"] + ".json")
-        report_bytes = (json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2) + "\\n").encode("utf-8")
+        report_bytes = (json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8")
         if report_path.is_symlink():
             raise UserSuppliedPackageError("validation report path must not be a symlink")
         if report_path.exists():
