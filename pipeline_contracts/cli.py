@@ -698,7 +698,7 @@ def main(argv=None):
         from .runtime_config import load_runtime_config
         from .real_workflow import UserSuppliedRealCP2KWorkflowAdapter
         from .integrations.data_analysis import build_data_analysis_integration
-        from .workflow import WorkflowController, WorkflowStore
+        # WorkflowController and WorkflowStore are imported at module scope.
 
         def selected_runtime():
             runtime = load_runtime_config(args.runtime_config)
