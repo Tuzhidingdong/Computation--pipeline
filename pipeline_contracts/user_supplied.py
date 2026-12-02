@@ -856,7 +856,117 @@ class UserSuppliedPackage:
             "scientific_review": "NOT_ASSESSED", "scientific_approval": "NOT_CLAIMED",
         }
         report["report_digest"] = canonical_sha256(report)
+        report_directory = _ensure_directory_tree(root, ("validation_reports",))
+        report_path = report_directory / (report["report_digest"] + ".json")
+        report_bytes = (json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2) + "\\n").encode("utf-8")
+        if report_path.is_symlink():
+            raise UserSuppliedPackageError("validation report path must not be a symlink")
+        if report_path.exists():
+            if report_path.read_bytes() != report_bytes:
+                raise UserSuppliedPackageError("existing immutable validation report differs from this report digest")
+        else:
+            _atomic_write(report_path, report_bytes)
+        self._verify_technical_report(report)
         return report
+
+    def _verify_technical_report(self, report: Mapping[str, Any]) -> None:
+        """Reconcile a persisted technical report with the current immutable package bytes."""
+        report_value = dict(report)
+        digest = report_value.pop("report_digest", None)
+        if digest != canonical_sha256(report_value):
+            raise UserSuppliedPackageError("technical validation report digest is invalid")
+        if report.get("schema_version") != SCHEMA_VERSION or report.get("source_kind") != SOURCE_KIND:
+            raise UserSuppliedPackageError("technical validation report schema/source marker is invalid")
+        if report.get("status") != "READY_FOR_USER_CONFIRMATION" or report.get("package_digest") != self.package_digest:
+            raise UserSuppliedPackageError("technical validation report is not ready for this exact package")
+        if report.get("scientific_review") != "NOT_ASSESSED" or report.get("scientific_approval") != "NOT_CLAIMED":
+            raise UserSuppliedPackageError("technical validation report must not claim scientific review or approval")
+        self._validate_manifest()
+        entries = {str(item["path"]): item for item in self.manifest["files"]}
+        structure_path = _contained_file(self.package_path, self.manifest["structure_path"])
+        structure = _read_atoms(structure_path)
+        structure_sha = sha256_file(structure_path)
+        if structure_sha != report.get("structure", {}).get("sha256"):
+            raise UserSuppliedPackageError("validation report structure SHA differs from the immutable package")
+        if _structure_fingerprint(structure) != report.get("structure", {}).get("fingerprint"):
+            raise UserSuppliedPackageError("validation report structure fingerprint differs from the current structure bytes")
+        if len(structure["symbols"]) != report.get("structure", {}).get("atom_count"):
+            raise UserSuppliedPackageError("validation report structure atom count is inconsistent")
+        if list(structure["pbc"]) != report.get("structure", {}).get("pbc"):
+            raise UserSuppliedPackageError("validation report structure PBC is inconsistent")
+        if not str(report.get("target_cp2k_version") or "").strip():
+            raise UserSuppliedPackageError("validation report target CP2K version is missing")
+        target = dict(report.get("execution_target") or {})
+        if target.get("backend") not in {"ucas", "beilong"} or not (target.get("resources") or {}).get("profile"):
+            raise UserSuppliedPackageError("validation report backend/resource target is incomplete")
+        cases = list(report.get("cases") or [])
+        if len(cases) != len(self.manifest["input_decks"]):
+            raise UserSuppliedPackageError("validation report does not contain one case for every imported deck")
+        case_by_path = {str(item.get("deck_path")): item for item in cases}
+        if set(case_by_path) != set(self.manifest["input_decks"]):
+            raise UserSuppliedPackageError("validation report deck paths differ from the immutable package")
+        required_stages = ("PARSED", "DEPENDENCIES_RESOLVED", "STRUCTURE_MATCHED", "VERSION_COMPATIBLE")
+        for deck_relative in self.manifest["input_decks"]:
+            case = case_by_path[deck_relative]
+            deck_path = _contained_file(self.package_path, deck_relative)
+            deck_sha = sha256_file(deck_path)
+            if deck_sha != entries[deck_relative]["sha256"] or deck_sha != case.get("deck_sha256"):
+                raise UserSuppliedPackageError(f"validation report deck SHA differs from immutable input: {deck_relative}")
+            info, closure, missing = _resolve_deck(self.package_path, deck_path)
+            if missing:
+                raise UserSuppliedPackageError(f"validation report deck dependencies are unresolved: {deck_relative}: {missing}")
+            expected_dependencies = sorted(set(closure) - {deck_relative})
+            observed_dependencies = list(case.get("dependencies") or [])
+            observed_map = {str(item.get("path")): item for item in observed_dependencies}
+            if set(observed_map) != set(expected_dependencies):
+                raise UserSuppliedPackageError(f"validation report dependency closure differs from package: {deck_relative}")
+            for relative in expected_dependencies:
+                entry = entries.get(relative)
+                observed = observed_map[relative]
+                if (
+                    entry is None
+                    or str(observed.get("sha256") or "").lower() != str(entry["sha256"]).lower()
+                    or int(observed.get("size_bytes", -1)) != int(entry["size_bytes"])
+                ):
+                    raise UserSuppliedPackageError(f"validation report dependency SHA/size differs from package: {relative}")
+            operation = _SUPPORTED_RUN_TYPES.get(str(info.get("run_type") or "").upper())
+            if (
+                case.get("run_type") != info.get("run_type")
+                or case.get("workflow_operation") != operation
+                or case.get("charge") != info.get("charge")
+                or case.get("multiplicity") != info.get("multiplicity")
+                or case.get("uks") != info.get("uks")
+            ):
+                raise UserSuppliedPackageError(f"validation report parsed parameters differ from original CP2K deck: {deck_relative}")
+            if case.get("status") != "READY_FOR_USER_CONFIRMATION":
+                raise UserSuppliedPackageError(f"deck is not technically ready for confirmation: {deck_relative}")
+            if any((case.get("stages") or {}).get(stage) != "PASS" for stage in required_stages):
+                raise UserSuppliedPackageError(f"technical validation stages are incomplete: {deck_relative}")
+            linter = dict(case.get("linter") or {})
+            target_executable_sha = str(linter.get("cp2k_executable_sha256") or "").lower()
+            target_executable_path = str(linter.get("cp2k_executable_path") or "")
+            parser_sha = str(linter.get("executable_sha256") or "").lower()
+            parser_output = str(linter.get("cp2k_check_output") or "")
+            if (
+                str(linter.get("status") or "").lower() != "passed"
+                or linter.get("exit_code") != 0
+                or str(linter.get("cp2k_version") or "") != str(report["target_cp2k_version"])
+                or str(linter.get("cp2k_check_status") or "").lower() != "passed"
+                or "SUCCESS, the input could be parsed correctly." not in parser_output
+                or not str(linter.get("tool_name") or "").strip()
+                or str(linter.get("tool_version") or "").strip().lower() in {"", "unknown"}
+                or not target_executable_path.startswith("/")
+                or not _SHA256.fullmatch(target_executable_sha)
+                or not _SHA256.fullmatch(parser_sha)
+            ):
+                raise UserSuppliedPackageError(f"target CP2K parser/version/executable evidence is incomplete: {deck_relative}")
+        identities = {
+            (str(case.get("linter", {}).get("cp2k_executable_path") or ""),
+             str(case.get("linter", {}).get("cp2k_executable_sha256") or "").lower())
+            for case in cases
+        }
+        if len(identities) != 1:
+            raise UserSuppliedPackageError("all cases must bind one identical target CP2K executable path/SHA")
 
     def confirm_execution(
         self,
