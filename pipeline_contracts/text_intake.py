@@ -418,6 +418,145 @@ def _resolve_user_answer_context(
     }]
 
 
+
+def _sqlite_connection(value: Any):
+    connection = getattr(value, "connection", None)
+    return connection if connection is not None else getattr(value, "_db", None)
+
+
+def _resolve_information_gap_components(pipeline, *, information_gap_loop=None, context_store=None):
+    """Bind #267 and #261 to this Run's existing WorkflowStore connection only."""
+    workflow_store = getattr(getattr(pipeline, "lifecycle", None), "store", None)
+    workflow_db = getattr(workflow_store, "_db", None)
+    if workflow_store is None or workflow_db is None:
+        return information_gap_loop, context_store, [{
+            "code": "INFORMATION_GAP_WORKFLOW_STORE_UNAVAILABLE",
+            "message": "ProjectLifecycle does not expose its existing WorkflowStore connection.",
+        }]
+    resolved_context_store = context_store
+    if resolved_context_store is None:
+        try:
+            from .scientific_context import ScientificContextStore
+            resolved_context_store = ScientificContextStore(workflow_store)
+        except (ImportError, AttributeError):
+            resolved_context_store = None
+        except Exception as exc:
+            return information_gap_loop, None, [{
+                "code": "SCIENTIFIC_CONTEXT_STORE_UNAVAILABLE",
+                "message": f"{type(exc).__name__}: the shared Context Store could not bind to the existing WorkflowStore.",
+            }]
+    if resolved_context_store is not None:
+        context_db = _sqlite_connection(resolved_context_store)
+        if context_db is not None and context_db is not workflow_db:
+            return information_gap_loop, None, [{
+                "code": "SCIENTIFIC_CONTEXT_STORE_DATABASE_MISMATCH",
+                "message": "Scientific Context Store is not bound to this Project's existing WorkflowStore database.",
+            }]
+    resolved_loop = information_gap_loop
+    if resolved_loop is None:
+        try:
+            from .scientific_planning.information_gap_loop import InformationGapLoop
+            resolved_loop = InformationGapLoop(workflow_store, context_store=resolved_context_store)
+        except (ImportError, AttributeError):
+            resolved_loop = None
+        except Exception as exc:
+            return None, resolved_context_store, [{
+                "code": "INFORMATION_GAP_LOOP_UNAVAILABLE",
+                "message": f"{type(exc).__name__}: the #257 clarification loop could not bind to the existing WorkflowStore.",
+            }]
+    if resolved_loop is None:
+        return None, resolved_context_store, [{
+            "code": "INFORMATION_GAP_LOOP_UNAVAILABLE",
+            "message": "The #257 InformationGapLoop implementation is not available on this branch; no parallel question store was created.",
+        }]
+    loop_db = _sqlite_connection(resolved_loop)
+    if loop_db is not None and loop_db is not workflow_db:
+        return None, resolved_context_store, [{
+            "code": "INFORMATION_GAP_LOOP_DATABASE_MISMATCH",
+            "message": "InformationGapLoop is not bound to this Project's existing WorkflowStore database.",
+        }]
+    if resolved_context_store is None:
+        return resolved_loop, None, [{
+            "code": "SCIENTIFIC_CONTEXT_STORE_UNAVAILABLE",
+            "message": "The #261 shared ScientificContextStore is not available; actionable USER_ANSWER questions must remain blocked.",
+        }]
+    if getattr(resolved_loop, "context_store", resolved_context_store) is not resolved_context_store:
+        return None, resolved_context_store, [{
+            "code": "INFORMATION_GAP_CONTEXT_STORE_MISMATCH",
+            "message": "InformationGapLoop is not using the same injected Scientific Context Store instance.",
+        }]
+    if not callable(getattr(resolved_loop, "evaluate", None)):
+        return None, resolved_context_store, [{
+            "code": "INFORMATION_GAP_LOOP_INVALID",
+            "message": "Injected InformationGapLoop does not expose the public evaluate() contract.",
+        }]
+    return resolved_loop, resolved_context_store, []
+
+
+def _profile_digest(profile_result: Mapping[str, Any]) -> str | None:
+    profile_ref = profile_result.get("profile_ref")
+    if not isinstance(profile_ref, Mapping):
+        return None
+    for key in ("canonical_sha256", "profile_sha256", "source_sha256", "sha256", "digest"):
+        value = profile_ref.get(key)
+        if isinstance(value, str) and _SHA256_RE.fullmatch(value.lower()):
+            return value.lower()
+    return None
+
+
+def _evaluate_information_gap_loop(loop, *, project_id, run_id, planning_input, planner_result, profile_result):
+    """Use #257 to classify/reconcile current Planner gaps without copying answers."""
+    if str(profile_result.get("status") or "").upper() != "FOUND":
+        return None, []
+    profile = profile_result.get("profile")
+    profile_sha = _profile_digest(profile_result)
+    if not isinstance(profile, Mapping) or profile_sha is None:
+        return None, [{
+            "code": "PROJECT_PROFILE_INVALID",
+            "message": "Information-gap evaluation requires the resolver's verified Profile and canonical profile_ref digest.",
+        }]
+    try:
+        evaluated = loop.evaluate(
+            project_id=project_id, project_run_id=run_id,
+            planning_input=deepcopy(dict(planning_input)),
+            planner_result=deepcopy(dict(planner_result)),
+            profile=deepcopy(dict(profile)), profile_sha256=profile_sha,
+            target_id=None, bound_artifacts=(), allow_run_scoped_sources=False,
+        )
+    except Exception as exc:
+        return None, [{
+            "code": "INFORMATION_GAP_EVALUATION_FAILED",
+            "message": f"{type(exc).__name__}: the #257 same-Run blocker/clarification evaluation failed closed.",
+        }]
+    required = ("session_id", "pending_questions", "answered_questions", "blocking_software_gaps", "replan_status")
+    if not isinstance(evaluated, Mapping) or any(key not in evaluated for key in required):
+        return None, [{
+            "code": "INFORMATION_GAP_LOOP_INVALID",
+            "message": "InformationGapLoop.evaluate() did not return its complete versioned result mapping.",
+        }]
+    return deepcopy(dict(evaluated)), []
+
+
+def _information_gap_attempt_summary(result):
+    if not isinstance(result, Mapping):
+        return None
+    pending, answered = result.get("pending_questions"), result.get("answered_questions")
+    return {
+        "schema_version": result.get("schema_version"),
+        "status": result.get("status"),
+        "replan_status": result.get("replan_status"),
+        "session_id": result.get("session_id"),
+        "pending_question_count": len(pending) if isinstance(pending, list) else 0,
+        "pending_question_refs": [
+            {"question_id": row.get("question_id"), "field_path": row.get("field_path")}
+            for row in pending if isinstance(row, Mapping)
+        ] if isinstance(pending, list) else [],
+        "answered_question_count": len(answered) if isinstance(answered, list) else 0,
+        "blocking_software_gap_count": len(result.get("blocking_software_gaps") or []),
+        "blocking_technical_failure_count": len(result.get("blocking_technical_failures") or []),
+        "stale_answer_record_count": len(result.get("stale_answer_records") or []),
+    }
+
 def _read_verified_text_run(pipeline, run_id: str) -> dict[str, Any]:
     info = pipeline.lifecycle.run_info(run_id)
     project_id = str(info.get("project_id") or "")
