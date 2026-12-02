@@ -721,3 +721,37 @@ def test_owner_supplied_cp2k_plan_without_method_cannot_generate_a_deck(tmp_path
         )
 
     assert not output.exists()
+
+
+
+def test_multiple_initial_stages_require_explicit_stage_selection(tmp_path, synthetic_backend):
+    raw = _plan(synthetic_backend.capability.backend_id).as_dict()
+    raw["calculations"] = [
+        {"id": "left", "operation": "fixture.optimize", "tool_version": "1.0"},
+        {"id": "right", "operation": "fixture.optimize", "tool_version": "1.0"},
+    ]
+    plan = CalculationPlan.from_mapping(raw)
+    existing = tmp_path / "ambiguous-stage.input"
+    existing.write_text("FIXTURE_INPUT\n", encoding="utf-8")
+
+    with pytest.raises(CalculationInputError) as error:
+        prepare_calculation_input(
+            plan,
+            run_id="RUN-STAGE-AMBIGUOUS",
+            target_id="case-ambiguous",
+            structure_ref=_structure_ref(),
+            existing_input_path=existing,
+            format_id="fixture_text",
+        )
+    assert error.value.code == "INPUT_STAGE_AMBIGUOUS"
+
+    result = prepare_calculation_input(
+        plan,
+        run_id="RUN-STAGE-EXPLICIT",
+        target_id="case-ambiguous",
+        structure_ref=_structure_ref(),
+        existing_input_path=existing,
+        format_id="fixture_text",
+        context={"stage_id": "right"},
+    )
+    assert result["technical_validation_status"] == "PASS"
