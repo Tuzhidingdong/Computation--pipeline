@@ -1,0 +1,84 @@
+{
+  "issue": "Tuzhidingdong/Computation--pipeline#276",
+  "role": "tester-only acceptance: can the Pipeline generate gas-phase H2 and H2CCO structures from two fuzzy natural-language prompts through its own Planner/Recipe/Builder path",
+  "verdict": "BLOCKED_AT_ENTRY_PARSING; NO_STRUCTURE_GENERATED; NO_FABRICATION",
+  "inputs": {
+    "prompt_h2": "请生成气相 H2 分子的结构，化学式 H2，共 2 个原子。",
+    "prompt_h2cco": "请生成气相 H2CCO 分子的结构，化学式 H2CCO，共 5 个原子。",
+    "input_boundary": "only these two sentences; no coordinates/XYZ/POSCAR/bond lengths/angles/cell/template/Builder parameters were supplied"
+  },
+  "environment": {
+    "local_checkout_branch": "qa/manifest-modelrecipe-real-run-20261130",
+    "local_checkout_head": "70850c97daef550c7939ee316e3adf5ec73492e5",
+    "main_branch_head": "8f0603abd69770a138f42315782c8dfc76db15c0",
+    "main_branch_note": "the upstream main branch carries no pipeline_contracts; the locally enabled Pipeline code is this QA-branch checkout",
+    "interpreter": "CPython 3.12.4 (Windows), PYTHONUTF8=1",
+    "newest_unmerged_implementation_checked": "PR #265 branch fix/issue260-user-supplied-stabilization-20261202 @ 8573af8f05af443c7d513f1ff7819fe39b5bcd2d (semantic intent frontend present)"
+  },
+  "stage_report": {
+    "PROMPT_PARSED": "FALSE (literal retention only)",
+    "CANDIDATE_GENERATED": false,
+    "VALIDATOR_PASS": false,
+    "ARTIFACT_REGISTERED": false,
+    "generated_structures": 0,
+    "validated_structures": 0,
+    "registered_artifacts": 0
+  },
+  "path_a_current_enabled_pipeline": {
+    "entry": "project start (official DOCX intake, generic compiler) - the only end-user document entry in the enabled checkout",
+    "results_per_prompt": {
+      "run_started": true,
+      "DOCX_INGEST": "COMPLETED",
+      "PLAN_COMPILE": "COMPLETED",
+      "manifest_claims": 0,
+      "manifest_systems": 0,
+      "manifest_models": 0,
+      "compilation_status": "NEEDS_REVIEW",
+      "prompt_retention": "verbatim single DOCX evidence block (paragraph 1), no interpretation",
+      "structure_inventory": "BLOCKED: FileNotFoundError 'No run-owned Project Profile copy or verifiable Manifest profile_overlay.values is available'"
+    },
+    "second_official_parser": {
+      "entry": "compile-v41-docx (v4.1 intake compiler)",
+      "compilation_status": "BLOCKED",
+      "diagnostic_codes": [
+        "WP1_ORIENTATION_SCOPE_UNRESOLVED",
+        "WP1_FRAGMENT_SPIN_COUNT_MISMATCH"
+      ],
+      "systems": 0,
+      "models": 0,
+      "claims": 0,
+      "note": "these are corr_dft_v4_1 project-specific WP1 diagnostics, not molecule recognition; the free text was not interpreted into a MOLECULE model"
+    },
+    "first_blocker": "the enabled Pipeline has no free-text-to-model interpreter at its end-user entry: the generic compiler keeps the sentence as evidence but extracts no claims/models/systems, and Structure Inventory cannot even start without a Project Profile overlay"
+  },
+  "path_b_newest_semantic_frontend": {
+    "entry": "compile_semantic_intent (Issue #196 semantic intent frontend; only on the unmerged PR #265 branch)",
+    "result": "BLOCKED",
+    "blocker_code": "SEMANTIC_PROVIDER_UNAVAILABLE",
+    "missing_environment": [
+      "PIPELINE_SEMANTIC_LLM_ENDPOINT",
+      "PIPELINE_SEMANTIC_LLM_MODEL",
+      "PIPELINE_SEMANTIC_LLM_API_KEY"
+    ],
+    "contract_note": "the frontend explicitly refuses mock or inferred results when the HTTPS provider is not configured; it is also a non-executable intent frontend (no coordinates, no Builder call)"
+  },
+  "builder_capability_facts": {
+    "molecule_route_exists": "molecule/conformer route registered",
+    "molecule_builder": "build_molecule_conformer_from_smiles(smiles, random_seed, ...)",
+    "gap": "the Builder requires a SMILES (and a seed); the fuzzy prompts give no SMILES, and H2CCO has an unresolved isomer identity (e.g. ketene H2C=C=O) that must go through the clarification/Owner gate rather than being chosen silently",
+    "no_source_backed_molecular_geometry": "no source-backed molecular geometry data path was reached or required to be invented"
+  },
+  "boundaries_respected": [
+    "no prebuilt XYZ/POSCAR/coordinates/bond lengths/angles/cell/template supplied",
+    "no CP2K/DFT/xTB/MACE execution, no optimization, no SSH/Slurm/HPC, no Workflow Run",
+    "no Owner DecisionRecord, Model Approval or Freeze; structures remain unapproved/ungenerated",
+    "no Pipeline source/algorithm/dependency/test edits; no local algorithm workaround",
+    "no fabricated Validator PASS; real coordinates, files, hashes, paths and logs kept local only"
+  ],
+  "minimal_next_steps_online": [
+    "1. Provide the end-user natural-language capability on the enabled branch: either deploy the semantic intent frontend (from PR #265 lineage) with a configured HTTPS provider (PIPELINE_SEMANTIC_LLM_ENDPOINT/MODEL/API_KEY) and wire its output into the existing Planner, or extend the intake compiler to interpret free text into molecule-vs-crystal, gas-phase, formula and atom-count model declarations.",
+    "2. When a MOLECULE declaration reaches the Builder path, provide source-backed geometry inputs (e.g. a source-cited SMILES) and route isomer ambiguity (H2CCO) through the existing clarification/Owner decision gate; do not let the Pipeline pick an isomer silently.",
+    "3. Decide the Project Profile source for purely free-text intake so Structure Inventory can build (current blocker: no profile overlay).",
+    "4. After any such online fix, re-run this acceptance with the same two verbatim prompts."
+  ]
+}
