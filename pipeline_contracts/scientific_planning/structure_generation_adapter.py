@@ -633,6 +633,33 @@ def _preflight(
             diagnostics.append({"code": "NOT_A_STRUCTURE_BUILDER", "message": "find_adsorption_sites returns site coordinates, not a candidate structure file; use an explicit adsorbate construction step."})
             continue
 
+        if operation != "load_structure_model" and operation != _V41_OPERATION:
+            try:
+                descriptors = MODEL_PLUGIN_REGISTRY.operation_descriptors()
+            except Exception:
+                descriptors = []
+            family_declarations = [
+                descriptor.get("model_families") or []
+                for descriptor in descriptors
+                if isinstance(descriptor, Mapping)
+                and descriptor.get("operation_id") == operation
+                and isinstance(descriptor.get("model_families"), list)
+            ]
+            declared_families = {
+                str(family).strip().upper().replace("-", "_").replace(" ", "_")
+                for families in family_declarations for family in families
+                if isinstance(family, str) and family.strip()
+            }
+            model_family = model_type.strip().upper().replace("-", "_").replace(" ", "_")
+            if declared_families and model_family not in declared_families:
+                return [], TOOL_UNAVAILABLE, [{
+                    "code": "STRUCTURE_ROUTE_MISMATCH",
+                    "message": (
+                        f"{step_id}: operation {operation!r} is registered for "
+                        f"{sorted(declared_families)!r}, not ModelRecipe.model_type {model_type!r}."
+                    ),
+                }]
+
         if operation == _V41_OPERATION:
             if capability not in _V41_CAPABILITIES or model_type not in {"finite_cluster", "finite cluster", "molecule/cluster"}:
                 diagnostics.append({"code": "V41_ROUTE_MISMATCH", "message": "The v4.1 ASE Builder is restricted to explicit finite-cluster atom graphs."})
@@ -756,7 +783,10 @@ def _source_artifacts(*values: Any) -> list[dict[str, str]]:
                 if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
                     raise ValueError(f"source Artifact {artifact_id!r} requires a 64-character SHA-256")
                 key = (artifact_id, digest.lower())
-                record = {"artifact_id": artifact_id, "artifact_sha256": digest.lower()}
+                record = found.get(key, {
+                    "artifact_id": artifact_id,
+                    "artifact_sha256": digest.lower(),
+                })
                 object_type = value.get("object_type")
                 if isinstance(object_type, str) and object_type:
                     record["object_type"] = object_type
