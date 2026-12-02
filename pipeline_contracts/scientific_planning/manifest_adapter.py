@@ -116,7 +116,11 @@ def _locator(
 
     table = source.get("table")
     if isinstance(table, int) and not isinstance(table, bool) and table > 0:
-        pieces = [f"table={table}"]
+        pieces = []
+        page = source.get("page")
+        if isinstance(page, int) and not isinstance(page, bool) and page > 0:
+            pieces.append(f"page={page}")
+        pieces.append(f"table={table}")
         for key in ("row", "column"):
             number = source.get(key)
             if isinstance(number, int) and not isinstance(number, bool) and number > 0:

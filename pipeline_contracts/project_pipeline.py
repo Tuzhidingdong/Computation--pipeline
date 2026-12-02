@@ -1667,6 +1667,70 @@ class ProjectPipeline:
         return self.status(run_id)
 
 
+    @staticmethod
+    def _validate_secondary_evidence_rows(
+        rows: Any, *, artifact_name: str, evidence_ids: Sequence[str],
+    ) -> list[dict]:
+        """Validate append-only Manifest rows using source-native DOCX/PDF locators."""
+        if rows is None:
+            rows = []
+        if not isinstance(rows, list):
+            raise ValueError("secondary evidence_rows must be an array")
+        suffix = Path(artifact_name).suffix.lower()
+        if suffix not in {".docx", ".pdf"}:
+            raise ValueError("secondary evidence rows require a DOCX or PDF Artifact")
+        allowed_ids = set(evidence_ids)
+        validated: list[dict] = []
+        seen_ids: set[str] = set()
+        for index, raw_row in enumerate(rows):
+            if not isinstance(raw_row, Mapping) or set(raw_row) != {"evidence_id", "source"}:
+                raise ValueError(
+                    f"secondary evidence_rows[{index}] must contain only evidence_id and source"
+                )
+            evidence_id = raw_row.get("evidence_id")
+            source = raw_row.get("source")
+            if (
+                not isinstance(evidence_id, str) or not evidence_id.strip()
+                or evidence_id != evidence_id.strip()
+                or evidence_id not in allowed_ids
+                or evidence_id in seen_ids
+                or not isinstance(source, Mapping)
+            ):
+                raise ValueError("secondary evidence row identity or source locator is invalid")
+            locator_source = dict(source)
+            if suffix == ".docx":
+                paragraph = locator_source.get("paragraph")
+                if (
+                    set(locator_source) - {"part", "paragraph"}
+                    or not isinstance(paragraph, int) or isinstance(paragraph, bool) or paragraph <= 0
+                ):
+                    raise ValueError("DOCX secondary evidence requires a positive paragraph locator")
+                part = locator_source.get("part")
+                if part is not None:
+                    parts = part.split("/") if isinstance(part, str) else []
+                    if (
+                        not isinstance(part, str) or not part.strip()
+                        or part.startswith("/") or "\\" in part
+                        or any(item in {"", ".", ".."} for item in parts)
+                    ):
+                        raise ValueError("DOCX paragraph part must be a safe package-relative path")
+            else:
+                table = locator_source.get("table")
+                if (
+                    set(locator_source) - {"page", "table", "row", "column"}
+                    or not isinstance(table, int) or isinstance(table, bool) or table <= 0
+                ):
+                    raise ValueError("PDF secondary evidence requires a positive table locator")
+                for key in ("page", "row", "column"):
+                    value = locator_source.get(key)
+                    if value is not None and (
+                        not isinstance(value, int) or isinstance(value, bool) or value <= 0
+                    ):
+                        raise ValueError(f"PDF table locator {key} must be a positive integer")
+            validated.append({"evidence_id": evidence_id, "source": deepcopy(locator_source)})
+            seen_ids.add(evidence_id)
+        return validated
+
     def _secondary_evidence_binding_history(self, run_id: str, project_id: str) -> list[dict]:
         """Load the append-only, Run-scoped secondary-source binding chain."""
         from .scientific_planning.bundle import canonical_sha256
@@ -1708,6 +1772,7 @@ class ProjectPipeline:
                 artifact_id = source.get("artifact_id")
                 artifact = source.get("artifact")
                 evidence_ids = source.get("evidence_ids")
+                evidence_rows = source.get("evidence_rows", [])
                 relative_path = artifact.get("stored_relative_path") if isinstance(artifact, Mapping) else None
                 relative_parts = relative_path.split("/") if isinstance(relative_path, str) else []
                 artifact_name = artifact.get("original_name") if isinstance(artifact, Mapping) else None
@@ -1742,8 +1807,12 @@ class ProjectPipeline:
                     or not isinstance(evidence_ids, list) or not evidence_ids
                     or any(not isinstance(item, str) or not item.strip() for item in evidence_ids)
                     or len(evidence_ids) != len(set(evidence_ids))
+                    or not isinstance(evidence_rows, list)
                 ):
                     raise ValueError("secondary Evidence binding source identity or custody snapshot is invalid")
+                self._validate_secondary_evidence_rows(
+                    evidence_rows, artifact_name=artifact_name, evidence_ids=evidence_ids,
+                )
                 source_ids.append(source_id)
                 artifact_ids.append(artifact_id)
             if len(source_ids) != len(set(source_ids)) or len(artifact_ids) != len(set(artifact_ids)):
@@ -1848,11 +1917,26 @@ class ProjectPipeline:
                 "artifact": artifact,
             })
             source_ids.add(source_id)
+            for raw_row in source.get("evidence_rows", []):
+                row = deepcopy(dict(raw_row))
+                evidence_id = str(row["evidence_id"])
+                if evidence_positions.get(evidence_id):
+                    raise ValueError(
+                        f"append-only secondary Evidence row {evidence_id!r} already exists in the retained Manifest"
+                    )
+                row.update({
+                    "source_id": source_id,
+                    "source_type": source["source_type"],
+                    "source_sha256": source["sha256"],
+                    "source_uri": source["source_uri"],
+                })
+                raw_evidence.append(row)
+                evidence_positions[evidence_id] = [len(raw_evidence) - 1]
             for evidence_id in source["evidence_ids"]:
                 positions = evidence_positions.get(evidence_id, [])
                 if len(positions) != 1:
                     raise ValueError(
-                        f"secondary Evidence binding evidence_id {evidence_id!r} does not identify exactly one Manifest Evidence row"
+                        f"secondary Evidence binding evidence_id {evidence_id!r} does not identify exactly one retained or appended Manifest Evidence row"
                     )
                 item = raw_evidence[positions[0]]
                 if not isinstance(item, dict):
@@ -1981,13 +2065,16 @@ class ProjectPipeline:
         for raw in sources:
             if not isinstance(raw, Mapping):
                 raise TypeError("each secondary source binding must be an object")
-            unexpected = set(raw) - {"source_id", "source_type", "artifact_id", "evidence_ids"}
+            unexpected = set(raw) - {
+                "source_id", "source_type", "artifact_id", "evidence_ids", "evidence_rows",
+            }
             if unexpected:
                 raise ValueError("secondary source binding contains unsupported fields: " + ", ".join(sorted(unexpected)))
             source_id = raw.get("source_id")
             source_type_value = raw.get("source_type")
             artifact_id = raw.get("artifact_id")
-            evidence_ids = raw.get("evidence_ids")
+            evidence_ids = raw.get("evidence_ids", [])
+            evidence_rows = raw.get("evidence_rows", [])
             if (
                 not isinstance(source_id, str)
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", source_id)
@@ -1999,17 +2086,33 @@ class ProjectPipeline:
             if not isinstance(artifact_id, str) or not re.fullmatch(r"ART-[A-F0-9]{16}", artifact_id):
                 raise ValueError("secondary source artifact_id must be an official Data_analysis Artifact ID")
             if (
-                not isinstance(evidence_ids, list) or not evidence_ids
+                not isinstance(evidence_ids, list)
                 or any(
                     not isinstance(item, str) or not item.strip() or item != item.strip()
                     for item in evidence_ids
                 )
                 or len(evidence_ids) != len(set(evidence_ids))
+                or not isinstance(evidence_rows, list)
             ):
-                raise ValueError("each secondary source requires a non-empty, duplicate-free evidence_ids array")
+                raise ValueError("secondary source evidence_ids/evidence_rows must be duplicate-free arrays")
+            row_ids = []
+            for row in evidence_rows:
+                if (
+                    not isinstance(row, Mapping) or set(row) != {"evidence_id", "source"}
+                    or not isinstance(row.get("evidence_id"), str)
+                    or not row["evidence_id"].strip()
+                    or row["evidence_id"] != row["evidence_id"].strip()
+                    or not isinstance(row.get("source"), Mapping)
+                ):
+                    raise ValueError("each appended secondary evidence row requires evidence_id and an explicit source locator")
+                row_ids.append(row["evidence_id"])
+            combined_ids = list(evidence_ids) + row_ids
+            if not combined_ids or len(combined_ids) != len(set(combined_ids)):
+                raise ValueError("each secondary source requires unique evidence_ids and/or new evidence_rows")
             requested.append({
                 "source_id": source_id, "source_type": source_type_value,
-                "artifact_id": artifact_id, "evidence_ids": list(evidence_ids),
+                "artifact_id": artifact_id, "evidence_ids": combined_ids,
+                "evidence_rows": [deepcopy(dict(row)) for row in evidence_rows],
             })
 
         prior_ids = {str(item.get("source_id")) for item in previous_sources if isinstance(item, Mapping)}
@@ -2031,6 +2134,7 @@ class ProjectPipeline:
                 "source_type": str(item["source_type"]),
                 "artifact_id": str(item["artifact_id"]),
                 "evidence_ids": list(item["evidence_ids"]),
+                "evidence_rows": deepcopy(item.get("evidence_rows") or []),
                 "prior": item in previous_sources,
                 "prior_record": item if item in previous_sources else None,
             }
@@ -2051,10 +2155,20 @@ class ProjectPipeline:
         for item in raw_evidence:
             if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str):
                 evidence_positions.setdefault(str(item["evidence_id"]), []).append(item)
+        appended_row_ids = {
+            str(row["evidence_id"])
+            for source in all_inputs for row in source.get("evidence_rows", [])
+        }
         for evidence_id in all_evidence_ids:
-            if len(evidence_positions.get(evidence_id, [])) != 1:
+            positions = evidence_positions.get(evidence_id, [])
+            if evidence_id in appended_row_ids:
+                if positions:
+                    raise ValueError(
+                        f"new secondary Evidence row {evidence_id!r} already exists in this Run's retained Manifest"
+                    )
+            elif len(positions) != 1:
                 raise ValueError(
-                    f"secondary binding evidence_id {evidence_id!r} must resolve to exactly one row in this Run's Manifest"
+                    f"secondary binding evidence_id {evidence_id!r} must resolve to exactly one existing Manifest row or be declared as a new evidence_row"
                 )
 
         source_records: list[dict] = []
@@ -2161,10 +2275,22 @@ class ProjectPipeline:
                 "file_name": original_name,
                 "size_bytes": size_bytes,
                 "evidence_ids": list(source["evidence_ids"]),
+                "evidence_rows": self._validate_secondary_evidence_rows(
+                    source.get("evidence_rows", []),
+                    artifact_name=original_name,
+                    evidence_ids=source["evidence_ids"],
+                ),
             })
 
         overlay = deepcopy(dict(manifest))
         overlay_sources = list(overlay.get("evidence_sources") or [])
+        overlay_evidence = overlay.get("evidence")
+        if not isinstance(overlay_evidence, list):
+            raise ValueError("Manifest.evidence must be an array before secondary Evidence binding")
+        overlay_positions: dict[str, list[int]] = {}
+        for index, item in enumerate(overlay_evidence):
+            if isinstance(item, Mapping) and isinstance(item.get("evidence_id"), str):
+                overlay_positions.setdefault(item["evidence_id"], []).append(index)
         for source in source_records:
             overlay_sources.append({
                 "source_id": source["source_id"],
@@ -2173,8 +2299,20 @@ class ProjectPipeline:
                 "source_uri": source["source_uri"],
                 "artifact": source["artifact"],
             })
+            for raw_row in source["evidence_rows"]:
+                evidence_id = str(raw_row["evidence_id"])
+                if overlay_positions.get(evidence_id):
+                    raise ValueError(f"new secondary Evidence row {evidence_id!r} already exists in the retained Manifest")
+                row = deepcopy(dict(raw_row))
+                row.update({
+                    "source_id": source["source_id"],
+                    "source_type": "document",
+                    "source_sha256": source["sha256"],
+                    "source_uri": source["source_uri"],
+                })
+                overlay_evidence.append(row)
+                overlay_positions[evidence_id] = [len(overlay_evidence) - 1]
         overlay["evidence_sources"] = overlay_sources
-        overlay_evidence = overlay.get("evidence")
         for source in source_records:
             for evidence_id in source["evidence_ids"]:
                 rows = [

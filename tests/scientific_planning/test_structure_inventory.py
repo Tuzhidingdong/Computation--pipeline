@@ -702,14 +702,6 @@ def test_project_run_secondary_docx_pdf_binding_flows_to_inventory_and_candidate
                     "field_path": "systems.Cu-20.cluster.formula",
                     "source": {"line": 2},
                 },
-                {
-                    "evidence_id": "ev-docx-shape",
-                    "source": {"part": "word/document.xml", "paragraph": 17},
-                },
-                {
-                    "evidence_id": "ev-pdf-page",
-                    "source": {"page": 4},
-                },
             ],
             "systems": [
                 _target("target-cu", "Cu isolated fragment", "Cu", "ev-owner-formula"),
@@ -801,13 +793,23 @@ def test_project_run_secondary_docx_pdf_binding_flows_to_inventory_and_candidate
                     "source_id": "secondary-plan-docx",
                     "source_type": "document",
                     "artifact_id": "ART-0123456789ABCDEF",
-                    "evidence_ids": ["ev-docx-shape"],
+                    "evidence_rows": [
+                        {
+                            "evidence_id": "ev-docx-shape",
+                            "source": {"part": "word/document.xml", "paragraph": 17},
+                        },
+                    ],
                 },
                 {
                     "source_id": "secondary-literature-pdf",
                     "source_type": "document",
                     "artifact_id": "ART-FEDCBA9876543210",
-                    "evidence_ids": ["ev-pdf-page"],
+                    "evidence_rows": [
+                        {
+                            "evidence_id": "ev-pdf-page",
+                            "source": {"page": 4, "table": 2, "row": 3, "column": 1},
+                        },
+                    ],
                 },
             ],
             expected_manifest_sha256=hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
@@ -839,6 +841,15 @@ def test_project_run_secondary_docx_pdf_binding_flows_to_inventory_and_candidate
             item["evidence_id"] for item in review["package"]["evidence_refs"]
         }
         assert review_refs == {"ev-owner-formula", "ev-docx-shape", "ev-pdf-page"}
+        review_ref_by_id = {
+            item["evidence_id"]: item for item in review["package"]["evidence_refs"]
+        }
+        assert review_ref_by_id["ev-docx-shape"]["locator"] == {
+            "kind": "paragraph", "value": "word/document.xml#paragraph=17",
+        }
+        assert review_ref_by_id["ev-pdf-page"]["locator"] == {
+            "kind": "table", "value": "page=4;table=2;row=3;column=1",
+        }
 
         # The retained Manifest is unchanged: only the separate binding revision
         # knows how each external source is associated with this exact Project Run.
@@ -887,12 +898,31 @@ def test_project_run_secondary_docx_pdf_binding_flows_to_inventory_and_candidate
         # The append-only binding SHA is anchored by ProjectLifecycle; rewriting
         # the revision invalidates subsequent Inventory/Selection reads.
         tampered = json.loads(binding_path.read_text(encoding="utf-8"))
-        tampered["sources"][0]["sha256"] = "f" * 64
+        tampered["sources"][0]["evidence_rows"][0]["source"]["paragraph"] = 18
         binding_path.write_text(json.dumps(tampered), encoding="utf-8")
         with pytest.raises(ValueError, match="binding revision SHA-256"):
             pipeline.build_structure_inventory(run_id)
     finally:
         pipeline.close()
+
+
+@pytest.mark.parametrize(
+    ("artifact_name", "source"),
+    [
+        ("SYNTHETIC_TEST.docx", {"table": 2}),
+        ("SYNTHETIC_TEST.pdf", {"page": 4}),
+        ("SYNTHETIC_TEST.pdf", {"paragraph": 17}),
+    ],
+)
+def test_secondary_evidence_rows_reject_missing_or_wrong_native_locator(artifact_name, source):
+    with pytest.raises(ValueError, match="locator"):
+        ProjectPipeline._validate_secondary_evidence_rows(
+            [{"evidence_id": "ev-new", "source": source}],
+            artifact_name=artifact_name,
+            evidence_ids=["ev-new"],
+        )
+
+
 
 def test_project_run_inventory_and_user_selection_are_persisted_without_builder_side_effects(tmp_path):
     pipeline = ProjectPipeline(tmp_path / "workflow.sqlite", tmp_path / "runs")

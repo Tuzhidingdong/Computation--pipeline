@@ -68,13 +68,23 @@ Example request file:
       "source_id": "frozen-plan-docx",
       "source_type": "document",
       "artifact_id": "ART-0123456789ABCDEF",
-      "evidence_ids": ["docx-evidence-17"]
+      "evidence_rows": [
+        {
+          "evidence_id": "docx-evidence-17",
+          "source": {"part": "word/document.xml", "paragraph": 17}
+        }
+      ]
     },
     {
       "source_id": "literature-pdf",
       "source_type": "document",
       "artifact_id": "ART-FEDCBA9876543210",
-      "evidence_ids": ["pdf-evidence-page-4"]
+      "evidence_rows": [
+        {
+          "evidence_id": "pdf-evidence-table-4",
+          "source": {"page": 4, "table": 2, "row": 3, "column": 1}
+        }
+      ]
     }
   ]
 }
@@ -88,9 +98,12 @@ workspace, then rebuild Evidence Review and Structure Inventory:
     python -m pipeline_contracts.cli project structure-inventory PROJECT_RUN_ID --state-db STATE_DB --output-root RUNS_ROOT
 
 The Artifact ID must resolve to an existing `original_as_received` DOCX/PDF record
-in the pinned Data_analysis registry. Each Evidence ID must identify exactly one
-row in this Run's retained Manifest, and its source locator must already be
-present there. The binding creates `secondary_evidence_bindings/binding_revision_NNNN.json`;
+in the pinned Data_analysis registry. Existing IDs supplied through `evidence_ids`
+must identify exactly one row in this Run's retained Manifest. New IDs may instead
+be supplied through `evidence_rows`; each new row must carry an explicit DOCX
+paragraph or PDF table locator matching the Artifact's file type. The binding
+appends those rows only to its immutable Run-scoped revision; retained Manifest/TOML
+bytes remain unchanged. The binding creates `secondary_evidence_bindings/binding_revision_NNNN.json`;
 it does not edit the retained Manifest, copy source-document contents, register
 another Artifact, make Owner decisions, invoke a Builder, or automatically attach
 unrelated PDF evidence to every Inventory target. Review, Inventory and later
