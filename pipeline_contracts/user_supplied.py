@@ -124,26 +124,39 @@ def _safe_relative(value: str | Path) -> str:
 
 
 def _relative_source_path(root: Path, candidate: Path, label: str) -> str:
-    """Return a safe root-relative path using the host platform's path semantics.
+    """Return a safe root-relative path across Windows short/long path aliases.
 
-    On Windows, Path.relative_to() is case-sensitive and the resolved root may
-    use a different spelling (for example short versus long user-profile paths)
-    from a caller-supplied absolute child path. os.path.relpath/commonpath use
-    the native Windows comparison rules without weakening the later symlink and
-    resolved-containment checks in _contained_file().
+    Resolve each existing ancestor while walking upward from the caller's
+    lexical path. This canonicalizes 8.3 aliases without losing visibility of
+    symlink components: every component is checked for a symlink before it is
+    resolved. The returned relative path is then rechecked by _contained_file.
     """
-    root_abs = Path(os.path.abspath(root))
-    candidate_abs = Path(os.path.abspath(candidate))
+    root_lexical = Path(os.path.abspath(root))
+    if root_lexical.is_symlink():
+        raise UserSuppliedPackageError("source_root must not be a symlink")
     try:
-        common = os.path.commonpath((str(root_abs), str(candidate_abs)))
-    except ValueError as exc:
-        raise UserSuppliedPackageError(f"{label} must be inside source_root") from exc
-    if os.path.normcase(common) != os.path.normcase(str(root_abs)):
-        raise UserSuppliedPackageError(f"{label} must be inside source_root")
-    relative = os.path.relpath(str(candidate_abs), str(root_abs))
-    if relative in {"", "."}:
-        raise UserSuppliedPackageError(f"{label} must identify a file below source_root")
-    return _safe_relative(relative)
+        root_resolved = root_lexical.resolve(strict=True)
+    except OSError as exc:
+        raise UserSuppliedPackageError(f"{label} source_root cannot be resolved") from exc
+
+    current = Path(os.path.abspath(candidate))
+    suffix: list[str] = []
+    while True:
+        if current.is_symlink():
+            raise UserSuppliedPackageError(f"{label} must not traverse symlinks")
+        try:
+            resolved = current.resolve(strict=True)
+        except OSError as exc:
+            raise UserSuppliedPackageError(f"{label} must resolve to an existing path") from exc
+        if os.path.normcase(str(resolved)) == os.path.normcase(str(root_resolved)):
+            if not suffix:
+                raise UserSuppliedPackageError(f"{label} must identify a file below source_root")
+            return _safe_relative("/".join(reversed(suffix)))
+        parent = current.parent
+        if parent == current:
+            raise UserSuppliedPackageError(f"{label} must be inside source_root")
+        suffix.append(current.name)
+        current = parent
 
 
 def _contained_file(root: Path, relative: str) -> Path:
