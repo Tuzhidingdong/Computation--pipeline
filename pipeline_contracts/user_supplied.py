@@ -842,6 +842,12 @@ class UserSuppliedPackage:
                 info, closure, missing = _resolve_deck(root, deck_path)
                 stages["PARSED"] = "PASS"
                 blockers.extend(missing)
+                deck_text = deck_path.read_text(encoding="utf-8", errors="strict")
+                if re.search(r"(?im)^\\s*[!#]\\s*PREVIEW_NOT_FOR_EXECUTION\\b", deck_text):
+                    blockers.append(
+                        "input deck explicitly declares PREVIEW_NOT_FOR_EXECUTION; "
+                        "import a separately reviewed non-preview deck before execution authorization"
+                    )
                 dependency_entry = dict((self.manifest.get("deck_dependencies") or {}).get(deck_relative) or {})
                 observed_closure = sorted(set(closure) - {deck_relative})
                 if dependency_entry and dependency_entry.get("resolved_dependency_paths") != observed_closure:
