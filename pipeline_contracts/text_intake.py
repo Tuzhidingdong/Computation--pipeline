@@ -712,7 +712,6 @@ def _call_text_planner(
 def _process_text_run(
     pipeline, run_id: str, *, explicit_profile_path=None, profile_resolver=None,
     project_profile_adapter=None, project_root: str | Path | None = None,
-    user_answer_context_adapter=None,
     information_gap_loop=None, information_gap_policy_adapter=None,
     request_mode="NEXT_STEP", context_store=None, semantic_transport=None,
     planner=None,
@@ -850,12 +849,8 @@ def _process_text_run(
                     raise ValueError("USER_ANSWER replan request is not READY")
                 if resolved_context_store is None:
                     raise ValueError("verified USER_ANSWER resume requires the shared ScientificContextStore")
-                if user_answer_context_adapter is None:
-                    from .scientific_planning.user_answer_context import build_user_answer_context_for_run
-                    context_builder = build_user_answer_context_for_run
-                else:
-                    context_builder = user_answer_context_adapter
-                raw_context = _call_with_supported_kwargs(context_builder, {
+                from .scientific_planning.user_answer_context import build_user_answer_context_for_run
+                raw_context = _call_with_supported_kwargs(build_user_answer_context_for_run, {
                     "project_id": run["project_id"],
                     "project_run_id": run_id,
                     "run_id": run_id,
@@ -1054,8 +1049,7 @@ def start_text_project_run(
     pipeline, text: str, *, project_id: str, submitted_by: str | None = None,
     explicit_profile_path=None, profile_resolver=None, project_profile_adapter=None,
     project_root: str | Path | None = None,
-    user_answer_context_adapter=None, information_gap_loop=None,
-    information_gap_policy_adapter=None, request_mode="NEXT_STEP",
+    information_gap_loop=None, information_gap_policy_adapter=None, request_mode="NEXT_STEP",
     context_store=None, semantic_transport=None, planner=None,
 ) -> dict[str, Any]:
     """Create one Project Run, retain exact prompt bytes, then enter semantic planning."""
@@ -1137,7 +1131,6 @@ def start_text_project_run(
             pipeline, run_id, explicit_profile_path=explicit_profile_path,
             profile_resolver=profile_resolver,
             project_profile_adapter=project_profile_adapter, project_root=project_root,
-            user_answer_context_adapter=user_answer_context_adapter,
             information_gap_loop=information_gap_loop,
             information_gap_policy_adapter=information_gap_policy_adapter,
             request_mode=request_mode, context_store=context_store, semantic_transport=semantic_transport,
@@ -1163,8 +1156,7 @@ def start_text_project_run(
 def resume_text_project_run(
     pipeline, run_id: str, *, explicit_profile_path=None, profile_resolver=None,
     project_profile_adapter=None, project_root: str | Path | None = None,
-    user_answer_context_adapter=None, information_gap_loop=None,
-    information_gap_policy_adapter=None, request_mode="NEXT_STEP",
+    information_gap_loop=None, information_gap_policy_adapter=None, request_mode="NEXT_STEP",
     context_store=None, semantic_transport=None, planner=None,
 ) -> dict[str, Any]:
     """Continue a text-originated Run by its existing ID; never create a replacement Run."""
@@ -1190,7 +1182,6 @@ def resume_text_project_run(
             pipeline, run_id, explicit_profile_path=explicit_profile_path,
             profile_resolver=profile_resolver,
             project_profile_adapter=project_profile_adapter, project_root=project_root,
-            user_answer_context_adapter=user_answer_context_adapter,
             information_gap_loop=information_gap_loop,
             information_gap_policy_adapter=information_gap_policy_adapter,
             request_mode=request_mode, context_store=context_store, semantic_transport=semantic_transport,
