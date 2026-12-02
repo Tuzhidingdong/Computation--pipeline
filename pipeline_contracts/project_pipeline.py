@@ -25,9 +25,7 @@ from .plan_compiler.compiler import (
 )
 from .project_lifecycle import ProjectLifecycle
 from .workflow import ExecutionResult, MockCP2KWorkflowAdapter, WorkflowController, WorkflowStore
-from projects.corr_dft_v4_1.model_plugin.pipeline import (
-    generate_validate_review, approve_candidate,
-)
+from .project_adapters import get_project_adapter, PROJECT_ADAPTER_API_VERSION
 
 
 def _canonical_run_relative_path(value: str | Path, *, run_root: str | Path) -> str:
@@ -1149,17 +1147,94 @@ class ProjectPipeline:
         path = self._run_root(run_id) / "source_lineage.json"
         return _load_json(path) if path.is_file() else None
 
+    def _project_adapter_reference(self, run_id: str) -> tuple[str, str | None]:
+        """Resolve the adapter identity pinned by this Run; never infer a project fallback."""
+        manifest = self.lifecycle.manifest(run_id)
+        run_info = self.lifecycle.run_info(run_id)
+        ingest = self.lifecycle.stage(run_id, "DOCX_INGEST").get("outputs") or {}
+        project = manifest.get("project") if isinstance(manifest.get("project"), Mapping) else {}
+        source = manifest.get("source_document") if isinstance(manifest.get("source_document"), Mapping) else {}
+        overlay = manifest.get("profile_overlay") if isinstance(manifest.get("profile_overlay"), Mapping) else {}
+        profile_values = overlay.get("values") if isinstance(overlay.get("values"), Mapping) else {}
+        profile_adapter = profile_values.get("project_adapter") if isinstance(profile_values.get("project_adapter"), Mapping) else {}
+        project_adapter = project.get("project_adapter") if isinstance(project.get("project_adapter"), Mapping) else {}
+
+        adapter_ids = [
+            value for value in (
+                ingest.get("project_adapter_id"),
+                project.get("project_adapter_id"),
+                project_adapter.get("id"),
+                profile_adapter.get("id"),
+                source.get("compiler"),
+            )
+            if isinstance(value, str) and value.strip() and value.strip().lower() != "generic"
+        ]
+        unique_ids = set(adapter_ids)
+        if len(unique_ids) > 1:
+            raise RuntimeError(
+                f"Project Run {run_id} contains conflicting ProjectAdapter identities: {sorted(unique_ids)}"
+            )
+        adapter_id = next(iter(unique_ids), "")
+        versions = [
+            value for value in (
+                ingest.get("project_adapter_version"),
+                project.get("project_adapter_version"),
+                project_adapter.get("version"),
+                profile_adapter.get("version"),
+            )
+            if isinstance(value, str) and value.strip()
+        ]
+        unique_versions = set(versions)
+        if len(unique_versions) > 1:
+            raise RuntimeError(
+                f"Project Run {run_id} contains conflicting ProjectAdapter versions: {sorted(unique_versions)}"
+            )
+        expected_version = next(iter(unique_versions), None)
+        if not adapter_id:
+            raise RuntimeError(
+                f"Project Run {run_id} ({run_info.get('project_id')}) does not declare a ProjectAdapter; "
+                "project-specific stages are blocked rather than routed to a default adapter"
+            )
+        if not expected_version:
+            raise RuntimeError(
+                f"Project Run {run_id} declares ProjectAdapter {adapter_id!r} without a pinned implementation version"
+            )
+        declared_api_versions = [
+            value for value in (
+                ingest.get("project_adapter_api_version"),
+                project_adapter.get("api_version"),
+                profile_adapter.get("api_version"),
+            )
+            if isinstance(value, str) and value.strip()
+        ]
+        if not declared_api_versions or any(
+            value != PROJECT_ADAPTER_API_VERSION for value in declared_api_versions
+        ):
+            raise RuntimeError(
+                f"Project Run {run_id} does not pin a compatible ProjectAdapter API version: "
+                f"{declared_api_versions}; core requires {PROJECT_ADAPTER_API_VERSION}"
+            )
+        return adapter_id, expected_version
+
+    def _project_adapter_for_run(self, run_id: str, *, required_capabilities=()):
+        adapter_id, expected_version = self._project_adapter_reference(run_id)
+        return get_project_adapter(
+            adapter_id,
+            required_capabilities=required_capabilities,
+            expected_version=expected_version,
+        )
+
     def start_docx(self, docx_path: str | Path, *, project_id: str,
                    compiler: str = "generic", plan_version: str | None = None) -> dict:
         source = Path(docx_path).expanduser().resolve(strict=True)
-        if compiler == "corr_dft_v4_1":
-            from projects.corr_dft_v4_1.plan_compiler import compile_v41_docx
-            compilation = compile_v41_docx(source, plan_version=plan_version)
-        elif compiler == "generic":
+        if compiler == "generic":
             from .plan_compiler.compiler import compile_docx
             compilation = compile_docx(source, project_id=project_id, plan_version=plan_version)
         else:
-            raise ValueError("compiler must be generic or corr_dft_v4_1")
+            adapter = get_project_adapter(
+                compiler, required_capabilities=("document_compiler",),
+            )
+            compilation = adapter.compile_document(source, plan_version=plan_version)
         return self.start_from_compilation(source, project_id=project_id,
                                            compilation=compilation, compiler=compiler)
 
@@ -1192,6 +1267,17 @@ class ProjectPipeline:
             "file_name": source.name, "size_bytes": source.stat().st_size,
             "sha256": source_hash, "compiler": compiler,
         })
+        adapter_ref = None
+        if compiler != "generic":
+            adapter = get_project_adapter(compiler)
+            adapter_ref = {
+                "id": adapter.adapter_id,
+                "version": adapter.version,
+                "api_version": adapter.api_version,
+            }
+            manifest.setdefault("project", {})["project_adapter_id"] = adapter.adapter_id
+            manifest["project"]["project_adapter_version"] = adapter.version
+            manifest["project"]["project_adapter"] = dict(adapter_ref)
         run_id = self.lifecycle.create(project_id, manifest)
         root = self._run_root(run_id)
         root.mkdir(parents=True, exist_ok=False)
@@ -1206,9 +1292,18 @@ class ProjectPipeline:
                                        list(manifest.get("diagnostics", [])))
         # DOCX_INGEST is the existing source-ingest lifecycle stage. Keep its
         # output key source-type specific so TOML is never labelled as a DOCX.
-        self.lifecycle.transition(run_id, "DOCX_INGEST", "COMPLETED",
-            outputs={source_record_key: str(source_copy), "source_sha256": source_hash,
-                     "source_size_bytes": source.stat().st_size})
+        ingest_outputs = {
+            source_record_key: str(source_copy),
+            "source_sha256": source_hash,
+            "source_size_bytes": source.stat().st_size,
+        }
+        if adapter_ref is not None:
+            ingest_outputs.update({
+                "project_adapter_id": adapter_ref["id"],
+                "project_adapter_version": adapter_ref["version"],
+                "project_adapter_api_version": adapter_ref["api_version"],
+            })
+        self.lifecycle.transition(run_id, "DOCX_INGEST", "COMPLETED", outputs=ingest_outputs)
         blocking = [item for item in manifest.get("diagnostics", [])
                     if item.get("blocks_execution")]
         if blocking or manifest.get("compilation_status") == "BLOCKED":
@@ -1237,6 +1332,7 @@ class ProjectPipeline:
         expected_parent_manifest_sha256: str | None = None,
         expected_frozen_docx_sha256: str | None = None,
         pipeline_git_commit: str | None = None,
+        project_adapter_id: str | None = None,
     ) -> dict:
         """Create a new immutable Project Run from a verified WP1-resolved Manifest.
 
@@ -1292,106 +1388,38 @@ class ProjectPipeline:
         if parent.get("source_document") != resolved.get("source_document"):
             raise ValueError("parent and resolved Manifest source_document records differ")
 
-        # The supplied Profile must be the same versioned v4.1 overlay used by
-        # the existing compiler. Never silently substitute a different profile.
-        from projects.corr_dft_v4_1.plan_rules import (
-            confirm_v41_resolutions, load_v41_profile,
-        )
-        canonical_profile = load_v41_profile()
-        if profile != canonical_profile:
-            raise ValueError("Project Profile content/version differs from the repository v4.1 Profile")
-        overlay = resolved.get("profile_overlay") or {}
-        if overlay.get("source_kind") != "profile":
-            raise ValueError("resolved Manifest is missing its profile overlay provenance")
-        if overlay.get("profile_source") != "projects/corr_dft_v4_1/project_profile.json":
-            raise ValueError("resolved Manifest profile_source is not the v4.1 project Profile")
-        if overlay.get("profile_version") != profile.get("schema_version"):
-            raise ValueError("resolved Manifest profile_version differs from supplied Project Profile")
-        if overlay.get("values") != profile:
-            raise ValueError("resolved Manifest profile_overlay.values differ from supplied Project Profile")
-        if resolved.get("project", {}).get("profile_version") != profile.get("schema_version"):
-            raise ValueError("resolved Manifest project.profile_version differs from supplied Project Profile")
-
-        # Prove the resolved file is exactly the deterministic result of applying
-        # the two approved WP1 resolutions to the supplied parent Manifest.
-        required_parent_blockers = {
-            "WP1_ORIENTATION_SCOPE_UNRESOLVED",
-            "WP1_FRAGMENT_SPIN_COUNT_MISMATCH",
-        }
-        parent_blockers = {
-            str(item.get("code")) for item in parent.get("diagnostics", [])
-            if isinstance(item, Mapping)
-        }
-        if not required_parent_blockers.issubset(parent_blockers):
-            raise ValueError("parent Manifest is not the unresolved WP1 parent required for this resolution")
-        resolutions = resolved.get("confirmed_resolutions") or {}
-        if resolutions.get("wp1_orientation_scope") != "per_catalyst":
-            raise ValueError("resolved Manifest does not retain the approved orientation_scope=per_catalyst")
-        if resolutions.get("wp1_fragment_spin_count_resolution") != "retain_all_six":
-            raise ValueError("resolved Manifest does not retain the approved fragment_spin_resolution=retain_all_six")
-
-        spins = profile.get("tasks", {}).get("WP1", {}).get("isolated_fragment_spin_candidates", {})
-        expected_candidates = [
-            f"{fragment}:M{int(multiplicity)}"
-            for fragment, values in spins.items()
-            for multiplicity in values
-        ]
-        selected_candidates = resolutions.get("wp1_selected_fragment_spin_candidates")
-        if (
-            len(expected_candidates) != 6
-            or len(set(expected_candidates)) != 6
-            or selected_candidates != expected_candidates
-            or len(selected_candidates or []) != 6
-            or len(set(selected_candidates or [])) != 6
-        ):
-            raise ValueError(
-                "resolved Manifest must preserve all six unique Profile fragment-spin candidates in Profile order"
+        adapter_metadata = profile.get("project_adapter") if isinstance(profile.get("project_adapter"), Mapping) else {}
+        declared_adapter_id = str(adapter_metadata.get("id") or "").strip()
+        selected_adapter_id = str(project_adapter_id or declared_adapter_id).strip()
+        if declared_adapter_id and selected_adapter_id != declared_adapter_id:
+            raise ValueError("explicit ProjectAdapter ID differs from the Project Profile declaration")
+        if not selected_adapter_id:
+            raise RuntimeError(
+                "Project Profile does not declare a ProjectAdapter ID; resolved-manifest import is blocked"
             )
-
-        parent_decisions = list(parent.get("project_decision_records") or [])
-        resolved_decisions = list(resolved.get("project_decision_records") or [])
-        matching_records = [
-            item for item in resolved_decisions
-            if isinstance(item, Mapping) and item.get("resolutions") == resolutions
-        ]
-        if len(matching_records) != 1:
-            raise ValueError("resolved Manifest must contain exactly one auditable WP1 confirmation record")
-        confirmation = matching_records[0]
-        if confirmation in parent_decisions:
-            raise ValueError("WP1 confirmation record is not new relative to the original Manifest")
-        confirmer = str(confirmation.get("confirmed_by") or "").strip()
-        rationale = str(confirmation.get("rationale") or "").strip()
-        if not confirmer or not rationale:
-            raise ValueError("WP1 confirmation record must retain confirmed_by and rationale")
-        reconstructed = confirm_v41_resolutions(
-            copy.deepcopy(parent),
-            orientation_scope=str(resolutions["wp1_orientation_scope"]),
-            fragment_spin_resolution=str(resolutions["wp1_fragment_spin_count_resolution"]),
-            selected_fragment_spin_candidates=list(selected_candidates),
-            confirmed_by=confirmer,
-            rationale=rationale,
-        )
-        if reconstructed != resolved:
-            raise ValueError(
-                "resolved Manifest is not the exact result of the recorded WP1 decisions applied to the parent Manifest"
+        expected_adapter_version = str(adapter_metadata.get("version") or "").strip()
+        expected_adapter_api = str(adapter_metadata.get("api_version") or "").strip()
+        if not expected_adapter_version or expected_adapter_api != PROJECT_ADAPTER_API_VERSION:
+            raise RuntimeError(
+                "Project Profile must pin a compatible ProjectAdapter implementation version and core API version"
             )
-
-        parent_evidence_ids = [
-            str(item.get("evidence_id")) for item in parent.get("evidence", [])
-        ]
-        resolved_evidence_ids = [
-            str(item.get("evidence_id")) for item in resolved.get("evidence", [])
-        ]
-        if (
-            len(parent_evidence_ids) != len(set(parent_evidence_ids))
-            or parent_evidence_ids != resolved_evidence_ids
-        ):
-            raise ValueError("resolved Manifest lost, reordered or duplicated original Evidence IDs")
-
-        # The active Manifest status and all remaining diagnostics are immutable.
-        compilation_status = str(resolved.get("compilation_status") or "")
+        adapter = get_project_adapter(
+            selected_adapter_id,
+            required_capabilities=("resolved_profile_validation",),
+            expected_version=expected_adapter_version,
+        )
+        if adapter.api_version != expected_adapter_api:
+            raise RuntimeError(
+                f"ProjectAdapter {selected_adapter_id!r} API mismatch: "
+                f"Profile declares {expected_adapter_api}, adapter provides {adapter.api_version}"
+            )
+        adapter_validation = adapter.validate_resolved_profile(parent, resolved, profile)
+        compilation_status = str(adapter_validation.get("compilation_status") or "")
         if compilation_status not in {"BLOCKED", "NEEDS_REVIEW", "READY_FOR_APPROVAL"}:
-            raise ValueError(f"unsupported resolved Manifest compilation_status: {compilation_status}")
+            raise ValueError(f"ProjectAdapter returned unsupported compilation_status: {compilation_status}")
+        project_adapter_lineage = adapter_validation.get("lineage") or {}
+        if not isinstance(project_adapter_lineage, Mapping):
+            raise ValueError("ProjectAdapter resolved-profile validation must return a lineage mapping")
         blocking = [
             dict(item) for item in resolved.get("diagnostics", [])
             if isinstance(item, Mapping) and item.get("blocks_execution")
@@ -1444,21 +1472,6 @@ class ProjectPipeline:
             if copied_hashes != expected_copied_hashes:
                 raise RuntimeError("one or more independent Project Run source copies failed SHA-256 verification")
 
-            wp1_confirmations = [
-                {
-                    "field": "orientation_scope",
-                    "value": resolutions["wp1_orientation_scope"],
-                    "confirmed_by": confirmer,
-                    "rationale": rationale,
-                },
-                {
-                    "field": "fragment_spin_resolution",
-                    "value": resolutions["wp1_fragment_spin_count_resolution"],
-                    "candidate_ids": list(selected_candidates),
-                    "confirmed_by": confirmer,
-                    "rationale": rationale,
-                },
-            ]
             lineage = {
                 "schema_version": "1.0.0",
                 "classification": "RESOLVED_MANIFEST_PROJECT_RUN_SOURCE_LINEAGE",
@@ -1490,15 +1503,18 @@ class ProjectPipeline:
                         "profile_source": overlay.get("profile_source"),
                     },
                 },
+                "project_adapter": {
+                    "id": adapter.adapter_id,
+                    "version": adapter.version,
+                    "api_version": adapter.api_version,
+                },
                 "manifest_parent_relation": {
-                    "verification": "RECONSTRUCTED_CONFIRM_V41_RESOLUTIONS_EXACT_MATCH",
+                    "verification": adapter_validation.get("verification", "PROJECT_ADAPTER_VALIDATED"),
                     "parent_manifest_sha256": parent_sha,
                     "resolved_manifest_sha256": resolved_sha,
                     "source_document_sha256": docx_sha,
                 },
-                "wp1_confirmations": wp1_confirmations,
-                "wp1_original_project_decision_record": dict(confirmation),
-                "evidence_ids": list(parent_evidence_ids),
+                **dict(project_adapter_lineage),
                 "compilation_status": compilation_status,
                 "remaining_diagnostics": [dict(item) for item in resolved.get("diagnostics", [])],
             }
@@ -1539,6 +1555,9 @@ class ProjectPipeline:
                     "project_profile_sha256": profile_sha,
                     "source_lineage_path": str(lineage_path),
                     "source_lineage_sha256": lineage_sha,
+                    "project_adapter_id": adapter.adapter_id,
+                    "project_adapter_version": adapter.version,
+                    "project_adapter_api_version": adapter.api_version,
                 },
             )
             if blocking or compilation_status == "BLOCKED":
@@ -4112,10 +4131,12 @@ class ProjectPipeline:
                     evidence_id = item.get("evidence_id")
                     if evidence_id not in source_ids or evidence_id not in confirmed_ids:
                         raise ValueError(f"ModelSpec evidence must reference explicitly confirmed Manifest evidence: {evidence_id}")
-        # Validate every complete spec before the ASE Builder creates any candidate directory.
-        from projects.corr_dft_v4_1.model_plugin.spec import ModelSpec
+        # Validate each ModelSpec using the project's declared provider before any Builder side effect.
+        project_adapter = self._project_adapter_for_run(
+            run_id, required_capabilities=("model_spec_validation",),
+        )
         for raw_spec in specs:
-            ModelSpec.from_mapping(raw_spec)
+            project_adapter.validate_model_spec(raw_spec)
         root = self._run_root(run_id)
         artifact_root = Path(data_analysis_project_root).expanduser().resolve() if data_analysis_project_root else (
             root / "model_candidates"
@@ -4132,7 +4153,10 @@ class ProjectPipeline:
             }
             if validator is not None:
                 kwargs["validator"] = validator
-            result = generate_validate_review(
+            project_adapter = self._project_adapter_for_run(
+                run_id, required_capabilities=("model_generation_review",),
+            )
+            result = project_adapter.generate_validate_review(
                 specs, root / "model_candidates", **kwargs,
             )
             result_path = _write_json(root / "model_pipeline_result.json", {
@@ -4542,7 +4566,9 @@ class ProjectPipeline:
         # member of a candidate batch cannot leave a partially-approved batch.
         try:
             from ase.io import read as ase_read
-            from projects.corr_dft_v4_1.model_plugin.review import build_review_package
+            project_adapter = self._project_adapter_for_run(
+                run_id, required_capabilities=("review_package_builder",),
+            )
 
             source_dir = output_dir.resolve(strict=True)
             recipe_refs = list(recipe.get("input_artifact_refs") or []) + list(recipe.get("source_artifact_refs") or [])
@@ -5100,7 +5126,7 @@ class ProjectPipeline:
                 "differences": [],
             })
         review_dir = root / "model_review" / ("recipe-" + recipe_sha[:16])
-        review_path = build_review_package(
+        review_path = project_adapter.build_review_package(
             review_candidates, review_dir, preview_renderer=preview_renderer,
         )
         review_package = _load_json(review_path)
@@ -5705,7 +5731,9 @@ class ProjectPipeline:
         # Build and validate the complete review package before advancing any
         # lifecycle stage, so a renderer/package failure leaves MODEL_VALIDATE
         # blocked and the caller can retry without rerunning Builder or registration.
-        from projects.corr_dft_v4_1.model_plugin.review import build_review_package
+        project_adapter = self._project_adapter_for_run(
+            run_id, required_capabilities=("review_package_builder",),
+        )
         from .integrations.ase_geometry_preview import render_geometry_preview
         if not callable(render_geometry_preview):
             raise RuntimeError("registered geometry preview renderer is unavailable")
@@ -5730,7 +5758,7 @@ class ProjectPipeline:
                 "coordination": copy.deepcopy(current.get("coordination") or []),
                 "differences": [],
             })
-        review_path = build_review_package(
+        review_path = project_adapter.build_review_package(
             review_candidates, review_dir, preview_renderer=render_geometry_preview,
         )
         review_package = _load_json(review_path)
@@ -6012,7 +6040,9 @@ class ProjectPipeline:
         if (pipeline_result.get("planning_mode") == "scientific_planning_core"
                 and pipeline_result.get("review_status") == "AWAITING_USER_REVIEW"
                 and pipeline_result.get("manifest_planning_input_path")):
-            from projects.corr_dft_v4_1.model_plugin.approval import create_approval_record
+            project_adapter = self._project_adapter_for_run(
+                run_id, required_capabilities=("approval_record_creation",),
+            )
             candidate = next((item for item in pipeline_result.get("candidate_results", [])
                               if item.get("candidate_id") == candidate_id), None)
             if candidate is None:
@@ -6044,7 +6074,7 @@ class ProjectPipeline:
                 "approval_context": context,
                 "validator_reports": list(receipt["validator_reports"]),
             }
-            record = create_approval_record(
+            record = project_adapter.create_approval_record(
                 record_path, approver=approver, candidate_id=candidate_id,
                 artifact_ref=candidate["artifact_ref"], structure_path=candidate["structure_path"],
                 validation_report=validation_envelope, approved=True,
@@ -6088,14 +6118,16 @@ class ProjectPipeline:
             # EvidenceRef/independent-receipt contract. Preserve their original
             # explicit approval record path; do not silently route them through
             # the legacy registrations-based approve_candidate helper.
-            from projects.corr_dft_v4_1.model_plugin.approval import create_approval_record
+            project_adapter = self._project_adapter_for_run(
+                run_id, required_capabilities=("approval_record_creation",),
+            )
             candidate = next((
                 item for item in pipeline_result.get("candidate_results", [])
                 if item.get("candidate_id") == candidate_id
             ), None)
             if candidate is None:
                 raise KeyError(f"unknown Planning Core model candidate {candidate_id!r}")
-            record = create_approval_record(
+            record = project_adapter.create_approval_record(
                 record_path,
                 approver=approver,
                 candidate_id=candidate_id,
@@ -6114,7 +6146,10 @@ class ProjectPipeline:
             )
             return record
 
-        record = approve_candidate(
+        project_adapter = self._project_adapter_for_run(
+            run_id, required_capabilities=("legacy_candidate_approval",),
+        )
+        record = project_adapter.approve_candidate(
             pipeline_result, candidate_id, approver=approver,
             approval_record_path=record_path, lifecycle=self.lifecycle,
             project_run_id=run_id, approved=True,
@@ -6147,10 +6182,11 @@ class ProjectPipeline:
         if not candidate_id:
             raise ValueError("completed model approval has no candidate_id")
         approval = self.lifecycle.approval(run_id, candidate_id)
-        from projects.corr_dft_v4_1.model_plugin.approval import (
-            verify_approval_record, verify_approval_record_integrity,
+        project_adapter = self._project_adapter_for_run(
+            run_id,
+            required_capabilities=("approval_record_integrity", "approved_structure_verification"),
         )
-        if not verify_approval_record_integrity(approval):
+        if not project_adapter.verify_approval_record_integrity(approval):
             raise ValueError("approved model record integrity is invalid")
         if approval.get("approval_status") != "APPROVED":
             raise RuntimeError("model Artifact is not explicitly APPROVED")
@@ -6227,7 +6263,7 @@ class ProjectPipeline:
 
 
         structure_path = Path(candidate.get("structure_path") or "").resolve(strict=True)
-        if not verify_approval_record(approval, structure_path):
+        if not project_adapter.verify_approval_record(approval, structure_path):
             raise ValueError("approved structure bytes differ from the frozen approval SHA-256")
         artifact_id = str(approval.get("artifact_id") or "")
         artifact_sha = str(approval.get("structure_sha256") or "").lower()
@@ -6265,8 +6301,10 @@ class ProjectPipeline:
         approval = self.lifecycle.approval(
             run_id, str(self.lifecycle.stage(run_id, "MODEL_APPROVAL")["outputs"].get("candidate_id") or "")
         )
-        from projects.corr_dft_v4_1.model_plugin.approval import verify_approval_record_integrity
-        if not verify_approval_record_integrity(approval):
+        project_adapter = self._project_adapter_for_run(
+            run_id, required_capabilities=("approval_record_integrity",),
+        )
+        if not project_adapter.verify_approval_record_integrity(approval):
             raise ValueError("approved structure record failed integrity validation")
         plan = self._bind_approved_calculation_plan(run_id, raw_plan, approval)
         # Preserve the already-approved profile decision in the existing
@@ -7051,7 +7089,10 @@ class ProjectPipeline:
         candidate = next(item for item in pipeline_result["candidate_results"]
                          if item["candidate_id"] == candidate_id)
         structure_path = Path(candidate["structure_path"])
-        if not verify_frozen_structure(approval, structure_path):
+        if not verify_frozen_structure(
+            approval, structure_path,
+            project_adapter_id=self._project_adapter_reference(run_id)[0],
+        ):
             raise ValueError("approved structure changed after freeze")
 
         calculation_stage_outputs = self.lifecycle.stage(run_id, "CALCULATION_PLAN")["outputs"]
@@ -7305,15 +7346,24 @@ class ProjectPipeline:
         approval_integrity = False
         structure_integrity = False
         if approval_record:
-            from projects.corr_dft_v4_1.model_plugin.approval import (
-                verify_approval_record_integrity, verify_approval_record,
-            )
-            approval_integrity = verify_approval_record_integrity(approval_record)
+            try:
+                project_adapter = self._project_adapter_for_run(
+                    run_id,
+                    required_capabilities=("approval_record_integrity", "approved_structure_verification"),
+                )
+                approval_integrity = project_adapter.verify_approval_record_integrity(approval_record)
+            except Exception:
+                # Reports remain readable, but missing/incompatible verifiers never pass.
+                project_adapter = None
+                approval_integrity = False
             if candidate_pipeline:
                 candidate = next((item for item in candidate_pipeline.get("candidate_results", [])
                                   if item.get("candidate_id") == approval_record.get("candidate_id")), None)
                 if candidate and candidate.get("structure_path"):
-                    structure_integrity = verify_approval_record(approval_record, candidate["structure_path"])
+                    structure_integrity = bool(
+                        project_adapter
+                        and project_adapter.verify_approval_record(approval_record, candidate["structure_path"])
+                    )
         planning_bundle = None
         planning_index = None
         planning_outputs = self.lifecycle.stage(run_id, "MODEL_GENERATE")["outputs"]
@@ -7384,9 +7434,18 @@ class ProjectPipeline:
         return result
 
 
-def verify_frozen_structure(approval: Mapping[str, Any], structure_path: str | Path) -> bool:
-    from projects.corr_dft_v4_1.model_plugin.approval import verify_approval_record
-    return verify_approval_record(approval, structure_path)
+def verify_frozen_structure(
+    approval: Mapping[str, Any],
+    structure_path: str | Path,
+    *,
+    project_adapter_id: str,
+) -> bool:
+    """Verify frozen structure bytes through the Run's selected adapter."""
+    adapter = get_project_adapter(
+        project_adapter_id,
+        required_capabilities=("approved_structure_verification",),
+    )
+    return adapter.verify_approval_record(approval, structure_path)
 
 
 def load_integration_factory(

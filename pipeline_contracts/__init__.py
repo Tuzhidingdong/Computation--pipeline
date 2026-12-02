@@ -27,3 +27,21 @@ from .plan_compiler import CompilationResult, compile_confirmed_manifest, compil
 
 __all__ += ["ProjectLifecycle", "CompilationResult", "compile_confirmed_manifest",
             "compile_docx", "write_manifest"]
+
+
+from .project_adapters import (
+    PROJECT_ADAPTER_API_VERSION,
+    PROJECT_ADAPTER_CAPABILITY_VERSION,
+    ProjectAdapter,
+    ProjectAdapterCompatibilityError,
+    ProjectAdapterNotFoundError,
+    ProjectAdapterRegistry,
+    register_project_adapter,
+    get_project_adapter,
+)
+
+__all__ += [
+    "PROJECT_ADAPTER_API_VERSION", "PROJECT_ADAPTER_CAPABILITY_VERSION", "ProjectAdapter",
+    "ProjectAdapterCompatibilityError", "ProjectAdapterNotFoundError",
+    "ProjectAdapterRegistry", "register_project_adapter", "get_project_adapter",
+]

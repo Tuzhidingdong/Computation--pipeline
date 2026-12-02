@@ -1,0 +1,4 @@
+[project_adapters.corr_dft_v4_1]
+version = "4.1.0"
+api_version = "1.0.0"
+entry_point = "projects.corr_dft_v4_1.project_adapter:create_project_adapter"

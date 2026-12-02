@@ -72,6 +72,7 @@ def _project_cli(args) -> int:
                 expected_resolved_manifest_sha256=args.expected_resolved_manifest_sha256,
                 expected_parent_manifest_sha256=args.expected_parent_manifest_sha256,
                 expected_frozen_docx_sha256=args.expected_frozen_docx_sha256,
+                project_adapter_id=args.project_adapter_id,
             )
         elif args.project_action == "structure-inventory":
             result = pipeline.build_structure_inventory(
@@ -391,7 +392,10 @@ def main(argv=None):
     project_sub=project.add_subparsers(dest="project_action",required=True)
     p=project_sub.add_parser("start", help="retain and compile a Frozen DOCX into a Project Run")
     p.add_argument("docx_file"); p.add_argument("--project-id",required=True)
-    p.add_argument("--compiler",choices=["generic","corr_dft_v4_1"],default="corr_dft_v4_1")
+    p.add_argument(
+        "--compiler", default="generic",
+        help="generic compiler or a registered ProjectAdapter ID; no project-specific default is assumed",
+    )
     p.add_argument("--plan-version"); p.add_argument("--state-db",required=True)
     p.add_argument("--output-root",required=True)
     p=project_sub.add_parser(
@@ -403,6 +407,7 @@ def main(argv=None):
     p.add_argument("--docx-file", required=True)
     p.add_argument("--project-id", required=True)
     p.add_argument("--project-profile", required=True)
+    p.add_argument("--project-adapter-id", help="registered adapter ID for the resolved Manifest's project")
     p.add_argument("--state-db", required=True)
     p.add_argument("--output-root", required=True)
     p.add_argument("--expected-resolved-manifest-sha256")
