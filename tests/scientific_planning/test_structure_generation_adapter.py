@@ -659,5 +659,113 @@ class TestStructureGenerationAdapter(unittest.TestCase):
             self.assertFalse(root.exists())
             self.assertEqual(result["diagnostics"][0]["code"], "FINITE_CLUSTER_INPUTS_INVALID")
 
+    def test_supplied_structure_artifact_import_uses_external_sha_pinned_input_and_readback(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source_path = root / "user-supplied.extxyz"
+            artifact_id = "ART-USER-STRUCTURE-001"
+            _source(
+                source_path,
+                Atoms("Cu2", positions=[[0.0, 0.0, 0.0], [2.2, 0.0, 0.0]]),
+                artifact_id,
+            )
+            digest = _sha(source_path)
+            recipe = _schema_recipe({
+                "step_id": "import-existing-structure-001",
+                "operation_id": "load_structure_model",
+                "inputs": ["registered_input_artifact_refs"],
+                "parameters": {
+                    "structure_type": "MOLECULE",
+                    "artifact_id": artifact_id,
+                },
+                "expected_artifacts": ["verified_input_structure", "source_readback_provenance"],
+            }, model_type="MOLECULE", plugin_id="rdkit_conformer")
+            recipe["target_definition"]["model_origin"] = "SUPPLIED"
+            recipe["input_artifact_refs"] = [{
+                "object_type": "DataAnalysisArtifact",
+                "object_id": artifact_id,
+                "schema_version": "1.0.0",
+                "sha256": digest,
+            }]
+            recipe["composition"] = {"Cu": 2}
+            recipe["validation_contract"]["required_capabilities"] = [{
+                "capability_id": "structure_builder.molecule",
+                "model_type": "MOLECULE",
+                "entrypoint": "load_structure_model",
+            }]
+            validate_object(recipe, "ModelRecipe")
+
+            output = root / "import-output"
+            result = execute_model_recipe(
+                recipe,
+                output_dir=output,
+                external_inputs={
+                    artifact_id: {"path": str(source_path), "sha256": digest},
+                },
+            )
+
+            self.assertEqual(result["status"], "STRUCTURES_BUILT", result["diagnostics"])
+            self.assertEqual(len(result["candidate_structures"]), 1)
+            candidate = result["candidate_structures"][0]
+            self.assertEqual(candidate["builder_id"], "ase_structure_loader")
+            self.assertEqual(candidate["composition"], {"Cu": 2})
+            self.assertEqual(candidate["validation"]["status"], "PASS")
+            self.assertEqual(candidate["validation"]["readback"], "PASS")
+            self.assertEqual(candidate["source_artifacts"], [{
+                "artifact_id": artifact_id,
+                "artifact_sha256": digest,
+                "object_type": "DataAnalysisArtifact",
+            }])
+            output_path = Path(candidate["path"])
+            self.assertTrue(output_path.is_file())
+            self.assertEqual(_sha(output_path), candidate["sha256"])
+
+    def test_supplied_structure_artifact_sha_mismatch_fails_before_creating_output(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source_path = root / "user-supplied.extxyz"
+            artifact_id = "ART-USER-STRUCTURE-SHA-MISMATCH"
+            _source(
+                source_path,
+                Atoms("Cu", positions=[[0.0, 0.0, 0.0]]),
+                artifact_id,
+            )
+            actual_digest = _sha(source_path)
+            recipe = _schema_recipe({
+                "step_id": "import-existing-structure-001",
+                "operation_id": "load_structure_model",
+                "inputs": ["registered_input_artifact_refs"],
+                "parameters": {
+                    "structure_type": "MOLECULE",
+                    "artifact_id": artifact_id,
+                },
+                "expected_artifacts": ["verified_input_structure", "source_readback_provenance"],
+            }, model_type="MOLECULE", plugin_id="rdkit_conformer")
+            recipe["target_definition"]["model_origin"] = "SUPPLIED"
+            recipe["input_artifact_refs"] = [{
+                "object_type": "DataAnalysisArtifact",
+                "object_id": artifact_id,
+                "schema_version": "1.0.0",
+                "sha256": actual_digest,
+            }]
+            recipe["validation_contract"]["required_capabilities"] = [{
+                "capability_id": "structure_builder.molecule",
+                "model_type": "MOLECULE",
+                "entrypoint": "load_structure_model",
+            }]
+            validate_object(recipe, "ModelRecipe")
+
+            output = root / "must-not-exist"
+            result = execute_model_recipe(
+                recipe,
+                output_dir=output,
+                external_inputs={
+                    artifact_id: {"path": str(source_path), "sha256": "0" * 64},
+                },
+            )
+            self.assertEqual(result["status"], "IMPLEMENTATION_GAP", result["diagnostics"])
+            self.assertEqual(result["diagnostics"][0]["code"], "STRUCTURE_ARTIFACT_SHA_MISMATCH")
+            self.assertFalse(output.exists())
+
 if __name__ == "__main__":
     unittest.main()
