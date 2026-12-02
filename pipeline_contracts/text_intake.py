@@ -475,6 +475,17 @@ def _evaluate_typed_next_step_policy(
             status_value=DecisionStatus.BLOCKED_CAPABILITY.value,
         )
 
+    planner_status = str(planner_result.get("status") or "").upper()
+    if planner_status in {"DECISION_REQUIRED", "BLOCKED", "FAILED", "INVALID"} and not (
+        owner_requirements or decision_proposals or implementation_gaps
+    ):
+        add_planner_blocker(
+            "PLANNER_STATUS_NOT_READY", "TECHNICAL_PROVENANCE",
+            f"The ModelRecipe Planner returned {planner_status} without a corresponding typed decision or capability record; it cannot be promoted to a ready state.",
+            [],
+            status_value=DecisionStatus.BLOCKED_TECHNICAL.value,
+        )
+
     current_paths = set(decision.missing_external_field_paths)
     deferred_paths = set(decision.deferred_field_paths)
     evidence_rows = planner_result.get("evidence_gaps") or []
@@ -526,7 +537,18 @@ def _evaluate_typed_next_step_policy(
         "missing_external_field_paths": list(decision.missing_external_field_paths),
         "generated_by_pipeline_field_paths": list(decision.generated_by_pipeline_field_paths),
         "deferred_field_paths": list(decision.deferred_field_paths),
-        "blockers": blockers, "policy_decision": decision.to_dict(),
+        "blockers": blockers,
+        "deferred_blockers": [{
+            "code": item.code, "kind": item.kind.value, "message": item.message,
+            "step_id": getattr(item, "step_id", None), "field_paths": list(item.field_paths),
+            "source_refs": list(item.source_refs),
+        } for item in decision.deferred_blockers],
+        "deferred_planner_evidence_gaps": [
+            deepcopy(dict(row)) for row in evidence_rows
+            if isinstance(row, Mapping)
+            and (row.get("field_path") or row.get("path")) in deferred_paths
+        ],
+        "policy_decision": decision.to_dict(),
         "scoped_planner_result": scoped_planner_result,
         "scoped_planning_input": scoped_planning_input,
         "scoped_profile": scoped_profile, "scope_reason": scoped.reason,
