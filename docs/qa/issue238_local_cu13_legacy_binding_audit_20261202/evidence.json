@@ -1,0 +1,200 @@
+{
+  "issue": 238,
+  "title": "Local read-only audit: #206 Validator receipt digest + legacy Cu13 binding receipt",
+  "status": "PASS_WITH_SCOPED_BLOCKERS",
+  "scope": "tester-only, read-only diagnostic",
+  "pins": {
+    "pr224_importer_commit": "8c79aa4938147268561959c8bfc2fe4b2817e252",
+    "pr195_validator_head": "7e0f2da27bfd897cfd94bca0a412828166495404",
+    "issue206_receipt_sha256": "bf076353a5d43851df5e16d2d46e14bf6d408c6830421a00d000da9360c1cffa"
+  },
+  "part_a_validator_receipt": {
+    "status": "PASS",
+    "file_sha256": "bf076353a5d43851df5e16d2d46e14bf6d408c6830421a00d000da9360c1cffa",
+    "pinned_sha256": "bf076353a5d43851df5e16d2d46e14bf6d408c6830421a00d000da9360c1cffa",
+    "file_sha_matches_pin": true,
+    "recorded": {
+      "report_id": "validation-report-06e1ccbcc2769ecf8cc5d758",
+      "output_report_sha256": "1c6a82237cc3c6c98b506a7a424fe294b55712f71d5ab7aafc686587f449107f"
+    },
+    "importer_recomputed": {
+      "output_report_sha256": "de6c4c22e7d385bbcb4096c7bffb05c2aab62e43a1b1cc4a527442e74930737c",
+      "expected_report_id": "validation-report-3d03713bd967c78666c47f08",
+      "identity_digest": "3d03713bd967c78666c47f080218e071e207409fb5a4fa188748a102fd10cc9f"
+    },
+    "reconciliation": {
+      "issue232_report_md_value": "validation-report-3d03713bd967c78666c47f08",
+      "issue232_report_md_correct": true,
+      "issue232_evidence_json_value": "validation-report-e6a8e7a02beb1903ba618902",
+      "issue232_evidence_json_correct": false,
+      "evidence_json_value_source": "canonical_sha256 of a hand-built 5-field dict {candidate_id, operation_id, project_run_id, validator_id, validator_version}, not the importer's full identity body"
+    },
+    "root_cause": {
+      "summary": "checks[9].observed.vertex_degrees is an integer-keyed mapping; json.dumps(sort_keys=True) orders int keys numerically and coerces them to strings, so a JSON round-trip re-orders the same keys lexicographically and changes the canonical bytes/digest.",
+      "int_keyed_mapping": "checks[9].observed.vertex_degrees",
+      "int_key_count": 12,
+      "parsed_string_keys_minus_output_sha": "de6c4c22e7d385bbcb4096c7bffb05c2aab62e43a1b1cc4a527442e74930737c",
+      "in_memory_int_keys_minus_output_sha": "1c6a82237cc3c6c98b506a7a424fe294b55712f71d5ab7aafc686587f449107f",
+      "recorded_output_report_sha256": "1c6a82237cc3c6c98b506a7a424fe294b55712f71d5ab7aafc686587f449107f",
+      "parsed_string_keys_report_id": "validation-report-3d03713bd967c78666c47f08",
+      "in_memory_int_keys_report_id": "validation-report-06e1ccbcc2769ecf8cc5d758",
+      "recorded_report_id": "validation-report-06e1ccbcc2769ecf8cc5d758"
+    },
+    "pr195_vs_pr224": {
+      "canonical_function_identical": true,
+      "difference": "#195 persists canonical_json(report) directly without a JSON round-trip normalisation; PR #224 commit 8c79aa49 normalises via json.loads(canonical_json(report)) and reseals at the persistence boundary."
+    },
+    "rerun_evidence": {
+      "pr195_head_rerun_reproduced_file_sha256": "bf076353a5d43851df5e16d2d46e14bf6d408c6830421a00d000da9360c1cffa",
+      "matches_recorded_file": true,
+      "rerun_self_consistent": false,
+      "conclusion": "byte-identical reproduction, still not self-consistent; not file corruption"
+    },
+    "original_receipt_modified": false
+  },
+  "part_b_legacy_binding_receipt": {
+    "status": "PASS_SCOPED / BLOCKED_FOR_OFFICIAL_SELECTION_AND_STRUCTURE",
+    "files": {
+      "relative_receipt_name": "candidate_selection_receipt_c332776bb5ab83ad.json",
+      "file_sha256": "757e5df9b0cee443225fba3cc28e5f047e2f038fac43efd8bc5e73710acb1cea",
+      "canonical_receipt_sha256": "c332776bb5ab83ad8ff2fec987a31b5376d327d4a4ff2b527da166e20ac0df08",
+      "declared_receipt_sha256": "c332776bb5ab83ad8ff2fec987a31b5376d327d4a4ff2b527da166e20ac0df08",
+      "receipt_sha_matches_canonical": true
+    },
+    "identity": {
+      "schema_version": "local-qa-candidate-selection-receipt/1.0.0",
+      "status": "FOR_REVIEW_ONLY",
+      "classification": "LOCAL_EXECUTION_BINDING",
+      "created_at": "2026-12-01T09:26:22.182074+00:00",
+      "selected_candidate_id": "finite-cluster-acbde1b1ec16076e3221",
+      "candidate_set_id": "finite-cluster-set-4861501e1718c42d3adc",
+      "candidate_set_sha256": "4861501e1718c42d3adc94991ceeea54a6276fb15a49e5cf8b5f917869301be6",
+      "project_run_binding": {
+        "inventory": {
+          "inventory_id": "inventory@db903fb265cd4a9c",
+          "project_run_id": "project-df70061a019647ea",
+          "selected_target_id": "target-cluster-321ffd8734",
+          "sha256": "db903fb265cd4a9c07e38fe5e8054321e9f91cd23f99e6610feb4cd5c7bd4198"
+        },
+        "manifest": {
+          "manifest_id": "manifest@5260448de0f09955",
+          "project_run_id": "project-df70061a019647ea",
+          "sha256": "5260448de0f09955e5621bfa15e46c2674ed10f4418db9111f2fd9ebe6598b17"
+        },
+        "project_run_id": "project-df70061a019647ea",
+        "selection": {
+          "project_run_id": "project-df70061a019647ea",
+          "selected_candidate_id": "finite-cluster-acbde1b1ec16076e3221",
+          "selected_target_id": "target-cluster-321ffd8734",
+          "selection_id": "selection@1b41cc69572f0011",
+          "sha256": "1b41cc69572f0011719bf2b08ed672e823ee4f8652de88b946a805493ce5274a"
+        }
+      }
+    },
+    "independent_checks": {
+      "manifest_sha256": "5260448de0f09955e5621bfa15e46c2674ed10f4418db9111f2fd9ebe6598b17",
+      "inventory_sha256": "db903fb265cd4a9c07e38fe5e8054321e9f91cd23f99e6610feb4cd5c7bd4198",
+      "inventory_declared_sha256": "db903fb265cd4a9c07e38fe5e8054321e9f91cd23f99e6610feb4cd5c7bd4198",
+      "selection_sha256": "1b41cc69572f0011719bf2b08ed672e823ee4f8652de88b946a805493ce5274a",
+      "selection_declared_sha256": "1b41cc69572f0011719bf2b08ed672e823ee4f8652de88b946a805493ce5274a",
+      "manifest_sha_matches": true,
+      "inventory_sha_matches": true,
+      "inventory_self_consistent": true,
+      "selection_sha_matches": true,
+      "selection_self_consistent": true,
+      "candidate_set_id_matches": true,
+      "candidate_set_sha_matches": true,
+      "candidate_set_sha_recomputed": "4861501e1718c42d3adc94991ceeea54a6276fb15a49e5cf8b5f917869301be6",
+      "candidate_set_self_consistent": true,
+      "selected_candidate_in_cset": true,
+      "candidate_sha256_in_cset": "acbde1b1ec16076e32215599afe86ae201649f32ef3b810385db4c58206c8e23",
+      "candidate_sha_recomputed": "acbde1b1ec16076e32215599afe86ae201649f32ef3b810385db4c58206c8e23",
+      "candidate_self_consistent": true,
+      "receipt_carries_candidate_sha": false
+    },
+    "presence": {
+      "producer_run_id": true,
+      "target_id": true,
+      "candidate_id": true,
+      "candidate_fingerprint": false,
+      "candidate_set_id": true,
+      "candidate_set_sha256": true,
+      "manifest_id": true,
+      "manifest_sha256": true,
+      "inventory_id": true,
+      "inventory_sha256": true,
+      "selection_id": true,
+      "selection_sha256": true,
+      "structure_path": false,
+      "structure_sha256": false,
+      "source_evidence_refs": false,
+      "signature_or_custody": false
+    },
+    "official_selection": false,
+    "self_declared_limits": "The official ProjectPipeline.select_structure_targets entry records target scope only and cannot record a candidate ID; this content-addressed local receipt binds the authorized single Builder candidate to the real Run/Manifest/Inventory/Selection. It is NOT an official Data_analysis Artifact, NOT a Selection Artifact, NOT scientific approval, NOT Freeze. manifest_id/inventory_id/selection_id are locally derived content addresses (<record>@<sha256[:16]>) because the official records carry SHA-256 but no object IDs.",
+    "assessment": {
+      "bindable_by_hash": [
+        "producer Run",
+        "target",
+        "candidate ID",
+        "CandidateSet ID + SHA",
+        "Manifest ID + SHA",
+        "Inventory ID + SHA",
+        "Selection ID + SHA"
+      ],
+      "not_carried": [
+        "candidate fingerprint (candidate_sha256)",
+        "structure path identity",
+        "exact structure SHA",
+        "source EvidenceRefs",
+        "signature / custody / Artifact ID"
+      ],
+      "notes": [
+        "The official Selection record is target-only (mode=SPECIFIED); it has no candidate field.",
+        "manifest_id / inventory_id / selection_id are locally derived content addresses, not official object IDs.",
+        "The receipt itself declares LOCAL_EXECUTION_BINDING / FOR_REVIEW_ONLY and NOT an official Selection."
+      ]
+    }
+  },
+  "commands": [
+    {
+      "script": "reports/recompute_receipt.py",
+      "purpose": "A: importer-rule digest/report_id",
+      "exit": 0
+    },
+    {
+      "script": "reports/analyze_206_seal.py",
+      "purpose": "A: seal-timing hypothesis",
+      "exit": 0
+    },
+    {
+      "script": "reports/rerun_validator_check.py",
+      "purpose": "A: PR195 HEAD byte-identical rerun",
+      "exit": 0
+    },
+    {
+      "script": "reports/trace_persist.py",
+      "purpose": "A: observe report at _persist",
+      "exit": 0
+    },
+    {
+      "script": "reports/find_nonstring_keys.py",
+      "purpose": "A: locate non-string keys",
+      "exit": 0
+    },
+    {
+      "script": "reports/audit_legacy_receipt.py",
+      "purpose": "B: receipt identity/hash/binding",
+      "exit": 0
+    }
+  ],
+  "boundaries": {
+    "source_or_config_changed": false,
+    "historical_run_or_state_db_written": false,
+    "builder_or_calculation_run": false,
+    "artifact_registered_or_approved": false,
+    "owner_decision_submitted": false,
+    "private_content_or_absolute_paths_uploaded": false,
+    "target_branch": "qa/local-cu13-legacy-binding-audit-20261202"
+  }
+}
