@@ -489,8 +489,27 @@ def test_complete_existing_job_context_uses_only_persisted_job_record_api(tmp_pa
     root.mkdir()
     source = _source(tmp_path)
     api = SyntheticDataAnalysisPublicAPI(root)
-    artifact_id = api.add_existing(source)
-    artifact_record = api.records[artifact_id]
+    input_source = tmp_path / "incoming" / "synthetic-cp2k-input.inp"
+    input_source.write_text(
+        "&GLOBAL\\n  RUN_TYPE ENERGY\\n&END GLOBAL\\n"
+        "&FORCE_EVAL\\n&END FORCE_EVAL\\n",
+        encoding="utf-8",
+    )
+    input_record = api._register_record(
+        input_source,
+        source_class=COMPUTATIONAL_OUTPUT_SOURCE_CLASS,
+        received_from="SYNTHETIC_JOB_INPUT",
+        format_id="cp2k_input",
+    )
+    artifact_record = api._register_record(
+        source,
+        source_class=COMPUTATIONAL_OUTPUT_SOURCE_CLASS,
+        received_from="SYNTHETIC_JOB_OUTPUT",
+        format_id="cp2k_output",
+        parents=[input_record["artifact_id"]],
+    )
+    artifact_id = artifact_record["artifact_id"]
+    input_artifact_id = input_record["artifact_id"]
     job_reference = {
         "job_record_id": "jobrec-synthetic-001",
         "scheduler_job_id": "12345",
@@ -500,15 +519,26 @@ def test_complete_existing_job_context_uses_only_persisted_job_record_api(tmp_pa
         "stage_id": "CP2K",
         "backend_id": "synthetic-backend",
     }
-    manifest, digest = build_job_artifact_manifest(job_reference, [{
-        "artifact_id": artifact_id,
-        "sha256": artifact_record["sha256"],
-        "format_id": "cp2k_output",
-        "role": "cp2k_output",
-        "size_bytes": artifact_record["size_bytes"],
-        "parent_artifact_ids": [],
-        "direction": "output",
-    }])
+    manifest, digest = build_job_artifact_manifest(job_reference, [
+        {
+            "artifact_id": input_artifact_id,
+            "sha256": input_record["sha256"],
+            "format_id": "cp2k_input",
+            "role": "cp2k_input",
+            "size_bytes": input_record["size_bytes"],
+            "parent_artifact_ids": [],
+            "direction": "input",
+        },
+        {
+            "artifact_id": artifact_id,
+            "sha256": artifact_record["sha256"],
+            "format_id": "cp2k_output",
+            "role": "cp2k_output",
+            "size_bytes": artifact_record["size_bytes"],
+            "parent_artifact_ids": [input_artifact_id],
+            "direction": "output",
+        },
+    ])
     producer_provenance = {
         "pipeline_repository": "Tuzhidingdong/Computation--pipeline",
         "pipeline_branch": "synthetic-test-branch",
