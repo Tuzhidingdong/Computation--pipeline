@@ -135,6 +135,78 @@ def _resolve_reference(root: Path, referring_file: Path, reference: str) -> str:
         raise UserSuppliedPackageError(f"ambiguous CP2K dependency reference {reference!r}")
     return candidates[0].relative_to(package_root).as_posix()
 
+
+def _safe_candidate_reference_paths(
+    root: Path, referring_file: Path, reference: str,
+) -> list[Path]:
+    """Return every safe in-package candidate for an unresolved/ambiguous CP2K reference."""
+    value = reference.strip().strip("\"'")
+    if not value or "\x00" in value or "$" in value or "%" in value:
+        return []
+    normalized = value.replace("\\", "/")
+    path = PurePosixPath(normalized)
+    if path.is_absolute() or re.match(r"^[A-Za-z]:", normalized):
+        return []
+    package_root = root.resolve(strict=True)
+    bases = (referring_file.parent,) if ".." in path.parts else (referring_file.parent, package_root)
+    found: list[Path] = []
+    for base in bases:
+        lexical = Path(os.path.abspath(base.joinpath(*path.parts)))
+        try:
+            parts = lexical.relative_to(package_root).parts
+        except ValueError:
+            continue
+        current = package_root
+        unsafe = False
+        for part in parts:
+            current = current / part
+            if current.is_symlink():
+                unsafe = True
+                break
+        if unsafe or not lexical.exists() or not lexical.is_file():
+            continue
+        resolved = lexical.resolve(strict=True)
+        try:
+            resolved.relative_to(package_root)
+        except ValueError:
+            continue
+        if resolved not in found:
+            found.append(resolved)
+    return found
+
+
+def _collect_safe_dependency_candidates(root: Path, deck_path: Path) -> set[str]:
+    """Preserve candidate bytes for diagnostics even when a reference is ambiguous."""
+    package_root = root.resolve(strict=True)
+    pending: list[tuple[Path, bool]] = [(deck_path.resolve(strict=True), True)]
+    visited: set[str] = set()
+    selected: set[str] = set()
+    while pending:
+        current, is_root_deck = pending.pop()
+        relative = current.resolve(strict=True).relative_to(package_root).as_posix()
+        if relative in visited:
+            continue
+        visited.add(relative)
+        try:
+            parsed = _parse_cp2k_text(
+                current.read_text(encoding="utf-8"), require_run_type=is_root_deck,
+            )
+        except Exception:
+            continue
+        references = list(parsed.get("includes") or [])
+        references.extend(
+            str(parsed[field]) for field in ("coordinate_file", "basis_file", "potential_file")
+            if parsed.get(field)
+        )
+        for reference in references:
+            candidates = _safe_candidate_reference_paths(package_root, current, str(reference))
+            for candidate in candidates:
+                candidate_relative = candidate.relative_to(package_root).as_posix()
+                selected.add(candidate_relative)
+                if str(reference) in (parsed.get("includes") or ()):
+                    pending.append((candidate, False))
+    return selected
+
 def _strip_cp2k_comment(line: str) -> str:
     quoted = False
     quote = ""
@@ -619,11 +691,24 @@ class UserSuppliedPackage:
                     },
                 }
             except Exception as exc:
-                # Preserve the exact deck even when syntax/dependencies are invalid;
-                # validation below records blockers and never silently permits submit.
+                # Preserve the exact deck and all safe candidate dependency bytes even
+                # when a reference is missing or ambiguous. Candidate discovery never
+                # chooses one candidate; validation must still report the blocker.
+                try:
+                    selected_files.update(_collect_safe_dependency_candidates(root, resolved))
+                    raw_deck = _parse_cp2k_text(resolved.read_text(encoding="utf-8"))
+                    reference_snapshot = {
+                        "includes": list(raw_deck.get("includes") or []),
+                        "coordinate_file": raw_deck.get("coordinate_file"),
+                        "basis_file": raw_deck.get("basis_file"),
+                        "potential_file": raw_deck.get("potential_file"),
+                    }
+                except Exception:
+                    reference_snapshot = {}
                 deck_dependencies[relative] = {
-                    "resolved_dependency_paths": [], "unresolved_references": [f"{type(exc).__name__}: {exc}"],
-                    "references": {},
+                    "resolved_dependency_paths": [],
+                    "unresolved_references": [f"{type(exc).__name__}: {exc}"],
+                    "references": reference_snapshot,
                 }
         entries = []
         for relative in sorted(selected_files):
