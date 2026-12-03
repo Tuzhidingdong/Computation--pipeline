@@ -407,23 +407,53 @@ def _decision_proposal(
 
 
 def _route_for(model_type: str, capability_routes: Mapping[str, Any] | None) -> dict:
-    route: Any = capability_routes.get(model_type) if isinstance(capability_routes, Mapping) else None
-    if route is None and isinstance(capability_routes, Mapping):
-        route = capability_routes.get(str(model_type).casefold().replace("_", " "))
-    if route is None:
-        try:
-            from .plugin_registry import MODEL_PLUGIN_REGISTRY
-            route = MODEL_PLUGIN_REGISTRY.route(model_type)
-        except Exception as exc:
-            return {
-                "status": "IMPLEMENTATION_GAP",
-                "reason": f"Pipeline capability registry unavailable: {type(exc).__name__}: {exc}",
-            }
-    if isinstance(route, str):
-        route = {"status": route}
-    if not isinstance(route, Mapping):
+    supplied: Any = capability_routes.get(model_type) if isinstance(capability_routes, Mapping) else None
+    if supplied is None and isinstance(capability_routes, Mapping):
+        supplied = capability_routes.get(str(model_type).casefold().replace("_", " "))
+    if isinstance(supplied, str):
+        supplied = {"status": supplied}
+    if supplied is not None and not isinstance(supplied, Mapping):
         return {"status": "IMPLEMENTATION_GAP", "reason": "Registered model capability must be a mapping or status token."}
-    return dict(route)
+
+    try:
+        from .plugin_registry import MODEL_PLUGIN_REGISTRY
+        registered = MODEL_PLUGIN_REGISTRY.route(model_type)
+    except Exception as exc:
+        registered = None
+        registry_error = f"{type(exc).__name__}: {exc}"
+    else:
+        registry_error = None
+
+    if supplied is None:
+        if isinstance(registered, Mapping):
+            return dict(registered)
+        return {
+            "status": "IMPLEMENTATION_GAP",
+            "reason": f"Pipeline capability registry unavailable: {registry_error or 'no registered route'}",
+        }
+
+    # A caller may narrow/override route status for a test or deployment, but
+    # a compatible registered route remains the source of its parameter schema,
+    # required inputs, conditional requirements and operation declarations.
+    # Never graft one model family's parameter contract onto another Builder.
+    route = dict(supplied)
+    if isinstance(registered, Mapping) and str(registered.get("status") or "").upper() not in {
+        "UNSUPPORTED", "NOT_SUPPORTED", "NOT_INTEGRATED",
+    }:
+        supplied_plugin = route.get("plugin_id") or route.get("provider_id")
+        registered_plugin = registered.get("plugin_id") or registered.get("provider_id")
+        supplied_operation = route.get("builder_operation_id") or route.get("entrypoint")
+        registered_operation = registered.get("builder_operation_id") or registered.get("entrypoint")
+        same_plugin = not supplied_plugin or not registered_plugin or str(supplied_plugin) == str(registered_plugin)
+        same_operation = (
+            not supplied_operation or not registered_operation
+            or str(supplied_operation).split(" / ") == str(registered_operation).split(" / ")
+        )
+        if same_plugin and same_operation:
+            enriched = dict(registered)
+            enriched.update(route)
+            route = enriched
+    return route
 
 
 def _required_parameter_gaps(
@@ -1068,6 +1098,7 @@ def plan_model_recipe_from_context(
     finite_cluster_parameter_pipeline_result: dict[str, Any] | None = None
     finite_cluster_dag_result: dict[str, Any] | None = None
     finite_cluster_operation_descriptor_ref: dict[str, Any] | None = None
+    finite_cluster_builder_descriptor: Mapping[str, Any] | None = None
     finite_cluster_parameter_source_rows: list[dict[str, Any]] = []
     import_capability = None
     if existing_structure_input:
@@ -1348,6 +1379,21 @@ def plan_model_recipe_from_context(
                 and item.get("operation_id") == "build_finite_metal_cluster"
             ]
             semantic_operation_descriptors = enumerators + scoped_builders
+            if len(scoped_builders) == 1:
+                finite_cluster_builder_descriptor = dict(scoped_builders[0])
+                required_capabilities = [
+                    item for item in required_capabilities
+                    if item.get("model_type") != "FINITE_CLUSTER"
+                ]
+                required_capabilities.append({
+                    "capability_id": str(finite_cluster_builder_descriptor.get("capability_id") or ""),
+                    "capability_version": str(finite_cluster_builder_descriptor.get("capability_version") or ""),
+                    "operation_id": str(finite_cluster_builder_descriptor.get("operation_id") or ""),
+                    "operation_version": str(finite_cluster_builder_descriptor.get("operation_version") or ""),
+                    "provider_id": str(finite_cluster_builder_descriptor.get("provider_id") or ""),
+                    "model_type": "FINITE_CLUSTER",
+                    "route_status": route_status,
+                })
             rejected_capabilities.extend(general_query.get("rejected") or [])
             rejected_capabilities.extend(scope_query.get("rejected") or [])
             if not enumerators:
@@ -1364,6 +1410,14 @@ def plan_model_recipe_from_context(
                     "model_recipe.construction_steps",
                     "No registered Builder capability declares support for the requested composition and construction scope.",
                     "Register or select a Builder whose versioned declaration covers the exact elements, composition, geometry and platform; do not infer site ordering or alter atom counts.",
+                    evidence_refs,
+                ))
+            elif len(scoped_builders) != 1:
+                implementation_gaps.append(evidence_gap(
+                    "MODEL_BUILDER_SCOPE_AMBIGUOUS",
+                    "model_recipe.construction_steps",
+                    "More than one registered Builder descriptor matches the requested construction scope.",
+                    "Resolve the versioned Registry declarations so exactly one Builder contract matches; the Planner will not select by iteration order.",
                     evidence_refs,
                 ))
         except Exception as exc:
@@ -1909,6 +1963,34 @@ def plan_model_recipe_from_context(
             finite_cluster_parameter_pipeline_result
         )
 
+    finite_cluster_capability_ref = None
+    if isinstance(finite_cluster_builder_descriptor, Mapping):
+        capability_fields = (
+            "capability_id", "capability_version", "operation_id",
+            "operation_version", "provider_id",
+        )
+        if all(finite_cluster_builder_descriptor.get(field) for field in capability_fields):
+            finite_cluster_capability_ref = {
+                field: str(finite_cluster_builder_descriptor[field])
+                for field in capability_fields
+            }
+
+    # The direct, legacy FINITE_CLUSTER operation is allowed only when the
+    # existing Registry has returned one exact, scoped Builder descriptor.
+    # When a semantic ComponentPlan/DAG exists, its typed two-step handoff
+    # remains authoritative and this compatibility path is not used.
+    finite_cluster_direct_route_ready = (
+        model_type == "FINITE_CLUSTER"
+        and semantic_context is None
+        and finite_cluster_dag_result is None
+        and finite_cluster_capability_ref is not None
+        and finite_cluster_capability_ref.get("operation_id") == operation
+    )
+    non_parameter_evidence_gaps = [
+        gap for gap in evidence_gaps
+        if not any(gap == missing_gap for missing_gap in missing_parameters)
+    ]
+
     recipe = None
     if model_type is not None and not (len(model_type_options) > 1):
         construction_steps = []
@@ -1929,11 +2011,13 @@ def plan_model_recipe_from_context(
             })
         elif (
             operation and not existing_structure_input and not implementation_gaps
-            and not evidence_gaps and not decision_proposals and not missing_parameters
+            and not non_parameter_evidence_gaps and not decision_proposals
             and route_status in {"SUPPORTED", "AVAILABLE", "READY", "INTEGRATED"}
-            and model_type != "FINITE_CLUSTER"
+            and (
+                model_type != "FINITE_CLUSTER" or finite_cluster_direct_route_ready
+            )
         ):
-            construction_steps.append({
+            step = {
                 "step_id": "construct-model-001",
                 "operation_id": str(operation),
                 "inputs": ["confirmed_high_level_requirements", "source_artifacts_when_required"],
@@ -1944,7 +2028,12 @@ def plan_model_recipe_from_context(
                     for row in parameter_source_rows[name]
                 ],
                 "expected_artifacts": ["candidate_structure", "builder_provenance", "readback_validation"],
-            })
+            }
+            if finite_cluster_direct_route_ready:
+                # Pin the step to the exact registry capability selected for
+                # this source-confirmed element/composition/geometry scope.
+                step["capability_ref"] = deepcopy(finite_cluster_capability_ref)
+            construction_steps.append(step)
         recipe_status = "BLOCKED"
         if model_type == "FINITE_CLUSTER" and isinstance(finite_cluster_dag_result, Mapping) and finite_cluster_dag_result.get("construction_steps"):
             # A component-level planning DAG is useful before candidate selection;
