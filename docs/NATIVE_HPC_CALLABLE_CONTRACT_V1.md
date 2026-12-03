@@ -1,4 +1,13 @@
 # Native HPC Callable Contract v1.0.0
+## External backend CI baselines (checked 2026-12-03)
+
+| Backend | Draft PR | Latest CI-passed baseline | Workflow evidence | Current PR head at check |
+|---|---:|---|---|---|
+| BeiLong_HPC | [#5](https://github.com/Tuzhidingdong/BeiLong_HPC/pull/5) | `813d486e7ec406d456dcb03f79ae01a680f02969` | Run `47020697334` completed successfully | `dbd8b12a51c8fce0ac610c179e39df05d3c132e0`; newer run `47022467081` was queued |
+| UCAS_hpc | [#2](https://github.com/Tuzhidingdong/UCAS_hpc/pull/2) | `a824b4e03d8d4b62b3c2a10529107a9f50e0366d` | Run `47015110584` completed successfully | Same as latest CI-passed baseline |
+
+The BeiLong SHA above is the latest revision confirmed green by CI, not the current PR #5 head. Do not infer that the subsequently advanced head is green until its queued run completes.
+
 
 **Status:** Pipeline's generic adapter now includes native translators for UCAS CLI v1.0 and BeiLong CLI v1.0.0. UCAS [Draft PR #2](https://github.com/Tuzhidingdong/UCAS_hpc/pull/2) remains a read-only first slice: its `prepare`, `submit` and `collect` are blocked and it does not expose `validate_input`. BeiLong [Draft PR #5](https://github.com/Tuzhidingdong/BeiLong_HPC/pull/5) publishes `scripts/bscc_a_interface.py` and the `pipeline-hpc-call/1.0.0` envelope; it supports `capabilities`, `preflight`, `prepare`, `submit`, `status`, `reconcile` and `collect`, but not `validate_input`. Its `submit` additionally requires a local interactive digest confirmation, while its collected output reference is not yet a local file URI that this Pipeline adapter can resolve. Both calculation backends therefore remain disabled. This document is not evidence of a live cluster connection.
 
@@ -33,7 +42,7 @@ The Pipeline client translates each backend's own published process contract; it
 
 ### UCAS
 
-The current UCAS native interface is documented in [UCAS_hpc PR #2](https://github.com/Tuzhidingdong/UCAS_hpc/pull/2). Its invocation is:
+The current UCAS native interface is documented in [UCAS_hpc PR #2](https://github.com/Tuzhidingdong/UCAS_hpc/pull/2) at HEAD `a824b4e03d8d4b62b3c2a10529107a9f50e0366d` (CI run `47015110584` passed). Its invocation is:
 
 ```powershell
 python <installed-UCAS-Skill>\\scripts\\ucas_hpc_cli.py --request <private-json-file>
@@ -45,7 +54,7 @@ The current UCAS `preflight` expects a complete supplied Slurm script, which Pip
 
 ### BeiLong
 
-The exact native contract is now published in [BeiLong_HPC Draft PR #5](https://github.com/Tuzhidingdong/BeiLong_HPC/pull/5), branch `feat/direct-callable-interface-issue-4`, head `9b9a0bd6967f006df1079c72135016ed41cf50e1`. Its documented invocation is:
+The exact native contract is now published in [BeiLong_HPC Draft PR #5](https://github.com/Tuzhidingdong/BeiLong_HPC/pull/5), branch `feat/direct-callable-interface-issue-4`. Its latest CI-passed baseline is `813d486e7ec406d456dcb03f79ae01a680f02969` (run `47020697334`); the PR has since advanced to `dbd8b12a51c8fce0ac610c179e39df05d3c132e0`, whose newer run `47022467081` was queued when checked on 2026-12-03. Its documented invocation is:
 
 ```powershell
 python <installed-project>\.agents\skills\bscc-a-hpc-workflow\scripts\bscc_a_interface.py <operation> --request <private-request.json>
