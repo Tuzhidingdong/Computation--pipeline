@@ -2501,6 +2501,8 @@ def prepare_manifest_model_planning(
     resolver_policy: Mapping[str, Any] | None = None,
     ranking_provider=None,
     scientific_context_store=None,
+    request_mode: str | None = None,
+    workflow_plan_adapter=None,
 ) -> dict:
     """Run Task 1 -> Task 2 and persist the existing seven-object PlanningBundle.
 
@@ -2766,6 +2768,162 @@ def prepare_manifest_model_planning(
                 }
             owner_decisions.append(dict(decision_record))
 
+    normalized_request_mode = (
+        str(request_mode or "").strip().upper() or None
+    )
+    current_profile = None
+    current_profile_path = ""
+    current_profile_sha = "0" * 64
+    canonical_profile_sha = None
+    context_store = scientific_context_store or getattr(pipeline, "scientific_context_store", None)
+    information_gap_loop = None
+    user_answer_context = None
+    user_answer_context_status = "NOT_USED"
+    information_gap_replan_request = None
+
+    if normalized_request_mode is not None:
+        # The unified DOCX route uses the same WorkflowStore/ScientificContextStore
+        # and same verified #289 answer adapter as the text route. No parallel
+        # answer store or Manifest mutation is introduced by a user answer.
+        try:
+            from ..text_intake import _resolve_information_gap_components
+            current_profile, current_profile_path, current_profile_sha = _load_profile(
+                project_id, run_root, profile_path,
+            )
+            canonical_profile_sha = canonical_sha256(current_profile)
+            information_gap_loop, context_store, gap_component_blockers = _resolve_information_gap_components(
+                pipeline, context_store=context_store,
+            )
+        except Exception as exc:
+            return {
+                "status": "BLOCKED_TECHNICAL",
+                "stage": "DOCX_NEXT_STEP_PREFLIGHT",
+                "diagnostics": [{
+                    "code": "DOCX_NEXT_STEP_PREFLIGHT_FAILED",
+                    "error_type": type(exc).__name__,
+                    "message": str(exc),
+                }],
+                "planning_input": planning_input,
+                "no_builder_invoked": True,
+                "no_artifact_registered": True,
+                "workflow_created": False,
+            }
+        if gap_component_blockers:
+            return {
+                "status": "BLOCKED_CAPABILITY",
+                "stage": "DOCX_INFORMATION_GAP_ADAPTER",
+                "diagnostics": deepcopy(gap_component_blockers),
+                "planning_input": planning_input,
+                "planning_input_path": str(run_root / "manifest_planning_input.json"),
+                "planning_input_sha256": canonical_sha256(planning_input),
+                "no_builder_invoked": True,
+                "no_artifact_registered": True,
+                "workflow_created": False,
+            }
+
+        # A previous waiting attempt is the only source of an answer-session ID.
+        # Verify it against the exact same Run, Planning Input, Profile and prior
+        # Planner result before loading USER_ANSWER records.
+        previous_flow_path = run_root / "manifest_model_flow_status.json"
+        if previous_flow_path.exists():
+            if previous_flow_path.is_symlink() or not previous_flow_path.is_file():
+                return {
+                    "status": "BLOCKED_TECHNICAL",
+                    "stage": "DOCX_USER_ANSWER_REPLAN",
+                    "diagnostics": [{
+                        "code": "DOCX_PREVIOUS_FLOW_PROVENANCE_INVALID",
+                        "message": "The previous manifest model-flow status must be a regular Run-local file.",
+                    }],
+                    "planning_input": planning_input,
+                    "no_builder_invoked": True,
+                    "no_artifact_registered": True,
+                    "workflow_created": False,
+                }
+            try:
+                previous_flow = json.loads(previous_flow_path.read_text(encoding="utf-8"))
+                previous_gap = previous_flow.get("information_gap") if isinstance(previous_flow, Mapping) else None
+                previous_session_id = previous_gap.get("session_id") if isinstance(previous_gap, Mapping) else None
+                previous_planner = previous_flow.get("model_recipe_planner_result") if isinstance(previous_flow, Mapping) else None
+                if (
+                    previous_flow.get("project_run_id") != run_id
+                    or not isinstance(previous_planner, Mapping)
+                ):
+                    raise ValueError("previous flow does not belong to this exact Project Run")
+                if previous_session_id:
+                    information_gap_replan_request = information_gap_loop.build_replan_request(
+                        session_id=str(previous_session_id),
+                        planning_input=planning_input,
+                        profile_sha256=canonical_profile_sha,
+                        planner_result=deepcopy(dict(previous_planner)),
+                    )
+                    replan_status = str(information_gap_replan_request.get("status") or "").upper()
+                    if replan_status not in {"READY", "NO_NEW_ANSWERS"}:
+                        return {
+                            "status": "BLOCKED_TECHNICAL",
+                            "stage": "DOCX_USER_ANSWER_REPLAN",
+                            "diagnostics": [{
+                                "code": "DOCX_USER_ANSWER_REPLAN_STALE_OR_BLOCKED",
+                                "message": "The prior clarification session failed exact Run/Manifest/Planner/Profile dependency verification.",
+                                "replan_status": information_gap_replan_request.get("replan_status"),
+                                "reason": information_gap_replan_request.get("reason"),
+                                "stale_answer_record_ids": information_gap_replan_request.get("stale_answer_record_ids", []),
+                            }],
+                            "planning_input": planning_input,
+                            "planning_input_path": str(run_root / "manifest_planning_input.json"),
+                            "planning_input_sha256": canonical_sha256(planning_input),
+                            "information_gap_replan": information_gap_replan_request,
+                            "no_builder_invoked": True,
+                            "no_artifact_registered": True,
+                            "workflow_created": False,
+                        }
+                    if replan_status == "READY":
+                        from .user_answer_context import (
+                            build_user_answer_context_for_run,
+                            validate_user_answer_context,
+                        )
+                        raw_context = build_user_answer_context_for_run(
+                            project_id=project_id,
+                            project_run_id=run_id,
+                            target_id=selected_target_id,
+                            planning_input=planning_input,
+                            planning_input_sha256=canonical_sha256(planning_input),
+                            context_store=context_store,
+                            information_gap_result=information_gap_replan_request,
+                        )
+                        user_answer_context_status = str(raw_context.get("status") or "INVALID").upper()
+                        if user_answer_context_status not in {"READY", "EMPTY", "CONFLICT"}:
+                            return {
+                                "status": "BLOCKED_CAPABILITY" if user_answer_context_status == "UNAVAILABLE" else "BLOCKED_TECHNICAL",
+                                "stage": "DOCX_USER_ANSWER_REPLAN",
+                                "diagnostics": deepcopy(raw_context.get("blockers") or raw_context.get("diagnostics") or []),
+                                "planning_input": planning_input,
+                                "planning_input_path": str(run_root / "manifest_planning_input.json"),
+                                "planning_input_sha256": canonical_sha256(planning_input),
+                                "information_gap_replan": information_gap_replan_request,
+                                "no_builder_invoked": True,
+                                "no_artifact_registered": True,
+                                "workflow_created": False,
+                            }
+                        user_answer_context = validate_user_answer_context(
+                            raw_context, planning_input, target_id=selected_target_id,
+                        )
+            except Exception as exc:
+                return {
+                    "status": "BLOCKED_TECHNICAL",
+                    "stage": "DOCX_USER_ANSWER_REPLAN",
+                    "diagnostics": [{
+                        "code": "DOCX_USER_ANSWER_REPLAN_VALIDATION_FAILED",
+                        "error_type": type(exc).__name__,
+                        "message": str(exc),
+                    }],
+                    "planning_input": planning_input,
+                    "planning_input_path": str(run_root / "manifest_planning_input.json"),
+                    "planning_input_sha256": canonical_sha256(planning_input),
+                    "no_builder_invoked": True,
+                    "no_artifact_registered": True,
+                    "workflow_created": False,
+                }
+
     recipe_planner = _load_required_model_flow_function(
         "pipeline_contracts.scientific_planning.model_recipe_planner",
         "plan_model_recipe_from_context",
@@ -2804,6 +2962,23 @@ def prepare_manifest_model_planning(
         planner_kwargs["target_id"] = selected_target_id
     if "semantic_transport" in planner_parameters or accepts_extra_kwargs:
         planner_kwargs["semantic_transport"] = semantic_transport
+    if user_answer_context is not None:
+        if "user_answer_context" not in planner_parameters and not accepts_extra_kwargs:
+            return {
+                "status": "BLOCKED_CAPABILITY",
+                "stage": "DOCX_USER_ANSWER_REPLAN",
+                "diagnostics": [{
+                    "code": "MODEL_RECIPE_PLANNER_USER_ANSWER_UNSUPPORTED",
+                    "message": "The active ModelRecipe Planner does not accept the separately verified USER_ANSWER context.",
+                }],
+                "planning_input": planning_input,
+                "planning_input_path": str(run_root / "manifest_planning_input.json"),
+                "planning_input_sha256": canonical_sha256(planning_input),
+                "no_builder_invoked": True,
+                "no_artifact_registered": True,
+                "workflow_created": False,
+            }
+        planner_kwargs["user_answer_context"] = deepcopy(user_answer_context)
     optional_candidate_inputs = {
         "fragment_records": fragment_records,
         "candidate_space": candidate_space,
