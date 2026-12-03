@@ -389,6 +389,10 @@ def _install_fake_next_step_policy(monkeypatch):
         BLOCKED_TECHNICAL = "BLOCKED_TECHNICAL"
         BLOCKED_CAPABILITY = "BLOCKED_CAPABILITY"
 
+    class RequestMode(str, Enum):
+        NEXT_STEP = "NEXT_STEP"
+        FULL_WORKFLOW = "FULL_WORKFLOW"
+
     class WorkflowPlan:
         pass
 
@@ -448,7 +452,7 @@ def _install_fake_next_step_policy(monkeypatch):
 
     module = SimpleNamespace(
         DecisionStatus=Status,
-        RequestMode=lambda value: value,
+        RequestMode=RequestMode,
         WorkflowPlan=WorkflowPlan,
         RunStageState=RunStageState,
         NextStepExecutionPolicy=Policy,
