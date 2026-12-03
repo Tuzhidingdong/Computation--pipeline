@@ -1,0 +1,66 @@
+{
+  "issue": 225,
+  "repo": "Tuzhidingdong/Computation--pipeline",
+  "tester_mode": "tester-only, no source/test/deps edits, no merge, no product branch push",
+  "timestamp_utc": "2026-12-03T00:00:00Z",
+  "main_head": {
+    "sha": "4830a892eba939241186960ddfa7cba182880598",
+    "subject": "Merge pull request #319 from Tuzhidingdong/fix/user-supplied-module-uri-exec-path-20261203",
+    "verified": "git fetch origin +refs/heads/main:refs/remotes/origin/main; rev-parse origin/main == SHA; worktree detached at SHA, clean"
+  },
+  "beilong_pr5_head": "f55572e0701a0a943887d172155aa873047b666d",
+  "immutable_package": {
+    "package_id": "usp-ee598f2fbcf4b47cb917",
+    "package_digest": "ee598f2fbcf4b47cb917d3f003fc2381b69c8082a912fb1ad3798c21f20042e0",
+    "cases": [
+      "case-001-253a072e1a5d(M2)",
+      "case-002-cba688e84744(M4)",
+      "case-003-c65e16af1ead(M6)"
+    ],
+    "energy_or_smoke_submitted": false
+  },
+  "validate": {
+    "status": "READY_FOR_USER_CONFIRMATION",
+    "exit_code": 0,
+    "report_digest": "eede3513712f85a1cd04a5c7b3cddfee630a854d36a4074e691edf39114d549e",
+    "all_stages_pass": true
+  },
+  "confirm": {
+    "status": "AUTHORIZED_FOR_EXECUTION",
+    "exit_code": 0,
+    "authorization_id": "usa-bee5e207e2ff4a0f91b3c54cfcf821c2",
+    "authorization_digest": "391acf9a6c52c4b71276d2c8bf18b2219998715dba7ace9057a3c0a72529d281",
+    "package_digest_match": true
+  },
+  "run": {
+    "command": "user-supplied run --authorize-submit (private paths redacted)",
+    "exit_code": 1,
+    "status": "BLOCKED",
+    "workflow_run_id": "wf-1779b79063bf4d1c",
+    "blocker": "NameError: name '_read_structure_custody_json' is not defined",
+    "blocked_at": "case-001-253a072e1a5d-c845ec223916 preflight (PREFLIGHT_BLOCKED/BLOCKED event)",
+    "tasks": [
+      {
+        "task_id": "case-001-253a072e1a5d-c845ec223916",
+        "status": "BLOCKED",
+        "job_id": null,
+        "error": "NameError: name '_read_structure_custody_json' is not defined"
+      },
+      {
+        "task_id": "case-002-cba688e84744-d9d86a0b26da",
+        "status": "PENDING",
+        "job_id": null
+      },
+      {
+        "task_id": "case-003-c65e16af1ead-f565b5b6f268",
+        "status": "PENDING",
+        "job_id": null
+      }
+    ],
+    "jobs_submitted": 0
+  },
+  "cluster_verification": {
+    "squeue_user_count": 0,
+    "sacct_today_count": 0
+  }
+}
