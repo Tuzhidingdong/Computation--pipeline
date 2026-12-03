@@ -4,7 +4,7 @@
 
 The Pipeline-side adapter now calls a configured native local command for the selected backend through the versioned [Native HPC Callable Contract](NATIVE_HPC_CALLABLE_CONTRACT_V1.md).
 
-UCAS has a real native CLI in [UCAS_hpc Draft PR #2](https://github.com/Tuzhidingdong/UCAS_hpc/pull/2), and Pipeline can translate its published v1.0 capabilities request. However, that CLI explicitly blocks `prepare`, `submit`, and `collect`, does not expose `validate_input`, and its current preflight expects a Slurm script that Pipeline must not generate. The CLI is therefore a safe read-only first slice, not a calculation-capable backend. BeiLong's callable entrypoint/schema is still pending in [BeiLong_HPC issue #4](https://github.com/Tuzhidingdong/BeiLong_HPC/issues/4).
+UCAS has a native CLI in [UCAS_hpc Draft PR #2](https://github.com/Tuzhidingdong/UCAS_hpc/pull/2); it is still a safe read-only first slice because `prepare`, `submit`, and `collect` are blocked, `validate_input` is absent, and preflight expects a Slurm script that Pipeline must not generate. BeiLong's native interface is now published in [BeiLong_HPC Draft PR #5](https://github.com/Tuzhidingdong/BeiLong_HPC/pull/5), and Pipeline has a separate translator for its exact v1.0.0 CLI envelope. However, BeiLong still lacks `validate_input`, advertises noninteractive submission as denied and returns opaque output URIs that Pipeline cannot resolve to bytes. Neither backend is calculation-capable through this Pipeline adapter yet.
 
 This branch does **not** claim live BeiLong/UCAS end-to-end calculation connectivity. Keep both backends disabled for calculation execution until their complete native lifecycle is published and accepted. Do not guess a command, invoke OpenCode/Agent as a production intermediary, or fall back to Pipeline-owned SSH/Slurm code.
 
@@ -59,12 +59,12 @@ The local-only config contains:
 - one explicit argv array and timeout for each backend;
 - backend-owned resource-profile IDs.
 
-Example shape (the command arrays are deliberately empty until the backend's real callable is published):
+Example shape (the command arrays are deliberately empty by default; BeiLong protocol is documented but must remain disabled until the missing capabilities and native acceptance are complete):
 
 ~~~json
 {
   "hpc_backends": {
-    "beilong": {"enabled": false, "command": [], "timeout_seconds": 120},
+    "beilong": {"enabled": false, "protocol": "beilong_hpc_cli_v1", "command": [], "timeout_seconds": 120},
     "ucas": {"enabled": false, "command": [], "timeout_seconds": 120}
   },
   "resource_profiles": {
@@ -74,7 +74,7 @@ Example shape (the command arrays are deliberately empty until the backend's rea
 }
 ~~~
 
-Keep `.pipeline/runtime.local.json` git-ignored. Do not put credentials, SSH configs, host aliases, account/QoS, remote paths, Slurm templates, or private cluster directories in Git or in the public plan. Only add the exact command after it is documented and tested in the corresponding backend repository.
+Keep `.pipeline/runtime.local.json` git-ignored. Do not put credentials, SSH configs, host aliases, account/QoS, remote paths, Slurm templates, or private cluster directories in Git or in the public plan. For BeiLong, the exact script and protocol are documented in Draft PR #5, but keep `enabled` false until `validate_input`, safe caller-visible authorization and resolvable collected outputs are implemented and native Windows acceptance passes. For UCAS, keep `enabled` false until its required operations are implemented and accepted. Do not put local connection details in this file.
 
 ## States and safety
 
