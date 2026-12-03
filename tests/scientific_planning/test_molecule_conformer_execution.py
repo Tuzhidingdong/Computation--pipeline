@@ -391,7 +391,7 @@ def test_write_synthetic_end_to_end_execution_transcript_for_ci(tmp_path):
     output_dir = Path(os.environ.get("ISSUE298_DIAGNOSTICS_DIR", "artifacts"))
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / "issue298-execution-transcript.json").write_text(
-        json.dumps(transcript, ensure_ascii=False, sort_keys=True, indent=2) + "\\n",
+        json.dumps(transcript, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
         encoding="utf-8",
     )
     assert transcript["builder_invocation_count"] == 1
