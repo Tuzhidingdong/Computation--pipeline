@@ -3,10 +3,10 @@
 
 | Backend | Draft PR | Current PR head | Exact-head workflow evidence | Status |
 |---|---|---|---|---|
-| BeiLong_HPC | [#5](https://github.com/Tuzhidingdong/BeiLong_HPC/pull/5) | `8920acc228e1bc11c059500ba3aced8e35b686fd` | Run [`47026789164`](https://github.com/Tuzhidingdong/BeiLong_HPC/actions/runs/47026789164) queued | Full callable lifecycle is advertised; exact-head CI and native Windows acceptance are pending |
+| BeiLong_HPC | [#5](https://github.com/Tuzhidingdong/BeiLong_HPC/pull/5) | `f55572e0701a0a943887d172155aa873047b666d` | `windows-powershell` + `python-and-shell`: **2/2 success**; local unit suite: **50 tests OK** | Full callable lifecycle is advertised; native Windows acceptance with the owner's installed Skill/private profile remains a separate pending check |
 | UCAS_hpc | [#2](https://github.com/Tuzhidingdong/UCAS_hpc/pull/2) | `a824b4e03d8d4b62b3c2a10529107a9f50e0366d` | Run [`47015110584`](https://github.com/Tuzhidingdong/UCAS_hpc/actions/runs/47015110584) passed | Read-only first slice; prepare/submit/collect/validate_input remain unavailable |
 
-**Status:** Pipeline's generic adapter includes native translators for UCAS CLI v1.0 and BeiLong CLI v1.0. BeiLong PR #5 now advertises `capabilities`, `preflight`, `validate_input`, `prepare`, `submit`, `status`, `reconcile` and `collect`; its latest head verifies a persisted, digest-bound USER_SUPPLIED authorization record/report for headless submission and returns same-workstation `local_path` plus SHA-256 for collected outputs. The declared local actor identity in that receipt is not cryptographically authenticated, so this is verification of persisted approval evidence and bindings, not a digital signature. The exact-head workflow is still queued and native Windows acceptance with the installed private Skill/profile remains outstanding. UCAS PR #2 is still a read-only first slice. **Both calculation backends remain disabled**; this status is not evidence of a live cluster connection or a completed calculation.
+**Status:** Pipeline's generic adapter includes native translators for UCAS CLI v1.0 and BeiLong CLI v1.0. BeiLong PR #5 now advertises `capabilities`, `preflight`, `validate_input`, `prepare`, `submit`, `status`, `reconcile` and `collect`; its latest head verifies a persisted, digest-bound USER_SUPPLIED authorization record/report for headless submission and returns same-workstation `local_path` plus SHA-256 for collected outputs. The declared local actor identity in that receipt is not cryptographically authenticated, so this is verification of persisted approval evidence and bindings, not a digital signature. The exact-head PR workflows have completed successfully (2/2), and the local unit suite reports 50 tests OK. Native Windows acceptance with the installed private Skill/profile remains outstanding. UCAS PR #2 is still a read-only first slice. **Both calculation backends remain disabled**; this status is not evidence of a live cluster connection or a completed calculation.
 ## Ownership boundary
 
 The production path is:
@@ -50,7 +50,7 @@ The current UCAS `preflight` expects a complete supplied Slurm script, which Pip
 
 ### BeiLong
 
-The native contract is published in [BeiLong_HPC Draft PR #5](https://github.com/Tuzhidingdong/BeiLong_HPC/pull/5), branch `feat/direct-callable-interface-issue-4`. The current head is `8920acc228e1bc11c059500ba3aced8e35b686fd`; its exact-head workflow run [`47026789164`](https://github.com/Tuzhidingdong/BeiLong_HPC/actions/runs/47026789164) was queued when checked on 2026-12-03. Do not report this head as CI-green until that run completes. The PR remains Draft/open/unmerged, and native Windows acceptance with the installed Skill and private local profile is a separate pending check.
+The native contract is published in [BeiLong_HPC Draft PR #5](https://github.com/Tuzhidingdong/BeiLong_HPC/pull/5), branch `feat/direct-callable-interface-issue-4`. The current head is `f55572e0701a0a943887d172155aa873047b666d`. Its `windows-powershell` and `python-and-shell` CI jobs both passed (2/2), and the local unit suite reported 50 tests OK in the 2026-12-03 Issue #225 acceptance report. The PR remains Draft/open/unmerged; native Windows acceptance with the owner's installed Skill and private local profile is still a separate pending check.
 
 Its documented invocation is:
 
@@ -66,7 +66,7 @@ The submit path is now headless but remains fail-closed: it requires the existin
 
 For `collect`, PR #5 retains the opaque `beilong-output:` reference and also returns a same-workstation `local_path`, byte size and SHA-256. The backend verifies that the path is a regular non-symlink file and re-hashes it; Pipeline must independently re-hash the file before Data_analysis Artifact registration. This supersedes the earlier description that BeiLong returned no locally resolvable path.
 
-Keep BeiLong disabled pending exact-head CI success and native Windows acceptance with the user's installed Skill/private profile. The callable lifecycle is now advertised, but documentation/CI and synthetic fixtures do not establish that the user's local configuration is installed, that a live backend is reachable, or that a calculation is authorized and ready. Pipeline does not invoke OpenCode or reproduce the BeiLong workflow.
+Keep BeiLong disabled pending native Windows acceptance with the user's installed Skill/private profile. Exact-head hosted CI is green (2/2), but hosted tests do not prove the local configuration or live backend. The callable lifecycle is now advertised, but documentation/CI and synthetic fixtures do not establish that the user's local configuration is installed, that a live backend is reachable, or that a calculation is authorized and ready. Pipeline does not invoke OpenCode or reproduce the BeiLong workflow.
 
 ## Operations
 
@@ -194,7 +194,7 @@ A collected output entry contains `artifact_id`, `sha256`, `format_id`, `role` a
 }
 ```
 
-Keep both backends disabled. UCAS still lacks the required `validate_input`/`prepare`/submit/collect lifecycle. BeiLong PR #5 now publishes `validate_input`, headless submission gated by verified persisted USER_SUPPLIED authorization evidence, and `collect.local_path` plus SHA-256; however its exact-head CI and native Windows acceptance are still pending. Configure only the exact documented `beilong_hpc_cli_v1` command after local installation, and do not enable either calculation backend or substitute an OpenCode/Agent or SSH command.
+Keep both backends disabled. UCAS still lacks the required `validate_input`/`prepare`/submit/collect lifecycle. BeiLong PR #5 now publishes `validate_input`, headless submission gated by verified persisted USER_SUPPLIED authorization evidence, and `collect.local_path` plus SHA-256; its exact-head hosted CI is green (2/2), while native Windows acceptance with the installed private Skill/profile remains pending. Configure only the exact documented `beilong_hpc_cli_v1` command after local installation, and do not enable either calculation backend or substitute an OpenCode/Agent or SSH command.
 
 ## Acceptance boundary
 
