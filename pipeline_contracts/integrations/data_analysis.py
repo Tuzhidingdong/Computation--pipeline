@@ -176,11 +176,6 @@ class DataAnalysisArtifactAPI:
         """
         if not isinstance(artifact_id, str) or not re.fullmatch(r"ART-[A-F0-9]{16}", artifact_id):
             raise ValueError("unsafe Data_analysis Artifact ID")
-        if self.load_artifact_record_function is not None:
-            value = self.load_artifact_record_function(project_root, artifact_id)
-            if not isinstance(value, Mapping) or value.get("artifact_id") != artifact_id:
-                raise ValueError("Data_analysis Artifact registry record identity mismatch")
-            return dict(value)
         root = Path(project_root).expanduser().resolve(strict=True)
         registry_root = root / "registry"
         artifact_dir = registry_root / "artifacts"
@@ -242,14 +237,14 @@ class DataAnalysisArtifactAPI:
 
     def load_artifact_record(self, project_root: str | Path, artifact_id: str) -> dict[str, Any]:
         """Load an Artifact record through the upstream API when available, then verify it."""
+        record, _ = self._load_artifact_and_path(project_root, artifact_id)
         if self.load_artifact_record_function is not None:
             upstream_record = self.load_artifact_record_function(project_root, artifact_id)
             if not isinstance(upstream_record, Mapping):
                 raise ValueError(f"Data_analysis load_artifact_record returned an invalid record: {artifact_id}")
-            record, _ = self._load_artifact_and_path(project_root, artifact_id)
             if dict(upstream_record) != record:
                 raise ValueError(f"Data_analysis Artifact record changed across public read-back: {artifact_id}")
-            return record
+        return record
         record, _ = self._load_artifact_and_path(project_root, artifact_id)
         return record
 
@@ -265,12 +260,12 @@ class DataAnalysisArtifactAPI:
         verifies the opened descriptor's size/SHA and exposes only a read-only
         binary stream. Newer checkouts delegate to the official context manager.
         """
+        record, resolved = self._load_artifact_and_path(project_root, artifact_id)
         if self.open_artifact_function is not None:
             with self.open_artifact_function(project_root, artifact_id) as stream:
                 yield stream
             return
 
-        record, resolved = self._load_artifact_and_path(project_root, artifact_id)
         flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
         descriptor = os.open(resolved, flags)
         with os.fdopen(descriptor, "rb") as stream:
