@@ -1495,9 +1495,13 @@ def test_incomplete_selected_model_sidecar_blocks_without_second_provider_call(t
         "declared_unknowns": [],
         "unresolved_slots": [],
     }
-    calls = {"transport": 0, "planner": 0}
+    calls = {"discovery": 0, "transport": 0, "planner": 0}
 
     class CountingRegistry(_SyntheticSemanticRegistry):
+        def list_available_candidates(self):
+            calls["discovery"] += 1
+            return super().list_available_candidates()
+
         def create_transport(self, candidate):
             calls["transport"] += 1
             return self.transport
@@ -1526,7 +1530,7 @@ def test_incomplete_selected_model_sidecar_blocks_without_second_provider_call(t
     )
     assert first["status"] == "MODEL_SELECTION_REQUIRED", first.get("blockers")
     assert first["project_run_created"] is True
-    assert calls == {"transport": 0, "planner": 0}
+    assert calls == {"discovery": 1, "transport": 0, "planner": 0}
 
     sidecar = pipeline._run_root(first["project_run_id"]) / "text_intake" / "semantic_model_selection.json"
     sidecar.write_text("{\"interrupted\": true}\n", encoding="utf-8")
@@ -1541,7 +1545,9 @@ def test_incomplete_selected_model_sidecar_blocks_without_second_provider_call(t
     assert any(item["code"] == "SEMANTIC_MODEL_SELECTION_INCOMPLETE" for item in resumed["blockers"])
     assert resumed["project_run_id"] == first["project_run_id"]
     assert resumed["project_run_created"] is False
-    assert calls == {"transport": 0, "planner": 0}
+    # The incomplete sidecar blocks before any second provider discovery,
+    # preventing a new implicit default or another LLM invocation.
+    assert calls == {"discovery": 1, "transport": 0, "planner": 0}
 
 
 def test_information_gap_loop_receives_exact_policy_target_scope():
