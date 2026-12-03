@@ -1623,9 +1623,33 @@ class ProjectPipeline:
         next_step = dict(policy_result) if policy_result is not None else None
         if next_step is not None:
             policy_decision = next_step.get("policy_decision")
-            if isinstance(policy_decision, Mapping):
-                next_step.setdefault("next_step_id", policy_decision.get("next_step_id"))
-                next_step.setdefault("decision_status", policy_decision.get("status"))
+            decision_id = (
+                policy_decision.get("next_step_id")
+                if isinstance(policy_decision, Mapping)
+                else getattr(policy_decision, "next_step_id", None)
+            )
+            decision_status = (
+                policy_decision.get("status")
+                if isinstance(policy_decision, Mapping)
+                else getattr(policy_decision, "status", None)
+            )
+            # The typed policy decision is the canonical source. Preserve older
+            # adapter result shapes as read-only fallbacks, without guessing from
+            # question text or translating Owner/Evidence blockers into inputs.
+            if not decision_id:
+                for key in ("decision", "next_step", "policy"):
+                    nested = next_step.get(key)
+                    if isinstance(nested, Mapping) and nested.get("next_step_id"):
+                        decision_id = nested.get("next_step_id")
+                        break
+                    candidate = getattr(nested, "next_step_id", None)
+                    if candidate:
+                        decision_id = candidate
+                        break
+            if decision_id:
+                next_step.setdefault("next_step_id", decision_id)
+            if decision_status:
+                next_step.setdefault("decision_status", decision_status)
         return {
             "status": planning_flow.get("status", "BLOCKED_TECHNICAL"),
             "project_run_id": project_run_id,
