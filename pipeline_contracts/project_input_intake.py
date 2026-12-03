@@ -1410,16 +1410,24 @@ class ProjectInputIntake:
                 self._verify_artifact_ref(other_ref, api, data_root)
         package_data = receipt.get("user_supplied_package")
         manifest_package = manifest.get("user_supplied_package")
+        if isinstance(package_data, Mapping) != isinstance(manifest_package, Mapping):
+            raise ProjectInputIntakeError("USER_SUPPLIED_PACKAGE_STALE", "receipt and Project manifest disagree about the presence of a USER_SUPPLIED package")
         if isinstance(package_data, Mapping):
             if (
-                not isinstance(manifest_package, Mapping)
-                or package_data.get("package_id") != manifest_package.get("package_id")
+                package_data.get("package_id") != manifest_package.get("package_id")
                 or package_data.get("package_digest") != manifest_package.get("package_digest")
                 or package_data.get("package_relative_path") != manifest_package.get("package_relative_path")
             ):
                 raise ProjectInputIntakeError("USER_SUPPLIED_PACKAGE_STALE", "receipt USER_SUPPLIED package identity differs from the immutable Project manifest")
             relative = Path(str(package_data.get("package_relative_path") or ""))
             package_path = relative if relative.is_absolute() else run_root.joinpath(*PurePosixPath(str(relative)).parts)
+            if package_path.is_symlink() or _has_symlink_component(package_path):
+                raise ProjectInputIntakeError("USER_SUPPLIED_PACKAGE_STALE", "retained USER_SUPPLIED package path traverses a symlink")
+            if not relative.is_absolute():
+                try:
+                    package_path.resolve(strict=True).relative_to(run_root.resolve(strict=True))
+                except (OSError, ValueError) as exc:
+                    raise ProjectInputIntakeError("USER_SUPPLIED_PACKAGE_STALE", "relative package path escapes the Project Run") from exc
             from .user_supplied import UserSuppliedPackage
             package = UserSuppliedPackage(package_path)
             if package.package_digest != package_data.get("package_digest"):
