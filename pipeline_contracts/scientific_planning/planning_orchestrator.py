@@ -2501,6 +2501,7 @@ def prepare_manifest_model_planning(
     resolver_policy: Mapping[str, Any] | None = None,
     ranking_provider=None,
     scientific_context_store=None,
+    information_gap_loop=None,
     request_mode: str | None = None,
     workflow_plan_adapter=None,
 ) -> dict:
@@ -2810,7 +2811,7 @@ def prepare_manifest_model_planning(
             )
             canonical_profile_sha = canonical_sha256(current_profile)
             information_gap_loop, context_store, gap_component_blockers = _resolve_information_gap_components(
-                pipeline, context_store=context_store,
+                pipeline, information_gap_loop=information_gap_loop, context_store=context_store,
             )
         except Exception as exc:
             return {
