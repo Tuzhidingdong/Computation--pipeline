@@ -2781,6 +2781,7 @@ def prepare_manifest_model_planning(
     user_answer_context_status = "NOT_USED"
     information_gap_replan_request = None
     information_gap_replan_summary = None
+    information_gap_planner_result = core_planner_result
 
     if normalized_request_mode is not None:
         # The unified DOCX route uses the same WorkflowStore/ScientificContextStore
@@ -3169,6 +3170,7 @@ def prepare_manifest_model_planning(
                     raise ValueError("NEXT_STEP policy did not return its exact scoped Planner/Input pair")
                 if not isinstance(scoped_profile, Mapping):
                     scoped_profile = {}
+                information_gap_planner_result = deepcopy(dict(scoped_planner))
                 if information_gap_loop is None or context_store is None:
                     raise ValueError("shared InformationGapLoop / ScientificContextStore is unavailable")
                 recipe_for_gap_check = planner_result.get("model_recipe")
@@ -3320,7 +3322,7 @@ def prepare_manifest_model_planning(
         "planning_input_path": str(run_root / "manifest_planning_input.json"),
         "planning_input_sha256": canonical_sha256(planning_input),
         "model_recipe_planner_result": planner_result,
-        "information_gap_planner_result": core_planner_result,
+        "information_gap_planner_result": information_gap_planner_result,
         "owner_decision_requirements": deepcopy(planner_result.get("owner_decision_requirements") or []),
         "model_recipe": dict(recipe) if isinstance(recipe, Mapping) else None,
         "model_recipe_sha256": (
