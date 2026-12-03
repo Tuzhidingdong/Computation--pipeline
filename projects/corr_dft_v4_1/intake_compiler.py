@@ -481,7 +481,7 @@ def _decision_records(
                 not isinstance(raw.get("confirmed_by"), str) or not raw["confirmed_by"].strip()
                 or not isinstance(raw.get("rationale"), str) or not raw["rationale"].strip()
                 or not isinstance(raw.get("evidence_refs"), list) or not raw["evidence_refs"]
-                or "value" not in raw
+                or "value" not in raw or _is_pending(raw.get("value"))
             ):
                 raise V41IntakeCompilationError(
                     f"confirmed decision_records[{index}] requires confirmed_by, rationale and evidence_refs"
@@ -599,7 +599,6 @@ def _resolve_wp1_if_approved(
     }
     if supplied_map != expected_map:
         return manifest
-
     detailed_count = len(expected_ids)
     summary_count = int(profile["tasks"]["WP1"]["summary_fragment_single_point_count"])
     if intake_values.get("tasks.WP1.isolated_fragment_spin_candidate_count") != detailed_count:
