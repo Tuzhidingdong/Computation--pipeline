@@ -198,6 +198,8 @@ def test_real_execute_stages_and_submits_the_registered_input_exactly_once(tmp_p
             self.submit_calls += 1
             self.context["job_reference"] = {"opaque_id": "12345"}
             details = {**self.context, "backend_job_reference": dict(self.context["job_reference"])}
+            if on_submission_intent:
+                on_submission_intent(dict(self.context))
             if on_job_submitted:
                 on_job_submitted("12345", details)
             return JobReference("12345", task["task_id"], "ucas")
