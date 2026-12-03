@@ -163,7 +163,7 @@ class ProjectInputIntake:
         project_profile_resolver=None,
         project_profile_adapter=None,
         context_store=None,
-        next_step_policy=None,
+        workflow_plan_adapter=None,
         information_gap_loop=None,
         user_answer_context_builder=None,
         user_answer_context_validator=None,
@@ -182,7 +182,7 @@ class ProjectInputIntake:
         self.project_profile_resolver = project_profile_resolver
         self.project_profile_adapter = project_profile_adapter
         self.context_store = context_store
-        self.next_step_policy = next_step_policy
+        self.workflow_plan_adapter = workflow_plan_adapter
         self.information_gap_loop = information_gap_loop
         self.user_answer_context_builder = user_answer_context_builder
         self.user_answer_context_validator = user_answer_context_validator
@@ -332,12 +332,12 @@ class ProjectInputIntake:
             )
         return loop
 
-    def _resolve_next_step_policy(self):
-        return self._load_optional_callable(
-            self.next_step_policy,
-            "pipeline_contracts.scientific_planning.next_step_policy",
-            "scope_information_gaps_for_next_step",
-        )
+    def _resolve_workflow_plan_adapter(self):
+        if callable(self.workflow_plan_adapter):
+            return self.workflow_plan_adapter
+        if self.request_mode == "FULL_WORKFLOW":
+            return None
+        return self._default_workflow_plan_adapter
 
     def _resolve_user_answer_builder(self):
         return self._load_optional_callable(
@@ -1439,7 +1439,7 @@ class ProjectInputIntake:
 
     def _frontier_interfaces_available(self) -> bool:
         if any((
-            self.project_profile_resolver, self.next_step_policy, self.information_gap_loop,
+            self.project_profile_resolver, self.workflow_plan_adapter, self.information_gap_loop,
             self.context_store, self.user_answer_context_builder,
             self.user_answer_context_validator,
         )):
@@ -1450,7 +1450,7 @@ class ProjectInputIntake:
             return True
         if self._load_optional_callable(
             None, "pipeline_contracts.scientific_planning.next_step_policy",
-            "scope_information_gaps_for_next_step",
+            "NextStepExecutionPolicy",
         ):
             return True
         if self.context_store is not None and importlib.util.find_spec(
