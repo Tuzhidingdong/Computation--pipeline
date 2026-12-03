@@ -1448,3 +1448,37 @@ def test_selected_model_sidecar_rejects_candidate_run_and_intent_tampering():
             project_run_id="run-a",
             semantic_intent=changed_intent,
         )
+
+def test_cli_semantic_provider_registry_factory_uses_existing_registry_contract(monkeypatch):
+    from pipeline_contracts import cli
+    from pipeline_contracts import text_intake
+
+    class Registry:
+        def list_available_candidates(self):
+            return [{
+                "provider_id": "synthetic-provider",
+                "model_id": "synthetic-model",
+                "display_name": "Synthetic Model",
+                "capabilities": ["text", "json_schema"],
+                "credential_profile_ref": "test:synthetic",
+            }]
+
+        def create_transport(self, _candidate):
+            return lambda _request: {"ok": True}
+
+    registry = Registry()
+    seen = []
+    monkeypatch.setattr(text_intake, "load_callable_spec", lambda spec: (seen.append(spec) or (lambda: registry)))
+    assert cli._load_semantic_provider_registry("existing_registry:build") is registry
+    assert seen == ["existing_registry:build"]
+
+
+def test_cli_semantic_provider_registry_factory_rejects_non_registry_result(monkeypatch):
+    from pipeline_contracts import cli
+    from pipeline_contracts import text_intake
+
+    monkeypatch.setattr(text_intake, "load_callable_spec", lambda _spec: (lambda: object()))
+    with pytest.raises(TypeError, match="list_available_candidates"):
+        cli._load_semantic_provider_registry("bad_registry:build")
+
+

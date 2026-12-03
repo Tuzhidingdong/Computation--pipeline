@@ -4,7 +4,7 @@
 ## Public entry points
 
 - Python API: `ProjectPipeline.start_text(...)` and `ProjectPipeline.resume_text(project_run_id, ...)`.
-- CLI: `project start-text --text ...` (or `--text-file`) and `project resume-text <project_run_id>`. Both accept optional `--project-root`, `--workflow-plan-adapter module:function`, `--request-mode NEXT_STEP|FULL_WORKFLOW`, and `--selected-model-candidate-id`. The selected candidate ID is supplied on same-Run resume after a `MODEL_SELECTION_REQUIRED` result. Default `NEXT_STEP` uses the built-in two-stage ModelRecipe-definition / Builder-parameter plan; the adapter is required for a caller-owned complete graph or explicit `FULL_WORKFLOW`.
+- CLI: `project start-text --text ...` (or `--text-file`) and `project resume-text <project_run_id>`. Both accept optional `--project-root`, `--semantic-provider-registry module:function` (a zero-argument factory returning an existing Provider Registry), `--workflow-plan-adapter module:function`, `--request-mode NEXT_STEP|FULL_WORKFLOW`, and `--selected-model-candidate-id`. The selected candidate ID is supplied on same-Run resume after a `MODEL_SELECTION_REQUIRED` result. Without an injected Registry, the selector uses its existing configured HTTPS environment adapter. Default `NEXT_STEP` uses the built-in two-stage ModelRecipe-definition / Builder-parameter plan; the adapter is required for a caller-owned complete graph or explicit `FULL_WORKFLOW`.
 - The command stores the exact UTF-8 prompt under the Project Run and pins byte length, SHA-256, user-supplied identity label, timestamp, Project/Run scope and stable source URI in `user_request_provenance`.
 
 ## Semantic and planning boundary
