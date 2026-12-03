@@ -959,7 +959,7 @@ class RealCP2KWorkflowAdapter:
                 terminal_state = str(record.scheduler_state or scheduler_state).upper()
                 if terminal_state == "CANCELLED":
                     outcome_status = "CANCELLED"
-                elif terminal_state in {"FAILED", "TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL"}:
+                elif terminal_state in {"FAILED", "TIMEOUT", "OUT_OF_MEMORY"}:
                     outcome_status = "FAILED_PERMANENT"
                 else:
                     outcome_status = "FAILED_INFRASTRUCTURE"
