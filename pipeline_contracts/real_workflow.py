@@ -1280,7 +1280,7 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
             raise RealWorkflowUnavailable("USER_SUPPLIED structure/deck paths differ from the immutable package")
         structure_path = package.package_path.joinpath(*Path(structure_rel).parts).resolve(strict=True)
         deck_path = package.package_path.joinpath(*Path(deck_rel).parts).resolve(strict=True)
-        if sha256_file(structure_path) != value.get("structure_sha256") or sha256_file(deck_path) != value.get("deck_sha256"):
+        if _sha(structure_path) != value.get("structure_sha256") or _sha(deck_path) != value.get("deck_sha256"):
             raise RealWorkflowUnavailable("USER_SUPPLIED structure or deck bytes changed after confirmation")
         if (
             str(value.get("structure_target_id") or "") != str(report.get("structure_target_id") or "")
@@ -1407,6 +1407,7 @@ class UserSuppliedRealCP2KWorkflowAdapter(RealCP2KWorkflowAdapter):
         self._user_supplied_package = package
         return {
             "package": package, "report": report, "authorization": authorization,
+            "authorization_path": Path(authorization_path),
             "structure_path": Path(structure_path), "deck_path": Path(deck_path),
             "structure_ref": structure_ref, "deck_ref": deck_ref,
             "structure_artifact_path": Path(structure_artifact_path),
