@@ -1743,7 +1743,11 @@ def _process_text_run(
     }
     _persist_attempt(run_root, attempt)
     status = "BLOCKED" if blockers else str(attempt["model_recipe_planner_status"] or "PLANNABLE_ONLY")
-    if not blockers and isinstance(model_selection_result, Mapping):
+    if (
+        not blockers
+        and isinstance(model_selection_result, Mapping)
+        and str(model_selection_result.get("status") or "").upper() == "MODEL_SELECTION_REQUIRED"
+    ):
         status = "MODEL_SELECTION_REQUIRED"
     if not blockers and isinstance(information_gap_policy_result, Mapping):
         status = str(information_gap_policy_result.get("status") or status)
