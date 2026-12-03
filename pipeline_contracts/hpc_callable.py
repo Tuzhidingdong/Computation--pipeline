@@ -867,7 +867,9 @@ class BackendCallableHpcAdapter:
             "collect", invocation_id=context["invocation_id"],
             idempotency_key=context["idempotency_key"],
             pipeline_reference=context["pipeline_reference"],
+            package=context["package"],
             package_sha256=context["package"]["package_sha256"],
+            prepared_reference=context.get("prepared_reference"),
             backend_job_reference=context.get("job_reference") or {"opaque_id": job_reference.job_id},
         )
         outputs = {str(item.get("role")): item for item in response.outputs}
