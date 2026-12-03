@@ -1562,11 +1562,19 @@ class ProjectInputIntake:
         replan: bool = True,
     ) -> dict[str, Any]:
         run_id = str(project_run_id)
-        self.lifecycle.run_info(run_id)
+        run_info = self.lifecycle.run_info(run_id)
         run_root = self._run_root(run_id)
         receipt = _read_json(run_root / "source_intake_receipt.json", "Source Intake receipt")
         if receipt.get("status") != "COMPLETED":
             raise ProjectInputIntakeError("SOURCE_INTAKE_INCOMPLETE", "Project Run has no completed intake receipt")
+        if (
+            str(receipt.get("project_run_id") or "") != run_id
+            or str(receipt.get("project_id") or "") != str(run_info.get("project_id") or "")
+        ):
+            raise ProjectInputIntakeError(
+                "SOURCE_INTAKE_RECEIPT_SCOPE_MISMATCH",
+                "Source Intake receipt Project/Run identity differs from the existing ProjectLifecycle Run.",
+            )
         data_root = self._data_analysis_root(data_analysis_api, data_analysis_project_root)
         custody_root = self.structure_custody_root or (run_root / "structure_custody")
         self._verify_completed_receipt(receipt, data_analysis_api, data_root, custody_root, run_root)
