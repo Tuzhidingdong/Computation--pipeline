@@ -25,9 +25,62 @@ from .plan_compiler.compiler import (
 )
 from .project_lifecycle import ProjectLifecycle
 from .workflow import ExecutionResult, MockCP2KWorkflowAdapter, WorkflowController, WorkflowStore
-from projects.corr_dft_v4_1.model_plugin.pipeline import (
-    generate_validate_review, approve_candidate,
-)
+from .project_adapters import get_project_adapter, PROJECT_ADAPTER_API_VERSION
+
+class _VerifiedDataAnalysisReadBackAPI:
+    """Normalize the #303 canonical read-back facade for legacy #291/#297/#292 contracts."""
+
+    def __init__(self, provider_api):
+        self._provider_api = provider_api
+
+    def __getattr__(self, name):
+        return getattr(self._provider_api, name)
+
+    def _read_back(self, project_root, artifact_id):
+        from .data_analysis_artifact_readback import read_data_analysis_artifact
+
+        return read_data_analysis_artifact(
+            artifact_id, project_root=project_root, api=self._provider_api,
+        )
+
+    def load_artifact_record(self, project_root, artifact_id):
+        return dict(self._read_back(project_root, artifact_id).canonical_record)
+
+    def read_artifact_record(self, project_root, artifact_id):
+        return self.load_artifact_record(project_root, artifact_id)
+
+    def resolve_artifact_path(self, project_root, artifact_id):
+        return self._read_back(project_root, artifact_id).resolved_path
+
+    def open_artifact(self, project_root, artifact_id):
+        return self._read_back(project_root, artifact_id).open_bytes()
+
+
+def _verified_data_analysis_api(api=None):
+    """Load and preflight the official API; no local registry or path fallback."""
+    if isinstance(api, _VerifiedDataAnalysisReadBackAPI):
+        return api
+    if api is None:
+        from .real_adapters import load_data_analysis_api
+        api = load_data_analysis_api()
+    record_reader = getattr(api, "read_artifact_record", None)
+    if not callable(record_reader):
+        record_reader = getattr(api, "load_artifact_record", None)
+    missing = []
+    for name, callback in (
+        ("register_inputs", getattr(api, "register_inputs", None)),
+        ("load_artifact_record/read_artifact_record", record_reader),
+        ("resolve_artifact_path", getattr(api, "resolve_artifact_path", None)),
+        ("open_artifact", getattr(api, "open_artifact", None)),
+    ):
+        if not callable(callback):
+            missing.append(name)
+    if missing:
+        from .data_analysis_artifact_readback import DataAnalysisArtifactCapabilityError
+        raise DataAnalysisArtifactCapabilityError(tuple(missing))
+    return _VerifiedDataAnalysisReadBackAPI(api)
+
+
 
 
 def _canonical_run_relative_path(value: str | Path, *, run_root: str | Path) -> str:
@@ -68,6 +121,74 @@ def _canonical_run_relative_path(value: str | Path, *, run_root: str | Path) -> 
 
 def _sha256(path: str | Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _resolve_canonical_structure_object_ref(
+    data_analysis_api,
+    project_root: str | Path,
+    object_ref: Mapping[str, Any],
+    expected_sha256: str,
+    *,
+    candidate_id: str,
+) -> tuple[dict[str, Any], dict[str, Any], Path]:
+    """Resolve and independently read back one exact four-field DataAnalysisArtifact ObjectRef."""
+    required_fields = {"object_type", "object_id", "schema_version", "sha256"}
+    if not isinstance(object_ref, Mapping) or set(object_ref) != required_fields:
+        raise ValueError(
+            f"{candidate_id}: Builder handoff must contain the exact canonical four-field ObjectRef"
+        )
+    ref = dict(object_ref)
+    artifact_id = ref.get("object_id")
+    artifact_sha = str(ref.get("sha256") or "").lower()
+    expected_sha = str(expected_sha256 or "").lower()
+    if (
+        ref.get("object_type") != "DataAnalysisArtifact"
+        or not isinstance(artifact_id, str) or not artifact_id.strip()
+        or not isinstance(ref.get("schema_version"), str) or not ref["schema_version"].strip()
+        or not re.fullmatch(r"[0-9a-f]{64}", artifact_sha)
+        or artifact_sha != expected_sha
+    ):
+        raise ValueError(
+            f"{candidate_id}: canonical ObjectRef identity/schema/SHA does not bind the exact structure bytes"
+        )
+    read_record = getattr(data_analysis_api, "read_artifact_record", None)
+    resolve_path = getattr(data_analysis_api, "resolve_artifact_path", None)
+    if not callable(read_record) or not callable(resolve_path):
+        raise RuntimeError(
+            "Data_analysis read_artifact_record and resolve_artifact_path are required for canonical ObjectRef read-back"
+        )
+    root = Path(project_root).expanduser().resolve(strict=True)
+    record = read_record(str(root), artifact_id)
+    if not isinstance(record, Mapping):
+        raise TypeError(f"{candidate_id}: Data_analysis Artifact read-back is not a mapping")
+    record = dict(record)
+    size_bytes = record.get("size_bytes")
+    if (
+        record.get("artifact_id") != artifact_id
+        or record.get("schema_version") != ref["schema_version"]
+        or str(record.get("sha256") or "").lower() != artifact_sha
+        or isinstance(size_bytes, bool) or not isinstance(size_bytes, int) or size_bytes < 0
+    ):
+        raise ValueError(
+            f"{candidate_id}: Data_analysis registry record differs from the canonical ObjectRef ID/schema/SHA/size"
+        )
+    raw_path = Path(resolve_path(str(root), artifact_id)).expanduser()
+    if raw_path.is_symlink():
+        raise ValueError(f"{candidate_id}: Data_analysis resolver returned a symlink")
+    resolved = raw_path.resolve(strict=True)
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise ValueError(f"{candidate_id}: Data_analysis resolver escaped its project workspace") from exc
+    if (
+        not resolved.is_file()
+        or resolved.stat().st_size != size_bytes
+        or _sha256(resolved).lower() != artifact_sha
+    ):
+        raise ValueError(
+            f"{candidate_id}: independently resolved Data_analysis bytes/size do not match the canonical ObjectRef"
+        )
+    return ref, record, resolved
 
 
 def _retained_manifest_source(
@@ -114,6 +235,15 @@ def _retained_manifest_source(
         expected_sha = str(source_document.get("sha256") or "").lower()
         source_value = ingest_outputs.get("source_docx")
         label = "Frozen DOCX"
+    elif source_type == "user_statement":
+        expected_sha = str(source_document.get("sha256") or "").lower()
+        source_value = ingest_outputs.get("source_user_text")
+        label = "User text statement"
+        if source_document.get("source_type") != "user_statement":
+            raise ValueError("Manifest.source_document.source_type must be user_statement")
+        provenance = manifest.get("user_request_provenance")
+        if not isinstance(provenance, Mapping) or str(provenance.get("content_sha256") or "").lower() != expected_sha:
+            raise ValueError("user-request provenance digest does not match the retained source SHA-256")
     else:
         raise ValueError(f"unsupported retained Project Run source_type: {source_type}")
 
@@ -1134,6 +1264,7 @@ def _legacy_docx_review_is_complete(
 class ProjectPipeline:
     """Persistent end-to-end orchestration using one WorkflowStore database."""
     def __init__(self, state_db: str | Path, output_root: str | Path):
+        self.state_db_path = state_db
         self.store = WorkflowStore(state_db)
         self.lifecycle = ProjectLifecycle(self.store)
         self.output_root = Path(output_root).expanduser().resolve()
@@ -1149,22 +1280,1209 @@ class ProjectPipeline:
         path = self._run_root(run_id) / "source_lineage.json"
         return _load_json(path) if path.is_file() else None
 
-    def start_docx(self, docx_path: str | Path, *, project_id: str,
-                   compiler: str = "generic", plan_version: str | None = None) -> dict:
+    def _project_adapter_reference(self, run_id: str) -> tuple[str, str | None]:
+        """Resolve the adapter identity pinned by this Run; never infer a project fallback."""
+        manifest = self.lifecycle.manifest(run_id)
+        run_info = self.lifecycle.run_info(run_id)
+        ingest = self.lifecycle.stage(run_id, "DOCX_INGEST").get("outputs") or {}
+        project = manifest.get("project") if isinstance(manifest.get("project"), Mapping) else {}
+        overlay = manifest.get("profile_overlay") if isinstance(manifest.get("profile_overlay"), Mapping) else {}
+        profile_values = overlay.get("values") if isinstance(overlay.get("values"), Mapping) else {}
+        profile_adapter = profile_values.get("project_adapter") if isinstance(profile_values.get("project_adapter"), Mapping) else {}
+        project_adapter = project.get("project_adapter") if isinstance(project.get("project_adapter"), Mapping) else {}
+
+        adapter_ids = [
+            value for value in (
+                ingest.get("project_adapter_id"),
+                project.get("project_adapter_id"),
+                project_adapter.get("id"),
+                profile_adapter.get("id"),
+            )
+            if isinstance(value, str) and value.strip() and value.strip().lower() != "generic"
+        ]
+        unique_ids = set(adapter_ids)
+        if len(unique_ids) > 1:
+            raise RuntimeError(
+                f"Project Run {run_id} contains conflicting ProjectAdapter identities: {sorted(unique_ids)}"
+            )
+        adapter_id = next(iter(unique_ids), "")
+        versions = [
+            value for value in (
+                ingest.get("project_adapter_version"),
+                project.get("project_adapter_version"),
+                project_adapter.get("version"),
+                profile_adapter.get("version"),
+            )
+            if isinstance(value, str) and value.strip()
+        ]
+        unique_versions = set(versions)
+        if len(unique_versions) > 1:
+            raise RuntimeError(
+                f"Project Run {run_id} contains conflicting ProjectAdapter versions: {sorted(unique_versions)}"
+            )
+        expected_version = next(iter(unique_versions), None)
+        if not adapter_id:
+            raise RuntimeError(
+                f"Project Run {run_id} ({run_info.get('project_id')}) does not declare a ProjectAdapter; "
+                "project-specific stages are blocked rather than routed to a default adapter"
+            )
+        if not expected_version:
+            raise RuntimeError(
+                f"Project Run {run_id} declares ProjectAdapter {adapter_id!r} without a pinned implementation version"
+            )
+        declared_api_versions = [
+            value for value in (
+                ingest.get("project_adapter_api_version"),
+                project_adapter.get("api_version"),
+                profile_adapter.get("api_version"),
+            )
+            if isinstance(value, str) and value.strip()
+        ]
+        if not declared_api_versions or any(
+            value != PROJECT_ADAPTER_API_VERSION for value in declared_api_versions
+        ):
+            raise RuntimeError(
+                f"Project Run {run_id} does not pin a compatible ProjectAdapter API version: "
+                f"{declared_api_versions}; core requires {PROJECT_ADAPTER_API_VERSION}"
+            )
+        return adapter_id, expected_version
+
+    def _project_adapter_for_run(self, run_id: str, *, required_capabilities=()):
+        adapter_id, expected_version = self._project_adapter_reference(run_id)
+        return get_project_adapter(
+            adapter_id,
+            required_capabilities=required_capabilities,
+            expected_version=expected_version,
+        )
+
+    def start_docx(
+        self,
+        docx_path: str | Path,
+        *,
+        project_id: str,
+        compiler: str = "generic",
+        plan_version: str | None = None,
+        project_adapter_id: str | None = None,
+    ) -> dict:
         source = Path(docx_path).expanduser().resolve(strict=True)
-        if compiler == "corr_dft_v4_1":
-            from projects.corr_dft_v4_1.plan_compiler import compile_v41_docx
-            compilation = compile_v41_docx(source, plan_version=plan_version)
-        elif compiler == "generic":
+        if compiler == "generic":
             from .plan_compiler.compiler import compile_docx
             compilation = compile_docx(source, project_id=project_id, plan_version=plan_version)
         else:
-            raise ValueError("compiler must be generic or corr_dft_v4_1")
-        return self.start_from_compilation(source, project_id=project_id,
-                                           compilation=compilation, compiler=compiler)
+            adapter = get_project_adapter(
+                compiler, required_capabilities=("document_compiler",),
+            )
+            compilation = adapter.compile_document(source, plan_version=plan_version)
+        return self.start_from_compilation(
+            source,
+            project_id=project_id,
+            compilation=compilation,
+            compiler=compiler,
+            project_adapter_id=project_adapter_id,
+        )
 
-    def start_from_compilation(self, source_path: str | Path, *, project_id: str,
-                               compilation: CompilationResult, compiler: str) -> dict:
+
+    def start_text(
+        self, text: str, *, project_id: str, submitted_by: str | None = None,
+        profile_path: str | Path | None = None, profile_resolver=None,
+        project_profile_adapter=None, project_root: str | Path | None = None,
+        information_gap_loop=None, workflow_plan_adapter=None,
+        request_mode="NEXT_STEP", context_store=None, semantic_transport=None,
+        provider_registry=None, selected_model_candidate_id=None, model_catalog_path=None, planner=None,
+    ) -> dict:
+        """Create one persistent Project Run from exact user-supplied UTF-8 text."""
+        from .text_intake import start_text_project_run
+        return start_text_project_run(
+            self, text, project_id=project_id, submitted_by=submitted_by,
+            explicit_profile_path=profile_path, profile_resolver=profile_resolver,
+            project_profile_adapter=project_profile_adapter, project_root=project_root,
+            information_gap_loop=information_gap_loop,
+            workflow_plan_adapter=workflow_plan_adapter,
+            request_mode=request_mode, context_store=context_store, semantic_transport=semantic_transport,
+            provider_registry=provider_registry, selected_model_candidate_id=selected_model_candidate_id,
+            model_catalog_path=model_catalog_path, planner=planner,
+        )
+
+    def resume_text(
+        self, run_id: str, *, profile_path: str | Path | None = None,
+        profile_resolver=None, project_profile_adapter=None,
+        project_root: str | Path | None = None,
+        information_gap_loop=None, workflow_plan_adapter=None,
+        request_mode="NEXT_STEP", context_store=None, semantic_transport=None, provider_registry=None,
+        selected_model_candidate_id=None, model_catalog_path=None, planner=None,
+    ) -> dict:
+        """Resume text-originated planning in the same immutable Project Run."""
+        from .text_intake import resume_text_project_run
+        return resume_text_project_run(
+            self, run_id, explicit_profile_path=profile_path,
+            profile_resolver=profile_resolver,
+            project_profile_adapter=project_profile_adapter, project_root=project_root,
+            information_gap_loop=information_gap_loop,
+            workflow_plan_adapter=workflow_plan_adapter,
+            request_mode=request_mode, context_store=context_store, semantic_transport=semantic_transport,
+            provider_registry=provider_registry, selected_model_candidate_id=selected_model_candidate_id,
+            model_catalog_path=model_catalog_path, planner=planner,
+        )
+
+
+    def _docx_next_step_decision(self, project_run_id: str, *, request_mode: str = "NEXT_STEP") -> dict:
+        """Evaluate the DOCX lifecycle frontier without treating Owner approval as USER_ANSWER.
+
+        The current DOCX lifecycle has a formal Manifest evidence-review gate followed
+        by Manifest/ModelRecipe planning. This adapter exposes those real stages to
+        the shared #284 policy. It deliberately does not invent a complete
+        FULL_WORKFLOW graph or dispatch ModelRecipe/Builder work without its owning
+        execution integration.
+        """
+        from .scientific_planning.next_step_policy import (
+            BlockerKind, CapabilityReadiness, ExecutionBlocker,
+            NextStepExecutionPolicy, RequestMode, RunStageState,
+            WorkflowPlan, WorkflowStep,
+        )
+
+        mode = str(request_mode or "NEXT_STEP").strip().upper()
+        if mode != RequestMode.NEXT_STEP.value:
+            return {
+                "schema": "pipeline.docx_next_step_decision",
+                "schema_version": "1.0.0",
+                "request_mode": mode,
+                "status": "BLOCKED_CAPABILITY",
+                "next_step_id": None,
+                "blocking_reasons": [{
+                    "code": "DOCX_FULL_WORKFLOW_PLAN_REQUIRED",
+                    "kind": BlockerKind.SOFTWARE_CAPABILITY.value,
+                    "message": (
+                        "DOCX FULL_WORKFLOW requires a Project-owned complete WorkflowPlan; "
+                        "the DOCX lifecycle stages alone are not a complete scientific workflow."
+                    ),
+                    "step_id": None,
+                    "field_paths": [],
+                    "source_refs": [],
+                }],
+                "user_question": None,
+                "user_answer_supported": False,
+                "recommended_action": "Provide the complete Project-owned WorkflowPlan adapter; no future-stage inputs were guessed.",
+            }
+
+        stages = {item["stage"]: item for item in self.lifecycle.stages(project_run_id)}
+        compile_stage = stages.get("PLAN_COMPILE") or {}
+        review_stage = stages.get("EVIDENCE_REVIEW") or {}
+        compile_status = str(compile_stage.get("status") or "PENDING").upper()
+        review_status = str(review_stage.get("status") or "PENDING").upper()
+
+        global_blockers = []
+        if compile_status != "COMPLETED":
+            compile_outputs = compile_stage.get("outputs") or {}
+            diagnostics = compile_outputs.get("blocking_diagnostics") or []
+            global_blockers.append(ExecutionBlocker(
+                "DOCX_PLAN_COMPILE_NOT_COMPLETE",
+                BlockerKind.TECHNICAL_PROVENANCE,
+                "The retained DOCX has not passed PLAN_COMPILE; evidence review and scientific planning cannot advance.",
+                source_refs=tuple(diagnostics),
+            ))
+
+        review_blockers = ()
+        if compile_status == "COMPLETED" and review_status != "COMPLETED":
+            review_blockers = (ExecutionBlocker(
+                "OWNER_AUTHORIZATION_REQUIRED",
+                BlockerKind.OWNER_AUTHORIZATION,
+                "Review the retained Manifest and explicitly confirm the relevant source evidence. "
+                "This is a formal Owner action, not an ordinary USER_ANSWER clarification.",
+                field_paths=("manifest.evidence",),
+                source_refs=tuple(
+                    item.get("evidence_id")
+                    for item in (self.lifecycle.manifest(project_run_id).get("evidence") or [])
+                    if isinstance(item, Mapping) and item.get("evidence_id")
+                ),
+            ),)
+
+        workflow = WorkflowPlan(
+            steps=(
+                WorkflowStep(
+                    "manifest-evidence-review", 1,
+                    capability=CapabilityReadiness("pipeline.project_manifest_review", "1.0.0"),
+                    execution_blockers=review_blockers,
+                ),
+                WorkflowStep(
+                    "manifest-model-recipe-planning", 2,
+                    dependencies=("manifest-evidence-review",),
+                    capability=CapabilityReadiness(
+                        "pipeline.scientific_planning.prepare_manifest_model_planning",
+                        "1.0.0",
+                        registered=True,
+                        available=False,
+                    ),
+                    execution_blockers=(ExecutionBlocker(
+                        "DOCX_MODEL_RECIPE_DISPATCH_NOT_WIRED",
+                        BlockerKind.SOFTWARE_CAPABILITY,
+                        "The Run is past evidence review, but the unified DOCX route has no safe "
+                        "dispatch adapter for the Manifest ModelRecipe/InformationGap stage yet.",
+                    ),),
+                ),
+            ),
+            goal_step_ids=("manifest-model-recipe-planning",),
+        )
+        completed = ("manifest-evidence-review",) if review_status == "COMPLETED" else ()
+        state = RunStageState(
+            project_id=str(self.lifecycle.run_info(project_run_id).get("project_id") or ""),
+            project_run_id=project_run_id,
+            completed_step_ids=completed,
+            global_blockers=tuple(global_blockers),
+        )
+        decision = NextStepExecutionPolicy().evaluate(workflow, state, RequestMode.NEXT_STEP)
+        blockers = [{
+            "code": item.code,
+            "kind": item.kind.value,
+            "message": item.message,
+            "step_id": item.step_id,
+            "field_paths": list(item.field_paths),
+            "source_refs": list(item.source_refs),
+        } for item in decision.blockers]
+        if decision.next_step_id == "manifest-evidence-review":
+            action = (
+                "Run the existing Manifest review and explicit evidence-confirmation operation "
+                "(project review, then project confirm). Do not store the confirmation as USER_ANSWER."
+            )
+        elif decision.next_step_id == "manifest-model-recipe-planning":
+            action = (
+                "The evidence-review gate is complete. The remaining blocker is the DOCX "
+                "ModelRecipe/InformationGap dispatch seam; no Builder, calculation or HPC job was started."
+            )
+        else:
+            action = "Inspect the returned lifecycle blockers; no stage was dispatched."
+        return {
+            "schema": "pipeline.docx_next_step_decision",
+            "schema_version": "1.0.0",
+            "request_mode": mode,
+            "status": decision.status.value,
+            "decision_sha256": decision.decision_sha256,
+            "next_step_id": decision.next_step_id,
+            "capability": {
+                "identity": decision.capability_identity,
+                "version": decision.capability_version,
+            } if decision.capability_identity else None,
+            "required_field_paths": list(decision.required_field_paths),
+            "missing_external_field_paths": list(decision.missing_external_field_paths),
+            "deferred_field_paths": list(decision.deferred_field_paths),
+            "blocking_reasons": blockers,
+            "user_question": None,
+            "user_answer_supported": False,
+            "recommended_action": action,
+        }
+
+    def start_input(
+        self,
+        mode: str,
+        *,
+        project_id: str,
+        source_path: str | Path | None = None,
+        text: str | None = None,
+        structure_path: str | Path | None = None,
+        source_root: str | Path | None = None,
+        structure_file: str | Path | None = None,
+        input_files: Sequence[str | Path] | None = None,
+        artifact_id: str | None = None,
+        result_file: str | Path | None = None,
+        expected_sha256: str | None = None,
+        format_id: str | None = None,
+        source_type: str = "computational_output",
+        data_analysis_api=None,
+        data_analysis_project_root: str | Path | None = None,
+        target_id: str | None = None,
+        imported_by: str | None = None,
+        request_mode: str = "NEXT_STEP",
+        profile_path: str | Path | None = None,
+        profile_resolver=None,
+        project_profile_adapter=None,
+        project_root: str | Path | None = None,
+        information_gap_loop=None,
+        workflow_plan_adapter=None,
+        context_store=None,
+        semantic_transport=None,
+        provider_registry=None,
+        selected_model_candidate_id=None,
+        model_catalog_path=None,
+        planner=None,
+        model_config: Mapping[str, Any] | None = None,
+        builder_evidence_resolver=None,
+        builder_artifact_registrar=None,
+        builder_capability_registry=None,
+        builder_operation_registry=None,
+        builder_validator=None,
+    ) -> dict:
+        """Route one explicitly-declared input mode through its owning intake contract.
+
+        The router does not infer a scientific input type from a filename. Result
+        and structure intake retain their own official Artifact/API boundaries.
+        """
+        selected_mode = str(mode or "").strip().upper().replace("-", "_")
+        if selected_mode not in {
+            "DOCX", "TEXT", "STRUCTURE_ONLY", "STRUCTURE_AND_INPUTS", "RESULT_FILE",
+        }:
+            return {
+                "status": "BLOCKED_INPUT",
+                "project_id": project_id,
+                "input_mode": selected_mode or None,
+                "blockers": [{
+                    "code": "PROJECT_INPUT_MODE_UNSUPPORTED",
+                    "message": "mode must be one of DOCX, TEXT, STRUCTURE_ONLY, STRUCTURE_AND_INPUTS or RESULT_FILE.",
+                }],
+            }
+        selected_request_mode = str(request_mode or "NEXT_STEP").strip().upper()
+        if selected_request_mode not in {"NEXT_STEP", "FULL_WORKFLOW"}:
+            return {
+                "status": "BLOCKED_INPUT", "project_id": project_id,
+                "input_mode": selected_mode,
+                "blockers": [{
+                    "code": "PROJECT_REQUEST_MODE_INVALID",
+                    "message": "request_mode must be NEXT_STEP or FULL_WORKFLOW.",
+                }],
+            }
+
+        if selected_mode == "DOCX":
+            if source_path is None:
+                return {"status": "BLOCKED_INPUT", "blockers": [{
+                    "code": "DOCX_SOURCE_REQUIRED", "message": "DOCX mode requires source_path.",
+                }]}
+            result = dict(self.start_docx(source_path, project_id=project_id))
+            run_id = result.get("project_run_id")
+            if not isinstance(run_id, str) or not run_id:
+                return {
+                    **result,
+                    "input_mode": selected_mode,
+                    "request_mode": selected_request_mode,
+                    "next_step": {
+                        "status": "BLOCKED_TECHNICAL",
+                        "next_step_id": None,
+                        "blocking_reasons": [{
+                            "code": "DOCX_PROJECT_RUN_ID_MISSING",
+                            "kind": "TECHNICAL_PROVENANCE",
+                            "message": "DOCX intake did not return its persisted Project Run ID.",
+                        }],
+                    },
+                }
+            return {
+                **result,
+                "input_mode": selected_mode,
+                "request_mode": selected_request_mode,
+                "next_step": self._docx_next_step_decision(
+                    run_id, request_mode=selected_request_mode,
+                ),
+            }
+
+        if selected_mode == "TEXT":
+            if not isinstance(text, str) or not text.strip():
+                return {"status": "BLOCKED_INPUT", "project_id": project_id, "input_mode": selected_mode,
+                        "blockers": [{"code": "USER_TEXT_REQUIRED", "message": "TEXT mode requires non-empty exact user text."}]}
+            result = dict(self.start_text(
+                text, project_id=project_id, profile_path=profile_path,
+                profile_resolver=profile_resolver,
+                project_profile_adapter=project_profile_adapter,
+                project_root=project_root,
+                information_gap_loop=information_gap_loop,
+                workflow_plan_adapter=workflow_plan_adapter,
+                request_mode=selected_request_mode,
+                context_store=context_store,
+                semantic_transport=semantic_transport,
+                provider_registry=provider_registry,
+                selected_model_candidate_id=selected_model_candidate_id,
+                model_catalog_path=model_catalog_path,
+                planner=planner,
+            ))
+            planner_result = result.get("planner_result")
+            model_recipe = planner_result.get("model_recipe") if isinstance(planner_result, Mapping) else None
+            if selected_request_mode == "NEXT_STEP" and isinstance(model_recipe, Mapping) and model_recipe.get("model_type") == "MOLECULE":
+                run_id = result.get("project_run_id")
+                builder_result = self.execute_builder_step_if_ready(
+                    str(run_id or ""), result,
+                    target_id=str(model_recipe.get("target_id") or target_id or ""),
+                    evidence_resolver=builder_evidence_resolver,
+                    artifact_registrar=builder_artifact_registrar,
+                    capability_registry=builder_capability_registry,
+                    operation_registry=builder_operation_registry,
+                    validator=builder_validator,
+                    use_default_workflow_policy=workflow_plan_adapter is None,
+                )
+                result["builder_execution"] = builder_result
+                result["builder_invoked"] = bool(builder_result.get("builder_invocations"))
+            return {**dict(result), "input_mode": selected_mode}
+
+        if selected_mode in {"STRUCTURE_ONLY", "STRUCTURE_AND_INPUTS"}:
+            from .project_input_intake import ProjectInputIntake, ProjectInputIntakeError
+
+            if data_analysis_project_root is None:
+                return {"status": "BLOCKED_CAPABILITY", "project_id": project_id, "input_mode": selected_mode,
+                        "blockers": [{"code": "DATA_ANALYSIS_PROJECT_ROOT_REQUIRED",
+                                      "message": "Structure intake requires the configured Data_analysis project root."}]}
+            try:
+                try:
+                    data_analysis_api = _verified_data_analysis_api(data_analysis_api)
+                except Exception as exc:
+                    code = getattr(exc, "code", "DATA_ANALYSIS_API_UNAVAILABLE")
+                    status = "BLOCKED_CAPABILITY" if getattr(exc, "status", None) == "BLOCKED_CAPABILITY" else "BLOCKED_ENVIRONMENT"
+                    return {
+                        "status": status, "project_id": project_id, "input_mode": selected_mode,
+                        "blockers": [{"code": code, "message": str(exc)}],
+                        "scientific_workflow_started": False,
+                    }
+                with ProjectInputIntake(
+                    self.state_db_path, self.output_root,
+                    project_root=project_root,
+                    project_profile_resolver=profile_resolver,
+                    project_profile_adapter=project_profile_adapter,
+                    context_store=context_store,
+                    workflow_plan_adapter=workflow_plan_adapter,
+                    information_gap_loop=information_gap_loop,
+                    planner=planner,
+                    request_mode=selected_request_mode,
+                ) as intake:
+                    if selected_mode == "STRUCTURE_ONLY":
+                        if structure_path is None:
+                            raise ProjectInputIntakeError("STRUCTURE_SOURCE_REQUIRED", "STRUCTURE_ONLY requires structure_path.")
+                        result = intake.intake_structure(
+                            structure_path, project_id=project_id,
+                            data_analysis_api=data_analysis_api,
+                            data_analysis_project_root=data_analysis_project_root,
+                            target_id=target_id, imported_by=imported_by,
+                        )
+                    else:
+                        if source_root is None or structure_file is None or not input_files:
+                            raise ProjectInputIntakeError(
+                                "STRUCTURE_AND_INPUTS_REQUIRED",
+                                "STRUCTURE_AND_INPUTS requires source_root, structure_file and at least one input_file.",
+                            )
+                        result = intake.intake_structure_with_inputs(
+                            source_root, structure_file=structure_file, input_files=input_files,
+                            project_id=project_id, imported_by=imported_by or "project-input-router",
+                            data_analysis_api=data_analysis_api,
+                            data_analysis_project_root=data_analysis_project_root,
+                            target_id=target_id,
+                        )
+                return {**dict(result), "input_mode": selected_mode}
+            except ProjectInputIntakeError as exc:
+                capability = any(token in exc.code.upper() for token in ("API_UNAVAILABLE", "CAPABILITY", "PROJECT_ROOT"))
+                return {
+                    "status": "BLOCKED_CAPABILITY" if capability else "BLOCKED_INPUT",
+                    "project_id": project_id,
+                    "input_mode": selected_mode,
+                    "blockers": [{"code": exc.code, "message": str(exc)}],
+                    "scientific_workflow_started": False,
+                }
+            except Exception as exc:
+                exc_status = getattr(exc, "status", None)
+                status = exc_status if exc_status in {"BLOCKED_CAPABILITY", "FAILED_VERIFICATION"} else "BLOCKED_ENVIRONMENT"
+                return {
+                    "status": status,
+                    "project_id": project_id,
+                    "input_mode": selected_mode,
+                    "blockers": [{
+                        "code": getattr(exc, "code", "STRUCTURE_INTAKE_FAILED"),
+                        "message": str(exc),
+                    }],
+                    "scientific_workflow_started": False,
+                }
+
+        # RESULT_FILE: one immutable Project Run is keyed by exact bytes (or the
+        # existing Artifact ID), declared source class, format and Project scope.
+        from .project_result_intake import ProjectResultIntakeRequest, ProjectResultIntakeService
+
+        if bool(artifact_id) == bool(result_file):
+            return {"status": "BLOCKED_INPUT", "project_id": project_id, "input_mode": selected_mode,
+                    "blockers": [{"code": "RESULT_SOURCE_AMBIGUOUS",
+                                  "message": "Provide exactly one of artifact_id or result_file."}]}
+        if data_analysis_project_root is None:
+            return {"status": "BLOCKED_CAPABILITY", "project_id": project_id, "input_mode": selected_mode,
+                    "blockers": [{"code": "DATA_ANALYSIS_PROJECT_ROOT_REQUIRED",
+                                  "message": "Result intake requires the configured Data_analysis project root."}]}
+
+        resolved_input = None
+        actual_sha = expected_sha256.lower() if isinstance(expected_sha256, str) else None
+        actual_size = None
+        original_name = None
+        if result_file is not None:
+            raw_path = Path(result_file).expanduser()
+            current = raw_path.absolute()
+            for parent in (current, *current.parents):
+                if parent.is_symlink():
+                    return {"status": "BLOCKED_INPUT", "project_id": project_id, "input_mode": selected_mode,
+                            "blockers": [{"code": "RESULT_SOURCE_SYMLINK",
+                                          "message": "Result source must not traverse a symlink."}]}
+            try:
+                resolved_input = raw_path.resolve(strict=True)
+                if not resolved_input.is_file():
+                    raise ValueError("result_file must be a regular file")
+                payload = resolved_input.read_bytes()
+                digest = hashlib.sha256(payload).hexdigest()
+                if actual_sha and actual_sha != digest:
+                    raise ValueError("result_file bytes do not match expected_sha256")
+                actual_sha, actual_size = digest, len(payload)
+                original_name = resolved_input.name
+            except Exception as exc:
+                return {"status": "BLOCKED_INPUT", "project_id": project_id, "input_mode": selected_mode,
+                        "blockers": [{"code": "RESULT_SOURCE_INVALID",
+                                      "message": f"{type(exc).__name__}: {exc}"}]}
+
+        key_material = {
+            "project_id": project_id,
+            "mode": selected_mode,
+            "artifact_id": artifact_id,
+            "source_sha256": actual_sha,
+            "source_type": source_type,
+            "format_id": format_id,
+        }
+        request_sha = hashlib.sha256(json.dumps(
+            key_material, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")).hexdigest()
+        run_id = None
+        run_created = False
+        rows = self.lifecycle.db.execute(
+            "SELECT project_run_id, manifest_json FROM project_lifecycle_runs WHERE project_id=? ORDER BY created_at",
+            (project_id,),
+        ).fetchall()
+        for row in rows:
+            try:
+                manifest = json.loads(row["manifest_json"] or "{}")
+            except (TypeError, ValueError):
+                continue
+            prior = manifest.get("project_input") if isinstance(manifest.get("project_input"), Mapping) else {}
+            if prior.get("request_sha256") == request_sha:
+                run_id = str(row["project_run_id"])
+                break
+        if run_id is None:
+            manifest = {
+                "schema_version": "project-input-run/1.0.0",
+                "project": {"project_id": project_id},
+                "project_input": {
+                    "mode": selected_mode,
+                    "request_sha256": request_sha,
+                    "source_type": source_type,
+                    "format_id": format_id,
+                    "artifact_id": artifact_id,
+                    "source_sha256": actual_sha,
+                    "source_size_bytes": actual_size,
+                    "original_name": original_name,
+                },
+            }
+            run_id = self.lifecycle.create(project_id, manifest)
+            run_created = True
+        run_root = self._run_root(run_id)
+        run_root.mkdir(parents=True, exist_ok=True)
+        request_record = {
+            "schema_version": "project-result-intake-request/1.0.0",
+            "project_id": project_id,
+            "project_run_id": run_id,
+            "request_sha256": request_sha,
+            "artifact_id": artifact_id,
+            "input_path": str(resolved_input) if resolved_input else None,
+            "expected_sha256": actual_sha,
+            "format_id": format_id,
+            "source_type": source_type,
+        }
+        request_path = run_root / "result_intake_request.json"
+        if not request_path.exists():
+            _write_json(request_path, request_record)
+        request = ProjectResultIntakeRequest(
+            project_root=data_analysis_project_root,
+            artifact_id=artifact_id,
+            input_path=str(resolved_input) if resolved_input else None,
+            expected_sha256=actual_sha,
+            format_id=format_id,
+            source_type=source_type,
+            project_id=project_id,
+            project_run_id=run_id,
+        )
+        try:
+            data_analysis_api = _verified_data_analysis_api(data_analysis_api)
+        except Exception as exc:
+            code = getattr(exc, "code", "DATA_ANALYSIS_API_UNAVAILABLE")
+            status = "BLOCKED_CAPABILITY" if getattr(exc, "status", None) == "BLOCKED_CAPABILITY" else "BLOCKED_ENVIRONMENT"
+            blocker = {"code": code, "message": str(exc)}
+            self.store.event(run_id, None, "PROJECT_RESULT_INTAKE_BLOCKED", {
+                "request_sha256": request_sha, "status": status, "blockers": [blocker],
+            })
+            return {
+                "status": status, "project_id": project_id, "project_run_id": run_id,
+                "project_run_created": run_created, "input_mode": selected_mode,
+                "request_sha256": request_sha, "result_intake": {
+                    "status": status, "blockers": [blocker], "analysis_result": {"status": "NOT_STARTED"},
+                }, "result_delivery_status": "NOT_STARTED",
+            }
+        receipt = ProjectResultIntakeService(
+            api=data_analysis_api, workflow_store=self.store,
+        ).intake(request)
+        receipt_dict = receipt.to_dict()
+        self.store.event(run_id, None, "PROJECT_RESULT_INTAKE_RECEIPT", {
+            "request_sha256": request_sha,
+            "status": receipt_dict.get("status"),
+            "artifact_id": (receipt_dict.get("artifact") or {}).get("artifact_id"),
+            "analysis_request_id": receipt_dict.get("analysis_request_id"),
+            "analysis_response_id": receipt_dict.get("analysis_response_id"),
+            "blockers": receipt_dict.get("blockers") or [],
+        })
+        return {
+            "status": receipt_dict.get("status", "BLOCKED_ENVIRONMENT"),
+            "project_id": project_id,
+            "project_run_id": run_id,
+            "project_run_created": run_created,
+            "input_mode": selected_mode,
+            "request_sha256": request_sha,
+            "result_intake": receipt_dict,
+            "result_delivery_status": "NOT_STARTED",
+        }
+
+    def resume_input(
+        self,
+        project_run_id: str,
+        *,
+        mode: str | None = None,
+        data_analysis_api=None,
+        data_analysis_project_root: str | Path | None = None,
+        request_mode: str = "NEXT_STEP",
+        profile_path: str | Path | None = None,
+        profile_resolver=None,
+        project_profile_adapter=None,
+        project_root: str | Path | None = None,
+        information_gap_loop=None,
+        workflow_plan_adapter=None,
+        context_store=None,
+        semantic_transport=None,
+        provider_registry=None,
+        selected_model_candidate_id=None,
+        model_catalog_path=None,
+        planner=None,
+        builder_evidence_resolver=None,
+        builder_artifact_registrar=None,
+        builder_capability_registry=None,
+        builder_operation_registry=None,
+        builder_validator=None,
+        model_config: Mapping[str, Any] | None = None,
+    ) -> dict:
+        """Resume the same Run through its owning intake contract; never fork a new Run."""
+        run = self.lifecycle.run_info(project_run_id)
+        manifest = run.get("manifest") if isinstance(run.get("manifest"), Mapping) else {}
+        project_id = str(run.get("project_id") or "")
+        project_input = manifest.get("project_input") if isinstance(manifest.get("project_input"), Mapping) else {}
+        selected_mode = str(mode or project_input.get("mode") or "").strip().upper().replace("-", "_")
+        if not selected_mode:
+            intake = manifest.get("intake_source") if isinstance(manifest.get("intake_source"), Mapping) else {}
+            source_document = manifest.get("source_document")
+            source_document = source_document if isinstance(source_document, Mapping) else {}
+            if project_input.get("mode"):
+                selected_mode = str(project_input.get("mode"))
+            elif intake.get("mode") in {"STRUCTURE_ONLY", "STRUCTURE_AND_CALCULATION_INPUTS"}:
+                selected_mode = "STRUCTURE_AND_INPUTS" if intake.get("mode") == "STRUCTURE_AND_CALCULATION_INPUTS" else "STRUCTURE_ONLY"
+            elif source_document.get("source_type") == "user_statement":
+                selected_mode = "TEXT"
+            else:
+                selected_mode = "DOCX"
+
+        if selected_mode == "TEXT":
+            result = dict(self.resume_text(
+                project_run_id, profile_path=profile_path,
+                profile_resolver=profile_resolver,
+                project_profile_adapter=project_profile_adapter,
+                project_root=project_root,
+                information_gap_loop=information_gap_loop,
+                workflow_plan_adapter=workflow_plan_adapter,
+                request_mode=request_mode,
+                context_store=context_store,
+                semantic_transport=semantic_transport,
+                provider_registry=provider_registry,
+                selected_model_candidate_id=selected_model_candidate_id,
+                model_catalog_path=model_catalog_path,
+                planner=planner,
+            ))
+            planner_result = result.get("planner_result")
+            model_recipe = planner_result.get("model_recipe") if isinstance(planner_result, Mapping) else None
+            if str(request_mode or "NEXT_STEP").upper() == "NEXT_STEP" and isinstance(model_recipe, Mapping) and model_recipe.get("model_type") == "MOLECULE":
+                builder_result = self.execute_builder_step_if_ready(
+                    project_run_id, result,
+                    target_id=str(model_recipe.get("target_id") or ""),
+                    evidence_resolver=builder_evidence_resolver,
+                    artifact_registrar=builder_artifact_registrar,
+                    capability_registry=builder_capability_registry,
+                    operation_registry=builder_operation_registry,
+                    validator=builder_validator,
+                    use_default_workflow_policy=workflow_plan_adapter is None,
+                )
+                result["builder_execution"] = builder_result
+                result["builder_invoked"] = bool(builder_result.get("builder_invocations"))
+            return {**result, "project_run_id": project_run_id, "input_mode": selected_mode}
+        if selected_mode in {"STRUCTURE_ONLY", "STRUCTURE_AND_INPUTS"}:
+            from .project_input_intake import ProjectInputIntake, ProjectInputIntakeError
+            if data_analysis_project_root is None:
+                return {"status": "BLOCKED_CAPABILITY", "project_run_id": project_run_id,
+                        "blockers": [{"code": "DATA_ANALYSIS_PROJECT_ROOT_REQUIRED",
+                                      "message": "Structure resume requires the configured Data_analysis project root."}]}
+            try:
+                data_analysis_api = _verified_data_analysis_api(data_analysis_api)
+                with ProjectInputIntake(
+                    self.state_db_path, self.output_root,
+                    project_root=project_root,
+                    project_profile_resolver=profile_resolver,
+                    project_profile_adapter=project_profile_adapter,
+                    context_store=context_store,
+                    workflow_plan_adapter=workflow_plan_adapter,
+                    information_gap_loop=information_gap_loop,
+                    planner=planner,
+                    request_mode=request_mode,
+                ) as intake:
+                    receipt = intake.resume(
+                        project_run_id, data_analysis_api=data_analysis_api,
+                        data_analysis_project_root=data_analysis_project_root, replan=True,
+                    )
+                return {**dict(receipt), "project_run_id": project_run_id, "input_mode": selected_mode}
+            except ProjectInputIntakeError as exc:
+                return {"status": "BLOCKED_CAPABILITY" if "API" in exc.code.upper() else "BLOCKED_INPUT",
+                        "project_run_id": project_run_id,
+                        "blockers": [{"code": exc.code, "message": str(exc)}]}
+            except Exception as exc:
+                exc_status = getattr(exc, "status", None)
+                status = exc_status if exc_status in {"BLOCKED_CAPABILITY", "FAILED_VERIFICATION"} else "BLOCKED_ENVIRONMENT"
+                return {
+                    "status": status,
+                    "project_run_id": project_run_id,
+                    "input_mode": selected_mode,
+                    "blockers": [{
+                        "code": getattr(exc, "code", "DATA_ANALYSIS_API_UNAVAILABLE"),
+                        "message": str(exc),
+                    }],
+                    "scientific_workflow_started": False,
+                }
+        if selected_mode == "RESULT_FILE":
+            request_path = self._run_root(project_run_id) / "result_intake_request.json"
+            if request_path.is_symlink() or not request_path.is_file():
+                return {"status": "BLOCKED_INPUT", "project_run_id": project_run_id,
+                        "blockers": [{"code": "RESULT_INTAKE_REQUEST_MISSING",
+                                      "message": "The original result-intake request receipt is missing or unsafe."}]}
+            record = _load_json(request_path)
+            if (
+                record.get("project_run_id") != project_run_id
+                or record.get("project_id") != project_id
+                or record.get("request_sha256") != project_input.get("request_sha256")
+            ):
+                return {"status": "BLOCKED_INPUT", "project_run_id": project_run_id,
+                        "blockers": [{"code": "RESULT_INTAKE_REQUEST_SCOPE_MISMATCH",
+                                      "message": "Stored result-intake request does not match the Project/Run identity or immutable request digest."}]}
+            input_path = record.get("input_path")
+            if input_path:
+                raw_path = Path(input_path).expanduser()
+                if any(parent.is_symlink() for parent in (raw_path.absolute(), *raw_path.absolute().parents)):
+                    return {"status": "BLOCKED_INPUT", "project_run_id": project_run_id,
+                            "blockers": [{"code": "RESULT_SOURCE_SYMLINK",
+                                          "message": "The original result source now traverses a symlink."}]}
+                try:
+                    current_path = raw_path.resolve(strict=True)
+                    current_bytes = current_path.read_bytes()
+                except Exception as exc:
+                    return {"status": "BLOCKED_INPUT", "project_run_id": project_run_id,
+                            "blockers": [{"code": "RESULT_SOURCE_UNAVAILABLE",
+                                          "message": f"{type(exc).__name__}: the original result source cannot be re-read."}]}
+                current_sha = hashlib.sha256(current_bytes).hexdigest()
+                if current_sha != record.get("expected_sha256"):
+                    return {"status": "BLOCKED_INPUT", "project_run_id": project_run_id,
+                            "blockers": [{"code": "RESULT_SOURCE_CHANGED",
+                                          "message": "The original result bytes changed after intake; resume did not create another Project Run."}]}
+            elif not record.get("artifact_id"):
+                return {"status": "BLOCKED_INPUT", "project_run_id": project_run_id,
+                        "blockers": [{"code": "RESULT_SOURCE_IDENTITY_MISSING",
+                                      "message": "Stored request has neither a local input path nor an existing Artifact ID."}]}
+            resumed = self.start_input(
+                "RESULT_FILE", project_id=project_id,
+                artifact_id=record.get("artifact_id"), result_file=input_path,
+                expected_sha256=record.get("expected_sha256"), format_id=record.get("format_id"),
+                source_type=record.get("source_type") or "computational_output",
+                data_analysis_api=data_analysis_api,
+                data_analysis_project_root=data_analysis_project_root,
+            )
+            if resumed.get("project_run_id") != project_run_id:
+                return {"status": "BLOCKED_INPUT", "project_run_id": project_run_id,
+                        "blockers": [{"code": "RESULT_RESUME_FORK_PREVENTED",
+                                      "message": "Result intake identity changed; a replacement Project Run was not accepted as a resume."}]}
+            return resumed
+        if selected_mode == "DOCX":
+            current_status = self.status(project_run_id)
+            evidence_review_status = self.lifecycle.stage(project_run_id, "EVIDENCE_REVIEW").get("status")
+            normalized_request_mode = str(request_mode or "NEXT_STEP").strip().upper()
+            if evidence_review_status != "COMPLETED":
+                next_step = self._docx_next_step_decision(
+                    project_run_id, request_mode=normalized_request_mode,
+                )
+                return {
+                    "status": next_step["status"],
+                    "project_run_id": project_run_id,
+                    "input_mode": selected_mode,
+                    "request_mode": normalized_request_mode,
+                    "current_status": current_status,
+                    "next_step": next_step,
+                    "blockers": list(next_step.get("blocking_reasons") or []),
+                    "user_answer_context_status": "NOT_USED",
+                    "workflow_dispatched": False,
+                }
+
+            # Evidence review is complete. Continue the existing Run through the
+            # established Manifest -> ModelRecipe -> #284 NEXT_STEP -> Builder
+            # path. A missing provider/profile/Builder remains a typed blocker;
+            # no replacement Run or Mock workflow is created.
+            try:
+                planning_flow = self._generate_models_from_manifest_planning(
+                    project_run_id,
+                    model_config=model_config or {},
+                    data_analysis_api=data_analysis_api,
+                    preview_renderer=None,
+                    project_profile_path=profile_path,
+                    data_analysis_project_root=data_analysis_project_root,
+                    request_mode=normalized_request_mode,
+                    workflow_plan_adapter=workflow_plan_adapter,
+                    information_gap_loop=information_gap_loop,
+                    context_store=context_store,
+                    semantic_transport=semantic_transport,
+                )
+            except Exception as exc:
+                return {
+                    "status": "BLOCKED_TECHNICAL",
+                    "project_run_id": project_run_id,
+                    "input_mode": selected_mode,
+                    "request_mode": normalized_request_mode,
+                    "current_status": self.status(project_run_id),
+                    "blockers": [{
+                        "code": "DOCX_NEXT_STEP_CONTINUATION_FAILED",
+                        "error_type": type(exc).__name__,
+                        "message": str(exc),
+                    }],
+                    "no_builder_invoked": True,
+                    "no_artifact_registered": True,
+                    "workflow_dispatched": False,
+                }
+            policy_result = planning_flow.get("information_gap_policy")
+            policy_result = policy_result if isinstance(policy_result, Mapping) else None
+            return {
+                "status": planning_flow.get("status", "BLOCKED_TECHNICAL"),
+                "project_run_id": project_run_id,
+                "input_mode": selected_mode,
+                "request_mode": normalized_request_mode,
+                "current_status": self.status(project_run_id),
+                "planning_flow": planning_flow,
+                "next_step": policy_result,
+                "blockers": (
+                    list(policy_result.get("blockers") or [])
+                    if policy_result else list(planning_flow.get("diagnostics") or [])
+                ),
+                "user_answer_context_status": planning_flow.get("user_answer_context_status", "NOT_USED"),
+                "information_gap": planning_flow.get("information_gap"),
+                "information_gap_replan": planning_flow.get("information_gap_replan"),
+                "workflow_dispatched": bool(planning_flow.get("workflow_created")),
+            }
+        return {"status": "BLOCKED_INPUT", "project_run_id": project_run_id,
+                "blockers": [{"code": "PROJECT_INPUT_MODE_UNSUPPORTED",
+                              "message": f"Cannot resume input mode {selected_mode!r}."}]}
+
+
+
+    def execute_builder_step_if_ready(
+        self,
+        project_run_id: str,
+        planning_result: Mapping[str, Any],
+        *,
+        target_id: str,
+        evidence_resolver=None,
+        artifact_registrar=None,
+        capability_registry=None,
+        operation_registry=None,
+        validator=None,
+        use_default_workflow_policy: bool = False,
+    ) -> dict:
+        """Run #299 only after the shared #284 policy marks molecule execution ready.
+
+        #283's default graph ends with a completed "builder-parameter-readiness"
+        stage. This adapter appends a distinct executable molecule-conformer stage;
+        it never mistakes the readiness check itself for a Builder invocation.
+        """
+        if not isinstance(planning_result, Mapping):
+            return {"status": "BLOCKED_TECHNICAL", "project_run_id": project_run_id,
+                    "builder_invocations": 0, "blockers": [{
+                        "code": "BUILDER_POLICY_INPUT_REQUIRED",
+                        "message": "A complete text-intake result is required to evaluate the Builder frontier.",
+                    }]}
+        planner_result = planning_result.get("planner_result")
+        if not isinstance(planner_result, Mapping):
+            planner_result = planning_result.get("model_recipe_planner_result")
+        model_recipe = planner_result.get("model_recipe") if isinstance(planner_result, Mapping) else None
+        if not isinstance(model_recipe, Mapping):
+            return {"status": "NOT_APPLICABLE", "project_run_id": project_run_id,
+                    "builder_invocations": 0, "blockers": []}
+        if model_recipe.get("model_type") != "MOLECULE":
+            return {"status": "NOT_APPLICABLE", "project_run_id": project_run_id,
+                    "builder_invocations": 0, "blockers": []}
+        if model_recipe.get("status") != "READY_FOR_REVIEW" or model_recipe.get("evidence_gaps"):
+            return {"status": "BLOCKED_PROVENANCE", "project_run_id": project_run_id,
+                    "builder_invocations": 0, "blockers": [{
+                        "code": "BUILDER_MODEL_RECIPE_NOT_READY",
+                        "message": "Only a sealed READY_FOR_REVIEW ModelRecipe without evidence gaps can reach the Builder.",
+                    }]}
+
+        run_info = self.lifecycle.run_info(project_run_id)
+        project_id = str(run_info.get("project_id") or "")
+        recipe_target_id = str(model_recipe.get("target_id") or "")
+        selected_target_id = str(target_id or recipe_target_id)
+        if (
+            model_recipe.get("project_id") != project_id
+            or model_recipe.get("project_run_id") != project_run_id
+            or not selected_target_id
+            or recipe_target_id != selected_target_id
+        ):
+            return {"status": "BLOCKED_PROVENANCE", "project_id": project_id,
+                    "project_run_id": project_run_id, "builder_invocations": 0, "blockers": [{
+                        "code": "BUILDER_RECIPE_SCOPE_MISMATCH",
+                        "message": "ModelRecipe Project/Run/target identity does not exactly match this Project Run.",
+                    }]}
+
+        info = planning_result.get("information_gap_policy")
+        info = info if isinstance(info, Mapping) else {}
+        supplied_decision = info.get("policy_decision")
+        if not isinstance(supplied_decision, Mapping):
+            supplied_decision = planning_result.get("policy_decision")
+        request_mode = str(info.get("request_mode") or
+                           (supplied_decision.get("request_mode") if isinstance(supplied_decision, Mapping) else None)
+                           or "NEXT_STEP").upper()
+        if request_mode != "NEXT_STEP":
+            return {"status": "NOT_DISPATCHED", "project_id": project_id,
+                    "project_run_id": project_run_id, "builder_invocations": 0, "blockers": [{
+                        "code": "BUILDER_REQUIRES_NEXT_STEP",
+                        "message": "Automatic molecule Builder dispatch is scoped to NEXT_STEP; FULL_WORKFLOW requires its complete caller-owned WorkflowPlan.",
+                    }]}
+
+        # A policy decision emitted by the active workflow adapter is authoritative.
+        # In particular WAITING_FOR_NEXT_STEP_INPUT must never be overwritten by a
+        # convenient default graph after the Planner has asked the user a question.
+        if isinstance(supplied_decision, Mapping) and not use_default_workflow_policy:
+            if (
+                str(supplied_decision.get("status") or "").upper() != "READY_TO_EXECUTE_NEXT_STEP"
+                or supplied_decision.get("next_step_id") != "molecule-conformer-execution"
+            ):
+                return {
+                    "status": str(supplied_decision.get("status") or "NOT_DISPATCHED"),
+                    "project_id": project_id, "project_run_id": project_run_id,
+                    "builder_invocations": 0,
+                    "current_frontier": supplied_decision.get("next_step_id"),
+                    "policy_decision": deepcopy(dict(supplied_decision)),
+                    "blockers": [{
+                        "code": "MOLECULE_BUILDER_NOT_CURRENT_FRONTIER",
+                        "message": "The caller-owned #284 decision did not select the executable molecule-conformer stage as its ready frontier.",
+                    }],
+                }
+            decision_payload = dict(supplied_decision)
+        else:
+            # #283's default plan intentionally ends at parameter-readiness. Extend
+            # that default typed plan with the actual #299 execution stage below.
+            # Preserve its missing fields, capability blockers and completed-stage
+            # state by reusing its RunStageState, not its truncated decision.
+            decision_payload = None
+
+        # Re-evaluate against the shared #284 evaluator. The current text-intake
+        # adapter supplies the two prerequisite stages; #288 adds the actual
+        # registered Builder operation as a third stage, after readiness.
+        try:
+            if decision_payload is not None:
+                raise StopIteration
+            from .text_intake import _default_text_workflow_plan_adapter
+            from .scientific_planning.next_step_policy import (
+                CapabilityReadiness, NextStepExecutionPolicy, RunStageState, WorkflowPlan, WorkflowStep,
+            )
+            from .scientific_planning.molecule_conformer_execution import (
+                CAPABILITY_ID, CAPABILITY_VERSION, OPERATION_ID,
+            )
+            from .scientific_planning.plugin_registry import MODEL_PLUGIN_REGISTRY
+
+            base = _default_text_workflow_plan_adapter(
+                project_id=project_id, project_run_id=project_run_id,
+                target_id=selected_target_id, planner_result=planner_result,
+                request_mode="NEXT_STEP",
+            )
+            base_plan = base.get("workflow_plan")
+            base_state = base.get("run_stage_state")
+            if not isinstance(base_plan, WorkflowPlan) or not isinstance(base_state, RunStageState):
+                raise TypeError("default text adapter did not return typed #284 policy inputs")
+            registry = capability_registry or MODEL_PLUGIN_REGISTRY
+            descriptors = registry.operation_descriptors("MOLECULE")
+            operation = next((
+                item for item in descriptors if isinstance(item, Mapping)
+                and item.get("operation_id") == OPERATION_ID
+                and item.get("capability_id") == CAPABILITY_ID
+                and str(item.get("capability_version")) == CAPABILITY_VERSION
+            ), None)
+            registered = isinstance(operation, Mapping)
+            available = bool(
+                registered
+                and operation.get("execution_status") == "AVAILABLE"
+                and operation.get("integration_status") == "VERIFIED_FOR_SCOPE"
+            )
+            execution_step = WorkflowStep(
+                "molecule-conformer-execution", 3,
+                dependencies=("builder-parameter-readiness",),
+                capability=CapabilityReadiness(
+                    CAPABILITY_ID, CAPABILITY_VERSION,
+                    registered=registered, available=available,
+                ),
+            )
+            plan = WorkflowPlan(
+                steps=tuple(base_plan.steps) + (execution_step,),
+                goal_step_ids=("molecule-conformer-execution",),
+            )
+            state = RunStageState(
+                project_id=base_state.project_id,
+                project_run_id=base_state.project_run_id,
+                target_id=base_state.target_id,
+                current_stage=base_state.current_stage,
+                current_step_id=base_state.current_step_id,
+                completed_step_ids=base_state.completed_step_ids,
+                field_evidence=base_state.field_evidence,
+                generated_outputs=base_state.generated_outputs,
+                dependency_fingerprints=dict(base_state.dependency_fingerprints),
+                user_answer_context=base_state.user_answer_context,
+                global_blockers=base_state.global_blockers,
+            )
+            decision = NextStepExecutionPolicy().evaluate(plan, state)
+            decision_payload = decision.to_dict()
+        except StopIteration:
+            pass
+        except Exception as exc:
+            return {"status": "BLOCKED_TECHNICAL", "project_id": project_id,
+                    "project_run_id": project_run_id, "builder_invocations": 0, "blockers": [{
+                        "code": "BUILDER_FRONTIER_EVALUATION_FAILED",
+                        "message": f"{type(exc).__name__}: the registered Builder frontier could not be evaluated.",
+                    }]}
+
+        if decision_payload.get("next_step_id") != "molecule-conformer-execution":
+            return {
+                "status": decision_payload.get("status", "NOT_DISPATCHED"),
+                "project_id": project_id, "project_run_id": project_run_id,
+                "builder_invocations": 0,
+                "current_frontier": decision_payload.get("next_step_id"),
+                "policy_decision": decision_payload,
+                "blockers": [{
+                    "code": "MOLECULE_BUILDER_NOT_CURRENT_FRONTIER",
+                    "message": "The shared #284 policy selected a prerequisite, user input, or capability blocker before molecule execution.",
+                }],
+            }
+        if decision_payload.get("status") != "READY_TO_EXECUTE_NEXT_STEP":
+            return {
+                "status": decision_payload.get("status"),
+                "project_id": project_id, "project_run_id": project_run_id,
+                "builder_invocations": 0,
+                "current_frontier": decision_payload.get("next_step_id"),
+                "policy_decision": decision_payload,
+                "blockers": [{
+                    "code": "MOLECULE_BUILDER_FRONTIER_BLOCKED",
+                    "message": "The Builder operation is not available or a current prerequisite remains blocked.",
+                }],
+            }
+
+        from .scientific_planning.molecule_conformer_execution import execute_molecule_conformer_step
+        result = execute_molecule_conformer_step(
+            project_id=project_id, project_run_id=project_run_id,
+            target_id=selected_target_id, model_recipe=model_recipe,
+            run_root=self._run_root(project_run_id),
+            capability_registry=capability_registry,
+            operation_registry=operation_registry,
+            evidence_resolver=evidence_resolver,
+            artifact_registrar=artifact_registrar,
+            validator=validator,
+        )
+        payload = dict(result) if isinstance(result, Mapping) else {
+            "status": "BLOCKED_TECHNICAL", "code": "BUILDER_RESULT_INVALID",
+            "message": "The #299 Builder returned a non-object result.",
+        }
+        self.store.event(project_run_id, None, "MOLECULE_CONFORMER_BUILDER_RESULT", {
+            "status": payload.get("status"), "code": payload.get("code"),
+            "builder_invocations": payload.get("builder_invocations", 0),
+            "scientific_approval": False,
+            "artifact_registration": payload.get("artifact_registration"),
+            "policy_decision_sha256": decision_payload.get("decision_sha256"),
+        })
+        return {
+            **payload, "project_id": project_id, "project_run_id": project_run_id,
+            "current_frontier": decision_payload.get("next_step_id"),
+            "policy_decision": decision_payload, "scientific_approval": False,
+        }
+
+    def deliver_result(
+        self,
+        project_run_id: str,
+        analysis_receipt: Mapping[str, Any],
+        *,
+        data_analysis_api=None,
+        data_analysis_project_root: str | Path,
+        requested_visualizations: Sequence[Any] = (),
+        visualization_executor=None,
+        target_id: str | None = None,
+        workflow_run_id: str | None = None,
+        job_record_id: str | None = None,
+        scheduler_job_id: str | None = None,
+        stage_records: Sequence[Mapping[str, Any]] = (),
+        source_provenance: Mapping[str, Any] | None = None,
+        unresolved_fields: Sequence[str] = (),
+        diagnostics: Sequence[Any] = (),
+    ) -> dict:
+        """Deliver one completed official AnalysisRun through #292 and #303.
+
+        This method accepts the provider's AnalysisReceipt verbatim. It does not
+        synthesize a receipt from summary fields or transition ProjectLifecycle
+        stages that have not actually completed.
+        """
+        from .project_result_delivery import (
+            ProjectResultDeliveryRequest, deliver_project_result,
+        )
+        run = self.lifecycle.run_info(project_run_id)
+        project_id = str(run.get("project_id") or "")
+        try:
+            verified_api = _verified_data_analysis_api(data_analysis_api)
+        except Exception as exc:
+            return {
+                "status": "BLOCKED_CAPABILITY" if getattr(exc, "status", None) == "BLOCKED_CAPABILITY" else "BLOCKED_ENVIRONMENT",
+                "project_id": project_id, "project_run_id": project_run_id,
+                "blockers": [{"code": getattr(exc, "code", "DATA_ANALYSIS_API_UNAVAILABLE"),
+                              "message": str(exc)}],
+                "delivery_complete": False,
+            }
+        request = ProjectResultDeliveryRequest(
+            project_id=project_id,
+            project_run_id=project_run_id,
+            analysis_receipt=analysis_receipt,
+            target_id=target_id,
+            workflow_run_id=workflow_run_id,
+            job_record_id=job_record_id,
+            scheduler_job_id=scheduler_job_id,
+            stage_records=tuple(stage_records),
+            source_provenance=dict(source_provenance or {}),
+            requested_visualizations=tuple(requested_visualizations),
+            unresolved_fields=tuple(unresolved_fields),
+            diagnostics=tuple(diagnostics),
+        )
+        result = deliver_project_result(
+            request,
+            data_analysis_api=verified_api,
+            project_root=data_analysis_project_root,
+            visualization_executor=visualization_executor,
+        )
+        payload = result.to_dict() if callable(getattr(result, "to_dict", None)) else dict(result)
+        self.store.event(project_run_id, None, "PROJECT_RESULT_DELIVERY_RECEIPT", {
+            "status": payload.get("status"),
+            "result_delivery_complete": payload.get("result_delivery_complete"),
+            "delivery_id": payload.get("delivery_id"),
+            "blockers": payload.get("blockers") or [],
+        })
+        return payload
+
+    def start_from_compilation(
+        self,
+        source_path: str | Path,
+        *,
+        project_id: str,
+        compilation: CompilationResult,
+        compiler: str,
+        project_adapter_id: str | None = None,
+    ) -> dict:
         """Persist a compilation result; also used by the extracted-block E2E fixture."""
         source = Path(source_path).expanduser().resolve(strict=True)
         source_hash = _sha256(source)
@@ -1192,6 +2510,78 @@ class ProjectPipeline:
             "file_name": source.name, "size_bytes": source.stat().st_size,
             "sha256": source_hash, "compiler": compiler,
         })
+        # Compiler/source labels (for example, a TOML Owner Intake compiler)
+        # are not ProjectAdapter identities. Prefer the adapter declared by the
+        # Manifest/Profile, and use the compiler argument only as a legacy
+        # explicit adapter selector when no project declaration exists.
+        project = manifest.get("project") if isinstance(manifest.get("project"), Mapping) else {}
+        project_adapter = project.get("project_adapter") if isinstance(project.get("project_adapter"), Mapping) else {}
+        overlay = manifest.get("profile_overlay") if isinstance(manifest.get("profile_overlay"), Mapping) else {}
+        profile_values = overlay.get("values") if isinstance(overlay.get("values"), Mapping) else {}
+        profile_adapter = profile_values.get("project_adapter") if isinstance(profile_values.get("project_adapter"), Mapping) else {}
+
+        declared_adapter_ids = [
+            value for value in (
+                project.get("project_adapter_id"),
+                project_adapter.get("id"),
+                profile_adapter.get("id"),
+            )
+            if isinstance(value, str) and value.strip()
+        ]
+        unique_declared_adapter_ids = set(declared_adapter_ids)
+        if len(unique_declared_adapter_ids) > 1:
+            raise ValueError(
+                f"compilation Manifest contains conflicting ProjectAdapter IDs: {sorted(unique_declared_adapter_ids)}"
+            )
+        declared_adapter_id = next(iter(unique_declared_adapter_ids), "")
+        explicit_adapter_id = str(project_adapter_id or "").strip()
+        if explicit_adapter_id and declared_adapter_id and explicit_adapter_id != declared_adapter_id:
+            raise ValueError(
+                "explicit ProjectAdapter ID differs from the adapter declared by the compilation Manifest/Profile"
+            )
+        adapter_id = explicit_adapter_id or declared_adapter_id or (
+            compiler if compiler != "generic" else ""
+        )
+        declared_versions = [
+            value for value in (
+                project.get("project_adapter_version"),
+                project_adapter.get("version"),
+                profile_adapter.get("version"),
+            )
+            if isinstance(value, str) and value.strip()
+        ]
+        if len(set(declared_versions)) > 1:
+            raise ValueError(
+                f"compilation Manifest contains conflicting ProjectAdapter versions: {sorted(set(declared_versions))}"
+            )
+        expected_adapter_version = declared_versions[0] if declared_versions else None
+        declared_api_versions = [
+            value for value in (
+                project_adapter.get("api_version"),
+                profile_adapter.get("api_version"),
+            )
+            if isinstance(value, str) and value.strip()
+        ]
+        if any(value != PROJECT_ADAPTER_API_VERSION for value in declared_api_versions):
+            raise ValueError(
+                f"compilation Manifest declares an incompatible ProjectAdapter API version: {declared_api_versions}"
+            )
+
+        adapter_ref = None
+        if adapter_id:
+            adapter = get_project_adapter(adapter_id, expected_version=expected_adapter_version)
+            if declared_api_versions and adapter.api_version not in declared_api_versions:
+                raise ValueError(
+                    f"ProjectAdapter {adapter_id!r} API version does not match compilation Manifest metadata"
+                )
+            adapter_ref = {
+                "id": adapter.adapter_id,
+                "version": adapter.version,
+                "api_version": adapter.api_version,
+            }
+            manifest.setdefault("project", {})["project_adapter_id"] = adapter.adapter_id
+            manifest["project"]["project_adapter_version"] = adapter.version
+            manifest["project"]["project_adapter"] = dict(adapter_ref)
         run_id = self.lifecycle.create(project_id, manifest)
         root = self._run_root(run_id)
         root.mkdir(parents=True, exist_ok=False)
@@ -1206,9 +2596,18 @@ class ProjectPipeline:
                                        list(manifest.get("diagnostics", [])))
         # DOCX_INGEST is the existing source-ingest lifecycle stage. Keep its
         # output key source-type specific so TOML is never labelled as a DOCX.
-        self.lifecycle.transition(run_id, "DOCX_INGEST", "COMPLETED",
-            outputs={source_record_key: str(source_copy), "source_sha256": source_hash,
-                     "source_size_bytes": source.stat().st_size})
+        ingest_outputs = {
+            source_record_key: str(source_copy),
+            "source_sha256": source_hash,
+            "source_size_bytes": source.stat().st_size,
+        }
+        if adapter_ref is not None:
+            ingest_outputs.update({
+                "project_adapter_id": adapter_ref["id"],
+                "project_adapter_version": adapter_ref["version"],
+                "project_adapter_api_version": adapter_ref["api_version"],
+            })
+        self.lifecycle.transition(run_id, "DOCX_INGEST", "COMPLETED", outputs=ingest_outputs)
         blocking = [item for item in manifest.get("diagnostics", [])
                     if item.get("blocks_execution")]
         if blocking or manifest.get("compilation_status") == "BLOCKED":
@@ -1237,8 +2636,9 @@ class ProjectPipeline:
         expected_parent_manifest_sha256: str | None = None,
         expected_frozen_docx_sha256: str | None = None,
         pipeline_git_commit: str | None = None,
+        project_adapter_id: str | None = None,
     ) -> dict:
-        """Create a new immutable Project Run from a verified WP1-resolved Manifest.
+        """Create a new immutable Project Run from a project-resolved Manifest validated by its adapter.
 
         This path does not compile a DOCX, approve a model, create a CalculationPlan,
         or start a workflow. The resolved Manifest is retained byte-for-byte as the
@@ -1292,106 +2692,38 @@ class ProjectPipeline:
         if parent.get("source_document") != resolved.get("source_document"):
             raise ValueError("parent and resolved Manifest source_document records differ")
 
-        # The supplied Profile must be the same versioned v4.1 overlay used by
-        # the existing compiler. Never silently substitute a different profile.
-        from projects.corr_dft_v4_1.plan_rules import (
-            confirm_v41_resolutions, load_v41_profile,
-        )
-        canonical_profile = load_v41_profile()
-        if profile != canonical_profile:
-            raise ValueError("Project Profile content/version differs from the repository v4.1 Profile")
-        overlay = resolved.get("profile_overlay") or {}
-        if overlay.get("source_kind") != "profile":
-            raise ValueError("resolved Manifest is missing its profile overlay provenance")
-        if overlay.get("profile_source") != "projects/corr_dft_v4_1/project_profile.json":
-            raise ValueError("resolved Manifest profile_source is not the v4.1 project Profile")
-        if overlay.get("profile_version") != profile.get("schema_version"):
-            raise ValueError("resolved Manifest profile_version differs from supplied Project Profile")
-        if overlay.get("values") != profile:
-            raise ValueError("resolved Manifest profile_overlay.values differ from supplied Project Profile")
-        if resolved.get("project", {}).get("profile_version") != profile.get("schema_version"):
-            raise ValueError("resolved Manifest project.profile_version differs from supplied Project Profile")
-
-        # Prove the resolved file is exactly the deterministic result of applying
-        # the two approved WP1 resolutions to the supplied parent Manifest.
-        required_parent_blockers = {
-            "WP1_ORIENTATION_SCOPE_UNRESOLVED",
-            "WP1_FRAGMENT_SPIN_COUNT_MISMATCH",
-        }
-        parent_blockers = {
-            str(item.get("code")) for item in parent.get("diagnostics", [])
-            if isinstance(item, Mapping)
-        }
-        if not required_parent_blockers.issubset(parent_blockers):
-            raise ValueError("parent Manifest is not the unresolved WP1 parent required for this resolution")
-        resolutions = resolved.get("confirmed_resolutions") or {}
-        if resolutions.get("wp1_orientation_scope") != "per_catalyst":
-            raise ValueError("resolved Manifest does not retain the approved orientation_scope=per_catalyst")
-        if resolutions.get("wp1_fragment_spin_count_resolution") != "retain_all_six":
-            raise ValueError("resolved Manifest does not retain the approved fragment_spin_resolution=retain_all_six")
-
-        spins = profile.get("tasks", {}).get("WP1", {}).get("isolated_fragment_spin_candidates", {})
-        expected_candidates = [
-            f"{fragment}:M{int(multiplicity)}"
-            for fragment, values in spins.items()
-            for multiplicity in values
-        ]
-        selected_candidates = resolutions.get("wp1_selected_fragment_spin_candidates")
-        if (
-            len(expected_candidates) != 6
-            or len(set(expected_candidates)) != 6
-            or selected_candidates != expected_candidates
-            or len(selected_candidates or []) != 6
-            or len(set(selected_candidates or [])) != 6
-        ):
-            raise ValueError(
-                "resolved Manifest must preserve all six unique Profile fragment-spin candidates in Profile order"
+        adapter_metadata = profile.get("project_adapter") if isinstance(profile.get("project_adapter"), Mapping) else {}
+        declared_adapter_id = str(adapter_metadata.get("id") or "").strip()
+        selected_adapter_id = str(project_adapter_id or declared_adapter_id).strip()
+        if declared_adapter_id and selected_adapter_id != declared_adapter_id:
+            raise ValueError("explicit ProjectAdapter ID differs from the Project Profile declaration")
+        if not selected_adapter_id:
+            raise RuntimeError(
+                "Project Profile does not declare a ProjectAdapter ID; resolved-manifest import is blocked"
             )
-
-        parent_decisions = list(parent.get("project_decision_records") or [])
-        resolved_decisions = list(resolved.get("project_decision_records") or [])
-        matching_records = [
-            item for item in resolved_decisions
-            if isinstance(item, Mapping) and item.get("resolutions") == resolutions
-        ]
-        if len(matching_records) != 1:
-            raise ValueError("resolved Manifest must contain exactly one auditable WP1 confirmation record")
-        confirmation = matching_records[0]
-        if confirmation in parent_decisions:
-            raise ValueError("WP1 confirmation record is not new relative to the original Manifest")
-        confirmer = str(confirmation.get("confirmed_by") or "").strip()
-        rationale = str(confirmation.get("rationale") or "").strip()
-        if not confirmer or not rationale:
-            raise ValueError("WP1 confirmation record must retain confirmed_by and rationale")
-        reconstructed = confirm_v41_resolutions(
-            copy.deepcopy(parent),
-            orientation_scope=str(resolutions["wp1_orientation_scope"]),
-            fragment_spin_resolution=str(resolutions["wp1_fragment_spin_count_resolution"]),
-            selected_fragment_spin_candidates=list(selected_candidates),
-            confirmed_by=confirmer,
-            rationale=rationale,
-        )
-        if reconstructed != resolved:
-            raise ValueError(
-                "resolved Manifest is not the exact result of the recorded WP1 decisions applied to the parent Manifest"
+        expected_adapter_version = str(adapter_metadata.get("version") or "").strip()
+        expected_adapter_api = str(adapter_metadata.get("api_version") or "").strip()
+        if not expected_adapter_version or expected_adapter_api != PROJECT_ADAPTER_API_VERSION:
+            raise RuntimeError(
+                "Project Profile must pin a compatible ProjectAdapter implementation version and core API version"
             )
-
-        parent_evidence_ids = [
-            str(item.get("evidence_id")) for item in parent.get("evidence", [])
-        ]
-        resolved_evidence_ids = [
-            str(item.get("evidence_id")) for item in resolved.get("evidence", [])
-        ]
-        if (
-            len(parent_evidence_ids) != len(set(parent_evidence_ids))
-            or parent_evidence_ids != resolved_evidence_ids
-        ):
-            raise ValueError("resolved Manifest lost, reordered or duplicated original Evidence IDs")
-
-        # The active Manifest status and all remaining diagnostics are immutable.
-        compilation_status = str(resolved.get("compilation_status") or "")
+        adapter = get_project_adapter(
+            selected_adapter_id,
+            required_capabilities=("resolved_profile_validation",),
+            expected_version=expected_adapter_version,
+        )
+        if adapter.api_version != expected_adapter_api:
+            raise RuntimeError(
+                f"ProjectAdapter {selected_adapter_id!r} API mismatch: "
+                f"Profile declares {expected_adapter_api}, adapter provides {adapter.api_version}"
+            )
+        adapter_validation = adapter.validate_resolved_profile(parent, resolved, profile)
+        compilation_status = str(adapter_validation.get("compilation_status") or "")
         if compilation_status not in {"BLOCKED", "NEEDS_REVIEW", "READY_FOR_APPROVAL"}:
-            raise ValueError(f"unsupported resolved Manifest compilation_status: {compilation_status}")
+            raise ValueError(f"ProjectAdapter returned unsupported compilation_status: {compilation_status}")
+        project_adapter_lineage = adapter_validation.get("lineage") or {}
+        if not isinstance(project_adapter_lineage, Mapping):
+            raise ValueError("ProjectAdapter resolved-profile validation must return a lineage mapping")
         blocking = [
             dict(item) for item in resolved.get("diagnostics", [])
             if isinstance(item, Mapping) and item.get("blocks_execution")
@@ -1444,21 +2776,6 @@ class ProjectPipeline:
             if copied_hashes != expected_copied_hashes:
                 raise RuntimeError("one or more independent Project Run source copies failed SHA-256 verification")
 
-            wp1_confirmations = [
-                {
-                    "field": "orientation_scope",
-                    "value": resolutions["wp1_orientation_scope"],
-                    "confirmed_by": confirmer,
-                    "rationale": rationale,
-                },
-                {
-                    "field": "fragment_spin_resolution",
-                    "value": resolutions["wp1_fragment_spin_count_resolution"],
-                    "candidate_ids": list(selected_candidates),
-                    "confirmed_by": confirmer,
-                    "rationale": rationale,
-                },
-            ]
             lineage = {
                 "schema_version": "1.0.0",
                 "classification": "RESOLVED_MANIFEST_PROJECT_RUN_SOURCE_LINEAGE",
@@ -1487,18 +2804,21 @@ class ProjectPipeline:
                         "run_copy_path": str(profile_copy),
                         "sha256": profile_sha,
                         "version": profile.get("schema_version"),
-                        "profile_source": overlay.get("profile_source"),
+                        "profile_source": profile.get("profile_source"),
                     },
                 },
+                "project_adapter": {
+                    "id": adapter.adapter_id,
+                    "version": adapter.version,
+                    "api_version": adapter.api_version,
+                },
                 "manifest_parent_relation": {
-                    "verification": "RECONSTRUCTED_CONFIRM_V41_RESOLUTIONS_EXACT_MATCH",
+                    "verification": adapter_validation.get("verification", "PROJECT_ADAPTER_VALIDATED"),
                     "parent_manifest_sha256": parent_sha,
                     "resolved_manifest_sha256": resolved_sha,
                     "source_document_sha256": docx_sha,
                 },
-                "wp1_confirmations": wp1_confirmations,
-                "wp1_original_project_decision_record": dict(confirmation),
-                "evidence_ids": list(parent_evidence_ids),
+                **dict(project_adapter_lineage),
                 "compilation_status": compilation_status,
                 "remaining_diagnostics": [dict(item) for item in resolved.get("diagnostics", [])],
             }
@@ -1539,6 +2859,9 @@ class ProjectPipeline:
                     "project_profile_sha256": profile_sha,
                     "source_lineage_path": str(lineage_path),
                     "source_lineage_sha256": lineage_sha,
+                    "project_adapter_id": adapter.adapter_id,
+                    "project_adapter_version": adapter.version,
+                    "project_adapter_api_version": adapter.api_version,
                 },
             )
             if blocking or compilation_status == "BLOCKED":
@@ -2898,7 +4221,18 @@ class ProjectPipeline:
             "model_recipe.model_type",
             "model_recipe.target_definition.scientific_role",
         }
-        if decision_key not in allowed_keys:
+        parameter_prefix = "model_recipe.construction_steps.parameters."
+        parameter_name = (
+            decision_key[len(parameter_prefix):]
+            if isinstance(decision_key, str) and decision_key.startswith(parameter_prefix)
+            else None
+        )
+        if decision_key not in allowed_keys and not (
+            isinstance(parameter_name, str)
+            and parameter_name
+            and "." not in parameter_name
+            and parameter_name.replace("_", "a").isalnum()
+        ):
             raise ValueError(f"unsupported Owner decision key: {decision_key!r}")
         if not str(owner_identity or "").strip() or owner_authority not in {"PROJECT_OWNER", "AUTHORIZED_DELEGATE"}:
             raise ValueError("owner_identity and a registered PROJECT_OWNER/AUTHORIZED_DELEGATE authority are required")
@@ -2910,17 +4244,20 @@ class ProjectPipeline:
             raise PermissionError("OWNER_AUTHORIZATION_PROVIDER_UNAVAILABLE; no DecisionRecord was written")
 
         if decision_key == "model_recipe.model_type":
-            from .scientific_planning.model_recipe_planner import _MODEL_TYPES
-            if not isinstance(decision_value, str) or decision_value.strip().upper() not in _MODEL_TYPES:
+            from .scientific_planning.model_recipe_planner import _normalise_model_type
+            normalized_model_type = _normalise_model_type(decision_value)
+            if normalized_model_type is None:
                 raise ValueError(
-                    "model_recipe.model_type must be one explicit registered ModelRecipe family; "
+                    "model_recipe.model_type must resolve to a registered ModelRecipe capability; "
                     "no family is inferred or defaulted"
                 )
-            decision_value = decision_value.strip().upper()
-        elif not isinstance(decision_value, str) or not decision_value.strip():
-            raise ValueError("model_recipe.target_definition.scientific_role must be explicit non-empty text")
-        else:
+            decision_value = normalized_model_type
+        elif decision_key == "model_recipe.target_definition.scientific_role":
+            if not isinstance(decision_value, str) or not decision_value.strip():
+                raise ValueError("model_recipe.target_definition.scientific_role must be explicit non-empty text")
             decision_value = decision_value.strip()
+        elif decision_value is None:
+            raise ValueError("Owner model parameters must be explicit and non-null")
 
         run = self.lifecycle.run_info(run_id)
         project_id = str(run["project_id"])
@@ -2955,9 +4292,77 @@ class ProjectPipeline:
             for item in planning_input.get("evidence_refs", [])
             if isinstance(item, Mapping) and item.get("evidence_id")
         }
+        if parameter_name is not None:
+            from .scientific_planning.model_recipe_planner import (
+                _all_records, _collect_fields, _unique_confirmed, _route_for,
+            )
+            confirmed_fields = _collect_fields(
+                _all_records(planning_input),
+                available_refs,
+            )
+            model_type_value, _, _ = _unique_confirmed(confirmed_fields, "model_type")
+            # A previously authorized Owner model-family decision has the same
+            # precedence it will have in the Planner: it overrides Manifest
+            # candidates. Read and verify it from this exact Run before routing.
+            prior_owner_types = []
+            for owner_record in self.lifecycle.owner_scientific_decision_records_for_run(run_id):
+                prior_decision = owner_record.get("decision_record")
+                if (
+                    owner_record.get("status") == "APPROVED"
+                    and isinstance(prior_decision, Mapping)
+                    and prior_decision.get("subject") == "model_recipe.model_type"
+                    and str(prior_decision.get("target_id") or "") == str(target_id)
+                ):
+                    prior_owner_types.append(prior_decision.get("selected_value"))
+            distinct_owner_types = {
+                canonical_sha256(value): value
+                for value in prior_owner_types if value is not None
+            }
+            if len(distinct_owner_types) == 1:
+                model_type_value = next(iter(distinct_owner_types.values()))
+            elif len(distinct_owner_types) > 1:
+                raise ValueError(
+                    "More than one active Owner model_type decision exists for this exact target and Run"
+                )
+            from .scientific_planning.model_recipe_planner import _normalise_model_type
+            model_type = _normalise_model_type(model_type_value)
+            if model_type is None:
+                raise ValueError(
+                    "Owner Builder-parameter decisions require one confirmed model_type "
+                    "from the same Project Run Manifest"
+                )
+            route = _route_for(model_type, None)
+            parameter_fields = route.get("parameter_fields") or []
+            if isinstance(parameter_fields, Mapping):
+                parameter_schema = route.get("parameter_schema")
+                parameter_fields = list(
+                    (parameter_schema.get("properties") or {}).keys()
+                    if isinstance(parameter_schema, Mapping) else parameter_fields.keys()
+                )
+            if not isinstance(parameter_fields, Sequence) or isinstance(parameter_fields, (str, bytes)):
+                parameter_fields = []
+            registered_fields = {str(item) for item in parameter_fields if isinstance(item, str)}
+            if parameter_name not in registered_fields:
+                raise ValueError(
+                    f"Owner parameter {parameter_name!r} is not declared by registered capability "
+                    f"{route.get('plugin_id') or model_type!r}"
+                )
+            parameter_schema = route.get("parameter_schema")
+            if isinstance(parameter_schema, Mapping):
+                property_schema = (parameter_schema.get("properties") or {}).get(parameter_name)
+                if isinstance(property_schema, Mapping):
+                    try:
+                        import jsonschema
+                        jsonschema.validate(instance=decision_value, schema=property_schema)
+                    except ImportError:
+                        pass
+                    except jsonschema.ValidationError as exc:
+                        raise ValueError(
+                            f"Owner parameter {parameter_name!r} violates the registered capability schema: {exc.message}"
+                        ) from exc
         requested_ids = sorted(set(str(item) for item in source_evidence_ids))
-        if not requested_ids or any(not item for item in requested_ids):
-            raise ValueError("Owner DecisionRecord must cite at least one exact same-Run source EvidenceRef")
+        if (not requested_ids and parameter_name is None) or any(not item for item in requested_ids):
+            raise ValueError("Owner model-type/role decisions must cite an exact same-Run source EvidenceRef")
         if not set(requested_ids).issubset(available_refs):
             raise ValueError("Owner DecisionRecord source EvidenceRefs must all resolve in the same Project Run")
         source_refs = [available_refs[item] for item in requested_ids]
@@ -3909,6 +5314,138 @@ class ProjectPipeline:
             "structure_selection_sha256": scope["selection"]["selection_sha256"],
         }
 
+    def _register_user_supplied_structure(
+        self, run_id: str, structure_input: Mapping[str, Any], *,
+        data_analysis_api, data_analysis_project_root: str | Path | None,
+    ) -> dict:
+        """Import, validate, bind and register a supplied structure without a Builder."""
+        if not isinstance(structure_input, Mapping):
+            raise TypeError("user_supplied_structure must be a Mapping")
+        allowed = {"source_path", "path", "format", "expected_sha256",
+                   "original_filename", "imported_by", "schema_version"}
+        unknown = set(structure_input) - allowed
+        if unknown:
+            raise ValueError("unsupported user_supplied_structure fields: " + ", ".join(sorted(unknown)))
+        source_path = structure_input.get("source_path", structure_input.get("path"))
+        if not isinstance(source_path, str) or not source_path.strip():
+            raise ValueError("user_supplied_structure.source_path is required")
+
+        manifest = self.lifecycle.manifest(run_id)
+        project = manifest.get("project") if isinstance(manifest.get("project"), Mapping) else {}
+        project_id = str(project.get("project_id") or manifest.get("project_id") or "").strip()
+        if not project_id:
+            raise ValueError("Project Run manifest does not identify project_id")
+        scope = self.validate_structure_selection(run_id)
+        targets = list(scope["inventory"].get("targets") or [])
+        selected = list(scope["selection"].get("selected_target_ids") or [])
+        if len(targets) != 1 or len(selected) != 1 or selected[0] != targets[0].get("target_id"):
+            raise ValueError("USER_SUPPLIED import requires exactly one current Run-selected target")
+        target = targets[0]
+        if target.get("status") != "READY":
+            raise ValueError("USER_SUPPLIED target is not READY in the current Structure Inventory")
+        target_id = str(target.get("target_id") or "")
+        if not target_id:
+            raise ValueError("selected Structure Inventory target_id is missing")
+
+        if data_analysis_api is None or any(
+            not callable(getattr(data_analysis_api, name, None))
+            for name in ("register_inputs", "read_artifact_record", "resolve_artifact_path")
+        ):
+            raise RuntimeError("pinned Data_analysis register_inputs/read_artifact_record/resolve_artifact_path API is required")
+        if data_analysis_project_root is None:
+            raise ValueError("existing Data_analysis project root is required; a second Artifact store is forbidden")
+        artifact_root = Path(data_analysis_project_root).expanduser().resolve(strict=True)
+        if not artifact_root.is_dir():
+            raise ValueError("Data_analysis project root is not a directory")
+
+        run_root = self._run_root(run_id).resolve()
+        custody_root = run_root / "structure_custody"
+        custody_root.mkdir(parents=True, exist_ok=True)
+        request = {
+            "schema_version": structure_input.get("schema_version", "structure_input/1.0.0"),
+            "source_type": "USER_SUPPLIED", "source_path": source_path,
+            "project_id": project_id, "project_run_id": run_id, "target_id": target_id,
+        }
+        for key in ("format", "expected_sha256", "original_filename", "imported_by"):
+            if structure_input.get(key) is not None:
+                request[key] = structure_input[key]
+        from .model_plugins.structure import (
+            intake_validate_and_bind_structure, make_structure_artifact_registrar,
+        )
+        handoff = intake_validate_and_bind_structure(request, custody_root=custody_root)
+        if handoff.get("builder_invocations") != 0:
+            raise RuntimeError("USER_SUPPLIED intake did not prove builder_invocations=0")
+        expected_composition = target.get("composition")
+        observed_composition = (handoff.get("validation_report") or {}).get("composition")
+        if not isinstance(expected_composition, Mapping) or not expected_composition:
+            raise ValueError("selected Structure Inventory target has no explicit element composition")
+        normalized_expected = {}
+        for element, count in expected_composition.items():
+            if (
+                not isinstance(element, str) or not element.strip()
+                or isinstance(count, bool) or not isinstance(count, int) or count <= 0
+            ):
+                raise ValueError("selected Structure Inventory target composition is malformed")
+            normalized_expected[element] = count
+        if not isinstance(observed_composition, Mapping):
+            raise ValueError("USER_SUPPLIED validation report has no parsed element composition")
+        normalized_observed = {str(element): int(count) for element, count in observed_composition.items()}
+        if normalized_observed != normalized_expected:
+            raise ValueError(
+                "USER_SUPPLIED structure element composition does not match the current selected target"
+            )
+        expected_atom_count = target.get("atom_count")
+        observed_atom_count = (handoff.get("validation_report") or {}).get("atom_count")
+        if (
+            isinstance(expected_atom_count, bool) or not isinstance(expected_atom_count, int)
+            or expected_atom_count <= 0 or observed_atom_count != expected_atom_count
+        ):
+            raise ValueError(
+                "USER_SUPPLIED structure atom count does not match the current selected target"
+            )
+        registrar = make_structure_artifact_registrar(
+            custody_root=custody_root, data_analysis_api=data_analysis_api,
+            data_analysis_project_root=artifact_root,
+        )
+        registration = registrar.register_with_provenance(
+            handoff["artifact"], handoff["validation_report"], handoff["binding"],
+        )
+        if not isinstance(registration, Mapping):
+            raise TypeError("canonical Structure registrar did not return provenance Mapping")
+        object_ref, record, resolved = _resolve_canonical_structure_object_ref(
+            data_analysis_api, artifact_root, registration.get("object_ref"),
+            str(handoff["artifact"].get("sha256") or ""),
+            candidate_id=str(handoff["artifact"].get("artifact_id") or "USER_SUPPLIED"),
+        )
+        binding = handoff["binding"]
+        if any(binding.get(key) != value for key, value in (
+            ("project_id", project_id), ("project_run_id", run_id), ("target_id", target_id),
+        )):
+            raise ValueError("StructureBinding does not match active Project/Run/selected target")
+
+        payload = {
+            "schema_version": "1.0.0", "status": "USER_SUPPLIED_STRUCTURE_READY",
+            "project_id": project_id, "project_run_id": run_id, "target_id": target_id,
+            "source_type": "USER_SUPPLIED", "structure_artifact": dict(handoff["artifact"]),
+            "validation_report": dict(handoff["validation_report"]), "binding": dict(binding),
+            "object_ref": object_ref, "registry_record": record,
+            "resolved_structure_path": str(resolved),
+            "registrar_provenance": dict(registration.get("provenance") or {}),
+            "registrar_locator": dict(registration.get("locator") or {}),
+            "registration_status": registration.get("registration_status"),
+            "builder_invocations": 0, "no_builder_invoked": True,
+            "scientific_validity_status": "NOT_ASSESSED", "owner_approval_status": "NOT_REQUESTED",
+            "workflow_created": False, "calculation_plan_created": False, "no_approval_created": True,
+        }
+        handoff_path = run_root / "user_supplied_structure_handoff.json"
+        _write_json(handoff_path, payload)
+        self.store.event(run_id, None, "USER_SUPPLIED_STRUCTURE_REGISTERED", {
+            "handoff_path": str(handoff_path), "object_ref": object_ref, "builder_invocations": 0,
+        })
+        return {**payload, "handoff_path": str(handoff_path),
+                "structure_custody_root": str(custody_root),
+                "data_analysis_project_root": str(artifact_root)}
+
     def generate_models(self, run_id: str, model_config: Mapping[str, Any] | None = None, *,
                         data_analysis_api, preview_renderer, structure_writer=None,
                         validator=None, calculator_bindings: Mapping[str, Mapping[str, Any]] | None = None,
@@ -3934,6 +5471,14 @@ class ProjectPipeline:
         legacy_manifest_compilation = "plugin_config" in config
         if blocking:
             raise RuntimeError("model generation blocked by Manifest diagnostics that explicitly block execution")
+        if config.get("user_supplied_structure") is not None:
+            if legacy_override or legacy_manifest_compilation:
+                raise ValueError("user_supplied_structure cannot be combined with legacy ModelSpec compilation")
+            return self._register_user_supplied_structure(
+                run_id, config["user_supplied_structure"],
+                data_analysis_api=data_analysis_api,
+                data_analysis_project_root=data_analysis_project_root,
+            )
         if manifest.get("unresolved_definitions") and legacy_override:
             raise RuntimeError("legacy explicit ModelSpec override remains blocked by unresolved Manifest definitions")
         if not legacy_override and not legacy_manifest_compilation:
@@ -4112,10 +5657,12 @@ class ProjectPipeline:
                     evidence_id = item.get("evidence_id")
                     if evidence_id not in source_ids or evidence_id not in confirmed_ids:
                         raise ValueError(f"ModelSpec evidence must reference explicitly confirmed Manifest evidence: {evidence_id}")
-        # Validate every complete spec before the ASE Builder creates any candidate directory.
-        from projects.corr_dft_v4_1.model_plugin.spec import ModelSpec
+        # Validate each ModelSpec using the project's declared provider before any Builder side effect.
+        project_adapter = self._project_adapter_for_run(
+            run_id, required_capabilities=("model_spec_validation",),
+        )
         for raw_spec in specs:
-            ModelSpec.from_mapping(raw_spec)
+            project_adapter.validate_model_spec(raw_spec)
         root = self._run_root(run_id)
         artifact_root = Path(data_analysis_project_root).expanduser().resolve() if data_analysis_project_root else (
             root / "model_candidates"
@@ -4132,7 +5679,10 @@ class ProjectPipeline:
             }
             if validator is not None:
                 kwargs["validator"] = validator
-            result = generate_validate_review(
+            project_adapter = self._project_adapter_for_run(
+                run_id, required_capabilities=("model_generation_review",),
+            )
+            result = project_adapter.generate_validate_review(
                 specs, root / "model_candidates", **kwargs,
             )
             result_path = _write_json(root / "model_pipeline_result.json", {
@@ -4177,6 +5727,11 @@ class ProjectPipeline:
         project_profile: Mapping[str, Any] | None = None,
         project_profile_path: str | Path | None = None,
         data_analysis_project_root: str | Path | None = None,
+        request_mode: str | None = None,
+        workflow_plan_adapter=None,
+        information_gap_loop=None,
+        context_store=None,
+        semantic_transport=None,
     ) -> dict:
         """Default high-level Manifest -> Recipe -> Builder -> Artifact -> review flow.
 
@@ -4224,16 +5779,66 @@ class ProjectPipeline:
             }
 
         def persist_status(status: str, **details) -> dict:
+            # Keep the returned user-facing result rich enough to show the exact
+            # questions, but persist only the question/session summary. USER_ANSWER
+            # values remain exclusively in the shared ScientificContextStore.
+            safe_details = dict(details)
+            # A pre-planner environment stop (for example, the provider root is
+            # temporarily unavailable) must not erase the last valid IGL session.
+            # Carry it forward only when this attempt has not produced a new
+            # Planner result; the next resume still rechecks every dependency SHA.
+            if (
+                "information_gap" not in safe_details
+                and not isinstance(safe_details.get("model_recipe_planner_result"), Mapping)
+                and not isinstance(safe_details.get("information_gap_planner_result"), Mapping)
+            ):
+                if flow_status_path.is_symlink():
+                    raise RuntimeError("manifest model-flow status path must not be a symlink")
+                if flow_status_path.is_file():
+                    previous_status = _load_json(flow_status_path)
+                    previous_gap = previous_status.get("information_gap") if isinstance(previous_status, Mapping) else None
+                    previous_planner = previous_status.get("information_gap_planner_result") if isinstance(previous_status, Mapping) else None
+                    if (
+                        isinstance(previous_gap, Mapping)
+                        and previous_gap.get("session_id")
+                        and isinstance(previous_planner, Mapping)
+                        and previous_status.get("project_run_id") == run_id
+                    ):
+                        safe_details.setdefault("information_gap", dict(previous_gap))
+                        safe_details.setdefault("information_gap_planner_result", dict(previous_planner))
+                        safe_details.setdefault("planning_input_path", previous_status.get("planning_input_path"))
+                        safe_details.setdefault("planning_input_sha256", previous_status.get("planning_input_sha256"))
+            gap_result = safe_details.get("information_gap")
+            if isinstance(gap_result, Mapping) and "pending_question_count" not in gap_result:
+                pending = gap_result.get("pending_questions")
+                answered = gap_result.get("answered_questions")
+                safe_details["information_gap"] = {
+                    "schema_version": gap_result.get("schema_version"),
+                    "status": gap_result.get("status"),
+                    "replan_status": gap_result.get("replan_status"),
+                    "session_id": gap_result.get("session_id"),
+                    "pending_question_count": len(pending) if isinstance(pending, list) else 0,
+                    "pending_question_refs": [
+                        {
+                            "question_id": row.get("question_id"),
+                            "field_path": row.get("field_path"),
+                        }
+                        for row in pending if isinstance(row, Mapping)
+                    ] if isinstance(pending, list) else [],
+                    "answered_question_count": len(answered) if isinstance(answered, list) else 0,
+                    "blocking_software_gap_count": len(gap_result.get("blocking_software_gaps") or []),
+                    "blocking_technical_failure_count": len(gap_result.get("blocking_technical_failures") or []),
+                }
             payload = {
                 "schema_version": "1.0.0",
                 "project_run_id": run_id,
                 "status": status,
-                **details,
+                **safe_details,
             }
             _write_json(flow_status_path, payload)
             self.store.event(run_id, None, "MANIFEST_MODEL_FLOW_" + status, {
                 "status_path": str(flow_status_path),
-                "details": details,
+                "details": safe_details,
             })
             return {
                 "status": status,
@@ -4241,15 +5846,16 @@ class ProjectPipeline:
                 **details,
             }
 
-        if data_analysis_api is None or not callable(getattr(data_analysis_api, "register_derived_artifact", None)) or not callable(
-            getattr(data_analysis_api, "resolve_artifact_path", None)
+        if data_analysis_api is None or any(
+            not callable(getattr(data_analysis_api, method, None))
+            for method in ("register_inputs", "read_artifact_record", "resolve_artifact_path")
         ):
             return persist_status(
                 "IMPLEMENTATION_GAP",
                 stage="DATA_ANALYSIS_INTEGRATION",
                 diagnostics=[{
                     "code": "DATA_ANALYSIS_ARTIFACT_API_UNAVAILABLE",
-                    "message": "The existing Data_analysis register_derived_artifact / resolve_artifact_path API is required.",
+                    "message": "The pinned Data_analysis register_inputs / read_artifact_record / resolve_artifact_path API is required by the canonical Structure bridge.",
                 }],
             )
         if data_analysis_project_root is None:
@@ -4277,6 +5883,11 @@ class ProjectPipeline:
             data_analysis_api=data_analysis_api,
             data_analysis_project_root=artifact_root,
             capability_routes=(model_config or {}).get("capability_routes"),
+            request_mode=request_mode,
+            workflow_plan_adapter=workflow_plan_adapter,
+            information_gap_loop=information_gap_loop,
+            scientific_context_store=context_store,
+            semantic_transport=semantic_transport,
         )
         planner_status = str(planning_flow.get("status") or "").upper()
         if planner_status != "READY":
@@ -4287,6 +5898,12 @@ class ProjectPipeline:
                 planning_input_path=planning_flow.get("planning_input_path"),
                 planning_input_sha256=planning_flow.get("planning_input_sha256"),
                 model_recipe_planner_result=planning_flow.get("model_recipe_planner_result"),
+                information_gap_planner_result=planning_flow.get("information_gap_planner_result"),
+                information_gap=planning_flow.get("information_gap"),
+                information_gap_policy=planning_flow.get("information_gap_policy"),
+                information_gap_replan=planning_flow.get("information_gap_replan"),
+                user_answer_context_status=planning_flow.get("user_answer_context_status"),
+                model_recipe_planner_status=planning_flow.get("model_recipe_planner_status"),
                 diagnostics=planning_flow.get("diagnostics", []),
                 decision_proposals=(
                     planning_flow.get("decision_proposals")
@@ -4360,6 +5977,38 @@ class ProjectPipeline:
                 diagnostics=[{"code": "READY_RECIPE_MISSING", "message": "Task 2 READY status returned no ModelRecipe."}],
                 no_builder_invoked=True,
                 no_artifact_registered=True,
+            )
+        run_project = run_manifest.get("project") if isinstance(run_manifest.get("project"), Mapping) else {}
+        expected_recipe_scope = {
+            "project_id": str(run_project.get("project_id") or run_manifest.get("project_id") or ""),
+            "project_run_id": run_id,
+            "target_id": str((scope_gate.get("target") or {}).get("target_id") or ""),
+        }
+        actual_recipe_scope = {
+            key: str(recipe.get(key) or "")
+            for key in ("project_id", "project_run_id", "target_id")
+        }
+        scope_mismatches = {
+            key: {"expected": expected, "actual": actual_recipe_scope[key]}
+            for key, expected in expected_recipe_scope.items()
+            if not expected or actual_recipe_scope[key] != expected
+        }
+        if scope_mismatches:
+            return persist_status(
+                "BLOCKED",
+                stage="MODEL_RECIPE_SCOPE",
+                planning=planning,
+                model_recipe_id=recipe.get("recipe_id"),
+                model_recipe_sha256=planning_flow.get("model_recipe_sha256"),
+                diagnostics=[{
+                    "code": "MODEL_RECIPE_PROJECT_RUN_TARGET_SCOPE_MISMATCH",
+                    "mismatches": scope_mismatches,
+                    "message": "ModelRecipe Project/Run/target scope must exactly match the active Run Manifest and current immutable Structure Selection.",
+                }],
+                no_builder_invoked=True,
+                no_artifact_registered=True,
+                workflow_created=False,
+                calculation_plan_created=False,
             )
         recipe_sha = str(planning_flow.get("model_recipe_sha256") or "")
         if len(recipe_sha) != 64:
@@ -4473,11 +6122,34 @@ class ProjectPipeline:
                     no_artifact_registered=True,
                 )
             output_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                from .model_plugins.structure import make_structure_artifact_registrar
+                structure_artifact_registrar = make_structure_artifact_registrar(
+                    custody_root=output_dir,
+                    data_analysis_api=data_analysis_api,
+                    data_analysis_project_root=artifact_root,
+                )
+            except Exception as exc:
+                return persist_status(
+                    "IMPLEMENTATION_GAP",
+                    stage="STRUCTURE_ARTIFACT_REGISTRAR",
+                    model_recipe_sha256=recipe_sha,
+                    diagnostics=[{
+                        "code": "CANONICAL_STRUCTURE_REGISTRAR_UNAVAILABLE",
+                        "error_type": type(exc).__name__,
+                        "message": str(exc),
+                    }],
+                    no_builder_invoked=True,
+                    no_artifact_registered=True,
+                    workflow_created=False,
+                    calculation_plan_created=False,
+                )
             builder_result = structure_builder(
                 recipe,
                 output_dir=output_dir,
                 external_inputs=external_inputs,
                 calculator_bindings=calculator_bindings,
+                structure_artifact_registrar=structure_artifact_registrar,
             )
             if not isinstance(builder_result, Mapping):
                 raise TypeError("Task 3 execute_model_recipe must return a Mapping")
@@ -4542,7 +6214,9 @@ class ProjectPipeline:
         # member of a candidate batch cannot leave a partially-approved batch.
         try:
             from ase.io import read as ase_read
-            from projects.corr_dft_v4_1.model_plugin.review import build_review_package
+            project_adapter = self._project_adapter_for_run(
+                run_id, required_capabilities=("review_package_builder",),
+            )
 
             source_dir = output_dir.resolve(strict=True)
             recipe_refs = list(recipe.get("input_artifact_refs") or []) + list(recipe.get("source_artifact_refs") or [])
@@ -4702,6 +6376,11 @@ class ProjectPipeline:
                 independent_reports = candidate.get("independent_validation_reports") or []
                 if not isinstance(independent_reports, list):
                     raise ValueError(f"{candidate_id}: independent_validation_reports must be an array")
+                data_analysis_artifact_ref = candidate.get("data_analysis_artifact_ref")
+                if data_analysis_artifact_ref is None and isinstance(validation, Mapping):
+                    data_analysis_artifact_ref = validation.get("data_analysis_artifact_ref")
+                if data_analysis_artifact_ref is not None and not isinstance(data_analysis_artifact_ref, Mapping):
+                    raise ValueError(f"{candidate_id}: canonical Data_analysis ObjectRef must be a Mapping")
                 normalized.append({
                     "candidate_id": candidate_id,
                     "source_path": str(source_path),
@@ -4712,6 +6391,10 @@ class ProjectPipeline:
                     "metadata_path": str(metadata_path),
                     "validation_report_path": str(validation_path),
                     "validation_report": report,
+                    "data_analysis_artifact_ref": (
+                        copy.deepcopy(dict(data_analysis_artifact_ref))
+                        if isinstance(data_analysis_artifact_ref, Mapping) else None
+                    ),
                     "independent_validation_reports": copy.deepcopy(independent_reports),
                     "candidate_sha256": candidate.get("candidate_sha256"),
                     "builder_request_id": (candidate.get("builder_request") or {}).get("request_id")
@@ -4749,8 +6432,9 @@ class ProjectPipeline:
                 self.lifecycle.manifest(run_id), ingest_stage.get("outputs") or {},
             )
             for item in normalized:
-                source_path = Path(item["source_path"])
                 candidate_id = item["candidate_id"]
+                # Preserve the existing retained-source lineage Artifact when the
+                # ModelRecipe has no explicit parent. This is not structure registration.
                 if not item["parent_artifact_ids"]:
                     marker_name = (
                         "data_analysis_frozen_docx_artifact.json"
@@ -4761,9 +6445,6 @@ class ProjectPipeline:
                     if source_marker.is_file():
                         source_artifact = _load_json(source_marker)
                     else:
-                        register_inputs = getattr(data_analysis_api, "register_inputs", None)
-                        if not callable(register_inputs):
-                            raise RuntimeError("Data_analysis register_inputs is required to establish a Project source Artifact parent")
                         _write_json(source_marker, {
                             "registration_status": "REGISTERING",
                             "source_system": "Data_analysis",
@@ -4772,17 +6453,21 @@ class ProjectPipeline:
                             "project_run_id": run_id,
                         })
                         source_class = "literature_document" if source_type == "document" else "other"
-                        intake = register_inputs(
+                        intake = data_analysis_api.register_inputs(
                             str(artifact_root), str(retained_source_path),
                             source_class=source_class,
                             received_from=f"Project Run {run_id} retained {source_type} source",
                         )
                         ids = list(intake.get("artifact_ids") or []) if isinstance(intake, Mapping) else []
                         if len(ids) != 1:
-                            raise RuntimeError(f"Data_analysis {source_type} intake did not return exactly one Artifact ID")
+                            raise RuntimeError(
+                                f"Data_analysis {source_type} intake did not return exactly one source Artifact ID"
+                            )
                         source_id = str(ids[0])
-                        source_resolved = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), source_id)).resolve(strict=True)
-                        if _sha256(source_resolved).lower() != expected_source_sha:
+                        source_resolved = Path(
+                            data_analysis_api.resolve_artifact_path(str(artifact_root), source_id)
+                        ).resolve(strict=True)
+                        if not source_resolved.is_file() or _sha256(source_resolved).lower() != expected_source_sha:
                             raise RuntimeError(f"Data_analysis {source_type} resolver SHA-256 mismatch")
                         source_artifact = {
                             "registration_status": "REGISTERED",
@@ -4795,134 +6480,81 @@ class ProjectPipeline:
                             "batch_id": intake.get("batch_id"),
                         }
                         _write_json(source_marker, source_artifact)
-                    if (not isinstance(source_artifact, Mapping)
-                            or source_artifact.get("registration_status") != "REGISTERED"
-                            or source_artifact.get("source_system") != "Data_analysis"
-                            or source_artifact.get("source_type") != source_type
-                            or source_artifact.get("verified") is not True
-                            or str(source_artifact.get("sha256") or "").lower() != expected_source_sha):
+                    if (
+                        not isinstance(source_artifact, Mapping)
+                        or source_artifact.get("registration_status") != "REGISTERED"
+                        or source_artifact.get("source_system") != "Data_analysis"
+                        or source_artifact.get("source_type") != source_type
+                        or source_artifact.get("verified") is not True
+                        or str(source_artifact.get("sha256") or "").lower() != expected_source_sha
+                    ):
                         raise RuntimeError("persisted Project source parent Artifact reference is invalid")
                     source_id = str(source_artifact.get("artifact_id") or "")
-                    source_resolved = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), source_id)).resolve(strict=True)
-                    if _sha256(source_resolved).lower() != expected_source_sha:
+                    source_resolved = Path(
+                        data_analysis_api.resolve_artifact_path(str(artifact_root), source_id)
+                    ).resolve(strict=True)
+                    if not source_resolved.is_file() or _sha256(source_resolved).lower() != expected_source_sha:
                         raise RuntimeError("persisted Project source parent Artifact SHA-256 mismatch")
                     item["parent_artifact_ids"] = [source_id]
                 else:
                     for parent_id in item["parent_artifact_ids"]:
-                        parent_path = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), parent_id)).resolve(strict=True)
+                        parent_value = Path(
+                            data_analysis_api.resolve_artifact_path(str(artifact_root), parent_id)
+                        ).expanduser()
+                        if parent_value.is_symlink():
+                            raise ValueError(f"{candidate_id}: Data_analysis parent Artifact resolved to a symlink")
+                        parent_path = parent_value.resolve(strict=True)
+                        try:
+                            parent_path.relative_to(artifact_root)
+                        except ValueError as exc:
+                            raise ValueError(
+                                f"{candidate_id}: Data_analysis parent Artifact escaped its project workspace"
+                            ) from exc
                         expected_parent_sha = next(
-                            (str(ref.get("sha256") or "").lower()
-                             for ref in recipe_refs if isinstance(ref, Mapping)
-                             and str(ref.get("object_id") or "") == parent_id),
+                            (
+                                str(ref.get("sha256") or "").lower()
+                                for ref in recipe_refs if isinstance(ref, Mapping)
+                                and str(ref.get("object_id") or "") == parent_id
+                            ),
                             None,
                         )
-                        if expected_parent_sha and _sha256(parent_path).lower() != expected_parent_sha:
-                            raise ValueError(f"{candidate_id}: Data_analysis parent Artifact SHA-256 mismatch for {parent_id}")
-                destination = (
-                    artifact_root / "data" / "derived" / "pipeline_model_candidates"
-                    / re.sub(r"[^A-Za-z0-9_.-]", "_", run_id)
-                    / candidate_id / source_path.name
-                )
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                if destination.exists():
-                    if destination.is_symlink() or _sha256(destination) != item["structure_sha256"]:
-                        raise FileExistsError(f"staged Data_analysis candidate differs: {destination}")
-                else:
-                    shutil.copy2(source_path, destination)
-                provenance = {
-                    "project_run_id": run_id,
-                    "manifest_sha256": _sha256(root / "manifest.json"),
-                    "manifest_planning_input_sha256": planning_flow.get("planning_input_sha256"),
-                    "model_recipe_id": recipe.get("recipe_id"),
-                    "model_recipe_sha256": recipe_sha,
-                    "candidate_id": candidate_id,
-                    "builder_id": item["builder_metadata"]["builder_id"],
-                    "builder_version": item["builder_metadata"]["builder_version"],
-                    "builder_parameters": item["builder_metadata"]["parameters"],
-                    "random_seed": item["builder_metadata"]["random_seed"],
-                    "source_artifact_ids": list(item["parent_artifact_ids"]),
-                    "project_source_artifact": source_artifact,
-                    "source_type": source_type,
-                    "source_sha256": expected_source_sha,
-                    "source_artifacts": item["builder_metadata"]["source_artifacts"],
-                    "source_evidence_refs": list((planning_flow.get("planning_input") or {}).get("evidence_refs") or []),
-                    "structure_sha256": item["structure_sha256"],
-                    "validation_report_sha256": _sha256(item["validation_report_path"]),
-                    "generated_by": "pipeline_contracts.scientific_planning.structure_generation_adapter",
-                    "builder_provenance": item["builder_metadata"]["builder_provenance"],
-                    "validation_scope": item["validation_report"]["validation_scope"],
-                    "scientific_validity": "REQUIRES_EXPLICIT_HUMAN_REVIEW",
-                }
-                if source_type == "document":
-                    provenance["frozen_docx_artifact"] = source_artifact
-                handoff_root = root / "model_artifact_handoff" / ("recipe-" + recipe_sha[:16]) / candidate_id
-                handoff_root.mkdir(parents=True, exist_ok=True)
-                handoff_marker = handoff_root / "artifact_registration.json"
-                if handoff_marker.is_file():
-                    handoff_state = _load_json(handoff_marker)
-                    if handoff_state.get("registration_status") == "REGISTERING":
-                        raise RuntimeError(
-                            f"{candidate_id}: a prior Data_analysis registration is in an indeterminate state; "
-                            "refusing to submit a duplicate registration. Reconcile the Artifact registry first."
-                        )
-                    if handoff_state.get("registration_status") != "REGISTERED":
-                        raise ValueError(f"{candidate_id}: invalid persisted Artifact handoff state")
-                    if (handoff_state.get("candidate_id") != candidate_id
-                            or handoff_state.get("model_recipe_sha256") != recipe_sha):
-                        raise ValueError(f"{candidate_id}: persisted Artifact handoff belongs to a different candidate or ModelRecipe")
-                    artifact_ref = dict(handoff_state.get("artifact_ref") or {})
-                    registered = dict(handoff_state.get("registration_record") or {})
-                    artifact_id = str(artifact_ref.get("artifact_id") or "")
-                    if (not artifact_id
-                            or str(artifact_ref.get("sha256") or "").lower() != item["structure_sha256"].lower()
-                            or str(registered.get("sha256") or "").lower() != item["structure_sha256"].lower()):
-                        raise ValueError(f"{candidate_id}: persisted Artifact handoff does not match current structure bytes")
-                else:
-                    _write_json(handoff_marker, {
-                        "registration_status": "REGISTERING",
-                        "candidate_id": candidate_id,
-                        "expected_structure_sha256": item["structure_sha256"],
-                        "source_artifact_ids": list(item["parent_artifact_ids"]),
-                        "model_recipe_sha256": recipe_sha,
-                    })
-                    registered = data_analysis_api.register_derived_artifact(
-                        str(artifact_root), str(destination),
-                        source_artifact_ids=list(item["parent_artifact_ids"]),
-                        format_id=item["format_id"],
-                        provenance=provenance,
+                        if expected_parent_sha and (
+                            not parent_path.is_file() or _sha256(parent_path).lower() != expected_parent_sha
+                        ):
+                            raise ValueError(
+                                f"{candidate_id}: Data_analysis parent Artifact SHA-256 mismatch for {parent_id}"
+                            )
+
+                object_ref = item.get("data_analysis_artifact_ref")
+                if not isinstance(object_ref, Mapping):
+                    raise ValueError(
+                        f"{candidate_id}: Builder result has no canonical DataAnalysisArtifact ObjectRef; "
+                        "legacy post-Builder registration is disabled"
                     )
-                    if not isinstance(registered, Mapping):
-                        raise RuntimeError(f"{candidate_id}: Data_analysis registration returned no object")
-                    registered = dict(registered)
-                    artifact_id = str(registered.get("artifact_id") or "")
-                    registered_sha = str(registered.get("sha256") or "").lower()
-                    if not artifact_id or registered_sha != item["structure_sha256"].lower():
-                        raise RuntimeError(f"{candidate_id}: Data_analysis registration ID/SHA verification failed")
-                    resolved = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), artifact_id)).resolve(strict=True)
-                    if not resolved.is_file() or _sha256(resolved).lower() != item["structure_sha256"].lower():
-                        raise RuntimeError(f"{candidate_id}: Data_analysis resolver returned different candidate bytes")
-                    artifact_ref = {
-                        "artifact_id": artifact_id,
-                        "sha256": item["structure_sha256"],
-                        "artifact_sha256": item["structure_sha256"],
-                        "format_id": item["format_id"],
-                        "source_system": "Data_analysis",
-                        "verified": True,
-                        "uri": resolved.as_uri(),
-                    }
-                    _write_json(handoff_marker, {
-                        "registration_status": "REGISTERED",
-                        "candidate_id": candidate_id,
-                        "artifact_ref": artifact_ref,
-                        "registration_record": registered,
-                        "model_recipe_sha256": recipe_sha,
-                    })
-                resolved = Path(data_analysis_api.resolve_artifact_path(str(artifact_root), artifact_id)).resolve(strict=True)
-                if not resolved.is_file() or _sha256(resolved).lower() != item["structure_sha256"].lower():
-                    raise RuntimeError(f"{candidate_id}: Data_analysis resolver returned different candidate bytes")
+                object_ref, registration_record, resolved = _resolve_canonical_structure_object_ref(
+                    data_analysis_api,
+                    artifact_root,
+                    object_ref,
+                    item["structure_sha256"],
+                    candidate_id=candidate_id,
+                )
+                artifact_id = str(object_ref["object_id"])
+                registered_format = registration_record.get("format_id")
+                if not registered_format and isinstance(registration_record.get("format"), Mapping):
+                    registered_format = registration_record["format"].get("format_id")
+                artifact_ref = {
+                    "artifact_id": artifact_id,
+                    "sha256": item["structure_sha256"],
+                    "artifact_sha256": item["structure_sha256"],
+                    "format_id": str(registered_format or item["format_id"]),
+                    "source_system": "Data_analysis",
+                    "verified": True,
+                    "uri": resolved.as_uri(),
+                }
                 registrations[candidate_id] = {
+                    "object_ref": object_ref,
                     "structure_artifact": artifact_ref,
-                    "registration_record": registered,
+                    "registration_record": registration_record,
                     "resolved_path": str(resolved),
                 }
                 candidate_results.append({
@@ -4931,6 +6563,7 @@ class ProjectPipeline:
                     "generated_structure_path": item["source_path"],
                     "artifact_id": artifact_id,
                     "structure_sha256": item["structure_sha256"],
+                    "object_ref": object_ref,
                     "artifact_ref": artifact_ref,
                     "source_artifact_ids": list(item["parent_artifact_ids"]),
                     "candidate_sha256": item.get("candidate_sha256"),
@@ -4957,8 +6590,11 @@ class ProjectPipeline:
                 builder_result=builder_result,
                 candidate_results=candidate_results,
                 registrations=registrations,
-                diagnostics=[{"code": "DATA_ANALYSIS_ARTIFACT_HANDOFF_FAILED",
-                              "error_type": type(exc).__name__, "message": str(exc)}],
+                diagnostics=[{
+                    "code": "CANONICAL_STRUCTURE_ARTIFACT_HANDOFF_FAILED",
+                    "error_type": type(exc).__name__,
+                    "message": str(exc),
+                }],
                 no_approval_created=True,
                 workflow_created=False,
                 calculation_plan_created=False,
@@ -5100,7 +6736,7 @@ class ProjectPipeline:
                 "differences": [],
             })
         review_dir = root / "model_review" / ("recipe-" + recipe_sha[:16])
-        review_path = build_review_package(
+        review_path = project_adapter.build_review_package(
             review_candidates, review_dir, preview_renderer=preview_renderer,
         )
         review_package = _load_json(review_path)
@@ -5705,7 +7341,9 @@ class ProjectPipeline:
         # Build and validate the complete review package before advancing any
         # lifecycle stage, so a renderer/package failure leaves MODEL_VALIDATE
         # blocked and the caller can retry without rerunning Builder or registration.
-        from projects.corr_dft_v4_1.model_plugin.review import build_review_package
+        project_adapter = self._project_adapter_for_run(
+            run_id, required_capabilities=("review_package_builder",),
+        )
         from .integrations.ase_geometry_preview import render_geometry_preview
         if not callable(render_geometry_preview):
             raise RuntimeError("registered geometry preview renderer is unavailable")
@@ -5730,7 +7368,7 @@ class ProjectPipeline:
                 "coordination": copy.deepcopy(current.get("coordination") or []),
                 "differences": [],
             })
-        review_path = build_review_package(
+        review_path = project_adapter.build_review_package(
             review_candidates, review_dir, preview_renderer=render_geometry_preview,
         )
         review_package = _load_json(review_path)
@@ -6012,7 +7650,9 @@ class ProjectPipeline:
         if (pipeline_result.get("planning_mode") == "scientific_planning_core"
                 and pipeline_result.get("review_status") == "AWAITING_USER_REVIEW"
                 and pipeline_result.get("manifest_planning_input_path")):
-            from projects.corr_dft_v4_1.model_plugin.approval import create_approval_record
+            project_adapter = self._project_adapter_for_run(
+                run_id, required_capabilities=("approval_record_creation",),
+            )
             candidate = next((item for item in pipeline_result.get("candidate_results", [])
                               if item.get("candidate_id") == candidate_id), None)
             if candidate is None:
@@ -6044,7 +7684,7 @@ class ProjectPipeline:
                 "approval_context": context,
                 "validator_reports": list(receipt["validator_reports"]),
             }
-            record = create_approval_record(
+            record = project_adapter.create_approval_record(
                 record_path, approver=approver, candidate_id=candidate_id,
                 artifact_ref=candidate["artifact_ref"], structure_path=candidate["structure_path"],
                 validation_report=validation_envelope, approved=True,
@@ -6088,14 +7728,16 @@ class ProjectPipeline:
             # EvidenceRef/independent-receipt contract. Preserve their original
             # explicit approval record path; do not silently route them through
             # the legacy registrations-based approve_candidate helper.
-            from projects.corr_dft_v4_1.model_plugin.approval import create_approval_record
+            project_adapter = self._project_adapter_for_run(
+                run_id, required_capabilities=("approval_record_creation",),
+            )
             candidate = next((
                 item for item in pipeline_result.get("candidate_results", [])
                 if item.get("candidate_id") == candidate_id
             ), None)
             if candidate is None:
                 raise KeyError(f"unknown Planning Core model candidate {candidate_id!r}")
-            record = create_approval_record(
+            record = project_adapter.create_approval_record(
                 record_path,
                 approver=approver,
                 candidate_id=candidate_id,
@@ -6114,7 +7756,10 @@ class ProjectPipeline:
             )
             return record
 
-        record = approve_candidate(
+        project_adapter = self._project_adapter_for_run(
+            run_id, required_capabilities=("legacy_candidate_approval",),
+        )
+        record = project_adapter.approve_candidate(
             pipeline_result, candidate_id, approver=approver,
             approval_record_path=record_path, lifecycle=self.lifecycle,
             project_run_id=run_id, approved=True,
@@ -6147,10 +7792,11 @@ class ProjectPipeline:
         if not candidate_id:
             raise ValueError("completed model approval has no candidate_id")
         approval = self.lifecycle.approval(run_id, candidate_id)
-        from projects.corr_dft_v4_1.model_plugin.approval import (
-            verify_approval_record, verify_approval_record_integrity,
+        project_adapter = self._project_adapter_for_run(
+            run_id,
+            required_capabilities=("approval_record_integrity", "approved_structure_verification"),
         )
-        if not verify_approval_record_integrity(approval):
+        if not project_adapter.verify_approval_record_integrity(approval):
             raise ValueError("approved model record integrity is invalid")
         if approval.get("approval_status") != "APPROVED":
             raise RuntimeError("model Artifact is not explicitly APPROVED")
@@ -6227,7 +7873,7 @@ class ProjectPipeline:
 
 
         structure_path = Path(candidate.get("structure_path") or "").resolve(strict=True)
-        if not verify_approval_record(approval, structure_path):
+        if not project_adapter.verify_approval_record(approval, structure_path):
             raise ValueError("approved structure bytes differ from the frozen approval SHA-256")
         artifact_id = str(approval.get("artifact_id") or "")
         artifact_sha = str(approval.get("structure_sha256") or "").lower()
@@ -6265,8 +7911,10 @@ class ProjectPipeline:
         approval = self.lifecycle.approval(
             run_id, str(self.lifecycle.stage(run_id, "MODEL_APPROVAL")["outputs"].get("candidate_id") or "")
         )
-        from projects.corr_dft_v4_1.model_plugin.approval import verify_approval_record_integrity
-        if not verify_approval_record_integrity(approval):
+        project_adapter = self._project_adapter_for_run(
+            run_id, required_capabilities=("approval_record_integrity",),
+        )
+        if not project_adapter.verify_approval_record_integrity(approval):
             raise ValueError("approved structure record failed integrity validation")
         plan = self._bind_approved_calculation_plan(run_id, raw_plan, approval)
         # Preserve the already-approved profile decision in the existing
@@ -7097,7 +8745,10 @@ class ProjectPipeline:
         candidate = next(item for item in pipeline_result["candidate_results"]
                          if item["candidate_id"] == candidate_id)
         structure_path = Path(candidate["structure_path"])
-        if not verify_frozen_structure(approval, structure_path):
+        if not verify_frozen_structure(
+            approval, structure_path,
+            project_adapter_id=self._project_adapter_reference(run_id)[0],
+        ):
             raise ValueError("approved structure changed after freeze")
 
         calculation_stage_outputs = self.lifecycle.stage(run_id, "CALCULATION_PLAN")["outputs"]
@@ -7351,15 +9002,24 @@ class ProjectPipeline:
         approval_integrity = False
         structure_integrity = False
         if approval_record:
-            from projects.corr_dft_v4_1.model_plugin.approval import (
-                verify_approval_record_integrity, verify_approval_record,
-            )
-            approval_integrity = verify_approval_record_integrity(approval_record)
+            try:
+                project_adapter = self._project_adapter_for_run(
+                    run_id,
+                    required_capabilities=("approval_record_integrity", "approved_structure_verification"),
+                )
+                approval_integrity = project_adapter.verify_approval_record_integrity(approval_record)
+            except Exception:
+                # Reports remain readable, but missing/incompatible verifiers never pass.
+                project_adapter = None
+                approval_integrity = False
             if candidate_pipeline:
                 candidate = next((item for item in candidate_pipeline.get("candidate_results", [])
                                   if item.get("candidate_id") == approval_record.get("candidate_id")), None)
                 if candidate and candidate.get("structure_path"):
-                    structure_integrity = verify_approval_record(approval_record, candidate["structure_path"])
+                    structure_integrity = bool(
+                        project_adapter
+                        and project_adapter.verify_approval_record(approval_record, candidate["structure_path"])
+                    )
         planning_bundle = None
         planning_index = None
         planning_outputs = self.lifecycle.stage(run_id, "MODEL_GENERATE")["outputs"]
@@ -7430,9 +9090,18 @@ class ProjectPipeline:
         return result
 
 
-def verify_frozen_structure(approval: Mapping[str, Any], structure_path: str | Path) -> bool:
-    from projects.corr_dft_v4_1.model_plugin.approval import verify_approval_record
-    return verify_approval_record(approval, structure_path)
+def verify_frozen_structure(
+    approval: Mapping[str, Any],
+    structure_path: str | Path,
+    *,
+    project_adapter_id: str,
+) -> bool:
+    """Verify frozen structure bytes through the Run's selected adapter."""
+    adapter = get_project_adapter(
+        project_adapter_id,
+        required_capabilities=("approved_structure_verification",),
+    )
+    return adapter.verify_approval_record(approval, structure_path)
 
 
 def load_integration_factory(
