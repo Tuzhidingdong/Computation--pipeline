@@ -100,7 +100,13 @@ def package_identity(package: Mapping[str, Any]) -> tuple[str, str]:
         if not isinstance(item.get("sha256"), str) or not _HEX_SHA256.fullmatch(item["sha256"]):
             raise BackendCallableError("every package input/dependency must carry a lowercase SHA-256")
     digest = canonical_sha256(identity)
-    return "pkg-" + digest[:24], digest
+    supplied_digest = package.get("package_sha256")
+    if supplied_digest is not None:
+        if not isinstance(supplied_digest, str) or not _HEX_SHA256.fullmatch(supplied_digest):
+            raise BackendCallableError("supplied package_sha256 must be 64 lowercase hexadecimal characters")
+        digest = supplied_digest
+    package_id = str(package.get("package_id") or ("pkg-" + digest[:24]))
+    return package_id, digest
 
 
 def stable_idempotency_key(backend_id: str, pipeline_reference: Mapping[str, Any], package_sha256: str) -> str:
@@ -357,6 +363,32 @@ class BackendCallableHpcAdapter:
     def _refs(self, task_id: str, manifest: Any) -> tuple[str, str, dict[str, Any], dict[str, Any]]:
         payload = dict(manifest.payload)
         package = dict(payload.get("backend_package") or {})
+        if package:
+            # The backend receives local source paths only in the private request
+            # file. Every path is re-hashed here and bound to the package's
+            # immutable Artifact/dependency descriptor before invocation.
+            inputs = [dict(x) for x in package.get("inputs", [])]
+            dependencies = [dict(x) for x in package.get("dependencies", [])]
+            files = list(payload.get("local_files") or [])
+            for item in files:
+                role = str(item.get("role") or "")
+                actual = local_file_descriptor(item["path"], role=role, name=item.get("name"))
+                candidates = inputs if any(
+                    x.get("role") == role and x.get("sha256") == actual["sha256"]
+                    for x in inputs
+                ) else dependencies
+                match = next((
+                    x for x in candidates
+                    if x.get("role") == role and x.get("sha256") == actual["sha256"]
+                    and (not x.get("name") or x.get("name") == actual["name"])
+                ), None)
+                if match is None:
+                    raise BackendCallableError(
+                        f"local file for role {role!r} does not match the immutable package descriptor"
+                    )
+                match["local_path"] = actual["local_path"]
+            package["inputs"] = inputs
+            package["dependencies"] = dependencies
         if not package:
             files = list(payload.get("local_files") or [])
             inputs = []
