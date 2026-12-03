@@ -298,7 +298,16 @@ class BackendCallableClient:
         if operation == "submit":
             if not isinstance(authorization, Mapping):
                 raise BackendCallableBlocked("submit requires an explicit backend authorization reference")
-            if authorization.get("package_sha256") != package_sha256:
+            source_package = dict(package or {})
+            if source_package.get("source_kind") == "USER_SUPPLIED":
+                receipt = authorization.get("receipt")
+                if (
+                    not isinstance(receipt, Mapping)
+                    or authorization.get("package_sha256") != receipt.get("package_digest")
+                    or authorization.get("package_sha256") != source_package.get("parent_package_sha256")
+                ):
+                    raise BackendCallableBlocked("USER_SUPPLIED submit authorization is not bound to the exact parent package receipt")
+            elif authorization.get("package_sha256") != package_sha256:
                 raise BackendCallableBlocked("submit authorization is not bound to the exact package SHA-256")
             if not authorization.get("authorization_ref") or not authorization.get("calculation_operation"):
                 raise BackendCallableBlocked("submit authorization_ref and calculation_operation are required")
