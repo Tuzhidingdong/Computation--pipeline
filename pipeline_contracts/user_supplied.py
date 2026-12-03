@@ -1986,7 +1986,7 @@ def build_real_cp2k_input_linter(
             )
     else:
         raise UserSuppliedPackageError("native backend command_runner must be callable or expose run(argv, timeout=...)")
-    preflight_cache: dict[tuple[str, str, str, str, str], dict[str, Any]] = {}
+    preflight_cache: dict[tuple[Any, ...], dict[str, Any]] = {}
     supplied_root = Path(package_root).expanduser().resolve(strict=True) if package_root is not None else None
 
     def lint(deck_path: Path, dependency_paths: Sequence[Path], cp2k_version: str) -> Mapping[str, Any]:
@@ -2012,9 +2012,18 @@ def build_real_cp2k_input_linter(
                     "chem-scitoolkit CP2K parser/linter did not pass: " +
                     "; ".join(item.message for item in outcome.diagnostics)
                 )
+            # A validation result is reusable only for the exact deck and
+            # dependency bytes, not merely matching basenames/version labels.
+            dependency_digest_key = tuple(sorted(
+                (
+                    Path(dependency).name,
+                    sha256_file(Path(dependency).expanduser().resolve(strict=True)),
+                )
+                for dependency in dependency_paths
+            ))
             key = (
                 str(cp2k_version), backend_id, profile_name,
-                Path(str(info["basis_file"])).name, Path(str(info["potential_file"])).name,
+                sha256_file(deck), dependency_digest_key,
             )
             if key not in preflight_cache:
                 root_for_files = supplied_root
