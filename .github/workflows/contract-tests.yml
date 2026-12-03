@@ -32,8 +32,8 @@ jobs:
           python-version: "3.11"
       - name: Install focused test dependency
         run: python -m pip install pytest
-      - name: Run canonical Artifact read-back contract tests
-        run: python -m pytest -q tests/test_data_analysis_artifact_readback.py
+      - name: Run synthetic and opt-in live Artifact read-back tests
+        run: python -m pytest -q tests/test_data_analysis_artifact_readback.py tests/integration/test_data_analysis_artifact_readback_live.py
       - name: Compile Pipeline contract package and tests
         run: python -m compileall -q pipeline_contracts tests
 
@@ -59,7 +59,7 @@ jobs:
         env:
           PIPELINE_DATA_ANALYSIS_SOURCE_ROOT: ""
         run: |
-          echo "::notice::Real Data_analysis Artifact custody acceptance requires a local, clean checkout at 1edf2d28ee7d16df02ebceeeaae53d3c43c8cc11. Hosted Actions cannot access the Data_analysis repository in this workflow context; this test is intentionally skipped here, not replaced by Mock."
+          echo "::notice::Real Data_analysis Artifact read-back acceptance requires a local, clean checkout at 2a167cd0a432e1925b657e34d9be0e27ad15d0f3. Hosted Actions cannot access the Data_analysis repository in this workflow context; this test is intentionally skipped here, not replaced by Mock."
           python -m pytest -q tests/integration/test_data_analysis_pr11_artifact_chain.py
       - name: Run Scientific Planning E2E and export the generated Planning Bundle
         env:
