@@ -924,11 +924,9 @@ class RealCP2KWorkflowAdapter:
             else:
                 staged = self.hpc.stage_inputs(manifest)
                 prepared_reference = staged.stage_reference
-                if on_submission_intent:
-                    on_submission_intent(self.hpc.execution_state(task_id))
                 job = self.hpc.submit(
                     manifest,
-                    on_submission_intent=None,
+                    on_submission_intent=on_submission_intent,
                     on_job_submitted=on_job_submitted,
                 )
 
