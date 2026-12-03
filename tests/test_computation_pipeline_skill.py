@@ -43,6 +43,44 @@ class ComputationPipelineSkillContractTests(unittest.TestCase):
             self.assertIn(option, self.cli)
             self.assertIn(option, self.skill)
 
+    def test_project_lifecycle_entrypoints_match_cli(self):
+        direct_commands = (
+            "structure-inventory",
+            "select-structures",
+            "evidence-review",
+            "bind-secondary-evidence",
+            "approve-evidence-owner",
+            "generate-models",
+            "freeze-plan",
+            "prepare-inputs",
+            "confirm",
+            "plan",
+            "research",
+            "decisions",
+            "submit-owner-decision",
+            "revoke-owner-decision",
+            "approve-decision",
+            "attach-validation-reports",
+            "approve",
+        )
+        for command in direct_commands:
+            self.assertRegex(
+                self.cli,
+                rf"project_sub\\.add_parser\\(\\s*['\\"]{re.escape(command)}['\\"]",
+            )
+            self.assertIn(f"project {command}", self.skill)
+
+        self.assertRegex(self.cli, r'for name in \\("preflight-prepared-inputs", "execute-prepared-inputs"\\)')
+        self.assertRegex(self.cli, r'for name in \\("status","review","report"\\)')
+        for command in (
+            "preflight-prepared-inputs",
+            "execute-prepared-inputs",
+            "status",
+            "review",
+            "report",
+        ):
+            self.assertIn(f"project {command}", self.skill)
+
     def test_user_supplied_actions_and_approval_flags_match_cli(self):
         for action in ("import", "validate", "confirm", "run", "resume"):
             self.assertRegex(
