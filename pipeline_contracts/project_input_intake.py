@@ -845,9 +845,18 @@ class ProjectInputIntake:
             raise ProjectInputIntakeError("MODEL_RECIPE_PLANNER_INVALID", "ModelRecipe Planner did not return a Mapping")
         planner_result = deepcopy(dict(planner_result))
 
-        policy = self._resolve_next_step_policy()
+        workflow_plan_adapter = self._resolve_workflow_plan_adapter()
+        policy_module = self._load_optional_callable(
+            None, "pipeline_contracts.scientific_planning.next_step_policy", "NextStepExecutionPolicy",
+        )
+        scope_helper = self._load_optional_callable(
+            None, "pipeline_contracts.scientific_planning.next_step_policy",
+            "scope_planner_result_for_information_gap_loop",
+        )
         information_gap_result = None
         policy_blockers: list[dict[str, Any]] = []
+        scoped_planning_input = None
+        scoped_profile = None
         if self._planner_ready_without_gaps(planner_result):
             policy_result = {
                 "status": "READY_TO_EXECUTE_NEXT_STEP",
@@ -858,91 +867,87 @@ class ProjectInputIntake:
                 "blockers": [],
                 "policy": "PLANNER_READY_WITH_NO_PENDING_GAPS_OR_DECISIONS",
             }
-        elif policy is None:
+        elif workflow_plan_adapter is None or policy_module is None or scope_helper is None:
+            missing_code = "FULL_WORKFLOW_PLAN_ADAPTER_REQUIRED" if self.request_mode == "FULL_WORKFLOW" else "NEXT_STEP_POLICY_UNAVAILABLE"
+            missing_message = (
+                "FULL_WORKFLOW requires a caller-owned complete #284 WorkflowPlan/RunStageState adapter."
+                if self.request_mode == "FULL_WORKFLOW"
+                else "The typed #284 NextStepExecutionPolicy contract is not installed; no questions are persisted."
+            )
             policy_result = {
                 "status": "UNAVAILABLE",
-                "schema_version": "pipeline.next_step_policy/1",
+                "schema": "pipeline.next_step_decision",
+                "schema_version": "1.0.0",
                 "request_mode": self.request_mode,
                 "required_field_paths": [], "missing_external_field_paths": [],
                 "generated_by_pipeline_field_paths": [], "deferred_field_paths": [],
-                "blockers": [{
-                    "code": "NEXT_STEP_POLICY_UNAVAILABLE",
-                    "message": "The #284 stage-aware policy is not installed or injected; no future-stage questions are generated.",
-                }],
+                "blockers": [{"code": missing_code, "message": missing_message}],
             }
             policy_blockers.extend(policy_result["blockers"])
         else:
             try:
-                raw_policy = self._call_with_supported_kwargs(policy, {
-                    "planning_input": deepcopy(dict(planning_input)),
-                    "planner_result": deepcopy(dict(planner_result)),
-                    "profile": deepcopy(profile) if profile else None,
-                    "profile_sha256": profile_sha,
-                    "project_id": project_id, "project_run_id": run_id,
-                    "target_id": target_id,
-                    "request_mode": self.request_mode,
-                    "workflow_request": deepcopy(self.workflow_request),
-                })
-                if not isinstance(raw_policy, Mapping):
-                    raise TypeError("#284 next-step policy did not return a Mapping")
-                policy_result = deepcopy(dict(raw_policy))
+                policy_result = self._evaluate_typed_next_step_policy(
+                    adapter=workflow_plan_adapter,
+                    planner_result=planner_result,
+                    planning_input=planning_input,
+                    profile=profile,
+                    profile_sha256=profile_sha,
+                    project_id=project_id,
+                    project_run_id=run_id,
+                    target_id=target_id,
+                )
+                policy_result = deepcopy(dict(policy_result))
+                scoped = policy_result.pop("scoped_planning_input", None)
+                scoped_profile = policy_result.pop("scoped_profile", None)
                 policy_status = str(policy_result.get("status") or "").upper()
-                allowed = {
-                    "READY_TO_EXECUTE_NEXT_STEP", "WAITING_FOR_NEXT_STEP_INPUT",
-                    "BLOCKED_CAPABILITY", "BLOCKED_TECHNICAL",
-                    "FULL_WORKFLOW_INPUTS_REQUIRED",
-                }
-                if policy_status not in allowed:
-                    raise ValueError(f"unsupported #284 policy status: {policy_status!r}")
                 if policy_status in {"WAITING_FOR_NEXT_STEP_INPUT", "FULL_WORKFLOW_INPUTS_REQUIRED"}:
-                    scoped = policy_result.get("scoped_planner_result")
-                    ask_user = policy_result.get("ask_user")
-                    if isinstance(scoped, Mapping) and ask_user is not False:
-                        if str(profile_result.get("status") or "").upper() != "FOUND" or not profile:
+                    scoped_planner = policy_result.get("scoped_planner_result")
+                    if not isinstance(scoped_planner, Mapping) or not isinstance(scoped, Mapping):
+                        raise ValueError("#284 did not return a digest-preserving scoped Planner/Planning Input view")
+                    if str(profile_result.get("status") or "").upper() != "FOUND" or not profile:
+                        policy_blockers.append({
+                            "code": "PROJECT_PROFILE_UNAVAILABLE_FOR_INFORMATION_GAP",
+                            "message": "#267 requires a verified #282 Project Profile; no questions are created from an unresolved Profile.",
+                        })
+                    else:
+                        loop = self._get_information_gap_loop()
+                        if loop is None:
                             policy_blockers.append({
-                                "code": "PROJECT_PROFILE_UNAVAILABLE_FOR_INFORMATION_GAP",
-                                "message": "The #267 clarification loop requires a verified #282 Project Profile; no questions are created from an unresolved profile.",
+                                "code": "INFORMATION_GAP_LOOP_UNAVAILABLE",
+                                "message": "#284 found current-step inputs, but the #267 InformationGapLoop/Context Store is unavailable.",
                             })
                         else:
-                            loop = self._get_information_gap_loop()
-                            if loop is None:
-                                policy_blockers.append({
-                                    "code": "INFORMATION_GAP_LOOP_UNAVAILABLE",
-                                    "message": "The #284 policy found current-step inputs, but the #267 InformationGapLoop/Context Store is unavailable; no questions were fabricated.",
-                                })
-                            else:
-                                information_gap_result = loop.evaluate(
-                                    project_id=project_id,
-                                    project_run_id=run_id,
-                                    planning_input=deepcopy(dict(planning_input)),
-                                    planner_result=deepcopy(dict(scoped)),
-                                    profile=deepcopy(profile),
-                                    profile_sha256=profile_sha,
-                                    target_id=target_id,
-                                    bound_artifacts=(),
-                                    allow_run_scoped_sources=self.allow_run_scoped_sources,
-                                )
-                                required_result_keys = (
-                                    "session_id", "pending_questions", "answered_questions",
-                                    "blocking_software_gaps", "replan_status",
-                                )
-                                if (
-                                    not isinstance(information_gap_result, Mapping)
-                                    or any(key not in information_gap_result for key in required_result_keys)
-                                ):
-                                    raise ValueError("#267 InformationGapLoop returned an incomplete result mapping")
-                    elif ask_user is not False:
-                        raise ValueError("#284 policy must provide scoped_planner_result before #267 question evaluation")
+                            information_gap_result = loop.evaluate(
+                                project_id=project_id,
+                                project_run_id=run_id,
+                                planning_input=scoped,
+                                planner_result=deepcopy(dict(scoped_planner)),
+                                profile=deepcopy(dict(scoped_profile or {})),
+                                profile_sha256=profile_sha,
+                                target_id=policy_result.get("target_id") or target_id,
+                                bound_artifacts=(),
+                                allow_run_scoped_sources=self.allow_run_scoped_sources,
+                            )
+                            required_result_keys = (
+                                "session_id", "pending_questions", "answered_questions",
+                                "blocking_software_gaps", "replan_status",
+                            )
+                            if (
+                                not isinstance(information_gap_result, Mapping)
+                                or any(key not in information_gap_result for key in required_result_keys)
+                            ):
+                                raise ValueError("#267 InformationGapLoop returned an incomplete result mapping")
                 if policy_status in {"BLOCKED_CAPABILITY", "BLOCKED_TECHNICAL"}:
                     policy_blockers.extend(deepcopy(policy_result.get("blockers") or []))
             except Exception as exc:
                 policy_result = {
                     "status": "BLOCKED_TECHNICAL",
-                    "schema_version": "pipeline.next_step_policy/1",
+                    "schema": "pipeline.next_step_decision",
+                    "schema_version": "1.0.0",
                     "request_mode": self.request_mode,
                     "blockers": [{
                         "code": "NEXT_STEP_POLICY_INVALID",
-                        "message": f"{type(exc).__name__}: stage-aware information scoping failed closed.",
+                        "message": f"{type(exc).__name__}: typed #284 policy evaluation or scoping failed closed.",
                     }],
                 }
                 policy_blockers.extend(policy_result["blockers"])
