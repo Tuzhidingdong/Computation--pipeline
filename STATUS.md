@@ -1,3 +1,15 @@
+# Current Main Branch Status — Unified Pipeline & Native HPC Boundary
+
+Updated: 2026-12-03
+
+- **Repository trunk (`main`)**: `93cbce1ed8bd0099d4a7b7636c42223dd459bb2e` (plus this documentation update).
+- **Wave 1 (PR [#309](https://github.com/Tuzhidingdong/Computation--pipeline/pull/309), merged)**: Unified Route B intake (`project start-input`, `project resume-input`, `project start-text`), interactive modeling Q&A / Planner baseline, molecule/conformer execution, and `Data_analysis` artifact read-back and reporting are on `main`.
+- **Wave 2 (PR [#310](https://github.com/Tuzhidingdong/Computation--pipeline/pull/310), merged)**: Native HPC callable boundary (`pipeline_contracts/hpc_callable.py`, replacing legacy `hpc_runtime.py`) and native Windows `USER_SUPPLIED` path regressions are on `main`.
+- **CLI `--profile-file` (PR [#311](https://github.com/Tuzhidingdong/Computation--pipeline/pull/311), merged)**: `project start-input`, `project resume-input`, and `project start-text` accept `--profile-file <path>` for explicit local Project Profile JSON files.
+- **Compute backends & external repos**: `.pipeline/runtime.local.example.json` keeps `beilong.enabled: false` and `ucas.enabled: false` by default pending local workstation configuration and acceptance. External repository PRs `Tuzhidingdong/BeiLong_HPC#5` and `Tuzhidingdong/UCAS_hpc#2` remain open/Draft awaiting local real-machine acceptance.
+
+---
+
 ## Follow-up — PR #5 Manifest and CalculationPlan input locks
 
 Updated: 2026-11-28
