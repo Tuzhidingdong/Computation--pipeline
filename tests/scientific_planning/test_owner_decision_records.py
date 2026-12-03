@@ -506,7 +506,10 @@ def test_owner_can_supply_registered_builder_parameter_via_verified_lifecycle_re
             item["code"] == "OWNER_DECISION_RUN_BINDING_MISSING"
             for item in foreign_run["evidence_gaps"]
         )
-        assert foreign_run["model_recipe"]["construction_steps"] == []
+        # A foreign-run model-family choice is rejected before any ModelRecipe
+        # can be assembled; unresolved model identity must not yield a placeholder.
+        assert foreign_run["status"] == "BLOCKED"
+        assert foreign_run["model_recipe"] is None
     finally:
         pipeline.close()
 
