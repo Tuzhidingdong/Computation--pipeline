@@ -5782,8 +5782,29 @@ class ProjectPipeline:
             # questions, but persist only the question/session summary. USER_ANSWER
             # values remain exclusively in the shared ScientificContextStore.
             safe_details = dict(details)
+            # A pre-planner environment stop (for example, the provider root is
+            # temporarily unavailable) must not erase the last valid IGL session.
+            # Carry it forward only when this attempt has not produced a new
+            # Planner result; the next resume still rechecks every dependency SHA.
+            if "information_gap" not in safe_details and "model_recipe_planner_result" not in safe_details:
+                if flow_status_path.is_symlink():
+                    raise RuntimeError("manifest model-flow status path must not be a symlink")
+                if flow_status_path.is_file():
+                    previous_status = _load_json(flow_status_path)
+                    previous_gap = previous_status.get("information_gap") if isinstance(previous_status, Mapping) else None
+                    previous_planner = previous_status.get("information_gap_planner_result") if isinstance(previous_status, Mapping) else None
+                    if (
+                        isinstance(previous_gap, Mapping)
+                        and previous_gap.get("session_id")
+                        and isinstance(previous_planner, Mapping)
+                        and previous_status.get("project_run_id") == run_id
+                    ):
+                        safe_details.setdefault("information_gap", dict(previous_gap))
+                        safe_details.setdefault("information_gap_planner_result", dict(previous_planner))
+                        safe_details.setdefault("planning_input_path", previous_status.get("planning_input_path"))
+                        safe_details.setdefault("planning_input_sha256", previous_status.get("planning_input_sha256"))
             gap_result = safe_details.get("information_gap")
-            if isinstance(gap_result, Mapping):
+            if isinstance(gap_result, Mapping) and "pending_question_count" not in gap_result:
                 pending = gap_result.get("pending_questions")
                 answered = gap_result.get("answered_questions")
                 safe_details["information_gap"] = {
