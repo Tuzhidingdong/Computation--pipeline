@@ -1425,6 +1425,216 @@ class ProjectPipeline:
         )
 
 
+    def _continue_docx_run(
+        self,
+        project_run_id: str,
+        *,
+        request_mode: str = "NEXT_STEP",
+        model_config: Mapping[str, Any] | None = None,
+        data_analysis_api=None,
+        data_analysis_project_root: str | Path | None = None,
+        profile_path: str | Path | None = None,
+        workflow_plan_adapter=None,
+        information_gap_loop=None,
+        context_store=None,
+        semantic_transport=None,
+    ) -> dict:
+        """Continue one frozen DOCX Run through the shared Manifest/Next-Step path.
+
+        DOCX compilation and Evidence remain immutable inputs. This adapter only
+        verifies that the exact retained DOCX/Manifest still belong to this Run,
+        then delegates to the established #284/#267/#270 planning integration.
+        Formal Evidence Review/Owner authorization remains downstream of planning
+        and is never represented as an ordinary USER_ANSWER question.
+        """
+        normalized_mode = str(request_mode or "NEXT_STEP").strip().upper()
+        if normalized_mode not in {"NEXT_STEP", "FULL_WORKFLOW"}:
+            return {
+                "status": "BLOCKED_INPUT",
+                "project_run_id": project_run_id,
+                "input_mode": "DOCX",
+                "request_mode": normalized_mode,
+                "blockers": [{
+                    "code": "PROJECT_REQUEST_MODE_INVALID",
+                    "message": "request_mode must be NEXT_STEP or FULL_WORKFLOW.",
+                }],
+                "workflow_dispatched": False,
+            }
+
+        try:
+            run_root = self._run_root(project_run_id).resolve(strict=True)
+            manifest = self.lifecycle.manifest(project_run_id)
+            ingest_stage = self.lifecycle.stage(project_run_id, "DOCX_INGEST")
+            ingest_outputs = ingest_stage.get("outputs") or {}
+            if ingest_stage.get("status") != "COMPLETED":
+                raise ValueError("DOCX_INGEST is not COMPLETED for this Project Run")
+
+            raw_source = ingest_outputs.get("source_docx")
+            if not isinstance(raw_source, str) or not raw_source.strip():
+                raise ValueError("DOCX_INGEST does not retain the original source_docx path")
+            source_candidate = Path(raw_source).expanduser()
+            if source_candidate.is_symlink():
+                raise ValueError("retained DOCX source path is a symlink")
+            if any(parent.is_symlink() for parent in source_candidate.absolute().parents):
+                raise ValueError("retained DOCX source path traverses a symlinked parent")
+
+            source_type, source_path, source_sha = _retained_manifest_source(
+                manifest, ingest_outputs,
+            )
+            if source_type != "document":
+                raise ValueError(
+                    f"DOCX continuation requires a document source, not {source_type!r}"
+                )
+            source_document = manifest.get("source_document")
+            if not isinstance(source_document, Mapping):
+                raise ValueError("Manifest.source_document is missing")
+            if source_document.get("source_type") not in {None, "document"}:
+                raise ValueError("Manifest.source_document.source_type is not document")
+            if source_path.name != str(source_document.get("file_name") or ""):
+                raise ValueError("retained DOCX file name differs from Manifest.source_document.file_name")
+            expected_size = source_document.get("size_bytes")
+            if (
+                expected_size is not None
+                and (
+                    isinstance(expected_size, bool)
+                    or not isinstance(expected_size, int)
+                    or source_path.stat().st_size != expected_size
+                )
+            ):
+                raise ValueError("retained DOCX byte size differs from Manifest.source_document.size_bytes")
+            try:
+                source_path.relative_to(run_root)
+            except ValueError as exc:
+                raise ValueError("retained DOCX source is outside this Project Run root") from exc
+
+            manifest_path = run_root / "manifest.json"
+            if manifest_path.is_symlink() or not manifest_path.is_file():
+                raise ValueError("the retained Project Run Manifest is missing or unsafe")
+            persisted_manifest = _load_json(manifest_path)
+            if persisted_manifest != dict(manifest):
+                raise ValueError(
+                    "retained Manifest bytes do not match the canonical ProjectLifecycle Manifest"
+                )
+        except KeyError:
+            return {
+                "status": "BLOCKED_INPUT",
+                "project_run_id": project_run_id,
+                "input_mode": "DOCX",
+                "request_mode": normalized_mode,
+                "blockers": [{
+                    "code": "PROJECT_RUN_NOT_FOUND",
+                    "message": "The requested DOCX Project Run does not exist.",
+                }],
+                "workflow_dispatched": False,
+            }
+        except Exception as exc:
+            message = str(exc)
+            source_changed = (
+                "bytes do not match the Manifest source SHA-256" in message
+                or "byte size differs" in message
+                or "retained DOCX bytes" in message
+            )
+            return {
+                "status": "BLOCKED_INPUT",
+                "project_run_id": project_run_id,
+                "input_mode": "DOCX",
+                "request_mode": normalized_mode,
+                "blockers": [{
+                    "code": "DOCX_SOURCE_CHANGED" if source_changed else "DOCX_SOURCE_PROVENANCE_INVALID",
+                    "error_type": type(exc).__name__,
+                    "message": message,
+                }],
+                "workflow_dispatched": False,
+            }
+
+        compile_status = self.lifecycle.stage(project_run_id, "PLAN_COMPILE").get("status")
+        if compile_status != "COMPLETED":
+            return {
+                "status": "BLOCKED_TECHNICAL",
+                "project_run_id": project_run_id,
+                "input_mode": "DOCX",
+                "request_mode": normalized_mode,
+                "current_status": self.status(project_run_id),
+                "blockers": [{
+                    "code": "DOCX_PLAN_COMPILE_NOT_COMPLETE",
+                    "kind": "TECHNICAL_PROVENANCE",
+                    "message": "The retained DOCX has not passed PLAN_COMPILE; planning cannot advance.",
+                }],
+                "workflow_dispatched": False,
+            }
+
+        if normalized_mode == "FULL_WORKFLOW" and workflow_plan_adapter is None:
+            return {
+                "status": "BLOCKED_CAPABILITY",
+                "project_run_id": project_run_id,
+                "input_mode": "DOCX",
+                "request_mode": normalized_mode,
+                "current_status": self.status(project_run_id),
+                "blockers": [{
+                    "code": "FULL_WORKFLOW_PLAN_ADAPTER_REQUIRED",
+                    "kind": "SOFTWARE_CAPABILITY",
+                    "message": (
+                        "DOCX FULL_WORKFLOW requires an explicit complete Project-owned "
+                        "WorkflowPlan adapter; the partial Manifest/ModelRecipe frontier "
+                        "is not a complete scientific workflow."
+                    ),
+                }],
+                "workflow_dispatched": False,
+            }
+
+        try:
+            planning_flow = self._generate_models_from_manifest_planning(
+                project_run_id,
+                model_config=model_config or {},
+                data_analysis_api=data_analysis_api,
+                preview_renderer=None,
+                project_profile_path=profile_path,
+                data_analysis_project_root=data_analysis_project_root,
+                request_mode=normalized_mode,
+                workflow_plan_adapter=workflow_plan_adapter,
+                information_gap_loop=information_gap_loop,
+                context_store=context_store,
+                semantic_transport=semantic_transport,
+            )
+        except Exception as exc:
+            return {
+                "status": "BLOCKED_TECHNICAL",
+                "project_run_id": project_run_id,
+                "input_mode": "DOCX",
+                "request_mode": normalized_mode,
+                "current_status": self.status(project_run_id),
+                "blockers": [{
+                    "code": "DOCX_NEXT_STEP_CONTINUATION_FAILED",
+                    "error_type": type(exc).__name__,
+                    "message": str(exc),
+                }],
+                "no_builder_invoked": True,
+                "no_artifact_registered": True,
+                "workflow_dispatched": False,
+            }
+
+        policy_result = planning_flow.get("information_gap_policy")
+        policy_result = policy_result if isinstance(policy_result, Mapping) else None
+        diagnostics = list(
+            (policy_result or {}).get("blockers")
+            or planning_flow.get("diagnostics")
+            or []
+        )
+        return {
+            "status": planning_flow.get("status", "BLOCKED_TECHNICAL"),
+            "project_run_id": project_run_id,
+            "input_mode": "DOCX",
+            "request_mode": normalized_mode,
+            "current_status": self.status(project_run_id),
+            "planning_flow": planning_flow,
+            "next_step": dict(policy_result) if policy_result is not None else None,
+            "blockers": diagnostics,
+            "user_answer_context_status": planning_flow.get("user_answer_context_status", "NOT_USED"),
+            "information_gap": planning_flow.get("information_gap"),
+            "information_gap_replan": planning_flow.get("information_gap_replan"),
+            "workflow_dispatched": bool(planning_flow.get("workflow_created")),
+        }
+
     def _docx_next_step_decision(self, project_run_id: str, *, request_mode: str = "NEXT_STEP") -> dict:
         """Evaluate the DOCX lifecycle frontier without treating Owner approval as USER_ANSWER.
 
