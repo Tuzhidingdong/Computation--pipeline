@@ -1317,7 +1317,11 @@ def _process_text_run(
                 "message": f"{type(exc).__name__}: saved SemanticIntent/model selection could not be verified for this exact Project Run.",
             })
     if semantic_result is None and not any(
-        item["code"] in {"SEMANTIC_INTENT_PROVENANCE_INVALID", "SEMANTIC_MODEL_SELECTION_PROVENANCE_INVALID"}
+        item["code"] in {
+            "SEMANTIC_INTENT_PROVENANCE_INVALID",
+            "SEMANTIC_MODEL_SELECTION_PROVENANCE_INVALID",
+            "SEMANTIC_MODEL_SELECTION_INCOMPLETE",
+        }
         for item in blockers
     ):
         user_ref = next(
