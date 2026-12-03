@@ -731,3 +731,56 @@ def test_full_workflow_does_not_claim_ready_without_a_complete_typed_plan_adapte
         assert receipt["builder_invocations"] == 0
         assert receipt["workflow_created"] is False
         assert receipt["execution_authorized"] is False
+
+
+def test_stale_information_gap_replan_blocks_frontier_even_when_prior_plan_was_actionable(tmp_path, monkeypatch):
+    _install_fake_next_step_policy(monkeypatch)
+    source = tmp_path / "stale-answer.extxyz"
+    source.write_text("1\nfixture\nX 0 0 0\n", encoding="utf-8")
+    api, data_root = _data_analysis(tmp_path)
+    loop = FakeInformationGapLoop(replan_payload={
+        "status": "STALE_INPUT",
+        "replan_status": "REPLAN_REQUIRES_REEVALUATION",
+        "reason": "Planning Input digest changed after the question was created.",
+    })
+
+    def planner(planning_input, *, target_id=None):
+        return {
+            "status": "BLOCKED",
+            "evidence_gaps": [{
+                "code": "MODEL_CONSTRUCTION_INPUT_MISSING",
+                "field_path": "model_recipe.example.required_field",
+            }],
+            "implementation_gaps": [],
+            "owner_decision_requirements": [],
+            "decision_proposals": [],
+            "rejected_capabilities": [],
+        }
+
+    with ProjectInputIntake(
+        tmp_path / "workflow.sqlite",
+        tmp_path / "project-runs",
+        project_root=tmp_path,
+        project_profile_resolver=_profile_resolver,
+        workflow_plan_adapter=_workflow_plan_adapter,
+        information_gap_loop=loop,
+        planner=planner,
+    ) as intake:
+        first = intake.intake_structure(
+            source, project_id="stale-answer-project",
+            data_analysis_api=api, data_analysis_project_root=data_root,
+        )
+        assert first["planning"]["next_step_status"] == "WAITING_FOR_NEXT_STEP_INPUT"
+
+        resumed = intake.resume(
+            first["project_run_id"],
+            data_analysis_api=api,
+            data_analysis_project_root=data_root,
+        )
+        assert resumed["project_run_id"] == first["project_run_id"]
+        assert resumed["planning"]["user_answer_context_status"] == "STALE_INPUT"
+        assert resumed["planning"]["next_step_status"] == "BLOCKED_TECHNICAL"
+        assert any(
+            item["code"] == "USER_ANSWER_REPLAN_STALE"
+            for item in resumed["planning"]["blockers"]
+        )
