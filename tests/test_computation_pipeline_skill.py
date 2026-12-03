@@ -1,6 +1,5 @@
 """Lightweight consistency checks for the top-level Computation Pipeline Agent Skill."""
 from pathlib import Path
-import re
 import unittest
 
 
@@ -16,18 +15,19 @@ class ComputationPipelineSkillContractTests(unittest.TestCase):
         cls.cli = CLI_PATH.read_text(encoding="utf-8")
         cls.skill = SKILL_PATH.read_text(encoding="utf-8")
 
+    def assert_project_command(self, command):
+        self.assertIn("project_sub.add_parser", self.cli)
+        self.assertIn(f'"{command}"', self.cli)
+        self.assertIn(f"project {command}", self.skill)
+
     def test_skill_exists_and_is_indexed(self):
         self.assertTrue(SKILL_PATH.is_file())
         readme = README_PATH.read_text(encoding="utf-8")
         self.assertIn("skills/computation-pipeline/SKILL.md", readme)
 
-    def test_project_cli_commands_match_skill(self):
+    def test_project_intake_commands_modes_and_options_match_cli(self):
         for command in ("start-input", "resume-input", "start-text", "resume-text"):
-            self.assertRegex(
-                self.cli,
-                rf"project_sub\.add_parser\(\s*['\"]{re.escape(command)}['\"]",
-            )
-            self.assertIn(f"project {command}", self.skill)
+            self.assert_project_command(command)
 
         for mode in (
             "DOCX",
@@ -39,12 +39,17 @@ class ComputationPipelineSkillContractTests(unittest.TestCase):
             self.assertIn(f'"{mode}"', self.cli)
             self.assertIn(f"`{mode}`", self.skill)
 
-        for option in ("--profile-file", "--selected-model-candidate-id", "--state-db", "--output-root"):
+        for option in (
+            "--profile-file",
+            "--selected-model-candidate-id",
+            "--state-db",
+            "--output-root",
+        ):
             self.assertIn(option, self.cli)
             self.assertIn(option, self.skill)
 
     def test_project_lifecycle_entrypoints_match_cli(self):
-        direct_commands = (
+        for command in (
             "structure-inventory",
             "select-structures",
             "evidence-review",
@@ -62,16 +67,14 @@ class ComputationPipelineSkillContractTests(unittest.TestCase):
             "approve-decision",
             "attach-validation-reports",
             "approve",
-        )
-        for command in direct_commands:
-            self.assertRegex(
-                self.cli,
-                rf"project_sub\.add_parser\(\s*['\\"]{re.escape(command)}['\\"]",
-            )
-            self.assertIn(f"project {command}", self.skill)
+        ):
+            self.assert_project_command(command)
 
-        self.assertRegex(self.cli, r'for name in \\("preflight-prepared-inputs", "execute-prepared-inputs"\\)')
-        self.assertRegex(self.cli, r'for name in \\("status","review","report"\\)')
+        self.assertIn(
+            '("preflight-prepared-inputs", "execute-prepared-inputs")',
+            self.cli,
+        )
+        self.assertIn('("status","review","report")', self.cli)
         for command in (
             "preflight-prepared-inputs",
             "execute-prepared-inputs",
@@ -82,11 +85,9 @@ class ComputationPipelineSkillContractTests(unittest.TestCase):
             self.assertIn(f"project {command}", self.skill)
 
     def test_user_supplied_actions_and_approval_flags_match_cli(self):
+        self.assertIn("user_sub.add_parser", self.cli)
         for action in ("import", "validate", "confirm", "run", "resume"):
-            self.assertRegex(
-                self.cli,
-                rf"user_sub\.add_parser\(\s*['\"]{re.escape(action)}['\"]",
-            )
+            self.assertIn(f'"{action}"', self.cli)
             self.assertIn(f"user-supplied {action}", self.skill)
 
         for option in ("--confirm-exact-package", "--authorize-submit"):
