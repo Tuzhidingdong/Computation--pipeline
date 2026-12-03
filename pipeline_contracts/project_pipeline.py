@@ -5786,7 +5786,11 @@ class ProjectPipeline:
             # temporarily unavailable) must not erase the last valid IGL session.
             # Carry it forward only when this attempt has not produced a new
             # Planner result; the next resume still rechecks every dependency SHA.
-            if "information_gap" not in safe_details and "model_recipe_planner_result" not in safe_details:
+            if (
+                "information_gap" not in safe_details
+                and not isinstance(safe_details.get("model_recipe_planner_result"), Mapping)
+                and not isinstance(safe_details.get("information_gap_planner_result"), Mapping)
+            ):
                 if flow_status_path.is_symlink():
                     raise RuntimeError("manifest model-flow status path must not be a symlink")
                 if flow_status_path.is_file():
