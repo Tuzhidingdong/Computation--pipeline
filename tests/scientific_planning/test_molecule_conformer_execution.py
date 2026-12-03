@@ -365,6 +365,40 @@ def test_explicit_spin_state_requires_an_independent_validator(tmp_path):
     assert result["diagnostics"][0]["code"] == "MOLECULE_CONSTRAINT_VALIDATOR_REQUIRED"
     assert registry.invocations == 0
 
+
+def test_write_synthetic_end_to_end_execution_transcript_for_ci(tmp_path):
+    import os
+    registry = CountingRegistry()
+    result = _execute(tmp_path, _recipe(), registry)
+    assert result["status"] == "STRUCTURE_BUILT_FOR_REVIEW", result
+
+    receipt_path = Path(result["generation_receipt_path"])
+    generation_receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    transcript = {
+        "schema_version": "issue298_synthetic_execution_transcript/1.0.0",
+        "test_scope": "SYNTHETIC_ACCEPTANCE_ONLY",
+        "artifact_registration_scope": "SYNTHETIC_REGISTRAR_CONTRACT_ONLY",
+        "live_data_analysis_registration": "NOT_RUN_PRIVATE_API_NOT_AVAILABLE_IN_HOSTED_CI",
+        "builder_invocation_count": registry.invocations,
+        "service_builder_invocation_count": result["builder_invocations"],
+        "execution_status": result["status"],
+        "artifact_registration_result": result["artifact_registration"],
+        "synthetic_object_ref": result["data_analysis_artifact_ref"],
+        "structure_sha256": result["structure_sha256"],
+        "independent_readback": result["independent_validation"],
+        "generation_receipt": generation_receipt,
+    }
+    output_dir = Path(os.environ.get("ISSUE298_DIAGNOSTICS_DIR", "artifacts"))
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "issue298-execution-transcript.json").write_text(
+        json.dumps(transcript, ensure_ascii=False, sort_keys=True, indent=2) + "\\n",
+        encoding="utf-8",
+    )
+    assert transcript["builder_invocation_count"] == 1
+    assert transcript["independent_readback"]["status"] == "PASS"
+    assert transcript["live_data_analysis_registration"] == "NOT_RUN_PRIVATE_API_NOT_AVAILABLE_IN_HOSTED_CI"
+
+
 def test_seed_is_derived_and_optimization_remains_off_by_default(tmp_path):
     registry = CountingRegistry()
     result = _execute(tmp_path, _recipe(), registry)

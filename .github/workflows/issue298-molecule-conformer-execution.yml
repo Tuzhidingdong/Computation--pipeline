@@ -44,7 +44,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: issue298-linux
-          path: artifacts/issue298-linux.xml
+          path: |
+            artifacts/issue298-linux.xml
+            artifacts/issue298-execution-transcript.json
           if-no-files-found: ignore
 
   native-windows:
@@ -82,5 +84,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: issue298-windows
-          path: artifacts/issue298-windows.xml
+          path: |
+            artifacts/issue298-windows.xml
+            artifacts/issue298-execution-transcript.json
           if-no-files-found: ignore
