@@ -638,7 +638,12 @@ class BackendCallableHpcAdapter:
             job_reference=job_reference,
             scheduler_state=str(raw.get("scheduler_state") or raw.get("state") or "UNKNOWN"),
             application_state=str(raw.get("application_state") or "unknown"),
-            application_exit_code=raw.get("application_exit_code"),
+            application_exit_code=(
+                int(raw["application_exit_code"])
+                if raw.get("application_exit_code") is not None
+                and str(raw.get("application_exit_code")).lstrip("-").isdigit()
+                else None
+            ),
             completion_evidence=raw.get("completion_evidence"),
             output_artifacts=(),
         )
@@ -660,12 +665,28 @@ class BackendCallableHpcAdapter:
         if missing:
             raise BackendCallableError("backend did not return requested output role(s): " + ", ".join(sorted(missing)))
         result = []
+        if response.state != "COMPLETED":
+            raise BackendCallableError(
+                f"backend collect returned {response.state}; selected outputs are not confirmed complete"
+            )
         for role in output_selection:
             item = outputs[role]
             local_path = item.get("local_path")
-            if not local_path:
-                raise BackendCallableError(f"backend output {role!r} has no local owner-resolvable path")
-            path = Path(str(local_path)).expanduser().resolve(strict=True)
+            if local_path:
+                path = Path(str(local_path)).expanduser().resolve(strict=True)
+            else:
+                uri = str(item.get("uri") or "")
+                parsed = __import__("urllib.parse", fromlist=["urlparse"]).urlparse(uri)
+                if parsed.scheme != "file":
+                    raise BackendCallableError(
+                        f"backend output {role!r} needs a local_path or file:// Artifact URI for Data_analysis registration"
+                    )
+                local_value = __import__("urllib.parse", fromlist=["unquote"]).unquote(parsed.path)
+                if os.name == "nt" and len(local_value) >= 3 and local_value[0] == "/" and local_value[2] == ":":
+                    local_value = local_value[1:]
+                path = Path(local_value).resolve(strict=True)
+            if not path.is_file() or path.is_symlink():
+                raise BackendCallableError(f"backend output {role!r} is not a regular, non-symlink file")
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
             if digest != item["sha256"]:
                 raise BackendCallableError(f"backend output {role!r} bytes do not match returned SHA-256")
