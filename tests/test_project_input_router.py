@@ -624,7 +624,8 @@ def test_docx_resume_fails_closed_when_retained_source_bytes_change(tmp_path):
         assert pipeline.lifecycle.db.execute(
             "SELECT COUNT(*) FROM project_lifecycle_runs WHERE project_id='P-DOCX-TAMPER'"
         ).fetchone()[0] == 1
-
+    finally:
+        pipeline.close()
 
 
 def test_unknown_mode_is_rejected_before_any_run_is_created(tmp_path):
