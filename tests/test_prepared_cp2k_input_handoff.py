@@ -237,10 +237,6 @@ def test_real_execute_stages_and_submits_the_registered_input_exactly_once(tmp_p
 
 def test_real_execute_rejects_tampered_registered_input_before_stage_or_submit(tmp_path, monkeypatch):
     adapter, task, handoff, cp2k_input = _prepared_context(tmp_path)
-    monkeypatch.setattr(
-        "pipeline_contracts.real_workflow.render_ucas_cp2k_script",
-        lambda template, **kwargs: "#!/bin/bash\\n# prepared handoff test\\n",
-    )
 
     class RecordingHpc:
         stage_calls = 0
