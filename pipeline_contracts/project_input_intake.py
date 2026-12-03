@@ -339,6 +339,341 @@ class ProjectInputIntake:
             return None
         return self._default_workflow_plan_adapter
 
+    @staticmethod
+    def _is_builder_stage_gap(row: Any) -> bool:
+        if not isinstance(row, Mapping):
+            return False
+        field_path = str(row.get("field_path") or row.get("path") or "")
+        code = str(row.get("code") or "").upper()
+        capability_identity = " ".join(
+            str(row.get(key) or "")
+            for key in ("operation_id", "capability_id", "plugin_id", "provider_id", "capability", "name")
+        ).upper()
+        return (
+            field_path == "model_recipe.plugin_id"
+            or field_path.startswith("model_recipe.construction_steps")
+            or "BUILDER" in code or "OPERATION" in code
+            or "BUILDER" in capability_identity or "BUILDER" in field_path.upper()
+            or "OPERATION" in capability_identity
+        )
+
+    def _default_workflow_plan_adapter(
+        self, *, project_id: str, project_run_id: str, target_id: str | None,
+        planner_result: Mapping[str, Any], request_mode: str = "NEXT_STEP", **_kwargs,
+    ) -> Mapping[str, Any]:
+        """Construct only the known generic ModelRecipe -> Builder readiness stages."""
+        from .scientific_planning.next_step_policy import (
+            BlockerKind, CapabilityReadiness, ExecutionBlocker,
+            RunStageState, WorkflowPlan, WorkflowStep,
+        )
+        if str(request_mode or "NEXT_STEP").upper() != "NEXT_STEP":
+            raise ValueError("FULL_WORKFLOW requires a caller-owned complete WorkflowPlan/RunStageState adapter")
+
+        missing_codes = {
+            "MODEL_CONSTRUCTION_INPUT_MISSING", "SCIENTIFIC_INFORMATION_MISSING",
+            "REQUIRED_FIELD_MISSING", "PLANNING_FIELD_MISSING",
+        }
+        definition_paths: list[str] = []
+        builder_paths: list[str] = []
+        capability_rows: list[Mapping[str, Any]] = []
+        unmapped_rows: list[Mapping[str, Any]] = []
+        for row in planner_result.get("evidence_gaps") or []:
+            if not isinstance(row, Mapping):
+                unmapped_rows.append({"code": "PLANNER_EVIDENCE_GAP_MALFORMED"})
+                continue
+            path = row.get("field_path") or row.get("path")
+            code = str(row.get("code") or "").upper()
+            if code not in missing_codes or not isinstance(path, str) or not path:
+                unmapped_rows.append(row)
+            elif path == "model_recipe.plugin_id":
+                capability_rows.append(row)
+            elif path.startswith("model_recipe.construction_steps.parameters."):
+                if path not in builder_paths:
+                    builder_paths.append(path)
+            elif path.startswith(("model_recipe.", "planning.", "structure.")):
+                if path not in definition_paths:
+                    definition_paths.append(path)
+            else:
+                unmapped_rows.append(row)
+
+        implementation_gaps = planner_result.get("implementation_gaps") or []
+        rejected_capabilities = planner_result.get("rejected_capabilities") or []
+        builder_implementation_gaps = [row for row in implementation_gaps if self._is_builder_stage_gap(row)]
+        builder_rejected_capabilities = [row for row in rejected_capabilities if self._is_builder_stage_gap(row)]
+        builder_available = not bool(builder_implementation_gaps or builder_rejected_capabilities or capability_rows)
+
+        global_blockers = []
+        if capability_rows:
+            global_blockers.append(ExecutionBlocker(
+                "BUILDER_CAPABILITY_UNRESOLVED", BlockerKind.SOFTWARE_CAPABILITY,
+                "The ModelRecipe requires a Builder capability identity that is not resolved by the configured registry; it is not a user-supplied scientific parameter.",
+                tuple(str(row.get("field_path") or row.get("path") or "model_recipe.plugin_id") for row in capability_rows),
+            ))
+        if unmapped_rows:
+            global_blockers.append(ExecutionBlocker(
+                "PLANNER_GAP_STAGE_UNMAPPED", BlockerKind.TECHNICAL_PROVENANCE,
+                "A Planner evidence gap cannot be assigned to the default ModelRecipe-definition or Builder-parameter stage without guessing.",
+                tuple(
+                    str(row.get("field_path") or row.get("path"))
+                    for row in unmapped_rows
+                    if isinstance(row, Mapping) and (row.get("field_path") or row.get("path"))
+                ),
+            ))
+
+        steps = (
+            WorkflowStep(
+                "model-recipe-definition", 1,
+                required_external_inputs=tuple(definition_paths),
+                produces=("model_recipe.definition",),
+                capability=CapabilityReadiness("pipeline.model_recipe_planner", "1.0.0"),
+            ),
+            WorkflowStep(
+                "builder-parameter-readiness", 2,
+                dependencies=("model-recipe-definition",),
+                required_external_inputs=tuple(builder_paths),
+                capability=CapabilityReadiness(
+                    "pipeline.model_recipe_builder_parameters", "1.0.0",
+                    registered=True, available=builder_available,
+                ),
+            ),
+        )
+        completed: tuple[str, ...] = ()
+        if not definition_paths:
+            completed = ("model-recipe-definition",)
+        if not definition_paths and not builder_paths and builder_available:
+            completed = ("model-recipe-definition", "builder-parameter-readiness")
+        state = RunStageState(
+            project_id=project_id, project_run_id=project_run_id, target_id=target_id,
+            completed_step_ids=completed,
+            dependency_fingerprints={
+                "planning_input_sha256": _sha_bytes(_json_bytes(dict(_kwargs.get("planning_input") or {}))),
+            },
+            global_blockers=tuple(global_blockers),
+        )
+        return {
+            "workflow_plan": WorkflowPlan(steps, goal_step_ids=("builder-parameter-readiness",)),
+            "run_stage_state": state,
+        }
+
+    def _evaluate_typed_next_step_policy(
+        self, *, adapter, planner_result: Mapping[str, Any],
+        planning_input: Mapping[str, Any], profile: Mapping[str, Any] | None,
+        profile_sha256: str, project_id: str, project_run_id: str, target_id: str | None,
+    ) -> dict[str, Any]:
+        module = importlib.import_module("pipeline_contracts.scientific_planning.next_step_policy")
+        context = self._call_with_supported_kwargs(adapter, {
+            "project_id": project_id, "project_run_id": project_run_id, "target_id": target_id,
+            "planning_input": deepcopy(dict(planning_input)),
+            "planner_result": deepcopy(dict(planner_result)),
+            "profile": deepcopy(dict(profile)) if isinstance(profile, Mapping) else None,
+            "request_mode": self.request_mode,
+            "workflow_request": deepcopy(self.workflow_request),
+        })
+        if not isinstance(context, Mapping):
+            raise TypeError("workflow-plan adapter must return a Mapping")
+        workflow_plan = context.get("workflow_plan")
+        run_state = context.get("run_stage_state")
+        if not isinstance(workflow_plan, module.WorkflowPlan):
+            raise TypeError("workflow-plan adapter must return the #284 WorkflowPlan instance")
+        if not isinstance(run_state, module.RunStageState):
+            raise TypeError("workflow-plan adapter must return the #284 RunStageState instance")
+        if run_state.project_id != project_id or run_state.project_run_id != project_run_id:
+            raise ValueError("workflow-plan adapter returned a RunStageState for another Project or Run")
+        if target_id is not None and run_state.target_id != target_id:
+            raise ValueError("workflow-plan adapter returned a RunStageState for another target")
+
+        mode = module.RequestMode(self.request_mode)
+        decision = module.NextStepExecutionPolicy().evaluate(workflow_plan, run_state, mode)
+        scoped = module.scope_planner_result_for_information_gap_loop(
+            planner_result, decision, planning_input=planning_input, profile=profile,
+        )
+        status = decision.status.value
+        blockers = [{
+            "code": item.code, "kind": item.kind.value, "message": item.message,
+            "step_id": getattr(item, "step_id", None),
+            "field_paths": list(item.field_paths), "source_refs": list(item.source_refs),
+        } for item in decision.blockers]
+        deferred_blockers = [{
+            "code": item.code, "kind": item.kind.value, "message": item.message,
+            "step_id": getattr(item, "step_id", None),
+            "field_paths": list(item.field_paths), "source_refs": list(item.source_refs),
+        } for item in decision.deferred_blockers]
+        rank = {
+            module.DecisionStatus.READY_TO_EXECUTE_NEXT_STEP.value: 0,
+            module.DecisionStatus.WAITING_FOR_NEXT_STEP_INPUT.value: 1,
+            module.DecisionStatus.FULL_WORKFLOW_INPUTS_REQUIRED.value: 1,
+            module.DecisionStatus.BLOCKED_TECHNICAL.value: 2,
+            module.DecisionStatus.BLOCKED_CAPABILITY.value: 3,
+        }
+
+        def add_blocker(code: str, kind: str, message: str, rows: Sequence[Any], next_status: str):
+            nonlocal status
+            paths = []
+            for row in rows:
+                if not isinstance(row, Mapping):
+                    continue
+                value = row.get("field_path") or row.get("path") or row.get("decision_key") or row.get("subject")
+                if isinstance(value, str) and value and value not in paths:
+                    paths.append(value)
+            blockers.append({
+                "code": code, "kind": kind, "message": message,
+                "step_id": decision.next_step_id, "field_paths": paths, "source_refs": [],
+            })
+            if rank.get(next_status, 0) > rank.get(status, 0):
+                status = next_status
+
+        owner_rows = list(planner_result.get("owner_decision_requirements") or []) + list(planner_result.get("decision_proposals") or [])
+        if owner_rows:
+            add_blocker(
+                "PLANNER_OWNER_DECISION_REQUIRED", "OWNER_AUTHORIZATION",
+                "A formal Owner decision or unresolved decision proposal cannot become an ordinary user clarification.",
+                owner_rows, module.DecisionStatus.BLOCKED_TECHNICAL.value,
+            )
+
+        deferred_step_ids = {
+            str(item.step_id) for item in decision.deferred_blockers if getattr(item, "step_id", None)
+        }
+        deferred_implementation = []
+        deferred_rejected = []
+        current_implementation = []
+        current_rejected = []
+        for row in planner_result.get("implementation_gaps") or []:
+            row_step = str(row.get("step_id") or "") if isinstance(row, Mapping) else ""
+            if (row_step and row_step in deferred_step_ids) or (
+                decision.next_step_id == "model-recipe-definition" and self._is_builder_stage_gap(row)
+            ):
+                deferred_implementation.append(row)
+            else:
+                current_implementation.append(row)
+        for row in planner_result.get("rejected_capabilities") or []:
+            row_step = str(row.get("step_id") or "") if isinstance(row, Mapping) else ""
+            if (row_step and row_step in deferred_step_ids) or (
+                decision.next_step_id == "model-recipe-definition" and self._is_builder_stage_gap(row)
+            ):
+                deferred_rejected.append(row)
+            else:
+                current_rejected.append(row)
+        if current_implementation:
+            add_blocker(
+                "PLANNER_IMPLEMENTATION_GAP", "SOFTWARE_CAPABILITY",
+                "The current Planner stage has a software/capability gap, not a scientific information question.",
+                current_implementation, module.DecisionStatus.BLOCKED_CAPABILITY.value,
+            )
+        if current_rejected:
+            add_blocker(
+                "PLANNER_REJECTED_CAPABILITY", "SOFTWARE_CAPABILITY",
+                "The current Planner stage rejected a required software capability.",
+                current_rejected, module.DecisionStatus.BLOCKED_CAPABILITY.value,
+            )
+
+        evidence_rows = list(planner_result.get("evidence_gaps") or [])
+        planner_status = str(planner_result.get("status") or "").upper()
+        if planner_status in {"FAILED", "INVALID"}:
+            add_blocker(
+                "PLANNER_STATUS_NOT_READY", "TECHNICAL_PROVENANCE",
+                f"ModelRecipe Planner returned {planner_status}; it is not an actionable input request.",
+                [], module.DecisionStatus.BLOCKED_TECHNICAL.value,
+            )
+        elif planner_status == "DECISION_REQUIRED" and not owner_rows:
+            add_blocker(
+                "PLANNER_STATUS_NOT_READY", "TECHNICAL_PROVENANCE",
+                "Planner returned DECISION_REQUIRED without a typed Owner decision or proposal.",
+                [], module.DecisionStatus.BLOCKED_TECHNICAL.value,
+            )
+        elif planner_status in {"TOOL_UNAVAILABLE", "IMPLEMENTATION_GAP", "CAPABILITY_UNAVAILABLE"} and not (
+            current_implementation or current_rejected or deferred_implementation or deferred_rejected or evidence_rows
+        ):
+            add_blocker(
+                "PLANNER_CAPABILITY_STATUS_UNCLASSIFIED", "SOFTWARE_CAPABILITY",
+                f"Planner returned {planner_status} without a typed current/deferred capability or input record.",
+                [], module.DecisionStatus.BLOCKED_CAPABILITY.value,
+            )
+        elif planner_status == "PLANNABLE_WITH_UNRESOLVED_CANDIDATES":
+            add_blocker(
+                "PLANNER_CANDIDATE_SELECTION_REQUIRED", "OWNER_AUTHORIZATION",
+                "Unresolved candidate selection is a decision gate, not an ordinary science clarification.",
+                [], module.DecisionStatus.BLOCKED_TECHNICAL.value,
+            )
+        elif planner_status == "BLOCKED" and not (
+            evidence_rows or owner_rows or current_implementation or current_rejected
+            or deferred_implementation or deferred_rejected
+        ):
+            add_blocker(
+                "PLANNER_STATUS_NOT_READY", "TECHNICAL_PROVENANCE",
+                "Planner returned BLOCKED without a typed evidence gap, Owner decision or capability record.",
+                [], module.DecisionStatus.BLOCKED_TECHNICAL.value,
+            )
+
+        current_paths = set(decision.missing_external_field_paths)
+        deferred_paths = set(decision.deferred_field_paths)
+        unmatched = []
+        missing_codes = {
+            "MODEL_CONSTRUCTION_INPUT_MISSING", "SCIENTIFIC_INFORMATION_MISSING",
+            "REQUIRED_FIELD_MISSING", "PLANNING_FIELD_MISSING",
+        }
+        for row in evidence_rows:
+            path = (row.get("field_path") or row.get("path")) if isinstance(row, Mapping) else None
+            code = str(row.get("code") or "").upper() if isinstance(row, Mapping) else ""
+            if code in missing_codes and path in current_paths | deferred_paths:
+                continue
+            unmatched.append(row)
+        if unmatched:
+            add_blocker(
+                "PLANNER_EVIDENCE_GAP_NOT_SCOPED", "TECHNICAL_PROVENANCE",
+                "Planner evidence gaps not assigned to current or deferred workflow inputs remain blockers.",
+                unmatched, module.DecisionStatus.BLOCKED_TECHNICAL.value,
+            )
+
+        scoped_result = None
+        scoped_input = None
+        scoped_profile = None
+        if status in {
+            module.DecisionStatus.WAITING_FOR_NEXT_STEP_INPUT.value,
+            module.DecisionStatus.FULL_WORKFLOW_INPUTS_REQUIRED.value,
+        }:
+            if not scoped.should_evaluate or not isinstance(scoped.planner_result, Mapping):
+                add_blocker(
+                    "NEXT_STEP_POLICY_NO_MATCHING_PLANNER_GAPS", "TECHNICAL_PROVENANCE",
+                    "The policy identified required fields but no exact Planner gaps matched them.",
+                    [{"field_path": path} for path in decision.missing_external_field_paths],
+                    module.DecisionStatus.BLOCKED_TECHNICAL.value,
+                )
+            elif status == decision.status.value:
+                scoped_result = deepcopy(dict(scoped.planner_result))
+                scoped_input = scoped.planning_input
+                scoped_profile = deepcopy(dict(scoped.profile)) if isinstance(scoped.profile, Mapping) else {}
+
+        if status in {
+            module.DecisionStatus.BLOCKED_CAPABILITY.value,
+            module.DecisionStatus.BLOCKED_TECHNICAL.value,
+        }:
+            scoped_result = None
+            scoped_input = None
+            scoped_profile = None
+        return {
+            "status": status,
+            "schema": decision.schema, "schema_version": decision.schema_version,
+            "request_mode": mode.value,
+            "policy_decision": decision.to_dict(),
+            "required_field_paths": list(decision.required_field_paths),
+            "missing_external_field_paths": list(decision.missing_external_field_paths),
+            "generated_by_pipeline_field_paths": list(decision.generated_by_pipeline_field_paths),
+            "deferred_field_paths": list(decision.deferred_field_paths),
+            "blockers": blockers, "deferred_blockers": deferred_blockers,
+            "deferred_planner_implementation_gaps": deepcopy(list(deferred_implementation)),
+            "deferred_planner_rejected_capabilities": deepcopy(list(deferred_rejected)),
+            "deferred_planner_evidence_gaps": [
+                deepcopy(dict(row)) for row in evidence_rows
+                if isinstance(row, Mapping) and (row.get("field_path") or row.get("path")) in deferred_paths
+            ],
+            "target_id": run_state.target_id,
+            "scoped_planner_result": scoped_result,
+            "scoped_planning_input": scoped_input,
+            "scoped_profile": scoped_profile,
+            "original_profile_sha256": profile_sha256,
+            "scope_reason": scoped.reason,
+        }
+
     def _resolve_user_answer_builder(self):
         return self._load_optional_callable(
             self.user_answer_context_builder,
