@@ -1,0 +1,175 @@
+{
+  "issue": 225,
+  "title": "Full-restart execution attempt: pre-submission gates checked, submission NOT authorized",
+  "instruction": "Owner comment 7366096813 (start real local execution; re-run everything from zero)",
+  "mode": "tester/operator execution attempt; stopped at the documented stop conditions",
+  "live_heads": {
+    "pipeline_pr300": {
+      "branch": "feat/issue295-native-hpc-callable-20261203",
+      "live_head": "e41f8e91bd81b192c807ff840ef68a57fae32344",
+      "fetched_fresh": true,
+      "isolated_worktree_clean": true,
+      "base": "fix/issue280-source-module-version-detection-20261202 @ 47f05fa6"
+    },
+    "beilong_pr5": {
+      "repository": "Tuzhidingdong/BeiLong_HPC",
+      "branch": "feat/direct-callable-interface-issue-4",
+      "live_head": "c652dc6062aa6bc2026ef192db35dda6f2b972e1",
+      "fetched_fresh": true,
+      "isolated_worktree_clean": true
+    }
+  },
+  "local_execution": {
+    "compileall": {
+      "command": "python -m compileall -q pipeline_contracts",
+      "exit_code": 0
+    },
+    "interface_tests": {
+      "command": "python -m pytest -q tests/test_user_supplied.py tests/test_hpc_callable.py tests/test_calculation_input_backend.py tests/model_plugins/structure/test_user_supplied_structure_generic.py tests/test_runtime_config.py tests/test_real_workflow.py tests/test_prepared_cp2k_input_handoff.py",
+      "exit_code": 1,
+      "result": "73 passed, 2 failed, 4 subtests passed",
+      "failures": [
+        "tests/test_real_workflow.py::RealWorkflowArtifactLifecycleTests::test_fake_real_adapter_completes_geo_opt_energy_with_real_artifact_references",
+        "tests/test_real_workflow.py::RealWorkflowArtifactLifecycleTests::test_real_workflow_resumes_known_job_id_without_second_submission"
+      ],
+      "failure_detail": "OSError [Errno 22] Invalid argument while writing a retrieved output under a path with a doubled separator on Windows; one of the two failures is exactly the resume-without-second-submission behaviour required for the M=2 recovery"
+    }
+  },
+  "ci_state": {
+    "pipeline_pr300": {
+      "total": 8,
+      "success": 0,
+      "queued": 8,
+      "failed": 0,
+      "checks": [
+        "linux-regression",
+        "native-windows",
+        "dft-profile-validation",
+        "windows-utf8-provenance",
+        "owner-intake-to-modelrecipe",
+        "contract-tests",
+        "user-supplied-windows-paths",
+        "independent-validators"
+      ]
+    },
+    "beilong_pr5": {
+      "total": 2,
+      "success": 0,
+      "queued": 0,
+      "failed": 2,
+      "checks": [
+        "windows-powershell (failure)",
+        "python-and-shell (failure)"
+      ]
+    },
+    "gate": "NOT MET - neither PR is all-success"
+  },
+  "reuse_verification": {
+    "package_files_checked": 6,
+    "package_files_matching_recorded_sha256": 6,
+    "authorization": {
+      "id": "usa-b1aa86a7a3d04073834942c6558a7364",
+      "digest_recomputed_match": true
+    },
+    "validation_report": {
+      "digest_recomputed_match": true,
+      "status": "READY_FOR_USER_CONFIRMATION",
+      "cases": [
+        {
+          "deck": "cu13_M2_geo_opt.inp",
+          "multiplicity": 2
+        },
+        {
+          "deck": "cu13_M4_geo_opt.inp",
+          "multiplicity": 4
+        },
+        {
+          "deck": "cu13_M6_geo_opt.inp",
+          "multiplicity": 6
+        }
+      ]
+    },
+    "unauthorized_energy_package": "not confirmed, not submitted (no authorization record)"
+  },
+  "m2_submission_unknown_reconciliation": {
+    "method": "live read-only squeue for this user, sacct since the attempt date, workflow job/intent record and file directory",
+    "squeue_rows": 0,
+    "sacct_rows": 0,
+    "workflow_job_id": null,
+    "conclusion": "no matching Job ID exists; M=2 is NOT submitted; no duplicate submission",
+    "scontrol": "not applicable - there is no Job ID to query"
+  },
+  "capability_probe": {
+    "operation": "capabilities",
+    "runner": "BeiLong PR #5 live HEAD scripts/bscc_a_interface.py",
+    "state": "READY",
+    "backend_interface_version": "1.0.0",
+    "backend_workflow_revision": "bscc-a-hpc-workflow@callable-1.0.0",
+    "supported_operations": [
+      "capabilities",
+      "preflight",
+      "prepare",
+      "validate_input",
+      "submit",
+      "status",
+      "reconcile",
+      "collect"
+    ],
+    "authorization": {
+      "required": true,
+      "noninteractive_submission": "ALLOWED_WITH_VERIFIED_USER_SUPPLIED_RECEIPT",
+      "verification": "verifies the existing Pipeline USER_SUPPLIED authorization/report digests, exact case/dependency bytes, backend and resource binding"
+    },
+    "reconcile": "read-only exact Slurm comment lookup; never resubmits",
+    "validate_input": "stages only the exact input/dependency manifest into a private temporary workspace, runs CP2K --version and --check, removes the workspace; never writes a job record or submits",
+    "collect": "returns same-workstation local_path only for a regular non-symlink file",
+    "local_configuration_required": [
+      "<project>/.agents/skills/bscc-a-hpc-workflow/.hpc/callable-config.json"
+    ],
+    "note": "this supersedes the stale statement in PR #300's contract document, which recorded the then PR #5 head as lacking validate_input and denying non-interactive submission"
+  },
+  "target_runtime_identity": {
+    "module": "cp2k/cp2k-2025.2-plumed",
+    "executable_basename": "cp2k.psmp",
+    "version_string": "CP2K version 2025.2",
+    "version_revision": "git:3158929",
+    "executable_sha256": "bd84d37d0cd2eb1923cdd519314a5d899f740ac7a788ff1630f5c7668c67438e",
+    "unchanged": true
+  },
+  "resource_profile": {
+    "owner_approved": {
+      "partition": "amd_256",
+      "nodes": 1,
+      "ntasks": 64,
+      "cpus_per_task": 1,
+      "mem": "16G",
+      "time": "00:30:00",
+      "account_qos": "live-verified association for this user (kept local)"
+    },
+    "architecture_note": "at PR #300 the resources moved out of Pipeline's runtime config into the backend-owned profile; no resource value was changed or invented"
+  },
+  "submission_decision": {
+    "submitted": false,
+    "reasons": [
+      "Pipeline PR #300 CI: 8 checks queued, none success",
+      "BeiLong PR #5 CI: 2 checks failed",
+      "local interface tests at PR #300 HEAD: 2 failures, one of them the resume-without-second-submission path"
+    ],
+    "not_done": [
+      "prepare",
+      "validate_input",
+      "submit",
+      "any ENERGY work",
+      "any smoke job",
+      "any new package or Run"
+    ]
+  },
+  "required_before_any_submission": [
+    "Pipeline PR #300: fix the two Windows retrieved-path/resume failures and get all 8 CI checks green",
+    "BeiLong PR #5: get both CI checks green at its live HEAD",
+    "create the local-only callable configuration for the installed Skill (private, never published)",
+    "re-run the same local acceptance at the new green HEAD",
+    "recover M=2 through the backend's read-only reconcile operation, then submit M2/M4/M6 one at a time with squeue/sacct Job-ID verification"
+  ],
+  "scientific_status": "NOT_ASSESSED"
+}
