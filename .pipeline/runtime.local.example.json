@@ -12,6 +12,7 @@
   "hpc_backends": {
     "beilong": {
       "enabled": false,
+      "protocol": "beilong_hpc_cli_v1",
       "command": [],
       "timeout_seconds": 120
     },
