@@ -108,7 +108,14 @@ def package_identity(package: Mapping[str, Any]) -> tuple[str, str]:
     if supplied_digest is not None:
         if not isinstance(supplied_digest, str) or not _HEX_SHA256.fullmatch(supplied_digest):
             raise BackendCallableError("supplied package_sha256 must be 64 lowercase hexadecimal characters")
-        digest = supplied_digest
+        if package.get("source_kind") == "USER_SUPPLIED":
+            # User authorization is already bound to the immutable package
+            # receipt/digest; preserve that owner-issued digest for backend
+            # authorization verification. All selected file bytes are still
+            # independently re-hashed against the manifest below.
+            digest = supplied_digest
+        elif supplied_digest != digest:
+            raise BackendCallableError("supplied package_sha256 differs from the canonical immutable manifest digest")
     package_id = str(package.get("package_id") or ("pkg-" + digest[:24]))
     return package_id, digest
 
