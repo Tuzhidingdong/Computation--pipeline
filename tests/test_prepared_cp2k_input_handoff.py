@@ -42,9 +42,7 @@ def _prepared_context(tmp_path: Path):
     potential.write_text("POTENTIAL DATA\n", encoding="utf-8")
     plan_file = tmp_path / "calculation_plan.json"
     plan_file.write_text('{"frozen":true}\n', encoding="utf-8")
-    slurm_template = tmp_path / "slurm.template"
-    slurm_template.write_text("SBATCH TEMPLATE\n", encoding="utf-8")
-    resources = {"nodes": 1, "ntasks": 1, "cpus_per_task": 4, "time": "00:10:00"}
+""    resources = {"nodes": 1, "ntasks": 1, "cpus_per_task": 4, "time": "00:10:00"}
     plan = SimpleNamespace(
         plan_id="plan-prepared-01",
         sha256="a" * 64,
@@ -110,7 +108,7 @@ def _prepared_context(tmp_path: Path):
     adapter.da_project_root = project_root.resolve()
     adapter.project_root = project_root.resolve()
     adapter.active_project_root = active_root
-    adapter.backend_config = {"slurm_template": str(slurm_template)}
+    adapter.backend_config = {}
     adapter.runtime = {
         "input_files": {"basis": str(basis), "potential": str(potential)},
         "python_executable": "python",
@@ -143,11 +141,7 @@ def test_prepared_handoff_requires_exact_registered_parent_and_dependencies(tmp_
 
 def test_real_adapter_reuses_resolved_input_without_cst_builder_or_artifact_registration(tmp_path, monkeypatch):
     adapter, task, handoff, cp2k_input = _prepared_context(tmp_path)
-    monkeypatch.setattr(
-        "pipeline_contracts.real_workflow.render_ucas_cp2k_script",
-        lambda template, **kwargs: "#!/bin/bash\n# prepared input adapter test\n",
-    )
-    prepared = adapter._prepare_prepared_task(
+""    prepared = adapter._prepare_prepared_task(
         task, {"prepared_input_handoff": handoff}
     )
     assert prepared["prepared_input_reused"] is True
@@ -172,16 +166,16 @@ def test_prepared_adapter_blocks_input_tampering_before_hpc_preflight(tmp_path):
 
 def test_real_execute_stages_and_submits_the_registered_input_exactly_once(tmp_path, monkeypatch):
     adapter, task, handoff, cp2k_input = _prepared_context(tmp_path)
-    monkeypatch.setattr(
-        "pipeline_contracts.real_workflow.render_ucas_cp2k_script",
-        lambda template, **kwargs: "#!/bin/bash\\n# prepared handoff test\\n",
-    )
-
+""
     class RecordingHpc:
         def __init__(self):
             self.stage_calls = 0
             self.submit_calls = 0
             self.staged_sha = None
+            self.context = {}
+
+        def execution_state(self, task_id):
+            return dict(self.context)
 
         def stage_inputs(self, manifest):
             self.stage_calls += 1
@@ -192,16 +186,24 @@ def test_real_execute_stages_and_submits_the_registered_input_exactly_once(tmp_p
                 item for item in manifest.input_artifacts
                 if item.artifact_id == handoff["input_artifact_id"]
             ).sha256 == handoff["input_sha256"]
-            return SimpleNamespace(stage_reference="remote:/opaque-task")
+            self.context = {
+                "backend_id": "ucas", "invocation_id": "inv-prepared",
+                "idempotency_key": "idem-prepared", "package_sha256": "a" * 64,
+                "pipeline_reference": {"task_id": task["task_id"]},
+                "prepared_reference": "PREP-OPAQUE",
+            }
+            return SimpleNamespace(stage_reference="PREP-OPAQUE")
 
         def submit(self, manifest, *, on_submission_intent=None, on_job_submitted=None):
             self.submit_calls += 1
+            self.context["job_reference"] = {"opaque_id": "12345"}
+            details = {**self.context, "backend_job_reference": dict(self.context["job_reference"])}
             if on_job_submitted:
-                on_job_submitted("12345", {"remote_workdir": "remote:/opaque-task"})
+                on_job_submitted("12345", details)
             return JobReference("12345", task["task_id"], "ucas")
 
-        def attach_task(self, manifest, remote_workdir):
-            assert remote_workdir == "remote:/opaque-task"
+        def attach_task(self, manifest, prepared_reference=None, runtime_state=None, backend_job_reference=None):
+            self.context = dict(runtime_state or {})
 
         def get_status(self, job):
             return SimpleNamespace(
@@ -228,8 +230,9 @@ def test_real_execute_stages_and_submits_the_registered_input_exactly_once(tmp_p
     assert hpc.stage_calls == 1
     assert hpc.submit_calls == 1
     assert hpc.staged_sha == handoff["input_sha256"]
-    assert intents and intents[0]["prepared_input_reused"] is True
+    assert intents and intents[0]["idempotency_key"] == "idem-prepared"
     assert submitted and submitted[0][0] == "12345"
+    assert submitted[0][1]["backend_job_reference"]["opaque_id"] == "12345"
 
 
 def test_real_execute_rejects_tampered_registered_input_before_stage_or_submit(tmp_path, monkeypatch):
@@ -346,7 +349,7 @@ def test_local_preflight_is_read_only_and_never_touches_hpc(tmp_path):
 
     assert result["ready"] is True
     assert result["status"] == "LOCAL_PREPARED_INPUT_VERIFIED"
-    assert result["ssh_or_scp_opened"] is False
+    assert result["backend_invoked"] is False
     assert result["scheduler_submission"] == "NOT_REQUESTED"
     assert adapter._prepared == {}
 
