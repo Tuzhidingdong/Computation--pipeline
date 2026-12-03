@@ -312,7 +312,6 @@ def test_registered_builder_runs_only_when_policy_marks_its_frontier_ready(tmp_p
             "information_gap_policy": {
                 **ready["information_gap_policy"],
                 "policy_decision": {
-                    **ready["information_gap_policy"]["policy_decision"],
                     "request_mode": "NEXT_STEP",
                     "status": "WAITING_FOR_NEXT_STEP_INPUT",
                     "next_step_id": "model-recipe-definition",
@@ -366,9 +365,11 @@ def test_registered_builder_rejects_cross_run_recipe_and_full_workflow(tmp_path)
             **ready,
             "information_gap_policy": {
                 **ready["information_gap_policy"],
+                "request_mode": "FULL_WORKFLOW",
                 "policy_decision": {
-                    **ready["information_gap_policy"]["policy_decision"],
                     "request_mode": "FULL_WORKFLOW",
+                    "status": "READY_TO_EXECUTE_NEXT_STEP",
+                    "next_step_id": "molecule-conformer-execution",
                 },
             },
         }
