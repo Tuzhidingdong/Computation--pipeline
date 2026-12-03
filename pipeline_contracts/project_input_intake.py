@@ -857,17 +857,7 @@ class ProjectInputIntake:
         policy_blockers: list[dict[str, Any]] = []
         scoped_planning_input = None
         scoped_profile = None
-        if self._planner_ready_without_gaps(planner_result):
-            policy_result = {
-                "status": "READY_TO_EXECUTE_NEXT_STEP",
-                "schema_version": "pipeline.next_step_policy/1",
-                "request_mode": self.request_mode,
-                "required_field_paths": [], "missing_external_field_paths": [],
-                "generated_by_pipeline_field_paths": [], "deferred_field_paths": [],
-                "blockers": [],
-                "policy": "PLANNER_READY_WITH_NO_PENDING_GAPS_OR_DECISIONS",
-            }
-        elif workflow_plan_adapter is None or policy_module is None or scope_helper is None:
+        if workflow_plan_adapter is None or policy_module is None or scope_helper is None:
             missing_code = "FULL_WORKFLOW_PLAN_ADAPTER_REQUIRED" if self.request_mode == "FULL_WORKFLOW" else "NEXT_STEP_POLICY_UNAVAILABLE"
             missing_message = (
                 "FULL_WORKFLOW requires a caller-owned complete #284 WorkflowPlan/RunStageState adapter."
@@ -958,7 +948,7 @@ class ProjectInputIntake:
             codes = {str(item.get("code") or "") for item in policy_blockers}
             if "INFORMATION_GAP_LOOP_UNAVAILABLE" in codes or "PROJECT_PROFILE_UNAVAILABLE_FOR_INFORMATION_GAP" in codes:
                 next_step_status = "BLOCKED_INFORMATION_GAP_LOOP_UNAVAILABLE"
-            elif "NEXT_STEP_POLICY_UNAVAILABLE" in codes:
+            elif codes.intersection({"NEXT_STEP_POLICY_UNAVAILABLE", "FULL_WORKFLOW_PLAN_ADAPTER_REQUIRED"}):
                 next_step_status = "BLOCKED_POLICY_UNAVAILABLE"
             else:
                 next_step_status = "BLOCKED_TECHNICAL"
