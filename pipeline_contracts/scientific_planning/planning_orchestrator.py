@@ -2783,6 +2783,22 @@ def prepare_manifest_model_planning(
     information_gap_replan_summary = None
     information_gap_planner_result = core_planner_result
 
+    if normalized_request_mode == "FULL_WORKFLOW" and workflow_plan_adapter is None:
+        return {
+            "status": "BLOCKED_CAPABILITY",
+            "stage": "DOCX_FULL_WORKFLOW_PLAN",
+            "diagnostics": [{
+                "code": "FULL_WORKFLOW_PLAN_ADAPTER_REQUIRED",
+                "message": "DOCX FULL_WORKFLOW requires an explicit complete Project-owned WorkflowPlan adapter; the partial ModelRecipe/Builder frontier is not a complete scientific workflow.",
+            }],
+            "planning_input": planning_input,
+            "planning_input_path": str(run_root / "manifest_planning_input.json"),
+            "planning_input_sha256": canonical_sha256(planning_input),
+            "no_builder_invoked": True,
+            "no_artifact_registered": True,
+            "workflow_created": False,
+        }
+
     if normalized_request_mode is not None:
         # The unified DOCX route uses the same WorkflowStore/ScientificContextStore
         # and same verified #289 answer adapter as the text route. No parallel
