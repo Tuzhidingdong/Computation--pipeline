@@ -756,10 +756,21 @@ def _source_artifacts(*values: Any) -> list[dict[str, str]]:
                 if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
                     raise ValueError(f"source Artifact {artifact_id!r} requires a 64-character SHA-256")
                 key = (artifact_id, digest.lower())
+                previous = found.get(key, {})
                 record = {"artifact_id": artifact_id, "artifact_sha256": digest.lower()}
                 object_type = value.get("object_type")
+                previous_type = previous.get("object_type")
                 if isinstance(object_type, str) and object_type:
+                    if previous_type and previous_type != object_type:
+                        raise ValueError(
+                            f"source Artifact {artifact_id!r} has conflicting object_type declarations"
+                        )
                     record["object_type"] = object_type
+                elif isinstance(previous_type, str) and previous_type:
+                    # A later, weaker path/Builder reference may repeat the
+                    # same Artifact identity without its ObjectRef type. Keep
+                    # the stronger type already established by the Recipe.
+                    record["object_type"] = previous_type
                 found[key] = record
             for child in value.values():
                 visit(child)

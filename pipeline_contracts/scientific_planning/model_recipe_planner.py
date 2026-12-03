@@ -407,23 +407,69 @@ def _decision_proposal(
 
 
 def _route_for(model_type: str, capability_routes: Mapping[str, Any] | None) -> dict:
-    route: Any = capability_routes.get(model_type) if isinstance(capability_routes, Mapping) else None
-    if route is None and isinstance(capability_routes, Mapping):
-        route = capability_routes.get(str(model_type).casefold().replace("_", " "))
-    if route is None:
-        try:
-            from .plugin_registry import MODEL_PLUGIN_REGISTRY
-            route = MODEL_PLUGIN_REGISTRY.route(model_type)
-        except Exception as exc:
-            return {
-                "status": "IMPLEMENTATION_GAP",
-                "reason": f"Pipeline capability registry unavailable: {type(exc).__name__}: {exc}",
-            }
-    if isinstance(route, str):
-        route = {"status": route}
-    if not isinstance(route, Mapping):
+    supplied: Any = capability_routes.get(model_type) if isinstance(capability_routes, Mapping) else None
+    if supplied is None and isinstance(capability_routes, Mapping):
+        supplied = capability_routes.get(str(model_type).casefold().replace("_", " "))
+    if isinstance(supplied, str):
+        supplied = {"status": supplied}
+    if supplied is not None and not isinstance(supplied, Mapping):
         return {"status": "IMPLEMENTATION_GAP", "reason": "Registered model capability must be a mapping or status token."}
-    return dict(route)
+
+    try:
+        from .plugin_registry import MODEL_PLUGIN_REGISTRY
+        registered = MODEL_PLUGIN_REGISTRY.route(model_type)
+    except Exception as exc:
+        registered = None
+        registry_error = f"{type(exc).__name__}: {exc}"
+    else:
+        registry_error = None
+
+    if supplied is None:
+        if isinstance(registered, Mapping):
+            return dict(registered)
+        return {
+            "status": "IMPLEMENTATION_GAP",
+            "reason": f"Pipeline capability registry unavailable: {registry_error or 'no registered route'}",
+        }
+
+    # Explicit caller identity is authoritative.  A compatible route inherits
+    # the registry's parameter/operation contract even when its dependencies are
+    # unavailable in this environment; availability and contract identity are
+    # separate facts.  An unrelated Builder must never inherit that contract.
+    route = dict(supplied)
+    if isinstance(registered, Mapping):
+        supplied_plugin = route.get("plugin_id") or route.get("provider_id")
+        registered_plugin = registered.get("plugin_id") or registered.get("provider_id")
+        supplied_operation = route.get("builder_operation_id") or route.get("entrypoint")
+        registered_operation = registered.get("builder_operation_id") or registered.get("entrypoint")
+        has_registered_identity = bool(registered_plugin or registered_operation)
+        same_plugin = (
+            not supplied_plugin or not registered_plugin
+            or str(supplied_plugin) == str(registered_plugin)
+        )
+        same_operation = (
+            not supplied_operation or not registered_operation
+            or str(supplied_operation).split(" / ") == str(registered_operation).split(" / ")
+        )
+        if not has_registered_identity:
+            route["_registered_identity_compatible"] = True
+        elif same_plugin and same_operation:
+            # The caller's explicit model-family key is sufficient when it
+            # omits provider/operation identity; any identity it does provide
+            # must still agree before registry metadata is inherited.
+            enriched = dict(registered)
+            enriched.update(route)
+            enriched["_registered_identity_compatible"] = True
+            route = enriched
+        else:
+            route["_registered_identity_compatible"] = False
+            # Keep model-family fields available for source-backed option
+            # discovery and owner decisions, without treating them as the
+            # mismatched caller Builder's executable parameter contract.
+            route["_planning_parameter_fields"] = deepcopy(
+                registered.get("parameter_fields") or []
+            )
+    return route
 
 
 def _required_parameter_gaps(
@@ -464,6 +510,34 @@ def _required_parameter_gaps(
                 refs,
             ))
     return gaps
+
+
+def _matches_declared_operation_scope(
+    descriptor: Mapping[str, Any],
+    composition: Any,
+    parameters: Mapping[str, Any],
+) -> bool:
+    """Match only a descriptor's explicitly declared composition/geometry scope."""
+    scope = descriptor.get("scoped_execution_contract")
+    if not isinstance(scope, Mapping):
+        return True
+
+    declared_composition = scope.get("composition")
+    if isinstance(declared_composition, Mapping):
+        if not isinstance(composition, Mapping) or dict(composition) != dict(declared_composition):
+            return False
+    elif declared_composition is not None:
+        return False
+
+    declared_geometry = scope.get("geometry")
+    if declared_geometry is not None:
+        requested_geometry = parameters.get("shape")
+        if (
+            not isinstance(requested_geometry, str)
+            or requested_geometry.strip().casefold() != str(declared_geometry).strip().casefold()
+        ):
+            return False
+    return True
 
 
 def _parameter_source_row(
@@ -1009,6 +1083,15 @@ def plan_model_recipe_from_context(
                 coordination_values[field_name] = deepcopy(value)
 
     route: dict = _route_for(model_type, capability_routes) if model_type is not None else {}
+    route_identity_compatible = route.get("_registered_identity_compatible") is not False
+    if model_type is not None and not route_identity_compatible:
+        evidence_gaps.append(evidence_gap(
+            "MODEL_BUILDER_ROUTE_IDENTITY_MISMATCH",
+            "model_recipe.plugin_id",
+            "The caller-supplied Builder identity does not match the registered route for this model family.",
+            "Use the registered Builder identity or register a separately scoped capability; parameter metadata from another Builder is not inherited.",
+            evidence_refs,
+        ))
     route_status = str(route.get("status") or "UNSUPPORTED").upper()
     plugin_id = str(route.get("plugin_id") or route.get("provider_id") or "unresolved")
     operation = route.get("builder_operation_id") or route.get("entrypoint")
@@ -1062,6 +1145,15 @@ def plan_model_recipe_from_context(
         )
     if not isinstance(raw_parameter_fields, Sequence) or isinstance(raw_parameter_fields, (str, bytes)):
         raw_parameter_fields = []
+    planning_parameter_fields = route.get("_planning_parameter_fields") or []
+    if isinstance(planning_parameter_fields, Mapping):
+        planning_parameter_fields = list(planning_parameter_fields.keys())
+    if not isinstance(planning_parameter_fields, Sequence) or isinstance(planning_parameter_fields, (str, bytes)):
+        planning_parameter_fields = []
+    # Registry fields from an identity-mismatched route are used only to
+    # recognise source-backed alternatives and surface decisions. The route
+    # identity blocker below prevents those values reaching any Builder step.
+    raw_parameter_fields = list(raw_parameter_fields) + list(planning_parameter_fields)
     parameter_fields = {
         _field_token(str(name)) for name in raw_parameter_fields
         if isinstance(name, str) and name.strip()
@@ -1347,6 +1439,7 @@ def plan_model_recipe_from_context(
     finite_cluster_parameter_pipeline_result: dict[str, Any] | None = None
     finite_cluster_dag_result: dict[str, Any] | None = None
     finite_cluster_operation_descriptor_ref: dict[str, Any] | None = None
+    finite_cluster_builder_descriptor: Mapping[str, Any] | None = None
     finite_cluster_parameter_source_rows: list[dict[str, Any]] = []
     import_capability = None
     if existing_structure_input:
@@ -1621,12 +1714,56 @@ def plan_model_recipe_from_context(
                 item for item in (general_query.get("selected") or [])
                 if isinstance(item, Mapping) and item.get("operation_type") == "geometry_candidate_enumeration"
             ]
-            scoped_builders = [
+            registered_scoped_builders = [
                 item for item in (scope_query.get("selected") or [])
                 if isinstance(item, Mapping) and item.get("operation_type") == "structure_construction"
                 and item.get("operation_id") == "build_finite_metal_cluster"
             ]
-            semantic_operation_descriptors = enumerators + scoped_builders
+            # Some descriptors deliberately advertise only a narrow execution
+            # scope. A registry query without confirmed composition/geometry is
+            # planning visibility, not proof that this Builder matches the model.
+            scoped_builders = [
+                item for item in registered_scoped_builders
+                if _matches_declared_operation_scope(item, composition, params)
+            ]
+            rejected_scope_builders = [
+                item for item in registered_scoped_builders
+                if not _matches_declared_operation_scope(item, composition, params)
+            ]
+            for item in rejected_scope_builders:
+                rejected_capabilities.append({
+                    "operation_id": item.get("operation_id"),
+                    "capability_id": item.get("capability_id"),
+                    "reason": "registered scoped_execution_contract does not match the confirmed composition and geometry",
+                })
+            scope_inputs_complete = (
+                isinstance(composition, Mapping) and bool(composition)
+                and isinstance(params.get("shape"), str) and bool(params.get("shape", "").strip())
+            )
+            # Preserve the registered Builder declaration for typed candidate
+            # planning while composition/geometry scope is unresolved. It is
+            # not promoted to the exact executable capability below: only
+            # scoped_builders can populate finite_cluster_builder_descriptor
+            # or the legacy direct Builder handoff.
+            planning_builder_descriptors = scoped_builders
+            if not scope_inputs_complete and not planning_builder_descriptors:
+                planning_builder_descriptors = registered_scoped_builders
+            semantic_operation_descriptors = enumerators + planning_builder_descriptors
+            if scope_inputs_complete and len(scoped_builders) == 1:
+                finite_cluster_builder_descriptor = dict(scoped_builders[0])
+                required_capabilities = [
+                    item for item in required_capabilities
+                    if item.get("model_type") != "FINITE_CLUSTER"
+                ]
+                required_capabilities.append({
+                    "capability_id": str(finite_cluster_builder_descriptor.get("capability_id") or ""),
+                    "capability_version": str(finite_cluster_builder_descriptor.get("capability_version") or ""),
+                    "operation_id": str(finite_cluster_builder_descriptor.get("operation_id") or ""),
+                    "operation_version": str(finite_cluster_builder_descriptor.get("operation_version") or ""),
+                    "provider_id": str(finite_cluster_builder_descriptor.get("provider_id") or ""),
+                    "model_type": "FINITE_CLUSTER",
+                    "route_status": route_status,
+                })
             rejected_capabilities.extend(general_query.get("rejected") or [])
             rejected_capabilities.extend(scope_query.get("rejected") or [])
             if not enumerators:
@@ -1637,12 +1774,20 @@ def plan_model_recipe_from_context(
                     "Register a compatible, versioned candidate-enumeration capability; do not hardcode an algorithm in the Planner.",
                     evidence_refs,
                 ))
-            if not scoped_builders:
+            if not scoped_builders and scope_inputs_complete:
                 implementation_gaps.append(evidence_gap(
                     "MODEL_BUILDER_SCOPE_UNAVAILABLE",
                     "model_recipe.construction_steps",
-                    "No registered Builder capability declares support for the requested composition and construction scope.",
+                    "No registered Builder capability declares support for the confirmed composition and construction scope.",
                     "Register or select a Builder whose versioned declaration covers the exact elements, composition, geometry and platform; do not infer site ordering or alter atom counts.",
+                    evidence_refs,
+                ))
+            elif len(scoped_builders) > 1 and scope_inputs_complete:
+                implementation_gaps.append(evidence_gap(
+                    "MODEL_BUILDER_SCOPE_AMBIGUOUS",
+                    "model_recipe.construction_steps",
+                    "More than one registered Builder descriptor matches the confirmed construction scope.",
+                    "Resolve the versioned Registry declarations so exactly one Builder contract matches; the Planner will not select by iteration order.",
                     evidence_refs,
                 ))
         except Exception as exc:
@@ -2188,6 +2333,37 @@ def plan_model_recipe_from_context(
             finite_cluster_parameter_pipeline_result
         )
 
+    finite_cluster_capability_ref = None
+    if isinstance(finite_cluster_builder_descriptor, Mapping):
+        capability_fields = (
+            "capability_id", "capability_version", "operation_id",
+            "operation_version", "provider_id",
+        )
+        if all(finite_cluster_builder_descriptor.get(field) for field in capability_fields):
+            finite_cluster_capability_ref = {
+                field: str(finite_cluster_builder_descriptor[field])
+                for field in capability_fields
+            }
+
+    # The direct, legacy FINITE_CLUSTER operation is allowed only when the
+    # existing Registry has returned one exact, scoped Builder descriptor.
+    # When a semantic ComponentPlan/DAG exists, its typed two-step handoff
+    # remains authoritative and this compatibility path is not used.
+    finite_cluster_direct_route_ready = (
+        model_type == "FINITE_CLUSTER"
+        and semantic_context is None
+        and finite_cluster_dag_result is None
+        and finite_cluster_capability_ref is not None
+        and finite_cluster_capability_ref.get("operation_id") == operation
+        and finite_cluster_capability_ref.get("provider_id")
+        == str(route.get("plugin_id") or route.get("provider_id") or "")
+        and route_identity_compatible
+    )
+    non_parameter_evidence_gaps = [
+        gap for gap in evidence_gaps
+        if not any(gap == missing_gap for missing_gap in missing_parameters)
+    ]
+
     recipe = None
     if model_type is not None and not (len(model_type_options) > 1):
         construction_steps = []
@@ -2208,11 +2384,15 @@ def plan_model_recipe_from_context(
             })
         elif (
             operation and not existing_structure_input and not implementation_gaps
-            and not evidence_gaps and not decision_proposals and not missing_parameters
+            and not non_parameter_evidence_gaps and not decision_proposals
             and route_status in {"SUPPORTED", "AVAILABLE", "READY", "INTEGRATED"}
-            and model_type != "FINITE_CLUSTER"
+            and route_identity_compatible
+            and (
+                model_type != "FINITE_CLUSTER"
+                or (finite_cluster_direct_route_ready and not missing_parameters)
+            )
         ):
-            construction_steps.append({
+            step = {
                 "step_id": "construct-model-001",
                 "operation_id": str(operation),
                 "inputs": ["confirmed_high_level_requirements", "source_artifacts_when_required"],
@@ -2223,7 +2403,8 @@ def plan_model_recipe_from_context(
                     for row in parameter_source_rows[name]
                 ],
                 "expected_artifacts": ["candidate_structure", "builder_provenance", "readback_validation"],
-            })
+            }
+            construction_steps.append(step)
         recipe_status = "BLOCKED"
         if model_type == "FINITE_CLUSTER" and isinstance(finite_cluster_dag_result, Mapping) and finite_cluster_dag_result.get("construction_steps"):
             # A component-level planning DAG is useful before candidate selection;
@@ -2328,6 +2509,19 @@ def plan_model_recipe_from_context(
                     "builder_parameter_evidence_refs": deepcopy(parameter_sources),
                 } if model_type == "FINITE_CLUSTER" and not existing_structure_input else {})),
                 **({
+                    "required_capabilities": deepcopy(required_capabilities),
+                    "builder_route_contract": {
+                        "plugin_id": plugin_id,
+                        "provider": route.get("provider"),
+                        "entrypoint": operation,
+                        "parameter_fields": deepcopy(route.get("parameter_fields") or []),
+                        "required_parameters": deepcopy(route.get("required_parameters") or []),
+                        "conditional_required_parameters": deepcopy(
+                            route.get("conditional_required_parameters") or {}
+                        ),
+                    },
+                } if finite_cluster_direct_route_ready else {}),
+                **({
                     "workflow_profile": "FRAGMENT_FIRST_COORDINATION_COMPLEX",
                     "energy_evaluation_status": (dag_plan_result or {}).get("energy_evaluation_status", "NOT_SCHEDULED"),
                     "dag_execution_adapter_status": (dag_plan_result or {}).get("dag_execution_adapter_status", "NOT_INTEGRATED"),
@@ -2406,11 +2600,17 @@ def plan_model_recipe_from_context(
     ):
         status = "PLANNABLE_WITH_UNRESOLVED_CANDIDATES"
     elif implementation_gaps:
+        # Preserve a concrete capability/integration blocker even when a
+        # separate source-backed scientific decision is also pending. The
+        # DecisionRecords and proposals remain available for the owner, but
+        # resolving them alone cannot make an unavailable workflow executable.
         status = "TOOL_UNAVAILABLE" if any(g["code"] in {
             "MODEL_BUILDER_UNAVAILABLE", "FINITE_CLUSTER_BUILDER_UNAVAILABLE",
             "MODEL_BUILDER_SCOPE_UNAVAILABLE", "MODEL_CANDIDATE_ENUMERATOR_UNAVAILABLE",
         } for g in implementation_gaps) else "IMPLEMENTATION_GAP"
     elif decision_proposals:
+        # With no implementation blocker, the genuine source-backed choice is
+        # the next owner action.
         status = "DECISION_REQUIRED"
     elif evidence_gaps:
         status = "BLOCKED"

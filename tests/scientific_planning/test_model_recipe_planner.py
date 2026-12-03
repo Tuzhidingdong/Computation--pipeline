@@ -186,6 +186,41 @@ def test_approved_existing_decision_record_resolves_matching_candidate():
     assert result["provenance"]["pipeline_decision_ids"] == ["approved-model-type"]
 
 
+def test_mismatched_finite_cluster_provider_surfaces_source_backed_shape_decision_without_builder_step():
+    planning_input = _finite_cluster_input()
+    planning_input["model_requirements"].append(
+        _claim("model_requirements.shape", "decahedron", "ev-model-shape-alternative")
+    )
+    planning_input["evidence_refs"].append(_evidence("ev-model-shape-alternative"))
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes={
+            "FINITE_CLUSTER": {
+                "status": "SUPPORTED",
+                "plugin_id": "synthetic-finite-cluster",
+                "provider": "synthetic test provider",
+                "entrypoint": "build_finite_metal_cluster",
+            }
+        },
+    )
+
+    assert result["status"] == "DECISION_REQUIRED"
+    assert result["model_recipe"] is not None
+    assert result["model_recipe"]["status"] == "DRAFT"
+    assert result["model_recipe"]["construction_steps"] == []
+    proposal = next(
+        item for item in result["decision_proposals"]
+        if item["subject"] == "model_recipe.construction_steps.parameters.shape"
+    )
+    assert proposal["recommended_option_id"] is None
+    assert {item["value"] for item in proposal["options"]} == {"icosahedron", "decahedron"}
+    assert any(
+        item["code"] == "MODEL_BUILDER_ROUTE_IDENTITY_MISMATCH"
+        for item in result["evidence_gaps"]
+    )
+
+
 def test_finite_cluster_without_registered_builder_is_typed_and_tool_unavailable_not_user_decision():
     planning_input = _planning_input()
     planning_input["systems"] = [_claim("systems.model_type", "FINITE_CLUSTER")]
@@ -278,6 +313,32 @@ def test_missing_builder_parameters_block_execution_without_inventing_values():
     assert result["model_recipe"]["status"] == "BLOCKED"
     assert any(item["field_path"].endswith("random_seed") for item in result["evidence_gaps"])
     assert "random_seed" not in result["model_recipe"]["construction_steps"][0]["parameters"]
+
+
+def test_blocked_builder_step_never_promotes_unconfirmed_parameter_values():
+    planning_input = _planning_input()
+    smiles = _claim("model_requirements.smiles", "CCO")
+    unconfirmed_seed = _claim("model_requirements.random_seed", 271828)
+    unconfirmed_seed["claim_status"] = "UNCONFIRMED"
+    planning_input["model_requirements"] = [smiles, unconfirmed_seed]
+
+    result = plan_model_recipe_from_context(
+        planning_input,
+        capability_routes=_supported_molecule_route(),
+    )
+
+    assert result["status"] == "BLOCKED"
+    recipe = result["model_recipe"]
+    assert recipe["status"] == "BLOCKED"
+    assert len(recipe["construction_steps"]) == 1
+    step = recipe["construction_steps"][0]
+    assert step["parameters"] == {"smiles": "CCO"}
+    assert [row["parameter_path"] for row in step["parameter_sources"]] == ["smiles"]
+    assert any(
+        gap["code"] == "MODEL_CONSTRUCTION_INPUT_MISSING"
+        and gap["field_path"].endswith("random_seed")
+        for gap in result["evidence_gaps"]
+    )
 
 
 def test_recipe_provenance_separates_source_decisions_and_builder_derivatives():
@@ -598,6 +659,10 @@ def test_required_inputs_come_from_selected_capability_and_report_exact_missing_
         and item["field_path"].endswith(".supercell_matrix")
         for item in result["evidence_gaps"]
     )
+    assert any(
+        item["code"] == "MODEL_BUILDER_ROUTE_IDENTITY_MISMATCH"
+        for item in result["evidence_gaps"]
+    )
     assert result["model_recipe"]["construction_steps"] == []
 
 
@@ -689,6 +754,11 @@ def test_finite_cluster_planner_emits_exact_registered_ase_contract_from_confirm
     assert recipe["composition"] == {"Cu": 13}
     assert recipe["validation_contract"]["construction_scope"] == "ISOLATED_FINITE_METAL_CLUSTER_INTERMEDIATE_ONLY"
     assert recipe["validation_contract"]["support_assembly_status"] == "NOT_PROVIDED_BY_FINITE_CLUSTER_BUILDER"
+    registered_capabilities = recipe["validation_contract"]["required_capabilities"]
+    assert len(registered_capabilities) == 1
+    assert registered_capabilities[0]["operation_id"] == "build_finite_metal_cluster"
+    assert registered_capabilities[0]["model_type"] == "FINITE_CLUSTER"
+    assert registered_capabilities[0]["capability_id"].startswith("structure.finite_cluster.")
     parameter_evidence = recipe["validation_contract"]["builder_parameter_evidence_refs"]
     assert set(parameter_evidence) == {
         "shape", "lattice_constant_angstrom", "vacuum_angstrom",
