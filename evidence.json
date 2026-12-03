@@ -1,0 +1,107 @@
+{
+  "issue": "Tuzhidingdong/Computation--pipeline#276",
+  "run": "Route B live acceptance: full automatic modeling Q&A + molecule self-generation (tester-only)",
+  "integration_pr": {
+    "pr": 305,
+    "branch": "integration/issue288-projectpipeline-e2e-20261203",
+    "live_head_at_execution": "43a100989ffe99b043fc7eb81dfd7262f2f4ee79",
+    "note": "the head had advanced past the value quoted in the instruction (efdbe127...); the live checkout is authoritative"
+  },
+  "environment": {
+    "worktree": "<TEMP>/opencode/cp305_wt (detached, clean)",
+    "interpreter": "CPython 3.12.4 (Windows), PYTHONUTF8=1, PYTHONDONTWRITEBYTECODE=1",
+    "data_analysis_pin": "2a167cd0a432e1925b657e34d9be0e27ad15d0f3"
+  },
+  "compileall": {
+    "command": "python -m compileall -q pipeline_contracts",
+    "exit_code": 0
+  },
+  "focused_tests_windows": {
+    "group1_router_readback_results_delivery": "51 passed, 1 failed",
+    "group1_failure": "tests/test_project_input_router.py::test_docx_resume_uses_lifecycle_frontier_and_keeps_owner_authorization_separate - assertion 'BLOCKED_TECHNICAL' == 'WAITING_FOR_NEXT_STEP_INPUT' (DOCX NEXT_STEP resume on the integration branch)",
+    "group2_text_intake_user_answer_next_step": "52 passed",
+    "structure_bridge_and_model_flow_short_basetemp": {
+      "note": "with a short basetemp (Windows MAX_PATH workaround)",
+      "test_data_analysis_artifact_bridge.py": "20 passed",
+      "test_user_supplied_structure_generic.py + test_user_supplied_structure.py": "9 passed",
+      "test_project_model_flow.py": "4 failed (UnboundLocalError core_planner_result x2; status-code assertion mismatches; one WinError 32 sqlite cleanup race)",
+      "test_structure_generation_adapter.py": "4 failed (status-code assertion mismatches: IMPLEMENTATION_GAP vs TOOL_UNAVAILABLE, BUILDER_UNAVAILABLE vs STRUCTURE_ROUTE_MISMATCH, artifact object_type list mismatch)"
+    },
+    "maxpath_finding": "with the default deep TEMP path, 8 structure-custody tests fail with FileNotFoundError in os.open(O_CREAT|O_EXCL): the generated path is 263 chars > Windows MAX_PATH(260). The same tests pass with a short basetemp. Not a logic defect on this machine, but the custody writer has no long-path support."
+  },
+  "task1_prompt_submission": {
+    "entry": "python -m pipeline_contracts.cli project start-input --mode TEXT --text \"...\" (official router; no XYZ/coordinates/bonds/SMILES supplied)",
+    "h2": {
+      "run_id": "project-a5f1c28f8f454bc2",
+      "exit_code": 2,
+      "status": "BLOCKED",
+      "semantic_intent_status": "BLOCKED",
+      "planning_status": "NOT_RUN",
+      "model_selection": "not reached (null)",
+      "blockers": [
+        {
+          "code": "PROJECT_PROFILE_MISSING",
+          "detail": "No explicit, Project-owned, or authorized Project-scope Project Profile; clarification_request scope=PROJECT_PROFILE (ordinary_answer_authorizes_profile_change=false, i.e. Owner authorization required)"
+        },
+        {
+          "code": "SEMANTIC_PROVIDER_UNAVAILABLE",
+          "detail": "No configured SemanticIntent provider; the instruction assumed local LLM API environment variables, but this workstation has no LLM credentials (verified: no PIPELINE_SEMANTIC_LLM_* env vars, no .env/profile config, no model-candidate catalog, no OpenCode provider keys)"
+        }
+      ],
+      "safety_flags": {
+        "no_builder_invoked": true,
+        "no_artifact_registered": true,
+        "no_scientific_approval": true
+      }
+    },
+    "h2cco": {
+      "run_id": "project-acb7caa782d64218",
+      "exit_code": 2,
+      "status": "BLOCKED",
+      "semantic_intent_status": "BLOCKED",
+      "planning_status": "NOT_RUN",
+      "same two blockers": true,
+      "safety_flags": {
+        "no_builder_invoked": true,
+        "no_artifact_registered": true,
+        "no_scientific_approval": true
+      }
+    },
+    "stages": {
+      "PROMPT_PARSED": false,
+      "CANDIDATE_GENERATED": false,
+      "VALIDATOR_PASS": false,
+      "ARTIFACT_REGISTERED": false,
+      "generated": 0,
+      "validated": 0,
+      "registered": 0
+    },
+    "model_selection_required_not_reached": "MODEL_SELECTION_REQUIRED could not be exercised because the run blocks before semantic parsing (provider unavailable + profile missing); no catalog exists at the documented default path either",
+    "h2cco_isomer_gate_not_reached": "the NEXT_STEP clarification for H2CCO isomer ambiguity could not be exercised because semantic intent parsing never ran; no SMILES was guessed or supplied"
+  },
+  "task2_private_data_analysis_live": {
+    "test": "tests/integration/test_data_analysis_artifact_readback_live.py (opt-in PIPELINE_DATA_ANALYSIS_LIVE=1)",
+    "pinned_commit": "2a167cd0a432e1925b657e34d9be0e27ad15d0f3",
+    "artifacts": [
+      "ART-E438DC49CFF44C83",
+      "ART-3B045D7D61BA4FBB"
+    ],
+    "result": "PASS for both artifacts: read_data_analysis_artifact returned verified=True, bytes_sha256==sha256, bytes_size==size_bytes, and the streamed re-hash of open_bytes matched",
+    "note": "the live test initially skipped because the imported data_analysis package was not a Git checkout; exposing the pinned checkout's src/ on PYTHONPATH made it run green",
+    "no_mock": "official Provider API only; no private registry or fake artifact store"
+  },
+  "boundaries_respected": [
+    "no source/test/config/dependency edits; no merge; no product push",
+    "no LLM credentials created, copied, or committed; no API keys in outputs",
+    "no XYZ/coordinates/bonds/angles/SMILES supplied",
+    "no CP2K/DFT/xTB/MACE execution, no optimization, no SSH/Slurm/HPC, no Workflow Run",
+    "no Owner DecisionRecord, Model Approval or Freeze; no fake Validator PASS"
+  ],
+  "minimal_next_steps": [
+    "1. Provide a real SemanticIntent provider on this workstation: set PIPELINE_SEMANTIC_LLM_ENDPOINT (HTTPS, no credentials in URL), PIPELINE_SEMANTIC_LLM_MODEL and PIPELINE_SEMANTIC_LLM_API_KEY in the local session only, then retry the same Project Runs (resume-input NEXT_STEP).",
+    "2. Provide or authorize the Project Profile for the two new Runs (the profile clarification requires Owner authorization; a tester cannot answer it).",
+    "3. Consider long-path support (or a documented short-path requirement) for the structure-custody writer so deep Windows TEMP roots do not break artifact writes.",
+    "4. Online: reconcile the 9 integration-branch test/implementation mismatches (DOCX NEXT_STEP status, core_planner_result binding, builder status codes, artifact object_type list) before claiming Route B readiness.",
+    "5. After 1+2, the same acceptance can continue: MODEL_SELECTION_REQUIRED -> selection -> PROMPT_PARSED -> NEXT_STEP (H2CCO isomer clarification) -> molecule-conformer Builder -> independent ASE read-back VALIDATOR_PASS."
+  ]
+}
