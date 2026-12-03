@@ -73,6 +73,10 @@ def load_runtime_config(path: str | Path) -> dict[str, Any]:
         profile["command"] = [
             os.path.expandvars(os.path.expanduser(str(part))) for part in command
         ]
+        if profile.get("job_record_project_root"):
+            profile["job_record_project_root"] = str(
+                _resolve(profile["job_record_project_root"], base=base)
+            )
     return payload
 
 
