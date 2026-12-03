@@ -123,3 +123,40 @@ jobs:
         run: python -m pytest -q tests/test_user_supplied.py tests/test_hpc_callable.py tests/test_calculation_input_backend.py tests/model_plugins/structure/test_user_supplied_structure_generic.py
       - name: Compile Pipeline and USER_SUPPLIED tests
         run: python -m compileall -q pipeline_contracts tests
+
+  wave2-merge-diagnostic:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out Wave 2 head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Merge the PR #305 base into Wave 2 head without committing
+        shell: bash
+        env:
+          BASE_REF: integration/issue288-projectpipeline-e2e-20261203
+        run: |
+          set +e
+          git fetch origin "${BASE_REF}"
+          echo "WAVE2_HEAD=$(git rev-parse HEAD)"
+          echo "ROUTE_B_BASE=$(git rev-parse "origin/${BASE_REF}")"
+          git merge --no-commit --no-ff "origin/${BASE_REF}"
+          rc=$?
+          echo "MERGE_EXIT=${rc}"
+          git status --short | tee wave2-merge-status.txt
+          git diff --name-only --diff-filter=U | tee wave2-conflict-paths.txt
+          echo "CONFLICT_PATH_COUNT=$(wc -l < wave2-conflict-paths.txt)"
+          if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+            git merge --abort
+          fi
+          exit 0
+      - name: Upload exact conflict list
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wave2-merge-conflict-diagnostic
+          path: |
+            wave2-merge-status.txt
+            wave2-conflict-paths.txt
+          if-no-files-found: warn
