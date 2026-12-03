@@ -131,6 +131,7 @@ class FakeCSTAdapter:
 
 
 class FakeHPC:
+    """Synthetic native-backend fixture; no SSH or scheduler commands are executed."""
     def __init__(self, root, *, scheduler_state="COMPLETED", exit_code=0,
                  running_polls=0, missing_roles=(), corrupt_hashes=False):
         self.root = Path(root)
@@ -143,36 +144,65 @@ class FakeHPC:
         self.manifests = {}
         self.jobs = {}
         self.submissions = []
-        self.updates = []
         self.preflight_calls = 0
+        self._contexts = {}
 
     def preflight(self):
         self.preflight_calls += 1
-        return HpcPreflight("ucas", True, ("stage_inputs", "submit", "status", "retrieve", "sha256"))
+        return HpcPreflight(
+            "ucas", True,
+            ("capabilities", "preflight", "prepare", "submit", "status", "reconcile", "collect"),
+        )
 
-    def _new_remote_workdir(self, task_id):
-        return f"/remote/project/pipeline-runs/opaque-{task_id[-8:]}"
+    def _context(self, manifest, runtime_state=None, prepared_reference=None, backend_job_reference=None):
+        task_id = str(manifest.task_id)
+        payload = dict(manifest.payload)
+        state = dict(runtime_state or {})
+        context = {
+            "backend_id": "ucas",
+            "invocation_id": state.get("invocation_id") or f"inv-{task_id}",
+            "idempotency_key": state.get("idempotency_key") or f"idem-{task_id}",
+            "pipeline_reference": state.get("pipeline_reference") or payload.get("pipeline_reference") or {"task_id": task_id},
+            "package_sha256": state.get("package_sha256") or "a" * 64,
+            "prepared_reference": prepared_reference or state.get("prepared_reference") or f"prepared-{task_id}",
+        }
+        reference = backend_job_reference or state.get("backend_job_reference")
+        if reference:
+            context["job_reference"] = dict(reference)
+        elif state.get("job_id"):
+            context["job_reference"] = {"opaque_id": str(state["job_id"])}
+        self._contexts[task_id] = context
+        self.manifests[task_id] = manifest
+        return context
 
-    def attach_task(self, manifest, remote_workdir):
-        self.manifests[manifest.task_id] = (manifest, remote_workdir)
+    def attach_task(self, manifest, prepared_reference=None, runtime_state=None, backend_job_reference=None):
+        self._context(manifest, runtime_state, prepared_reference, backend_job_reference)
+
+    def execution_state(self, task_id):
+        return dict(self._contexts.get(str(task_id), {}))
 
     def stage_inputs(self, manifest):
-        workdir = str(manifest.payload.get("remote_workdir") or self._new_remote_workdir(manifest.task_id))
-        self.attach_task(manifest, workdir)
-        return HpcStageResult(manifest.task_id, manifest.input_artifacts, workdir)
+        context = self._context(manifest)
+        return HpcStageResult(manifest.task_id, manifest.input_artifacts, context["prepared_reference"])
 
     def submit(self, manifest, *, on_submission_intent=None, on_job_submitted=None):
-        _, workdir = self.manifests[manifest.task_id]
+        context = self._contexts[manifest.task_id]
         job_id = f"FAKE-JOB-{len(self.submissions) + 1}"
         self.submissions.append((manifest.task_id, job_id))
-        details = {"remote_workdir": workdir, "input_hashes": {"cp2k.inp": "a" * 64}}
         if on_submission_intent:
-            on_submission_intent(details)
-        if on_job_submitted:
-            on_job_submitted(job_id, details)
+            on_submission_intent(dict(context))
         reference = JobReference(job_id, manifest.task_id, "ucas")
         self.jobs[job_id] = (reference, manifest)
+        context["job_reference"] = {"opaque_id": job_id}
+        if on_job_submitted:
+            on_job_submitted(job_id, {**context, "job_id": job_id})
         return reference
+
+    def reconcile_submission(self, invocation_id, idempotency_key, pipeline_reference, package_sha256):
+        for reference, manifest in self.jobs.values():
+            if manifest.task_id == pipeline_reference.get("task_id"):
+                return reference.job_id
+        return None
 
     def get_status(self, reference):
         self.status_calls += 1
@@ -182,25 +212,28 @@ class FakeHPC:
         return HpcStatus(reference, mapped, self.scheduler_state)
 
     def get_record(self, reference):
-        return HpcJobRecord(reference, self.scheduler_state, "unknown", self.exit_code, "scheduler record")
+        return HpcJobRecord(reference, self.scheduler_state, "unknown", self.exit_code, "synthetic backend receipt")
 
     def retrieve_selected_outputs(self, reference, output_selection):
-        manifest = self.jobs[reference.job_id][1]
-        context = self.manifests[reference.task_id][1]
         directory = self.root / "retrieved" / reference.job_id
         directory.mkdir(parents=True, exist_ok=True)
         refs = []
+        names = {
+            "cp2k_output": "cp2k.out",
+            "optimized_structure": "optimized_structure.xyz",
+            "slurm_stdout": f"slurm-{reference.job_id}.out",
+            "slurm_stderr": f"slurm-{reference.job_id}.err",
+        }
         for role in output_selection:
             if role in self.missing_roles:
                 raise FileNotFoundError(f"declared output missing: {role}")
-            declared = str(manifest.payload["output_files"][role]).replace("JOB_ID", reference.job_id)
-            path = directory / declared
+            path = directory / names.get(role, f"{role}.dat")
             if role == "cp2k_output":
                 path.write_text("CP2K output fixture", encoding="utf-8")
             elif role == "optimized_structure":
                 path.write_text("2\\noptimized\\nH 0 0 0\\nH 0.7 0 0\\n", encoding="utf-8")
             else:
-                path.write_text("SLURM log fixture", encoding="utf-8")
+                path.write_text("synthetic backend log fixture", encoding="utf-8")
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
             refs.append(ArtifactRef(
                 artifact_id=f"STAGED-{reference.job_id}-{role}",
@@ -215,9 +248,6 @@ class FakeHPC:
             if hashlib.sha256(path.read_bytes()).hexdigest() != artifact.sha256:
                 return HashVerification(False, (), ("hash mismatch",))
         return HashVerification(True, tuple(item.artifact_id for item in manifest))
-
-    def update_application_record(self, job_id, *, success, marker, result_files=(), stdout_path=None, stderr_path=None):
-        self.updates.append((job_id, success, marker, tuple(result_files), stdout_path, stderr_path))
 
 
 class FakeCell:
@@ -249,28 +279,6 @@ def _install_fake_ase():
 
 
 def make_runtime(root, project_root, skill_root):
-    ssh = skill_root / "ssh.exe"
-    scp = skill_root / "scp.exe"
-    record = skill_root / ".agents" / "skills" / "hpc-remote-workflow" / "scripts" / "hpc_job_record.py"
-    template = skill_root / ".agents" / "skills" / "hpc-remote-workflow" / "templates" / "slurm" / "cp2k.slurm"
-    for path in (ssh, scp, record, template):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("placeholder", encoding="utf-8")
-    template.write_text(
-        "#!/usr/bin/env bash\n"
-        "#SBATCH --job-name=cp2k\n#SBATCH --partition=node\n"
-        "#SBATCH --account=research\n#SBATCH --nodes=1\n"
-        "#SBATCH --ntasks=4\n#SBATCH --cpus-per-task=1\n"
-        "#SBATCH --mem=8G\n#SBATCH --time=01:00:00\n"
-        "#SBATCH --output=slurm-%j.out\n#SBATCH --error=slurm-%j.err\n"
-        "source /etc/profile.d/modules.sh\n"
-        "module use /public/env/modules/apps\n"
-        "module use /public/env/modules/tools\n"
-        "module load cp2k/2025.2-openmpi\n"
-        "INPUT=cp2k.inp\nOUTPUT=cp2k.out\n"
-        "mpirun -np 4 cp2k.psmp -i $INPUT -o $OUTPUT\n",
-        encoding="utf-8",
-    )
     basis = root / "BASIS_MOLOPT"
     potential = root / "GTH_POTENTIALS"
     basis.write_text("basis fixture", encoding="utf-8")
@@ -282,18 +290,12 @@ def make_runtime(root, project_root, skill_root):
         "chem_scitoolkit": {"source_root": ""},
         "hpc_backends": {
             "ucas": {
-                "enabled": True, "alias": "hpc", "ssh_executable": str(ssh),
-                "scp_executable": str(scp), "skill_root": str(skill_root),
-                "job_record_script": str(record), "slurm_template": str(template),
-                "remote_root": "/remote/project", "remote_cp2k_data_dir": "",
-                "account": "research",
+                "enabled": True,
+                "command": [sys.executable, "-c", "pass"],
+                "timeout_seconds": 5,
             }
         },
-        "resource_profiles": {
-            "ucas-cpu": {"nodes": 1, "ntasks": 4, "cpus_per_task": 1, "mem": "8G",
-                         "time": "01:00:00", "partition": "node", "account": "research",
-                         "module": "cp2k/2025.2-openmpi"}
-        },
+        "resource_profiles": {"ucas-cpu": {"backend_id": "ucas"}},
         "input_files": {"basis": str(basis), "potential": str(potential)},
     }
 
@@ -382,7 +384,8 @@ class RealWorkflowArtifactLifecycleTests(unittest.TestCase):
             self.assertEqual(prepared["cp2k_input_artifact_id"], "ART-CP2K-INPUT-1")
             self.assertEqual(prepared["cp2k_input_sha256"],
                              hashlib.sha256(Path(paths["ART-CP2K-INPUT-1"]).read_bytes()).hexdigest())
-            self.assertTrue(any(item["name"] == "job.slurm" for item in prepared["local_files"]))
+            self.assertFalse(any(item["name"] == "job.slurm" for item in prepared["local_files"]))
+            self.assertTrue(any(item.get("role") == "primary_input" for item in prepared["local_files"]))
             input_file = next(item for item in prepared["local_files"] if item["name"] == prepared["input_filename"])
             self.assertIn("&TRAJECTORY", Path(input_file["path"]).read_text(encoding="utf-8"))
 
@@ -432,7 +435,8 @@ class RealWorkflowArtifactLifecycleTests(unittest.TestCase):
                 report = controller.report(run_id)
                 self.assertEqual(report["execution_mode"], "real")
                 self.assertEqual(len([event for event in report["events"] if event["event"] == "DYNAMIC_TASK_ADDED"]), 1)
-                self.assertTrue(all(ok for _, ok, *_ in hpc.updates))
+                self.assertEqual(hpc.preflight_calls, 0)  # Workflow execution uses the already authorized handoff.
+                self.assertFalse(hasattr(hpc, "update_application_record"))  # Job ledger stays backend-owned.
             finally:
                 store.close()
 
