@@ -24,7 +24,7 @@ The original synchronous PipelineRunner remains the foundational post-processing
 
 **Real adapter code is implemented, but it has not been run against a live cluster or a real CP2K calculation.** Passing injected tests does not certify the user's local installation, credentials, cluster status or scientific results.
 
-The Pipeline-side callable adapter is implemented on a stacked Draft PR. UCAS has published a read-only first-slice native CLI in [UCAS_hpc#2](https://github.com/Tuzhidingdong/UCAS_hpc/pull/2); it does not yet support prepare/submit/collect or USER_SUPPLIED validation. BeiLong's callable interface remains pending in [BeiLong_HPC#4](https://github.com/Tuzhidingdong/BeiLong_HPC/issues/4). There is no calculation-capable end-to-end backend connection yet. See [Native HPC Callable Contract](docs/NATIVE_HPC_CALLABLE_CONTRACT_V1.md) and [real CP2K/HPC integration guide](docs/REAL_CP2K_HPC_INTEGRATION.md).
+The Pipeline-side callable adapter is implemented on a stacked Draft PR. UCAS [Draft PR #2](https://github.com/Tuzhidingdong/UCAS_hpc/pull/2) remains a read-only first slice, without `validate_input` or the prepare/submit/collect lifecycle. BeiLong [Draft PR #5](https://github.com/Tuzhidingdong/BeiLong_HPC/pull/5) now publishes its v1.0.0 native CLI and Pipeline has a separate translator, but `validate_input` is missing, noninteractive submission is denied and collected outputs are not yet exposed as locally resolvable files. Both backends remain disabled; there is no calculation-capable end-to-end backend connection yet. See [Native HPC Callable Contract](docs/NATIVE_HPC_CALLABLE_CONTRACT_V1.md) and [real CP2K/HPC integration guide](docs/REAL_CP2K_HPC_INTEGRATION.md).
 
 ## Frozen plan compilation and v4.1 model lifecycle
 
