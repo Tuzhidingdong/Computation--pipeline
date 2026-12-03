@@ -5,6 +5,8 @@
 The Pipeline-side adapter now calls a configured native local command for the selected backend through the versioned [Native HPC Callable Contract](NATIVE_HPC_CALLABLE_CONTRACT_V1.md).
 
 UCAS has a native CLI in [UCAS_hpc Draft PR #2](https://github.com/Tuzhidingdong/UCAS_hpc/pull/2); it is still a safe read-only first slice because `prepare`, `submit`, and `collect` are blocked, `validate_input` is absent, and preflight expects a Slurm script that Pipeline must not generate. BeiLong's native interface is now published in [BeiLong_HPC Draft PR #5](https://github.com/Tuzhidingdong/BeiLong_HPC/pull/5), and Pipeline has a separate translator for its exact v1.0.0 CLI envelope. However, BeiLong still lacks `validate_input`, advertises noninteractive submission as denied and returns opaque output URIs that Pipeline cannot resolve to bytes. Neither backend is calculation-capable through this Pipeline adapter yet.
+Backend CI baseline check (2026-12-03): UCAS_hpc PR #2 HEAD `a824b4e03d8d4b62b3c2a10529107a9f50e0366d` passed run `47015110584`. BeiLong_HPC PR #5 latest confirmed green baseline is `813d486e7ec406d456dcb03f79ae01a680f02969` (run `47020697334`); the PR subsequently advanced to `dbd8b12a51c8fce0ac610c179e39df05d3c132e0`, for which run `47022467081` was still queued at check time. The newer BeiLong head is not represented as CI-passed here.
+
 
 This branch does **not** claim live BeiLong/UCAS end-to-end calculation connectivity. Keep both backends disabled for calculation execution until their complete native lifecycle is published and accepted. Do not guess a command, invoke OpenCode/Agent as a production intermediary, or fall back to Pipeline-owned SSH/Slurm code.
 
