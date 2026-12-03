@@ -1941,8 +1941,8 @@ class ProjectPipeline:
         payload = result.to_dict() if callable(getattr(result, "to_dict", None)) else dict(result)
         self.store.event(project_run_id, None, "PROJECT_RESULT_DELIVERY_RECEIPT", {
             "status": payload.get("status"),
-            "delivery_complete": payload.get("delivery_complete"),
-            "bundle_id": payload.get("bundle_id"),
+            "result_delivery_complete": payload.get("result_delivery_complete"),
+            "delivery_id": payload.get("delivery_id"),
             "blockers": payload.get("blockers") or [],
         })
         return payload

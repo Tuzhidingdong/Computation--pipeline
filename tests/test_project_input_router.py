@@ -123,7 +123,7 @@ def test_structure_only_and_structure_with_inputs_use_the_existing_intake_servic
                 "STRUCTURE_AND_INPUTS", project_id="P2",
                 source_root=tmp_path, structure_file="cluster.xyz",
                 input_files=["case-a.inp", "case-b.inp"],
-                data_analysis_api=object(),
+                data_analysis_api=_FakeProviderAPI(),
                 data_analysis_project_root=tmp_path,
             )
 
@@ -159,7 +159,7 @@ def test_result_file_intake_is_idempotent_and_resumes_the_same_run(tmp_path):
             second = pipeline.start_input(
                 "RESULT_FILE", project_id="P3", result_file=source,
                 data_analysis_project_root=tmp_path / "data-analysis",
-                format_id="cp2k_output",
+                format_id="cp2k_output", data_analysis_api=_FakeProviderAPI(),
             )
             resumed = pipeline.resume_input(
                 first["project_run_id"], mode="RESULT_FILE",
@@ -192,6 +192,7 @@ def test_result_resume_blocks_changed_bytes_without_forking_run(tmp_path):
             started = pipeline.start_input(
                 "RESULT_FILE", project_id="P4", result_file=source,
                 data_analysis_project_root=tmp_path / "data-analysis",
+                data_analysis_api=_FakeProviderAPI(),
             )
             source.write_bytes(b"changed bytes")
             resumed = pipeline.resume_input(
