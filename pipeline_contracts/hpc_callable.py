@@ -908,7 +908,13 @@ class BackendCallableHpcAdapter:
                         )
                     from pathlib import PurePosixPath
                     relative = PurePosixPath(relative_name)
-                    if relative.is_absolute() or len(relative.parts) != 1 or relative.name in {"", ".", ".."}:
+                    if (
+                        relative.is_absolute()
+                        or len(relative.parts) != 1
+                        or relative.name in {"", ".", ".."}
+                        or any(char in relative_name for char in ("\\\\", "/", ":"))
+                        or any(ord(char) < 32 or ord(char) == 127 for char in relative_name)
+                    ):
                         raise BackendCallableError(f"backend output {role!r} returned an unsafe relative locator")
                     parent = Path(str(primary["local_path"])).expanduser().resolve(strict=True).parent
                     candidate = parent / relative.name
