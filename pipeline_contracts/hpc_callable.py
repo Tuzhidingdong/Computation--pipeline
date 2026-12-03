@@ -21,7 +21,7 @@ CONTRACT_VERSION = "1.0.0"
 OPERATIONS = frozenset({"capabilities", "preflight", "prepare", "validate_input", "submit", "status", "reconcile", "collect"})
 STATES = frozenset({
     "READY", "PREPARED", "SUBMITTED", "QUEUED", "RUNNING",
-    "SUBMISSION_UNKNOWN", "COMPLETED", "FAILED", "BLOCKED", "UNAVAILABLE",
+    "SUBMISSION_UNKNOWN", "COMPLETED", "PENDING", "AWAITING_VALIDATION", "UNKNOWN", "FAILED", "BLOCKED", "UNAVAILABLE",
 })
 _HEX_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -176,6 +176,9 @@ class BackendCallableClient:
     ):
         self.backend_id = str(backend_id)
         self.config = dict(config)
+        self.protocol = str(self.config.get("protocol") or "pipeline_hpc_callable_v1")
+        if self.protocol not in {"pipeline_hpc_callable_v1", "ucas_hpc_cli_v1"}:
+            raise BackendCallableUnavailable(f"unsupported native backend protocol {self.protocol!r}")
         self.timeout_seconds = max(1, min(int(timeout_seconds), 900))
         command = self.config.get("command")
         if not isinstance(command, list) or not command or any(
@@ -208,20 +211,39 @@ class BackendCallableClient:
             raise BackendCallableError("invocation_id and idempotency_key are required")
         if not isinstance(pipeline_reference, Mapping):
             raise BackendCallableError("pipeline_reference must be an object")
-        body: dict[str, Any] = {
-            "contract_id": CONTRACT_ID,
-            "contract_version": CONTRACT_VERSION,
-            "backend_id": self.backend_id,
-            "operation": operation,
-            "invocation_id": str(invocation_id),
-            "idempotency_key": str(idempotency_key),
-            "pipeline_reference": dict(pipeline_reference),
-            "package": dict(package) if package is not None else None,
-            "package_sha256": package_sha256,
-            "authorization": dict(authorization) if authorization is not None else None,
-            "prepared_reference": prepared_reference,
-            "backend_job_reference": dict(backend_job_reference) if backend_job_reference is not None else None,
-        }
+        if self.protocol == "ucas_hpc_cli_v1":
+            # UCAS publishes a different native 1.0 envelope. At present only
+            # capabilities is safe to call from Pipeline: its preflight requires
+            # a complete Slurm script and its lifecycle operations are blocked.
+            if operation != "capabilities":
+                raise BackendCallableBlocked(
+                    f"UCAS native CLI 1.0 does not yet provide Pipeline's required {operation!r} operation"
+                )
+            body: dict[str, Any] = {
+                "contract_version": "1.0",
+                "backend_id": "ucas_hpc",
+                "operation": "capabilities",
+                "invocation_ref": str(invocation_id),
+                "pipeline": {
+                    "task_ref": str(pipeline_reference.get("task_id") or "capabilities"),
+                    "run_ref": str(pipeline_reference.get("workflow_run_id") or pipeline_reference.get("project_run_id") or "capabilities"),
+                },
+            }
+        else:
+            body = {
+                "contract_id": CONTRACT_ID,
+                "contract_version": CONTRACT_VERSION,
+                "backend_id": self.backend_id,
+                "operation": operation,
+                "invocation_id": str(invocation_id),
+                "idempotency_key": str(idempotency_key),
+                "pipeline_reference": dict(pipeline_reference),
+                "package": dict(package) if package is not None else None,
+                "package_sha256": package_sha256,
+                "authorization": dict(authorization) if authorization is not None else None,
+                "prepared_reference": prepared_reference,
+                "backend_job_reference": dict(backend_job_reference) if backend_job_reference is not None else None,
+            }
         if operation == "submit":
             if not isinstance(authorization, Mapping):
                 raise BackendCallableBlocked("submit requires an explicit backend authorization reference")
@@ -246,7 +268,9 @@ class BackendCallableClient:
                 except OSError:
                     # Windows ACLs govern access; the file is still created in the user temp directory.
                     pass
-                argv = [*self.command, operation, "--request", str(request_path)]
+                argv = ([*self.command, "--request", str(request_path)]
+                        if self.protocol == "ucas_hpc_cli_v1"
+                        else [*self.command, operation, "--request", str(request_path)])
                 completed = self.runner(
                     argv, shell=False, capture_output=True, text=True,
                     encoding="utf-8", errors="replace", timeout=self.timeout_seconds,
@@ -295,7 +319,9 @@ class BackendCallableClient:
                 f"{self.backend_id} {operation} did not return one JSON response object"
             ) from exc
         try:
-            return self._validate_response(payload, operation, invocation_id, package_sha256)
+            return (self._validate_ucas_response(payload, operation, invocation_id, package_sha256)
+                    if self.protocol == "ucas_hpc_cli_v1"
+                    else self._validate_response(payload, operation, invocation_id, package_sha256))
         except BackendCallableUnavailable as exc:
             if operation == "submit":
                 raise BackendSubmissionUnknown(
@@ -303,6 +329,64 @@ class BackendCallableClient:
                     "Backend submit returned an invalid or unverifiable receipt; reconcile the same idempotency key and do not resubmit. " + str(exc),
                 ) from exc
             raise
+
+    def _validate_ucas_response(
+        self, payload: Any, operation: str, invocation_id: str, package_sha256: str | None,
+    ) -> BackendResponse:
+        if not isinstance(payload, Mapping):
+            raise BackendCallableUnavailable("UCAS response must be a JSON object")
+        expected = {
+            "contract_version": "1.0",
+            "backend_id": "ucas_hpc",
+            "operation": operation,
+            "invocation_ref": str(invocation_id),
+        }
+        for key, value in expected.items():
+            if payload.get(key) != value:
+                raise BackendCallableUnavailable(f"UCAS response {key} does not match the request")
+        state = str(payload.get("state") or "").upper()
+        if state not in STATES:
+            raise BackendCallableUnavailable(f"UCAS response contains unsupported state {state!r}")
+        returned_digest = payload.get("package_sha256")
+        if package_sha256 and returned_digest != package_sha256:
+            raise BackendCallableUnavailable("UCAS response package_sha256 differs from the request")
+        diagnostics = payload.get("diagnostics", [])
+        outputs = payload.get("outputs", [])
+        if not isinstance(diagnostics, list) or not isinstance(outputs, list):
+            raise BackendCallableUnavailable("UCAS response diagnostics and outputs must be arrays")
+        if any(not isinstance(item, Mapping) for item in diagnostics):
+            raise BackendCallableUnavailable("UCAS diagnostics must be typed objects")
+        job_ref = payload.get("backend_job_ref")
+        if job_ref is not None and not isinstance(job_ref, Mapping):
+            raise BackendCallableUnavailable("UCAS backend_job_ref must be an object or null")
+        normalized_job_ref = None
+        if isinstance(job_ref, Mapping):
+            opaque = job_ref.get("value") or job_ref.get("job_id") or job_ref.get("opaque_id")
+            if opaque:
+                normalized_job_ref = {"opaque_id": str(opaque), **dict(job_ref)}
+        normalized = dict(payload)
+        normalized["backend_interface_version"] = payload.get("interface_version")
+        normalized["backend_workflow_revision"] = payload.get("workflow_revision")
+        normalized["job_reference"] = normalized_job_ref
+        slurm = payload.get("slurm") if isinstance(payload.get("slurm"), Mapping) else {}
+        normalized["scheduler_state"] = str(slurm.get("state") or state)
+        exit_code = slurm.get("exit_code")
+        if exit_code is not None:
+            exit_text = str(exit_code).split(":", 1)[0]
+            normalized["application_exit_code"] = int(exit_text) if exit_text.lstrip("-").isdigit() else None
+        return BackendResponse(
+            backend_id=self.backend_id,
+            operation=operation,
+            invocation_id=str(invocation_id),
+            state=state,
+            package_sha256=str(returned_digest) if returned_digest else None,
+            backend_interface_version=str(payload.get("interface_version") or "") or None,
+            backend_workflow_revision=str(payload.get("workflow_revision") or "") or None,
+            job_reference=normalized_job_ref,
+            outputs=tuple(dict(item) for item in outputs if isinstance(item, Mapping)),
+            diagnostics=tuple(dict(item) for item in diagnostics),
+            raw=normalized,
+        )
 
     def _validate_response(
         self, payload: Any, operation: str, invocation_id: str, package_sha256: str | None,
@@ -460,7 +544,14 @@ class BackendCallableHpcAdapter:
             "capabilities", invocation_id=invocation_id, idempotency_key=idempotency,
             pipeline_reference=pipeline_ref,
         )
-        available = set((caps.raw or {}).get("capabilities") or [])
+        advertised = (caps.raw or {}).get("capabilities") or []
+        if isinstance(advertised, Mapping):
+            available = {
+                str(name) for name, detail in advertised.items()
+                if isinstance(detail, Mapping) and detail.get("supported") is True
+            }
+        else:
+            available = set(advertised) if isinstance(advertised, (list, tuple, set)) else set()
         required = {"preflight", "prepare", "validate_input", "submit", "status", "reconcile", "collect"}
         missing = required - available
         if missing:
