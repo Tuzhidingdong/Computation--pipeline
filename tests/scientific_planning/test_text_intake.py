@@ -1482,3 +1482,63 @@ def test_cli_semantic_provider_registry_factory_rejects_non_registry_result(monk
         cli._load_semantic_provider_registry("bad_registry:build")
 
 
+
+
+def test_incomplete_selected_model_sidecar_blocks_without_second_provider_call(tmp_path):
+    pipeline = _MemoryPipeline(tmp_path)
+    prompt = "Use the supplied request and keep missing requirements unresolved."
+    proposal = {
+        "component_roles": [],
+        "source_facts": [],
+        "interpretations": [],
+        "constraints": [],
+        "declared_unknowns": [],
+        "unresolved_slots": [],
+    }
+    calls = {"transport": 0, "planner": 0}
+
+    class CountingRegistry(_SyntheticSemanticRegistry):
+        def create_transport(self, candidate):
+            calls["transport"] += 1
+            return self.transport
+
+    registry = CountingRegistry(lambda _request: proposal)
+    catalog_path = tmp_path / "model_candidates.json"
+
+    def profile_resolver(**kwargs):
+        profile = {"schema_version": "1.0.0", "planning": {}}
+        return {
+            "status": "FOUND",
+            "profile": profile,
+            "profile_ref": {
+                "project_id": "sample-project",
+                "project_run_id": kwargs["project_run_id"],
+                "canonical_sha256": _canonical_sha256(profile),
+                "source_uri": "synthetic-profile://sample-project",
+            },
+        }
+
+    first = start_text_project_run(
+        pipeline, prompt, project_id="sample-project",
+        profile_resolver=profile_resolver,
+        provider_registry=registry, model_catalog_path=catalog_path,
+        planner=lambda *_args, **_kwargs: calls.__setitem__("planner", calls["planner"] + 1),
+    )
+    assert first["status"] == "MODEL_SELECTION_REQUIRED", first.get("blockers")
+    assert first["project_run_created"] is True
+    assert calls == {"transport": 0, "planner": 0}
+
+    sidecar = pipeline._run_root(first["project_run_id"]) / "text_intake" / "semantic_model_selection.json"
+    sidecar.write_text("{\"interrupted\": true}\n", encoding="utf-8")
+
+    resumed = resume_text_project_run(
+        pipeline, first["project_run_id"],
+        profile_resolver=profile_resolver,
+        provider_registry=registry, model_catalog_path=catalog_path,
+        planner=lambda *_args, **_kwargs: calls.__setitem__("planner", calls["planner"] + 1),
+    )
+    assert resumed["status"] == "BLOCKED"
+    assert any(item["code"] == "SEMANTIC_MODEL_SELECTION_INCOMPLETE" for item in resumed["blockers"])
+    assert resumed["project_run_id"] == first["project_run_id"]
+    assert resumed["project_run_created"] is False
+    assert calls == {"transport": 0, "planner": 0}
