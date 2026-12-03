@@ -1,6 +1,6 @@
 # Native HPC Callable Contract v1.0.0
 
-**Status:** Pipeline-side contract proposal implemented in the `hpc_callable.py`; exact native CLI entrypoints and backend response implementations remain pending in [BeiLong_HPC#4](https://github.com/Tuzhidingdong/BeiLong_HPC/issues/4) and [UCAS_hpc#1](https://github.com/Tuzhidingdong/UCAS_hpc/issues/1). This document is not evidence of a live cluster connection.
+**Status:** Pipeline's generic internal adapter contract is implemented in `hpc_callable.py`, with a native-protocol translator for UCAS. UCAS has published [Draft PR #2](https://github.com/Tuzhidingdong/UCAS_hpc/pull/2), which currently supports capability discovery, local preflight, known-job status and limited known-job reconciliation. Its `prepare`, `submit` and `collect` remain explicitly blocked, and it does not yet expose the required `validate_input`. Pipeline currently invokes only the real UCAS `capabilities` operation and fails closed for a calculation. BeiLong's native callable command/schema is still pending in [BeiLong_HPC#4](https://github.com/Tuzhidingdong/BeiLong_HPC/issues/4). This document is not evidence of a live cluster connection.
 
 ## Ownership boundary
 
@@ -26,6 +26,26 @@ Proposed invocation shape:
 - Request JSON is written to a temporary local file and removed after invocation.
 - One response JSON object is written to stdout; diagnostics are written to stderr.
 - Backend-specific executable names, module paths, subcommands, flags and API details must be published by that backend. Pipeline does not guess them.
+
+## Backend-native protocols
+
+The Pipeline client translates each backend's own published process contract; it does not force both backends to ship the same CLI schema.
+
+### UCAS
+
+The current UCAS native interface is documented in [UCAS_hpc PR #2](https://github.com/Tuzhidingdong/UCAS_hpc/pull/2). Its invocation is:
+
+```powershell
+python <installed-UCAS-Skill>\\scripts\\ucas_hpc_cli.py --request <private-json-file>
+```
+
+Its request uses `contract_version: "1.0"`, `backend_id: "ucas_hpc"`, `operation`, `invocation_ref`, and `pipeline.{task_ref,run_ref}`; its response uses `interface_version`, `workflow_revision`, and `backend_job_ref`. Configure `protocol: "ucas_hpc_cli_v1"` in the local-only Pipeline runtime profile. The Pipeline translator currently probes the real `capabilities` operation and supports the safe known-job `status` / `reconcile` request mapping. UCAS status additionally requires a local-only `job_record_project_root` and connection alias.
+
+The current UCAS `preflight` expects a complete supplied Slurm script, which Pipeline must not generate. `prepare`, `submit`, and `collect` are currently advertised as unsupported; invocation-only reconciliation remains `SUBMISSION_UNKNOWN`; and no `validate_input` capability is published. Consequently Pipeline's real calculation preflight returns `BACKEND_CAPABILITY_MISSING` and no calculation can enter prepare/submit. UCAS must own script construction and complete the missing safe lifecycle before the backend is usable for new calculations.
+
+### BeiLong
+
+BeiLong's callable entrypoint and native request/response schema are not published yet. Pipeline keeps the backend disabled and does not guess an executable, invoke OpenCode, or copy its scheduler workflow. Once BeiLong issue #4 publishes the exact contract, add a narrow translator for that native interface.
 
 ## Operations
 
@@ -144,7 +164,7 @@ A collected output entry contains `artifact_id`, `sha256`, `format_id`, `role` a
 {
   "hpc_backends": {
     "beilong": {"enabled": false, "command": [], "timeout_seconds": 120},
-    "ucas": {"enabled": false, "command": [], "timeout_seconds": 120}
+    "ucas": {"enabled": false, "protocol": "ucas_hpc_cli_v1", "command": [], "timeout_seconds": 120, "job_record_project_root": "", "connection_alias": "hpc"}
   },
   "resource_profiles": {
     "beilong-cpu": {"backend_id": "beilong"},
@@ -153,7 +173,7 @@ A collected output entry contains `artifact_id`, `sha256`, `format_id`, `role` a
 }
 ```
 
-Keep both backends disabled and command arrays empty until each backend issue publishes its tested native CLI and exact argument contract. Do not fill in a guessed OpenCode/Agent or SSH command.
+Keep both backends disabled until each native backend can execute the full required lifecycle. For UCAS, configure the published protocol and CLI path only for safe capabilities/status checks; its current operations are insufficient for calculations. For BeiLong, wait for issue #4 to publish its native command and schema. Do not fill in a guessed OpenCode/Agent or SSH command.
 
 ## Acceptance boundary
 
