@@ -438,6 +438,47 @@ class BackendCallableContractTests(unittest.TestCase):
             self.assertIn("collect", result.diagnostics[0].message)
             self.assertEqual(runner.operations, ["capabilities"])
 
+    def test_ucas_submit_requires_exact_authorization_digest_and_operation(self):
+        runner = RecordingRunner(state="SUBMITTED")
+        client = BackendCallableClient(
+            "ucas",
+            {
+                "protocol": "ucas_hpc_cli_v1",
+                "command": ["python.exe", "ucas_hpc_cli.py"],
+            },
+            runner=runner,
+        )
+        package = base_package()
+        digest = package_identity(package)[1]
+        kwargs = {
+            "invocation_id": "inv-ucas-submit",
+            "idempotency_key": "idem-ucas-submit",
+            "pipeline_reference": {"task_id": "task-ucas-submit"},
+            "package": package,
+            "package_sha256": digest,
+        }
+        with self.assertRaisesRegex(BackendCallableBlocked, "not bound"):
+            client.invoke(
+                "submit", **kwargs,
+                authorization={
+                    "authorization_ref": "UCAS-AUTH-1",
+                    "credential": "one-time-credential",
+                    "package_sha256": "b" * 64,
+                    "calculation_operation": "cp2k.geo_opt",
+                },
+            )
+        with self.assertRaisesRegex(BackendCallableBlocked, "calculation_operation"):
+            client.invoke(
+                "submit", **kwargs,
+                authorization={
+                    "authorization_ref": "UCAS-AUTH-1",
+                    "credential": "one-time-credential",
+                    "package_sha256": digest,
+                    "calculation_operation": "cp2k.energy",
+                },
+            )
+        self.assertEqual(runner.calls, [])
+
     def test_ucas_status_and_reconcile_use_shared_opaque_reference_mapping(self):
         class UcasLifecycleRunner:
             def __init__(self):
