@@ -272,3 +272,109 @@ def test_missing_provider_open_artifact_is_a_typed_capability_blocker(tmp_path):
         _verified_data_analysis_api(ProviderWithoutByteRead())
     assert captured.value.status == "BLOCKED_CAPABILITY"
     assert "open_artifact" in captured.value.missing_capabilities
+
+
+def _ready_builder_planning_result(project_id, run_id, target_id):
+    recipe = {
+        "project_id": project_id, "project_run_id": run_id, "target_id": target_id,
+        "status": "READY_FOR_REVIEW", "evidence_gaps": [],
+        "construction_steps": [{"step_id": "build-conformer"}],
+    }
+    return {
+        "project_run_id": run_id,
+        "planner_result": {"model_recipe": recipe},
+        "information_gap_policy": {
+            "status": "READY_TO_EXECUTE_NEXT_STEP",
+            "request_mode": "NEXT_STEP",
+            "policy_decision": {
+                "request_mode": "NEXT_STEP",
+                "status": "READY_TO_EXECUTE_NEXT_STEP",
+                "next_step_id": "builder-parameter-readiness",
+                "missing_external_field_paths": [],
+                "blockers": [],
+            },
+        },
+    }
+
+
+def test_registered_builder_runs_only_when_policy_marks_its_frontier_ready(tmp_path):
+    from pipeline_contracts.scientific_planning import molecule_conformer_execution
+
+    pipeline = _pipeline(tmp_path)
+    try:
+        run_id = pipeline.lifecycle.create("P7", {"project": {"project_id": "P7"}})
+        ready = _ready_builder_planning_result("P7", run_id, "target-7")
+        calls = []
+        def fake_execute(**kwargs):
+            calls.append(kwargs)
+            return {
+                "status": "STRUCTURE_BUILT_FOR_REVIEW",
+                "code": "MOLECULE_CONFORMER_READY_FOR_REVIEW",
+                "builder_invocations": 1,
+                "artifact_registration": "REGISTERED",
+            }
+
+        waiting = {
+            **ready,
+            "information_gap_policy": {
+                **ready["information_gap_policy"],
+                "policy_decision": {
+                    **ready["information_gap_policy"]["policy_decision"],
+                    "status": "WAITING_FOR_NEXT_STEP_INPUT",
+                    "next_step_id": "model-recipe-definition",
+                    "missing_external_field_paths": ["model_recipe.composition"],
+                },
+            },
+        }
+        with patch.object(molecule_conformer_execution, "execute_molecule_conformer_step", side_effect=fake_execute):
+            blocked = pipeline.execute_builder_step_if_ready(
+                run_id, waiting, target_id="target-7",
+            )
+            assert blocked["status"] == "NOT_DISPATCHED"
+            assert blocked["builder_invocations"] == 0
+            assert calls == []
+
+            result = pipeline.execute_builder_step_if_ready(
+                run_id, ready, target_id="target-7",
+                evidence_resolver="evidence-resolver",
+                artifact_registrar="official-artifact-registrar",
+            )
+
+        assert result["status"] == "STRUCTURE_BUILT_FOR_REVIEW"
+        assert result["scientific_approval"] is False
+        assert len(calls) == 1
+        assert calls[0]["project_id"] == "P7"
+        assert calls[0]["project_run_id"] == run_id
+        assert calls[0]["target_id"] == "target-7"
+        assert calls[0]["evidence_resolver"] == "evidence-resolver"
+        assert calls[0]["artifact_registrar"] == "official-artifact-registrar"
+    finally:
+        pipeline.close()
+
+
+def test_registered_builder_rejects_cross_run_recipe_and_full_workflow(tmp_path):
+    from pipeline_contracts.scientific_planning import molecule_conformer_execution
+
+    pipeline = _pipeline(tmp_path)
+    try:
+        run_id = pipeline.lifecycle.create("P8", {"project": {"project_id": "P8"}})
+        ready = _ready_builder_planning_result("P8", run_id, "target-8")
+        wrong_scope = _ready_builder_planning_result("P8", run_id, "another-target")
+        wrong_mode = {
+            **ready,
+            "information_gap_policy": {
+                **ready["information_gap_policy"],
+                "policy_decision": {
+                    **ready["information_gap_policy"]["policy_decision"],
+                    "request_mode": "FULL_WORKFLOW",
+                },
+            },
+        }
+        with patch.object(molecule_conformer_execution, "execute_molecule_conformer_step") as execute:
+            mismatch = pipeline.execute_builder_step_if_ready(run_id, wrong_scope, target_id="target-8")
+            full = pipeline.execute_builder_step_if_ready(run_id, wrong_mode, target_id="target-8")
+        assert mismatch["status"] == "BLOCKED_PROVENANCE"
+        assert full["status"] == "NOT_DISPATCHED"
+        execute.assert_not_called()
+    finally:
+        pipeline.close()

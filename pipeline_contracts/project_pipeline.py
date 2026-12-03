@@ -1879,6 +1879,170 @@ class ProjectPipeline:
                               "message": f"Cannot resume input mode {selected_mode!r}."}]}
 
 
+
+    def execute_builder_step_if_ready(
+        self,
+        project_run_id: str,
+        planning_result: Mapping[str, Any],
+        *,
+        target_id: str,
+        evidence_resolver=None,
+        artifact_registrar=None,
+        capability_registry=None,
+        operation_registry=None,
+        validator=None,
+    ) -> dict:
+        """Invoke the registered #299 Builder only for the exact NEXT_STEP frontier.
+
+        planning_result is the complete response from start_text()/resume_text().
+        Its #284 policy_decision is authoritative; missing or inferred readiness
+        never starts a Builder. The #299 service owns validation, execution,
+        byte read-back and the final official Artifact handoff.
+        """
+        if not isinstance(planning_result, Mapping):
+            return {
+                "status": "BLOCKED_TECHNICAL",
+                "project_run_id": project_run_id,
+                "builder_invocations": 0,
+                "blockers": [{
+                    "code": "BUILDER_POLICY_DECISION_REQUIRED",
+                    "message": "A complete text-intake result containing the #284 policy_decision is required.",
+                }],
+            }
+        info = planning_result.get("information_gap_policy")
+        info = info if isinstance(info, Mapping) else {}
+        decision = info.get("policy_decision")
+        if not isinstance(decision, Mapping):
+            decision = planning_result.get("policy_decision")
+        if not isinstance(decision, Mapping):
+            return {
+                "status": "BLOCKED_TECHNICAL",
+                "project_run_id": project_run_id,
+                "builder_invocations": 0,
+                "blockers": [{
+                    "code": "BUILDER_POLICY_DECISION_MISSING",
+                    "message": "No versioned #284 policy decision was returned; a READY summary without next_step_id is not sufficient to invoke the Builder.",
+                }],
+            }
+        request_mode = str(decision.get("request_mode") or info.get("request_mode") or "NEXT_STEP").upper()
+        decision_status = str(decision.get("status") or info.get("status") or "").upper()
+        next_step_id = decision.get("next_step_id")
+        missing = decision.get("missing_external_field_paths") or []
+        blockers = decision.get("blockers") or []
+        if request_mode != "NEXT_STEP":
+            return {
+                "status": "NOT_DISPATCHED",
+                "project_run_id": project_run_id,
+                "builder_invocations": 0,
+                "blockers": [{
+                    "code": "BUILDER_REQUIRES_NEXT_STEP_FRONTIER",
+                    "message": "The registered molecule Builder is dispatched only from an explicit NEXT_STEP decision, not from FULL_WORKFLOW.",
+                }],
+            }
+        if decision_status != "READY_TO_EXECUTE_NEXT_STEP" or next_step_id != "builder-parameter-readiness":
+            return {
+                "status": "NOT_DISPATCHED",
+                "project_run_id": project_run_id,
+                "builder_invocations": 0,
+                "current_frontier": next_step_id,
+                "blockers": [{
+                    "code": "BUILDER_NOT_CURRENT_PREREQUISITE_FRONTIER",
+                    "message": "The #284 decision does not identify builder-parameter-readiness as the ready current frontier.",
+                }],
+                "policy_blockers": deepcopy(list(blockers)) if isinstance(blockers, list) else [],
+                "missing_external_field_paths": deepcopy(list(missing)) if isinstance(missing, list) else [],
+            }
+        if missing or blockers:
+            return {
+                "status": "BLOCKED_TECHNICAL",
+                "project_run_id": project_run_id,
+                "builder_invocations": 0,
+                "blockers": [{
+                    "code": "BUILDER_FRONTIER_NOT_CLEAR",
+                    "message": "A current-step missing external input or policy blocker prevents Builder execution.",
+                }],
+            }
+        planner_result = planning_result.get("planner_result")
+        if not isinstance(planner_result, Mapping):
+            planner_result = planning_result.get("model_recipe_planner_result")
+        model_recipe = planner_result.get("model_recipe") if isinstance(planner_result, Mapping) else None
+        if not isinstance(model_recipe, Mapping):
+            return {
+                "status": "BLOCKED_PROVENANCE",
+                "project_run_id": project_run_id,
+                "builder_invocations": 0,
+                "blockers": [{
+                    "code": "BUILDER_MODEL_RECIPE_MISSING",
+                    "message": "The current Planner response does not contain a sealed ModelRecipe.",
+                }],
+            }
+        try:
+            run_info = self.lifecycle.run_info(project_run_id)
+        except KeyError:
+            return {
+                "status": "BLOCKED_PROVENANCE",
+                "project_run_id": project_run_id,
+                "builder_invocations": 0,
+                "blockers": [{
+                    "code": "BUILDER_PROJECT_RUN_NOT_FOUND",
+                    "message": "The Project Run referenced by the Builder decision does not exist.",
+                }],
+            }
+        project_id = str(run_info.get("project_id") or "")
+        recipe_scope = {
+            "project_id": model_recipe.get("project_id"),
+            "project_run_id": model_recipe.get("project_run_id"),
+            "target_id": model_recipe.get("target_id"),
+        }
+        expected_scope = {
+            "project_id": project_id,
+            "project_run_id": project_run_id,
+            "target_id": target_id,
+        }
+        if recipe_scope != expected_scope:
+            return {
+                "status": "BLOCKED_PROVENANCE",
+                "project_id": project_id,
+                "project_run_id": project_run_id,
+                "builder_invocations": 0,
+                "blockers": [{
+                    "code": "BUILDER_RECIPE_SCOPE_MISMATCH",
+                    "message": "ModelRecipe Project/Run/target identity does not exactly match the current Project Run and selected target.",
+                }],
+            }
+        from .scientific_planning.molecule_conformer_execution import execute_molecule_conformer_step
+        result = execute_molecule_conformer_step(
+            project_id=project_id,
+            project_run_id=project_run_id,
+            target_id=target_id,
+            model_recipe=model_recipe,
+            run_root=self._run_root(project_run_id),
+            capability_registry=capability_registry,
+            operation_registry=operation_registry,
+            evidence_resolver=evidence_resolver,
+            artifact_registrar=artifact_registrar,
+            validator=validator,
+        )
+        payload = dict(result) if isinstance(result, Mapping) else {
+            "status": "BLOCKED_TECHNICAL",
+            "code": "BUILDER_RESULT_INVALID",
+            "message": "The #299 Builder returned a non-object result.",
+        }
+        self.store.event(project_run_id, None, "MOLECULE_CONFORMER_BUILDER_RESULT", {
+            "status": payload.get("status"),
+            "code": payload.get("code"),
+            "builder_invocations": payload.get("builder_invocations", 0),
+            "scientific_approval": False,
+            "artifact_registration": payload.get("artifact_registration"),
+        })
+        return {
+            **payload,
+            "project_id": project_id,
+            "project_run_id": project_run_id,
+            "current_frontier": next_step_id,
+            "scientific_approval": False,
+        }
+
     def deliver_result(
         self,
         project_run_id: str,
