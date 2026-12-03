@@ -13,9 +13,9 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Mapping
 from urllib.parse import unquote, urlparse
 
-from .hpc_runtime import (
-    BeiLongHPCAdapter, UCASHPCAdapter, HpcRuntimeError, SubmissionUnknown,
-    render_beilong_cp2k_script, render_ucas_cp2k_script, sha256_file,
+from .hpc_callable import (
+    BackendCallableHpcAdapter, BackendCallableError,
+    BackendCallableUnavailable, BackendSubmissionUnknown,
 )
 from .models import (
     AnalysisRequest, ArtifactRef, CSTTaskRequest, HpcTaskManifest, TaskStatus,
@@ -41,7 +41,11 @@ def _add_source_root(path: str | None) -> None:
 
 
 def _sha(path: Path) -> str:
-    return sha256_file(path)
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _read_structure_custody_json(
@@ -207,21 +211,15 @@ class RealCP2KWorkflowAdapter:
         self.backend_config["required_cp2k_version"] = str(geo_opt_stage["tool_version"])
         self.backend_config["potential_file_name"] = str(method_cfg["potential_file_name"])
         if hpc_backend is not None:
+            # Injection exists only for deterministic contract tests. Production
+            # always invokes the selected backend's configured native local command.
             self.hpc = hpc_backend
         else:
-            common = {
-                "local_project_root": self.active_project_root,
-                "command_runner": command_runner,
-                "command_timeout_seconds": self.backend_config.get("command_timeout_seconds", 45),
-            }
-            if self.backend_id == "beilong":
-                self.hpc = BeiLongHPCAdapter(self.backend_config, **common)
-            elif self.backend_id == "ucas":
-                self.hpc = UCASHPCAdapter(self.backend_config, **common)
-            else:
-                raise RealWorkflowUnavailable(
-                    f"Unsupported HPC backend {self.backend_id!r}; registered backends: beilong, ucas"
-                )
+            self.hpc = BackendCallableHpcAdapter(
+                self.backend_id, self.backend_config,
+                project_root=self.active_project_root,
+                command_runner=command_runner,
+            )
         self._prepared: dict[str, dict[str, Any]] = {}
         self.initial_structure_ref: ArtifactRef | None = None
         self._run_context: dict[str, dict[str, Any]] = {}
