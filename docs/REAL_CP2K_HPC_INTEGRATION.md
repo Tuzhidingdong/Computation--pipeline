@@ -4,11 +4,9 @@
 
 The Pipeline-side adapter now calls a configured native local command for the selected backend through the versioned [Native HPC Callable Contract](NATIVE_HPC_CALLABLE_CONTRACT_V1.md).
 
-The exact native callable commands and response implementations are still pending from:
-- [BeiLong_HPC issue #4](https://github.com/Tuzhidingdong/BeiLong_HPC/issues/4)
-- [UCAS_hpc issue #1](https://github.com/Tuzhidingdong/UCAS_hpc/issues/1)
+UCAS has a real native CLI in [UCAS_hpc Draft PR #2](https://github.com/Tuzhidingdong/UCAS_hpc/pull/2), and Pipeline can translate its published v1.0 capabilities request. However, that CLI explicitly blocks `prepare`, `submit`, and `collect`, does not expose `validate_input`, and its current preflight expects a Slurm script that Pipeline must not generate. The CLI is therefore a safe read-only first slice, not a calculation-capable backend. BeiLong's callable entrypoint/schema is still pending in [BeiLong_HPC issue #4](https://github.com/Tuzhidingdong/BeiLong_HPC/issues/4).
 
-Therefore this branch does **not** yet claim a live BeiLong/UCAS end-to-end connection. Keep both backends disabled until their repository owners publish and test the callable entrypoints. Do not guess a command, invoke OpenCode/Agent as a production intermediary, or fall back to Pipeline-owned SSH/Slurm code.
+This branch does **not** claim live BeiLong/UCAS end-to-end calculation connectivity. Keep both backends disabled for calculation execution until their complete native lifecycle is published and accepted. Do not guess a command, invoke OpenCode/Agent as a production intermediary, or fall back to Pipeline-owned SSH/Slurm code.
 
 ## Ownership and execution flow
 
@@ -23,7 +21,7 @@ The real calculation path remains:
 2. Build the CP2K input with the existing chem-scitoolkit workflow, then locally validate it.
 3. Register the derived CP2K input through Data_analysis with its source structure as parent.
 4. Construct an immutable backend package from the registered input, basis/potential dependencies, selected resource-profile ID and requested output roles. Pipeline hashes the local bytes and excludes machine-local paths from the package digest.
-5. Call backend `capabilities` and read-only `preflight`; backend must advertise all required operations.
+5. Call backend `capabilities` and read-only `preflight`; backend must advertise all required operations. Current UCAS returns missing capabilities and therefore blocks here, before any stage or submission.
 6. Call backend `prepare`; it validates/stages through its own workflow and returns an opaque preparation reference. This operation cannot submit.
 7. Call `submit` only after an explicit backend-issued authorization reference is present and bound to the exact package digest and calculation operation.
 8. Persist only the idempotency key, backend identity/revision, package digest and opaque backend Job reference. Query/reconcile the same reference; never blindly resubmit an uncertain submission.
@@ -36,13 +34,15 @@ No Pipeline SSH/SCP client, Slurm script renderer, `sbatch`/`squeue`/`sacct` pol
 
 The original user package and its authorization remain immutable. Before execution:
 - Pipeline runs the local chem-scitoolkit CP2K parser/linter.
-- The selected backend's read-only `validate_input` callable operation checks the exact deck/dependencies with its own CP2K executable/version and `--check` workflow, then cleans its temporary workspace.
+- The selected backend must expose a read-only `validate_input` callable operation to check exact deck/dependencies with its own CP2K executable/version and `--check` workflow, then clean its temporary workspace. UCAS PR #2 does not yet expose this operation, so USER_SUPPLIED target validation currently blocks there.
 - The response must bind the expected CP2K version, executable path/SHA, and a passing `cp2k_check_status`.
 - The later `submit` call uses the backend-issued authorization reference bound to the exact package digest and operation.
 
 Pipeline does not create a remote directory, copy a script, invoke a Skill helper or perform the remote CP2K `--check` itself.
 
 ## Local runtime configuration
+
+For UCAS v1 capability/status checks, set `protocol` to `ucas_hpc_cli_v1`. The command array points to the installed native CLI (do not copy or reconstruct its SSH/Slurm implementation). Known-job status also requires `job_record_project_root` and `connection_alias`, which are local-only backend workspace settings; do not put them in plans or public artifacts. These read-only operations do not make UCAS calculation submission available.
 
 The repository contains `.pipeline/runtime.local.example.json`. Copy it to the Data_analysis project root:
 
