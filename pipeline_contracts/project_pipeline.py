@@ -9291,6 +9291,194 @@ class ProjectPipeline:
         return result
 
 
+
+def validate_user_supplied_package(
+    package, *, runtime_config: Mapping[str, Any], cp2k_version: str,
+    structure_target_id: str, report_path: str | Path,
+) -> dict[str, Any]:
+    """Validate an immutable USER_SUPPLIED package against the selected native backend."""
+    from .user_supplied import build_real_cp2k_input_linter
+
+    project_root = Path(
+        str((runtime_config.get("data_analysis") or {}).get("project_root") or "")
+    ).expanduser().resolve(strict=True)
+    linter = build_real_cp2k_input_linter(
+        runtime_config, project_root, package_root=package.package_path,
+    )
+    report = package.validate(
+        cp2k_version=cp2k_version,
+        linter=linter,
+        execution_target=runtime_config.get("execution") or {},
+        structure_target_id=structure_target_id,
+    )
+    output = Path(report_path).expanduser().resolve()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    _write_json(output, report)
+    return report
+
+
+def confirm_user_supplied_package(
+    package, report: Mapping[str, Any], *, runtime_config: Mapping[str, Any],
+    actor: str, confirm_exact_package: bool,
+) -> dict[str, Any]:
+    """Persist explicit authorization for the exact report/package/runtime tuple."""
+    return package.confirm_execution(
+        report,
+        runtime_config=runtime_config,
+        actor=actor,
+        confirm_exact_package=confirm_exact_package,
+    )
+
+
+def _user_supplied_workspace(
+    runtime_config: Mapping[str, Any], data_analysis_project_root: str | Path,
+) -> Path:
+    workspace = Path(data_analysis_project_root).expanduser().resolve(strict=True)
+    configured = Path(
+        str((runtime_config.get("data_analysis") or {}).get("project_root") or "")
+    ).expanduser().resolve(strict=True)
+    if workspace != configured:
+        raise ValueError(
+            "--data-analysis-project-root must equal runtime.local.json data_analysis.project_root"
+        )
+    return workspace
+
+
+def execute_user_supplied_workflow(
+    package, report: Mapping[str, Any], authorization: Mapping[str, Any], *,
+    runtime_config: Mapping[str, Any], data_analysis_api: Any,
+    data_analysis_project_root: str | Path, structure_custody_root: str | Path,
+    state_db: str | Path | None = None, authorize_submit: bool = False,
+) -> dict[str, Any]:
+    """Register the exact confirmed package and execute it through the real callable adapter."""
+    if authorize_submit is not True:
+        raise ValueError("USER_SUPPLIED run requires explicit --authorize-submit")
+    workspace = _user_supplied_workspace(runtime_config, data_analysis_project_root)
+
+    # Verify before any custody or Data_analysis registration side effect.
+    package.verify_execution_authorization(
+        authorization, runtime_config=runtime_config, report=report,
+    )
+    try:
+        from .model_plugins.structure.user_supplied_structure import (
+            intake_validate_and_bind_structure,
+        )
+        from .model_plugins.structure.data_analysis_artifact_bridge import (
+            make_structure_artifact_registrar,
+        )
+    except ImportError as exc:
+        raise ValueError(
+            "USER_SUPPLIED execution requires the canonical StructureArtifact intake "
+            "and DataAnalysisArtifact ObjectRef bridge; no parallel registration fallback is permitted"
+        ) from exc
+
+    structure_source = package.package_path / package.manifest["structure_path"]
+    structure_handoff = intake_validate_and_bind_structure(
+        {
+            "schema_version": "structure_input/1.0.0",
+            "source_type": "USER_SUPPLIED",
+            "source_path": str(structure_source),
+            "expected_sha256": report["structure"]["sha256"],
+            "original_filename": structure_source.name,
+            "project_id": package.manifest["project_id"],
+            "project_run_id": package.manifest["run_id"],
+            "target_id": report["structure_target_id"],
+            "imported_by": authorization.get("actor"),
+        },
+        custody_root=structure_custody_root,
+    )
+    structure_registrar = make_structure_artifact_registrar(
+        custody_root=structure_custody_root,
+        data_analysis_api=data_analysis_api,
+        data_analysis_project_root=workspace,
+    )
+    artifact_registration = package.register_package_artifacts(
+        data_analysis_api=data_analysis_api,
+        data_analysis_project_root=workspace,
+        structure_registrar=structure_registrar,
+        structure_handoff=structure_handoff,
+        structure_target_id=report["structure_target_id"],
+        structure_custody_root=structure_custody_root,
+    )
+    # build_workflow repeats the package/report/authorization checks as it creates
+    # the immutable, digest-bound per-case task handoffs.
+    plan, tasks = package.build_workflow(
+        report, authorization, runtime_config=runtime_config,
+        project_root=workspace, artifact_registration=artifact_registration,
+    )
+
+    from .real_workflow import UserSuppliedRealCP2KWorkflowAdapter
+
+    state_path = (
+        Path(state_db).expanduser().resolve()
+        if state_db else workspace / ".pipeline" / "workflow.sqlite"
+    )
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    store = WorkflowStore(state_path)
+    try:
+        adapter = UserSuppliedRealCP2KWorkflowAdapter(
+            plan, workspace, runtime_config=runtime_config,
+            data_analysis_api=data_analysis_api,
+        )
+        controller = WorkflowController(store, adapter)
+        workflow_run_id = controller.create_user_supplied(plan, tasks)
+        status = controller.run(workflow_run_id, plan)
+    finally:
+        store.close()
+    return {
+        "workflow_run_id": workflow_run_id,
+        "status": status,
+        "state_db": str(state_path),
+        "execution_mode": "real",
+        "source_kind": "USER_SUPPLIED",
+        "package_id": package.package_path.name,
+        "package_digest": package.package_digest,
+        "independent_tasks": len(tasks),
+        "structure_object_ref": dict(artifact_registration.structure_object_ref),
+        "structure_provenance": dict(artifact_registration.structure_provenance),
+        "scientific_review": "NOT_ASSESSED",
+        "scientific_approval": "NOT_CLAIMED",
+    }
+
+
+def resume_user_supplied_workflow(
+    workflow_run_id: str, *, runtime_config: Mapping[str, Any],
+    data_analysis_api: Any, data_analysis_project_root: str | Path,
+    state_db: str | Path, authorize_submit: bool = False,
+) -> dict[str, Any]:
+    """Resume one persisted USER_SUPPLIED Workflow Run without creating a new run."""
+    if authorize_submit is not True:
+        raise ValueError("USER_SUPPLIED resume requires explicit --authorize-submit")
+    workspace = _user_supplied_workspace(runtime_config, data_analysis_project_root)
+    from .real_workflow import UserSuppliedRealCP2KWorkflowAdapter
+    from .user_supplied import UserSuppliedWorkflowPlan
+
+    state_path = Path(state_db).expanduser().resolve(strict=True)
+    store = WorkflowStore(state_path)
+    try:
+        info = store.run_info(workflow_run_id)
+        plan = UserSuppliedWorkflowPlan.from_mapping(json.loads(info["plan_json"]))
+        if plan.metadata.get("source_kind") != "USER_SUPPLIED":
+            raise ValueError("the selected Workflow Run is not USER_SUPPLIED")
+        adapter = UserSuppliedRealCP2KWorkflowAdapter(
+            plan, workspace, runtime_config=runtime_config,
+            data_analysis_api=data_analysis_api,
+        )
+        controller = WorkflowController(store, adapter)
+        status = controller.resume(workflow_run_id, plan)
+    finally:
+        store.close()
+    return {
+        "workflow_run_id": workflow_run_id,
+        "status": status,
+        "state_db": str(state_path),
+        "execution_mode": "real",
+        "source_kind": "USER_SUPPLIED",
+        "scientific_review": "NOT_ASSESSED",
+        "scientific_approval": "NOT_CLAIMED",
+    }
+
+
 def verify_frozen_structure(
     approval: Mapping[str, Any],
     structure_path: str | Path,

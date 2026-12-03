@@ -654,9 +654,197 @@ def _project_cli(args) -> int:
         pipeline.close()
 
 
+
+def _user_supplied_cli(args) -> int:
+    """Dispatch the byte-preserving USER_SUPPLIED import/validate/confirm/run/resume route."""
+    from .project_pipeline import (
+        confirm_user_supplied_package,
+        execute_user_supplied_workflow,
+        resume_user_supplied_workflow,
+        validate_user_supplied_package,
+    )
+    from .runtime_config import load_runtime_config
+    from .user_supplied import UserSuppliedPackage
+
+    def selected_runtime():
+        runtime = load_runtime_config(args.runtime_config)
+        runtime["execution"] = {
+            "backend": args.backend,
+            "resources": {"profile": args.resource_profile},
+        }
+        return runtime
+
+    if args.user_action == "import":
+        package = UserSuppliedPackage.import_package(
+            args.source_root,
+            structure_file=args.structure_file,
+            input_files=args.input_file,
+            store_root=args.store_root,
+            project_id=args.project_id,
+            run_id=args.run_id,
+            imported_by=args.imported_by,
+        )
+        _emit_json({
+            "status": "IMPORTED",
+            "source_kind": "USER_SUPPLIED",
+            "package_id": package.package_path.name,
+            "package_path": str(package.package_path),
+            "package_digest": package.package_digest,
+            "input_decks": package.manifest["input_decks"],
+            "scientific_review": "NOT_ASSESSED",
+        })
+        return 0
+
+    package = None if args.user_action == "resume" else UserSuppliedPackage(args.package)
+    if args.user_action == "validate":
+        runtime = selected_runtime()
+        report = validate_user_supplied_package(
+            package,
+            runtime_config=runtime,
+            cp2k_version=args.cp2k_version,
+            structure_target_id=args.structure_target_id,
+            report_path=args.output,
+        )
+        output = Path(args.output).expanduser().resolve()
+        _emit_json({
+            "status": report["status"],
+            "report": str(output),
+            "report_digest": report["report_digest"],
+            "package_digest": report["package_digest"],
+            "cases": [{
+                "case_id": item["case_id"],
+                "deck_path": item["deck_path"],
+                "status": item["status"],
+                "stages": item["stages"],
+                "blockers": item["blockers"],
+            } for item in report["cases"]],
+            "scientific_review": "NOT_ASSESSED",
+        })
+        return 0 if report["status"] == "READY_FOR_USER_CONFIRMATION" else 2
+
+    if args.user_action == "confirm":
+        runtime = selected_runtime()
+        report_path = Path(args.report).expanduser().resolve(strict=True)
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        authorization = confirm_user_supplied_package(
+            package, report, runtime_config=runtime, actor=args.actor,
+            confirm_exact_package=args.confirm_exact_package,
+        )
+        _emit_json({
+            "status": "AUTHORIZED_FOR_EXECUTION",
+            "authorization": str(authorization["authorization_path"]),
+            "authorization_id": authorization["authorization_id"],
+            "authorization_digest": authorization["authorization_digest"],
+            "package_digest": package.package_digest,
+            "scientific_review": "NOT_ASSESSED",
+            "scientific_approval": "NOT_CLAIMED",
+        })
+        return 0
+
+    if args.user_action in {"run", "resume"}:
+        runtime = selected_runtime()
+        workspace = Path(runtime["data_analysis"]["project_root"]).expanduser().resolve(strict=True)
+        from .integrations.data_analysis import build_data_analysis_integration
+        integrations = build_data_analysis_integration(
+            project_root=workspace,
+            run_root=workspace,
+            source_root=args.data_analysis_source_root,
+            data_analysis_project_root=workspace,
+        )
+        if args.user_action == "run":
+            report = json.loads(
+                Path(args.report).expanduser().resolve(strict=True).read_text(encoding="utf-8")
+            )
+            authorization = json.loads(
+                Path(args.authorization).expanduser().resolve(strict=True).read_text(encoding="utf-8")
+            )
+            result = execute_user_supplied_workflow(
+                package, report, authorization,
+                runtime_config=runtime,
+                data_analysis_api=integrations["data_analysis_api"],
+                data_analysis_project_root=args.data_analysis_project_root,
+                structure_custody_root=args.structure_custody_root,
+                state_db=args.state_db,
+                authorize_submit=args.authorize_submit,
+            )
+        else:
+            result = resume_user_supplied_workflow(
+                args.workflow_run_id,
+                runtime_config=runtime,
+                data_analysis_api=integrations["data_analysis_api"],
+                data_analysis_project_root=args.data_analysis_project_root,
+                state_db=args.state_db,
+                authorize_submit=args.authorize_submit,
+            )
+        _emit_json(result)
+        return 0 if result["status"] in {
+            "COMPLETED", "SUBMITTED", "RUNNING", "INTERRUPTED_RECOVERY",
+        } else 1
+
+    raise ValueError(f"unsupported USER_SUPPLIED action: {args.user_action}")
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(prog="computation-pipeline")
     sub=parser.add_subparsers(dest="command",required=True)
+
+    user_supplied = sub.add_parser(
+        "user-supplied",
+        help="import, technically validate, explicitly authorize and execute original user-authored CP2K decks",
+    )
+    user_sub = user_supplied.add_subparsers(dest="user_action", required=True)
+    p = user_sub.add_parser("import", help="byte-preserving import of a structure and CP2K input decks")
+    p.add_argument("--source-root", required=True)
+    p.add_argument("--structure-file", required=True)
+    p.add_argument("--input-file", action="append", required=True)
+    p.add_argument("--store-root", required=True)
+    p.add_argument("--project-id", required=True)
+    p.add_argument("--run-id", required=True)
+    p.add_argument("--imported-by", required=True)
+
+    p = user_sub.add_parser("validate", help="validate original decks against the selected target CP2K/HPC runtime")
+    p.add_argument("--package", required=True)
+    p.add_argument("--runtime-config", required=True)
+    p.add_argument("--backend", choices=["ucas", "beilong"], required=True)
+    p.add_argument("--resource-profile", required=True)
+    p.add_argument("--cp2k-version", required=True)
+    p.add_argument("--structure-target-id", required=True)
+    p.add_argument("--output", required=True)
+
+    p = user_sub.add_parser("confirm", help="authorize the exact validated USER_SUPPLIED package")
+    p.add_argument("--package", required=True)
+    p.add_argument("--report", required=True)
+    p.add_argument("--runtime-config", required=True)
+    p.add_argument("--backend", choices=["ucas", "beilong"], required=True)
+    p.add_argument("--resource-profile", required=True)
+    p.add_argument("--actor", required=True)
+    p.add_argument("--confirm-exact-package", action="store_true", required=True)
+
+    p = user_sub.add_parser("run", help="register the confirmed package and execute it through the real CP2K/HPC workflow")
+    p.add_argument("--package", required=True)
+    p.add_argument("--report", required=True)
+    p.add_argument("--authorization", required=True)
+    p.add_argument("--runtime-config", required=True)
+    p.add_argument("--backend", choices=["ucas", "beilong"], required=True)
+    p.add_argument("--resource-profile", required=True)
+    p.add_argument("--data-analysis-source-root", required=True)
+    p.add_argument("--data-analysis-project-root", required=True)
+    p.add_argument("--state-db")
+    p.add_argument("--structure-custody-root", required=True)
+    p.add_argument("--authorize-submit", action="store_true", required=True,
+                   help="explicitly authorize submission of the already confirmed exact USER_SUPPLIED package")
+
+    p = user_sub.add_parser("resume", help="resume an existing USER_SUPPLIED Workflow Run")
+    p.add_argument("workflow_run_id")
+    p.add_argument("--runtime-config", required=True)
+    p.add_argument("--backend", choices=["ucas", "beilong"], required=True)
+    p.add_argument("--resource-profile", required=True)
+    p.add_argument("--data-analysis-source-root", required=True)
+    p.add_argument("--data-analysis-project-root", required=True)
+    p.add_argument("--state-db", required=True)
+    p.add_argument("--authorize-submit", action="store_true", required=True,
+                   help="explicitly authorize continuing this already confirmed Workflow Run")
+
 
     project=sub.add_parser("project", help="persistent project-level DOCX-to-report orchestration")
     project_sub=project.add_subparsers(dest="project_action",required=True)
@@ -1027,6 +1215,8 @@ def main(argv=None):
         if name=="report": p.add_argument("--output")
     args=parser.parse_args(argv)
 
+    if args.command == "user-supplied":
+        return _user_supplied_cli(args)
     if args.command == "project":
         return _project_cli(args)
     if args.command == "compile-docx":
