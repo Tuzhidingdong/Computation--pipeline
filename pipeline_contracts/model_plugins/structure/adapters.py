@@ -627,6 +627,7 @@ def _molecule_conformer_operation_descriptor(*, rdkit_available: bool, ase_avail
         "operation_version": "1.0.0",
         "operation_type": "structure_construction",
         "provider_id": "rdkit_etkdg_v3_ase_extxyz",
+        "implementation_version": "1.0.0",
         "provider": "Existing RDKit ETKDGv3 + ASE extxyz via ModelPluginRegistry",
         "model_families": ["MOLECULE"],
         "supported_elements": {
@@ -720,7 +721,10 @@ def plugin_routes() -> dict[str, dict[str, Any]]:
         },
         "molecule/conformer": {
             "status": "SUPPORTED" if rdkit_available and ase_available else "UNSUPPORTED",
+            "capability_id": "structure.molecule.rdkit_etkdg_conformer",
             "capability_version": "1.0.0",
+            "operation_version": "1.0.0",
+            "provider_id": "rdkit_etkdg_v3_ase_extxyz",
             "plugin_id": "rdkit_conformer",
             "provider": "RDKit ETKDG + ASE I/O",
             "entrypoint": "build_molecule_conformer_from_smiles",

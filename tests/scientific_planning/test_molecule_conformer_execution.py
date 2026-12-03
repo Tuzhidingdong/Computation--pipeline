@@ -166,6 +166,45 @@ def test_registered_molecule_builder_and_existing_artifact_boundary(tmp_path):
     assert registry.invocations == 1
 
 
+
+def test_stale_registered_capability_reference_blocks_before_builder(tmp_path):
+    registry = CountingRegistry()
+    recipe = _recipe()
+    recipe["construction_steps"][0]["capability_ref"] = {
+        "capability_id": CAPABILITY_ID,
+        "capability_version": "0.9.0",
+        "operation_id": OPERATION_ID,
+        "operation_version": "1.0.0",
+        "provider_id": "rdkit_etkdg_v3_ase_extxyz",
+    }
+    validate_object(recipe, "ModelRecipe")
+
+    result = _execute(tmp_path, recipe, registry)
+
+    assert result["status"] == "BLOCKED_CAPABILITY"
+    assert registry.invocations == 0
+
+
+def test_stale_builder_implementation_reference_blocks_before_builder(tmp_path):
+    registry = CountingRegistry()
+    recipe = _recipe()
+    recipe["construction_steps"][0]["builder_capability_ref"] = {
+        "schema_version": "structure_builder_capability_ref/1.0.0",
+        "plugin_id": "rdkit_conformer",
+        "capability_id": CAPABILITY_ID,
+        "capability_version": "1.0.0",
+        "implementation_version": "1.0.0",
+        "implementation_sha256": "0" * 64,
+        "parameter_schema_sha256": "0" * 64,
+    }
+    validate_object(recipe, "ModelRecipe")
+
+    result = _execute(tmp_path, recipe, registry)
+
+    assert result["status"] == "BLOCKED_CAPABILITY"
+    assert registry.invocations == 0
+
+
 def test_same_run_resume_reuses_only_exact_bytes_and_does_not_rebuild(tmp_path):
     registry = CountingRegistry()
     recipe = _recipe()

@@ -322,6 +322,19 @@ def _capability(registry: Any, recipe: Mapping[str, Any], step: Mapping[str, Any
                     "provider_id": "rdkit_etkdg_v3_ase_extxyz"}
     if isinstance(pin, Mapping) and any(pin.get(k) != v for k, v in expected_pin.items()):
         raise LookupError("ModelRecipe capability_ref is stale or conflicts with the selected Builder")
+    builder_ref = step.get("builder_capability_ref")
+    if builder_ref is not None:
+        builder_expected = {
+            "schema_version": "structure_builder_capability_ref/1.0.0",
+            "plugin_id": PLUGIN_ID,
+            "capability_id": CAPABILITY_ID,
+            "capability_version": CAPABILITY_VERSION,
+            "implementation_version": str(descriptor.get("implementation_version") or ""),
+            "implementation_sha256": str(descriptor.get("implementation_sha256") or ""),
+            "parameter_schema_sha256": str(descriptor.get("parameter_schema_sha256") or ""),
+        }
+        if not isinstance(builder_ref, Mapping) or any(builder_ref.get(key) != value for key, value in builder_expected.items()):
+            raise LookupError("ModelRecipe builder_capability_ref is missing, stale or conflicts with the registered molecule Builder")
     schema = descriptor.get("parameter_schema")
     if not isinstance(schema, Mapping) or descriptor.get("parameter_schema_sha256") != _sha(schema):
         raise LookupError("registered parameter schema digest is invalid")

@@ -20,6 +20,7 @@ frontier. It does not create another Planner, registry, Builder, question loop o
 - Capability: structure.molecule.rdkit_etkdg_conformer 1.0.0
 - Operation: build_molecule_conformer_from_smiles 1.0.0
 - Provider: rdkit_etkdg_v3_ase_extxyz
+- Route-level capability_id/version and operation/provider IDs are exposed to ModelRecipe planning; optional step capability_ref and builder_capability_ref pins are checked before dispatch.
 - Output: one extxyz conformer candidate
 - Builder implementation SHA-256 and parameter-schema SHA-256 are resolved from the registered runtime declaration.
 
