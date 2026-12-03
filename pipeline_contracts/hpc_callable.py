@@ -212,23 +212,41 @@ class BackendCallableClient:
         if not isinstance(pipeline_reference, Mapping):
             raise BackendCallableError("pipeline_reference must be an object")
         if self.protocol == "ucas_hpc_cli_v1":
-            # UCAS publishes a different native 1.0 envelope. At present only
-            # capabilities is safe to call from Pipeline: its preflight requires
-            # a complete Slurm script and its lifecycle operations are blocked.
-            if operation != "capabilities":
+            # UCAS publishes its own request/response schema. Its current
+            # capabilities and known-job status/reconcile operations are safe.
+            # Package preflight is intentionally blocked until UCAS owns script
+            # construction; validate_input is not in its published CLI yet.
+            if operation not in {"capabilities", "status", "reconcile"}:
                 raise BackendCallableBlocked(
-                    f"UCAS native CLI 1.0 does not yet provide Pipeline's required {operation!r} operation"
+                    f"UCAS native CLI 1.0 does not yet provide a Pipeline-safe {operation!r} operation"
                 )
             body: dict[str, Any] = {
                 "contract_version": "1.0",
                 "backend_id": "ucas_hpc",
-                "operation": "capabilities",
+                "operation": operation,
                 "invocation_ref": str(invocation_id),
                 "pipeline": {
                     "task_ref": str(pipeline_reference.get("task_id") or "capabilities"),
                     "run_ref": str(pipeline_reference.get("workflow_run_id") or pipeline_reference.get("project_run_id") or "capabilities"),
                 },
             }
+            if operation in {"status", "reconcile"}:
+                job_id = None
+                if isinstance(backend_job_reference, Mapping):
+                    job_id = backend_job_reference.get("opaque_id") or backend_job_reference.get("value")
+                if operation == "status" and not job_id:
+                    raise BackendCallableBlocked("UCAS status requires a known opaque Job ID")
+                if job_id:
+                    body["job"] = {"job_id": str(job_id)}
+                    project_root = self.config.get("job_record_project_root")
+                    if not project_root:
+                        raise BackendCallableBlocked(
+                            "UCAS status/reconcile requires backend-local job_record_project_root in runtime.local.json"
+                        )
+                    body["runtime"] = {
+                        "project_root": str(project_root),
+                        "connection_alias": str(self.config.get("connection_alias") or "hpc"),
+                    }
         else:
             body = {
                 "contract_id": CONTRACT_ID,
@@ -708,10 +726,14 @@ class BackendCallableHpcAdapter:
         )
         state_map = {
             "SUBMITTED": HpcState.SUBMITTED, "QUEUED": HpcState.QUEUED,
-            "RUNNING": HpcState.RUNNING, "COMPLETED": HpcState.AWAITING_VALIDATION,
+            "PENDING": HpcState.QUEUED, "RUNNING": HpcState.RUNNING,
+            "AWAITING_VALIDATION": HpcState.AWAITING_VALIDATION,
+            "COMPLETED": HpcState.AWAITING_VALIDATION,
             "FAILED": HpcState.FAILED, "SUBMISSION_UNKNOWN": HpcState.UNKNOWN,
+            "UNKNOWN": HpcState.UNKNOWN,
             "BLOCKED": HpcState.FAILED, "UNAVAILABLE": HpcState.UNKNOWN,
             "READY": HpcState.UNKNOWN, "PREPARED": HpcState.UNKNOWN,
+            "VALIDATED": HpcState.UNKNOWN,
         }
         diagnostics = tuple(
             Diagnostic(str(x.get("code") or "BACKEND_STATUS"), str(x.get("message") or x.get("code") or "backend status diagnostic"),
@@ -735,12 +757,16 @@ class BackendCallableHpcAdapter:
         return HpcJobRecord(
             job_reference=job_reference,
             scheduler_state=str(raw.get("scheduler_state") or raw.get("state") or "UNKNOWN"),
-            application_state=str(raw.get("application_state") or "unknown"),
+            application_state=str(raw.get("application_state") or raw.get("state") or "unknown"),
             application_exit_code=(
-                int(raw["application_exit_code"])
-                if raw.get("application_exit_code") is not None
-                and str(raw.get("application_exit_code")).lstrip("-").isdigit()
-                else None
+                0 if str(raw.get("state") or "").upper() == "COMPLETED"
+                else -1 if str(raw.get("state") or "").upper() == "FAILED"
+                else (
+                    int(raw["application_exit_code"])
+                    if raw.get("application_exit_code") is not None
+                    and str(raw.get("application_exit_code")).lstrip("-").isdigit()
+                    else None
+                )
             ),
             completion_evidence=raw.get("completion_evidence"),
             output_artifacts=(),
