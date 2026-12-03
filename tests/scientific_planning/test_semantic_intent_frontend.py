@@ -491,7 +491,7 @@ def test_source_quoted_formula_tokens_are_allowed_in_descriptive_fields(formula)
 
 @pytest.mark.parametrize("fabricated", ["bond length 0.74 A", "15 A box"])
 def test_descriptive_fields_still_reject_unquoted_numeric_construction_values(fabricated):
-    source = _source("Generate a gas-phase molecule with no geometry parameters.")
+    source = _source("A copper cluster catalyst model with no geometry parameters.")
     proposal = _proposal()
     proposal["component_roles"][0]["description"] = fabricated
     calls = []
@@ -502,7 +502,7 @@ def test_descriptive_fields_still_reject_unquoted_numeric_construction_values(fa
 
 
 def test_source_fact_value_must_be_exact_substring_of_evidence_quote():
-    source = _source("The gas-phase species is H2.")
+    source = _source("The gas-phase species is H2; this is a copper cluster test.")
     proposal = _proposal(source_facts=[{
         "field_path": "structure.intent",
         "raw_value": "h2",
@@ -515,7 +515,7 @@ def test_source_fact_value_must_be_exact_substring_of_evidence_quote():
 
 
 def test_semantic_output_validation_retries_same_provider_once_then_succeeds():
-    source = _source("Generate a gas-phase molecule with chemical formula H2.")
+    source = _source("Generate a gas-phase molecule with chemical formula H2 as part of a copper cluster catalyst model.")
     invalid = _proposal()
     invalid["component_roles"][0]["description"] = "bond length 0.74 A"
     valid = _proposal()
@@ -535,7 +535,7 @@ def test_semantic_output_validation_retries_same_provider_once_then_succeeds():
 
 
 def test_semantic_output_validation_stops_after_two_retries_and_fails_closed():
-    source = _source("Generate a gas-phase molecule with no numeric geometry.")
+    source = _source("A copper cluster catalyst model with no numeric geometry.")
     invalid = _proposal()
     invalid["component_roles"][0]["description"] = "15 A box"
     calls = []
