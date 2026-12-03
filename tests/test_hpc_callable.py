@@ -391,14 +391,15 @@ class BackendCallableContractTests(unittest.TestCase):
             self.assertEqual(runner.requests[6]["prepared_reference"], "ucas-prepared:fixture")
             self.assertEqual(runner.requests[7]["backend_job_reference"], {"opaque_id": "778"})
 
-    def test_ucas_capability_probe_fails_closed_when_an_operation_is_not_advertised(self):
-        supported = [
+    def test_ucas_capability_probe_fails_closed_when_any_operation_is_not_advertised(self):
+        all_operations = [
             "capabilities", "preflight", "validate_input", "prepare",
-            "submit", "status", "reconcile",
+            "submit", "status", "reconcile", "collect",
         ]
 
         class UcasCapabilitiesRunner:
-            def __init__(self):
+            def __init__(self, supported):
+                self.supported = supported
                 self.operations = []
 
             def __call__(self, argv, **kwargs):
@@ -417,26 +418,30 @@ class BackendCallableContractTests(unittest.TestCase):
                     "package_sha256": None,
                     "outputs": [],
                     "diagnostics": [],
-                    "capabilities": {"supported_operations": supported},
+                    "capabilities": {"supported_operations": self.supported},
                 }
                 return subprocess.CompletedProcess(argv, 0, json.dumps(response), "")
 
         with tempfile.TemporaryDirectory() as tmp:
-            runner = UcasCapabilitiesRunner()
-            adapter = BackendCallableHpcAdapter(
-                "ucas",
-                {
-                    "protocol": "ucas_hpc_cli_v1",
-                    "command": ["python.exe", "ucas_hpc_cli.py"],
-                },
-                project_root=tmp,
-                command_runner=runner,
-            )
-            result = adapter.preflight()
-            self.assertFalse(result.ready)
-            self.assertIn("BACKEND_CAPABILITY_MISSING", [item.code for item in result.diagnostics])
-            self.assertIn("collect", result.diagnostics[0].message)
-            self.assertEqual(runner.operations, ["capabilities"])
+            for missing_operation in all_operations:
+                runner = UcasCapabilitiesRunner([
+                    operation for operation in all_operations
+                    if operation != missing_operation
+                ])
+                adapter = BackendCallableHpcAdapter(
+                    "ucas",
+                    {
+                        "protocol": "ucas_hpc_cli_v1",
+                        "command": ["python.exe", "ucas_hpc_cli.py"],
+                    },
+                    project_root=tmp,
+                    command_runner=runner,
+                )
+                result = adapter.preflight()
+                self.assertFalse(result.ready, missing_operation)
+                self.assertIn("BACKEND_CAPABILITY_MISSING", [item.code for item in result.diagnostics])
+                self.assertIn(missing_operation, result.diagnostics[0].message)
+                self.assertEqual(runner.operations, ["capabilities"])
 
     def test_ucas_submit_requires_exact_authorization_digest_and_operation(self):
         runner = RecordingRunner(state="SUBMITTED")
