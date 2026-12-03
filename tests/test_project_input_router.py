@@ -250,7 +250,7 @@ def test_docx_resume_uses_lifecycle_frontier_and_keeps_owner_authorization_separ
         assert waiting["blockers"][0]["kind"] == "OWNER_AUTHORIZATION"
         assert waiting["next_step"]["user_question"] is None
         assert waiting["next_step"]["user_answer_supported"] is False
-        assert waiting["user_answer_recorded"] is False
+        assert waiting["user_answer_context_status"] == "NOT_USED"
         assert waiting["workflow_dispatched"] is False
 
         # Once the formal review gate is complete, DOCX continuation enters the
