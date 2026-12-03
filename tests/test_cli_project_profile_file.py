@@ -87,6 +87,35 @@ class CliProfileFileTests(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def test_registered_project_profile_works_without_a_custom_factory_script(self):
+        profile_file = (
+            Path(__file__).resolve().parents[1]
+            / "projects" / "corr_dft_v4_1" / "project_profile.json"
+        )
+        args = SimpleNamespace(
+            profile_file=str(profile_file),
+            project_profile=None,
+            profile_resolver=None,
+            project_profile_adapter=None,
+        )
+
+        options = _project_profile_cli_options(args, lambda _spec: None)
+        result = options["profile_resolver"](
+            project_id="corr_dft_v4_1",
+            project_run_id="run-registered-adapter",
+            project_root=self.project_root,
+            run_root=self.run_root,
+            explicit_profile_path=options["profile_path"],
+            project_profile_adapter=options["project_profile_adapter"],
+        )
+
+        self.assertEqual(result["status"], "FOUND")
+        self.assertEqual(result["profile_ref"]["source_kind"], "EXPLICIT_PROFILE_FILE")
+        self.assertEqual(
+            result["profile_ref"]["source_sha256"],
+            hashlib.sha256(profile_file.read_bytes()).hexdigest(),
+        )
+
     def test_valid_profile_file_is_resolved_found_with_source_and_canonical_digests(self):
         value = _profile()
         self._write_profile(value)
