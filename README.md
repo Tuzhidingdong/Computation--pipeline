@@ -10,16 +10,18 @@ TASK_PLAN_v1.0.0.md remains unchanged and authoritative. The target lifecycle is
 
 The original synchronous PipelineRunner remains the foundational post-processing node.
 
-## Implemented in Agent B branch
+## Implemented on `main` (Wave 1 + Wave 2 + CLI `--profile-file`)
 
+- **Wave 1 (Route B unified pipeline, PR [#309](https://github.com/Tuzhidingdong/Computation--pipeline/pull/309))**: Unified intake (`project start-input`, `project resume-input`, `project start-text`), modeling Q&A / Planner baseline, molecule/conformer execution, and `Data_analysis` artifact read-back and reporting.
+- **Wave 2 (Native HPC callable boundary, PR [#310](https://github.com/Tuzhidingdong/Computation--pipeline/pull/310))**: Native callable boundary (`pipeline_contracts/hpc_callable.py`, removing legacy `hpc_runtime.py`) for `BeiLong_HPC` and `UCAS_hpc`; each backend owns its complete SSH/SCP/Slurm/job-record lifecycle.
+- **CLI `--profile-file` (PR [#311](https://github.com/Tuzhidingdong/Computation--pipeline/pull/311))**: `project start-input`, `project resume-input`, and `project start-text` accept `--profile-file <path>` to pass an explicit local Project Profile JSON file.
 - Versioned CalculationPlan v1.0 with required scientific method, input, runtime, output and QC validation.
 - Stable GEO_OPT task identity includes the SHA-256 of the resolved input Artifact bytes.
 - SQLite Workflow Run, task, attempt, submission-intent, Job ID, event and recovery state.
 - Dynamic ENERGY creation only after CST confirms GEO_OPT convergence and a registered optimized-structure Artifact exists.
-- Real adapter factory and local-only runtime configuration; Real execution never falls back to Mock.
-- A versioned native callable bridge for BeiLong_HPC and UCAS_hpc; each backend owns its complete SSH/SCP/Slurm/job-record lifecycle.
+- Real adapter factory and local-only runtime configuration; Real execution never falls back to Mock. Compute backends remain `enabled: false` by default in `.pipeline/runtime.local.example.json` pending local configuration.
 - Existing Data_analysis APIs for input intake, Artifact resolution, derived Artifact registration, Analysis Run and Evidence Package.
-- CLI: plan, validate, preflight, run, status, resume and report.
+- CLI: plan, validate, preflight, run, status, resume, report, and `project` subcommands (`start-input`, `resume-input`, `start-text`, etc.).
 - Explicit Fake/Mock adapter tests, including the Real adapter lifecycle from GEO_OPT to ENERGY and Data_analysis Evidence.
 
 **Real adapter code is implemented, but it has not been run against a live cluster or a real CP2K calculation.** Passing injected tests does not certify the user's local installation, credentials, cluster status or scientific results.
