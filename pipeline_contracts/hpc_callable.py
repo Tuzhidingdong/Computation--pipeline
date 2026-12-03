@@ -871,14 +871,37 @@ class BackendCallableHpcAdapter:
             else:
                 uri = str(item.get("uri") or "")
                 parsed = __import__("urllib.parse", fromlist=["urlparse"]).urlparse(uri)
-                if parsed.scheme != "file":
-                    raise BackendCallableError(
-                        f"backend output {role!r} needs a local_path or file:// Artifact URI for Data_analysis registration"
-                    )
-                local_value = __import__("urllib.parse", fromlist=["unquote"]).unquote(parsed.path)
-                if os.name == "nt" and len(local_value) >= 3 and local_value[0] == "/" and local_value[2] == ":":
-                    local_value = local_value[1:]
-                path = Path(local_value).resolve(strict=True)
+                if parsed.scheme == "file":
+                    local_value = __import__("urllib.parse", fromlist=["unquote"]).unquote(parsed.path)
+                    if os.name == "nt" and len(local_value) >= 3 and local_value[0] == "/" and local_value[2] == ":":
+                        local_value = local_value[1:]
+                    path = Path(local_value).resolve(strict=True)
+                else:
+                    # BeiLong intentionally returns no absolute workstation path.
+                    # Its safe basename is resolved beside the already-verified
+                    # primary input and is re-hashed before Artifact registration.
+                    relative_name = str(item.get("local_relative_path") or "")
+                    primary = next((
+                        x for x in context["package"].get("inputs", [])
+                        if x.get("role") == "primary_input" and x.get("local_path")
+                    ), None)
+                    if self.backend_id != "beilong" or not relative_name or primary is None:
+                        raise BackendCallableError(
+                            f"backend output {role!r} needs a local_path, file:// URI or BeiLong safe relative locator"
+                        )
+                    from pathlib import PurePosixPath
+                    relative = PurePosixPath(relative_name)
+                    if relative.is_absolute() or len(relative.parts) != 1 or relative.name in {"", ".", ".."}:
+                        raise BackendCallableError(f"backend output {role!r} returned an unsafe relative locator")
+                    parent = Path(str(primary["local_path"])).expanduser().resolve(strict=True).parent
+                    candidate = parent / relative.name
+                    if candidate.is_symlink():
+                        raise BackendCallableError(f"backend output {role!r} is a symlink")
+                    path = candidate.resolve(strict=True)
+                    try:
+                        path.relative_to(parent)
+                    except ValueError as exc:
+                        raise BackendCallableError(f"backend output {role!r} escaped the primary-input directory") from exc
             if not path.is_file() or path.is_symlink():
                 raise BackendCallableError(f"backend output {role!r} is not a regular, non-symlink file")
             digest = hashlib.sha256(path.read_bytes()).hexdigest()
