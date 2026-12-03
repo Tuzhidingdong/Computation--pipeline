@@ -277,6 +277,7 @@ def test_missing_provider_open_artifact_is_a_typed_capability_blocker(tmp_path):
 def _ready_builder_planning_result(project_id, run_id, target_id):
     recipe = {
         "project_id": project_id, "project_run_id": run_id, "target_id": target_id,
+        "model_type": "MOLECULE",
         "status": "READY_FOR_REVIEW", "evidence_gaps": [],
         "construction_steps": [{"step_id": "build-conformer"}],
     }
@@ -324,7 +325,7 @@ def test_registered_builder_runs_only_when_policy_marks_its_frontier_ready(tmp_p
             blocked = pipeline.execute_builder_step_if_ready(
                 run_id, waiting, target_id="target-7",
             )
-            assert blocked["status"] == "NOT_DISPATCHED"
+            assert blocked["status"] == "WAITING_FOR_NEXT_STEP_INPUT"
             assert blocked["builder_invocations"] == 0
             assert calls == []
 
