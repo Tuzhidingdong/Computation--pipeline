@@ -209,6 +209,111 @@ class UserSuppliedPackageTests(unittest.TestCase):
         )
         return package, runtime, report, authorization
 
+    def test_module_uri_executable_identity_validates_confirms_and_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            package = self.import_three_decks(root)
+            target = {"backend": "ucas", "resources": {"profile": "fixture-small"}}
+            runtime = {
+                "execution": target,
+                "hpc_backends": {"ucas": {"enabled": True}},
+                "resource_profiles": {"fixture-small": {"nodes": 1}},
+            }
+            module_uri = "module://cp2k%2F2025.2/cp2k.psmp"
+
+            def module_uri_linter(deck_path, dependency_paths, cp2k_version):
+                result = self.fake_linter(deck_path, dependency_paths, cp2k_version)
+                result["cp2k_executable_path"] = module_uri
+                return result
+
+            report = package.validate(
+                cp2k_version="test-version",
+                linter=module_uri_linter,
+                execution_target=target,
+                structure_target_id="module-uri-target",
+            )
+            self.assertEqual(report["status"], "READY_FOR_USER_CONFIRMATION")
+            self.assertTrue(all(
+                case["stages"]["VERSION_COMPATIBLE"] == "PASS"
+                and case["linter"]["cp2k_executable_path"] == module_uri
+                for case in report["cases"]
+            ))
+
+            authorization = package.confirm_execution(
+                report,
+                runtime_config=runtime,
+                actor="test-owner",
+                confirm_exact_package=True,
+            )
+            package.verify_execution_authorization(
+                authorization, runtime_config=runtime, report=report,
+            )
+
+            artifact_ids = {package.manifest["structure_path"]: "ART-STRUCTURE"}
+            for index, case in enumerate(report["cases"], start=1):
+                artifact_ids[case["deck_path"]] = f"ART-DECK-{index}"
+                for dependency in case["dependencies"]:
+                    artifact_ids[dependency["path"]] = "ART-DEP-" + dependency["sha256"][:12]
+            registration = self.fake_artifact_registration(package, report, artifact_ids)
+            plan, tasks = package.build_workflow(
+                report, authorization, runtime_config=runtime,
+                project_root=root, artifact_registration=registration,
+            )
+            adapter = FakeUserSuppliedAdapter()
+            store = WorkflowStore(root / "module-uri-workflow.sqlite")
+            self.addCleanup(store.close)
+            controller = WorkflowController(store, adapter)
+            workflow_run_id = controller.create_user_supplied(plan, tasks)
+            self.assertEqual(controller.run(workflow_run_id, plan), "COMPLETED")
+            self.assertEqual(len(adapter.preflights), len(report["cases"]))
+            self.assertEqual(len(adapter.executions), len(report["cases"]))
+
+    def test_invalid_executable_identity_and_missing_sha_fail_closed(self):
+        invalid_identities = (
+            ("empty path", "", "c" * 64),
+            ("relative path", "cp2k.psmp", "c" * 64),
+            ("module URI with whitespace", "module://cp2k%2F2025.2/cp2k psmp", "c" * 64),
+            ("module URI with parent traversal", "module://cp2k/../2025.2/cp2k.psmp", "c" * 64),
+            ("module URI with control character", "module://cp2k/2025.2/\\x00cp2k.psmp", "c" * 64),
+            ("missing executable SHA", "module://cp2k%2F2025.2/cp2k.psmp", None),
+            ("uppercase executable SHA", "module://cp2k%2F2025.2/cp2k.psmp", "C" * 64),
+        )
+        for index, (label, executable_path, executable_sha) in enumerate(invalid_identities):
+            with self.subTest(identity=label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                package = self.import_three_decks(root)
+                target = {"backend": "ucas", "resources": {"profile": "fixture-small"}}
+                runtime = {
+                    "execution": target,
+                    "hpc_backends": {"ucas": {"enabled": True}},
+                    "resource_profiles": {"fixture-small": {"nodes": 1}},
+                }
+
+                def invalid_linter(deck_path, dependency_paths, cp2k_version):
+                    result = self.fake_linter(deck_path, dependency_paths, cp2k_version)
+                    result["cp2k_executable_path"] = executable_path
+                    if executable_sha is None:
+                        result.pop("cp2k_executable_sha256", None)
+                    else:
+                        result["cp2k_executable_sha256"] = executable_sha
+                    return result
+
+                report = package.validate(
+                    cp2k_version="test-version",
+                    linter=invalid_linter,
+                    execution_target=target,
+                    structure_target_id=f"invalid-identity-{index}",
+                )
+                self.assertEqual(report["status"], "BLOCKED")
+                self.assertEqual(report["cases"][0]["stages"]["VERSION_COMPATIBLE"], "BLOCKED")
+                with self.assertRaises(UserSuppliedPackageError):
+                    package.confirm_execution(
+                        report,
+                        runtime_config=runtime,
+                        actor="test-owner",
+                        confirm_exact_package=True,
+                    )
+
     def test_byte_preserving_import_validates_and_confirms_three_independent_decks(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
